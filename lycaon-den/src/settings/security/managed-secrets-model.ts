@@ -17,8 +17,8 @@ export const DEFAULT_SECRET_FILTER: SecretFilter = {
   query: "",
 };
 
-export const SECRET_NAME_MAX = 80;
-export const SECRET_PURPOSE_MAX = 240;
+const SECRET_NAME_MAX = 80;
+const SECRET_PURPOSE_MAX = 240;
 const SECRET_VALUE_MAX_BYTES = 64 * 1024;
 const SECRET_VALUE_MIN_RUNES = 4;
 
@@ -123,15 +123,15 @@ export function labelProblem(
 ): DraftProblem | undefined {
   const trimmedName = name.trim();
   if (!trimmedName) return "name_missing";
-  if (graphemeCount(trimmedName) > SECRET_NAME_MAX) return "name_too_long";
+  if (codePointCount(trimmedName) > SECRET_NAME_MAX) return "name_too_long";
   const trimmedPurpose = purpose.trim();
   if (purposeRequired && !trimmedPurpose) return "purpose_missing";
-  if (graphemeCount(trimmedPurpose) > SECRET_PURPOSE_MAX) return "purpose_too_long";
+  if (codePointCount(trimmedPurpose) > SECRET_PURPOSE_MAX) return "purpose_too_long";
   return undefined;
 }
 
-function graphemeCount(value: string): number {
-  return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)).length;
+function codePointCount(value: string): number {
+  return Array.from(value).length;
 }
 
 export function valueProblem(value: string): DraftProblem | undefined {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,6 +225,187 @@ func TestAPISnippetFallbackRejects404WithoutRobots(t *testing.T) {
 	}
 	if len(dead) != 1 {
 		t.Fatalf("dead = %v want one dead URL", dead)
+	}
+}
+
+func TestFrontierAdmitPreservesProviderEvidenceOverMemoryCandidate(t *testing.T) {
+	run := func(t *testing.T, robots string, wantHits, wantDead int) {
+		t.Helper()
+		crawler := newTestCrawler()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/robots.txt" {
+				fmt.Fprint(w, robots)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		target := srv.URL + "/docs/widget-frobnicator"
+		fr := newFrontier(5, maxHitsPerHost)
+		// Admit remembered memory candidate first, then provider seed for the same URL.
+		fr.admit(indexCandidate{
+			Title:  "Widget frobnicator",
+			URL:    target,
+			Source: sourceIndexMemory,
+		})
+		fr.admit(indexCandidate{
+			Title:         "Widget frobnicator guide",
+			URL:           target,
+			Source:        sourceProviderSeed,
+			APISnippet:    "widget frobnicator guide discussion",
+			APIProviderID: "github",
+		})
+		if len(fr.candidates) != 1 {
+			t.Fatalf("candidates = %d, want 1 merged candidate", len(fr.candidates))
+		}
+		scorer := newQueryScorer("widget frobnicator guide", nil, false, CurrentPeriod())
+		hits, _, dead := crawler.verifyHits(context.Background(), fr.candidates, scorer, 1, maxHitsPerHost)
+		if len(hits) != wantHits {
+			t.Fatalf("hits = %+v, want %d", hits, wantHits)
+		}
+		if len(dead) != wantDead {
+			t.Fatalf("dead = %v, want %d", dead, wantDead)
+		}
+		if wantHits == 1 && (hits[0].Provider != "github" || !strings.Contains(hits[0].Snippet, "widget frobnicator")) {
+			t.Fatalf("hit = %+v, want provider github and API snippet preserved", hits[0])
+		}
+	}
+
+	t.Run("robots_blocked_keeps_provider_fallback", func(t *testing.T) {
+		run(t, "User-agent: *\nDisallow: /\n", 1, 0)
+	})
+	t.Run("not_found_still_drops_page", func(t *testing.T) {
+		run(t, "User-agent: *\nAllow: /\n", 0, 1)
+	})
+}
+
+func TestFrontierLateAndInFlightProviderFallbackPreservesRobotsStatus(t *testing.T) {
+	type arrivalMode string
+	const (
+		modeProviderFirst  arrivalMode = "provider_first"
+		modeProviderAfter  arrivalMode = "provider_after_probe"
+		modeProviderDuring arrivalMode = "provider_during_probe"
+	)
+
+	run := func(t *testing.T, mode arrivalMode, robots string, wantHits int) {
+		t.Helper()
+		var probeStarted chan struct{}
+		var releaseProbe chan struct{}
+		if mode == modeProviderDuring {
+			probeStarted = make(chan struct{})
+			releaseProbe = make(chan struct{})
+		}
+		var robotsFetches atomic.Int32
+		var pageFetches atomic.Int32
+		var signaled atomic.Bool
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/robots.txt" {
+				robotsFetches.Add(1)
+				if mode == modeProviderDuring && signaled.CompareAndSwap(false, true) {
+					close(probeStarted)
+					<-releaseProbe
+				}
+				fmt.Fprint(w, robots)
+				return
+			}
+			pageFetches.Add(1)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		discovery := NewDiscovery(newTestCrawler())
+		d := &directDiscoverer{discovery: discovery}
+		scorer := newQueryScorer("widget frobnicator guide", nil, false, CurrentPeriod())
+		fr := newFrontier(5, maxHitsPerHost)
+
+		memCand := indexCandidate{
+			Title:  "Widget frobnicator",
+			URL:    srv.URL + "/docs/widget-frobnicator/",
+			Source: sourceIndexMemory,
+		}
+		provCand := indexCandidate{
+			Title:         "Widget frobnicator guide",
+			URL:           srv.URL + "/docs/widget-frobnicator",
+			Source:        sourceProviderSeed,
+			APISnippet:    "widget frobnicator guide discussion",
+			APIProviderID: "github",
+		}
+
+		switch mode {
+		case modeProviderFirst:
+			fr.admit(provCand, memCand)
+			fr.round(context.Background(), d, scorer, false)
+		case modeProviderAfter:
+			fr.admit(memCand)
+			fr.round(context.Background(), d, scorer, false)
+			fr.admit(provCand)
+			fr.flushLateFallbacks(scorer)
+		case modeProviderDuring:
+			fr.admit(memCand)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				fr.round(context.Background(), d, scorer, false)
+			}()
+			testutil.AwaitClosed(t, "probe started", probeStarted)
+			fr.admit(provCand)
+			close(releaseProbe)
+			testutil.AwaitClosed(t, "round finished", done)
+			fr.flushLateFallbacks(scorer)
+		}
+
+		hits := fr.finalHits()
+		if len(hits) != wantHits {
+			t.Fatalf("%s: hits = %+v, want %d", mode, hits, wantHits)
+		}
+		if wantHits == 1 {
+			if hits[0].Provider != "github" || !strings.Contains(hits[0].Snippet, "widget frobnicator") {
+				t.Fatalf("%s: hit = %+v, want provider github and API snippet", mode, hits[0])
+			}
+			if got := pageFetches.Load(); got != 0 {
+				t.Fatalf("%s: robots-blocked fallback fetched page %d times, want 0", mode, got)
+			}
+		}
+		if got := robotsFetches.Load(); got != 1 {
+			t.Fatalf("%s: robots.txt fetched %d times, want 1", mode, got)
+		}
+	}
+
+	for _, mode := range []arrivalMode{modeProviderFirst, modeProviderAfter, modeProviderDuring} {
+		t.Run(string(mode)+"_robots_blocked", func(t *testing.T) {
+			run(t, mode, "User-agent: *\nDisallow: /\n", 1)
+		})
+		t.Run(string(mode)+"_not_found", func(t *testing.T) {
+			run(t, mode, "User-agent: *\nAllow: /\n", 0)
+		})
+	}
+}
+
+func TestFrontierAdmitPairsSnippetWithItsProvider(t *testing.T) {
+	fr := newFrontier(5, maxHitsPerHost)
+	const target = "https://example.invalid/docs/widget"
+	fr.admit(indexCandidate{
+		Title:         "Widget",
+		URL:           target,
+		Source:        sourceProviderSeed,
+		APIProviderID: "prov-a",
+		APISnippet:    "",
+	})
+	fr.admit(indexCandidate{
+		Title:         "Widget guide",
+		URL:           target,
+		Source:        sourceProviderSeed,
+		APIProviderID: "prov-b",
+		APISnippet:    "snippet from prov-b",
+	})
+	if len(fr.candidates) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(fr.candidates))
+	}
+	got := fr.candidates[0]
+	if got.APISnippet != "snippet from prov-b" || got.APIProviderID != "prov-b" {
+		t.Fatalf("merged candidate = (provider=%q, snippet=%q), want (prov-b, snippet from prov-b)", got.APIProviderID, got.APISnippet)
 	}
 }
 

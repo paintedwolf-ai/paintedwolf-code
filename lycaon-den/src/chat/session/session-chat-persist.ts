@@ -1,6 +1,7 @@
 import type { DenAppStateV1 } from "../../../shared/app-state-types.ts";
 import type {
   Message,
+  MessageContentPart,
   BlueprintSummary,
   QueueDraft,
   Session,
@@ -56,11 +57,24 @@ function parseScope(value: unknown): SessionChatScope | null {
 function parseSession(value: unknown): Session | null {
   if (!isRecord(value)) return null;
   const id = typeof value.id === "string" ? value.id.trim() : "";
-  if (!id) return null;
+  const projectId = typeof value.project_id === "string" ? value.project_id.trim() : "";
+  if (!id || !projectId) return null;
   return value as unknown as Session;
 }
 
 const VALID_MESSAGE_ROLES = new Set<string>(Object.values(MESSAGE_ROLE));
+
+const OPTIONAL_PART_TEXT = [
+  "source", "media_type", "attachment_kind", "artifact_id", "blob_id", "path", "root_id",
+  "reference_kind", "hit_kind", "source_ref", "source_session_id",
+] as const satisfies readonly (keyof MessageContentPart)[];
+
+/** The transcript trims these fields while drawing, so one of another type would stop the whole chat. */
+function isPersistedMessagePart(value: unknown): value is MessageContentPart {
+  return isRecord(value) &&
+    typeof value.content === "string" &&
+    OPTIONAL_PART_TEXT.every((field) => value[field] === undefined || typeof value[field] === "string");
+}
 
 function isPersistedMessageRow(value: unknown): value is Message {
   if (!isRecord(value)) return false;
@@ -70,6 +84,24 @@ function isPersistedMessageRow(value: unknown): value is Message {
   if (value.kind !== undefined && (typeof value.kind !== "string" || !value.kind.trim())) return false;
   if (value.seq !== undefined && (typeof value.seq !== "number" || !Number.isFinite(value.seq))) return false;
   if (value.ord !== undefined && (typeof value.ord !== "number" || !Number.isFinite(value.ord))) return false;
+  if (value.tool_calls !== undefined) {
+    if (!Array.isArray(value.tool_calls)) return false;
+    for (const call of value.tool_calls) {
+      if (!isRecord(call) || typeof call.id !== "string" || typeof call.name !== "string") return false;
+    }
+  }
+  if (value.tool_result !== undefined) {
+    if (
+      !isRecord(value.tool_result) ||
+      typeof value.tool_result.tool_call_id !== "string" ||
+      typeof value.tool_result.tool !== "string"
+    ) {
+      return false;
+    }
+  }
+  if (value.content_parts !== undefined) {
+    if (!Array.isArray(value.content_parts) || !value.content_parts.every(isPersistedMessagePart)) return false;
+  }
   return true;
 }
 
@@ -240,6 +272,20 @@ export async function persistLastSessionSnapshot(
 
 export async function clearPersistedLastSessionSnapshot(): Promise<void> {
   await persistAppState({ lastSessionSnapshot: undefined });
+}
+
+/** Clears the persisted boot snapshot on disk when it belongs to `scope`, preserving selection. */
+export async function clearPersistedLastSessionSnapshotForScope(
+  scope: SessionChatScope,
+): Promise<void> {
+  const projectId = scope.projectId.trim();
+  const sessionId = scope.sessionId.trim();
+  if (!projectId || !sessionId) return;
+  const raw = getAppStateSnapshot().lastSessionSnapshot;
+  const saved = isRecord(raw) ? parseScope(raw.scope) : null;
+  if (saved?.projectId === projectId && saved?.sessionId === sessionId) {
+    await clearPersistedLastSessionSnapshot();
+  }
 }
 
 /** Shared policy for retiring a session from persisted selection and cold-boot snapshot.

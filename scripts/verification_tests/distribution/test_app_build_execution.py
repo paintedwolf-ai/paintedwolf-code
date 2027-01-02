@@ -84,6 +84,19 @@ profile = "debug" if "--debug" in sys.argv else "release"
                               f"LYCAON_CONFIG_DIR={profile_dir}", "--env", "LYCAON_ATTACH_ONLY="]
                 self.assertEqual(open_log.read_text().splitlines(), launch)
 
+                # Exercise without --open and without --no-devtools independently (devtools is enabled by default).
+                open_log.unlink(missing_ok=True)
+                shutil.rmtree(expected)
+                no_open_args = ["bash", str(scripts / "den-build-app.sh")]
+                if profile == "debug":
+                    no_open_args.append("--debug")
+                res_no_open = subprocess.run(no_open_args, env=env, text=True, capture_output=True, check=False)
+                self.assertEqual(res_no_open.returncode, 0, res_no_open.stderr)
+                self.assertFalse(open_log.exists(), "build without --open must not launch the app")
+                cmd_default = json.loads(build_log.read_text())
+                self.assertIn("--features", cmd_default)
+                self.assertIn("profiling", cmd_default)
+
     def test_missing_frontend_inputs_fail_before_preparation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

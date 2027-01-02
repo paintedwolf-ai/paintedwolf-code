@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type approvingCheckpointManager struct {
@@ -37,7 +38,7 @@ func (m *approvingCheckpointManager) RequestCheckpoint(_ context.Context, _ hitl
 	m.mu.Unlock()
 	return &hitl.CheckpointResponse{
 		CheckpointID: "approve-once",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		ResolvedBy:   authzledger.ResolvedByHuman,
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: "allow_once"},
 	}, nil
@@ -46,7 +47,7 @@ func (m *approvingCheckpointManager) RequestCheckpoint(_ context.Context, _ hitl
 func (m *approvingCheckpointManager) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		ResolvedBy:   authzledger.ResolvedByHuman,
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: "allow_once"},
 	}, nil

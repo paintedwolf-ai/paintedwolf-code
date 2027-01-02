@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { NEVER_ASK_COPY } from "../../../settings/security/approvals-settings-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
@@ -40,34 +41,44 @@ export function ApprovalsOffPanel(props: Props) {
   };
 
   createEffect(() => props.client, () => { void reload(); });
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setError,
+  });
 
   const apply = async (next: boolean) => {
-    const c = props.client;
-    if (!c || !verified() || busy()) return;
+    if (!props.client || !verified() || busy()) return;
+    const request = generation;
     setBusy(true);
     setError(undefined);
-    try {
-      const request = generation;
-      try {
-        const current = await c.getApprovalsSettings();
-        if (generation !== request) return;
+    await writer.run({
+      setting: "Approvals off",
+      write: async ({ client: c }) => {
+        if (!c) return undefined;
+        let current;
+        try {
+          current = await c.getApprovalsSettings();
+        } catch {
+          if (generation === request && writer.isMounted()) setVerified(false);
+          throw new Error(unavailable);
+        }
+        if (generation !== request) return undefined;
         setNeverAsk(current.never_ask);
-      } catch {
-        if (generation !== request) return;
-        setVerified(false);
-        setError(unavailable);
-        return;
-      }
-      const cfg = await c.updateApprovalsSettings({ never_ask: next });
-      if (generation !== request) return;
-      setNeverAsk(cfg.never_ask);
-      setConfirming(false);
-      setAcknowledged(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : NEVER_ASK_COPY.saveError);
-    } finally {
-      setBusy(false);
-    }
+        const cfg = await c.updateApprovalsSettings({ never_ask: next });
+        return cfg;
+      },
+      isVisible: () => writer.isMounted() && generation === request,
+      formatError: (err) => (err instanceof Error ? err.message : NEVER_ASK_COPY.saveError),
+      onSuccess: (cfg) => {
+        if (!cfg || generation !== request) return;
+        setNeverAsk(cfg.never_ask);
+        setConfirming(false);
+        setAcknowledged(false);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusy(false);
+      },
+    });
   };
 
   return (

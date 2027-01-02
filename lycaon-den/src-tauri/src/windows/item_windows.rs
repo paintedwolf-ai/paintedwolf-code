@@ -59,6 +59,12 @@ pub struct ItemWindowView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stage_id: Option<String>,
 }
 
@@ -121,6 +127,12 @@ struct FileTabDragEvent {
     project_id: String,
     root_id: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch_id: Option<String>,
     title: String,
     position_x: f64,
     position_y: f64,
@@ -145,10 +157,18 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
-fn stable_file_id(project_id: &str, root_id: &str, path: &str) -> String {
+fn stable_file_id(
+    project_id: &str,
+    root_id: &str,
+    path: &str,
+    worktree_id: Option<&str>,
+    branch_id: Option<&str>,
+) -> String {
     // FNV-1a gives the file a stable label component.
     let mut hash = 0xcbf29ce484222325_u64;
-    for byte in format!("{project_id}\0{root_id}\0{path}").bytes() {
+    let wt = worktree_id.unwrap_or_default();
+    let br = branch_id.unwrap_or_default();
+    for byte in format!("{project_id}\0{root_id}\0{path}\0{wt}\0{br}").bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -220,6 +240,9 @@ fn open_item_window(
     session_id: Option<String>,
     root_id: Option<String>,
     path: Option<String>,
+    file_id: Option<String>,
+    worktree_id: Option<String>,
+    branch_id: Option<String>,
     stage_id: Option<String>,
     title: String,
     position_x: Option<f64>,
@@ -231,13 +254,13 @@ fn open_item_window(
     if !valid_id(&project_id) {
         return Err("invalid item window project".into());
     }
-    let (label, view_id, session_id, root_id, path, stage_id) = match kind.as_str() {
+    let (label, view_id, session_id, root_id, path, file_id, worktree_id, branch_id, stage_id) = match kind.as_str() {
         "session" => {
             let session_id = session_id
                 .filter(|value| valid_id(value))
                 .ok_or("session id is required")?;
             let (label, view_id) = next_view_label(SESSION_LABEL_PREFIX, &session_id);
-            (label, view_id, Some(session_id), None, None, None)
+            (label, view_id, Some(session_id), None, None, None, None, None, None)
         }
         "file" => {
             let root_id = root_id
@@ -246,16 +269,25 @@ fn open_item_window(
             let path = path
                 .filter(|value| !value.trim().is_empty())
                 .ok_or("file path is required")?;
-            let id = stable_file_id(&project_id, &root_id, &path);
+            let file_id = file_id.filter(|value| valid_id(value));
+            let worktree_id = worktree_id.filter(|value| !value.trim().is_empty());
+            let branch_id = branch_id.map(|value| value.trim().to_string());
+            let id = stable_file_id(
+                &project_id,
+                &root_id,
+                &path,
+                worktree_id.as_deref(),
+                branch_id.as_deref(),
+            );
             let (label, view_id) = next_view_label(FILE_LABEL_PREFIX, &id);
-            (label, view_id, None, Some(root_id), Some(path), None)
+            (label, view_id, None, Some(root_id), Some(path), file_id, worktree_id, branch_id, None)
         }
         "context" => {
             let stage_id = stage_id
                 .filter(|value| valid_id(value))
                 .ok_or("context stage is required")?;
             let (label, view_id) = next_view_label(CONTEXT_LABEL_PREFIX, &stage_id);
-            (label, view_id, None, None, None, Some(stage_id))
+            (label, view_id, None, None, None, None, None, None, Some(stage_id))
         }
         _ => return Err("unknown item window kind".into()),
     };
@@ -275,6 +307,18 @@ fn open_item_window(
         query.push_str(&percent_encode(root_id.as_deref().unwrap_or_default()));
         query.push_str("&path=");
         query.push_str(&percent_encode(path));
+        if let Some(file_id) = file_id.as_deref() {
+            query.push_str("&file_id=");
+            query.push_str(&percent_encode(file_id));
+        }
+        if let Some(worktree_id) = worktree_id.as_deref() {
+            query.push_str("&worktree_id=");
+            query.push_str(&percent_encode(worktree_id));
+        }
+        if let Some(branch_id) = branch_id.as_deref() {
+            query.push_str("&branch_id=");
+            query.push_str(&percent_encode(branch_id));
+        }
     }
     if let Some(stage_id) = stage_id.as_deref() {
         query.push_str("&stage_id=");
@@ -339,6 +383,9 @@ fn open_item_window(
         session_id: session_id.clone(),
         root_id: root_id.clone(),
         path: path.clone(),
+        file_id: file_id.clone(),
+        worktree_id: worktree_id.clone(),
+        branch_id: branch_id.clone(),
         stage_id: stage_id.clone(),
     };
     if let Some(initiator_label) = drag_initiator {
@@ -377,6 +424,7 @@ fn open_item_window(
         }
         // Destroyed windows leave their pending drags for cleanup.
         let _ = discard_pending_drags_for(&app_on_destroy, &label_on_destroy);
+        drag::window_destroyed(&label_on_destroy);
         #[cfg(target_os = "linux")]
         native_drag::window_destroyed(&app_on_destroy, &label_on_destroy);
         if let Ok(mut targets) = FILE_TAB_DROP_TARGETS.lock() {
@@ -403,14 +451,18 @@ pub fn ipc_open_item_window(
     session_id: Option<String>,
     root_id: Option<String>,
     path: Option<String>,
+    file_id: Option<String>,
+    worktree_id: Option<String>,
+    branch_id: Option<String>,
     stage_id: Option<String>,
     title: String,
     position_x: Option<f64>,
     position_y: Option<f64>,
 ) -> Result<(), String> {
     open_item_window(
-        app, kind, project_id, session_id, root_id, path, stage_id, title, position_x, position_y,
-        None,
+        app, kind, project_id, session_id, root_id, path, file_id, worktree_id, branch_id,
+        stage_id, title,
+        position_x, position_y, None,
     )
     .map(drop)
 }

@@ -25,17 +25,6 @@ const (
 // checkpoints resolve denied so the turn unblocks.
 const DefaultCheckpointTimeout = 24 * time.Hour
 
-// DecisionStatus is the lifecycle state of a HITL decision.
-type DecisionStatus string
-
-const (
-	DecisionStatusPending  DecisionStatus = "pending"
-	DecisionStatusApproved DecisionStatus = "approved"
-	DecisionStatusRejected DecisionStatus = "rejected"
-	DecisionStatusExpired  DecisionStatus = "expired"
-	DecisionStatusCanceled DecisionStatus = "canceled"
-)
-
 // ProposedAction describes what the agent wants to do, structured into cohesive host fact domains.
 type ProposedAction struct {
 	Invocation   ActionInvocation
@@ -265,4 +254,7 @@ type DecisionResult struct {
 	GrantIDs   []string
 	GrantScope ApprovalGrantScope
 	GrantTitle string
+	// PathRungs records the chosen path_rungs for a path_access plan so
+	// replayed approvals only succeed when the folder scope also matches.
+	PathRungs []int `json:",omitempty"`
 }

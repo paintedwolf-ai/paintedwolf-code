@@ -20,11 +20,13 @@ import (
 
 type recordedKick struct {
 	prompts.PromptTemplateEngine
+	name   string
 	reader prompts.Reader
 	data   map[string]any
 }
 
 func (r *recordedKick) RenderKick(_ context.Context, reader prompts.Reader, name string, data map[string]any) (string, error) {
+	r.name = name
 	r.reader = reader
 	r.data = data
 	return name, nil
@@ -120,20 +122,31 @@ func TestCloseoutPreservesCancellationAndIterationContext(t *testing.T) {
 func TestForcedFinalTurnKicksReadWhatCloseoutSends(t *testing.T) {
 	setupanchor.Install()
 	reference := regexp.MustCompile(`(?:\{\{\s*|\{%\s*if\s+)(\w+)`)
+	realEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	for _, tc := range []struct {
 		stem    string
+		signal  anchor.ID
 		surface string
 		worker  bool
 		pack    string
 	}{
-		{stem: "coordinator-turn-closeout", surface: "implement_dispatch", pack: "guidance/coordinator-turn-closeout.md"},
-		{stem: "coordinator-closeout", surface: "implement_synthesis", pack: "guidance/coordinator-closeout.md"},
+		{stem: "coordinator-turn-closeout", signal: anchor.TurnCloseout, surface: "implement_dispatch", pack: "guidance/coordinator-turn-closeout.md"},
+		{stem: "coordinator-closeout", signal: anchor.CoordinatorCloseout, surface: "implement_synthesis", pack: "guidance/coordinator-closeout.md"},
 	} {
 		r := &recordedKick{}
 		s := New(turnload.NewLedger(), nil)
 		s.SetPrompts(r)
 		s.SetSurface(fixedSurface(tc.surface))
-		s.Closeout(t.Context(), &api.Session{ID: "parent", WorkspacePath: "/tmp/proj"}, surfaceReader(t, tc.surface, api.SessionModeAgent), promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutLLMTimeout})
+		n := s.Closeout(t.Context(), &api.Session{ID: "parent", WorkspacePath: "/tmp/proj"}, surfaceReader(t, tc.surface, api.SessionModeAgent), promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutLLMTimeout})
+		if r.name != tc.stem {
+			t.Fatalf("%s: Closeout rendered stem %q, want %q", tc.surface, r.name, tc.stem)
+		}
+		if n.SignalID != string(tc.signal) {
+			t.Fatalf("%s: SignalID = %q, want %q", tc.surface, n.SignalID, tc.signal)
+		}
+		if len(r.reader.Offered()) != 0 || len(r.reader.Requestable()) != 0 {
+			t.Fatalf("%s: forced closeout reader offered=%v requestable=%v, want restricted tools", tc.surface, r.reader.Offered(), r.reader.Requestable())
+		}
 		raw, _, err := (prompts.BundledLayout{}).ReadBundled(tc.pack)
 		testutil.FailErr(t, "read bundled template "+tc.stem, err)
 		reads := map[string]bool{}
@@ -149,6 +162,17 @@ func TestForcedFinalTurnKicksReadWhatCloseoutSends(t *testing.T) {
 			if !reads[name] {
 				t.Errorf("%s is sent %q and does not read it", tc.stem, name)
 			}
+		}
+
+		// Verify the real renderer succeeds with the selected anchor and restricted tools.
+		realSvc := New(turnload.NewLedger(), nil)
+		realSvc.SetPrompts(realEngine)
+		realSvc.SetSurface(fixedSurface(tc.surface))
+		rendered := realSvc.Closeout(t.Context(), &api.Session{ID: "parent", WorkspacePath: "/tmp/proj"}, surfaceReader(t, tc.surface, api.SessionModeAgent), promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutLLMTimeout})
+		// Without a reader the kick is its bare marker; a rendered one carries its guidance below it.
+		body := strings.TrimSpace(strings.TrimPrefix(rendered.Content, "[host:"+tc.stem+"]"))
+		if rendered.SignalID != string(tc.signal) || body == "" {
+			t.Fatalf("%s: real renderer nudge = %+v, want rendered guidance for %s", tc.surface, rendered, tc.signal)
 		}
 	}
 }

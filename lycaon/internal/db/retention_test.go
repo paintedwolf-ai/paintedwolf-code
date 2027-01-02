@@ -41,10 +41,20 @@ VALUES ('message', 'entry', 'child', 'user', 'retained history', 'user', 'user',
 `, testdbseed.DefaultProjectID, old, old, old, old, old)
 	testutil.FailErr(t, "seed retained workflow transcript", err)
 
+	_, err = database.ExecContext(ctx, `
+INSERT INTO source_file_requests(id,project_id,person_id,operation,method,uri,body,input_digest,root_scope,state,phase,created_at,updated_at,completed_at)
+VALUES('expired-control',?,(SELECT id FROM people WHERE role='owner'),'deleteProjectSource','DELETE','/source',X'','digest','root','completed','preserving',?,?,?)
+`, testdbseed.DefaultProjectID, old, old, old)
+	testutil.FailErr(t, "seed expired control receipt", err)
+
 	cfg := DefaultRetention()
+	cfg.Enabled = true
 	cfg.IncrementalVacuumMinFreelistPages = 9999
 	_, err = RunMaintenancePass(ctx, database, cfg, true)
 	testutil.FailErr(t, "maintenance pass", err)
+	if rowExists(t, database, "SELECT 1 FROM source_file_requests WHERE id = ?", "expired-control") {
+		t.Fatal("active retention did not expire control receipt")
+	}
 	for table, id := range map[string]string{"sessions": "child", "worker_jobs": "job", "code_scans": "scan", "security_full_passes": "pass", "workflow_runs": "run", "session_entries": "entry", "messages": "message"} {
 		if !rowExists(t, database, "SELECT 1 FROM "+table+" WHERE id = ?", id) {
 			t.Fatalf("%s history row %s was aged out", table, id)
@@ -384,4 +394,44 @@ func TestMaintenanceWaitsForQuietWritesWithoutAbandoningItsWake(t *testing.T) {
 			t.Fatalf("stop waiting maintenance: %v", err)
 		}
 	})
+}
+
+func TestPurgeAgedBlobFindingsDeletesOnlyFullKeyWithinBatch(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	now := time.Now().UTC()
+	old1 := timelayout.Format(now.Add(-40 * 24 * time.Hour))
+	old2 := timelayout.Format(now.Add(-35 * 24 * time.Hour))
+	fresh := timelayout.Format(now.Add(-time.Hour))
+
+	for _, row := range []struct {
+		path string
+		at   string
+	}{
+		{path: "a/old-first.go", at: old1},
+		{path: "b/old-second.go", at: old2},
+		{path: "c/fresh.go", at: fresh},
+	} {
+		_, err := database.ExecContext(ctx,
+			`INSERT INTO scan_blob_findings (execution_fingerprint, content_id, target_path, findings_json, created_at) VALUES ('fp-1', 'blob-1', ?, '[]', ?)`,
+			row.path, row.at,
+		)
+		testutil.FailErr(t, "seed scan_blob_findings "+row.path, err)
+	}
+
+	deleted, err := purgeAgedBlobFindings(ctx, database, now, 30*24*time.Hour, 1)
+	testutil.FailErr(t, "purge aged blob findings", err)
+	if deleted != 1 {
+		t.Fatalf("deleted rows = %d, want 1", deleted)
+	}
+
+	if rowExists(t, database, `SELECT 1 FROM scan_blob_findings WHERE execution_fingerprint = 'fp-1' AND content_id = 'blob-1' AND target_path = 'a/old-first.go'`) {
+		t.Fatal("oldest expired path a/old-first.go was not deleted")
+	}
+	if !rowExists(t, database, `SELECT 1 FROM scan_blob_findings WHERE execution_fingerprint = 'fp-1' AND content_id = 'blob-1' AND target_path = 'b/old-second.go'`) {
+		t.Fatal("second expired path b/old-second.go exceeded batch limit of 1")
+	}
+	if !rowExists(t, database, `SELECT 1 FROM scan_blob_findings WHERE execution_fingerprint = 'fp-1' AND content_id = 'blob-1' AND target_path = 'c/fresh.go'`) {
+		t.Fatal("fresh path c/fresh.go sharing the same content was deleted")
+	}
 }

@@ -33,23 +33,28 @@ func typeShape(tree *workingTree, inv *inventory, id string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("parse shape source: %w", err)
 		}
-		imports := canonicalShapeImports(parsed)
-		before := len(declarations)
+		importCtx := parseShapeImports(parsed)
 		for _, declaration := range parsed.Decls {
 			switch decl := declaration.(type) {
 			case *ast.GenDecl:
 				for _, spec := range decl.Specs {
 					named, ok := spec.(*ast.TypeSpec)
 					if ok && named.Name.Name == name {
+						extra := importCtx.rewriteAndContext(named)
 						value, err := shapeText(fset, named)
 						if err != nil {
 							return "", err
 						}
-						declarations = append(declarations, "type:"+value)
+						entry := "type:" + value
+						if extra != "" {
+							entry += "\nimports:" + extra
+						}
+						declarations = append(declarations, entry)
 					}
 				}
 			case *ast.FuncDecl:
 				if decl.Recv != nil && receiverName(decl.Recv.List[0].Type) == name {
+					extra := importCtx.rewriteAndContext(decl.Recv.List[0].Type, decl.Type)
 					value, err := shapeText(fset, decl.Type)
 					if err != nil {
 						return "", err
@@ -58,13 +63,12 @@ func typeShape(tree *workingTree, inv *inventory, id string) (string, error) {
 					if err != nil {
 						return "", err
 					}
-					declarations = append(declarations, receiver+":"+decl.Name.Name+":"+value)
+					entry := receiver + ":" + decl.Name.Name + ":" + value
+					if extra != "" {
+						entry += "\nimports:" + extra
+					}
+					declarations = append(declarations, entry)
 				}
-			}
-		}
-		if imports != "" {
-			for i := before; i < len(declarations); i++ {
-				declarations[i] += "\nimports:" + imports
 			}
 		}
 	}
@@ -98,35 +102,83 @@ func shapeText(fset *token.FileSet, node ast.Node) (string, error) {
 	return string(raw), err
 }
 
+type shapeImportContext struct {
+	byName    map[string]string
+	unaliased []string
+	dot       []string
+}
+
 // Import aliases do not change the dependency represented by a type selector.
-func canonicalShapeImports(file *ast.File) string {
-	imports := map[string]string{}
-	var unaliased []string
+// Only packages referenced by a declaration contribute to its fingerprint;
+// dot imports and unresolved selectors keep the conservative fallback.
+func parseShapeImports(file *ast.File) shapeImportContext {
+	ctx := shapeImportContext{byName: map[string]string{}}
+	counts := map[string]int{}
+	type importEntry struct {
+		name, source string
+	}
+	var entries []importEntry
 	for _, spec := range file.Imports {
 		source, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
 			continue
 		}
-		name := path.Base(source)
 		if spec.Name != nil {
-			name = spec.Name.Name
+			name := spec.Name.Name
+			if name == "_" {
+				continue
+			}
+			if name == "." {
+				ctx.dot = append(ctx.dot, source)
+				continue
+			}
+			entries = append(entries, importEntry{name: name, source: source})
+			counts[name]++
+			continue
 		}
-		if spec.Name == nil || name == "." {
-			unaliased = append(unaliased, source)
-		}
-		imports[name] = fmt.Sprintf("import_%x", sha256.Sum256([]byte(source)))
+		name := path.Base(source)
+		ctx.unaliased = append(ctx.unaliased, source)
+		entries = append(entries, importEntry{name: name, source: source})
+		counts[name]++
 	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
+	for _, entry := range entries {
+		if counts[entry.name] == 1 {
+			ctx.byName[entry.name] = fmt.Sprintf("import_%x", sha256.Sum256([]byte(entry.source)))
+		}
+	}
+	slices.Sort(ctx.unaliased)
+	slices.Sort(ctx.dot)
+	return ctx
+}
+
+func (ctx shapeImportContext) rewriteAndContext(nodes ...ast.Node) string {
+	uncertain := false
+	for _, root := range nodes {
+		ast.Inspect(root, func(node ast.Node) bool {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			qualifier, ok := selector.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if canonical := ctx.byName[qualifier.Name]; canonical != "" {
+				qualifier.Name = canonical
+			} else if !strings.HasPrefix(qualifier.Name, "import_") {
+				uncertain = true
+			}
 			return true
-		}
-		qualifier, ok := selector.X.(*ast.Ident)
-		if ok && imports[qualifier.Name] != "" {
-			qualifier.Name = imports[qualifier.Name]
-		}
-		return true
-	})
-	slices.Sort(unaliased)
-	return strings.Join(unaliased, "\n")
+		})
+	}
+	var extra []string
+	extra = append(extra, ctx.dot...)
+	if uncertain {
+		extra = append(extra, ctx.unaliased...)
+	}
+	if len(extra) == 0 {
+		return ""
+	}
+	slices.Sort(extra)
+	return strings.Join(slices.Compact(extra), "\n")
 }

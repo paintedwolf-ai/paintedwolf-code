@@ -46,12 +46,12 @@ function messagePage(
 function makeClient(overrides: ClientStubs = {}) {
   return stubClient({
     listSessionMessages: vi.fn().mockResolvedValue(messagePage([], 0)),
-    sendPrompt: vi.fn().mockResolvedValue({
+    sendPrompt: vi.fn(async (_sessionId: string, req: { operation_id: string }) => ({
       status: "queued" as const,
-      operation_id: "op-1",
+      operation_id: req.operation_id,
       message_id: "message-1",
       session_revision: 7,
-    }),
+    })),
     getSession: vi.fn().mockResolvedValue(idleSession),
     getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
     listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
@@ -139,8 +139,43 @@ describe("harness prompt admission", () => {
     const result = window.__harness!.sendPrompt("hello");
     button.disabled = false;
     await vi.advanceTimersByTimeAsync(500);
-    expect(await result).toMatchObject({ ok: true, sent: "hello", messageId: "message-1" });
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(typeof sentOpId).toBe("string");
+    expect(await result).toMatchObject({
+      ok: true,
+      sent: "hello",
+      messageId: "message-1",
+      operationId: sentOpId,
+    });
     expect(submit).toHaveBeenCalledOnce();
+  });
+
+  it("normalizes CRLF prompt text to match the accepted transcript form", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    wireSendButton(button);
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockResolvedValue(
+        messagePage(
+          [{ id: "message-1", role: "user", content: "line1\nline2", seq: 1 }],
+          1,
+        ),
+      );
+
+    const pending = window.__harness!.sendPrompt("line1\r\nline2");
+    await vi.advanceTimersByTimeAsync(500);
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(await pending).toMatchObject({
+      ok: true,
+      sent: "line1\nline2",
+      messageId: "message-1",
+      operationId: sentOpId,
+    });
+    expect(client.sendPrompt).toHaveBeenCalledWith(
+      "session-1",
+      expect.objectContaining({ text: "line1\nline2" }),
+    );
   });
 
   it("rejects when an identical-text competitor arrives while the intended submission is refused", async () => {
@@ -205,7 +240,15 @@ describe("harness prompt admission", () => {
     document.querySelector('[data-testid="chat-stream"]')!.setAttribute("data-session-id", "session-2");
     resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
     await vi.advanceTimersByTimeAsync(100);
-    expect(await pending).toMatchObject({ ok: false });
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(await pending).toMatchObject({
+      ok: false,
+      phase: "admission",
+      submitted: true,
+      uncertain: true,
+      operationId: sentOpId,
+      messageId: "message-1",
+    });
   });
 
   it("aborts before clicking when the client changes on the same session during baseline read", async () => {
@@ -244,7 +287,15 @@ describe("harness prompt admission", () => {
     setLycaonClientForTest(makeClient());
     resolveAdmission(messagePage([{ id: "message-1", role: "user", content: "hello", seq: 1 }], 1));
     await vi.advanceTimersByTimeAsync(100);
-    expect(await pending).toMatchObject({ ok: false });
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(await pending).toMatchObject({
+      ok: false,
+      phase: "admission",
+      submitted: true,
+      uncertain: true,
+      operationId: sentOpId,
+      messageId: "message-1",
+    });
   });
 
   it("fails boundedly when baseline or admission transcript reads stall without repeating clicks", async () => {
@@ -269,6 +320,93 @@ describe("harness prompt admission", () => {
     await vi.advanceTimersByTimeAsync(5_500);
     expect(await stalledAdmission).toMatchObject({ ok: false });
     expect(clicks).toEqual([1]);
+  });
+
+  it("returns structured failure when baseline transcript read rejects before clicking", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks = vi.fn();
+    wireSendButton(button, clicks);
+    vi.mocked(client.listSessionMessages).mockRejectedValueOnce(new Error("transcript read failed"));
+
+    const result = await window.__harness!.sendPrompt("hello");
+    expect(result).toMatchObject({
+      ok: false,
+      phase: "baseline",
+      submitted: false,
+    });
+    expect(result).not.toHaveProperty("uncertain", true);
+    expect(clicks).not.toHaveBeenCalled();
+    expect(client.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("returns structured uncertain admission when post-click transcript read rejects without retrying the click", async () => {
+    const button = document.querySelector("button")!;
+    button.disabled = false;
+    const clicks = vi.fn();
+    wireSendButton(button, clicks);
+    vi.mocked(client.listSessionMessages)
+      .mockResolvedValueOnce(messagePage([], 0))
+      .mockRejectedValueOnce(new Error("admission transcript read failed"));
+
+    const pending = window.__harness!.sendPrompt("hello");
+    await vi.advanceTimersByTimeAsync(200);
+    const result = await pending;
+    const sentOpId = vi.mocked(client.sendPrompt).mock.calls[0]?.[1]?.operation_id;
+    expect(result).toMatchObject({
+      ok: false,
+      phase: "admission",
+      submitted: true,
+      uncertain: true,
+      operationId: sentOpId,
+      messageId: "message-1",
+    });
+    expect(clicks).toHaveBeenCalledOnce();
+    expect(client.sendPrompt).toHaveBeenCalledOnce();
+  });
+
+  it("carries the active session_id on llm.pending and llm.respond and refuses mismatched sessions", async () => {
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/harness/llm/pending")) {
+        return new Response(
+          JSON.stringify({ pending: true, id: "req-1", session_id: "session-1" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const pending = await window.__harness!.llm.pending(2_500);
+      expect(pending).toMatchObject({ pending: true, id: "req-1", session_id: "session-1" });
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+        "/harness/llm/pending?wait=2500&session_id=session-1",
+      );
+
+      const replied = await window.__harness!.llm.respond({ text: "ok" });
+      expect(replied).toMatchObject({ ok: true });
+      expect(String(fetchSpy.mock.calls[1]?.[0])).toContain(
+        "/harness/llm/pending?wait=0&session_id=session-1",
+      );
+      expect(String(fetchSpy.mock.calls[2]?.[0])).toContain("/harness/llm/respond");
+
+      // Mismatched session_id from backend must not be answered.
+      fetchSpy.mockImplementationOnce(async () =>
+        new Response(
+          JSON.stringify({ pending: true, id: "req-other", session_id: "session-other" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const refused = await window.__harness!.llm.respond({ text: "wrong session" });
+      expect(refused).toMatchObject({ ok: false });
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("paginates past 100 competing messages to find the accepted message_id", async () => {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,6 +29,7 @@ type sessionSleep struct {
 	timerGeneration  uint64
 	waitThisTurn     bool
 	waitTriggers     []WaitTrigger
+	conditions       []awaitstore.Condition
 	processHandles   []string
 	workerHandles    []string
 	watchHandles     []string
@@ -85,6 +87,7 @@ type sleepArm struct {
 	untilComplete  bool
 	reason         string
 	triggers       []WaitTrigger
+	conditions     []awaitstore.Condition
 	processHandles []string
 	workerHandles  []string
 	watchHandles   []string
@@ -110,6 +113,7 @@ func (st *sessionSleep) armLocked() sleepArm {
 	return sleepArm{
 		until: st.until, untilComplete: st.untilComplete, reason: st.reason,
 		triggers:       append([]WaitTrigger(nil), st.waitTriggers...),
+		conditions:     cloneConditions(st.conditions),
 		processHandles: append([]string(nil), st.processHandles...),
 		workerHandles:  append([]string(nil), st.workerHandles...),
 		watchHandles:   append([]string(nil), st.watchHandles...),

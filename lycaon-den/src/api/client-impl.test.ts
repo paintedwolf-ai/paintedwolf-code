@@ -97,6 +97,49 @@ describe("concurrent GET requests", () => {
     expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
 
+  it("bypasses and evicts superseded GET flights without breaking newer same-generation coalescing", async () => {
+    let resolveGen1!: (response: Response) => void;
+    let resolveGen2!: (response: Response) => void;
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => { resolveGen1 = resolve; });
+      }
+      if (calls === 3) {
+        return new Promise<Response>((resolve) => { resolveGen2 = resolve; });
+      }
+      return Promise.resolve(jsonResponse({ scope: "global", session_spend_ceiling_nano_usd: calls * 100 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+
+    // Generation 1: ordinary same-generation GETs coalesce.
+    const gen1a = client.getLimitsSettings();
+    const gen1b = client.getLimitsSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Post-invalidation read bypasses getFlights and evicts generation 1.
+    const fresh = await client.getLimitsSettings(undefined, { bypassSharedRead: true });
+    expect(fresh.session_spend_ceiling_nano_usd).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Generation 2 opens a new shared flight while generation 1 is still pending.
+    const gen2a = client.getLimitsSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Settling generation 1 must not delete generation 2's flight entry.
+    resolveGen1(jsonResponse({ scope: "global", session_spend_ceiling_nano_usd: 100 }));
+    expect((await Promise.all([gen1a, gen1b])).map((r) => r.session_spend_ceiling_nano_usd)).toEqual([100, 100]);
+
+    // A second generation-2 reader still coalesces onto gen2a.
+    const gen2b = client.getLimitsSettings();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    resolveGen2(jsonResponse({ scope: "global", session_spend_ceiling_nano_usd: 300 }));
+    expect((await Promise.all([gen2a, gen2b])).map((r) => r.session_spend_ceiling_nano_usd)).toEqual([300, 300]);
+  });
+
   it("never deduplicates writes", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ id: "s1" }));
     vi.stubGlobal("fetch", fetchMock);
@@ -148,19 +191,38 @@ describe("detachProjectRoot", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends the explicit force query only for confirmed removal", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     const client = createLycaonClient({
       baseUrl: "http://127.0.0.1:8787",
       apiToken: "token",
     });
 
+    await expect(client.detachProjectRoot("p1", "r1")).resolves.toBeUndefined();
+    await expect(client.detachProjectRoot("p1", "r1", { force: false })).resolves.toBeUndefined();
     await expect(client.detachProjectRoot("p1", "r1", { force: true })).resolves.toBeUndefined();
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true",
-    );
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE" });
+    await expect(
+      client.detachProjectRoot("p1", "r1", {
+        force: true,
+        dependentsDigest: "abc123",
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [
+        url,
+        (init as RequestInit | undefined)?.method,
+      ]),
+    ).toEqual([
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1", "DELETE"],
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=false", "DELETE"],
+      ["http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true", "DELETE"],
+      [
+        "http://127.0.0.1:8787/v1/projects/p1/roots/r1?force=true&dependents_digest=abc123",
+        "DELETE",
+      ],
+    ]);
   });
 });
 
@@ -205,5 +267,60 @@ describe("review comparison selectors", () => {
     expect(reviewed.get("reviewed_through_ordinal")).toBe("4");
     expect(reviewed.has("baseline")).toBe(false);
     expect(reviewed.has("presentation_after_ordinal")).toBe(false);
+  });
+});
+
+describe("cancelProjectRemoval", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends DELETE and decodes the removal result from HTTP 202", async () => {
+    const acceptedBody = {
+      operation_id: "op1",
+      project_id: "p1",
+      project_state: "unknown",
+      cleanup_state: "not_requested",
+      extensions: [],
+      reason: "",
+      failure_code: "",
+      documents: 0,
+      sessions: 0,
+      workers: 0,
+      overlays: 0,
+      progress: { phase: "preparing", completed: 0, total: 1 },
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse(acceptedBody, 202),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "token",
+    });
+
+    const result = await client.cancelProjectRemoval("p1", "op1");
+    expect(result).toEqual(acceptedBody);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("http://127.0.0.1:8787/v1/projects/p1/removals/op1");
+    expect(init?.method).toBe("DELETE");
+  });
+});
+
+describe("deleteSession", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the background commands the person reviewed", async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+
+    await client.deleteSession("s1", { backgroundAdmission: "reviewed", expectedBackgroundProcesses: ["proc-1", "proc-2"] });
+    await client.deleteSession("s2", { backgroundAdmission: "uncertain" });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "http://127.0.0.1:8787/v1/sessions/s1?background_admission=reviewed&expected_background_processes=proc-1&expected_background_processes=proc-2",
+      "http://127.0.0.1:8787/v1/sessions/s2?background_admission=uncertain",
+    ]);
   });
 });

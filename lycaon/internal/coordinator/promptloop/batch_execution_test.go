@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,17 +117,42 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	if len(history) < 5 {
 		t.Fatalf("history len = %d want assistant + 4 tool rows", len(history))
 	}
+	// Mutate original input args (including nested scope) to prove persisted snapshots are independent.
+	for _, tc := range history[0].ToolCalls[:3] {
+		tc.Args["prompt"] = "mutated"
+		scope := tc.Args["scope"].(map[string]any)
+		scope["paths"].([]any)[0] = "mutated/**"
+		scope["paths"] = []any{"mutated/**"}
+	}
+	wantByCall := map[string]string{
+		"tc1": "src/a/**",
+		"tc2": "src/b/**",
+		"tc3": "src/c/**",
+	}
+	seenCalls := map[string]bool{}
 	for _, msg := range appended {
-		if msg.Role != api.MessageRoleTool || !strings.Contains(msg.Content, `"status":"enqueued"`) {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil || msg.ToolResult.Tool != "task" {
 			continue
 		}
-		if msg.ToolResult == nil ||
-			strings.TrimSpace(msg.ToolResult.Tool) == "" ||
-			strings.TrimSpace(msg.ToolResult.ToolCallID) == "" ||
-			strings.TrimSpace(msg.ToolResult.AssistantMessageID) == "" ||
-			msg.ToolResult.ToolArgs == nil {
-			t.Fatalf("task result missing immutable call snapshot: %+v", msg)
+		if msg.ToolResult.AssistantMessageID != assistantID {
+			t.Fatalf("task %q assistant_message_id = %q, want %q", msg.ToolResult.ToolCallID, msg.ToolResult.AssistantMessageID, assistantID)
 		}
+		wantPath, ok := wantByCall[msg.ToolResult.ToolCallID]
+		if !ok {
+			t.Fatalf("unexpected task call_id %q", msg.ToolResult.ToolCallID)
+		}
+		if seenCalls[msg.ToolResult.ToolCallID] {
+			t.Fatalf("duplicate task call_id %q", msg.ToolResult.ToolCallID)
+		}
+		seenCalls[msg.ToolResult.ToolCallID] = true
+		scope, _ := msg.ToolResult.ToolArgs["scope"].(map[string]any)
+		paths, _ := scope["paths"].([]any)
+		if !slices.Equal(paths, []any{wantPath}) {
+			t.Fatalf("task %q persisted scope.paths = %v, want [%q]", msg.ToolResult.ToolCallID, paths, wantPath)
+		}
+	}
+	if len(seenCalls) != 3 {
+		t.Fatalf("persisted distinct task results = %v, want tc1, tc2, tc3", seenCalls)
 	}
 }
 

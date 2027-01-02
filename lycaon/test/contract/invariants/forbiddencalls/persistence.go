@@ -23,7 +23,7 @@ var persistence = []invariants.Invariant{{
 					return
 				}
 				if param, status := r.StringValue(f, r.Argument(call, 1), invariants.AcceptUse("dynamic parameter names come from generic readers")); status == invariants.StringConstant && contains(compositeIDParams, param) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
 				}
 			}, urlParam)
 		}
@@ -41,7 +41,7 @@ var persistence = []invariants.Invariant{{
 				}
 				if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
 					if name := invariants.CalleeName(call); name == "Exec" || name == "ExecContext" {
-						r.ReportAt(assign.Pos(), f.Site(assign.Pos()), "%s result discarded; return it or hand it to a seam that counts and logs", name)
+						r.ReportAt(assign.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(assign.Pos())}, "%s result discarded; return it or hand it to a seam that counts and logs", name)
 					}
 				}
 				return true
@@ -65,7 +65,7 @@ var serveWiring = []invariants.Invariant{{
 			if id, ok := r.Qualified(f, lit.Type); ok && id.Is("github.com/lycaon/lycaon/internal/webresearch", "WarmRunner") {
 				found++
 				if !setsField(lit, "Live") {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "WarmRunner must set Live so scheduled warming runs only while the app is in use")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "WarmRunner must set Live so scheduled warming runs only while the app is in use")
 				}
 			}
 			return true
@@ -99,7 +99,7 @@ var projectFiles = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				for _, assertion := range sourceRecorderAssertions(fn.Body) {
-					r.ReportAt(assertion.Pos(), f.Site(assertion.Pos()), "type-asserts the source recorder; take the port explicitly")
+					r.ReportAt(assertion.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(assertion.Pos())}, "type-asserts the source recorder; take the port explicitly")
 				}
 			})
 		}
@@ -161,7 +161,7 @@ var wireQueries = []invariants.Invariant{{
 				arg := r.Argument(call, len(call.Args)-2)
 				field, status := r.StringValue(f, arg, invariants.AcceptUse("validators forward the field selected at runtime"))
 				if status == invariants.StringConstant && !snakeCaseField.MatchString(field) {
-					r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "query diagnostic must identify one snake_case field, got %q", field)
+					r.ReportAt(arg.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(arg.Pos())}, "query diagnostic must identify one snake_case field, got %q", field)
 				}
 			}, invalid)
 		}
@@ -177,19 +177,8 @@ var wireQueries = []invariants.Invariant{{
 				if len(call.Args) != 1 {
 					return
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return
-				}
-				query, ok := sel.X.(*ast.CallExpr)
-				if !ok {
-					return
-				}
-				if qres := r.ResolveCall(f, query); !qres.IsResolved() || !qres.Object.IsMethod("net/url", "URL", "Query") {
-					return
-				}
 				if key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("only fixed query keys identify a retired spelling")); status == invariants.StringConstant && contains([]string{"project", "project_dir", "session"}, key) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "URL.Query().Get(%q); use project_id or session_id", key)
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "URL.Query().Get(%q); use project_id or session_id", key)
 				}
 			}, valuesGet)
 		}

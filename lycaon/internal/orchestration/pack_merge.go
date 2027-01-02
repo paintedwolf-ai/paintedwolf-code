@@ -39,6 +39,7 @@ func mergeFirstValid(results []packLegResult) (string, error) {
 func mergeConsensus(results []packLegResult) (string, error) {
 	counts := make(map[string]int)
 	originals := make(map[string]string)
+	order := make([]string, 0, len(results))
 	successes := 0
 	for _, r := range results {
 		if r.Failed {
@@ -53,15 +54,23 @@ func mergeConsensus(results []packLegResult) (string, error) {
 		counts[norm]++
 		if _, ok := originals[norm]; !ok {
 			originals[norm] = out
+			order = append(order, norm)
 		}
 	}
 	if successes < 2 {
 		return "", fmt.Errorf("pack consensus: insufficient successful outputs")
 	}
-	for norm, count := range counts {
-		if count >= 2 {
-			return originals[norm], nil
+	// Pick the group with the most votes (minimum 2); break ties by first appearance.
+	bestNorm := ""
+	bestCount := 1
+	for _, norm := range order {
+		if count := counts[norm]; count > bestCount {
+			bestNorm = norm
+			bestCount = count
 		}
+	}
+	if bestNorm != "" {
+		return originals[bestNorm], nil
 	}
 	return "", fmt.Errorf("pack consensus: no agreement")
 }

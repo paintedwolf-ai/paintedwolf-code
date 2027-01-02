@@ -57,13 +57,17 @@ func (c *sharedCompaction) run(ctx context.Context, s *indexStore, pin *Generati
 		m.compactionAttempts.Add(1)
 	}
 	var thaw func()
+	defer func() {
+		if thaw != nil {
+			thaw()
+		}
+	}()
 	var err error
 	if freezeBeforeCopy || len(pin.value.segments) >= maxPublishedSegments-1 {
 		thaw, err = s.freezeStructurePublication(ctx)
 		if err != nil {
 			return 0, err
 		}
-		defer thaw()
 	}
 	work, err := newStructuralCompaction(ctx, s, pin.value)
 	if err != nil {
@@ -75,7 +79,6 @@ func (c *sharedCompaction) run(ctx context.Context, s *indexStore, pin *Generati
 		if err != nil {
 			return 0, err
 		}
-		defer thaw()
 	}
 	caught, err := work.catchUp(ctx)
 	if err != nil {
@@ -101,13 +104,18 @@ func (c *sharedCompaction) run(ctx context.Context, s *indexStore, pin *Generati
 		compacted.close()
 		return 0, err
 	}
-	defer release()
 	replacement, err := s.installCompaction(ctx, source, compacted)
+	release()
+	if thaw != nil {
+		thaw()
+		thaw = nil
+	}
 	if err != nil || replacement == nil {
 		return 0, err
 	}
 	gen := replacement.Generation
 	replacement.Release()
+	s.stores.Directories.navigationChanged(s.root)
 	return gen, nil
 }
 
@@ -131,7 +139,6 @@ func (s *indexStore) installCompaction(ctx context.Context, expected, compacted 
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionInstalls.Add(1)
 	}
-	s.stores.Directories.navigationChanged(s.root)
 	return replacement, nil
 }
 

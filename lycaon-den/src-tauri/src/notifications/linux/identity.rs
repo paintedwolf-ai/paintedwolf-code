@@ -10,6 +10,7 @@ pub(super) struct Delivered {
 struct Entry {
     session_id: Option<String>,
     activation_token: Option<String>,
+    canceling: bool,
 }
 
 impl Delivered {
@@ -44,25 +45,24 @@ impl Delivered {
             Entry {
                 session_id: session,
                 activation_token: None,
+                canceling: false,
             },
         );
         Ok(())
     }
 
     pub(super) fn cancel(&mut self, sessions: &[String]) -> Vec<u32> {
-        let ids: Vec<_> = self
-            .entries
-            .iter()
-            .filter_map(|(id, entry)| {
-                entry
-                    .session_id
-                    .as_ref()
-                    .filter(|session| sessions.contains(session))
-                    .map(|_| *id)
-            })
-            .collect();
-        for id in &ids {
-            self.entries.remove(id);
+        let mut ids = Vec::new();
+        for (id, entry) in &mut self.entries {
+            if entry
+                .session_id
+                .as_ref()
+                .is_some_and(|session| sessions.contains(session))
+            {
+                entry.canceling = true;
+                entry.activation_token = None;
+                ids.push(*id);
+            }
         }
         ids
     }
@@ -74,7 +74,9 @@ impl Delivered {
     pub(super) fn token(&mut self, id: u32, token: String) {
         if token.len() <= 4096 && !token.contains(['\0', '\r', '\n']) {
             if let Some(entry) = self.entries.get_mut(&id) {
-                entry.activation_token = Some(token);
+                if !entry.canceling {
+                    entry.activation_token = Some(token);
+                }
             }
         }
     }
@@ -85,6 +87,9 @@ impl Delivered {
         action: &str,
     ) -> Option<(Option<String>, Option<String>)> {
         if action != "default" {
+            return None;
+        }
+        if self.entries.get(&id).is_some_and(|entry| entry.canceling) {
             return None;
         }
         self.entries

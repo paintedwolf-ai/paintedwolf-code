@@ -30,7 +30,7 @@ type Workers interface {
 	List(context.Context, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 type WorkerAbort interface {
-	AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error
+	AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error
 }
 type Stops interface {
 	Abort(context.Context, string, string) error
@@ -43,9 +43,10 @@ type Admission interface {
 	MaybePromote(context.Context, string)
 }
 
-// Prompts tells whether a chat has a person's message that the host will still run.
+// Prompts tells whether a chat has a person's message that the host will still
+// run or has not closed.
 type Prompts interface {
-	PromptPending(context.Context, string) (bool, error)
+	PromptOpen(context.Context, string) (bool, error)
 }
 type Batch interface{ Reconcile(context.Context, string) }
 type Instructions interface {
@@ -78,6 +79,7 @@ type Service struct {
 	overlayPromoter           OverlayPromoter
 	rootHistory               *projectroot.History
 	pendingRootBaselines      sync.Map
+	reassignedFromRoot        sync.Map
 	lastSessionPosture        sync.Map
 	pendingPostureBaselines   sync.Map
 	lastSessionExternalHidden sync.Map

@@ -135,8 +135,7 @@ func captureLLMStream(ctx context.Context, providerID string, profile providerpr
 			if len(chunk.ToolArgsDiagnostics) > 0 {
 				toolArgsDiags = chunk.ToolArgsDiagnostics
 			}
-			if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 ||
-				chunk.Usage.CacheReadInputTokens > 0 || chunk.Usage.CacheCreationInputTokens > 0 {
+			if chunk.Usage.Reported() {
 				usage = observability.LLMUsageCapture{
 					PromptTokens:               chunk.Usage.PromptTokens,
 					CompletionTokens:           chunk.Usage.CompletionTokens,
@@ -199,12 +198,13 @@ func logStreamCapture(providerID string, req modelcall.CompletionRequest, start 
 }
 
 func captureCommandGuidance(in *modelcall.CommandGuidanceDebug) *observability.LLMCommandGuidanceCapture {
-	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0) {
+	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0 && in.Error == "") {
 		return nil
 	}
 	return &observability.LLMCommandGuidanceCapture{
 		Templates: append([]string(nil), in.Templates...),
 		Facts:     in.Facts,
+		Error:     in.Error,
 	}
 }
 

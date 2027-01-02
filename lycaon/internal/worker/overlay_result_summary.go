@@ -31,40 +31,6 @@ const (
 	MaxRejectPathListBytes = 2048
 )
 
-// OverlayToolResult is the bounded model-facing projection of preview_overlay
-// and promote_overlay results.
-type OverlayToolResult struct {
-	ResultHandle              string                               `json:"result_handle"`
-	Mode                      string                               `json:"mode"`
-	Status                    api.WorkerMergeStatus                `json:"merge_status,omitempty"`
-	StatusCounts              map[api.WorkerPromotePathOutcome]int `json:"status_counts,omitempty"`
-	FileStatusCounts          map[api.WorkerPromotePathOutcome]int `json:"file_status_counts,omitempty"`
-	DirStatusCounts           map[api.WorkerPromotePathOutcome]int `json:"dir_status_counts,omitempty"`
-	SiblingsUnread            *api.WorkerSiblingsUnread            `json:"siblings_unread,omitempty"`
-	PromoteOrder              api.WorkerPromoteOrderKind           `json:"promote_order,omitempty"`
-	PromoteAfter              []string                             `json:"promote_after,omitempty"`
-	PromoteAfterOmitted       int                                  `json:"promote_after_omitted,omitempty"`
-	BlockedBy                 []string                             `json:"blocked_by,omitempty"`
-	BlockedByOmitted          int                                  `json:"blocked_by_omitted,omitempty"`
-	OverlapOverlayIDs         []string                             `json:"overlap_overlay_ids,omitempty"`
-	OverlapOverlayIDsOmitted  int                                  `json:"overlap_overlay_ids_omitted,omitempty"`
-	SourceEvidence            *api.WorkerSourceEvidence            `json:"source_evidence,omitempty"`
-	SourceEvidenceRefsOmitted int                                  `json:"source_evidence_refs_omitted,omitempty"`
-	SpillPath                 string                               `json:"spill_path,omitempty"`
-	Error                     string                               `json:"error,omitempty"`
-
-	Changed *api.ChangedPathSummary `json:"changed,omitempty"`
-
-	NotClean        []api.WorkerPromotePathStatus `json:"not_clean,omitempty"`
-	NotCleanOmitted int                           `json:"not_clean_omitted,omitempty"`
-
-	ConflictDigest        []api.WorkerPromoteConflictDigest `json:"conflict_digest,omitempty"`
-	ConflictDigestOmitted int                               `json:"conflict_digest_omitted,omitempty"`
-
-	ReadyResolutions        []api.WorkerReadyResolution `json:"ready_resolutions,omitempty"`
-	ReadyResolutionsOmitted int                         `json:"ready_resolutions_omitted,omitempty"`
-}
-
 // PromotePathManifestRow is one physical line in promote-spills/<id>.paths.
 type PromotePathManifestRow struct {
 	Outcome api.WorkerPromotePathOutcome
@@ -95,7 +61,7 @@ func nextPromoteSpillID(base string) string {
 // model-facing summary (<= MaxOverlayResultBytes) in priority order, writing
 // unique per-call promote-spills/<id>.json and promote-spills/<id>.paths
 // whenever anything is omitted or a spill was already attached.
-func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, error) {
+func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayToolResult, error) {
 	spillKey := strings.TrimSpace(out.JobID)
 	if spillKey == "" {
 		spillKey = strings.TrimSpace(out.ResultHandle)
@@ -114,12 +80,12 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	pathStatuses := effectivePathStatuses(out)
 	changedEntries, err := effectiveChangedEntries(out)
 	if err != nil {
-		return OverlayToolResult{}, err
+		return tooloutput.OverlayToolResult{}, err
 	}
 	statusCounts, fileStatusCounts, dirStatusCounts := buildStatusCountsByKind(pathStatuses, changedEntries)
 	changedSummary, err := workercompletion.SummarizeChangedEntriesUnder(changedEntries, out.SuggestedPaths, out.FilterFolder)
 	if err != nil {
-		return OverlayToolResult{}, err
+		return tooloutput.OverlayToolResult{}, err
 	}
 	notCleanCandidates := buildNotCleanCandidates(pathStatuses)
 	digestCandidates := out.ConflictDigest
@@ -129,7 +95,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy)
 	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs)
 
-	proj := OverlayToolResult{
+	proj := tooloutput.OverlayToolResult{
 		ResultHandle:             out.ResultHandle,
 		Mode:                     out.Mode,
 		Status:                   out.Status,
@@ -154,7 +120,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		ReadyResolutionsOmitted:  len(readyCandidates),
 	}
 
-	applySpillRefs := func(cand OverlayToolResult) OverlayToolResult {
+	applySpillRefs := func(cand tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
 		need := strings.TrimSpace(out.SpillPath) != "" || hasOverlayOmission(cand)
 		if !need {
 			return cand
@@ -169,11 +135,11 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		return cand
 	}
 
-	fitCandidate := func(cand OverlayToolResult) (OverlayToolResult, int, bool) {
+	fitCandidate := func(cand tooloutput.OverlayToolResult) (tooloutput.OverlayToolResult, int, bool) {
 		withSpill := applySpillRefs(cand)
 		raw, err := json.Marshal(withSpill)
 		if err != nil || len(raw) > MaxOverlayResultBytes {
-			return OverlayToolResult{}, 0, false
+			return tooloutput.OverlayToolResult{}, 0, false
 		}
 		return cand, len(raw), true
 	}
@@ -202,13 +168,13 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 }
 
 func fillOverlayResultPriorities(
-	proj OverlayToolResult,
+	proj tooloutput.OverlayToolResult,
 	curBytes int,
 	notCleanCandidates []api.WorkerPromotePathStatus,
 	digestCandidates []api.WorkerPromoteConflictDigest,
 	readyCandidates []api.WorkerReadyResolution,
-	fitCandidate func(OverlayToolResult) (OverlayToolResult, int, bool),
-) OverlayToolResult {
+	fitCandidate func(tooloutput.OverlayToolResult) (tooloutput.OverlayToolResult, int, bool),
+) tooloutput.OverlayToolResult {
 	// Priority 3: not_clean (conflicts first).
 	for _, row := range notCleanCandidates {
 		if curBytes+24 > MaxOverlayResultBytes {
@@ -264,11 +230,11 @@ func fillOverlayResultPriorities(
 
 func persistOverlayResultSpill(
 	out api.WorkerMergeResult,
-	proj OverlayToolResult,
+	proj tooloutput.OverlayToolResult,
 	hostDataDir, spillID string,
 	pathStatuses []api.WorkerPromotePathStatus,
 	changedEntries []workercompletion.ChangedEntry,
-) (OverlayToolResult, error) {
+) (tooloutput.OverlayToolResult, error) {
 	needSpill := strings.TrimSpace(out.SpillPath) != "" || hasOverlayOmission(proj)
 	if !needSpill {
 		return proj, nil
@@ -339,7 +305,7 @@ func persistOverlayResultSpill(
 	if wroteJSONHere && proj.SpillPath != "" {
 		_ = os.Remove(tooloutput.DiskPath(hostDataDir, proj.SpillPath))
 	}
-	return OverlayToolResult{}, fmt.Errorf("overlay assessment detail could not be written (%s); narrow the preview with path=\"<folder or file>\"", cause)
+	return tooloutput.OverlayToolResult{}, fmt.Errorf("overlay assessment detail could not be written (%s); narrow the preview with path=\"<folder or file>\"", cause)
 }
 
 func spillWriteFailureSummary(jsonErr, pathsErr error) string {
@@ -353,8 +319,8 @@ func spillWriteFailureSummary(jsonErr, pathsErr error) string {
 	}
 }
 
-func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
-	fits := func(p OverlayToolResult) bool {
+func refitOverlayToolResult(proj tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
+	fits := func(p tooloutput.OverlayToolResult) bool {
 		raw, err := json.Marshal(p)
 		return err == nil && len(raw) <= MaxOverlayResultBytes
 	}
@@ -388,14 +354,10 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 			proj.Changed = cp
 		}
 	}
-	proj = shrinkPriority1ToFit(proj, func(p OverlayToolResult) OverlayToolResult { return p })
-	for len(proj.Error) > 64 && !fits(proj) {
-		proj.Error = runeclamp.Clamp(proj.Error, len(proj.Error)/2)
-	}
-	return proj
+	return shrinkPriority1ToFit(proj, func(p tooloutput.OverlayToolResult) tooloutput.OverlayToolResult { return p })
 }
 
-func hasOverlayOmission(p OverlayToolResult) bool {
+func hasOverlayOmission(p tooloutput.OverlayToolResult) bool {
 	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
 		return true
 	}
@@ -405,8 +367,8 @@ func hasOverlayOmission(p OverlayToolResult) bool {
 	return p.NotCleanOmitted > 0 || p.ConflictDigestOmitted > 0 || p.ReadyResolutionsOmitted > 0
 }
 
-func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolResult) OverlayToolResult) OverlayToolResult {
-	fits := func(p OverlayToolResult) bool {
+func shrinkPriority1ToFit(proj tooloutput.OverlayToolResult, applySpill func(tooloutput.OverlayToolResult) tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
+	fits := func(p tooloutput.OverlayToolResult) bool {
 		raw, err := json.Marshal(applySpill(p))
 		return err == nil && len(raw) <= MaxOverlayResultBytes
 	}
@@ -436,6 +398,9 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
 			proj.SourceEvidenceRefsOmitted++
 		}
+	}
+	for len(proj.Error) > 64 && !fits(proj) {
+		proj.Error = runeclamp.CutBytes(proj.Error, len(proj.Error)/2)
 	}
 	return proj
 }

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,6 +247,10 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	if !available || input.Completeness() != report.CompletenessComplete {
 		detail, _ := json.Marshal(input)
 		t.Fatalf("report available=%t completeness=%s input=%s", available, input.Completeness(), detail)
+	}
+	workforce := []report.ReportAgentCount{{Type: "security-reviewer", Legs: 5}, {Type: "skeptic", Legs: 1}, {Type: "web-researcher", Legs: 1}}
+	if input.Workforce == nil || !slices.Equal(input.Workforce.Agents, workforce) {
+		t.Fatalf("report workforce=%+v, want agents %+v", input.Workforce, workforce)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/v1/workflow-runs/"+run.ID+"/report", nil).WithContext(ctx)
 	request.Header.Set("Authorization", "Bearer "+h.APIToken)

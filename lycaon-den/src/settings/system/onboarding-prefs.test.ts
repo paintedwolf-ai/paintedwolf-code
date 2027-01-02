@@ -20,6 +20,11 @@ vi.mock("../../store/app-state-snapshot.ts", () => ({
     recents: [],
     onboarding: state.onboarding,
   }),
+  getPersistedAppStateSnapshot: () => ({
+    version: 1,
+    recents: [],
+    onboarding: state.onboarding,
+  }),
   persistAppState,
 }));
 
@@ -70,6 +75,28 @@ describe("onboarding prefs durability", () => {
     state.resolveWrite?.();
     await saving;
     expect(firstRunSetupCompletedPref()).toBe(true);
+    expect(localModelOnboardingCompletedPref()).toBe(false);
+  });
+
+  it("leaves setup incomplete when saving fails and completes once a retry succeeds", async () => {
+    persistAppState.mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(completeFirstRunSetup()).rejects.toThrow("disk full");
+    expect(firstRunSetupCompletedPref()).toBe(false);
+
+    const retry = completeFirstRunSetup();
+    state.resolveWrite?.();
+    await retry;
+    expect(firstRunSetupCompletedPref()).toBe(true);
+
+    await completeFirstRunSetup();
+    expect(persistAppState).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves local model onboarding incomplete when saving fails", async () => {
+    persistAppState.mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(completeLocalModelOnboarding()).rejects.toThrow("disk full");
     expect(localModelOnboardingCompletedPref()).toBe(false);
   });
 });

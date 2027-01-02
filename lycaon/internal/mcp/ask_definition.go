@@ -15,6 +15,28 @@ func mcpDefinitionUnavailable(providerID, toolName string) *toolrejection.ToolRe
 	}
 }
 
+func mcpDefinitionChanged(providerID, toolName string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.McpConsentStateUnavailable,
+		Data: map[string]any{
+			"provider": providerID,
+			"tool":     toolName,
+			"reason":   "definition_changed",
+		},
+	}
+}
+
+func mcpToolRemoved(providerID, toolName string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.McpConsentStateUnavailable,
+		Data: map[string]any{
+			"provider": providerID,
+			"tool":     toolName,
+			"reason":   "tool_removed",
+		},
+	}
+}
+
 func askModeMCPReadOnlyReject(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
 		Code: policycode.SessionAskModeActive,
@@ -62,13 +84,16 @@ func (r *ToolCalls) verifyAskDefinition(ctx context.Context, scope CallScope, en
 			return nil, askModeMCPReadOnlyReject(entry.ID, name)
 		}
 		got, err := toolDefinitionFingerprint(observed)
-		if err != nil || got != want {
-			break
+		if err != nil {
+			return nil, mcpDefinitionUnavailable(entry.ID, name)
+		}
+		if got != want {
+			return nil, mcpDefinitionChanged(entry.ID, name)
 		}
 		if err := r.Tools.acceptToolDefinition(entry.ID, name); err == nil {
 			return session, nil
 		}
-		break
+		return nil, mcpDefinitionUnavailable(entry.ID, name)
 	}
-	return nil, mcpDefinitionUnavailable(entry.ID, name)
+	return nil, mcpToolRemoved(entry.ID, name)
 }

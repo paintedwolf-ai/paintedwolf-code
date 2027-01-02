@@ -82,17 +82,18 @@ func TestWalkedSearchRecordsOnlyMatchingFiles(t *testing.T) {
 	}
 	s := newProgramHost(t, gate.PostureBalanced).program(t, "rg -l needle '"+outside+"'", "")
 	runCommandApprovingAll(t, s)
-	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || strings.Count(outcome.Stdout, "\n") != 2 {
+	outcome := s.outcome(t, "program-1")
+	if outcome.Status != 0 || strings.Count(outcome.Stdout, "\n") != 2 || !strings.Contains(outcome.Stdout, "f017.txt") || !strings.Contains(outcome.Stdout, "f160.txt") {
 		t.Fatalf("walked search = %+v", outcome)
 	}
-	if read := s.readFiles(t); read != 2 {
-		t.Fatalf("chat file reads = %d, want only the 2 matching files", read)
+	if names := s.readFileNames(t); len(names) != 2 || names[0] != "f017.txt" || names[1] != "f160.txt" {
+		t.Fatalf("chat read files = %v, want [f017.txt f160.txt]", names)
 	}
 }
 
 // runCommandApprovingAll runs the program, answering every approval card with
-// its recommended option.
-func runCommandApprovingAll(t *testing.T, s *commandProgramSession) []wire.CheckpointEvent {
+// its recommended option. Each review sees a card before it is answered.
+func runCommandApprovingAll(t *testing.T, s *commandProgramSession, reviews ...func(wire.ApprovalPlan)) []wire.CheckpointEvent {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.prompt(t.Context()) }()
@@ -110,6 +111,9 @@ func runCommandApprovingAll(t *testing.T, s *commandProgramSession) []wire.Check
 			return false
 		}
 		for _, checkpoint := range pending {
+			for _, review := range reviews {
+				review(checkpoint.ToolApproval.Plan)
+			}
 			_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, checkpoint.ToolApproval.Plan.RecommendedOptionID)
 			testutil.FailErr(t, "answer approval", err)
 			cards = append(cards, checkpoint)
@@ -126,6 +130,25 @@ func (s *commandProgramSession) readFiles(t *testing.T) int {
 	testutil.FailErr(t, "count read files", s.h.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM source_chat_files WHERE session_id = ? AND read = 1`, s.session).Scan(&read))
 	return read
+}
+
+func (s *commandProgramSession) readFileNames(t *testing.T) []string {
+	t.Helper()
+	rows, err := s.h.DB.QueryContext(t.Context(), `
+		SELECT h.name FROM source_chat_files c
+		JOIN source_head_entries h ON h.file_id = c.file_id
+		WHERE c.session_id = ? AND c.read = 1
+		ORDER BY h.name`, s.session)
+	testutil.FailErr(t, "list read file names", err)
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "scan read file name", rows.Scan(&name))
+		names = append(names, name)
+	}
+	testutil.FailErr(t, "iterate read file names", rows.Err())
+	return names
 }
 
 func (s *commandProgramSession) locationAnchors(t *testing.T) []string {

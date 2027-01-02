@@ -56,15 +56,16 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	if parent == nil {
 		return nil, fmt.Errorf("parent session required")
 	}
-	req.AgentType = strings.TrimSpace(req.AgentType)
-	if req.AgentType == "" {
+	child := NewChild(parent, req.AgentType)
+	if child.AgentType == "" {
 		return nil, fmt.Errorf("agent_type is required")
 	}
-	posture := ChildSessionPosture(parent.Posture, req.AgentType)
 	childReq := api.CreateSessionRequest{
-		ProjectID:       parent.ProjectID,
-		WorkspaceRootID: parent.WorkspaceRootID,
-		Posture:         posture,
+		ProjectID:       child.ProjectID,
+		WorkspaceRootID: child.WorkspaceRootID,
+		Posture:         child.Posture,
+		ProviderID:      child.ProviderID,
+		Model:           child.Model,
 	}
 	var initialMessages []api.Message
 	if strings.TrimSpace(req.Prompt) != "" {
@@ -75,9 +76,9 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 		})
 	}
 	return createSession(ctx, s.core, sessionCreation{
-		ID: uuid.NewString(), OwnerPersonID: parent.OwnerPersonID, ParentID: parent.ID, AgentType: req.AgentType,
+		ID: uuid.NewString(), OwnerPersonID: child.OwnerPersonID, ParentID: child.ParentSessionID, AgentType: child.AgentType,
 		Status: api.SessionStatusIdle, InitialMessages: initialMessages,
-	}, childReq, parent.ProjectID)
+	}, childReq, child.ProjectID)
 }
 
 type sessionCreation struct {

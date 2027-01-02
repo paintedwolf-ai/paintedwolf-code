@@ -45,8 +45,9 @@ func sourceRanges(mappings []toolcontract.StreamSourceMapping) [][4]int64 {
 	return out
 }
 
-// A line window over mapped stdin keeps the producer's source; a byte
-// window may split a character and stays unmapped.
+// A stage that copies whole lines of mapped stdin keeps the producer's source,
+// also beside a printed number. A byte window may split a character and stays
+// unmapped, as does rewritten text.
 func TestHeadAndTailCarryPipedStdinMappings(t *testing.T) {
 	const text = "alpha\nbeta\ngamma\n"
 	for _, c := range []struct {
@@ -56,6 +57,9 @@ func TestHeadAndTailCarryPipedStdinMappings(t *testing.T) {
 		{[]string{"head", "-n", "2"}, [][4]int64{{0, 11, 100, 111}}},
 		{[]string{"tail", "-n", "1"}, [][4]int64{{0, 6, 111, 117}}},
 		{[]string{"head", "-c", "3"}, [][4]int64{}},
+		{[]string{"nl", "-ba"}, [][4]int64{{7, 13, 100, 106}, {20, 25, 106, 111}, {32, 38, 111, 117}}},
+		{[]string{"cat", "-n"}, [][4]int64{{7, 13, 100, 106}, {20, 25, 106, 111}, {32, 38, 111, 117}}},
+		{[]string{"cat", "-E"}, [][4]int64{}},
 	} {
 		h := newHarness(t, nil)
 		memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})

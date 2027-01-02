@@ -11,38 +11,47 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func removeWindowsLinkConditionally(parent *windowsParent, wantSHA string) error {
+func removeWindowsLinkConditionally(parent *windowsParent, req RemoveRequest) (PublicationState, error) {
 	handle, err := ntOpenLeaf(parent.handle, parent.name, windows.DELETE|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		_ = windows.CloseHandle(handle)
-		return err
+		return PublicationNotCommitted, err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
 		_ = windows.CloseHandle(handle)
-		return fmt.Errorf("symbolic link changed before removal")
+		return PublicationNotCommitted, fmt.Errorf("symbolic link changed before removal")
 	}
 	target, err := readWindowsSymlinkTarget(handle)
 	if err != nil {
 		_ = windows.CloseHandle(handle)
-		return err
+		return PublicationNotCommitted, err
 	}
 	digest := sha256.Sum256([]byte(target))
-	if hex.EncodeToString(digest[:]) != wantSHA {
+	if hex.EncodeToString(digest[:]) != req.LinkSHA256 {
 		_ = windows.CloseHandle(handle)
-		return fmt.Errorf("symbolic link changed before removal")
+		return PublicationNotCommitted, fmt.Errorf("symbolic link changed before removal")
+	}
+	if req.BeforeCommit != nil {
+		if err := req.BeforeCommit(windowsTarget{parent: parent, name: parent.name}); err != nil {
+			_ = windows.CloseHandle(handle)
+			return PublicationNotCommitted, err
+		}
 	}
 	if err := deleteWindowsHandle(handle); err != nil {
 		_ = windows.CloseHandle(handle)
-		return err
+		return PublicationNotCommitted, err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return err
+		return PublicationReplaced, afterRename(err)
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	if err := windows.FlushFileBuffers(parent.handle); err != nil {
+		return PublicationReplaced, afterRename(err)
+	}
+	return PublicationDurable, nil
 }
 
 func readWindowsSymlinkTarget(handle windows.Handle) (string, error) {

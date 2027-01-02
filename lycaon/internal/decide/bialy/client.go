@@ -68,6 +68,9 @@ type Client struct {
 	faultHold time.Time
 	faults    int
 	now       func() time.Time
+	// afterStartWait is a test-only hook invoked after ensure finishes waiting on
+	// starting and before it re-acquires c.mu.
+	afterStartWait func()
 }
 
 const (
@@ -246,6 +249,12 @@ func (c *Client) ensure(ctx context.Context) (*process, error) {
 	if c.cfg.Disabled {
 		return nil, decide.ErrDisabled
 	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, decide.ErrDeadline
+		}
+		return nil, err
+	}
 	c.mu.Lock()
 	if c.started && c.proc != nil {
 		proc := c.proc
@@ -294,12 +303,18 @@ func (c *Client) ensure(ctx context.Context) (*process, error) {
 		}
 		return nil, ctx.Err()
 	}
+	if hook := c.afterStartWait; hook != nil {
+		hook()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.started && c.proc != nil {
 		return c.proc, nil
 	}
-	return nil, c.startErr
+	if c.startErr != nil {
+		return nil, c.startErr
+	}
+	return nil, decide.ErrUnavailable
 }
 
 // start launches the engine and completes its handshake, then installs it

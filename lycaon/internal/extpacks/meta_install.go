@@ -37,9 +37,9 @@ var ErrAmbiguousPackRoot = fmt.Errorf("root has both meta.yaml and extension.yam
 
 // PrepareInstallMeta resolves every suite member into one package plan.
 func PrepareInstallMeta(ctx context.Context, opts InstallMetaOptions) (*PackagePlan, error) {
-	source := strings.TrimSpace(opts.Source)
-	if source == "" {
-		return nil, fmt.Errorf("install-meta: source required")
+	source, err := normalizeInstallSource(opts.Source)
+	if err != nil {
+		return nil, fmt.Errorf("install-meta: %w", err)
 	}
 	ref := strings.TrimSpace(opts.Ref)
 	version := strings.TrimSpace(opts.Version)
@@ -376,7 +376,10 @@ func prepareMetaRootTransaction(sourceRoot, target string, kind PackKind, meta M
 func materializeMetaSource(ctx context.Context, source, ref, projectDir string) (staging string, kind PackKind, authorRoot string, err error) {
 	switch {
 	case strings.HasPrefix(source, "path:"):
-		rel := strings.TrimSpace(strings.TrimPrefix(source, "path:"))
+		rel := strings.TrimPrefix(source, "path:")
+		if err := validateLocalSourcePath(rel); err != nil {
+			return "", "", "", fmt.Errorf("path source: %w", err)
+		}
 		srcPath := rel
 		if !filepath.IsAbs(srcPath) {
 			base := projectDir
@@ -389,11 +392,17 @@ func materializeMetaSource(ctx context.Context, source, ref, projectDir string) 
 		if err != nil {
 			return "", "", "", err
 		}
+		if err := validateLocalSourcePath(abs); err != nil {
+			return "", "", "", fmt.Errorf("path source: %w", err)
+		}
 		info, err := os.Stat(abs)
 		if err != nil || !info.IsDir() {
 			return "", "", "", fmt.Errorf("path source %q: directory required", abs)
 		}
 		return "", PackKindPath, abs, nil
+
+	case strings.HasPrefix(source, "file:") && !strings.HasPrefix(source, "file://"):
+		return "", "", "", fmt.Errorf("file source must be a local file:// URL")
 
 	case strings.HasPrefix(source, "file://"):
 		p, err := fileSourcePath(source)

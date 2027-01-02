@@ -507,7 +507,7 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 		"bench/data.txt":            []byte("bench-data"),
 		"tools/helper/info.txt":     []byte("helper-data"),
 		"tools/helper/run.py":       []byte("from pathlib import Path\nprint(Path.cwd(), open('info.txt').read())\n"),
-		"tools/helper/test_math.py": []byte("import unittest\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(2+2, 4)\n"),
+		"tools/helper/test_math.py": []byte("import unittest\nclass T(unittest.TestCase):\n    def test_add(self):\n        print('TEST_ADD_EXECUTED')\n        self.assertEqual(2+2, 4)\n"),
 	}
 
 	for _, tc := range []struct {
@@ -554,7 +554,7 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 			mode:    ModeModule,
 			module:  "unittest",
 			args:    []string{"discover", "-v"},
-			wantSub: "OK",
+			wantSub: "TEST_ADD_EXECUTED",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -578,6 +578,9 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 			}
 			if !strings.Contains(combined, tc.wantSub) {
 				t.Fatalf("%s output %q missing %q", tc.name, combined, tc.wantSub)
+			}
+			if tc.module == "unittest" && !strings.Contains(combined, "Ran 1 test") {
+				t.Fatalf("%s unittest discover ran 0 tests: %q", tc.name, combined)
 			}
 		})
 	}

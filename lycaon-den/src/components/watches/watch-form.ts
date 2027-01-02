@@ -53,10 +53,10 @@ export function createWatchForm(projectId: string, backend: () => LycaonClient |
     setProblem(error);
     focus(error.field);
   };
-  const validate = (value: WatchDraft) => normalizeDraft(value, fields.folders ?? [], workflows(), hasPrimaryRoot(), Date.now());
+  const validate = (value: WatchDraft) => normalizeDraft(value, fields.folders ?? [], workflows(), hasPrimaryRoot(), Date.now(), seed);
   const revalidate = async (value: WatchDraft, client: LycaonClient) => {
     const folders = await roots.refresh();
-    return normalizeDraft(value, backend() === client && folders ? folders : [], workflows(), hasPrimaryRoot(), Date.now());
+    return normalizeDraft(value, backend() === client && folders ? folders : [], workflows(), hasPrimaryRoot(), Date.now(), seed);
   };
   return {
     hasPrimaryRoot, draft, fields, change, settings, workflows, zone, problem, validate, revalidate, report,

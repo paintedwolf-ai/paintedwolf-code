@@ -944,7 +944,7 @@ func runOARTwoTurnFuzzCheck(
 				}
 			}
 			if invoked == "" {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 		} else if len(auth.Offered) > 0 {
 			invoked = auth.Offered[0]
@@ -966,7 +966,7 @@ func runOARTwoTurnFuzzCheck(
 				}
 			}
 			if mcpTool == "" {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			invoked = mcpTool
 		}
@@ -1019,7 +1019,7 @@ func runOARTwoTurnFuzzCheck(
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandMutation]
 				}
 				if !admissible {
-					return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+					return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 				}
 				invoked = op
 			}
@@ -1029,13 +1029,13 @@ func runOARTwoTurnFuzzCheck(
 		if len(natOps) > 0 {
 			natOp := natOps[0]
 			if !slices.Contains(auth.Offered, "command") {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if (natOp == "edit" || natOp == "jq_edit") && !auth.Reader.Held()[toolcontract.ReachCommandMutation] {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if natOp == "http_request" && !auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress] {
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			data["native_operation"] = natOp
 			invoked = "command"
@@ -1051,7 +1051,7 @@ func runOARTwoTurnFuzzCheck(
 			case oarproducers.NativeHTTPAvailable(auth):
 				invoked = "command"
 			default:
-				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 		}
 		stepObs.Clear()
@@ -1281,7 +1281,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 		key := hoststate.RenderCacheKey("fuzz-winj:"+kind+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
 			"auth":    auth.Digest,
 			"has_git": st.HasGit,
-			"elide":   itemSel%2 == 1,
+			"elide":   (itemSel/len(kinds))%2 == 1,
 		})
 		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
 			mode := api.TaskScopeModeRead
@@ -1305,7 +1305,7 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					{Filename: "brief.pdf", MIME: "application/pdf", Path: "prompt-attachments/brief.pdf", SizeBytes: 1024, Kind: promptattach.ForwardedPayload},
 					{Filename: "shot.png", MIME: "image/png", Path: "prompt-attachments/shot.png", SizeBytes: 2048, Kind: promptattach.ForwardedPayload},
 				}
-				if itemSel%2 == 1 {
+				if (itemSel/len(kinds))%2 == 1 {
 					for i := len(atts); i < inject.MaxForwardedAttachments+3; i++ {
 						atts = append(atts, promptattach.ForwardedAttachment{
 							Filename: fmt.Sprintf("extra-%d.txt", i), MIME: "text/plain",

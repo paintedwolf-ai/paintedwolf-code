@@ -69,11 +69,16 @@ function decisionAriaLabel(meta: CheckpointDecisionMeta): string {
   ]);
 }
 
+const DECISION_TONE_BY_STATUS: Record<CheckpointStatus, DecisionTone> = {
+  [CHECKPOINT_STATUS.APPROVED]: "approved",
+  [CHECKPOINT_STATUS.REJECTED]: "rejected",
+  [CHECKPOINT_STATUS.PENDING]: "pending",
+  [CHECKPOINT_STATUS.EXPIRED]: "neutral",
+  [CHECKPOINT_STATUS.CANCELED]: "neutral",
+};
+
 function decisionTone(status: CheckpointStatus): DecisionTone {
-  if (status === CHECKPOINT_STATUS.APPROVED) return "approved";
-  if (status === CHECKPOINT_STATUS.REJECTED) return "rejected";
-  if (status === CHECKPOINT_STATUS.PENDING) return "pending";
-  return "neutral";
+  return DECISION_TONE_BY_STATUS[status];
 }
 
 function DecisionChrome(props: {

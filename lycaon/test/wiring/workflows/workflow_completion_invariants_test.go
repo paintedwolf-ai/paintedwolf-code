@@ -77,6 +77,51 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 	if checked == 0 || blocked == 0 || ordinary == 0 || childOverrides == 0 {
 		t.Fatalf("incomplete catalog coverage: phases=%d blocked=%d ordinary=%d child overrides=%d", checked, blocked, ordinary, childOverrides)
 	}
+
+	// Fixed root-vs-child divergence: in implement@1.0.0 work, meeting
+	// worker_cycle_ready satisfies the root contract while leaving the child's
+	// delivery_gates_passed contract blocked.
+	t.Run("implement/work/root_and_child_diverge", func(t *testing.T) {
+		var implementManifest workflowdef.Manifest
+		var found bool
+		for _, m := range manifests {
+			if m.ID == "implement" {
+				implementManifest = m
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("shipped implement workflow manifest not found")
+		}
+		ctx := h.OwnerCtx(t, t.Context())
+		vars := map[string]any{
+			"worker_cycle": map[string]any{
+				"evaluating":        true,
+				"summary_status":    "complete",
+				"completing_job_id": "job-1",
+			},
+		}
+		rootRun := seedCompletionInvariantRun(t, h, dir, implementManifest, "work", false)
+		childRun := seedCompletionInvariantRun(t, h, dir, implementManifest, "work", true)
+		testutil.FailErr(t, "seed root worker_cycle vars", h.Workflows.Manager.Store.State.UpdateVars(ctx, rootRun, dir, vars))
+		testutil.FailErr(t, "seed child worker_cycle vars", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, vars))
+
+		for name, tc := range map[string]struct {
+			run *api.WorkflowRun
+			met bool
+		}{"root": {rootRun, true}, "child": {childRun, false}} {
+			met, result, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implementManifest, tc.run, vars)
+			testutil.FailErr(t, name+" phase gate", err)
+			if met != tc.met {
+				t.Errorf("%s work phase gate met = %v (%+v), want %v", name, met, result, tc.met)
+			}
+			// The phase declares no gated closeout, so an open gate holds the
+			// phase but not the turn.
+			assertCatalogSettlement(t, h, tc.run, false)
+		}
+	})
+
 	t.Logf("checked %d phase contracts: %d blocked, %d ordinary, %d child overrides", checked, blocked, ordinary, childOverrides)
 }
 

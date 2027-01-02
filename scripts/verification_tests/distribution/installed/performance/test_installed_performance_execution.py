@@ -377,7 +377,9 @@ class InstalledPerformanceTests(unittest.TestCase):
             def streams(self):
                 return {'app-stdout': b'out', 'app-stderr': b'err'}
 
-        with patch.object(performance, 'InstalledApp', _FakeApp), \
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(performance.work_snapshot.Path, 'home', return_value=Path(home)), \
+                patch.object(performance, 'InstalledApp', _FakeApp), \
                 patch.object(performance, 'probe_gpu_and_session', side_effect=CaseFailed('software-renderer-detected')):
             with self.assertRaises(CaseFailed) as ctx:
                 performance.resource_samples({'artifact': {'architecture': 'amd64'}})
@@ -521,9 +523,9 @@ class InstalledPerformanceTests(unittest.TestCase):
                 patch.object(performance, 'tree_wakeups', return_value=0), \
                 patch.object(performance, 'idle_limits', return_value={'engine_cpu_percent': 2.0, 'engine_wakeups_per_second': 250}), \
                 patch.object(performance, '_mixed_soak', return_value={
-                    'samples': [], 'turns': 3, 'engine_wakeups_per_turn': [1000] * 3,
-                    'engine_cpu_ticks_per_turn': [100] * 3,
-                    'engine_work_per_turn': [{'store_statements': 10, 'process_launches': 0}] * 3}), \
+                    'samples': [], 'turns': 5, 'engine_wakeups_per_turn': [1000] * 5,
+                    'engine_cpu_ticks_per_turn': [100] * 5,
+                    'engine_work_per_turn': [{'store_statements': 10, 'process_launches': 0}] * 5}), \
                 patch.object(performance.time, 'sleep', return_value=None):
             obs, _streams = performance.resource_samples({
                 'artifact': {'architecture': 'amd64'},

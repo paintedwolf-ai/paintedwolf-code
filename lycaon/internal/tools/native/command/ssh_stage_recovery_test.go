@@ -52,4 +52,31 @@ func TestEvaluateDirectSSHStageUsesWitnessedRefusalsOnly(t *testing.T) {
 			t.Fatalf("transport refusal displaced: %+v %+v", filtered, observations)
 		}
 	})
+	t.Run("filtering preserves omitted and lost refusal accounting", func(t *testing.T) {
+		omitted := stamp(filepath.Join(home, "extra.txt"), confine.RecoverReadPath)
+		complete := confine.SandboxRefusals{
+			Witness:  confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{keyProbe, trustRefusal, socketRefusal},
+			Omitted:  []confine.SandboxRefusal{omitted},
+			Lost:     false,
+		}
+		filtered, _ := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "ssh", argv, env, 255, nil, complete)
+		counted := filtered.Counted()
+		if filtered.Lost || !slices.Equal(filtered.Omitted, []confine.SandboxRefusal{omitted}) || counted == nil || *counted != 3 {
+			t.Fatalf("complete filtered = %+v counted=%v, want Lost=false Omitted=1 Counted=3", filtered, counted)
+		}
+
+		lost := confine.SandboxRefusals{
+			Witness:  confine.WitnessIncomplete,
+			Refusals: []confine.SandboxRefusal{keyProbe, trustRefusal, socketRefusal},
+			Omitted:  []confine.SandboxRefusal{omitted},
+			Lost:     true,
+		}
+		filteredLost, _ := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "ssh", argv, env, 255, nil, lost)
+		if !filteredLost.Lost || filteredLost.Witness != confine.WitnessIncomplete || filteredLost.Counted() != nil ||
+			!slices.Equal(filteredLost.Refusals, []confine.SandboxRefusal{trustRefusal, socketRefusal}) ||
+			!slices.Equal(filteredLost.Omitted, []confine.SandboxRefusal{omitted}) {
+			t.Fatalf("lost filtered = %+v counted=%v, want Lost=true Counted=nil with trust+socket+omitted preserved", filteredLost, filteredLost.Counted())
+		}
+	})
 }

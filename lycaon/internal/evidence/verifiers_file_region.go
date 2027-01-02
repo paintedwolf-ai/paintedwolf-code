@@ -16,16 +16,11 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 		return verifyDeliveredSource(rec, claim)
 	}
 	excerpt := strings.TrimSpace(claim.Excerpt)
-	claimPath := effectiveClaimPath(rec, claim.Path)
+	_, observed := claimedPath(rec, claim.Path)
+	pathHolds := observed || (rec.Path == "" && claim.Path == "")
 
 	if claim.Line <= 0 && excerpt == "" {
-		if claimPath != "" {
-			if pathObservedInRecord(rec, claimPath) {
-				return true, ""
-			}
-			return false, ""
-		}
-		return true, ""
+		return pathHolds, ""
 	}
 
 	if claim.Line <= 0 && excerpt != "" {
@@ -37,7 +32,7 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 	}
 
 	if excerpt != "" {
-		if excerptAtCitedLine(rec, claimPath, claim.Line, excerpt, EvidenceLineBindWindow) {
+		if excerptAtCitedLine(rec, claim.Path, claim.Line, excerpt, EvidenceLineBindWindow) {
 			return true, ""
 		}
 		if rec.Survey {
@@ -50,32 +45,11 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 		return false, ""
 	}
 
-	if claimPath != "" {
-		if pathObservedInRecord(rec, claimPath) {
-			return true, ""
-		}
-		return false, ""
-	}
-	return true, ""
+	return pathHolds, ""
 }
 
+// pathObservedInRecord reports whether rec observed the file a ledger key names.
 func pathObservedInRecord(rec Record, path string) bool {
-	path = NormalizeLedgerPath(path)
-	if path == "" {
-		return false
-	}
-	if rec.Path == path {
-		return true
-	}
-	for _, p := range rec.pathsTouched {
-		if p == path {
-			return true
-		}
-	}
-	if rec.grepLines != nil {
-		if _, ok := rec.grepLines[path]; ok {
-			return true
-		}
-	}
-	return false
+	_, ok := rec.storedPath(path)
+	return ok
 }

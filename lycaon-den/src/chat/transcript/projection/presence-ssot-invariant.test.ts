@@ -143,7 +143,7 @@ describe("presence SSOT invariant", () => {
         created_at: "t",
       },
     ];
-    const withDecision: Message[] = [
+    const withPlainToolResult: Message[] = [
       {
         ...without[0]!,
       },
@@ -157,19 +157,32 @@ describe("presence SSOT invariant", () => {
           tool_call_id: "tc1",
           assistant_message_id: "a1",
           content: "ok",
+        },
+        status: "complete",
+        created_at: "t",
+      },
+    ];
+    const withDecision: Message[] = [
+      {
+        ...without[0]!,
+      },
+      {
+        ...withPlainToolResult[1]!,
+        tool_result: {
+          ...withPlainToolResult[1]!.tool_result!,
           checkpoint_decision: {
             checkpoint_id: "cp1",
             status: "pending",
             kind: "tool_approval",
           },
         },
-        status: "complete",
-        created_at: "t",
       },
     ];
     const before = messagesToTranscriptItems(without);
+    const plain = messagesToTranscriptItems(withPlainToolResult);
     const after = messagesToTranscriptItems(withDecision);
     expect(before.some((i) => i.kind === "checkpoint")).toBe(false);
+    expect(plain.some((i) => i.kind === "checkpoint")).toBe(false);
     expect(after.some((i) => i.kind === "checkpoint")).toBe(true);
   });
 });

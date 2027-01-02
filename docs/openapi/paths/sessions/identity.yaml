@@ -114,6 +114,32 @@ paths:
         sessions are never deletable through this surface.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
+      - name: background_admission
+        in: query
+        required: false
+        description: >
+          Conditional admission mode for live background processes in the session
+          tree. `reviewed` checks that every live process is in
+          `expected_background_processes` (empty means known empty) and returns
+          409 `session_background_changed` otherwise. `uncertain` admits deletion
+          when the person explicitly confirmed despite an unavailable process
+          check. Omitting this parameter preserves legacy unguarded deletion.
+        schema:
+          type: string
+          enum: [reviewed, uncertain]
+      - name: expected_background_processes
+        in: query
+        required: false
+        style: form
+        explode: true
+        description: >
+          Process handles reviewed by the person when `background_admission=reviewed`.
+          Rejected with 400 when supplied with `background_admission=uncertain` or
+          without `background_admission`.
+        schema:
+          type: array
+          items:
+            type: string
       responses:
         '204':
           description: Session deleted

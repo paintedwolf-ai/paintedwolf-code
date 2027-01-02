@@ -144,7 +144,7 @@ cp ../fixture-oasdiff "$GOBIN/oasdiff"
 		"fixture-oasdiff": `#!/usr/bin/env bash
 set -euo pipefail
 [[ "$#" == 5 && "$1" == changelog && "$2" == --level && "$3" == ERR && "$5" == docs/openapi.yaml ]]
-[[ "$4" == docs/openapi/baseline-bundle.yaml || "$4" == "$PW_ARTIFACT_ROOT/ci/compatibility/openapi-baseline.yaml" ]]
+[[ "$4" == "${EXPECTED_BASELINE:-docs/openapi/baseline-bundle.yaml}" ]]
 printf '%s' "${REPORT_STDOUT:-}"
 printf '%s' "${REPORT_STDERR:-}" >&2
 exit "${REPORT_STATUS:-0}"
@@ -183,6 +183,7 @@ func TestOpenAPIReviewUsesPinnedStableSource(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(root, "scripts", "diff-openapi.sh"), "--baseline-ref", ref)
 		cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 		cmd.Env = append(cmd.Env, paths.Env()...)
+		cmd.Env = append(cmd.Env, "EXPECTED_BASELINE="+filepath.Join(paths.Artifacts, "ci", "compatibility", "openapi-baseline.yaml"))
 		out, err := cmd.CombinedOutput()
 		if ref == "missing" {
 			if err == nil {

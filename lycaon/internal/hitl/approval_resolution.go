@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -128,9 +129,19 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	if row.Kind != api.CheckpointKindToolApproval {
 		return nil, ErrCheckpointKindMismatch
 	}
-	if row.Status != DecisionStatusPending {
-		if row.Status == DecisionStatusApproved && row.Result != nil && row.Result.OptionID == optionID {
-			return storedToCheckpointResponse(row), nil
+	if row.Status != api.CheckpointStatusPending {
+		if row.Status == api.CheckpointStatusApproved && row.Result != nil && row.Result.OptionID == optionID {
+			rungs := resolver.pathRungs
+			if resolver.exactPaths && rungs == nil {
+				if raw, ok := row.Payload["approval_plan"].(map[string]any); ok {
+					if plan, err := approvalPlanFromMap(raw); err == nil && len(plan.PathSubjects) > 0 {
+						rungs = make([]int, len(plan.PathSubjects))
+					}
+				}
+			}
+			if slices.Equal(row.Result.PathRungs, rungs) {
+				return storedToCheckpointResponse(row), nil
+			}
 		}
 		return nil, ErrCheckpointNotPending
 	}
@@ -192,7 +203,59 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 		return nil, fmt.Errorf("prepare approval authority: %w", err)
 	}
 
+	result := approvedDecision(plan, option, resolver.pathRungs)
+	sealed := *row
+	sealed.Status = api.CheckpointStatusApproved
+	sealed.Result = result
+	sealed.ResolvedAt = &now
+	sealed.Resolution = &resolution
+	seal := func(tx *sql.Tx) error {
+		if err := m.authzRecorder.AppendApprovalGateTx(ctx, tx, approvalRecordInput(sealed, api.CheckpointStatusApproved)); err != nil {
+			return err
+		}
+		if err := recordChatGrantsTx(ctx, tx, checkpointID, option, approved, now); err != nil {
+			return err
+		}
+		if opened != nil {
+			if err := m.presence.RecordUnlockTx(ctx, tx, plan.Held.ProjectID, *opened); err != nil {
+				return err
+			}
+		}
+		return m.sealDetectionResolvedTx(ctx, tx, sealed, api.CheckpointStatusApproved)
+	}
+	rollbackAuthority, err := m.authorityInstaller.InstallApprovalOption(ctx, checkpointID, option)
+	if err != nil {
+		_ = m.store.rollbackApprovalOperation(context.WithoutCancel(ctx), checkpointID)
+		return nil, fmt.Errorf("install approved authority: %w", err)
+	}
+	viaOutbox, err := m.store.commitApprovalOperation(ctx, *row, result, now, resolution, seal)
+	if err != nil {
+		if rollbackAuthority != nil {
+			rollbackAuthority()
+		}
+		_ = m.store.rollbackApprovalOperation(context.WithoutCancel(ctx), checkpointID)
+		return nil, err
+	}
+	// The chat unlocks only after the approval commits.
+	if opened != nil {
+		m.presence.CommitUnlock(ctx, *opened, checkpointID)
+	}
+	row.Status = api.CheckpointStatusApproved
+	row.Result = result
+	row.ResolvedAt = &now
+	row.Resolution = &resolution
+	m.checkpoints.announceResolved(ctx, *row, viaOutbox)
+	m.notifyToolApprovalTerminal(*row, api.CheckpointStatusApproved)
+	observeApprovalResolutionWEA(sessionID, checkpointID, plan, option, result)
+	return storedToCheckpointResponse(row), nil
+}
+
+// approvedDecision records what approving the option decided and granted.
+func approvedDecision(plan *ApprovalPlan, option ApprovalOption, pathRungs []int) *DecisionResult {
 	result := &DecisionResult{Approved: plan.OptionContinues(option), OptionID: option.ID}
+	if len(plan.PathSubjects) > 0 {
+		result.PathRungs = append([]int(nil), pathRungs...)
+	}
 	if option.DecisionAction == ApprovalOptionRedact {
 		result.RedactSecrets = true
 	}
@@ -219,50 +282,7 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 			result.GrantTitle = option.Title
 		}
 	}
-	sealed := *row
-	sealed.Status = DecisionStatusApproved
-	sealed.Result = result
-	sealed.ResolvedAt = &now
-	sealed.Resolution = &resolution
-	seal := func(tx *sql.Tx) error {
-		if err := m.authzRecorder.AppendApprovalGateTx(ctx, tx, approvalRecordInput(sealed, DecisionStatusApproved)); err != nil {
-			return err
-		}
-		if err := recordChatGrantsTx(ctx, tx, checkpointID, option, approved, now); err != nil {
-			return err
-		}
-		if opened != nil {
-			if err := m.presence.RecordUnlockTx(ctx, tx, plan.Held.ProjectID, *opened); err != nil {
-				return err
-			}
-		}
-		return m.sealDetectionResolvedTx(ctx, tx, sealed, DecisionStatusApproved)
-	}
-	rollbackAuthority, err := m.authorityInstaller.InstallApprovalOption(ctx, checkpointID, option)
-	if err != nil {
-		_ = m.store.rollbackApprovalOperation(context.WithoutCancel(ctx), checkpointID)
-		return nil, fmt.Errorf("install approved authority: %w", err)
-	}
-	viaOutbox, err := m.store.commitApprovalOperation(ctx, *row, result, now, resolution, seal)
-	if err != nil {
-		if rollbackAuthority != nil {
-			rollbackAuthority()
-		}
-		_ = m.store.rollbackApprovalOperation(context.WithoutCancel(ctx), checkpointID)
-		return nil, err
-	}
-	// The chat unlocks only after the approval commits.
-	if opened != nil {
-		m.presence.CommitUnlock(ctx, *opened, checkpointID)
-	}
-	row.Status = DecisionStatusApproved
-	row.Result = result
-	row.ResolvedAt = &now
-	row.Resolution = &resolution
-	m.checkpoints.announceResolved(ctx, *row, viaOutbox)
-	m.notifyToolApprovalTerminal(*row, DecisionStatusApproved)
-	observeApprovalResolutionWEA(sessionID, checkpointID, plan, option, result)
-	return storedToCheckpointResponse(row), nil
+	return result
 }
 
 // RecoverApprovalOperations rolls back authority installed without a committed checkpoint.
@@ -289,7 +309,7 @@ type ApprovalAuthority struct {
 	checkpoints            checkpointSettlement
 	sessions               *SessionCoupling
 	presence               heldPresence
-	onToolApprovalTerminal func(string, string, DecisionStatus)
+	onToolApprovalTerminal func(string, string, string, api.CheckpointStatus)
 	onToolApprovalRestored func(StoredCheckpoint)
 	// nativeAdmission is the host aggregate ledger that admits restoring native
 	// authority; without it, native rows refuse rather than fall back.

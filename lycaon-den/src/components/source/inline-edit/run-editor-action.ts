@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import type { LycaonClient } from "../../../api/client.ts";
 import { addToChat } from "../../../chat/composer/add-to-chat.ts";
 import { pathFileChipLabel } from "../../../chat/composer/path-file-ref.ts";
+import { UNKNOWN_CHECKOUT_WRITE_ERROR } from "../../../files/source/files-checkout-scope.ts";
 import { fileDisplayName } from "../../../files/components/project-files-model.ts";
 import { editorSelectionRange } from "../../../files/editor/files-selection-to-chat.ts";
 import { editorDocumentRevisionFor } from "../../../files/documents/editor-document.ts";
@@ -59,10 +60,11 @@ export type EditorActionContext = {
   projectId: string;
   sessionId: string;
   rootId: string;
-  isOutside?: boolean;
-  fileId?: string;
+  worktreeId?: string | readonly string[];
+  checkoutTarget?: "project";
   path: string;
   bufferKey: string;
+  documentId?: string | null;
   rootLabel: string;
   multiRoot: boolean;
   view: EditorView;
@@ -99,21 +101,22 @@ export async function resolveScopeForView(
   args: EditorActionContext,
 ): Promise<ResolvedInlineEditScope> {
   const sel = editorSelectionRange(args.view);
-  const symbols = await fetchCachedSourceSymbols({
+  const docLines = args.view.state.doc.lines;
+  const symbolResult = await fetchCachedSourceSymbols({
     client: args.client,
     projectId: args.projectId,
     sessionId: args.sessionId,
     rootId: args.rootId,
-    isOutside: args.isOutside,
-    fileId: args.fileId,
+    worktreeId: args.worktreeId,
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,
-  }).catch(() => []);
+  }).catch(() => ({ status: "stale" as const }));
+  const symbols = symbolResult.status === "ready" ? symbolResult.symbols : [];
   return resolveInlineEditScope({
     selection: sel,
     caretLine: sel.startLine,
-    docLines: args.view.state.doc.lines,
+    docLines,
     symbols: symbols.map((s) => ({ name: s.name, line: s.line })),
   });
 }
@@ -141,14 +144,28 @@ export async function beginInlineEditPanel(
     const gate = await ctx.ensureCleanDisk();
     if (gate !== "proceed") return;
   }
+  const initialDoc = ctx.view.state.doc;
+  const initialRevision = editorDocumentRevisionFor(
+    ctx.projectId,
+    ctx.rootId,
+    ctx.path,
+    ctx.documentId,
+  );
   const scope = await resolveScopeForView(ctx);
   if (ctx.abortSignal?.aborted) return;
-  highlightScope(ctx.view, scope);
   const documentRevision = editorDocumentRevisionFor(
     ctx.projectId,
     ctx.rootId,
     ctx.path,
+    ctx.documentId,
   );
+  if (
+    ctx.view.state.doc !== initialDoc ||
+    (initialRevision !== null && documentRevision !== initialRevision)
+  ) {
+    return;
+  }
+  highlightScope(ctx.view, scope);
   const opened = openInlineEdit({
     projectId: ctx.projectId,
     rootId: ctx.rootId,
@@ -248,6 +265,7 @@ export async function submitInlineEditPanel(
       ctx.projectId,
       ctx.rootId,
       ctx.path,
+      ctx.documentId,
     );
     if (liveRevision !== open.documentRevision) {
       return;
@@ -347,8 +365,27 @@ export async function runSelectionVerbAction(
   let started = false;
   try {
     if (ctx.dirty && await ctx.ensureCleanDisk() !== "proceed") return;
+    const initialDoc = ctx.view.state.doc;
+    const initialRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
     const scope = await resolveScopeForView(ctx);
     if (ctx.abortSignal?.aborted) return;
+    const liveRevision = editorDocumentRevisionFor(
+      ctx.projectId,
+      ctx.rootId,
+      ctx.path,
+      ctx.documentId,
+    );
+    if (
+      ctx.view.state.doc !== initialDoc ||
+      (initialRevision !== null && liveRevision !== initialRevision)
+    ) {
+      return;
+    }
     highlightScope(ctx.view, scope);
     started = true;
     setInlineEditRunning(true, args.verb.progressLabel);
@@ -357,6 +394,7 @@ export async function runSelectionVerbAction(
       scope,
       symbol: scope.symbolName,
       finding: args.finding,
+      expectedRevision: initialRevision,
     });
   } catch (error) {
     if (ctx.abortSignal?.aborted || error instanceof DOMException && error.name === "AbortError") return;
@@ -398,15 +436,23 @@ async function executeEditorAction(
     ctx.onError("This editor action is no longer available.");
     return;
   }
+  const checkout = ctx.worktreeId !== undefined
+    ? { worktreeId: ctx.worktreeId }
+    : ctx.checkoutTarget ? { checkoutTarget: ctx.checkoutTarget } : undefined;
+  if (!checkout) {
+    ctx.onError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+    return;
+  }
   const beforeRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const before = beforeRead.content ?? "";
 
   // The host rejects writes against a different document revision.
-  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path);
+  const revision = editorDocumentRevisionFor(ctx.projectId, ctx.rootId, ctx.path, ctx.documentId);
   if (
     args.expectedRevision !== undefined &&
     args.expectedRevision !== null &&
@@ -422,6 +468,7 @@ async function executeEditorAction(
     signal: ctx.abortSignal,
     onDispatched: args.onDispatched,
     context: {
+      checkout,
       root_id: ctx.rootId,
       path: ctx.path,
       start_line: args.scope.startLine,
@@ -475,6 +522,7 @@ async function executeEditorAction(
   const afterRead = await ctx.client.getProjectSource(ctx.projectId, ctx.path, {
     rootId: ctx.rootId,
     sessionId: ctx.sessionId,
+    ...checkout,
   });
   throwIfAborted(ctx.abortSignal);
   const after = afterRead.content ?? "";
@@ -488,6 +536,7 @@ async function executeEditorAction(
     projectId: ctx.projectId,
     sessionId: ctx.sessionId,
     rootId: ctx.rootId,
+    checkout,
     path: ctx.path,
     before,
     after,

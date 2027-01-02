@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
@@ -422,6 +423,58 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "create parent session", err)
 	workerChild, err := sessionstore.NewSQL(app.DB).Sessions.CreateChild(t.Context(), parentSess, wire.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create worker child", err)
+
+	// Exercise real pending child approval checkpoint suppression vs resolved/unrelated notification.
+	runningJobID, err := app.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+		AgentType: "implementer",
+		Prompt:    "approval-gated work", Brief: "approval-gated work",
+		ProjectID:       testdbseed.DefaultProjectID,
+		ParentSessionID: parentSess.ID,
+		ChildSessionID:  workerChild.ID,
+		WorkspacePath:   projectDir,
+	})
+	testutil.FailErr(t, "enqueue parented running worker", err)
+	_, err = store.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, runningJobID)
+	testutil.FailErr(t, "mark parented worker running", err)
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO checkpoints (id, session_id, project_id, kind, status, created_at)
+		VALUES ('cp-quiet-child', ?, ?, 'tool_approval', 'pending', ?)`,
+		workerChild.ID, testdbseed.DefaultProjectID, rawStamp)
+	testutil.FailErr(t, "insert pending child approval checkpoint", err)
+	if !quiet.AwaitingApproval(t.Context(), workerChild.ID) {
+		t.Fatal("expected AwaitingApproval=true when child has pending approval checkpoint")
+	}
+	if quiet.AwaitingApproval(t.Context(), child.ID) {
+		t.Fatal("expected unrelated child session not to be awaiting approval")
+	}
+
+	now := time.Now().UTC().Add(time.Minute)
+	var notifiedParents []string
+	quiet.Now = func() time.Time { return now }
+	quiet.After = 2 * time.Minute
+	quiet.Notify = func(_ context.Context, parentID string, _ kick.WorkerRoundNoticeFacts) {
+		notifiedParents = append(notifiedParents, parentID)
+	}
+	quiet.Check(t.Context()) // prime start window
+	now = now.Add(3 * time.Minute)
+	quiet.Check(t.Context())
+	if len(notifiedParents) != 0 {
+		t.Fatalf("pending child approval failed to suppress quiet notice: got %v", notifiedParents)
+	}
+
+	_, err = store.ExecContext(t.Context(), `
+		UPDATE checkpoints SET status = 'approved', resolved_at = ?, resolved_by = 'human', resolved_by_person_id = ?
+		WHERE id = 'cp-quiet-child'`, timelayout.Format(now), testdbseed.OwnerID(t, app.DB))
+	testutil.FailErr(t, "resolve child approval checkpoint", err)
+	if quiet.AwaitingApproval(t.Context(), workerChild.ID) {
+		t.Fatal("expected AwaitingApproval=false after checkpoint resolution")
+	}
+	now = now.Add(3 * time.Minute)
+	quiet.Check(t.Context())
+	if len(notifiedParents) != 1 || notifiedParents[0] != parentSess.ID {
+		t.Fatalf("notified parents after approval resolution = %v, want [%s]", notifiedParents, parentSess.ID)
+	}
+
 	coordActor := workerrecords.Actor{SessionID: parentSess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parentSess.ID}
 	_, err = app.Boards.WorkerRecords.CreateWorker(t.Context(), coordActor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
 		Name: "auth-fixer", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "Fix auth"}, ChildSessionID: workerChild.ID,

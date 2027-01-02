@@ -9,9 +9,14 @@ from .document import snapshot
 from .document_schema import require
 
 def native(rows, selected, _ledger):
-    channels = {row["channel"] for row in selected["channels"]}
-    require(isinstance(rows, list) and all(row["channel"] in channels for row in rows),
-            "native preparation differs from selected channels")
+    from scripts.linux_release.repository_withdrawal import CHANNELS
+    selected_bad = {row["channel"]: row["bad"] for row in selected["channels"]}
+    channels = set(selected_bad)
+    expected = {(family, channel, architecture) for family, channel, architecture in CHANNELS if channel in channels}
+    require(isinstance(rows, list) and len(rows) == len(expected) and
+            {(row["family"], row["channel"], row["architecture"]) for row in rows} == expected and
+            all(row.get("bad") == selected_bad[row["channel"]] for row in rows),
+            "native preparation differs from selected channels or omits a package family")
     return [{key: row[key] for key in ("action", "family", "channel", "architecture")} for row in rows]
 
 
@@ -27,19 +32,35 @@ def feeds(receipt, selected, ledger_receipt):
 
 
 def nix(receipt, selected, _ledger):
-    require(set(receipt["bad_versions"]) == set(selected["bad_versions"]), "Nix preparation differs from selected versions")
+    from scripts.linux_release.support_matrix import nix_systems
+    expected = {(bad, system) for bad in selected["bad_versions"] for system in nix_systems().values()}
+    rows = receipt["rows"]
+    require(set(receipt["bad_versions"]) == set(selected["bad_versions"]) and
+            isinstance(rows, list) and len(rows) == len(expected) and
+            {(row["version"], row["system"]) for row in rows} == expected,
+            "Nix preparation differs from selected versions or omits a system")
     from nix_cache.records import withdrawal_action
-    return [withdrawal_action(row) for row in receipt["rows"]]
+    return [withdrawal_action(row) for row in rows]
 
 
 def distribution(receipt, selected, _ledger):
-    channels = {row["channel"] for row in selected["channels"]}
-    require(set(receipt["bad_versions"]) == set(selected["bad_versions"]) and
-            {row["channel"] for row in receipt["channels"]} == channels,
-            "package and website preparation differs from selected channels")
+    selected_channels = {row["channel"]: row for row in selected["channels"]}
+    channels = set(selected_channels)
+    bad_versions = set(selected["bad_versions"])
+    channel_rows = receipt["channels"]
+    mirrors = receipt["mirrors"]
+    require(set(receipt["bad_versions"]) == bad_versions and
+            isinstance(channel_rows, list) and len(channel_rows) == len(channels) and
+            {row["channel"] for row in channel_rows} == channels and
+            all(row.get("bad") == selected_channels[row["channel"]]["bad"] and
+                row.get("last_good") == selected_channels[row["channel"]]["last_good"]
+                for row in channel_rows) and
+            isinstance(mirrors, list) and len(mirrors) == len(bad_versions) and
+            {row["version"] for row in mirrors} == bad_versions,
+            "package, mirror, and website preparation differs from selected plan")
     actions = [{"effect": effect, "channel": row["channel"], "action": row[key]}
-               for row in receipt["channels"] for effect, key in (("tap", "tap_action"), ("website", "website_action"))]
-    return actions + [{"effect": "mirror", "version": row["version"], "action": row["action"]} for row in receipt["mirrors"]]
+               for row in channel_rows for effect, key in (("tap", "tap_action"), ("website", "website_action"))]
+    return actions + [{"effect": "mirror", "version": row["version"], "action": row["action"]} for row in mirrors]
 
 
 OWNERS = {"selection": ("halt-distribution.json", None), "native": ("linux-withdrawal.json", native),

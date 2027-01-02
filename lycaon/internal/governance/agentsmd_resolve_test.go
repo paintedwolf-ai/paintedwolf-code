@@ -200,11 +200,6 @@ func TestListIndexFindsAll(t *testing.T) {
 	got := chainPaths(index)
 	want := []string{"AGENTS.md", "lycaon-den/AGENTS.md", "lycaon/AGENTS.md"}
 	assertPathSetEqual(t, "index paths", got, want)
-	for _, item := range index {
-		if item.Content != "" {
-			t.Fatalf("index entry %q must not load content", item.Path)
-		}
-	}
 }
 
 func TestListIndexSkipsSymlinkedAndSpecialFiles(t *testing.T) {

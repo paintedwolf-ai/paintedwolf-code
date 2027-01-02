@@ -5,7 +5,6 @@ import (
 	"go/token"
 	"go/types"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -22,10 +21,10 @@ var guidanceEmission = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		scan := invariants.GuidanceEmissionOf(r)
 		for _, site := range scan.QueuePendingTextSites {
-			r.ReportAt(site, "QueuePendingText", "queue a registered hint through the coordinator nudge")
+			r.ReportAt(site, invariants.ID{Call: "check", Finding: "violation", Key: "QueuePendingText"}, "queue a registered hint through the coordinator nudge")
 		}
 		for _, site := range scan.InlineCodeNudgeLiterals {
-			r.ReportAt(site, "inline-code", "inline \"Code: …\" nudge literal; register a hint and template")
+			r.ReportAt(site, invariants.ID{Call: "check", Finding: "violation", Key: "inline-code"}, "inline \"Code: …\" nudge literal; register a hint and template")
 		}
 	},
 }, {
@@ -46,7 +45,7 @@ var guidanceEmission = []invariants.Invariant{{
 							continue
 						}
 						if _, ok := invariants.LiteralString(value.Values[i]); ok {
-							r.ReportAt(name.Pos(), f.Site(name.Pos()), "const %s holds hint prose; use the hint registry", name.Name)
+							r.ReportAt(name.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(name.Pos())}, "const %s holds hint prose; use the hint registry", name.Name)
 						}
 					}
 				}
@@ -67,15 +66,15 @@ var catalogCopy = []invariants.Invariant{{
 	Claim:   "Production Go renders catalog copy instead of restating it: nothing renders both, so two copies drift apart unnoticed.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
-		{Key: "internal/datamark/datamark.go", Reason: "the untrusted-retrieval teaching is rendered into every framed body as well as the prompt partial"},
+		{Call: "check", Finding: "violation", Key: "internal/guidance/host_markers.go", Reason: "the single spelling of markers the host writes and reads back; the catalog and the constant are one vocabulary"},
+		{Call: "check", Finding: "violation", Key: "internal/datamark/datamark.go", Reason: "the untrusted-retrieval teaching is rendered into every framed body as well as the prompt partial"},
 	},
 	Check: func(r *invariants.Run) {
 		windows := catalogCopyWindows(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if source, ok := matchCatalogCopy(value, windows); ok {
-					r.ReportAt(lit.Pos(), f.Rel, "restates catalog copy from %s; render the catalog body", source)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "restates catalog copy from %s; render the catalog body", source)
 				}
 			})
 		}
@@ -153,7 +152,7 @@ var prose = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		f := r.GoFile("internal/mcp/call_envelope.go")
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			r.ReportAt(ref.Pos, f.Site(ref.Pos), "strings.%s classifies error prose", ref.Object.Name)
+			r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "strings.%s classifies error prose", ref.Object.Name)
 		},
 			invariants.Identity{Pkg: "strings", Name: "Contains"},
 			invariants.Identity{Pkg: "strings", Name: "ContainsAny"},
@@ -164,10 +163,6 @@ var prose = []invariants.Invariant{{
 
 // coordinatorScanRoots run turns; their decisions branch on typed state.
 var coordinatorScanRoots = []string{"internal/session", "internal/coordinator", "internal/workflow"}
-
-var userTextProbes = []string{"Contains", "HasPrefix", "HasSuffix", "EqualFold", "MatchString"}
-
-var userTextParams = []string{"userPrompt", "userMessage", "message", "text"}
 
 var userText = []invariants.Invariant{{
 	Name:    "no-error-text-parsing-in-coordinator-packages",
@@ -199,7 +194,7 @@ var userText = []invariants.Invariant{{
 							continue
 						}
 						if t := pkg.Info.TypeOf(sel.X); t != nil && types.Implements(t, errType) {
-							r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s over an error's text; use typed sentinels and errors.Is", target.Name)
+							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s over an error's text; use typed sentinels and errors.Is", target.Name)
 						}
 					}
 				}, probeTargets...)
@@ -211,27 +206,14 @@ var userText = []invariants.Invariant{{
 	Claim:   "A string probe of the user's text never feeds a behavior sink.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/session"), invariants.Package("internal/workflow")},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, coordinatorScanRoots...) {
-			f.Funcs(func(fn *ast.FuncDecl) {
-				params := map[string]bool{}
-				for _, field := range fn.Type.Params.List {
-					for _, name := range field.Names {
-						if slices.Contains(userTextParams, name.Name) {
-							params[name.Name] = true
-						}
+		for _, pkg := range r.TypedPackages(coordinatorScanRoots...) {
+			for _, f := range pkg.Files {
+				f.Funcs(func(fn *ast.FuncDecl) {
+					if fn.Body != nil && newUserTextScan(r, pkg.Info, f, fn).probeControlsGuidance() {
+						r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 					}
-				}
-				probes, sinks := false, false
-				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-					name := invariants.CalleeName(call)
-					probes = probes || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
-						isUserText(r, f, call.Args[0], params) && !probesNewline(name, call)
-					sinks = sinks || deliversGuidance(r, f, call)
 				})
-				if probes && sinks {
-					r.ReportAt(fn.Pos(), f.Site(fn.Pos()), "%s probes user text and reaches a behavior sink", fn.Name.Name)
-				}
-			})
+			}
 		}
 	},
 }}
@@ -257,31 +239,4 @@ func deliversGuidance(r *invariants.Run, f *invariants.GoFile, call *ast.CallExp
 		return ok && t.Obj().Pkg() != nil && t.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/coordinator/anchor" && t.Obj().Name() == name
 	}
 	return isAnchor(params.Len()-2, "ID") && isAnchor(params.Len()-1, "Envelope")
-}
-
-func probesNewline(name string, call *ast.CallExpr) bool {
-	if name != "Contains" || len(call.Args) < 2 {
-		return false
-	}
-	value, _ := invariants.LiteralString(call.Args[1])
-	return value == "\n"
-}
-
-func isUserText(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, params map[string]bool) bool {
-	switch e := expr.(type) {
-	case *ast.Ident:
-		return params[e.Name] || slices.Contains(userTextParams, e.Name)
-	case *ast.CallExpr:
-		if res := r.ResolveCall(f, e); res.IsResolved() && res.Object.Recv == "" && res.Object.Pkg == "strings" {
-			switch res.Object.Name {
-			case "TrimSpace", "ToLower", "ToUpper":
-				return len(e.Args) > 0 && isUserText(r, f, e.Args[0], params)
-			}
-		}
-	case *ast.SelectorExpr:
-		if id, ok := e.X.(*ast.Ident); ok {
-			return params[id.Name] || slices.Contains(userTextParams, id.Name)
-		}
-	}
-	return false
 }

@@ -150,6 +150,7 @@ function isSameRenameTarget(
     current.rootId === next.rootId &&
     current.path === next.path &&
     current.bufferKey === next.bufferKey &&
+    current.documentRevision === next.documentRevision &&
     current.mode.symbolName === next.mode.symbolName &&
     current.scope.kind === next.scope.kind &&
     current.scope.startLine === next.scope.startLine &&
@@ -215,6 +216,7 @@ export function cancelInlineEdit() {
 
 export function setInlineEditRunning(value: boolean, noun?: string) {
   setRunning(value);
+  setDispatched(false);
   if (noun) setProgressNoun(noun);
   if (!value) setError(null);
 }
@@ -222,6 +224,7 @@ export function setInlineEditRunning(value: boolean, noun?: string) {
 export function setInlineEditError(message: string | null) {
   setError(message);
   setRunning(false);
+  setDispatched(false);
 }
 
 export function pushInlineEditHistory(text: string) {

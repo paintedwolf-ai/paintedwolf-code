@@ -357,6 +357,14 @@ def batch_loss(logits, b, device):
     return pooled_loss(rows, options)
 
 
+def score_multilabel_row(logits_row, target_row, weight_row):
+    """Return (correct_inc, total_inc) for one multi-label row; unlabeled rows contribute (0, 0)."""
+    labeled = [(logit > 0, target == 1) for logit, target, weight in zip(logits_row, target_row, weight_row) if weight > 0]
+    if not labeled:
+        return 0, 0
+    return (1 if all(pred == truth for pred, truth in labeled) else 0), 1
+
+
 def evaluate(model, loader, device, select):
     """Loss per family (per option for multi families, per row otherwise) and the pooled
     loss over the `select` families, which picks the checkpoint; accuracy per kind, where a multi
@@ -370,6 +378,7 @@ def evaluate(model, loader, device, select):
     multi = {}
     family_loss = {}
     turn_rows, turn_options = [], []
+    turn_labeled = 0
     with torch.no_grad():
         for b in loader:
             logits = forward_head(model, b["h"].to(device), b["attention_mask"].to(device), b["marker_pos"].to(device),
@@ -383,9 +392,10 @@ def evaluate(model, loader, device, select):
             turn = torch.tensor([f in select for f in b["family"]], device=rows.device)
             turn_rows.append(rows[turn])
             turn_options.append(options[turn])
-            n += len(labels)
             single = labels >= 0
+            turn_labeled += int((turn & (single | (options > 0))).sum().item())
             if single.any():
+                n += int(single.sum().item())
                 pred = logits[single].argmax(-1)
                 hits = pred == labels[single]
                 correct += hits.sum().item()
@@ -407,7 +417,9 @@ def evaluate(model, loader, device, select):
                     m["fp"] += int(((pred == 1) & (target == 0) & weight).sum())
                     m["fn"] += int(((pred == 0) & (target == 1) & weight).sum())
                     m["tn"] += int(((pred == 0) & (target == 0) & weight).sum())
-                correct += int(((pred == target) & weight).sum() == weight.sum())
+                c_inc, n_inc = score_multilabel_row(logits[i].tolist(), target.tolist(), weight.tolist())
+                correct += c_inc
+                n += n_inc
     names = {v: k for k, v in QTYPES.items()}
     by_type = {names[t]: round(c / max(m, 1), 3) for t, (c, m) in per_type.items() if m}
     if within_one[1]:
@@ -418,6 +430,8 @@ def evaluate(model, loader, device, select):
         if tp + fp + fn:
             by_type[family] = {"precision": round(tp / max(tp + fp, 1), 3), "recall": round(tp / max(tp + fn, 1), 3),
                                "positives": tp + fn, "options": tp + fp + fn + m["tn"]}
+    if not turn_rows or turn_labeled == 0:
+        raise ValueError("validation set has no usable labels in selection families")
     rows = torch.cat(turn_rows)
     options = torch.cat(turn_options)
     return pooled_loss(rows, options).item() / max(len(rows), 1), correct / max(n, 1), by_type

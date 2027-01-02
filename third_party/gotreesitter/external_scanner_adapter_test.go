@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"crypto/sha256"
 	"testing"
+	"unsafe"
 )
 
 type recordingExternalScanner struct {
@@ -490,4 +491,99 @@ func addCRecoveryRuntimeSurfaceForAdapterTest(lang *Language, symbolCount int) {
 	}
 	lang.LexModes = []LexMode{{LexState: 0}, {LexState: 0}}
 	lang.LexStates = []LexState{{Default: -1, EOF: -1}}
+}
+
+type failingProposalExternalScanner struct {
+	proposal Symbol
+}
+
+func (*failingProposalExternalScanner) Create() any               { return nil }
+func (*failingProposalExternalScanner) Destroy(payload any)       {}
+func (*failingProposalExternalScanner) Serialize(any, []byte) int { return 0 }
+func (*failingProposalExternalScanner) Deserialize(any, []byte)   {}
+func (s *failingProposalExternalScanner) Scan(_ any, lexer *ExternalLexer, _ []bool) bool {
+	lexer.SetResultSymbol(s.proposal)
+	return false
+}
+
+func TestExternalScannerOrderAdapterTranslatesFailedProposalSymbol(t *testing.T) {
+	sourceNames := make([]string, 21)
+	sourceNames[10] = "tok_a"
+	sourceNames[20] = "tok_b"
+	sourceLang := &Language{
+		SymbolNames:     sourceNames,
+		ExternalSymbols: []Symbol{10, 20},
+		ExternalScanner: &failingProposalExternalScanner{proposal: 20},
+	}
+	targetNames := make([]string, 201)
+	targetNames[100] = "tok_b"
+	targetNames[200] = "tok_a"
+	targetLang := &Language{
+		SymbolNames:     targetNames,
+		ExternalSymbols: []Symbol{100, 200},
+	}
+
+	adapted, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
+	if !ok {
+		t.Fatal("adapter not created")
+	}
+	payload := adapted.Create()
+	defer adapted.Destroy(payload)
+	lexer := &ExternalLexer{}
+	if adapted.Scan(payload, lexer, []bool{true, true}) {
+		t.Fatal("expected Scan to return false")
+	}
+	if !lexer.hasResult || lexer.resultSymbol != Symbol(100) {
+		t.Fatalf("failed scan proposed symbol = (%d, %v), want (100, true)", lexer.resultSymbol, lexer.hasResult)
+	}
+}
+
+func TestReleaseForestReducerClearsRetainedSlices(t *testing.T) {
+	dummyEntry := stackEntry{node: unsafe.Pointer(&Node{})}
+	dummyPopTo := &gssForestNode{}
+	fr := &forestReducer{
+		path:         make([]stackEntry, 2, 4),
+		rev:          make([]stackEntry, 2, 4),
+		emitChildren: make([]stackEntry, 2, 4),
+		emits:        make([]forestReduceEmit, 1, 4),
+	}
+	fr.path[0], fr.path[1] = dummyEntry, dummyEntry
+	fr.rev[0], fr.rev[1] = dummyEntry, dummyEntry
+	fr.emitChildren[0], fr.emitChildren[1] = dummyEntry, dummyEntry
+	fr.emits[0] = forestReduceEmit{popTo: dummyPopTo}
+
+	backingPath := fr.path[:cap(fr.path)]
+	backingRev := fr.rev[:cap(fr.rev)]
+	backingChildren := fr.emitChildren[:cap(fr.emitChildren)]
+	backingEmits := fr.emits[:cap(fr.emits)]
+
+	// A reduction truncates the slices before the parse releases them.
+	fr.path, fr.rev = fr.path[:0], fr.rev[:1]
+	fr.emitChildren, fr.emits = fr.emitChildren[:0], fr.emits[:0]
+
+	releaseForestReducer(fr)
+
+	if len(fr.path) != 0 || len(fr.rev) != 0 || len(fr.emitChildren) != 0 || len(fr.emits) != 0 {
+		t.Fatalf("expected released reducer slices to be empty")
+	}
+	for i, e := range backingPath {
+		if e.node != nil {
+			t.Fatalf("path[%d].node retained pointer after release", i)
+		}
+	}
+	for i, e := range backingRev {
+		if e.node != nil {
+			t.Fatalf("rev[%d].node retained pointer after release", i)
+		}
+	}
+	for i, e := range backingChildren {
+		if e.node != nil {
+			t.Fatalf("emitChildren[%d].node retained pointer after release", i)
+		}
+	}
+	for i, e := range backingEmits {
+		if e.popTo != nil {
+			t.Fatalf("emits[%d].popTo retained pointer after release", i)
+		}
+	}
 }

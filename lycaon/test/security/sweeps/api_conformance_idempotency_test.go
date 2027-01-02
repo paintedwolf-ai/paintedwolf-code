@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
@@ -27,19 +29,32 @@ type conformanceKeyRows interface {
 	keyRows(ctx context.Context, key string) (map[string]int, error)
 }
 
-// keyed reports whether op's JSON body carries an operation_id.
+// keyed reports whether op carries an operation_id in its JSON body or query.
 func (op *conformanceOp) keyed() bool {
+	return op.jsonKeyed() || op.queryKeyed()
+}
+
+func (op *conformanceOp) jsonKeyed() bool {
 	return op.JSONBody != nil && refValue(op.JSONBody.Properties[idempotencyKey]) != nil
+}
+
+func (op *conformanceOp) queryKeyed() bool {
+	for _, p := range op.Query {
+		if p != nil && p.Name == idempotencyKey {
+			return true
+		}
+	}
+	return false
 }
 
 // checkIdempotent replays a keyed request that succeeded, twice in turn.
 // Every replay answers the first answer's status and names the same resource,
-// and stores nothing more; the same key with a different body answers 409
-// idempotency_conflict. A replay may report the resource's current state, so
-// only identifiers must match.
+// and stores nothing more; for JSON-keyed requests, the same key with a
+// different body answers 409 idempotency_conflict. A replay may report the
+// resource's current state, so only identifiers must match.
 func (s *conformanceSweep) checkIdempotent(ctx context.Context, first conformanceExchange) {
 	op := first.req.op
-	key := bodyKey(first.req.body)
+	key := requestKey(first.req)
 	if key == "" {
 		s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "replay", "the success request carries no %s", idempotencyKey)
 		return
@@ -58,6 +73,9 @@ func (s *conformanceSweep) checkIdempotent(ctx context.Context, first conformanc
 		s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "replay", "could not count stored rows: %v", err)
 	} else if !maps.Equal(before, after) {
 		s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "replay", "replays changed the rows naming the key: %v, then %v", before, after)
+	}
+	if !op.jsonKeyed() {
+		return
 	}
 	changed := changedBodies(op.JSONBody, first.req.body)
 	if len(changed) == 0 {
@@ -113,6 +131,15 @@ func (s *conformanceSweep) rowsNaming(ctx context.Context, key string) (map[stri
 		return nil, fmt.Errorf("the sweep has no store to count")
 	}
 	return s.keyRows.keyRows(ctx, key)
+}
+
+func requestKey(req conformanceRequest) string {
+	if req.op != nil && req.op.queryKeyed() {
+		if key := strings.TrimSpace(req.query.Get(idempotencyKey)); key != "" {
+			return key
+		}
+	}
+	return bodyKey(req.body)
 }
 
 func bodyKey(body []byte) string {
@@ -206,5 +233,26 @@ func (s *conformanceSweep) checkConcurrentFirstUse(ctx context.Context, first co
 		s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "concurrent first use", "could not count stored rows: %v", err)
 	} else if !maps.Equal(stored, settled) {
 		s.findings.add(ruleKeyedOperationsAreIdempotent, op.ID, "concurrent first use", "%d racing first uses stored %v; one use stores %v", idempotentReplays, stored, settled)
+	}
+}
+
+func TestQueryKeyedOperationIDRecognition(t *testing.T) {
+	t.Parallel()
+	op := &conformanceOp{
+		ID:    "createSessionArtifact",
+		Query: []*openapi3.Parameter{{Name: idempotencyKey, In: openapi3.ParameterInQuery}},
+	}
+	if !op.keyed() || !op.queryKeyed() || op.jsonKeyed() {
+		t.Fatalf("query-keyed op flags: keyed=%t queryKeyed=%t jsonKeyed=%t; want true, true, false", op.keyed(), op.queryKeyed(), op.jsonKeyed())
+	}
+	wantKey := uuid.NewString()
+	req := conformanceRequest{
+		op:          op,
+		query:       url.Values{idempotencyKey: {wantKey}},
+		body:        []byte("conformance recording"),
+		contentType: "video/mp4",
+	}
+	if got := requestKey(req); got != wantKey {
+		t.Fatalf("requestKey(query-keyed binary upload) = %q, want %q", got, wantKey)
 	}
 }

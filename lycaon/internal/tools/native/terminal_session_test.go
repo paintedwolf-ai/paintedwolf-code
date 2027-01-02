@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,7 +29,7 @@ func TestTerminalSendReadTools(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -88,7 +89,7 @@ func TestTerminalSendReadTools(t *testing.T) {
 }
 
 func TestTerminalOpenRejectsMetachar(t *testing.T) {
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 	dir := t.TempDir()
@@ -119,7 +120,7 @@ func TestTerminalOpenRejectsMetachar(t *testing.T) {
 }
 
 func TestTerminalOpenRejectsOversizedWinSize(t *testing.T) {
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 	dir := t.TempDir()
@@ -141,7 +142,7 @@ func TestTerminalOpenSendDefaultSnapshot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -256,7 +257,7 @@ func TestTerminalObserveAckDoesNotCaptureScreen(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 	dir := t.TempDir()

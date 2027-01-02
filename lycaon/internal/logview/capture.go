@@ -11,10 +11,12 @@ import (
 )
 
 // Capture is a resolved debug capture and the standard files it exposes.
-// Each path prefers the named session directory, then wherever the writer is
-// writing: a LYCAON_*_FILE redirect, else the run's session directory. The
-// layout is [debugpaths]. A file the run never enabled loads as an empty
-// slice with a nil error.
+// When resolved from an explicit --dir, each path binds strictly inside that
+// directory so missing files wait there rather than falling back to another
+// writer. Otherwise each path prefers the resolved session directory, then an
+// active LYCAON_*_FILE redirect or default writer path. The layout is
+// [debugpaths]. A file the run never enabled loads as an empty slice with a
+// nil error.
 type Capture struct {
 	Dir          string
 	LLMPath      string
@@ -35,20 +37,35 @@ func Resolve(dir string) (*Capture, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(dir) != "" {
+		return newExplicitCapture(resolved), nil
+	}
 	return newCapture(resolved), nil
 }
 
-func newCapture(dir string) *Capture {
+func buildCapture(dir string, pathFor func(debugpaths.Kind) string) *Capture {
 	return &Capture{
 		Dir:          dir,
-		LLMPath:      preferCaptureFile(dir, debugpaths.KindLLM),
-		HTTPPath:     preferCaptureFile(dir, debugpaths.KindHTTP),
-		SSEPath:      preferCaptureFile(dir, debugpaths.KindSSE),
-		SessionsPath: preferCaptureFile(dir, debugpaths.KindSessions),
-		LogPath:      preferCaptureFile(dir, debugpaths.KindSidecarLog),
-		DenPerfPath:  preferCaptureFile(dir, debugpaths.KindDenPerf),
-		ToolPath:     preferCaptureFile(dir, debugpaths.KindTool),
+		LLMPath:      pathFor(debugpaths.KindLLM),
+		HTTPPath:     pathFor(debugpaths.KindHTTP),
+		SSEPath:      pathFor(debugpaths.KindSSE),
+		SessionsPath: pathFor(debugpaths.KindSessions),
+		LogPath:      pathFor(debugpaths.KindSidecarLog),
+		DenPerfPath:  pathFor(debugpaths.KindDenPerf),
+		ToolPath:     pathFor(debugpaths.KindTool),
 	}
+}
+
+func newExplicitCapture(dir string) *Capture {
+	return buildCapture(dir, func(kind debugpaths.Kind) string {
+		return filepath.Join(dir, debugpaths.Name(kind))
+	})
+}
+
+func newCapture(dir string) *Capture {
+	return buildCapture(dir, func(kind debugpaths.Kind) string {
+		return preferCaptureFile(dir, kind)
+	})
 }
 
 // preferCaptureFile selects the session capture, then the active writer path.

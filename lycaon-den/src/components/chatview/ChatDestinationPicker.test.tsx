@@ -412,4 +412,46 @@ describe("ChatDestinationPicker", () => {
       unregister();
     }
   });
+
+  it("disables project switching while chat creation is held across two projects", async () => {
+    listProjects.mockResolvedValue([
+      { id: "project-1", name: "Project One", roots: [] },
+      { id: "project-2", name: "Project Two", roots: [] },
+    ]);
+    let resolveCreate!: (session: { id: string; project_id: string }) => void;
+    const heldCreate = new Promise<{ id: string; project_id: string }>((resolve) => {
+      resolveCreate = resolve;
+    });
+    createSessionForProject.mockReturnValueOnce(heldCreate);
+    const open = vi.fn(async () => undefined);
+    const unregister = registerChatDestinationOpenSink(open);
+
+    try {
+      render(() => <ChatDestinationPicker {...pickerProps} />);
+      const chosen = chooseChatDestination({});
+      const projectSelect = (await screen.findByTestId("chat-destination-project")) as HTMLButtonElement;
+      expect(projectSelect.disabled).toBe(false);
+      await screen.findByText("Destination chat");
+
+      // Hold creation in project-1: the project selector must be disabled and ignore clicks.
+      fireEvent.click(screen.getByTestId("chat-destination-new"));
+      await waitFor(() => expect(projectSelect.disabled).toBe(true));
+
+      fireEvent.click(projectSelect);
+      expect(screen.queryByRole("option", { name: "Project Two" })).toBeNull();
+      expect(listProjectSessions).not.toHaveBeenCalledWith("project-2", expect.anything());
+
+      resolveCreate({ id: "session-new-p1", project_id: "project-1" });
+      await expect(chosen).resolves.toEqual({
+        projectId: "project-1",
+        sessionId: "session-new-p1",
+      });
+      expect(open).toHaveBeenCalledWith({
+        projectId: "project-1",
+        sessionId: "session-new-p1",
+      });
+    } finally {
+      unregister();
+    }
+  });
 });

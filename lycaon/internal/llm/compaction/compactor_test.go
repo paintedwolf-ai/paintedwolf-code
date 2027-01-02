@@ -568,3 +568,52 @@ func TestCompactChunkRequiresEligibleClassification(t *testing.T) {
 		})
 	}
 }
+
+type sequenceSummarizer struct {
+	replies []string
+	calls   int
+}
+
+func (s *sequenceSummarizer) Summarize(_ context.Context, _, _ string, _ int) (string, error) {
+	idx := s.calls
+	s.calls++
+	if idx >= len(s.replies) {
+		idx = len(s.replies) - 1
+	}
+	return s.replies[idx], nil
+}
+
+func TestSessionCompactionRetriesWhenSummaryHasTwoJSONBlocks(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	cfg := testCompactionConfig()
+	cfg.TargetTokens = 200
+	cfg.HardCeilingTokens = 250
+	cfg.KeepRecentMessages = 1
+	cfg.ChunkMaxPerPass = 4
+
+	twoBlocks := "```json\n" + `{"facts":["first block fact"],"completed":[],"reacquire":[]}` + "\n```\n\n```json\n" + `{"facts":["second block fact"],"completed":[],"reacquire":[]}` + "\n```"
+	singleBlock := `{"facts":["retried single block fact"],"completed":[],"reacquire":[]}`
+	seq := &sequenceSummarizer{replies: []string{twoBlocks, singleBlock}}
+
+	c := NewSimpleCompactor(cfg, seq)
+	msgs := []ContextMessage{
+		{ID: "1", Ord: 1, Role: string(api.MessageRoleUser), Content: strings.Repeat("history detail ", 80)},
+		{ID: "2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("assistant detail ", 80)},
+		{ID: "3", Ord: 3, Role: string(api.MessageRoleUser), Content: "latest question"},
+	}
+	out, report, err := c.Compact(toolreach.WithRequest(t.Context(), toolreach.Offered(nil)), SessionInfo{ID: "s1"}, msgs, cfg.TargetTokens)
+	testutil.FailErr(t, "c.Compact", err)
+	if !report.SessionCompacted {
+		t.Fatalf("expected session compaction, report=%+v", report)
+	}
+	if seq.calls != 2 {
+		t.Fatalf("summary calls = %d, want 2 (retry after two JSON blocks)", seq.calls)
+	}
+	joined := ""
+	for _, m := range out {
+		joined += m.Content + "\n"
+	}
+	if !strings.Contains(joined, "retried single block fact") {
+		t.Fatalf("compacted output missing retried summary fact: %s", joined)
+	}
+}

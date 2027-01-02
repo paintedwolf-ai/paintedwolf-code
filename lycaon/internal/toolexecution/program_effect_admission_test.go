@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -222,13 +223,16 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	profiles = append(profiles, sandbox.ToolProfile{
 		ID:             "git_without_config",
 		DenyTools:      []string{"git config"},
-		CommandEffects: profiles[0].CommandEffects | 1,
+		CommandEffects: readOnly,
+	}, sandbox.ToolProfile{
+		ID:             "session_records_only",
+		CommandEffects: readOnly,
+		Records:        []recordrelations.Kind{recordrelations.SessionKind},
 	})
-	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	profiles[len(profiles)-1].CommandEffects = readOnly
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
 
@@ -250,13 +254,32 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Without a composed records-reach authority on the policy boundary,
-	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
-	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	// Through the real composed policy boundary, ProgramTable binds ProfileRecordsReach:
+	// allowed record relations are offered, withheld kinds are refused, and a policy
+	// without recordsPolicy still fails closed.
+	roTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
-	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	roReach := toolreach.Offered([]string{"command"}).WithProgramTable(roTable)
+	if !roReach.ProgramMode("sqlite3", "query") || !roReach.RecordRelation("messages", "", nil) {
+		t.Fatal("real composed explore_readonly policy must offer messages record relation")
+	}
+
+	restrictedTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "session_records_only"})
+	testutil.FailErr(t, "ProgramTable session_records_only", err)
+	restrictedReach := toolreach.Offered([]string{"command"}).WithProgramTable(restrictedTable)
+	if !restrictedReach.RecordRelation("messages", "", nil) {
+		t.Fatal("session_records_only must allow session-kind relation messages")
+	}
+	if restrictedReach.RecordRelation("scan_findings", "r1", map[string]bool{"r1": true}) {
+		t.Fatal("session_records_only must refuse root-kind relation scan_findings")
+	}
+
+	unboundExec := NewExecutor(programEffectPolicy{effects: readOnly}, tools.NewDefaultRegistry(), "explore_readonly")
+	unboundTable, err := unboundExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "ProgramTable unbound policy", err)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(unboundTable)
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
-		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
+		t.Fatal("policy without recordsPolicy must fail closed even when sqlite3 query is offered")
 	}
 }
 
@@ -345,5 +368,45 @@ func TestProgramTableRedirectPublicationAdmission(t *testing.T) {
 	testutil.FailErr(t, "coordinator implement_routing ProgramTable", err)
 	if roSurface.RedirectPublication() {
 		t.Fatal("implement_routing surface must deny RedirectPublication")
+	}
+}
+
+func TestProgramSurfaceTableUsesFrozenContextAndCopiedFilter(t *testing.T) {
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, nil)
+	lookups := 0
+	boundary.SetProfileSource(func(_ context.Context, sessionID string) []sandbox.ToolProfile {
+		lookups++
+		if sessionID != "worker-session" {
+			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}
+		}
+		if lookups > 1 {
+			return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true, "write": true}, CommandEffects: all}}
+		}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"write"}, CommandEffects: readOnly}}
+	})
+	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "fixture")
+
+	filter := platform.ToolFilter{ProfileID: "fixture"}
+	freezeCtx := sandbox.WithSessionID(t.Context(), "worker-session")
+	surface, err := executor.Metadata.FreezeProgramSurface(freezeCtx, filter, []toolcontract.OperationDefinition{nativeDefinition(t, "read"), nativeDefinition(t, "write")})
+	testutil.FailErr(t, "freeze program surface", err)
+
+	// Mutating the caller's filter and passing a different caller context later
+	// must still build the table from the frozen context and frozen filter.
+	filter.ProfileID = "other-profile"
+	filter.SurfaceID = "other-surface"
+	laterCtx := sandbox.WithSessionID(t.Context(), "later-session")
+	table, err := surface.ProgramTable(laterCtx)
+	testutil.FailErr(t, "build frozen program table", err)
+	if lookups != 1 {
+		t.Fatalf("ProgramTable re-queried profile source with later context: lookups=%d, want 1", lookups)
+	}
+	if !table.Mode("tar", "listing-or-stream-decode") {
+		t.Fatal("frozen read-only table must allow tar listing")
+	}
+	if table.Mode("tar", "create-extract-compress-decompress-to-path") {
+		t.Fatal("frozen read-only table must deny tar extraction from later context")
 	}
 }

@@ -143,11 +143,12 @@ class MainChanges:
     def changed(self, row):
         """Whether the artifact's measured paths, thresholds, exception, or review changed."""
         kind, path = measured_scope(row)
+        boundaries = (row.get('review') or {}).get('boundaries') or {}
+        if any(b in self.paths for b in boundaries):
+            return True
         if row['category'] in MEMORY:
-            boundaries = row.get('review', {}).get('boundaries', {})
             if (self.paths.intersection(policy_inputs(row['category']))
-                    or any(p.startswith(MEMORY_REVIEWS) for p in self.paths)
-                    or any(b in self.paths for b in boundaries)):
+                    or any(p.startswith(MEMORY_REVIEWS) for p in self.paths)):
                 return True
             prefix = path + '/'
             return any(p == path or p.startswith(prefix) for p in self.paths)

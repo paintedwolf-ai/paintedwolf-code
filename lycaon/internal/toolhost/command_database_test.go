@@ -590,6 +590,20 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 			t.Fatalf("facts of %v: %v", &reached, stop.Data)
 		}
 	}
+	// A limit on size or number reaches the person with its own value.
+	for _, reached := range []struct {
+		err  error
+		text string
+	}{
+		{&hardening.Limit{Bound: hardening.BoundStatement, Max: hardening.MaxSQL}, "One SQL statement may be 64 KiB long at most."},
+		{&hardening.Limit{Bound: hardening.BoundRows, Max: 10_000}, "One call may read 10000 rows at most."},
+		{shell.Quota(hardening.BoundSession, 256<<20), "All databases of a session together may hold 256 MiB at most."},
+		{graph.ErrLimit, "Query fewer files."},
+	} {
+		if _, text := databaseGuestRefusal(reached.err); !strings.HasSuffix(text, reached.text) {
+			t.Fatalf("%v reads %q, want %q", reached.err, text, reached.text)
+		}
+	}
 	bare := projectpaths.DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
 	for _, fact := range []string{"database_line", "database_text", "database_resume_line", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {

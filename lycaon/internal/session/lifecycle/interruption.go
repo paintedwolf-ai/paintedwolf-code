@@ -38,7 +38,8 @@ func CancellationSource(err error) api.TurnCancellationSource {
 			if child == "" {
 				return ""
 			}
-			if source == "" || child == api.TurnCancellationSourceUser {
+			if source == "" || child == api.TurnCancellationSourceUser ||
+				(child == api.TurnCancellationSourceShutdown && source != api.TurnCancellationSourceUser) {
 				source = child
 			}
 		}

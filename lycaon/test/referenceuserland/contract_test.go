@@ -24,6 +24,14 @@ var (
 	sharedRunnerOnce sync.Once
 )
 
+func init() {
+	closeSharedRunner = func() {
+		if sharedRunner != nil {
+			_ = sharedRunner.Close()
+		}
+	}
+}
+
 func contractRunner(t *testing.T) *Runner {
 	t.Helper()
 	sharedRunnerOnce.Do(func() {

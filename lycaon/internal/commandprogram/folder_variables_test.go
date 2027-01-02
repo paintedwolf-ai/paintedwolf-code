@@ -127,21 +127,39 @@ func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
 		}
 		return seen
 	}
+	// These stay as written, which is always safe: an escaped dollar sign is no reference,
+	// some forms may write any variable, and a reference inside a parameter operation,
+	// arithmetic, a subscript or a here-document is left to the program itself.
+	neverResolved := []string{
+		`echo \@`, `@ x`, `eval 'echo @'`, `export "x=@"; fail 0`, `x=(a b); x[@]=c; echo "${x[0]}"`,
+		"cat <<END\n@ b\nEND", "cat <<END\n${x:-@}\nEND", `echo ${x:-@}`, `echo "${x:-@}"`,
+		`x=/w/w; echo ${x#@}`, `x=/w/w; echo ${x/@/z}`, `x=/w/w; echo "${x//@/z}"`, `x=abc; echo ${x/b/@}`,
+		`x=(a b); echo ${x[@]}`, `x=abc; echo ${x:@}`, `x=abc; echo ${x:0:@}`,
+		`echo $(( @ ))`, `echo $(( -@ ))`, `echo $(( 4@ + 1 ))`, `echo $(( 1 + @ ))`, `(( @ )); echo $?`,
+	}
 	for _, form := range commandsurfacetest.ReferenceForms() {
 		t.Run(form, func(t *testing.T) {
 			t.Parallel()
+			resolvedOnce := false
 			for _, reference := range []string{`$folder`, `${folder}`, `"$folder"`} {
 				program := strings.ReplaceAll(form, commandsurfacetest.Reference, reference)
 				for _, folder := range []string{"/w", "/a b", "/a,b", "/it's", `/a"b$c\d` + "`e", "/x}y", "/~z", "/[ab]*", "/a\nb"} {
 					variables := map[string]string{"folder": folder}
 					resolved, changed := commandsurface.ResolveFolderVariables(t.Context(), program, variables)
 					if !changed {
+						if resolved != program {
+							t.Errorf("%q with %q reported unchanged but returned %q", program, folder, resolved)
+						}
 						continue
 					}
+					resolvedOnce = true
 					if want, got := run(t, program, variables), run(t, resolved, variables); !reflect.DeepEqual(got, want) {
 						t.Errorf("%q with %q is checked as %q, which does %+v instead of %+v", program, folder, resolved, got, want)
 					}
 				}
+			}
+			if resolvedOnce == slices.Contains(neverResolved, form) {
+				t.Errorf("a folder was resolved = %v, want %v", resolvedOnce, !resolvedOnce)
 			}
 		})
 	}

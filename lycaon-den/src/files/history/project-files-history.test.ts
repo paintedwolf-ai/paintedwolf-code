@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
+import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceHistoryAction } from "../../api/types.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
 import { applyProjectSourceHistory, retryProjectSourceHistory } from "./project-files-history.ts";
@@ -14,6 +16,9 @@ const createAction: SourceHistoryAction = {
 };
 
 describe("project file lifecycle history", () => {
+  beforeEach(() => publishProjectFolders("p1", createAction.root_id));
+  afterEach(resetProjectFilesForTests);
+
   it("guards a removing action and projects the host result", async () => {
     const confirmChange = vi.fn();
     const guardDirtyUnderPath = vi.fn(async () => "proceed" as const);
@@ -38,6 +43,7 @@ describe("project file lifecycle history", () => {
       "p1",
       expect.objectContaining({ expected_entry_id: createAction.id }),
       undefined,
+      { checkoutTarget: "project" },
     );
     expect(confirmChange).toHaveBeenCalledWith(
       expect.objectContaining({ root_id: "r1", path: "note.txt", op: "delete" }),

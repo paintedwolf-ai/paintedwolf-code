@@ -19,12 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -70,6 +72,7 @@ func (denialInvariantProvenance) HeldByOther(context.Context, string, string, ui
 type denialInvariantStores struct {
 	listen, loopback *approvalstate.SandboxPortGrantRuntime
 	write, read      *approvalstate.SandboxPathGrantRuntime
+	ruleGate         *settings.RuleApprovalGate
 	store            *sessionstore.Repositories
 	invokingSession  string
 	checkpoints      *denialInvariantCheckpoints
@@ -84,9 +87,23 @@ func newDenialInvariantStores(t *testing.T) *denialInvariantStores {
 	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
 	checkpoints := hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 	checkpoints.SetCheckpointExpiry(func() time.Duration { return 0 })
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create denial invariant approval store", err)
+	ruleGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(ruleGate.Close)
+
+	listen := approvalstate.NewSandboxPortGrantRuntime()
+	listen.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopback := approvalstate.NewSandboxPortGrantRuntime()
+	loopback.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
+	write := approvalstate.NewSandboxPathGrantRuntime()
+	write.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	read := approvalstate.NewSandboxPathGrantRuntime()
+	read.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	return &denialInvariantStores{
-		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
-		write: approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(),
+		listen: listen, loopback: loopback,
+		write: write, read: read,
+		ruleGate:    ruleGate,
 		checkpoints: &denialInvariantCheckpoints{Checkpoints: checkpoints}, ctx: ctx,
 		host:  NewHost(sessionstore.NewSQL(database), Models{Limits: settings.DefaultSessionLimits()}, nil),
 		store: sessionstore.NewSQL(database), invokingSession: denialInvariantChat,
@@ -118,7 +135,77 @@ func (s *denialInvariantStores) authority() []string {
 			held = append(held, fmt.Sprintf("%s session lease %v", path.name, roots))
 		}
 	}
+	// A write grant for one file opens no root, so only the gate lists it.
+	for _, grant := range s.ruleGate.PathGrants(denialInvariantChat, "") {
+		if grant.Access == pathgrant.AccessWrite && !grant.Tree {
+			held = append(held, fmt.Sprintf("write file session lease %v", grant.Path))
+		}
+	}
 	return held
+}
+
+func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
+	s := newDenialInvariantStores(t)
+	if held := s.authority(); len(held) != 0 {
+		t.Fatalf("clean stores reported authority: %v", held)
+	}
+	grantedWrite := t.TempDir()
+	grantedFile := filepath.Join(t.TempDir(), "granted.txt")
+	grantedRead := t.TempDir()
+	for _, grant := range []hitl.ApprovalGrant{
+		{
+			ID: "g-listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   "listen:8081",
+				LocalPort: &hitl.LocalPort{Port: 8081, Listen: true},
+			},
+		},
+		{
+			ID: "g-connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   "connect:8082",
+				LocalPort: &hitl.LocalPort{Port: 8082, Connect: true},
+			},
+		},
+		{
+			ID: "g-write", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedWrite,
+				Path:     &pathgrant.Path{Path: grantedWrite, Access: pathgrant.AccessWrite, Tree: true},
+			},
+		},
+		{
+			ID: "g-write-file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedFile,
+				Path:     &pathgrant.Path{Path: grantedFile, Access: pathgrant.AccessWrite},
+			},
+		},
+		{
+			ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  grantedRead,
+				Path:     &pathgrant.Path{Path: grantedRead, Access: pathgrant.AccessRead},
+			},
+		},
+	} {
+		created, err := s.ruleGate.ApplyGrant(grant)
+		testutil.FailErr(t, "apply grant "+grant.ID, err)
+		if !created {
+			t.Fatalf("grant %s was not applied", grant.ID)
+		}
+	}
+	held := strings.Join(s.authority(), "\n")
+	for _, want := range []string{"listen session port lease", "loopback connect session port lease", "write root session lease", "write file session lease", "read path session lease"} {
+		if !strings.Contains(held, want) {
+			t.Fatalf("authority() failed to observe %q; got:\n%s", want, held)
+		}
+	}
 }
 
 type denialInvariantOutcome struct {
@@ -411,6 +498,76 @@ func TestSandboxBrokerDenialInvariantCoversEveryAskEntryPoint(t *testing.T) {
 	if !askRaisers["LocalNetworkCheckpointBroker"] {
 		t.Error("the structural scan found no ask raised by LocalNetworkCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
 	}
+
+	// Verify each case in denialInvariantCases actually calls the declared method name.
+	testFile, err := parser.ParseFile(fset, "sandbox_broker_denial_invariant_test.go", nil, 0)
+	testutil.FailErr(t, "parse denial invariant test file", err)
+	var casesFn *ast.FuncDecl
+	for _, decl := range testFile.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "denialInvariantCases" {
+			casesFn = fn
+			break
+		}
+	}
+	if casesFn == nil {
+		t.Fatal("denialInvariantCases declaration not found")
+	}
+	checkedCases := 0
+	ast.Inspect(casesFn.Body, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		var caseName string
+		var reqExpr ast.Expr
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, ok := kv.Key.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			if key.Name == "name" {
+				if bl, ok := kv.Value.(*ast.BasicLit); ok {
+					caseName = strings.Trim(bl.Value, `"`)
+				}
+			}
+			if key.Name == "request" {
+				reqExpr = kv.Value
+			}
+		}
+		if caseName == "" || reqExpr == nil {
+			return true
+		}
+		parts := strings.SplitN(caseName, ".", 2)
+		if len(parts) != 2 {
+			t.Errorf("invalid case name %q", caseName)
+			return false
+		}
+		checkedCases++
+		wantMethod := parts[1]
+		calledMethod := false
+		ast.Inspect(reqExpr, func(inner ast.Node) bool {
+			call, ok := inner.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == wantMethod {
+				calledMethod = true
+				return false
+			}
+			return true
+		})
+		if !calledMethod {
+			t.Errorf("case %q does not invoke method %q in its request driver", caseName, wantMethod)
+		}
+		return false
+	})
+	if checkedCases != len(covered) {
+		t.Errorf("AST driver check inspected %d cases, want %d", checkedCases, len(covered))
+	}
 }
 
 func denialInvariantReceiverName(expr ast.Expr) string {
@@ -464,7 +621,7 @@ func TestSandboxAskAnswerCarriesWhoEndedANonHumanRejection(t *testing.T) {
 		{authzledger.ResolvedByPolicy, isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy},
 		{authzledger.ResolvedByUserStop, isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop},
 	} {
-		got := sandboxAskAnswer(&hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: tc.resolvedBy})
+		got := sandboxAskAnswer(&hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: tc.resolvedBy})
 		if !got.Denied || got.DenialCause != tc.cause || got.ResolvedBy != tc.recorded {
 			t.Errorf("%s: resolution = %+v, want cause %s resolved by %q", tc.resolvedBy, got, tc.cause, tc.recorded)
 		}

@@ -86,12 +86,7 @@ impl Delivery {
     ) -> Result<Self, DeliveryInitError> {
         let owner = resolve_owner(&connection, deadline)?;
         let reply = call(&connection, &owner, "GetCapabilities", None, deadline)?;
-        let (capabilities,) = reply
-            .get::<(Vec<String>,)>()
-            .ok_or("Invalid desktop notification capabilities")?;
-        if capabilities.len() > 64 || capabilities.iter().any(|capability| capability.len() > 128) {
-            return Err("Desktop notification capabilities exceeded their limit".into());
-        }
+        let capabilities = decode_capabilities(&reply)?;
         let can_activate = capabilities
             .iter()
             .any(|capability| capability == "actions");
@@ -105,29 +100,8 @@ impl Delivery {
             Some(PATH),
             None,
             gio::DBusSignalFlags::NONE,
-            move |_, _, _, _, signal, parameters| match signal {
-                "NotificationClosed" => {
-                    if let Some((id, _reason)) = parameters.get::<(u32, u32)>() {
-                        entries.borrow_mut().closed(id);
-                    }
-                }
-                "ActivationToken" => {
-                    if let Some((id, token)) = parameters.get::<(u32, String)>() {
-                        entries.borrow_mut().token(id, token);
-                    }
-                }
-                "ActionInvoked" => {
-                    if !can_activate {
-                        return;
-                    }
-                    if let Some((id, action)) = parameters.get::<(u32, String)>() {
-                        let activation = entries.borrow_mut().activate(id, &action);
-                        if let Some((session_id, token)) = activation {
-                            activated(session_id, token);
-                        }
-                    }
-                }
-                _ => {}
+            move |_, _, _, _, signal, parameters| {
+                handle_notification_signal(signal, parameters, can_activate, &entries, &activated);
             },
         ));
         let entries = delivered.clone();
@@ -139,11 +113,7 @@ impl Delivery {
             Some(SERVICE),
             gio::DBusSignalFlags::NONE,
             move |_, _, _, _, _, parameters| {
-                if let Some((name, old, new)) = parameters.get::<(String, String, String)>() {
-                    if name == SERVICE && old != new {
-                        entries.borrow_mut().clear();
-                    }
-                }
+                handle_name_owner_changed(parameters, &entries);
             },
         ));
         Ok(Self {
@@ -216,9 +186,7 @@ impl Delivery {
             Some(&parameters),
             deadline,
         )?;
-        let (id,) = reply
-            .get::<(u32,)>()
-            .ok_or("Invalid desktop notification identifier")?;
+        let id = decode_notification_id(&reply)?;
         self.delivered
             .borrow_mut()
             .record(id, replacement, session_id)?;
@@ -236,14 +204,15 @@ impl Delivery {
         let ids = self.delivered.borrow_mut().cancel(sessions);
         let mut failure = None;
         for id in ids {
-            if let Err(error) = call(
+            match call(
                 &self.connection,
                 &self.owner,
                 "CloseNotification",
                 Some(&(id,).to_variant()),
                 deadline,
             ) {
-                failure = Some(error);
+                Ok(_) => self.delivered.borrow_mut().closed(id),
+                Err(error) => failure = Some(error),
             }
         }
         failure.map_or(Ok(()), Err)
@@ -269,14 +238,8 @@ impl Delivery {
             ) else {
                 continue;
             };
-            let Some((value,)) = reply.get::<(glib::Variant,)>() else {
-                continue;
-            };
-            if let Some(paused) = value.get::<bool>() {
+            if let Some(paused) = decode_inhibition_property(&reply) {
                 return paused;
-            }
-            if let Some(modes) = value.get::<Vec<String>>() {
-                return modes.iter().any(|mode| mode == DO_NOT_DISTURB_MODE);
             }
         }
         self.shell_banners_hidden(deadline)
@@ -326,9 +289,7 @@ fn resolve_owner(
         return Ok(owner);
     }
     let reply = bus_call(connection, "ListActivatableNames", None, timeout(deadline)?)?;
-    let (names,) = reply
-        .get::<(Vec<String>,)>()
-        .ok_or("Invalid desktop service listing")?;
+    let names = decode_activatable_names(&reply)?;
     if !names.iter().any(|name| name == SERVICE) {
         return Err(DeliveryInitError::ServiceNotInstalled);
     }
@@ -356,10 +317,7 @@ fn name_owner(
         Some(&(name,).to_variant()),
         timeout(deadline)?,
     )?;
-    let (owner,) = reply
-        .get::<(String,)>()
-        .ok_or("Invalid desktop service owner")?;
-    Ok(owner)
+    decode_service_owner(&reply)
 }
 
 fn bus_call(
@@ -444,6 +402,89 @@ fn notification_body(body: &str, capabilities: &[String]) -> String {
     }
 }
 
+fn decode_capabilities(reply: &glib::Variant) -> Result<Vec<String>, DeliveryInitError> {
+    let (capabilities,) = reply
+        .get::<(Vec<String>,)>()
+        .ok_or("Invalid desktop notification capabilities")?;
+    if capabilities.len() > 64 || capabilities.iter().any(|capability| capability.len() > 128) {
+        return Err("Desktop notification capabilities exceeded their limit".into());
+    }
+    Ok(capabilities)
+}
+
+fn decode_notification_id(reply: &glib::Variant) -> Result<u32, String> {
+    let (id,) = reply
+        .get::<(u32,)>()
+        .ok_or("Invalid desktop notification identifier")?;
+    Ok(id)
+}
+
+fn decode_service_owner(reply: &glib::Variant) -> Result<String, String> {
+    let (owner,) = reply
+        .get::<(String,)>()
+        .ok_or("Invalid desktop service owner")?;
+    Ok(owner)
+}
+
+fn decode_activatable_names(reply: &glib::Variant) -> Result<Vec<String>, DeliveryInitError> {
+    let (names,) = reply
+        .get::<(Vec<String>,)>()
+        .ok_or("Invalid desktop service listing")?;
+    Ok(names)
+}
+
+fn decode_inhibition_property(reply: &glib::Variant) -> Option<bool> {
+    let (value,) = reply.get::<(glib::Variant,)>()?;
+    if let Some(paused) = value.get::<bool>() {
+        return Some(paused);
+    }
+    if let Some(modes) = value.get::<Vec<String>>() {
+        return Some(modes.iter().any(|mode| mode == DO_NOT_DISTURB_MODE));
+    }
+    None
+}
+
+fn handle_notification_signal(
+    signal: &str,
+    parameters: &glib::Variant,
+    can_activate: bool,
+    delivered: &RefCell<Delivered>,
+    activated: &impl Fn(Option<String>, Option<String>),
+) {
+    match signal {
+        "NotificationClosed" => {
+            if let Some((id, _reason)) = parameters.get::<(u32, u32)>() {
+                delivered.borrow_mut().closed(id);
+            }
+        }
+        "ActivationToken" => {
+            if let Some((id, token)) = parameters.get::<(u32, String)>() {
+                delivered.borrow_mut().token(id, token);
+            }
+        }
+        "ActionInvoked" => {
+            if !can_activate {
+                return;
+            }
+            if let Some((id, action)) = parameters.get::<(u32, String)>() {
+                let activation = delivered.borrow_mut().activate(id, &action);
+                if let Some((session_id, token)) = activation {
+                    activated(session_id, token);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_name_owner_changed(parameters: &glib::Variant, delivered: &RefCell<Delivered>) {
+    if let Some((name, old, new)) = parameters.get::<(String, String, String)>() {
+        if name == SERVICE && old != new {
+            delivered.borrow_mut().clear();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +510,169 @@ mod tests {
         assert_eq!(remaining_at(deadline, now).unwrap(), 10_000);
         let close = now + std::time::Duration::from_millis(200);
         assert_eq!(timeout_at(close, now).unwrap(), 200);
+    }
+
+    #[test]
+    fn reply_decoders_accept_valid_and_reject_malformed_required_fields() {
+        let empty = ().to_variant();
+
+        assert_eq!(
+            decode_capabilities(&(vec!["body".to_owned(), "actions".to_owned()],).to_variant()),
+            Ok(vec!["body".to_owned(), "actions".to_owned()])
+        );
+        assert!(decode_capabilities(&empty).is_err());
+        assert!(decode_capabilities(&(42u32,).to_variant()).is_err());
+        assert!(decode_capabilities(&(vec!["a".to_owned(); 65],).to_variant()).is_err());
+
+        assert_eq!(decode_notification_id(&(7u32,).to_variant()), Ok(7));
+        assert!(decode_notification_id(&empty).is_err());
+        assert!(decode_notification_id(&("7",).to_variant()).is_err());
+
+        assert_eq!(
+            decode_service_owner(&(":1.42",).to_variant()),
+            Ok(":1.42".to_owned())
+        );
+        assert!(decode_service_owner(&empty).is_err());
+        assert!(decode_service_owner(&(1u32,).to_variant()).is_err());
+
+        assert_eq!(
+            decode_activatable_names(&(vec![SERVICE.to_owned()],).to_variant()),
+            Ok(vec![SERVICE.to_owned()])
+        );
+        assert!(decode_activatable_names(&empty).is_err());
+        assert!(decode_activatable_names(&(true,).to_variant()).is_err());
+
+        assert_eq!(
+            decode_inhibition_property(&(true.to_variant(),).to_variant()),
+            Some(true)
+        );
+        assert_eq!(
+            decode_inhibition_property(&(false.to_variant(),).to_variant()),
+            Some(false)
+        );
+        assert_eq!(
+            decode_inhibition_property(&(vec![DO_NOT_DISTURB_MODE].to_variant(),).to_variant()),
+            Some(true)
+        );
+        assert_eq!(
+            decode_inhibition_property(&(vec!["default"].to_variant(),).to_variant()),
+            Some(false)
+        );
+        assert_eq!(decode_inhibition_property(&empty), None);
+        assert_eq!(decode_inhibition_property(&(true,).to_variant()), None);
+        assert_eq!(
+            decode_inhibition_property(&(42u32.to_variant(),).to_variant()),
+            None
+        );
+    }
+
+    #[test]
+    fn signal_handlers_ignore_malformed_required_fields_and_process_valid_signals() {
+        let delivered = RefCell::new(Delivered::default());
+        delivered
+            .borrow_mut()
+            .record(9, 0, Some("sess-1".into()))
+            .unwrap();
+        let activations: RefCell<Vec<(Option<String>, Option<String>)>> = RefCell::new(Vec::new());
+        let activated = |session, token| {
+            activations.borrow_mut().push((session, token));
+        };
+
+        // Missing or mistyped required fields do not alter state or fire activation.
+        handle_notification_signal(
+            "NotificationClosed",
+            &(9u32,).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "NotificationClosed",
+            &("9", 1u32).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "ActivationToken",
+            &(9u32,).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "ActivationToken",
+            &(9u32, 123u32).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "ActionInvoked",
+            &(9u32,).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "ActionInvoked",
+            &(9u32, 1u32).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_name_owner_changed(&(SERVICE, ":1.1").to_variant(), &delivered);
+        handle_name_owner_changed(&(SERVICE, 1u32, 2u32).to_variant(), &delivered);
+        assert!(activations.borrow().is_empty());
+        assert_eq!(delivered.borrow().replacement(Some("sess-1")), 9);
+
+        // Valid token + action fires activation with the recorded session and token.
+        handle_notification_signal(
+            "ActivationToken",
+            &(9u32, "tok-1").to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        handle_notification_signal(
+            "ActionInvoked",
+            &(9u32, "default").to_variant(),
+            false,
+            &delivered,
+            &activated,
+        );
+        assert!(activations.borrow().is_empty());
+        handle_notification_signal(
+            "ActionInvoked",
+            &(9u32, "default").to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        assert_eq!(
+            activations.borrow().as_slice(),
+            &[(Some("sess-1".into()), Some("tok-1".into()))]
+        );
+
+        // Valid NotificationClosed removes the recorded notification.
+        handle_notification_signal(
+            "NotificationClosed",
+            &(9u32, 2u32).to_variant(),
+            true,
+            &delivered,
+            &activated,
+        );
+        assert_eq!(delivered.borrow().replacement(Some("sess-1")), 0);
+
+        // Valid NameOwnerChanged clears tracked notifications on owner transition.
+        delivered
+            .borrow_mut()
+            .record(11, 0, Some("sess-2".into()))
+            .unwrap();
+        handle_name_owner_changed(&(SERVICE, ":1.1", ":1.1").to_variant(), &delivered);
+        assert_eq!(delivered.borrow().replacement(Some("sess-2")), 11);
+        handle_name_owner_changed(&(SERVICE, ":1.1", ":1.2").to_variant(), &delivered);
+        assert_eq!(delivered.borrow().replacement(Some("sess-2")), 0);
     }
 }
 

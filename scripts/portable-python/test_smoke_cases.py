@@ -35,3 +35,19 @@ class SmokeCasesTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             smoke["check"]("fixture", fails)
         self.assertEqual(smoke["FAILURES"], [("fixture", "ValueError: fixture error")])
+
+    def test_missing_or_doubled_workload_fails_the_suite(self):
+        smoke = runpy.run_path(str(SMOKE_CASES))
+        self.assertIn("run_checks", smoke, "smoke_cases must validate executed workloads via run_checks")
+        expected = list(smoke["EXPECTED_CHECKS"])
+        # Missing one workload fails.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                smoke["run_checks"]([(name, lambda: None) for name in expected[:-1]])
+        self.assertNotEqual(ctx.exception.code, 0)
+        # Doubled workload (even with total count == len(expected)) fails.
+        doubled = [expected[0], *expected[:-1]]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                smoke["run_checks"]([(name, lambda: None) for name in doubled])
+        self.assertNotEqual(ctx.exception.code, 0)

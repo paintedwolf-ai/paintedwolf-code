@@ -60,6 +60,8 @@ export type TranscriptHistoryGeometry = {
   unloaded: TranscriptUnloadedOrds;
   /** Freezes the runway side a scrollbar seek targets until the sought page lands. */
   prepareLanding: (targetPx: number) => void;
+  /** Clears a prepared seek landing when loading fails or the jump is given up. */
+  clearLanding?: () => void;
 };
 
 /** Session-coordinate history inputs and geometry for a chat transcript's virtualizer and paging. */
@@ -119,6 +121,7 @@ export function createTranscriptHistoryView(opts: {
       residentSpan: residentOrdSpan(),
       unloaded: unloadedOrds(),
       prepareLanding: (targetPx) => virtualizer.prepareLanding(targetPx),
+      clearLanding: () => virtualizer.clearLanding(),
     };
   };
   return { unloadedOrds, geometry };
@@ -129,6 +132,7 @@ async function fetchTranscriptRequest(
   appStore: AppStore,
   sessionId: string,
   request: TranscriptPageRequest,
+  opts?: { publishAdmittedReach?: boolean },
 ): Promise<boolean> {
   if (appStore.state.transcriptSessionId !== sessionId) return false;
   const epoch = appStore.state.sessionViewEpoch;
@@ -137,10 +141,19 @@ async function fetchTranscriptRequest(
     limit: DEFAULT_TRANSCRIPT_PAGE_LIMIT,
     ...transcriptPageQuery(request),
   });
-  if (appStore.state.transcriptSessionId !== sessionId || appStore.state.sessionViewEpoch !== epoch) return false;
+  if (appStore.state.transcriptSessionId !== sessionId || appStore.state.sessionViewEpoch !== epoch) {
+    traceTranscriptPageApply({
+      request,
+      messages: page.messages,
+      applied: false,
+      advanced: false,
+      tw: appStore.state.transcript,
+    });
+    return false;
+  }
   const applied = appStore.actions.loadTranscriptPage(request, page);
   const loaded = applied && page.messages.length > 0;
-  if (loaded && request.edge !== "start") {
+  if (opts?.publishAdmittedReach && loaded && request.edge !== "start") {
     let firstOrd = Infinity;
     let lastOrd = -Infinity;
     for (const msg of page.messages) {
@@ -167,6 +180,12 @@ async function fetchTranscriptRequest(
       const next = transcriptPageRequest(appStore.state.transcript, request.edge);
       advanced = !next || transcriptPageRequestKey(next) !== transcriptPageRequestKey(request);
     }
+  } else if (!applied && request.edge !== "seek" && request.edge !== "start") {
+    // Another concurrent jump already applied this page and advanced the cursor.
+    const next = transcriptPageRequest(appStore.state.transcript, request.edge);
+    advanced = Boolean(
+      next && transcriptPageRequestKey(next) !== transcriptPageRequestKey(request),
+    );
   }
   traceTranscriptPageApply({
     request,
@@ -191,7 +210,7 @@ export async function loadTranscriptPage(
 }
 
 /** True when the row containing an anchor is resident. */
-function revealAnchorResident(
+export function revealAnchorResident(
   messages: readonly Message[],
   anchor: TranscriptRevealAnchor,
 ): boolean {
@@ -383,8 +402,11 @@ export function createTranscriptPaging(
       retryTimer ??= setTimeout(() => { retryTimer = undefined; maybeLoad(); }, delay);
       return;
     }
-    if (request.edge === "seek") {
+    const preparedLanding = request.edge === "seek";
+    if (preparedLanding) {
       opts.geometry?.()?.prepareLanding(streamTarget.scrollTop);
+    } else {
+      opts.geometry?.()?.clearLanding?.();
     }
     traceTranscriptPageRequest({
       tw: opts.appStore.state.transcript,
@@ -397,9 +419,12 @@ export function createTranscriptPaging(
     inFlight = true;
     intent.started();
     let advanced = false;
-    void fetchTranscriptRequest(client, opts.appStore, sessionId, request)
+    void fetchTranscriptRequest(client, opts.appStore, sessionId, request, {
+      publishAdmittedReach: true,
+    })
       .then((added) => {
         if (!added) {
+          if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
           intent.failed(key, performance.now());
           return;
         }
@@ -412,7 +437,10 @@ export function createTranscriptPaging(
           markAdmittedTranscriptReachSettled(sessionId);
         });
       })
-      .catch(() => intent.failed(key, performance.now()))
+      .catch(() => {
+        if (preparedLanding && !stopped) opts.geometry?.()?.clearLanding?.();
+        intent.failed(key, performance.now());
+      })
       .finally(() => {
         inFlight = false;
         if (!advanced) maybeLoad();
@@ -448,6 +476,7 @@ export function createTranscriptPaging(
     },
     dispose: () => {
       stopped = true;
+      opts.geometry?.()?.clearLanding?.();
       const sessionId = opts.sessionId()?.trim();
       if (sessionId) publishTranscriptReaderReach(sessionId, undefined);
       unsubscribe();

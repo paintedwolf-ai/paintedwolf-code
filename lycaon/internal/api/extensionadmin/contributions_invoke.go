@@ -60,7 +60,10 @@ func (s *Execution) HandleInvokeSessionCommand(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	p, _ := s.Projects.Get(r.Context(), sess.ProjectID)
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, sess.ProjectID)
+	if !ok {
+		return
+	}
 	s.invokeCommand(w, r, invokeScope{
 		route:      wire.ContributionInvocationSession,
 		projectID:  sess.ProjectID,
@@ -99,26 +102,16 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	scopeKey := scope.projectID
 	if scope.sess != nil {
 		scopeKey = scope.sess.ID
+		if query := editorCheckoutQuery(r); query != "" {
+			scopeKey += "?" + query
+		}
 	}
 	digest, err := commandinvoke.RequestDigest(string(scope.route), scopeKey, commandID.String(), req)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if receipt, found, err := s.Runtime.Receipts.Load(r.Context(), req.OperationID); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	} else if found {
-		if receipt.InputDigest != digest {
-			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different invocation")
-			return
-		}
-		status, body, err := commandinvoke.DecodeResponse(receipt.ResponseJSON)
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
-		s.WriteCommandResponse(w, status, body)
+	if s.answerFromReceipt(w, r, req.OperationID, digest) {
 		return
 	}
 
@@ -160,6 +153,23 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.Fail(w, wire.ApiErrorCodeCommandDisabled, "the command's enablement condition does not hold")
 		return
 	}
+	in := commandinvoke.Input{
+		Frame:     frame,
+		CommandID: commandID,
+		Command:   command,
+		Resolved:  resolved,
+		ProjectID: scope.projectID,
+		Context:   invokeCtx,
+	}
+	if scope.sess != nil {
+		in.SessionID = scope.sess.ID
+	}
+	if resolved.Action.Kind == wire.ContributionActionEditorAction {
+		if !s.resolveEditorCheckout(w, r, scope, &in) {
+			return
+		}
+		scope.project = in.Checkout
+	}
 	inputFields := resolved.Input
 	if command.Interaction != nil {
 		inputFields = contribution.InteractionFieldsForAnswers(command.Interaction, req.Args)
@@ -175,28 +185,24 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 	}
 	if resolved.Action.Kind == wire.ContributionActionEditorAction {
 		if instruction, ok := validatedArgs["instruction"].(string); ok {
-			invokeCtx.Instruction = instruction
+			in.Context.Instruction = instruction
 		}
 	}
 
-	in := commandinvoke.Input{
-		Frame:     frame,
-		CommandID: commandID,
-		Command:   command,
-		Resolved:  resolved,
-		ProjectID: scope.projectID,
-		Context:   invokeCtx,
-		Args:      validatedArgs,
-	}
-	if scope.sess != nil {
-		in.SessionID = scope.sess.ID
-	}
+	in.Args = validatedArgs
 	if err := s.Runtime.Authority.Authorize(r.Context(), in); err != nil {
 		var denial *commandinvoke.Denial
 		if errors.As(err, &denial) {
 			s.responses.FailReason(w, wire.ApiErrorCodeContributionNotAuthorized, denial.Reason)
 			return
 		}
+		s.responses.InternalError(w, r, err)
+		return
+	}
+
+	if err := s.Runtime.Receipts.Save(r.Context(), commandinvoke.Receipt{
+		OperationID: req.OperationID, InputDigest: digest, ResponseJSON: "",
+	}); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
@@ -211,13 +217,42 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if err := s.Runtime.Receipts.Save(r.Context(), commandinvoke.Receipt{
+	if err := s.Runtime.Receipts.Save(context.WithoutCancel(r.Context()), commandinvoke.Receipt{
 		OperationID: req.OperationID, InputDigest: digest, ResponseJSON: encoded,
 	}); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
 	s.WriteCommandResponse(w, status, body)
+}
+
+// answerFromReceipt answers an invocation whose operation already started: with
+// its recorded outcome, or with the reason it cannot run again. It reports false
+// when the operation is new.
+func (s *Execution) answerFromReceipt(w http.ResponseWriter, r *http.Request, operationID, digest string) bool {
+	receipt, found, err := s.Runtime.Receipts.Load(r.Context(), operationID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return true
+	}
+	if !found {
+		return false
+	}
+	if receipt.InputDigest != digest {
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different invocation")
+		return true
+	}
+	if strings.TrimSpace(receipt.ResponseJSON) == "" {
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id already started; its outcome is unknown")
+		return true
+	}
+	status, body, err := commandinvoke.DecodeResponse(receipt.ResponseJSON)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return true
+	}
+	s.WriteCommandResponse(w, status, body)
+	return true
 }
 
 // Failed receipts retain command state internally, while HTTP failures use the
@@ -368,7 +403,11 @@ func (s *Execution) ExecuteEditorAction(
 			EndLine:   in.Context.EndLine,
 		}}
 		previewBudget := promptattach.NewTurnPreviewBudget(s.PromptSubmission.Caps)
-		refResult, err := promptattach.IngestReferences(s.PromptReferences.ReferenceDeps(r.Context(), sess), previewBudget, []wire.PromptReferencePart{refPart})
+		deps := s.PromptReferences.ReferenceDepsForProject(r.Context(), sess, proj)
+		if in.CrossCheckout != nil {
+			deps.CheckoutName = in.CrossCheckout.Selected
+		}
+		refResult, err := promptattach.IngestReferences(deps, previewBudget, []wire.PromptReferencePart{refPart})
 		if err != nil {
 			s.PromptSubmission.WriteAttachmentError(w, r, err)
 			return 0, wire.CommandInvokeResponse{}, false
@@ -382,7 +421,11 @@ func (s *Execution) ExecuteEditorAction(
 		}
 	}
 
-	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), in.SessionID, req.OperationID, req, input)
+	identity := struct {
+		wire.CommandInvokeRequest
+		Checkout string `json:"checkout,omitempty"`
+	}{req, editorCheckoutQuery(r)}
+	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), in.SessionID, req.OperationID, identity, input)
 	if err != nil {
 		if errors.Is(err, spendguard.ErrCeiling) {
 			s.responses.FailDetails(w, wire.ApiErrorCodeSessionSpendCeilingReached, usernotice.SpendCeilingContext(err), "chat spend ceiling reached")

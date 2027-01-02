@@ -22,6 +22,7 @@ import type {
   ApprovalFieldSource,
   ApprovalGate,
   ApprovalGrantCategory,
+  ApprovalGrantReach,
   ApprovalGrantScope,
   ApprovalOptionDecision,
   ApprovalOptionKind,
@@ -135,6 +136,7 @@ import type {
   IndexWarmingTrigger,
   InvocationEvidencePolicy,
   InvocationLifecycle,
+  InvocationProgramNodeState,
   InvocationRecoveryPolicy,
   InvocationReversibility,
   InvocationStatus,
@@ -233,6 +235,7 @@ import type {
   SourceCaptureState,
   SourceChangeOp,
   SourceChangeOrigin,
+  SourceCheckoutTarget,
   SourceCommandWindowState,
   SourceComparisonDisplayMode,
   SourceComparisonLineSide,
@@ -467,6 +470,7 @@ export const API_ERROR_CODE = {
   CHECKPOINT_NOT_FOUND: "checkpoint_not_found",
   APPROVAL_GRANT_NOT_FOUND: "approval_grant_not_found",
   SESSION_NOT_IDLE: "session_not_idle",
+  SESSION_BACKGROUND_CHANGED: "session_background_changed",
   PROMPT_RECOVERY_STALE: "prompt_recovery_stale",
   REWIND_ANCHOR_NOT_FOUND: "rewind_anchor_not_found",
   REWIND_ANCHOR_INELIGIBLE: "rewind_anchor_ineligible",
@@ -806,6 +810,8 @@ export const API_ERROR_CODE = {
   EXTENSION_PROFILE_NOT_FOUND: "extension_profile_not_found",
   EXTENSION_SUGGESTION_NOT_FOUND: "extension_suggestion_not_found",
   PROJECT_REMOVAL_NOT_FOUND: "project_removal_not_found",
+  PROJECT_REMOVAL_FAILED: "project_removal_failed",
+  PROJECT_REMOVAL_CANCELED: "project_removal_canceled",
   CHAT_CONTENT_NOT_FOUND: "chat_content_not_found",
   MANUAL_LLM_REQUEST_NOT_FOUND: "manual_llm_request_not_found",
   PREPARATION_RECEIPT_NOT_FOUND: "preparation_receipt_not_found",
@@ -885,6 +891,12 @@ export const APPROVAL_GRANT_CATEGORY = {
   AGENT_POLICY: "agent_policy",
   PACKAGE_COORDINATE: "package_coordinate",
 } as const satisfies Record<string, ApprovalGrantCategory>;
+
+export const APPROVAL_GRANT_REACH = {
+  CHAT: "chat",
+  PROJECT: "project",
+  ALL_PROJECTS: "all_projects",
+} as const satisfies Record<string, ApprovalGrantReach>;
 
 export const APPROVAL_GRANT_SCOPE = {
   CHAT: "chat",
@@ -1819,6 +1831,11 @@ export const INVOCATION_LIFECYCLE = {
   EPHEMERAL_CONTROL: "ephemeral_control",
 } as const satisfies Record<string, InvocationLifecycle>;
 
+export const INVOCATION_PROGRAM_NODE_STATE = {
+  NOT_STARTED: "not_started",
+  REACHED: "reached",
+} as const satisfies Record<string, InvocationProgramNodeState>;
+
 export const INVOCATION_RECOVERY_POLICY = {
   NONE: "none",
   OWNER: "owner",
@@ -2559,6 +2576,10 @@ export const SOURCE_CHANGE_ORIGIN = {
   EXTERNAL: "external",
 } as const satisfies Record<string, SourceChangeOrigin>;
 
+export const SOURCE_CHECKOUT_TARGET = {
+  PROJECT: "project",
+} as const satisfies Record<string, SourceCheckoutTarget>;
+
 export const SOURCE_COMMAND_WINDOW_STATE = {
   RUNNING: "running",
   ENDED: "ended",
@@ -3161,6 +3182,7 @@ export const WORKER_RESULT_DISPOSITION = {
   ACCOUNTED: "accounted",
   OPEN: "open",
   LANDED: "landed",
+  UNDONE: "undone",
   REJECTED: "rejected",
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;

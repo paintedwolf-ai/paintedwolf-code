@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -42,7 +43,7 @@ func (s *Mutations) beginProjectSourceMutation(
 		release()
 		return nil, nil, false
 	}
-	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
+	p, ok = requestscope.MutationProjectForRequest(s.SessionQueries, s.responses, w, r, p)
 	if !ok {
 		release()
 		return nil, nil, false
@@ -138,8 +139,11 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		return
 	}
 	defer release()
-	var req wire.CreateProjectSourceEntryRequest
-	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+	var req struct {
+		wire.CreateProjectSourceEntryRequest
+		Content *string `json:"content,omitempty"`
+	}
+	if err := httpio.DecodeSourceJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
@@ -155,19 +159,48 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "operation_id must be a UUID")
 		return
 	}
+	kind := projectsource.SourceEntryKind(strings.TrimSpace(req.Kind))
+	encoding := strings.TrimSpace(string(req.Encoding))
+	if kind == projectsource.SourceEntryFolder && (req.Content != nil || encoding != "") {
+		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "content and encoding are only supported for files")
+		return
+	}
+	if (req.Content != nil) != (encoding != "") {
+		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "content and encoding must be supplied together")
+		return
+	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
-	rel, err := s.SourceMutations.Create(r.Context(), operationID.String(), p, projectsource.SourceEntryCreateRequest{
+	created, err := s.SourceMutations.Create(r.Context(), operationID.String(), p, projectsource.SourceEntryCreateRequest{
 		Path:      req.Path,
-		Kind:      projectsource.SourceEntryKind(strings.TrimSpace(req.Kind)),
+		Kind:      kind,
 		RootID:    strings.TrimSpace(req.RootID),
+		Content:   req.Content,
+		Encoding:  encoding,
 		SessionID: sessionID,
 		Turn:      turn,
 	})
+	if errors.Is(err, projectsource.ErrSourceBinary) {
+		s.responses.Fail(w, wire.ApiErrorCodeSourceBinaryDenied, "binary content cannot be written as text")
+		return
+	}
 	if err != nil {
 		s.Workspace.WriteProjectSourceError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusCreated, wire.ProjectSourceEntryCreatedResponse{Path: rel})
+	httpio.WriteJSON(w, http.StatusCreated, projectSourceEntryCreatedResponse(*created))
+}
+
+func projectSourceEntryCreatedResponse(result projectsource.SourceEntryCreateResult) wire.ProjectSourceEntryCreatedResponse {
+	var sizeBytes *int64
+	if result.SizeBytes != nil {
+		v := *result.SizeBytes
+		sizeBytes = &v
+	}
+	return wire.ProjectSourceEntryCreatedResponse{
+		Path:      result.Path,
+		SHA256:    result.SHA256,
+		SizeBytes: sizeBytes,
+	}
 }
 
 func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +311,11 @@ func (s *Mutations) HandleDeleteProjectSource(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer release()
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		s.responses.InvalidQuery(w, parseErr)
+		return
+	}
 	pathQuery := q.Get("path")
 	if pathQuery == "" {
 		s.responses.InvalidQueryParam(w, "path", "is required")
@@ -294,13 +331,27 @@ func (s *Mutations) HandleDeleteProjectSource(w http.ResponseWriter, r *http.Req
 		s.responses.InvalidQueryParam(w, "operation_id", "must be a UUID")
 		return
 	}
+	rawBaseSHAs, hasBaseSHA := q["base_sha256"]
+	baseSHA := ""
+	if hasBaseSHA {
+		if len(rawBaseSHAs) > 1 {
+			s.responses.InvalidQueryParam(w, "base_sha256", "may only be specified once")
+			return
+		}
+		baseSHA = strings.TrimSpace(rawBaseSHAs[0])
+		if baseSHA == "" {
+			s.responses.InvalidQueryParam(w, "base_sha256", "must not be empty")
+			return
+		}
+	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
 	err = s.SourceMutations.Delete(r.Context(), operationID.String(), p, projectsource.SourceDeleteRequest{
-		RootID:    strings.TrimSpace(q.Get("root_id")),
-		Path:      pathQuery,
-		Recursive: recursive,
-		SessionID: sessionID,
-		Turn:      turn,
+		RootID:     strings.TrimSpace(q.Get("root_id")),
+		Path:       pathQuery,
+		Recursive:  recursive,
+		BaseSHA256: baseSHA,
+		SessionID:  sessionID,
+		Turn:       turn,
 	})
 	if err != nil {
 		s.Workspace.WriteProjectSourceError(w, r, err)

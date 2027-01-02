@@ -10,13 +10,15 @@ from verification_tests.ci.fixture_plan import live
 
 DEN = live(runs="den:typecheck")
 ADMISSION = live(phase="admission")
+COVERAGE = live(runs="coverage:changes", profiles=["fast"])
 LINT_ADMISSION = live(runs="arch-lint:changes", area="always")
 ADMISSION_TESTS = live(phase="admission-tests")
 
 
 class NativeAdmissionTests(unittest.TestCase):
     def test_admission_runs_supervisor_with_script_coverage_in_its_own_lane(self):
-        go = {ADMISSION: 'verification', LINT_ADMISSION: 'analysis', ADMISSION_TESTS: 'verification'}
+        go = {ADMISSION: 'verification', COVERAGE: 'verification', LINT_ADMISSION: 'analysis',
+              ADMISSION_TESTS: 'verification'}
         broad_expected = [['./task', *check['run']] for check in hosted_plan.lanes()[ADMISSION]['admission_checks']]
         for scope, frontend, expected in (
                 (None, True, broad_expected),

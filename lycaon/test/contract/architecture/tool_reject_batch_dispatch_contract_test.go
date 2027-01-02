@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,6 +44,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	hints, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load refusal guidance", err)
+	beforeToolRunCalls := 0
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools: reg,
@@ -50,9 +52,16 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 				return limits
 			},
 		},
-		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
-			return policycode.Resolve(id)
-		}},
+		Tools: promptloop.ToolsDeps{
+			HeldCalls: fullHeldRegistry{},
+			PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
+				return policycode.Resolve(id)
+			},
+			BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+				beforeToolRunCalls++
+				return "", false, nil
+			},
+		},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
@@ -80,13 +89,30 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		sources              []rejectinventory.Source
 	}{
 		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}, "", nil},
-		{"read", policycode.ToolNotOffered.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{OfferedTools: []string{"command"}}, "", dispatch("if turnDenial")},
+		// Use an unregistered tool for turnDenial so Tools.Definition would yield
+		// TOOL_OWNER_FAILED if turnDenial did not fire; bindingDenial cannot stand in.
+		{"unregistered_not_offered", policycode.ToolNotOffered.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{OfferedTools: []string{"command"}}, "", dispatch("if turnDenial")},
+		// Offer registered "read" so turnDenialCode returns zero and only bindingDenial fires.
 		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, "", dispatch("if bindingDenial")},
 		{"write", policycode.CoordinatorOrchestrateWriteDenied.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{Plan: plan, OfferedTools: plan.ImmediateNames()}, surface.SurfaceImplementDispatch, nil},
 		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
 		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},
 		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, "", nil},
 	} {
+		if tc.decision == pkg+".turnDenialCode" && tc.code == policycode.ToolNotOffered.String() {
+			if _, registered := reg.Definition(tc.tool); registered {
+				t.Fatalf("turnDenial TOOL_NOT_OFFERED witness tool %q must be unregistered so bindingDenial cannot mask it", tc.tool)
+			}
+		}
+		if tc.decision == binding && tc.code == policycode.ToolNotOffered.String() {
+			if !slices.Contains(tc.turn.OfferedTools, tc.tool) {
+				t.Fatalf("bindingDenial TOOL_NOT_OFFERED witness tool %q must be in OfferedTools so turnDenial cannot mask it", tc.tool)
+			}
+			if _, registered := reg.Definition(tc.tool); !registered {
+				t.Fatalf("bindingDenial TOOL_NOT_OFFERED witness tool %q must be registered", tc.tool)
+			}
+		}
+		beforeCalls := beforeToolRunCalls
 		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}
 		call := api.ToolCall{ID: "call", Name: tc.tool}
 		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, tc.surfaceID, tc.turn, []api.ToolCall{call})
@@ -94,6 +120,9 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		msg := history[len(history)-1]
 		if msg.ToolResult == nil || len(msg.ToolResult.Codes) == 0 || msg.ToolResult.Codes[0] != tc.code {
 			t.Fatalf("%s: settled result = %+v", tc.code, msg.ToolResult)
+		}
+		if tc.decision == binding && tc.code == policycode.ToolNotOffered.String() && beforeToolRunCalls != beforeCalls {
+			t.Fatalf("bindingDenial witness for %q bypassed dispatch check and reached BeforeToolRun", tc.tool)
 		}
 		out = append(out, rejectinventory.Witness{
 			Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision, Sources: tc.sources,

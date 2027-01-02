@@ -43,19 +43,22 @@ func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
 				t.Errorf("%s result %q admitted = %v, want %v", kind, result, got, want)
 			}
 		}
-		action := Action{Kind: kind}
+		action := validActionForKind(t, kind)
+		if err := validateOperation(&Operation{Action: action}, true); err != nil {
+			t.Errorf("%s valid base operation rejected: %v", kind, err)
+		}
 		err := validateAction(action, false)
 		var authority authorityError
 		if refused := errors.As(err, &authority); refused != (spec.Policy == PolicyStockOnly) {
 			t.Errorf("%s non-stock authority refusal = %v (err %v)", kind, refused, err)
 		}
 		withInput := &Operation{Action: action, Input: []InputField{{ID: "instruction", Title: "Instruction", Type: PropertyString}}}
-		if !spec.ConsumesInput && validateOperation(withInput, true) == nil {
-			t.Errorf("%s does not consume input but operation input was admitted", kind)
+		if got := validateOperation(withInput, true) == nil; got != spec.ConsumesInput {
+			t.Errorf("%s operation input admitted = %v, want %v", kind, got, spec.ConsumesInput)
 		}
 		withOutput := &Operation{Action: action, Output: []OutputField{{ID: "value", Type: PropertyString}}}
-		if !spec.ProducesOutput && validateOperation(withOutput, true) == nil {
-			t.Errorf("%s produces no output but operation output was admitted", kind)
+		if got := validateOperation(withOutput, true) == nil; got != spec.ProducesOutput {
+			t.Errorf("%s operation output admitted = %v, want %v", kind, got, spec.ProducesOutput)
 		}
 	}
 	if err := validateAction(Action{Kind: "unknown"}, true); err == nil {
@@ -63,6 +66,29 @@ func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
 	}
 	if err := validateResult("unknown", api.ContributionResultEffect); err == nil {
 		t.Error("unknown action kind admitted a result")
+	}
+}
+
+func validActionForKind(t *testing.T, kind api.ContributionActionKind) Action {
+	t.Helper()
+	switch kind {
+	case api.ContributionActionEditorAction, api.ContributionActionOperation:
+		return Action{Kind: kind, Ref: "acme/pack:target"}
+	case api.ContributionActionWorkflowStart:
+		return Action{Kind: kind, Workflow: "acme/pack:flow"}
+	case api.ContributionActionMCPTool:
+		return Action{Kind: kind, Requirement: "server", Tool: "run"}
+	case api.ContributionActionComposerPrefill:
+		return Action{Kind: kind, Text: "prefill"}
+	case api.ContributionActionNavigate:
+		return Action{Kind: kind, Destination: shellVocabulary.NavigateDestinations[0]}
+	case api.ContributionActionExternalLink:
+		return Action{Kind: kind, URL: "https://example.invalid/docs"}
+	case api.ContributionActionNativeUI:
+		return Action{Kind: kind, Handler: "native.open"}
+	default:
+		t.Fatalf("no valid fixture action for kind %q", kind)
+		return Action{}
 	}
 }
 

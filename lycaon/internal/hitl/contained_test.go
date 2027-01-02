@@ -102,13 +102,16 @@ func TestContainedWriteRootsCarryPathGrants(t *testing.T) {
 	admissiontest.Enable(t)
 	project := t.TempDir()
 	granted := t.TempDir()
+	if _, ok := confine.DefaultConfinement(confine.Request{Roots: []string{project}}); !ok {
+		t.Skip("confinement unavailable on this platform")
+	}
 
 	got := hitl.ContainedForAction(hitl.ActionConfineInputs{
 		Roots:      []string{project},
 		PathGrants: []pathgrant.Path{{Path: granted, Access: pathgrant.AccessWrite, Tree: true}},
 	})
 	if !got.FSJailed {
-		t.Skip("confinement unavailable on this platform")
+		t.Fatalf("ContainedForAction returned unjailed confinement when DefaultConfinement is available: %+v", got)
 	}
 	if !confine.PathWithinRoots(granted, got.WriteRoots) {
 		t.Fatalf("granted root missing from WriteRoots: %v", got.WriteRoots)
@@ -127,12 +130,15 @@ func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
 	admissiontest.Enable(t)
 	project := t.TempDir()
 	overlay := filepath.Join(t.TempDir(), "not-yet-created")
+	if _, ok := confine.DefaultConfinement(confine.Request{Roots: []string{project}}); !ok {
+		t.Skip("confinement unavailable on this platform")
+	}
 	got := hitl.ContainedForAction(hitl.ActionConfineInputs{
 		Roots:             []string{project},
 		OverlayWriteRoots: []string{overlay},
 	})
 	if !got.FSJailed {
-		t.Skip("confinement unavailable on this platform")
+		t.Fatalf("ContainedForAction returned unjailed confinement for overlay when DefaultConfinement is available: %+v", got)
 	}
 	if !confine.PathWithinRoots(overlay, got.WriteRoots) {
 		t.Fatalf("task overlay missing from WriteRoots: %v", got.WriteRoots)
@@ -144,7 +150,7 @@ func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
 	}
 	plain := hitl.ContainedForAction(hitl.ActionConfineInputs{Roots: []string{project}})
 	if !plain.FSJailed {
-		t.Skip("confinement unavailable on this platform")
+		t.Fatalf("ContainedForAction returned unjailed confinement for plain project when DefaultConfinement is available: %+v", plain)
 	}
 	if hitl.GrantKey(hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{

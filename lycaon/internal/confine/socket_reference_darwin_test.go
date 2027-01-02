@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -195,6 +194,7 @@ func TestDarwinSessionScratchAllowsSocketBindWithIndependentConnectAuthority(t *
 
 const (
 	sysvForeignTestFlag = "-test.run=^TestDarwinSysVForeignProbeProcess$"
+	sysvForeignStdinEnv = "PW_DARWIN_SYSV_PROBE_STDIN"
 	sysvForeignSeed     = "host-seed"
 	sysvForeignWritten  = "confined!"
 )
@@ -222,27 +222,79 @@ func errnoInt(err error) int {
 	return 0
 }
 
+// The ids are pointers because 0 names a real kernel object of somebody else,
+// so a message without one must not activate the probe.
+type darwinSysVForeignFixture struct {
+	ParentPID int  `json:"parent_pid"`
+	ShmID     *int `json:"shm_id"`
+	SemID     *int `json:"sem_id"`
+}
+
+func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixture, bool) {
+	if r == nil || ppid <= 0 {
+		return darwinSysVForeignFixture{}, false
+	}
+	if f, ok := r.(*os.File); ok {
+		fi, err := f.Stat()
+		if err != nil {
+			return darwinSysVForeignFixture{}, false
+		}
+		mode := fi.Mode()
+		if mode&os.ModeNamedPipe == 0 && !mode.IsRegular() {
+			return darwinSysVForeignFixture{}, false
+		}
+	}
+	var fx darwinSysVForeignFixture
+	if err := json.NewDecoder(r).Decode(&fx); err != nil {
+		return darwinSysVForeignFixture{}, false
+	}
+	if fx.ParentPID <= 0 || fx.ParentPID != ppid || fx.ShmID == nil || fx.SemID == nil || *fx.ShmID < 0 || *fx.SemID < 0 {
+		return darwinSysVForeignFixture{}, false
+	}
+	return fx, true
+}
+
+func TestReadParentSysVForeignFixtureRequiresExactParentAndNonNegativeIDs(t *testing.T) {
+	if _, ok := readParentSysVForeignFixture(nil, 100); ok {
+		t.Fatal("nil reader accepted")
+	}
+	if _, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":1,"sem_id":2}`), 0); ok {
+		t.Fatal("non-positive ppid accepted")
+	}
+	for name, body := range map[string]string{
+		"wrong_parent": `{"parent_pid":99,"shm_id":1,"sem_id":2}`,
+		"missing_shm":  `{"parent_pid":100,"sem_id":2}`,
+		"missing_sem":  `{"parent_pid":100,"shm_id":1}`,
+		"negative_shm": `{"parent_pid":100,"shm_id":-1,"sem_id":2}`,
+		"negative_sem": `{"parent_pid":100,"shm_id":1,"sem_id":-1}`,
+		"malformed":    `{bad`,
+	} {
+		if _, ok := readParentSysVForeignFixture(strings.NewReader(body), 100); ok {
+			t.Errorf("%s accepted invalid fixture %s", name, body)
+		}
+	}
+	fx, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":7,"sem_id":9}`), 100)
+	if !ok || fx.ParentPID != 100 || *fx.ShmID != 7 || *fx.SemID != 9 {
+		t.Fatalf("valid fixture rejected: fx=%+v ok=%v", fx, ok)
+	}
+}
+
 func TestDarwinSysVForeignProbeProcess(t *testing.T) {
-	if os.Getenv(sysvProbeEnv) != "foreign" {
+	if os.Getenv(sysvForeignStdinEnv) != "1" {
 		return
 	}
-	if err := runDarwinSysVForeignProbe(); err != nil {
+	fx, ok := readParentSysVForeignFixture(os.Stdin, os.Getppid())
+	if !ok {
+		return
+	}
+	if err := runDarwinSysVForeignProbe(*fx.ShmID, *fx.SemID); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	os.Exit(0)
 }
 
-func runDarwinSysVForeignProbe() error {
-	shmID, err := strconv.Atoi(os.Getenv(sysvShmIDEnv))
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", sysvShmIDEnv, err)
-	}
-	semID, err := strconv.Atoi(os.Getenv(sysvSemIDEnv))
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", sysvSemIDEnv, err)
-	}
-
+func runDarwinSysVForeignProbe(shmID, semID int) error {
 	var res sysvForeignResult
 	if data, err := confinetest.SysVShmRead(shmID, len(sysvForeignSeed)); err != nil {
 		res.ShmReadErrno = errnoInt(err)
@@ -277,6 +329,38 @@ func runDarwinSysVForeignProbe() error {
 	return json.NewEncoder(os.Stdout).Encode(res)
 }
 
+func TestDarwinSysVForeignProbeRequiresParentFixtureAndIgnoresInheritedEnv(t *testing.T) {
+	t.Setenv(sysvProbeEnv, "foreign")
+	t.Setenv("PW_CONFINE_SYSV_SHM_ID", "999999")
+	t.Setenv("PW_CONFINE_SYSV_SEM_ID", "999999")
+
+	if _, ok := readParentSysVForeignFixture(strings.NewReader(""), 1234); ok {
+		t.Fatal("empty stdin must not activate SysV foreign probe")
+	}
+
+	shmID, semID := 11, 22
+	wrongParent, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: 9999,
+		ShmID:     &shmID,
+		SemID:     &semID,
+	})
+	testutil.FailErr(t, "marshal wrong-parent SysV fixture", err)
+	if _, ok := readParentSysVForeignFixture(bytes.NewReader(wrongParent), 1234); ok {
+		t.Fatal("SysV fixture from mismatched parent pid must be rejected")
+	}
+
+	valid, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: 1234,
+		ShmID:     &shmID,
+		SemID:     &semID,
+	})
+	testutil.FailErr(t, "marshal valid SysV fixture", err)
+	got, ok := readParentSysVForeignFixture(bytes.NewReader(valid), 1234)
+	if !ok || *got.ShmID != 11 || *got.SemID != 22 {
+		t.Fatalf("valid parent SysV fixture = (%+v, %v), want accepted", got, ok)
+	}
+}
+
 // TestDarwinConfinedSysVIPCReachesSameUserObjects pins the documented macOS
 // SysV IPC cost so docs/security.md cannot drift from the applied profile.
 func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
@@ -303,13 +387,16 @@ func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
 		Roots:   liveBoundaryRoots(t.TempDir()),
 		Network: confine.NetworkDeny,
 	}
+	fixturePayload, err := json.Marshal(darwinSysVForeignFixture{
+		ParentPID: os.Getpid(),
+		ShmID:     &shmID,
+		SemID:     &semID,
+	})
+	testutil.FailErr(t, "marshal foreign SysV fixture", err)
 	cmd, cleanup, err := confinetest.Command(t.Context(), helper, testBin, []string{sysvForeignTestFlag}, c)
 	testutil.FailErr(t, "build confined command", err)
-	cmd.Env = append(os.Environ(),
-		sysvProbeEnv+"=foreign",
-		sysvShmIDEnv+"="+strconv.Itoa(shmID),
-		sysvSemIDEnv+"="+strconv.Itoa(semID),
-	)
+	cmd.Env = append(cmd.Environ(), sysvForeignStdinEnv+"=1")
+	cmd.Stdin = bytes.NewReader(fixturePayload)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, runErr := cmd.Output()
@@ -921,4 +1008,129 @@ func TestDarwinOwnSocketsNineSocketsDoNotHitMaxSocketGrants(t *testing.T) {
 			t.Fatalf("socket %s failed: code=%d out=%q", p, code, out)
 		}
 	}
+}
+
+type darwinHostCapProbeResult struct {
+	PowerdDenied       bool `json:"powerd_denied"`
+	PowerMgmtDenied    bool `json:"power_mgmt_denied"`
+	MountDenied        bool `json:"mount_denied"`
+	UnmountDenied      bool `json:"unmount_denied"`
+	OutsideWriteDenied bool `json:"outside_write_denied"`
+}
+
+func TestHostCapabilityProbeProcess(t *testing.T) {
+	req, ok := readParentHostCapProbeRequest(os.Stdin)
+	if !ok {
+		return
+	}
+	if req.Probe != "seatbelt-capabilities" {
+		fmt.Fprintf(os.Stderr, "unknown probe %q\n", req.Probe)
+		os.Exit(2)
+	}
+	res, err := collectDarwinHostCapProbe(req.OutsidePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(res); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func collectDarwinHostCapProbe(outsidePath string) (darwinHostCapProbeResult, error) {
+	var res darwinHostCapProbeResult
+	var err error
+	if res.PowerdDenied, err = confinetest.SandboxCheckGlobalNameDenied("mach-lookup", "com.apple.system.powerd"); err != nil {
+		return res, err
+	}
+	if res.PowerMgmtDenied, err = confinetest.SandboxCheckGlobalNameDenied("mach-lookup", "com.apple.PowerManagement.control"); err != nil {
+		return res, err
+	}
+	if res.MountDenied, err = confinetest.SandboxCheckDenied("file-mount"); err != nil {
+		return res, err
+	}
+	if res.UnmountDenied, err = confinetest.SandboxCheckDenied("file-unmount"); err != nil {
+		return res, err
+	}
+	if res.OutsideWriteDenied, err = confinetest.SandboxCheckPathDenied("file-write-data", outsidePath); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+func runDarwinHostCapProbe(t *testing.T, self string, c confine.Confinement, confined bool, outsidePath string) darwinHostCapProbeResult {
+	t.Helper()
+	testBin, err := os.Executable()
+	testutil.FailErr(t, "locate test executable", err)
+	payload := encodeHostCapProbeRequest(t, hostCapProbeRequest{
+		Probe:       "seatbelt-capabilities",
+		OutsidePath: outsidePath,
+	})
+
+	var cmd *exec.Cmd
+	var cleanup func()
+	if !confined {
+		cmd = exec.CommandContext(t.Context(), testBin, hostCapProbeTestFlag)
+		cleanup = func() {}
+	} else {
+		c.Roots = liveBoundaryRoots(c.Roots...)
+		cmd, cleanup, err = confinetest.Command(t.Context(), self, testBin, []string{hostCapProbeTestFlag}, c)
+		testutil.FailErr(t, "build confined host capability probe", err)
+	}
+	defer cleanup()
+	cmd.Env = append(cmd.Environ(), hostCapProbeStdinEnv+"=1")
+	cmd.Stdin = bytes.NewReader(payload)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, runErr := cmd.Output()
+	if runErr != nil {
+		t.Fatalf("darwin host capability probe (confined=%v) failed: %v\nstdout: %s\nstderr: %s", confined, runErr, stdout, stderr.String())
+	}
+	var res darwinHostCapProbeResult
+	testutil.FailErr(t, "decode darwin host capability probe result", json.Unmarshal(stdout, &res))
+	return res
+}
+
+func verifyPlatformHostCapabilities(t *testing.T, self string, c confine.Confinement, outsidePath string) {
+	t.Helper()
+	unconfined := runDarwinHostCapProbe(t, self, c, false, outsidePath)
+	confined := runDarwinHostCapProbe(t, self, c, true, outsidePath)
+
+	checks := []struct {
+		name       string
+		unconfined bool
+		confined   bool
+	}{
+		{"powerd", unconfined.PowerdDenied, confined.PowerdDenied},
+		{"power-management", unconfined.PowerMgmtDenied, confined.PowerMgmtDenied},
+		{"file-mount", unconfined.MountDenied, confined.MountDenied},
+		{"file-unmount", unconfined.UnmountDenied, confined.UnmountDenied},
+		{"outside-write", unconfined.OutsideWriteDenied, confined.OutsideWriteDenied},
+	}
+	for _, tc := range checks {
+		t.Run("seatbelt/"+tc.name, func(t *testing.T) {
+			if tc.unconfined {
+				t.Fatalf("%s reported sandbox-denied while unconfined", tc.name)
+			}
+			if !tc.confined {
+				t.Fatalf("%s was not denied by the Seatbelt sandbox", tc.name)
+			}
+		})
+	}
+
+	t.Run("privilege-escalation/sudo-version", func(t *testing.T) {
+		const sudoBin = "/usr/bin/sudo"
+		if _, err := os.Stat(sudoBin); err != nil {
+			t.Skipf("%s absent: %v", sudoBin, err)
+		}
+		unconfinedOut, err := exec.CommandContext(t.Context(), sudoBin, "-V").CombinedOutput()
+		if err != nil {
+			t.Fatalf("unconfined %s -V must succeed as OS control: %v (%q)", sudoBin, err, string(unconfinedOut))
+		}
+		if code, out := confinedRun(t, self, c, sudoBin, "-V"); code == 0 {
+			t.Fatalf("confined %s -V must be refused by the Seatbelt sandbox; exit=0 out=%q", sudoBin, out)
+		}
+	})
 }

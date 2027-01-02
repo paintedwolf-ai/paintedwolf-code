@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ from catalog_feed_search.families.cf04_common import (
     sha256_bytes,
     write_sha256sums,
 )
-from catalog_feed_search.families import cf04_f07, cf04_f07_refined
+from catalog_feed_search.families import cf04_f07, cf04_f07_refined, cf04_k06
 from catalog_feed_search.families.cf04_f07 import generate_f07_script
 from catalog_feed_search.families.cf04_k05 import (
     scalefixture_body,
@@ -317,6 +317,17 @@ class TestCF04GeneratorsAndHelpers(unittest.TestCase):
             "unknown",
         )
 
+
+
+class TestInstanceSelection(unittest.TestCase):
+    def test_runners_refuse_to_report_on_zero_generated_instances(self) -> None:
+        for runner in (cf04_f07, cf04_k06):
+            with self.subTest(runner=runner.__name__), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "evidence"
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+                    runner.main(["--engine-bin", "engine", "--d1-worktree", "product", "--out-dir", str(out), "--instances", "0"])
+                self.assertEqual(refused.exception.code, 2)
+                self.assertFalse(out.exists())
 
 
 class TestF07QualificationReceipt(unittest.TestCase):

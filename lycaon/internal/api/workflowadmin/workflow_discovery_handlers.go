@@ -119,13 +119,8 @@ func (s *RunControl) optionalProjectDirFromQuery(w http.ResponseWriter, r *http.
 	if projectID == "" {
 		return "", true
 	}
-	p, err := s.Projects.Get(r.Context(), projectID)
-	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
-			return "", false
-		}
-		s.responses.InternalError(w, r, err)
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID)
+	if !ok {
 		return "", false
 	}
 	return project.PrimaryRootPath(p), true

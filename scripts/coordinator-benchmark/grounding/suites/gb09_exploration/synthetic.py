@@ -95,7 +95,7 @@ class SyntheticFireworks:
 def review_fixture() -> SyntheticFireworks:
     return SyntheticFireworks(
         coordinator_steps=(
-            ("update_progress", {"content": "## Progress\n- [ ] Review policy.go"}),
+            ("update_progress", {"replace": [{"label": "Review policy.go"}]}),
             ("task", worker_task(
                 "repo-researcher", name="policy-review", goal="Review policy.go",
                 done_when="The declared source is inspected.", mode="read", paths=["policy.go"],

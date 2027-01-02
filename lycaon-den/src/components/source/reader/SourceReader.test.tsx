@@ -181,20 +181,44 @@ it("drops the held comparison when its replacement has nothing to show or fails"
   const thirdSelection = vi.spyOn(third.access, "selection");
   select(third.access);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("third"));
-  const failing = fixture("old\n", "boom\n");
-  failing.rows.mockRejectedValue(new Error("replacement failed"));
-  const failingSelection = vi.spyOn(failing.access, "selection");
-  const failingContent = vi.spyOn(failing.access, "content");
-  select(failing.access);
-  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
-  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
-  if (view) {
+
+  // Positive control: establish a real selection and confirm copy works on the painted comparison.
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  expect(view).toBeTruthy();
+  const thirdStart = view.state.doc.toString().indexOf("third");
+  expect(thirdStart).toBeGreaterThanOrEqual(0);
+  view.dispatch({ selection: { anchor: thirdStart, head: thirdStart + "third".length } });
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("third");
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
     view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(thirdSelection).toHaveBeenCalledOnce());
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    thirdSelection.mockClear();
+    writeText.mockClear();
+
+    const failing = fixture("old\n", "boom\n");
+    failing.rows.mockRejectedValue(new Error("replacement failed"));
+    const failingSelection = vi.spyOn(failing.access, "selection");
+    const failingContent = vi.spyOn(failing.access, "content");
+    select(failing.access);
+    await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
+
+    const afterView = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(afterView).toBeTruthy();
+    expect(afterView.state.doc.toString()).toBe("");
+    afterView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+    afterView.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
     await Promise.resolve();
+    expect(thirdSelection).not.toHaveBeenCalled();
+    expect(failingSelection).not.toHaveBeenCalled();
+    expect(failingContent).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
   }
-  expect(thirdSelection).not.toHaveBeenCalled();
-  expect(failingSelection).not.toHaveBeenCalled();
-  expect(failingContent).not.toHaveBeenCalled();
 });
 
 it("expands only the chosen unchanged range through host intent", async () => {
@@ -429,45 +453,65 @@ it("does not read a released view again after its first window is cancelled", as
 
 it("ignores an older same-projection revealLine that resolves after a newer revealLine", async () => {
   const lines = Array.from({ length: 12 }, (_, i) => `line-${i + 1}\n`).join("");
-  const rows = Array.from({ length: 12 }, (_, index) => ({
-    index,
-    end: index + 1,
-    kind: "equal" as const,
-    text: `line-${index + 1}\n`,
-    before_line: index + 1,
-    after_line: index + 1,
-    changed: [],
-  }));
-  const frameObj = {
+  const rows: SourceReaderRow[] = [
+    ...Array.from({ length: 4 }, (_, index) => ({
+      index,
+      end: index + 1,
+      kind: "equal" as const,
+      text: `line-${index + 1}\n`,
+      before_line: index + 1,
+      after_line: index + 1,
+      changed: [],
+    })),
+    { index: 4, end: 6, kind: "gap" as const, text: "", before_line: 5, after_line: 5, changed: [] },
+    ...Array.from({ length: 6 }, (_, i) => {
+      const index = i + 6;
+      return {
+        index,
+        end: index + 1,
+        kind: "equal" as const,
+        text: `line-${index + 1}\n`,
+        before_line: index + 1,
+        after_line: index + 1,
+        changed: [],
+      };
+    }),
+  ];
+  const frameObj: SourceComparisonFrame = {
+    kind: "comparison",
     view_id: "view-same",
-    intent_revision: 1,
-    projection_revision: 1,
+    intent_revision: "1",
+    projection_revision: "1",
     anchor: { row: 0 },
-    span: { start: 0, end: rows.length },
-    extent: { rows: rows.length },
+    span: { start: 0, end: 12 },
+    extent: { rows: 12, complete: true },
     rows,
   };
+  let firstLocateEntered!: () => void;
+  const firstEntered = new Promise<void>((resolve) => { firstLocateEntered = resolve; });
   let releaseFirst!: (value: { anchor: { row: number } }) => void;
   const firstLocate = new Promise<{ anchor: { row: number } }>((resolve) => {
     releaseFirst = resolve;
   });
   const reveal = vi.fn(async (row: number) => ({ ...frameObj, anchor: { row } }));
+  const unfold = vi.fn(async () => undefined);
+  const content = vi.fn(async () => lines);
   const access: SourceReaderAccess = {
     summary: vi.fn(async () => ({
       change: "changed" as const,
-      rows: rows.length,
-      before: { lines: rows.length, sha256: "b" },
-      after: { lines: rows.length, sha256: "a" },
+      rows: 12,
+      before: { lines: 12, sha256: "b" },
+      after: { lines: 12, sha256: "a" },
     })),
-    content: vi.fn(async () => lines),
+    content,
     selection: vi.fn(async () => lines),
     presentation: vi.fn(async () => ({
       state: () => ({
         id: "view-same",
         state: "ready" as const,
-        intent_revision: 1,
-        projection_revision: 1,
-        extent: { rows: rows.length },
+        intent_revision: "1",
+        projection_revision: "1",
+        extent: { rows: 12, complete: true },
       }),
       subscribe: () => () => {},
       attach: () => () => {},
@@ -476,26 +520,353 @@ it("ignores an older same-projection revealLine that resolves after a newer reve
       close: async () => undefined,
       refresh: async () => undefined,
       mode: async () => undefined,
-      unfold: async () => undefined,
-      locate: vi.fn(async ({ line }: { line: number }) =>
-        line === 2 ? firstLocate : { anchor: { row: line - 1 } },
-      ),
+      unfold,
+      locate: vi.fn(async ({ line }: { line: number }) => {
+        if (line === 2) {
+          firstLocateEntered();
+          return firstLocate;
+        }
+        return { anchor: { row: line - 1 } };
+      }),
       reveal,
       frame: vi.fn(async () => frameObj),
       frameAt: vi.fn(async () => frameObj),
     })),
   } as unknown as SourceReaderAccess;
 
-  let handle: Parameters<NonNullable<Parameters<typeof SourceReader>[0]["onHandle"]>>[0];
+  let handle: SourceReaderHandle | undefined;
   render(() => <SourceReader access={access} path="example.ts" onHandle={(h) => { handle = h; }} />);
   await waitFor(() => expect(handle).toBeDefined());
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("line-1"));
 
   const older = handle!.revealLine(2, 1);
+  await firstEntered;
   const newer = handle!.revealLine(8, 1);
   await newer;
   releaseFirst({ anchor: { row: 1 } });
   await older;
 
   expect(reveal.mock.calls.map((c) => c[0])).toEqual([7]);
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  const selectedLine = editor.state.doc.lineAt(editor.state.selection.main.head).text;
+  expect(selectedLine).toBe("line-8");
+  expect(await handle!.content()).toBe(lines);
+  fireEvent.click(screen.getByTestId("source-reader-gap"));
+  await waitFor(() => expect(unfold).toHaveBeenCalledWith(4, 6));
+});
+
+it("keeps select-all copy and handle.content aligned with the still-painted deletion during a pending changed replacement", async () => {
+  const first = fixture("before-only\n", null);
+  const firstContent = vi.spyOn(first.access, "content");
+  const second = fixture("second-before\n", "second-after\n");
+  const secondContent = vi.spyOn(second.access, "content");
+  let releaseSecondPresentation!: () => void;
+  const secondPresentationGate = new Promise<void>((resolve) => { releaseSecondPresentation = resolve; });
+  const originalPresentation = second.access.presentation.bind(second.access);
+  vi.spyOn(second.access, "presentation").mockImplementation(async (...args) => {
+    await secondPresentationGate;
+    return originalPresentation(...args);
+  });
+
+  const [currentAccess, setCurrentAccess] = createSignal<SourceReaderAccess>(first.access);
+  let handle: SourceReaderHandle | undefined;
+  render(() => <SourceReader access={currentAccess()} path="example.ts" onHandle={(h) => { handle = h; }} />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("before-only"));
+
+  setCurrentAccess(second.access);
+  flush();
+  await waitFor(() => expect(second.access.presentation).toHaveBeenCalled());
+
+  expect(await handle!.content()).toBe("before-only\n");
+  expect(firstContent).toHaveBeenLastCalledWith("before");
+  expect(secondContent).not.toHaveBeenCalled();
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    editor.contentDOM.dispatchEvent(copyEvent);
+    await waitFor(() => expect(firstContent).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("before-only\n"));
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+  }
+  expect(firstContent).toHaveBeenLastCalledWith("before");
+  expect(secondContent).not.toHaveBeenCalled();
+
+  releaseSecondPresentation();
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("second-after"));
+  expect(await handle!.content()).toBe("second-after\n");
+  expect(secondContent).toHaveBeenLastCalledWith("after");
+});
+
+it("reports a refused clipboard copy as a notice without poisoning the reader comparison error", async () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const f = fixture("line one\nline two\n", "line one\nline two\n");
+  render(() => <SourceReader projectId="project" access={f.access} path="example.ts" />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("line one"));
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+  const writeText = vi.fn(async () => { throw new Error("clipboard denied"); });
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    editor.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent);
+    await waitFor(() => {
+      const notices = [...store.index().values()].flat();
+      expect(notices.some((n) => n.code === "clipboard_write_failed")).toBe(true);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("source-reader").textContent).toContain("line one");
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
+    registerNoticePublisher(null);
+  }
+});
+
+it("clears painted source on failed replacement after a real selection and positive copy control", async () => {
+  const store = createNoticeStore();
+  registerNoticePublisher(store);
+  const first = fixture("alpha\nbeta\n", "alpha\nbeta\n");
+  const failing = fixture("gamma\n", "delta\n");
+  failing.rows.mockRejectedValue(new Error("Replacement unavailable"));
+  const failingContent = vi.spyOn(failing.access, "content");
+
+  const [currentAccess, setCurrentAccess] = createSignal<SourceReaderAccess>(first.access);
+  let handle: SourceReaderHandle | undefined;
+  render(() => <SourceReader projectId="project" access={currentAccess()} path="example.ts" onHandle={(h) => { handle = h; }} />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("alpha"));
+
+  const editor = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  editor.dispatch({ selection: { anchor: 0, head: 5 } });
+  expect(editor.state.sliceDoc(editor.state.selection.main.from, editor.state.selection.main.to)).toBe("alpha");
+  expect(await handle!.content()).toBe("alpha\nbeta\n");
+
+  setCurrentAccess(failing.access);
+  flush();
+  await waitFor(() => {
+    const rows = selectProjectNoticeGroups(store.index()).find((group) => group.projectId === "project")?.notices ?? [];
+    expect(rows).toMatchObject([{ code: "source_comparison_unavailable", message: "Replacement unavailable" }]);
+  });
+
+  await expect(handle!.content()).rejects.toThrow("No source comparison is currently displayed.");
+  expect(failingContent).not.toHaveBeenCalled();
+});
+
+it("recovers projection following and range loading when a rejected revealLine supersedes an offscreen revealRow", async () => {
+  const totalRows = 600;
+  const makeFrame = (start: number, projectionRevision: number, withGap = false): SourceComparisonFrame => {
+    const end = Math.min(totalRows, start + 200);
+    const rows: SourceReaderRow[] = [];
+    for (let index = start; index < end; index++) {
+      if (withGap && index === start + 2) {
+        rows.push({ index, end: index + 2, kind: "gap", text: "", before_line: index + 1, after_line: index + 1, changed: [] });
+        index++;
+        continue;
+      }
+      rows.push({
+        index,
+        end: index + 1,
+        kind: "equal",
+        text: `row-${index}\n`,
+        before_line: index + 1,
+        after_line: index + 1,
+        changed: [],
+      });
+    }
+    return {
+      kind: "comparison",
+      view_id: "view-nav",
+      intent_revision: "1",
+      projection_revision: String(projectionRevision),
+      anchor: { row: start },
+      span: { start, end },
+      extent: { rows: totalRows, complete: true },
+      rows,
+    };
+  };
+
+  let projectionRevision = 1;
+  const listeners = new Set<() => void>();
+  let staleRevealEntered!: () => void;
+  const staleEntered = new Promise<void>((resolve) => { staleRevealEntered = resolve; });
+  let rejectStaleReveal!: (cause: Error) => void;
+  const staleRevealPromise = new Promise<SourceComparisonFrame>((_resolve, reject) => { rejectStaleReveal = reject; });
+  const frameAt = vi.fn(async () => makeFrame(0, projectionRevision, true));
+  const unfold = vi.fn(async () => undefined);
+
+  const access: SourceReaderAccess = {
+    summary: vi.fn(async () => ({
+      change: "changed" as const,
+      rows: totalRows,
+      before: { lines: totalRows, sha256: "b1" },
+      after: { lines: totalRows, sha256: "a1" },
+    })),
+    content: vi.fn(async () => "full\n"),
+    selection: vi.fn(async () => "full\n"),
+    presentation: vi.fn(async () => ({
+      state: () => ({
+        id: "view-nav",
+        state: "ready" as const,
+        intent_revision: "1",
+        projection_revision: String(projectionRevision),
+        extent: { rows: totalRows, complete: true },
+      }),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      attach: () => () => {},
+      ready: async () => undefined,
+      isReleased: () => false,
+      close: async () => undefined,
+      refresh: async () => undefined,
+      mode: async () => undefined,
+      unfold,
+      locate: vi.fn(async () => { throw new Error("locate rejected"); }),
+      reveal: vi.fn(() => {
+        staleRevealEntered();
+        return staleRevealPromise;
+      }),
+      frame: vi.fn(async (offset: number) => makeFrame(offset, projectionRevision, offset === 0)),
+      frameAt,
+    })),
+  } as unknown as SourceReaderAccess;
+
+  let handle: SourceReaderHandle | undefined;
+  render(() => <SourceReader access={access} path="example.ts" onHandle={(h) => { handle = h; }} />);
+  await waitFor(() => expect(handle).toBeDefined());
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("row-0"));
+
+  const stale = handle!.revealRow(550);
+  await staleEntered;
+  const current = handle!.revealLine(20, 1);
+  await expect(current).rejects.toThrow("locate rejected");
+
+  rejectStaleReveal(new Error("stale offscreen reveal failed"));
+  await expect(stale).resolves.toBeUndefined();
+
+  projectionRevision = 2;
+  for (const listener of listeners) listener();
+  await waitFor(() => expect(frameAt).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(screen.getByTestId("source-reader-gap"));
+  await waitFor(() => expect(unfold).toHaveBeenCalledWith(2, 4));
+});
+
+it("prevents a stale offscreen reveal from resetting navigation state after an access switch", async () => {
+  const makeSessionAccess = (viewId: string) => {
+    let projectionRevision = 1;
+    const listeners = new Set<() => void>();
+    let revealEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { revealEntered = resolve; });
+    let settleReveal!: () => void;
+    const revealGate = new Promise<void>((resolve) => { settleReveal = resolve; });
+    const makeFrame = (start: number, rev = projectionRevision): SourceComparisonFrame => ({
+      kind: "comparison",
+      view_id: viewId,
+      intent_revision: "1",
+      projection_revision: String(rev),
+      anchor: { row: start },
+      span: { start, end: Math.min(600, start + 200) },
+      extent: { rows: 600, complete: true },
+      rows: Array.from({ length: Math.min(200, 600 - start) }, (_, i) => ({
+        index: start + i,
+        end: start + i + 1,
+        kind: "equal" as const,
+        text: `${viewId}-row-${start + i}\n`,
+        before_line: start + i + 1,
+        after_line: start + i + 1,
+        changed: [],
+      })),
+    });
+    let followed = false;
+    const frameAt = vi.fn(async () => {
+      followed = true;
+      return makeFrame(0, projectionRevision);
+    });
+    const access: SourceReaderAccess = {
+      summary: vi.fn(async () => ({
+        change: "changed" as const,
+        rows: 600,
+        before: { lines: 600, sha256: `${viewId}-b` },
+        after: { lines: 600, sha256: `${viewId}-a` },
+      })),
+      content: vi.fn(async () => `${viewId}\n`),
+      selection: vi.fn(async () => `${viewId}\n`),
+      presentation: vi.fn(async () => ({
+        state: () => ({
+          id: viewId,
+          state: "ready" as const,
+          intent_revision: "1",
+          projection_revision: String(projectionRevision),
+          extent: { rows: 600, complete: true },
+        }),
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        attach: () => () => {},
+        ready: async () => undefined,
+        isReleased: () => false,
+        close: async () => undefined,
+        refresh: async () => undefined,
+        mode: async () => undefined,
+        unfold: async () => undefined,
+        locate: vi.fn(async () => ({ anchor: { row: 0 } })),
+        reveal: vi.fn(async (row: number) => {
+          const revAtStart = projectionRevision;
+          revealEntered();
+          await revealGate;
+          return makeFrame(row, revAtStart);
+        }),
+        frame: vi.fn(async (offset: number) => makeFrame(offset, followed ? projectionRevision : 1)),
+        frameAt,
+      })),
+    } as unknown as SourceReaderAccess;
+    return {
+      access,
+      entered,
+      settleReveal,
+      frameAt,
+      bumpProjection: () => {
+        projectionRevision++;
+        for (const listener of listeners) listener();
+      },
+    };
+  };
+
+  const first = makeSessionAccess("view-a");
+  const second = makeSessionAccess("view-b");
+  const [currentAccess, setCurrentAccess] = createSignal<SourceReaderAccess>(first.access);
+  let handle: SourceReaderHandle | undefined;
+  render(() => <SourceReader access={currentAccess()} path="example.ts" onHandle={(h) => { handle = h; }} />);
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("view-a-row-0"));
+
+  const navA = handle!.revealRow(550);
+  await first.entered;
+
+  setCurrentAccess(second.access);
+  flush();
+  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("view-b-row-0"));
+
+  const navB = handle!.revealRow(550);
+  await second.entered;
+
+  // Settling the prior access's stale reveal must not clear navigating for the active access.
+  first.settleReveal();
+  await expect(navA).resolves.toBeUndefined();
+  second.bumpProjection();
+  await Promise.resolve();
+  expect(second.frameAt).not.toHaveBeenCalled();
+
+  // Once the active access's own navigation settles, projection following resumes.
+  second.settleReveal();
+  await expect(navB).resolves.toBeUndefined();
+  await waitFor(() => expect(second.frameAt).toHaveBeenCalledTimes(1));
 });

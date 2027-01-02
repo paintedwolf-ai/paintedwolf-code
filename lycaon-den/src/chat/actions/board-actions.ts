@@ -1,7 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { Project } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { valueOf, loading, loadFailed } from "../../store/load-state.ts";
+import { isLoaded, valueOf, loading, loadFailed } from "../../store/load-state.ts";
 import { loadPendingCheckpointsForSessionView } from "../checkpoint/checkpoint-session-scope.ts";
 import { projectIdForPath } from "../../store/app-state.ts";
 import { gitWriteInFlight, refreshGitStatus, settleGitWrites } from "./git-status-reads.ts";
@@ -215,7 +215,7 @@ export async function maybeRefreshGitAfterBoard(
     ? board.git
     : undefined;
   if (pulse) {
-    if (shouldSkipGitStatusFetch(pulse, prev)) {
+    if (isLoaded(appStore.state.gitStatus) && shouldSkipGitStatusFetch(pulse, prev)) {
       return "skipped";
     }
     appStore.actions.setGitStatus(gitStatusFromBoardPulse(pulse, prev));

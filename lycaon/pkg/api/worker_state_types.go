@@ -40,6 +40,7 @@ const (
 	WorkerResultAccounted   WorkerResultDisposition = "accounted"
 	WorkerResultOpen        WorkerResultDisposition = "open"
 	WorkerResultLanded      WorkerResultDisposition = "landed"
+	WorkerResultUndone      WorkerResultDisposition = "undone"
 	WorkerResultRejected    WorkerResultDisposition = "rejected"
 	WorkerResultShelved     WorkerResultDisposition = "shelved"
 )

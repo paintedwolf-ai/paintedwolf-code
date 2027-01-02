@@ -1,4 +1,5 @@
 """Contract tests for installed Portable Python evidence drivers."""
+from collections import Counter
 import contextlib
 import hashlib
 import importlib.util
@@ -49,18 +50,21 @@ def json_file(path, value):
     path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def write_workbook(path, freeze="A2"):
+def write_workbook(path, freeze="A2", repo_rows=None, pair_counts=None):
     ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
+    if repo_rows is None:
+        repo_rows = load_driver("verify-build-to-tool").load_expected_repos()
+
     def sheet(rows):
         rendered = []
-        for row in rows:
+        for number, row in enumerate(rows, 1):
             cells = "".join(
-                '<c t="s"><v>0</v></c>' if value == "name" else
-                f'<c t="inlineStr"><is><t>{escape(value)}</t></is></c>' if isinstance(value, str) else
-                f"<c><v>{value}</v></c>"
-                for value in row
+                f'<c r="{column}{number}" t="s"><v>0</v></c>' if value == "name" else
+                f'<c r="{column}{number}" t="inlineStr"><is><t>{escape(value)}</t></is></c>' if isinstance(value, str) else
+                f'<c r="{column}{number}"><v>{value}</v></c>'
+                for column, value in zip("ABCDE", row)
             )
             rendered.append(f"<row>{cells}</row>")
         return (f'<worksheet xmlns="{ns}"><sheetViews><sheetView><pane topLeftCell="{freeze}" ySplit="1"/>'
@@ -84,11 +88,15 @@ def write_workbook(path, freeze="A2"):
         )
         workbook.writestr(
             "xl/worksheets/1.xml",
-            sheet([["name", "language", "split", "license", "pinned_commit"]] +
-                  [[f"repo-{n}", "go", "train" if n < 13 else "holdout", "MIT", "abcdef"]
-                   for n in range(16)]),
+            sheet([["name", "language", "split", "license", "pinned_commit"]] + repo_rows),
         )
-        workbook.writestr("xl/worksheets/2.xml", sheet([["split", "count"], ["train", 13], ["holdout", 3]]))
+        # The layout that bench/fixtures/workbook.py writes: pairs, an empty row, then the totals.
+        pairs = pair_counts or Counter((split, language) for _, language, split, *_ in repo_rows)
+        totals = Counter(split for _, _, split, *_ in repo_rows)
+        workbook.writestr("xl/worksheets/2.xml", sheet([
+            ["split", "language", "count"], *([*pair, count] for pair, count in sorted(pairs.items())),
+            [], ["split", "count"], *(list(total) for total in sorted(totals.items())),
+        ]))
 
 
 class SimulatedProcess:
@@ -111,7 +119,7 @@ class SimulatedProcess:
 class InstalledScenario:
     """Retain real driver I/O. Substitute only external process and sidecar boundaries."""
 
-    def __init__(self, root, driver, result=None, windows=True, verified=True):
+    def __init__(self, root, driver, result=None, windows=True, verified=True, pending_checkpoint=None):
         self.driver = driver
         self.out = root / "evidence"
         self.engine_root = root / "engine-root"
@@ -122,6 +130,20 @@ class InstalledScenario:
         self.result = RESULT.copy() if result is None else result
         self.windows = windows
         self.verified = verified
+        self.pending_checkpoint = (
+            {
+                "id": "checkpoint",
+                "kind": "tool_approval",
+                "status": "pending",
+                "tool_approval": {
+                    "plan": {
+                        "options": [{"decision_action": "approve", "id": "selected"}],
+                    }
+                },
+            }
+            if pending_checkpoint is None
+            else pending_checkpoint
+        )
         self.processes = []
         self.invocations = []
         self.approvals = []
@@ -230,12 +252,15 @@ class InstalledScenario:
             self.write_execution_evidence()
             return 200, {}
         if path.endswith("/checkpoints?status=pending"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [self.pending_checkpoint]
             return 200, {"checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/bootstrap"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [self.pending_checkpoint]
             return 200, {"pending_checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/checkpoints/checkpoint"):
+            assert method == "POST"
+            if body.get("kind") == "tool_approval" and body.get("action") == "approve":
+                assert body.get("option_id"), f"missing option_id in checkpoint approval: {body}"
             self.approvals.append(body)
             return 200, {}
         if path.endswith("/messages"):
@@ -303,8 +328,39 @@ class InstalledQualificationTest(unittest.TestCase):
         self.assertEqual(verdict["tool_invocation"]["receipt_profile"], "implement")
         self.assertEqual(verdict["workbook_readback"]["split_totals"], {"train": 13, "holdout": 3})
         self.assertEqual(scenario.prompt_ids, [scenario.prompt_ids[0]] * 2)
-        self.assertEqual(scenario.approvals[0]["option_id"], "selected")
+        self.assertEqual(
+            scenario.approvals,
+            [{"kind": "tool_approval", "action": "approve", "option_id": "selected"}],
+        )
         self.assertTrue(all(proc.stopped for proc in scenario.processes))
+
+    def test_installed_probe_rejects_unresolved_tool_approval_checkpoint(self):
+        for label, checkpoint in (
+            (
+                "no_approve_option",
+                {
+                    "id": "checkpoint",
+                    "kind": "tool_approval",
+                    "status": "pending",
+                    "tool_approval": {"plan": {"options": [{"decision_action": "deny", "id": "deny-only"}]}},
+                },
+            ),
+            (
+                "flattened_plan_shape",
+                {
+                    "id": "checkpoint",
+                    "kind": "tool_approval",
+                    "status": "pending",
+                    "plan": {"options": [{"decision_action": "approve", "id": "selected"}]},
+                },
+            ),
+        ):
+            with self.subTest(case=label):
+                scenario = self.scenario("verify-build-to-tool", pending_checkpoint=checkpoint)
+                with self.assertRaisesRegex(RuntimeError, "no approve option_id"):
+                    scenario.run_main()
+                self.assertEqual(scenario.approvals, [])
+                self.assertFalse((scenario.out / "staged-verdict.json").exists())
 
     def test_installed_probe_rejects_failed_pin_check_before_boot(self):
         scenario = self.scenario("verify-build-to-tool", verified=False)
@@ -418,3 +474,47 @@ class InstalledQualificationTest(unittest.TestCase):
                     self.assertIn('"status": "ok"', client.req_text("GET", "/health"))
                     with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
                         client.req("POST", "/unknown", {})
+
+    def test_workbook_verifier_rejects_mismatched_repository_rows(self):
+        driver = load_driver("verify-build-to-tool")
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_rows = [
+                [f"repo-{n}", "go", "train" if n < 13 else "holdout", "MIT", "abcdef"]
+                for n in range(16)
+            ]
+            xlsx = Path(tmp) / "fake-repos.xlsx"
+            write_workbook(xlsx, repo_rows=bad_rows)
+            with self.assertRaisesRegex(AssertionError, "do not match repos.yaml"):
+                driver.verify_workbook_independent(xlsx)
+
+    def test_workbook_verifier_rejects_wrong_counts_by_split_and_language(self):
+        driver = load_driver("verify-build-to-tool")
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = Path(tmp) / "miscounted.xlsx"
+            write_workbook(xlsx, pair_counts={("train", "go"): 16})
+            with self.assertRaisesRegex(AssertionError, "unexpected split/language counts"):
+                driver.verify_workbook_independent(xlsx)
+
+    def test_den_ui_activity_predicate_rejects_prompt_only_and_accepts_finished_activity(self):
+        script_url = (HERE / "verify-py09-den-ui.mjs").resolve().as_uri()
+        probe = (
+            f"import {{ hasReopenedActivity }} from {json.dumps(script_url)};\n"
+            "const out = {\n"
+            "  prompt_only: hasReopenedActivity('Run py09_witness.py with the python tool to create py09-den-witness.txt and retained stdout.', 'exec-123'),\n"
+            "  completed_text: hasReopenedActivity('PY09 witness completed', 'exec-123'),\n"
+            "  stdout_marker: hasReopenedActivity('PY09_RETAINED_STDOUT_BEGIN', 'exec-123'),\n"
+            "  execution_id: hasReopenedActivity('result exec-123', 'exec-123'),\n"
+            "};\n"
+            "console.log(JSON.stringify(out));\n"
+        )
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", probe],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        observed = json.loads(proc.stdout)
+        self.assertEqual(
+            observed,
+            {"prompt_only": False, "completed_text": True, "stdout_marker": True, "execution_id": True},
+        )

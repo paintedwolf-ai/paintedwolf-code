@@ -160,7 +160,11 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 						continue
 					}
 				}
-				return r.continueProgram(callCtx, e, ending, startedAt)
+				res, err := r.continueProgram(callCtx, e, ending, startedAt)
+				if err == nil {
+					stateProgramFeedback(e)
+				}
+				return res, err
 			}
 		case blocked := <-e.park.parks:
 			if parked, ok, _ := r.parkProgram(callCtx, e, ending, blocked); ok {
@@ -565,6 +569,7 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
 		Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
+		VerificationStart: verification.startSnapshot(),
 	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run

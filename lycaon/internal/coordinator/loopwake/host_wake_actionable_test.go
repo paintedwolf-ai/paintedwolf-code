@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -346,40 +347,61 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 		},
 	}
+	varsFor := func(phase string, entryID int64) map[string]any {
+		return runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+			Phase:   phase,
+			EntryID: entryID,
+			Kind:    runstate.PhaseWakeEntry,
+		})
+	}
 	for _, tc := range []struct {
-		name   string
-		run    *api.WorkflowRun
-		runErr error
-		want   api.WakeReason
+		name    string
+		run     *api.WorkflowRun
+		vars    map[string]any
+		runErr  error
+		varsErr error
+		want    api.WakeReason
 	}{
 		{
-			name: "running in held phase and revision is actionable",
+			name: "running in held phase and committed entry is actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
+			want: "",
+		},
+		{
+			name: "unrelated write bumping revision keeps committed entry actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 7},
+			vars: varsFor("hunt", 3),
 			want: "",
 		},
 		{
 			name: "different run in same phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-2", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "same run second visit of same phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 5},
+			vars: varsFor("hunt", 5),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "already advanced to another phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage", Revision: 4},
+			vars: varsFor("triage", 4),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "failed run is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "paused run is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
@@ -392,10 +414,17 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			runErr: errors.New("db unavailable"),
 			want:   api.WakeReasonLookupFailed,
 		},
+		{
+			name:    "active run vars lookup error returns lookup failed",
+			run:     &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			varsErr: errors.New("vars unavailable"),
+			want:    api.WakeReasonLookupFailed,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+				ActiveRun:     func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+				ActiveRunVars: func(context.Context, string) (map[string]any, error) { return tc.vars, tc.varsErr },
 			})
 			if got := fn(t.Context(), in); got != tc.want {
 				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
@@ -425,13 +454,17 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 
 type stubActiveRunSource struct {
 	active func(context.Context, string) (*api.WorkflowRun, error)
+	vars   func(context.Context, string) (map[string]any, error)
 }
 
 func (s stubActiveRunSource) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	return s.active(ctx, sessionID)
 }
 
-func (stubActiveRunSource) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+func (s stubActiveRunSource) GetScaffoldVars(ctx context.Context, runID string) (map[string]any, error) {
+	if s.vars != nil {
+		return s.vars(ctx, runID)
+	}
 	return nil, nil
 }
 
@@ -447,21 +480,47 @@ func (noOpObligation) HostObligationHoldKinds(context.Context, string) []string 
 func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	loop := loopwake.NewLoopEngine()
 	var (
-		mu          sync.Mutex
-		lookupCalls int
-		gotPhase    string
-		turnDone    = make(chan struct{})
+		mu                  sync.Mutex
+		admissionRunCalls   int
+		actionableRunCalls  int
+		actionableVarsCalls int
+		deliveries          int
+		gotPhase            string
+		turnDone            = make(chan struct{})
 	)
-	activeRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	runningRun := &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}
+	stampedVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: 3, Kind: runstate.PhaseWakeEntry, Phase: "hunt", WakeOwed: true,
+	})
+	admissionActiveRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
 		mu.Lock()
-		lookupCalls++
-		call := lookupCalls
+		admissionRunCalls++
+		call := admissionRunCalls
 		mu.Unlock()
-		// Fail once during admission lookup and once during actionability lookup.
-		if call == 1 || call == 3 {
-			return nil, errors.New("transient workflow store read failure")
+		if call == 1 {
+			return nil, errors.New("transient admission workflow store read failure")
 		}
-		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
+		return runningRun, nil
+	}
+	actionableActiveRun := func(_ context.Context, _ string) (*api.WorkflowRun, error) {
+		mu.Lock()
+		actionableRunCalls++
+		call := actionableRunCalls
+		mu.Unlock()
+		if call == 1 {
+			return nil, errors.New("transient actionability workflow store read failure")
+		}
+		return runningRun, nil
+	}
+	actionableActiveRunVars := func(_ context.Context, _ string) (map[string]any, error) {
+		mu.Lock()
+		actionableVarsCalls++
+		call := actionableVarsCalls
+		mu.Unlock()
+		if call == 1 {
+			return nil, errors.New("transient actionability workflow vars read failure")
+		}
+		return stampedVars, nil
 	}
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
@@ -475,15 +534,20 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
 		},
 		WorkflowSource: &loopwake.WorkflowDomains{
-			Runs:        stubActiveRunSource{active: activeRun},
+			Runs: stubActiveRunSource{
+				active: admissionActiveRun,
+				vars:   func(context.Context, string) (map[string]any, error) { return stampedVars, nil },
+			},
 			Approvals:   noOpApproval{},
 			Obligations: noOpObligation{},
 		},
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-			ActiveRun: activeRun,
+			ActiveRun:     actionableActiveRun,
+			ActiveRunVars: actionableActiveRunVars,
 		}),
 		RunPrompt: func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()
+			deliveries++
 			gotPhase, _ = in.Env.Vars["advance_held_phase"].(string)
 			mu.Unlock()
 			close(turnDone)
@@ -499,15 +563,41 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	select {
 	case <-turnDone:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after transient lookup failure")
+		t.Fatal("timed out waiting for retried advance_held_phase coordinator turn after lookup failures")
 	}
 	mu.Lock()
-	calls, phase := lookupCalls, gotPhase
+	admCalls, actRunCalls, actVarsCalls, gotDeliveries, phase := admissionRunCalls, actionableRunCalls, actionableVarsCalls, deliveries, gotPhase
 	mu.Unlock()
-	if calls < 2 {
-		t.Fatalf("ActiveRun calls = %d, want >= 2 (retry after initial lookup failure)", calls)
+	if admCalls < 2 {
+		t.Fatalf("admission ActiveRun calls = %d, want >= 2 (retry after initial admission lookup failure)", admCalls)
+	}
+	if actRunCalls < 2 {
+		t.Fatalf("actionability ActiveRun calls = %d, want >= 2 (retry after initial actionability run failure)", actRunCalls)
+	}
+	if actVarsCalls < 2 {
+		t.Fatalf("actionability ActiveRunVars calls = %d, want >= 2 (retry after initial actionability vars failure)", actVarsCalls)
+	}
+	if gotDeliveries != 1 {
+		t.Fatalf("deliveries = %d, want 1", gotDeliveries)
 	}
 	if phase != "hunt" {
 		t.Fatalf("delivered advance_held_phase = %q, want hunt", phase)
+	}
+
+	// Control: when the retried ActiveRunVars lookup shows a newer entry, the stale wake is dropped.
+	stalePred := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+		ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return runningRun, nil },
+		ActiveRunVars: func(_ context.Context, _ string) (map[string]any, error) {
+			return runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+				EntryID: 4, Kind: runstate.PhaseWakeEntry, Phase: "hunt", WakeOwed: true,
+			}), nil
+		},
+	})
+	if reason := stalePred(t.Context(), loopwake.HostWakeActionableInput{
+		SessionID: "sess-1",
+		Wake:      anchor.PhaseAdvanced,
+		Env:       anchor.Envelope{AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3}},
+	}); reason != api.WakeReasonNonActionable {
+		t.Fatalf("stale entry wake reason = %q, want %q", reason, api.WakeReasonNonActionable)
 	}
 }

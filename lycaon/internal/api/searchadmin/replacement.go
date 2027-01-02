@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -96,9 +97,8 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "origin_project_id is required")
 		return
 	}
-	p, err := s.projectRegistry.Get(r.Context(), origin)
-	if err != nil {
-		s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
+	p, ok := requestscope.ProjectByID(s.projectRegistry, s.responses, w, r, origin)
+	if !ok {
 		return
 	}
 	compileCtx := s.searchCompileContext(r.Context(), origin)

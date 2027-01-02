@@ -62,7 +62,7 @@ assert builtins.elem "/share/polkit-1" enabled.environment.pathsToLink;
 assert !(disabled.systemd.services ? paintedwolf-vault-identity);
 assert !(disabled.systemd.sockets ? paintedwolf-vault-identity);
 assert pkgs.lib.hasPrefix "${previous}/lib/painted-wolf-code/bin/pw-vault-identity " override.systemd.services.paintedwolf-vault-identity.serviceConfig.ExecStart;
-assert service.restartTriggers != [];
+assert builtins.elem policy (map toString service.restartTriggers);
 assert !(enabled.security.apparmor.policies ? paintedwolf-selected-engines);
 assert !(restrictedDisabled.security.apparmor.policies ? paintedwolf-selected-engines);
 assert restricted.security.apparmor.enable;

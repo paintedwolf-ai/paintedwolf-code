@@ -472,6 +472,7 @@ components:
             $ref: "#/components/schemas/ProviderModelConfig"
     UpdateProviderRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       additionalProperties: false
       properties:
@@ -480,6 +481,7 @@ components:
           description: Null restores the provider kind endpoint. Empty for kinds whose endpoint is derived.
         label:
           type: [string, "null"]
+          maxLength: 64
           description: Human-facing display name. Null restores the instance id.
         api_key_env:
           type: [string, "null"]

@@ -19,7 +19,49 @@ const OPEN_BRACKET = 0x5b;
 const CLOSE_BRACKET = 0x5d;
 
 const DOCKER_EXEC = /^(?:cmd|entrypoint|run|shell)\s+\[/i;
-const HEREDOC_RE = /<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))/g;
+const HEREDOC_AT = /^<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))/;
+
+function findUnquotedHeredoc(lineText: string, initialQuote: number): string | null {
+  let quote = initialQuote;
+  let hasContent = false;
+  for (let i = 0; i < lineText.length; i++) {
+    const c = lineText.charCodeAt(i);
+    if (quote !== 0) {
+      if (quote !== SQUOTE && c === BACKSLASH && i + 1 < lineText.length) {
+        i += 1;
+        continue;
+      }
+      if (c === quote) quote = 0;
+      hasContent = true;
+      continue;
+    }
+    if (c === SPACE || c === TAB) continue;
+    if (c === BACKSLASH && i + 1 < lineText.length) {
+      i += 1;
+      hasContent = true;
+      continue;
+    }
+    if (c === HASH && (i === 0 || !hasContent || lineText.charCodeAt(i - 1) === SPACE || lineText.charCodeAt(i - 1) === TAB)) {
+      return null;
+    }
+    if (c === SQUOTE || c === DQUOTE || c === BACKTICK) {
+      quote = c;
+      hasContent = true;
+      continue;
+    }
+    if (c === 0x3c && lineText.charCodeAt(i + 1) === 0x3c) {
+      if (lineText.charCodeAt(i + 2) === 0x3c) {
+        while (i + 1 < lineText.length && lineText.charCodeAt(i + 1) === 0x3c) i += 1;
+        hasContent = true;
+        continue;
+      }
+      const match = HEREDOC_AT.exec(lineText.slice(i));
+      if (match) return match[1] ?? match[2] ?? match[3] ?? null;
+    }
+    hasContent = true;
+  }
+  return null;
+}
 
 export interface ChainState {
   readonly heredocEnd: string | null;
@@ -52,12 +94,7 @@ export function startChainLine(state: ScanState, lineText: string): ChainState {
     }
     return prev;
   }
-  HEREDOC_RE.lastIndex = 0;
-  let heredocEnd: string | null = null;
-  const match = HEREDOC_RE.exec(lineText);
-  if (match) {
-    heredocEnd = match[1] ?? match[2] ?? match[3] ?? null;
-  }
+  const heredocEnd = findUnquotedHeredoc(lineText, prev.quote);
   const inJsonExec = DOCKER_EXEC.test(lineText.trimStart());
   return { heredocEnd, quote: prev.quote, depth: 0, inJsonExec };
 }

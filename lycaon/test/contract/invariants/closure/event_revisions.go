@@ -2,6 +2,7 @@ package closure
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"maps"
 	"path"
@@ -121,8 +122,8 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 				if idx := strings.Index(loc, "lycaon/"); idx >= 0 {
 					loc = loc[idx:]
 				}
-				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, nearestFuncBody(stack), funcDecls) {
-					r.ReportAt(call.Pos(), topic, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
+				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, stack, call.Pos(), funcDecls) {
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: topic}, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
 				}
 				if sel.Sel.Name == "Publish" {
 					if pkg.Types.Path() == "github.com/lycaon/lycaon/internal/events" {
@@ -138,7 +139,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 	for _, topic := range slices.Sorted(maps.Keys(directSites)) {
 		sites := directSites[topic]
 		if len(sites) > 1 || eventsPkgDirect[topic] {
-			r.Report("revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "revisioned topic %q has competing direct Publish sites outside internal/events (%s); route through one ordered publisher", topic, strings.Join(sites, ", "))
 		}
 	}
 }
@@ -166,66 +167,176 @@ func isPublishKey(typ types.Type) bool {
 	return ok && named.Obj().Name() == "PublishKey" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "github.com/lycaon/lycaon/internal/events"
 }
 
-func nearestFuncBody(stack []ast.Node) ast.Node {
+func enclosingStmtLists(stack []ast.Node) [][]ast.Stmt {
+	start := 0
 	for i := len(stack) - 1; i >= 0; i-- {
-		switch fn := stack[i].(type) {
-		case *ast.FuncLit:
-			return fn.Body
-		case *ast.FuncDecl:
-			return fn.Body
+		switch stack[i].(type) {
+		case *ast.FuncLit, *ast.FuncDecl:
+			start = i + 1
+			i = -1
 		}
 	}
-	return nil
+	var lists [][]ast.Stmt
+	for i := start; i < len(stack); i++ {
+		switch node := stack[i].(type) {
+		case *ast.BlockStmt:
+			lists = append(lists, node.List)
+		case *ast.CaseClause:
+			lists = append(lists, node.Body)
+		case *ast.CommClause:
+			lists = append(lists, node.Body)
+		}
+	}
+	return lists
 }
 
-func keySetsEntityRevision(pkg *invariants.TypedPackage, expr ast.Expr, body ast.Node, funcDecls map[string]*ast.FuncDecl) bool {
+func keySetsEntityRevision(pkg *invariants.TypedPackage, expr ast.Expr, stack []ast.Node, publishPos token.Pos, funcDecls map[string]*ast.FuncDecl) bool {
 	if compositeSetsField(expr, "EntityRevision") {
 		return true
 	}
 	if call, ok := expr.(*ast.CallExpr); ok {
-		return helperSetsEntityRevision(call, funcDecls)
+		return helperSetsEntityRevision(pkg, call, funcDecls)
 	}
 	ident, ok := expr.(*ast.Ident)
 	if !ok {
 		return false
 	}
 	obj := pkg.Info.Uses[ident]
-	if obj == nil || body == nil {
+	if obj == nil {
 		return false
 	}
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
-			return false
+	set := false
+	for _, stmts := range enclosingStmtLists(stack) {
+		for _, stmt := range stmts {
+			// Stop before the statement containing the publish call so post-publish
+			// writes are never credited.
+			if stmt.End() >= publishPos {
+				break
+			}
+			set = applyRevisionStmt(pkg, obj, stmt, set, funcDecls)
 		}
-		assign, ok := n.(*ast.AssignStmt)
+	}
+	return set
+}
+
+func isNilGuardForRevisionSource(cond ast.Expr, body *ast.BlockStmt, pkg *invariants.TypedPackage, obj types.Object) bool {
+	bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok || bin.Op != token.NEQ {
+		return false
+	}
+	var guarded ast.Expr
+	if id, ok := ast.Unparen(bin.Y).(*ast.Ident); ok && id.Name == "nil" {
+		guarded = ast.Unparen(bin.X)
+	} else if id, ok := ast.Unparen(bin.X).(*ast.Ident); ok && id.Name == "nil" {
+		guarded = ast.Unparen(bin.Y)
+	} else {
+		return false
+	}
+	guardedObj := exprTargetObj(pkg, guarded)
+	if guardedObj == nil || body == nil {
+		return false
+	}
+	for _, stmt := range body.List {
+		assign, ok := stmt.(*ast.AssignStmt)
 		if !ok {
-			return true
+			continue
 		}
 		for i, lhs := range assign.Lhs {
+			sel, ok := lhs.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "EntityRevision" || i >= len(assign.Rhs) {
+				continue
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if !ok || pkg.Info.Uses[id] != obj {
+				continue
+			}
+			usesGuarded := false
+			ast.Inspect(assign.Rhs[i], func(n ast.Node) bool {
+				if usesGuarded {
+					return false
+				}
+				if expr, ok := n.(ast.Expr); ok && exprTargetObj(pkg, expr) == guardedObj {
+					usesGuarded = true
+					return false
+				}
+				return true
+			})
+			if usesGuarded {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func exprTargetObj(pkg *invariants.TypedPackage, expr ast.Expr) types.Object {
+	switch e := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		return pkg.Info.Uses[e]
+	case *ast.SelectorExpr:
+		if sel := pkg.Info.Selections[e]; sel != nil {
+			return sel.Obj()
+		}
+		return pkg.Info.Uses[e.Sel]
+	}
+	return nil
+}
+
+func applyRevisionStmt(pkg *invariants.TypedPackage, obj types.Object, stmt ast.Stmt, current bool, funcDecls map[string]*ast.FuncDecl) bool {
+	switch s := stmt.(type) {
+	case *ast.AssignStmt:
+		for i, lhs := range s.Lhs {
 			// key.EntityRevision = ...
 			if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "EntityRevision" {
 				if id, ok := sel.X.(*ast.Ident); ok && pkg.Info.Uses[id] == obj {
-					found = true
-					return false
+					return true
 				}
 			}
-			// key := PublishKey{..., EntityRevision: ...} or key := helper(...)
-			if id, ok := lhs.(*ast.Ident); ok && (pkg.Info.Defs[id] == obj || pkg.Info.Uses[id] == obj) && i < len(assign.Rhs) {
-				rhs := assign.Rhs[i]
+			// key := PublishKey{...} or key = helper(...)
+			if id, ok := lhs.(*ast.Ident); ok && (pkg.Info.Defs[id] == obj || pkg.Info.Uses[id] == obj) && i < len(s.Rhs) {
+				rhs := s.Rhs[i]
 				if compositeSetsField(rhs, "EntityRevision") {
-					found = true
-					return false
+					return true
 				}
-				if call, ok := rhs.(*ast.CallExpr); ok && helperSetsEntityRevision(call, funcDecls) {
-					found = true
-					return false
+				if call, ok := rhs.(*ast.CallExpr); ok && helperSetsEntityRevision(pkg, call, funcDecls) {
+					return true
 				}
+				return false
 			}
 		}
-		return true
-	})
-	return found
+	case *ast.IfStmt:
+		// Credit conditional writes only when both branches guarantee it, or
+		// when the condition is a nil-guard for the revision source itself.
+		if s.Else == nil {
+			if isNilGuardForRevisionSource(s.Cond, s.Body, pkg, obj) {
+				return true
+			}
+			return current
+		}
+		thenSet := applyRevisionBlock(pkg, obj, s.Body, current, funcDecls)
+		var elseSet bool
+		switch e := s.Else.(type) {
+		case *ast.BlockStmt:
+			elseSet = applyRevisionBlock(pkg, obj, e, current, funcDecls)
+		case *ast.IfStmt:
+			elseSet = applyRevisionStmt(pkg, obj, e, current, funcDecls)
+		default:
+			elseSet = current
+		}
+		return thenSet && elseSet
+	}
+	return current
+}
+
+func applyRevisionBlock(pkg *invariants.TypedPackage, obj types.Object, blk *ast.BlockStmt, current bool, funcDecls map[string]*ast.FuncDecl) bool {
+	if blk == nil {
+		return current
+	}
+	set := current
+	for _, stmt := range blk.List {
+		set = applyRevisionStmt(pkg, obj, stmt, set, funcDecls)
+	}
+	return set
 }
 
 func compositeSetsField(expr ast.Expr, field string) bool {
@@ -245,7 +356,7 @@ func compositeSetsField(expr ast.Expr, field string) bool {
 	return false
 }
 
-func helperSetsEntityRevision(call *ast.CallExpr, funcDecls map[string]*ast.FuncDecl) bool {
+func helperSetsEntityRevision(pkg *invariants.TypedPackage, call *ast.CallExpr, funcDecls map[string]*ast.FuncDecl) bool {
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok {
 		return false
@@ -255,21 +366,42 @@ func helperSetsEntityRevision(call *ast.CallExpr, funcDecls map[string]*ast.Func
 		return false
 	}
 	found := false
+	var stack []ast.Node
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		switch node := n.(type) {
-		case *ast.CompositeLit:
-			if compositeSetsField(node, "EntityRevision") {
+		if n == nil {
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			return false
+		}
+		stack = append(stack, n)
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		for _, res := range ret.Results {
+			if compositeSetsField(res, "EntityRevision") {
 				found = true
 				return false
 			}
-		case *ast.AssignStmt:
-			for _, lhs := range node.Lhs {
-				if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "EntityRevision" {
-					found = true
-					return false
+			if resID, ok := res.(*ast.Ident); ok {
+				if obj := pkg.Info.Uses[resID]; obj != nil {
+					set := false
+					for _, stmts := range enclosingStmtLists(stack) {
+						for _, stmt := range stmts {
+							if stmt.End() >= ret.Pos() {
+								break
+							}
+							set = applyRevisionStmt(pkg, obj, stmt, set, funcDecls)
+						}
+					}
+					if set {
+						found = true
+						return false
+					}
 				}
 			}
 		}

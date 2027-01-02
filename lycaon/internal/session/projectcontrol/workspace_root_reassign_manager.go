@@ -2,9 +2,9 @@ package projectcontrol
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,23 +19,20 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if projectID == "" || detachedRootID == "" {
 		return
 	}
-	if m.processes != nil {
-		sessionIDs := m.projectSessionIDs(ctx, projectID)
-		if len(after) == 0 {
-			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached)
-		} else if m.projects != nil {
-			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-					_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached)
-				}
-			}
-		}
-	}
 	replacement := ""
 	if r, err := projectroot.PrimaryRoot(after); err == nil {
 		replacement = r.ID
 	}
-	_ = m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement)
+	if sessions, err := m.sessionStore.List(ctx); err == nil {
+		for _, sess := range sessions {
+			if sess != nil && sess.ProjectID == projectID && sess.WorkspaceRootID == detachedRootID {
+				m.reassignedFromRoot.Store(sess.ID, detachedRootID)
+			}
+		}
+	}
+	if err := m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement); err != nil {
+		slog.WarnContext(ctx, "reassign sessions after root detach", "project_id", projectID, "from_root_id", detachedRootID, "to_root_id", replacement, "err", err)
+	}
 }
 
 // InvalidateSessionWorkspacePaths clears hydrated workspace paths.
@@ -55,8 +52,10 @@ func (m *Service) InvalidateSessionWorkspacePaths(ctx context.Context, projectID
 		if sess == nil || sess.ProjectID != projectID {
 			continue
 		}
-		_ = m.sessionStore.UpdateSession(ctx, sess.ID, func(s *api.Session) {
+		if err := m.sessionStore.UpdateSession(ctx, sess.ID, func(s *api.Session) {
 			s.WorkspacePath = ""
-		})
+		}); err != nil {
+			slog.WarnContext(ctx, "invalidate session workspace path", "project_id", projectID, "session_id", sess.ID, "err", err)
+		}
 	}
 }

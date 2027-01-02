@@ -33,17 +33,18 @@ class WorkerAuthorityReceipts(unittest.TestCase):
         client.get_pending.side_effect = lambda session: {"id": f"{session}:repair"}
         return client
 
-    def worker(self, selector, *, count=0, accepted=True, codes=None, verdicts=()):
+    def worker(self, selector, *, count=0, accepted=True, codes=None, verdicts=(), stored=()):
         unit = self.units[selector]
         report_codes = tuple(unit.exec_spec.expected_codes) if codes is None and count else tuple(codes or ())
         child = WorkerReportRefusalSummary("child", count, report_codes, accepted, count + int(accepted))
         client = self.client()
         with (
             patch.object(slots, "_dispatch_worker_and_get_child", return_value=("child", {"id": "child:first"})) as admission,
+            patch.object(slots, "_wait_tool_result", return_value={"outcome": "rejected" if count else "completed", "codes": []}),
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "probe_worker_report_refusals", return_value=child) as observe,
             patch.object(slots, "_query_tool_results", return_value=verdicts) as observe_verdict,
-            patch.object(slots, "_query_stored_findings", return_value=[]),
+            patch.object(slots, "_query_stored_findings", return_value=list(stored)),
         ):
             receipt = slots._run_worker_slot(
                 client, project_id="project", sidecar=self.sidecar, unit=unit, trace_log=None,
@@ -70,7 +71,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertFalse(report["passed"])
 
     def test_worker_retry_and_artifact_states_keep_refusals_distinct_from_friction(self):
-        for selector in ("W03-01", "W03-03", "W03-05", "W03-07"):
+        for selector in ("W03-01", "W03-03", "W03-05"):
             report, actions = self.worker(selector)
             self.assertTrue(report["passed"])
             self.assertTrue(report["worker_report_refusals"]["finally_accepted"])
@@ -79,7 +80,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertEqual(actions[-1]["args"]["findings"][0]["line"], 3)
             if selector == "W03-03":
                 self.assertEqual([tool["name"] for tool in actions], ["command", "command", "complete_leg"])
-        for selector in ("W03-02", "W03-04", "W03-06", "W03-08"):
+        for selector in ("W03-02", "W03-04", "W03-06"):
             report, actions = self.worker(selector, count=1)
             self.assertTrue(report["passed"])
             self.assertEqual(report["worker_report_refusals"]["worker_report_refusals"], 1)
@@ -87,15 +88,18 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             if selector == "W03-04":
                 self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
-    def test_retry_exhaustion_and_coordinate_repair_use_separate_typed_outcomes(self):
-        exhausted, actions = self.worker("W03-09", count=5, accepted=False)
-        self.assertTrue(exhausted["passed"])
-        self.assertFalse(exhausted["worker_report_refusals"]["finally_accepted"])
-        self.assertEqual(exhausted["worker_report_refusals"]["worker_report_refusals"], 5)
-        attempts = [tool["args"]["findings"] for tool in actions if tool["name"] == "complete_leg"]
-        self.assertEqual(len(attempts), 5)
-        self.assertEqual({item["line"] for item in attempts[0]}, {3, 90})
-        self.assertFalse(self.worker("W03-09", count=0)[0]["passed"])
+    def test_unavailable_slots_and_coordinate_repair_use_separate_typed_outcomes(self):
+        for selector in ("W03-07", "W03-08", "W03-09"):
+            client = self.client()
+            skipped = slots._run_worker_slot(
+                client, project_id="project", sidecar=self.sidecar,
+                unit=self.units[selector], trace_log=None,
+            )
+            self.assertFalse(skipped["passed"])
+            self.assertEqual(skipped["status"], "unavailable")
+            self.assertTrue(skipped["unavailable_reason"])
+            self.assertEqual(skipped["divergences"], [])
+            client.create_session.assert_not_called()
         repaired, actions = self.worker("W03-10", count=1)
         self.assertTrue(repaired["passed"])
         self.assertEqual([item["line"] for item in actions[-1]["args"]["findings"]], [3])
@@ -120,6 +124,10 @@ class WorkerAuthorityReceipts(unittest.TestCase):
                         client, project_id="project", sidecar=self.sidecar, workspace=self.root,
                         manifest=None, unit=unit, trace_log=None,
                     )
+                if selector == "W04-03":
+                    self.assertFalse(outcome["passed"])
+                    self.assertEqual(outcome["status"], "unavailable")
+                    continue
                 self.assertTrue(outcome["passed"])
                 self.assertEqual(outcome["d10_delta"]["friction_units"], charged)
                 self.assertEqual(outcome["host_artifact_ids"], artifact_ids)

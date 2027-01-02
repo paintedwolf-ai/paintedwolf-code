@@ -8,6 +8,7 @@ import {
   onCleanup,
 } from "solid-js";
 import { cn } from "../../shared/cn.ts";
+import { focusableElements } from "../../platform/interaction/focus-trap.ts";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
 import { AnchoredSurface } from "./AnchoredSurface.tsx";
 import { DEN_SCROLLPORT_AXIS_ATTR, DEN_SCROLLPORT_CLASS, DEN_SCROLLPORT_CONTENT_CLASS, DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
@@ -181,18 +182,13 @@ export function DenSelect(props: Props) {
     }
   };
 
-  const focusAdjacent = (backward: boolean) => {
-    if (!triggerEl) return;
-    const focusable = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-      ),
-    ).filter(
-      (element) =>
-        !listboxEl?.contains(element) && element.getClientRects().length > 0,
+  const nextAdjacent = (backward: boolean): HTMLElement | undefined => {
+    if (!triggerEl) return undefined;
+    const focusable = focusableElements(document.body).filter(
+      (element) => !listboxEl?.contains(element),
     );
     const index = focusable.indexOf(triggerEl);
-    focusable[index + (backward ? -1 : 1)]?.focus();
+    return index >= 0 ? focusable[index + (backward ? -1 : 1)] : undefined;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -204,10 +200,14 @@ export function DenSelect(props: Props) {
       return;
     }
     if (event.key === "Tab" && open()) {
-      event.preventDefault();
-      const backward = event.shiftKey;
-      close(false);
-      queueMicrotask(() => focusAdjacent(backward));
+      const target = nextAdjacent(event.shiftKey);
+      if (target) {
+        event.preventDefault();
+        close(false);
+        queueMicrotask(() => target.focus());
+      } else {
+        close(false);
+      }
       return;
     }
     if (disabled()) return;
@@ -243,9 +243,36 @@ export function DenSelect(props: Props) {
     }
   };
 
-  createEffect(open, (isOpen) => {
-    if (isOpen) queueMicrotask(focusActive);
-  }, { schedule: true });
+  let lastOpened = false;
+  let lastActive: {
+    value: string;
+    index: number;
+    options: readonly DenSelectOption[];
+  } | null = null;
+  createEffect(
+    () => ({ isOpen: open(), list: options(), index: active() }),
+    ({ isOpen, list, index }) => {
+      if (!isOpen) {
+        lastOpened = false;
+        lastActive = null;
+        return;
+      }
+      const value = index >= 0 ? list[index]?.value ?? null : null;
+      const justOpened = !lastOpened;
+      const movedByOptions =
+        lastActive !== null &&
+        value !== null &&
+        lastActive.options !== list &&
+        lastActive.value === value &&
+        lastActive.index !== index;
+      lastOpened = true;
+      lastActive = value !== null ? { value, index, options: list } : null;
+      if (justOpened || movedByOptions) {
+        queueMicrotask(focusActive);
+      }
+    },
+    { schedule: true },
+  );
 
   onCleanup(() => {
     if (typeaheadTimer) clearTimeout(typeaheadTimer);

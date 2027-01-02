@@ -215,8 +215,8 @@ export function WorkspaceStage(props: Props) {
             : undefined,
         onOpenFileInNewWindow:
           stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()
-            ? (rootId, path, title) =>
-                openFileWindow({ rootId, path, title })
+            ? (rootId, path, title, fileId) =>
+                openFileWindow({ rootId, path, title, fileId })
             : undefined,
         fileTabWindowDrag:
           stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()
@@ -344,13 +344,16 @@ export function WorkspaceStage(props: Props) {
             pinned,
           )
         }
-        onDeleteSession={(row) =>
-          deleteSession(sessionRetirementDeps(), {
+        onDeleteSession={(row, opts) => {
+          const target = {
             projectId,
             sessionId: row.id,
             title: row.title,
-          })
-        }
+          };
+          return opts
+            ? deleteSession(sessionRetirementDeps(), target, opts)
+            : deleteSession(sessionRetirementDeps(), target);
+        }}
         onOpenRunning={() => openStageWithPlacement("running", "routed")}
       />
     );

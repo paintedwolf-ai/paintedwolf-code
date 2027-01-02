@@ -130,9 +130,18 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 	if err != nil {
 		return AheadBehind{}, err
 	}
-	// The merge ref names a branch; its fetched tip is a remote-tracking ref.
-	short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
-	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
+	// A local upstream (remote ".") tracks the local merge ref directly;
+	// a named remote tracks its fetched remote-tracking ref.
+	var upstreamRef string
+	if upstream.remote == "." {
+		upstreamRef = upstream.merge
+		if !strings.HasPrefix(upstreamRef, "refs/") {
+			upstreamRef = branchRefPrefix + upstreamRef
+		}
+	} else {
+		short := strings.TrimPrefix(upstream.merge, branchRefPrefix)
+		upstreamRef = "refs/remotes/" + upstream.remote + "/" + short
+	}
 	upSHA, err := resolveRef(repo, upstreamRef)
 	if err != nil {
 		if errors.Is(err, ErrRefNotFound) {
@@ -178,6 +187,7 @@ const (
 	maxSymrefDepth         = 16
 	maxLooseRefBytes       = 4 << 10
 	maxPackedRefsLineBytes = 64 << 10
+	maxRefReadAttempts     = 5
 )
 
 // maxPackedRefsBytes caps total bytes streamed from packed-refs.
@@ -277,48 +287,60 @@ func readLooseRef(home, rel, ref string) (string, bool, error) {
 }
 
 func readLooseRefIn(root *os.Root, rel, ref string) (string, bool, error) {
-	linfo, err := root.Lstat(rel)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if linfo.Mode()&fs.ModeSymlink != 0 {
-		return "", false, fmt.Errorf("ref %q is a symlink", ref)
-	}
-	if linfo.IsDir() {
-		if rel == "HEAD" {
-			return "", false, fmt.Errorf("ref %q is a directory", ref)
+	for attempt := range maxRefReadAttempts {
+		linfo, err := root.Lstat(rel)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
 		}
-		return "", false, nil
+		if err != nil {
+			return "", false, err
+		}
+		if linfo.Mode()&fs.ModeSymlink != 0 {
+			return "", false, fmt.Errorf("ref %q is a symlink", ref)
+		}
+		if linfo.IsDir() {
+			if rel == "HEAD" {
+				return "", false, fmt.Errorf("ref %q is a directory", ref)
+			}
+			return "", false, nil
+		}
+		if !linfo.Mode().IsRegular() {
+			return "", false, fmt.Errorf("ref %q is not a regular file", ref)
+		}
+		f, err := gitrepo.OpenFileIn(root, rel)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return "", false, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return "", false, err
+		}
+		if !os.SameFile(linfo, info) {
+			_ = f.Close()
+			if attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return "", false, fmt.Errorf("ref %q changed during read", ref)
+		}
+		if info.Size() > maxLooseRefBytes {
+			_ = f.Close()
+			return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return "", false, err
+		}
+		if int64(len(raw)) > maxLooseRefBytes {
+			return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+		}
+		return strings.TrimSpace(string(raw)), true, nil
 	}
-	if !linfo.Mode().IsRegular() {
-		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
-	}
-	f, err := gitrepo.OpenFileIn(root, rel)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !os.SameFile(linfo, info) {
-		return "", false, fmt.Errorf("ref %q changed during read", ref)
-	}
-	if info.Size() > maxLooseRefBytes {
-		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
-	if err != nil {
-		return "", false, err
-	}
-	if int64(len(raw)) > maxLooseRefBytes {
-		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
-	}
-	return strings.TrimSpace(string(raw)), true, nil
+	return "", false, fmt.Errorf("ref %q changed during read", ref)
 }
 
 // refPathUnder joins rel under dir and rejects path escape (.. / absolute).
@@ -359,7 +381,7 @@ func parsePackedRefLine(line string) (oid, ref string, extra, isEntry bool, err 
 	}
 	oid = line[:sep]
 	rest := line[sep+1:]
-	if !isFullObjectName(oid) || rest == "" {
+	if !isObjectName(oid) || rest == "" {
 		return "", "", false, false, fmt.Errorf("invalid packed-refs line: %q", line)
 	}
 	if ws := strings.IndexAny(rest, " \t"); ws >= 0 {
@@ -372,28 +394,45 @@ func parsePackedRefLine(line string) (oid, ref string, extra, isEntry bool, err 
 }
 
 func scanPackedRefsIn(root *os.Root, visit func(oid, ref string, extra bool) (bool, error)) (bool, error) {
-	linfo, err := root.Lstat("packed-refs")
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	var f *os.File
+	var info fs.FileInfo
+	for attempt := range maxRefReadAttempts {
+		linfo, err := root.Lstat("packed-refs")
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !linfo.Mode().IsRegular() {
+			return false, fmt.Errorf("packed-refs is not a regular file")
+		}
+		opened, err := gitrepo.OpenFileIn(root, "packed-refs")
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return false, err
+		}
+		st, err := opened.Stat()
+		if err != nil {
+			_ = opened.Close()
+			return false, err
+		}
+		if !os.SameFile(linfo, st) {
+			_ = opened.Close()
+			if attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return false, fmt.Errorf("packed-refs changed during read")
+		}
+		f, info = opened, st
+		break
 	}
-	if err != nil {
-		return false, err
-	}
-	if !linfo.Mode().IsRegular() {
-		return false, fmt.Errorf("packed-refs is not a regular file")
-	}
-	f, err := gitrepo.OpenFileIn(root, "packed-refs")
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return false, err
-	}
-	if !os.SameFile(linfo, info) {
+	if f == nil {
 		return false, fmt.Errorf("packed-refs changed during read")
 	}
+	defer func() { _ = f.Close() }()
 	limit := maxPackedRefsBytes
 	if limit > 0 && info.Size() > limit {
 		return false, fmt.Errorf("packed-refs exceeds %d bytes", limit)
@@ -535,15 +574,8 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
 }
 
-func isFullObjectName(s string) bool {
-	if len(s) != 40 && len(s) != 64 {
-		return false
-	}
-	return isObjectName(s)
-}
-
 func isObjectName(s string) bool {
-	if n := len(s); n < 7 || n > 64 {
+	if n := len(s); n != 40 && n != 64 {
 		return false
 	}
 	for _, c := range s {

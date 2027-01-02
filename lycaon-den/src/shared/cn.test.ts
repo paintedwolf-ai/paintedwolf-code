@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cn } from "./cn.ts";
+import { BUTTON_VARIANT_CLASS, PRIMARY_COMPACT_BUTTON_CLASS } from "./tw-merge.ts";
 
 describe("cn", () => {
   it("joins truthy parts with spaces", () => {
@@ -38,6 +39,24 @@ describe("cn", () => {
   it("merges input skins in both orders while keeping wrapper layout utilities orthogonal", () => {
     expect(cn("den-input", "den-rules-input")).toBe("den-rules-input");
     expect(cn("den-rules-input", "den-input")).toBe("den-input");
+    expect(cn("den-input", "den-select")).toBe("den-select");
+    expect(cn("den-select", "den-input")).toBe("den-input");
+    expect(cn("den-select", "den-rules-input")).toBe("den-rules-input");
+    expect(cn("den-rules-input", "den-select")).toBe("den-select");
     expect(cn("den-select w-full", "max-w-xs")).toBe("den-select w-full max-w-xs");
+    expect(cn("btn-link", "btn-icon")).toBe("btn-icon");
+    expect(cn("btn-icon", "btn-link")).toBe("btn-link");
+  });
+
+  it("conflict-merges every declared button class in both orders", () => {
+    const classes = [...Object.values(BUTTON_VARIANT_CLASS), PRIMARY_COMPACT_BUTTON_CLASS];
+    for (let i = 0; i < classes.length; i++) {
+      for (let j = i + 1; j < classes.length; j++) {
+        const a = classes[i]!;
+        const b = classes[j]!;
+        expect(cn(a, b)).toBe(b);
+        expect(cn(b, a)).toBe(a);
+      }
+    }
   });
 });

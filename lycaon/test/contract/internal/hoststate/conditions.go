@@ -42,7 +42,7 @@ type ObservedCondition struct {
 // ObserveConditions turns on atom recording for template arms and OAR
 // conditions; each partition function names a render's or occurrence's
 // recipient. Call it before Install.
-func (t *CoverageTracker) ObserveConditions(templatePartition func(map[string]any) string, rulePartition func(*oar.GuardContext) string) {
+func (t *CoverageTracker) ObserveConditions(templatePartition func(pongoplain.ScopeLookup) string, rulePartition func(*oar.GuardContext) string) {
 	t.templateRec.ObserveConditions, t.templateRec.Partition = true, templatePartition
 	t.ruleRec.ObserveConditions, t.ruleRec.Partition = true, rulePartition
 	label := func() string {

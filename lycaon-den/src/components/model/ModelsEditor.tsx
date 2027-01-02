@@ -1,13 +1,13 @@
 import { createSettingsDraft } from "../../settings/settings-draft.ts";
-import { Show, createEffect, createSignal, untrack } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ModelPolicy, ModelPolicyPatch } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
 import {
   assignmentPatch,
-  cloneModelPolicy,
-  modelPoliciesEqual,
+  hasAssignmentChanges,
+  rebaseAssignments,
   policyHasModelAssignments,
 } from "../../settings/providers/models-editor-model.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -17,8 +17,14 @@ import { SettingsScopeLede } from "../settings/SettingsScopeLede.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-settings-overlay-copy.ts";
 import { MODELS_SETTINGS_COPY } from "../../settings/providers/models-settings-copy.ts";
 import { AI_PROVIDERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
-import { createSettingsAutoSave } from "../../settings/settings-auto-save.ts";
-import { resolveProjectSettingsScopeById } from "../../settings/settings-scope.ts";
+import {
+  findProjectSettingsScope,
+  settingNameForScope,
+  settingsScopeKey,
+  storedSettingsScope,
+  type ResolvedSettingsScope,
+} from "../../settings/settings-scope.ts";
+import { createSettingsWriter } from "../settings/settings-write-error.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import { ModelPolicyPanel } from "./ModelPolicyPanel.tsx";
 import { ThinkingOverridesPanel } from "./ThinkingOverridesPanel.tsx";
@@ -52,24 +58,32 @@ function modelPolicySummary(policy: ModelPolicy | undefined): string {
 
 /** Project configuration → AI providers (override-gated model policy). */
 export function ModelsEditor(props: Props) {
-  const draftState = createSettingsDraft<ModelPolicy | null>(null);
-  const draft = draftState.value;
-  const setDraft = draftState.set;
-  const [busyOverride, setBusyOverride] = createSignal(false);
   const [settingsSummary, setSettingsSummary] = createSignal("model policy");
   const [inheritedPolicy, setInheritedPolicy] = createSignal<ModelPolicy>();
   const [inheritanceError, setInheritanceError] = createSignal<string>();
+  const [editingProject, setEditingProject] = createSignal<string>();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (message) => props.settingsStore.actions.setError(message),
+  });
 
   const providers = () => props.settingsStore.state.providers;
+  const projectScope = () => findProjectSettingsScope(props.projectId, props.projects.state.projects);
+  const storeHolds = (scope: ResolvedSettingsScope) =>
+    props.settingsStore.state.modelPolicy !== undefined &&
+    settingsScopeKey(storedSettingsScope(props.settingsStore.state.modelPolicyProjectId)) === settingsScopeKey(scope);
+  /** The stored policy of the project on screen, never the one of the project before. */
+  const storedPolicy = () => {
+    const scope = projectScope();
+    return scope && storeHolds(scope) ? props.settingsStore.state.modelPolicy : undefined;
+  };
   const hasStoredAssignments = () => {
-    const policy = props.settingsStore.state.modelPolicy;
+    const policy = storedPolicy();
     return policy ? policyHasModelAssignments(policy) : false;
   };
-  const [editingProject, setEditingProject] = createSignal<string>();
   const projectOverrideEnabled = () =>
-    hasStoredAssignments() || (editingProject() !== undefined && editingProject() === projectScope().projectId);
-  const projectScope = () =>
-    resolveProjectSettingsScopeById(props.projectId, props.projects.state.projects);
+    hasStoredAssignments() || (editingProject() !== undefined && editingProject() === projectScope()?.projectId);
 
   createEffect(() => [props.client, props.settingsStore.state.modelPolicy] as const, ([client]) => {
     let active = true;
@@ -86,64 +100,68 @@ export function ModelsEditor(props: Props) {
     return () => { active = false; };
   });
 
-  const autoSave = createSettingsAutoSave({
-    isReady: () => draft() != null && projectOverrideEnabled(),
-    isDirty: () => {
-      const policy = draft();
-      const stored = props.settingsStore.state.modelPolicy;
-      if (!policy || !stored) return false;
-      return !modelPoliciesEqual({ ...policy, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
-    },
-    save: async () => {
-      const policy = draft();
-      if (!policy) return;
-      props.settingsStore.actions.setError(undefined);
-      try {
-        const { projectId } = projectScope();
-        const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
-        const updated = await props.client.updateModelPolicySettings(patch, projectId);
-        props.settingsStore.actions.setModelPolicy(updated);
-      } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    },
-  });
+  const writePolicy = async (
+    scope: ResolvedSettingsScope,
+    patch: ModelPolicyPatch,
+    shownByCaller = false,
+  ): Promise<ModelPolicy> => {
+    let failure: unknown;
+    const onScreen = () => writer.isMounted() && draftState.isActive(scope);
+    if (onScreen()) props.settingsStore.actions.setError(undefined);
+    const answer = props.settingsStore.capture();
+    const updated = await writer.run({
+      setting: settingNameForScope("Model policy", scope, props.projects.state.projects),
+      write: ({ client }) => client.updateModelPolicySettings(patch, scope.projectId),
+      isVisible: onScreen,
+      isCancelled: () => shownByCaller && onScreen(),
+      onSuccess: (policy) => {
+        if (draftState.isActive(scope) || storeHolds(scope)) {
+          answer.setModelPolicy(policy, scope.projectId);
+        }
+      },
+      onError: (error) => { failure = error; },
+    });
+    if (!updated) throw failure;
+    return updated;
+  };
 
-  createEffect(() => props.settingsStore.state.modelPolicy, (policy) => {
-    if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
+  const draftState = createSettingsDraft<ModelPolicy>({
+    scope: projectScope,
+    stored: () => {
+      const scope = projectScope();
+      const policy = storedPolicy();
+      return scope && policy ? { scope, value: policy, read: props.settingsStore.state.reads?.modelPolicy ?? 0 } : undefined;
+    },
+    changed: hasAssignmentChanges,
+    rebase: rebaseAssignments,
+    save: async ({ scope, value, baseline }) => ({
+      status: "saved",
+      value: await writePolicy(scope, assignmentPatch(value, baseline)),
+    }),
   });
-  createEffect(
-    () => [draft(), props.settingsStore.state.modelPolicy] as const,
-    () => untrack(autoSave.schedule),
-  );
+  const draft = draftState.value;
 
   const applyProjectOverride = async (enabled: boolean) => {
-    const { projectId } = projectScope();
+    const projectId = projectScope()?.projectId;
+    if (projectId === undefined) return;
     if (enabled) {
       setEditingProject(projectId);
       return;
     }
-    autoSave.cancel();
-    setBusyOverride(true);
-    props.settingsStore.actions.setError(undefined);
-    try {
-      const updated = hasStoredAssignments()
-        ? await props.client.updateModelPolicySettings(CLEAR_PROJECT_ASSIGNMENTS, projectId)
-        : props.settingsStore.state.modelPolicy;
-      if (updated && projectScope().projectId === projectId) {
-        setEditingProject(undefined);
-        setDraft(cloneModelPolicy(updated));
-        props.settingsStore.actions.setModelPolicy(updated);
+    if (hasStoredAssignments()) {
+      try {
+        await draftState.write(async ({ scope }) => ({
+          value: await writePolicy(scope, CLEAR_PROJECT_ASSIGNMENTS),
+        }));
+      } catch {
+        // writePolicy reported it; the override stays on.
+        return;
       }
-    } catch (err) {
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : String(err),
-      );
-    } finally {
-      setBusyOverride(false);
+    } else {
+      props.settingsStore.actions.setError(undefined);
+      draftState.discard();
     }
+    setEditingProject((editing) => (editing === projectId ? undefined : editing));
   };
 
   return (
@@ -169,7 +187,7 @@ export function ModelsEditor(props: Props) {
       <ProjectSettingsOverrideControl
         settingsPath={PROJECT_SETTINGS_OVERLAY_COPY.settingsPath.providers}
         enabled={projectOverrideEnabled()}
-        disabled={busyOverride() || autoSave.saving() || !draft()}
+        disabled={draftState.saving() || !draft()}
         followingSummary={settingsSummary()}
         onChange={(enabled) => void applyProjectOverride(enabled)}
       />
@@ -183,36 +201,31 @@ export function ModelsEditor(props: Props) {
               policy={policySnap()}
               providers={providers()}
               hasStoredAssignments={hasStoredAssignments()}
-              saving={autoSave.saving() || busyOverride()}
-              onChange={setDraft}
+              saving={draftState.saving()}
+              onChange={draftState.set}
               projectLocal
             />
           )}
         </ShowLatest>
       </Show>
       <Show when={inheritanceError()}><p class="den-settings-warn" role="alert">{inheritanceError()}</p></Show>
-      <Show when={inheritedPolicy()}><ShowLatest when={props.settingsStore.state.modelPolicy}>{(policySnap) => <ThinkingOverridesPanel
+      <Show when={inheritedPolicy()}><ShowLatest when={storedPolicy()}>{(policySnap) => <ThinkingOverridesPanel
         policy={policySnap()}
         inherited={inheritedPolicy()}
         scopeKey={props.projectId}
         providers={providers()}
         project
-        saving={autoSave.saving() || busyOverride()}
+        saving={draftState.saving()}
         onChange={async (thinking_overrides) => {
-          const { projectId } = projectScope();
-          props.settingsStore.actions.setError(undefined);
-          autoSave.cancel();
-          setBusyOverride(true);
+          const started = projectScope();
           try {
-            const assignments = draft();
-            const stored = props.settingsStore.state.modelPolicy;
-            const changed = assignments && stored && !modelPoliciesEqual({ ...assignments, thinking_overrides: [] }, { ...stored, thinking_overrides: [] });
-            const updated = await props.client.updateModelPolicySettings({
-              ...(changed ? assignmentPatch(assignments, stored) : {}),
-              thinking_overrides,
-            }, projectId);
-            if (projectScope().projectId === projectId) props.settingsStore.actions.setModelPolicy(updated);
-          } finally { setBusyOverride(false); }
+            await draftState.write(async ({ scope, value, baseline }) => ({
+              value: await writePolicy(scope, { ...assignmentPatch(value, baseline), thinking_overrides }, true),
+            }));
+          } catch (error) {
+            // After a project change writePolicy has reported it for its own project.
+            if (started && draftState.isActive(started)) throw error;
+          }
         }}
       />}</ShowLatest></Show>
     </div>

@@ -3,6 +3,9 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -20,9 +23,19 @@ type sharedCompaction struct {
 	drained       bool
 }
 
+type compactionFlightKind uint8
+
+const (
+	compactionCandidate compactionFlightKind = iota
+	compactionHead
+	compactionCheckpoint
+)
+
 type compactionFlight struct {
 	done       chan struct{}
 	cancel     context.CancelFunc
+	kind       compactionFlightKind
+	sourceGen  int64
 	generation int64
 	err        error
 }
@@ -56,24 +69,55 @@ func builderBaseGeneration(builder *structuralBuilder) int64 {
 // and advanced=false when head is already compacted at its current generation
 // (or has at most one segment), so the caller should compact its own candidate.
 func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseGen int64) (bool, error) {
-	pin, err := s.retainGeneration(headGeneration, true)
-	if err != nil {
-		return false, err
-	}
-	c.mu.Lock()
-	if c.drained {
+	for {
+		pin, err := s.retainGeneration(headGeneration, true)
+		if err != nil {
+			return false, err
+		}
+		c.mu.Lock()
+		if c.drained {
+			c.mu.Unlock()
+			pin.Release()
+			return false, pagedview.ErrExpired
+		}
+		if c.lastCompacted > baseGen {
+			c.mu.Unlock()
+			pin.Release()
+			return true, nil
+		}
+		if flight := c.active; flight != nil {
+			c.mu.Unlock()
+			pin.Release()
+			if flight.kind == compactionCandidate {
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-flight.done:
+				}
+				continue
+			}
+			retPin, err := c.await(ctx, s, flight)
+			if err != nil {
+				if flight.kind != compactionHead && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					continue
+				}
+				return false, err
+			}
+			if retPin == nil {
+				return c.lastCompactedGen() > baseGen, nil
+			}
+			gen := retPin.Generation
+			retPin.Release()
+			return gen > baseGen || c.lastCompactedGen() > baseGen, nil
+		}
+		if pin.Generation == c.lastCompacted || len(pin.value.segments) <= 1 {
+			c.mu.Unlock()
+			pin.Release()
+			return false, nil
+		}
+		flight := c.startLocked(ctx, s, pin, true, compactionHead)
 		c.mu.Unlock()
-		pin.Release()
-		return false, pagedview.ErrExpired
-	}
-	if c.lastCompacted > baseGen {
-		c.mu.Unlock()
-		pin.Release()
-		return true, nil
-	}
-	if flight := c.active; flight != nil {
-		c.mu.Unlock()
-		pin.Release()
+
 		retPin, err := c.await(ctx, s, flight)
 		if err != nil {
 			return false, err
@@ -85,24 +129,6 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 		retPin.Release()
 		return gen > baseGen || c.lastCompactedGen() > baseGen, nil
 	}
-	if pin.Generation == c.lastCompacted || len(pin.value.segments) <= 1 {
-		c.mu.Unlock()
-		pin.Release()
-		return false, nil
-	}
-	flight := c.startLocked(ctx, s, pin, true)
-	c.mu.Unlock()
-
-	retPin, err := c.await(ctx, s, flight)
-	if err != nil {
-		return false, err
-	}
-	if retPin == nil {
-		return c.lastCompactedGen() > baseGen, nil
-	}
-	gen := retPin.Generation
-	retPin.Release()
-	return gen > baseGen || c.lastCompactedGen() > baseGen, nil
 }
 
 // compact joins an in-flight compaction for this store or starts one.
@@ -110,46 +136,80 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 // and return promptly when ctx cancels; the compaction itself runs on the store
 // lifetime so one caller canceling cannot abort compaction for other waiters.
 func (c *sharedCompaction) compact(ctx context.Context, s *indexStore, source *GenerationPin, freezeBeforeCopy bool) (*GenerationPin, error) {
-	pin, err := source.clone()
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	if c.drained {
+	for {
+		pin, err := source.clone()
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.drained {
+			c.mu.Unlock()
+			pin.Release()
+			return nil, pagedview.ErrExpired
+		}
+		flight := c.active
+		if flight != nil {
+			c.mu.Unlock()
+			pin.Release()
+			if flight.kind == compactionCandidate {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-flight.done:
+				}
+				continue
+			}
+			retPin, err := c.await(ctx, s, flight)
+			if err != nil {
+				sameWork := flight.kind == compactionCheckpoint && flight.sourceGen == source.Generation
+				if !sameWork && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					continue
+				}
+				return nil, err
+			}
+			return retPin, nil
+		}
+		flight = c.startLocked(ctx, s, pin, freezeBeforeCopy, compactionCheckpoint)
 		c.mu.Unlock()
-		pin.Release()
-		return nil, pagedview.ErrExpired
-	}
-	flight := c.active
-	if flight != nil {
-		c.mu.Unlock()
-		pin.Release()
 		return c.await(ctx, s, flight)
 	}
-	flight = c.startLocked(ctx, s, pin, freezeBeforeCopy)
-	c.mu.Unlock()
-	return c.await(ctx, s, flight)
 }
 
-func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool) *compactionFlight {
+func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool, kind compactionFlightKind) *compactionFlight {
 	flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel}
+	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel, kind: kind, sourceGen: pin.Generation}
 	c.active = flight
 	go func() {
+		var (
+			gen    int64
+			runErr error
+			done   bool
+		)
 		defer pin.Release()
 		defer cancel()
-		gen, runErr := c.run(flightCtx, s, pin, freezeBeforeCopy)
-		c.mu.Lock()
-		flight.generation = gen
-		flight.err = runErr
-		if gen > c.lastCompacted {
-			c.lastCompacted = gen
-		}
-		if c.active == flight {
-			c.active = nil
-		}
-		close(flight.done)
-		c.mu.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				slog.ErrorContext(flightCtx, "shared compaction panicked", "panic", r, "stack", string(debug.Stack()))
+				runErr = fmt.Errorf("shared compaction panicked: %v", r)
+			} else if !done && runErr == nil {
+				runErr = errors.New("shared compaction aborted")
+			}
+			// c.run and its callees never acquire c.mu (a leaf lock), so
+			// acquiring c.mu here after a panic in c.run cannot deadlock.
+			c.mu.Lock()
+			flight.generation = gen
+			flight.err = runErr
+			if gen > c.lastCompacted {
+				c.lastCompacted = gen
+			}
+			if c.active == flight {
+				c.active = nil
+			}
+			close(flight.done)
+			c.mu.Unlock()
+		}()
+		gen, runErr = c.run(flightCtx, s, pin, freezeBeforeCopy)
+		done = true
 	}()
 	return flight
 }
@@ -159,6 +219,9 @@ func (c *sharedCompaction) await(ctx context.Context, s *indexStore, flight *com
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-flight.done:
+	}
+	if flight.kind == compactionCandidate {
+		return nil, nil
 	}
 	if flight.err != nil {
 		return nil, flight.err
@@ -173,7 +236,7 @@ func (c *sharedCompaction) await(ctx context.Context, s *indexStore, flight *com
 	return pin, err
 }
 
-func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, candidate *structuralGeneration) (*structuralGeneration, error) {
+func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, candidate *structuralGeneration) (packed *structuralGeneration, err error) {
 	var flightCtx context.Context
 	var cancel context.CancelFunc
 	var flight *compactionFlight
@@ -212,7 +275,7 @@ func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, 
 		return nil, err
 	}
 	defer work.close()
-	packed, err := work.seal(flightCtx)
+	packed, err = work.seal(flightCtx)
 	if err != nil {
 		return nil, err
 	}

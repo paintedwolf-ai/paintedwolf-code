@@ -2,7 +2,10 @@ package submissionstate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +33,7 @@ type Service struct {
 	queue           Queue
 	publisher       *events.Publisher
 	begun           begunSubmissions
+	leftOpen        leftOpenReceipts
 	changed         func(ctx context.Context, sessionID string)
 }
 
@@ -38,8 +42,16 @@ func New(sessionStore Sessions, transcriptStore Transcript, submissionStore Subm
 }
 func (s *Service) SetPublisher(publisher *events.Publisher) { s.publisher = publisher }
 
-// SetChanged sets what hears of each change that Publish reports.
+// SetChanged sets what hears of each change that Publish or Ended reports.
 func (s *Service) SetChanged(fn func(ctx context.Context, sessionID string)) { s.changed = fn }
+
+// Ended reports the end of a human prompt after its turn: its receipt closed or
+// was left open. The turn's end came earlier and has its own session event.
+func (s *Service) Ended(ctx context.Context, sessionID string) {
+	if s.changed != nil {
+		s.changed(ctx, sessionID)
+	}
+}
 
 func (s *Service) Started(submissionID string) bool { return s.begun.has(submissionID) }
 func (s *Service) Forget(submissionID string)       { s.begun.forget(submissionID) }
@@ -75,14 +87,34 @@ func AsksForStop(ctx context.Context, sessionID string) bool {
 // PromptPending reports whether the session holds an admitted human prompt the
 // host will run without further human action and whose turn has not begun.
 func (m *Service) PromptPending(ctx context.Context, sessionID string) (bool, error) {
+	unsettled, err := m.unsettled(ctx, sessionID)
+	return m.PromptPendingAmong(sessionID, unsettled), err
+}
+
+// PromptOpen reports whether the session holds an admitted human prompt that the
+// host will still run or has not closed. It stays open through its turn and after
+// it until its receipt closes: until then a restart runs it again. A receipt that
+// was left open is closed first; the error says that it cannot be.
+func (m *Service) PromptOpen(ctx context.Context, sessionID string) (bool, error) {
+	if m != nil {
+		if err := m.leftOpen.closeAll(ctx, sessionID); err != nil {
+			return true, err
+		}
+	}
+	unsettled, err := m.unsettled(ctx, sessionID)
+	return slices.ContainsFunc(unsettled, func(id string) bool { return !m.awaitsPerson(sessionID, id) }), err
+}
+
+func (m *Service) unsettled(ctx context.Context, sessionID string) ([]string, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
-		return false, nil
+		return nil, nil
 	}
-	unsettled, err := m.submissionStore.ListUnsettledUserPromptSubmissionIDs(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return m.PromptPendingAmong(sessionID, unsettled), nil
+	return m.submissionStore.ListUnsettledUserPromptSubmissionIDs(ctx, sessionID)
+}
+
+// awaitsPerson reports a prompt in a held draft.
+func (m *Service) awaitsPerson(sessionID, id string) bool {
+	return m.queue != nil && m.queue.AwaitsPerson(sessionID, id)
 }
 
 // PromptPendingAmong decides from a session's queued and running human prompts.
@@ -91,16 +123,9 @@ func (m *Service) PromptPendingAmong(sessionID string, unsettled []string) bool 
 	if m == nil {
 		return false
 	}
-	for _, id := range unsettled {
-		if m.begun.has(id) {
-			continue
-		}
-		if m.queue != nil && m.queue.AwaitsPerson(sessionID, id) {
-			continue
-		}
-		return true
-	}
-	return false
+	return slices.ContainsFunc(unsettled, func(id string) bool {
+		return !m.begun.has(id) && !m.awaitsPerson(sessionID, id)
+	})
 }
 
 // SessionState reads the stored snapshot a session event carries.
@@ -165,6 +190,56 @@ func (b *begunSubmissions) forget(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.ids, id)
+}
+
+// LeaveOpen keeps how to close the receipt of a prompt that has ended, for the
+// next question that depends on it.
+func (m *Service) LeaveOpen(sessionID, submissionID string, again func(context.Context) error) {
+	m.leftOpen.add(sessionID, submissionID, again)
+}
+
+// ForgetSession drops what a deleted session left open.
+func (m *Service) ForgetSession(sessionID string) {
+	m.leftOpen.mu.Lock()
+	defer m.leftOpen.mu.Unlock()
+	delete(m.leftOpen.sessions, sessionID)
+}
+
+type leftOpenReceipts struct {
+	mu       sync.Mutex
+	sessions map[string]map[string]func(context.Context) error
+}
+
+func (l *leftOpenReceipts) add(sessionID, submissionID string, again func(context.Context) error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sessions == nil {
+		l.sessions = make(map[string]map[string]func(context.Context) error)
+	}
+	if l.sessions[sessionID] == nil {
+		l.sessions[sessionID] = make(map[string]func(context.Context) error)
+	}
+	l.sessions[sessionID][submissionID] = again
+}
+
+func (l *leftOpenReceipts) closeAll(ctx context.Context, sessionID string) error {
+	l.mu.Lock()
+	left := maps.Clone(l.sessions[sessionID])
+	l.mu.Unlock()
+	var errs []error
+	for id, again := range left {
+		if err := again(ctx); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		l.mu.Lock()
+		delete(l.sessions[sessionID], id)
+		if len(l.sessions[sessionID]) == 0 {
+			delete(l.sessions, sessionID)
+		}
+		l.mu.Unlock()
+	}
+	return errors.Join(errs...)
 }
 
 // submissionDispatch is one run of claimed submissions. A host continuation

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,21 +36,26 @@ type OperationRequest struct {
 	NoCommit bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
-	Review  func(context.Context, []RestoreFile) error
+	// ExpectedEntries are the index records from which a "stage" caller
+	// computed its changes. A non-nil empty slice asserts no index entries
+	// exist in the stage scope; nil is refused.
+	ExpectedEntries []ExpectedIndexEntry
+	Review          func(context.Context, []RestoreFile) error
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
 
 // RepositoryState is observed even when Git reports a failed or partial effect.
 type RepositoryState struct {
-	Branch    string   `json:"branch"`
-	Head      string   `json:"head"`
-	Index     string   `json:"index"`
-	MergeHead string   `json:"merge_head,omitempty"`
-	Conflicts []string `json:"conflicts"`
-	Dirty     bool     `json:"dirty"`
-	Stash     string   `json:"stash_oid,omitempty"`
-	StashLog  string   `json:"stash_log,omitempty"`
+	Branch          string   `json:"branch"`
+	Head            string   `json:"head"`
+	Index           string   `json:"index"`
+	MergeHead       string   `json:"merge_head,omitempty"`
+	Conflicts       []string `json:"conflicts"`
+	ConflictEntries []string `json:"-"`
+	Dirty           bool     `json:"dirty"`
+	Stash           string   `json:"stash_oid,omitempty"`
+	StashLog        string   `json:"stash_log,omitempty"`
 }
 
 // OperationStatus is how one Git operation ended.
@@ -69,6 +74,25 @@ func (s OperationStatus) Succeeded() bool {
 	return s == OperationCompleted || s == OperationNoOp
 }
 
+// ObservedEffect classifies what an operation's before and after snapshots
+// prove about its repository effect.
+type ObservedEffect string
+
+const (
+	// ObservedEffectNone means the operation was not attempted or left every
+	// tracked repository field unchanged.
+	ObservedEffectNone ObservedEffect = "none"
+	// ObservedEffectAttempted means only the index digest or worktree dirty bit
+	// changed, so something may have been left behind without proving a durable
+	// commit, ref, stash, or conflict change.
+	ObservedEffectAttempted ObservedEffect = "attempted"
+	// ObservedEffectCompleted means durable repository state changed.
+	ObservedEffectCompleted ObservedEffect = "completed"
+	// ObservedEffectUnknown means the operation was attempted but the post-state
+	// could not be observed.
+	ObservedEffectUnknown ObservedEffect = "unknown"
+)
+
 // OperationResult separates rehearsal refusals from attempted workspace effects.
 type OperationResult struct {
 	Available     bool            `json:"available"`
@@ -80,6 +104,32 @@ type OperationResult struct {
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
 	Diagnostics   string          `json:"diagnostics,omitempty"`
+}
+
+// ObservedEffect classifies the repository effect observed across Before and
+// After. Durable state changes report ObservedEffectCompleted; changes limited
+// to Index or Dirty report ObservedEffectAttempted.
+func (r OperationResult) ObservedEffect() ObservedEffect {
+	if !r.Attempted {
+		return ObservedEffectNone
+	}
+	if !r.AfterObserved {
+		return ObservedEffectUnknown
+	}
+	if durableRepositoryStateChanged(r.Before, r.After) {
+		return ObservedEffectCompleted
+	}
+	if r.Before.Index != r.After.Index || r.Before.Dirty != r.After.Dirty {
+		return ObservedEffectAttempted
+	}
+	return ObservedEffectNone
+}
+
+// StateChanged reports whether the observed repository state changed during
+// the attempted operation.
+func (r OperationResult) StateChanged() bool {
+	effect := r.ObservedEffect()
+	return effect == ObservedEffectCompleted || effect == ObservedEffectAttempted
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
@@ -211,17 +261,49 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	return result, nil
 }
 
+func durableRepositoryStateChanged(before, after RepositoryState) bool {
+	return before.Head != after.Head ||
+		before.Branch != after.Branch ||
+		before.MergeHead != after.MergeHead ||
+		before.Stash != after.Stash ||
+		before.StashLog != after.StashLog ||
+		!slices.Equal(before.Conflicts, after.Conflicts)
+}
+
+func repositoryStateChanged(before, after RepositoryState) bool {
+	return durableRepositoryStateChanged(before, after) ||
+		before.Index != after.Index ||
+		before.Dirty != after.Dirty
+}
+
 func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
-	if len(after.Conflicts) > 0 {
+	if len(after.Conflicts) > 0 && hasNewOrChangedConflict(before, after) {
 		return OperationConflicts
 	}
 	if err != nil || code != 0 {
 		return OperationFailed
 	}
-	if reflect.DeepEqual(before, after) {
+	if !repositoryStateChanged(before, after) {
 		return OperationNoOp
 	}
 	return OperationCompleted
+}
+
+func hasNewOrChangedConflict(before, after RepositoryState) bool {
+	if len(after.ConflictEntries) > 0 {
+		for _, entry := range after.ConflictEntries {
+			if !slices.Contains(before.ConflictEntries, entry) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, path := range after.Conflicts {
+		if !slices.Contains(before.Conflicts, path) {
+			return true
+		}
+	}
+	return false
 }
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
@@ -311,6 +393,9 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	for _, entry := range entries {
 		if entry.status[0] == 'U' || entry.status[1] == 'U' || entry.status == "AA" || entry.status == "DD" {
 			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
+			if err == nil {
+				state.ConflictEntries, err = gitPaths(ctx, dir, "ls-files", "-u", "-z", "--")
+			}
 			break
 		}
 	}

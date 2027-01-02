@@ -1,11 +1,15 @@
 import { createStore } from "solid-js";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import type { ProviderListResponse, ProviderMeta } from "../../../api/types.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Client = Pick<SettingsClient, "repairLocalGeneration" | "loadLocalGeneration" | "listProviders">;
 type Operation = { busy: boolean; error?: string };
 
 export function createLocalGenerationActions(client: () => Client, publish: (providers: ProviderListResponse) => void) {
+  const writer = createSettingsWriter({
+    client,
+  });
   const operations = new Map<string, Operation>();
   const [published, publishOperation] = createStore<Record<string, Operation>>({});
   const operation = (id: string) => {
@@ -21,35 +25,39 @@ export function createLocalGenerationActions(client: () => Client, publish: (pro
   const recover = async (provider: ProviderMeta, action: "retry" | "repair") => {
     if (operations.get(provider.id)?.busy) return;
     patchOperation(provider.id, { busy: true, error: undefined });
-    try {
-      let primaryError: string | undefined;
-      if (action === "repair") {
-        const result = await client().repairLocalGeneration(provider.id);
-        if (!result.ok) {
-          primaryError = result.status.detail || "The model could not be repaired.";
-          patchOperation(provider.id, { error: primaryError });
+    let failed = false;
+    let startClient: Client | undefined;
+    await writer.run({
+      setting: "Local generation",
+      showInline: (m) => patchOperation(provider.id, { error: m }),
+      write: async ({ client: c, markAnswered }) => {
+        startClient = c;
+        if (action === "repair") {
+          const result = await c.repairLocalGeneration(provider.id);
+          if (!result.ok) {
+            markAnswered();
+            throw new Error(result.status.detail || "The model could not be repaired.");
+          }
+        } else {
+          await c.loadLocalGeneration(provider.id);
         }
-      } else {
-        await client().loadLocalGeneration(provider.id);
-      }
+      },
+      reload: async (_res, { client: c }) => {
+        publish(await c.listProviders());
+      },
+      onError: () => {
+        failed = true;
+      },
+      onFinally: () => {
+        patchOperation(provider.id, { busy: false });
+      },
+    });
+    if (failed && startClient) {
       try {
-        publish(await client().listProviders());
-      } catch (refreshError) {
-        if (!primaryError) {
-          patchOperation(provider.id, {
-            error: refreshError instanceof Error ? refreshError.message : String(refreshError),
-          });
-        }
-      }
-    } catch (error) {
-      patchOperation(provider.id, { error: error instanceof Error ? error.message : String(error) });
-      try {
-        publish(await client().listProviders());
+        publish(await startClient.listProviders());
       } catch {
         // Preserve the action failure when status refresh also fails.
       }
-    } finally {
-      patchOperation(provider.id, { busy: false });
     }
   };
   return {

@@ -69,7 +69,16 @@ func ParseTranscript(content string) ([]Segment, bool) {
 			s = strings.TrimSpace(s[consumed:])
 			continue
 		}
-		next := nextChannelIndex(s)
+		searchFrom := 0
+		if ch == ChannelFinal {
+			if consumed, parsed := firstJSONValueEnd(s); parsed {
+				searchFrom = consumed
+			}
+		}
+		next := -1
+		if rel := nextChannelIndex(s[searchFrom:]); rel >= 0 {
+			next = searchFrom + rel
+		}
 		text := s
 		if next >= 0 {
 			text = s[:next]
@@ -154,6 +163,20 @@ func nextChannelIndex(s string) int {
 		}
 	}
 	return found
+}
+
+func firstJSONValueEnd(s string) (int, bool) {
+	trimmed := strings.TrimLeft(s, " \t\n\r")
+	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+		return 0, false
+	}
+	leading := len(s) - len(trimmed)
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return 0, false
+	}
+	return leading + int(dec.InputOffset()), true
 }
 
 func firstJSONObject(s string) (map[string]any, int, bool) {

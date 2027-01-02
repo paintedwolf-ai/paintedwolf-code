@@ -65,13 +65,25 @@ func yamlQuote(s string) string {
 }
 
 func checkGeneratedPacks(paths modulePaths) error {
+	catalog, err := loadStructuredCloudCatalog(paths.structuredCloudMap)
+	if err != nil {
+		return err
+	}
+	loaded, err := shippedDetectionCatalog()
+	if err != nil {
+		return fmt.Errorf("load reviewed CLI packs: %w", err)
+	}
+	if err := preflightStructuredCloudDestinations(catalog, loaded, paths.root); err != nil {
+		return err
+	}
+
 	tmpRoot, err := os.MkdirTemp("", "detection-packs-check-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmpRoot) }()
 
-	bridges, err := generateStructuredCloudPacks(paths.structuredCloudMap, tmpRoot)
+	bridges, err := generateStructuredCloudPacksWithCatalog(catalog, loaded, tmpRoot)
 	if err != nil {
 		return err
 	}

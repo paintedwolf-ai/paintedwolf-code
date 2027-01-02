@@ -82,3 +82,26 @@ func TestPoliciesForUndeclaredSiteIsDisabled(t *testing.T) {
 		t.Fatal("nil policies must disable every site")
 	}
 }
+
+func TestParseCatalogRejectsNonFiniteWeightAndDurationOverflow(t *testing.T) {
+	t.Parallel()
+	good := catalogWith("50", "100")
+	cases := []struct {
+		name string
+		yaml string
+	}{
+		{"nan weight", strings.Replace(good, "weight: 0.5", "weight: .nan", 1)},
+		{"pos inf weight", strings.Replace(good, "weight: 0.5", "weight: .inf", 1)},
+		{"neg inf weight", strings.Replace(good, "weight: 0.5", "weight: -.inf", 1)},
+		{"deadline duration overflow", catalogWith("50", "9223372036855")},
+		{"reference duration overflow", catalogWith("18446744073710", "100")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := ParseCatalog([]byte(tc.yaml)); err == nil {
+				t.Fatalf("%s accepted without error", tc.name)
+			}
+		})
+	}
+}

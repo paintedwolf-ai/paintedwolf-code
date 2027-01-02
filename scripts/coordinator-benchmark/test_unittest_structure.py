@@ -27,12 +27,37 @@ class Tests(unittest.TestCase):
             self.original.replace('class Tests', '@unittest.skip("disabled")\nclass Tests'),
             self.original.replace('    def test_original', '    @unittest.skip("disabled")\n    def test_original'),
             self.original + '    def test_original(self): pass\n',
+            self.original + '    test_original = None\n',
+            self.original + '    del test_original\n',
+            self.original + '    if True:\n        test_original = None\n',
+            self.original + '    if True:\n        del test_original\n',
+            self.original + '    if True:\n        def test_original(self): pass\n',
             self.original + '\nclass Tests(unittest.TestCase): pass\n',
             self.original + '\ndef Tests(): pass\n',
+            self.original + '\nTests = None\n',
+            self.original + '\nif True:\n    Tests = None\n',
         ]
         for candidate in candidates:
             with self.subTest(candidate=candidate):
                 self.assertFalse(preserved_definitions(self.original, candidate))
+
+    def test_runtime_removed_baseline_test_id_fails_candidate_tests(self):
+        import tempfile
+        from pathlib import Path
+        from candidate_tests import execute
+
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp) / 'baseline'
+            candidate = Path(tmp) / 'candidate'
+            baseline.mkdir()
+            candidate.mkdir()
+            (baseline / 'test_sample.py').write_text(self.original)
+            (candidate / 'test_sample.py').write_text(
+                self.original + '\ndelattr(Tests, "test_original")\n'
+            )
+            result = execute(candidate, 'test*.py', baseline=baseline)
+            self.assertGreater(result['discovery_errors'], 0, result)
+            self.assertFalse(outcomes.successful_tests(result), result)
 
 
 class ExistingFileCoverageTests(unittest.TestCase):

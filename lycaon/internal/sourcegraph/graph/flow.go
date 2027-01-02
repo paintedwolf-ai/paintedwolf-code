@@ -114,13 +114,42 @@ func (d *document) returnValue(enclosing, value, slot int, implicit bool) {
 	d.analysis.emit("returns", d.ids[value], d.ids[enclosing], d.ids[value], int64(slot), bit(implicit))
 }
 
+// variadicOrSeparatorParam reports whether parameter p can capture multiple
+// arguments, redirects following arguments by keyword, or acts as a parameter
+// separator so positional mapping cannot continue past it.
+func variadicOrSeparatorParam(u *unit, p int) bool {
+	if has("list_splat_pattern dictionary_splat_pattern keyword_separator positional_separator "+
+		"variadic_parameter_declaration variadic_parameter rest_pattern rest_parameter "+
+		"splat_parameter hash_splat_parameter spread_parameter vararg_expression dots", u.nodes[p].Kind) {
+		return true
+	}
+	for c := u.first[p]; c != 0; c = u.next[c] {
+		if has("rest_pattern list_splat_pattern dictionary_splat_pattern variadic_parameter", u.nodes[c].Kind) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *document) connect(i int, b binding, args []int) {
 	r := d.analysis
 	params := b.doc.parameters[b.index]
-	invalidMapping := len(args) != len(params)
+	fixedCount := len(params)
+	for pos, p := range params {
+		if variadicOrSeparatorParam(b.doc.unit, p) {
+			fixedCount = pos
+			break
+		}
+	}
+	hasSpecialParam := fixedCount < len(params)
+	invalidMapping := hasSpecialParam || len(args) != len(params)
+	stopPositional := false
 	for pos, j := range args {
 		var param any
-		if len(args) == len(params) && !has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
+		if !stopPositional && has("keyword_argument splat_argument list_splat dictionary_splat spread_element", d.unit.nodes[j].Kind) {
+			stopPositional = true
+		}
+		if !stopPositional && pos < fixedCount && (hasSpecialParam || len(args) == len(params)) {
 			param = b.doc.ids[params[pos]]
 			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
 		} else {

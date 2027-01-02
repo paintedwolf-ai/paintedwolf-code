@@ -27,7 +27,7 @@ from .monitors import prepare as prepare_monitors
 CASE_TIME_BUDGET_SECONDS = 900
 
 
-class CaseTimeBudgetExceeded(Exception):
+class CaseTimeBudgetExceeded(BaseException):
     def __init__(self, budget: int):
         super().__init__(f"installed case exceeded its {budget} second time budget")
         self.budget = budget
@@ -37,18 +37,65 @@ class CampaignInterrupted(Exception):
     """A controlled interruption aborted the campaign before remaining cases ran."""
 
 
-def _retain_driver_failure(binding: dict, capability: str, case: str, retained: Path, reason: dict) -> dict:
-    # A driver may have already retained partial observations; do not replace them.
+def retain_preserving_partial(
+    binding: dict,
+    capability: str,
+    case: str,
+    retained: Path,
+    status: str,
+    reason: dict,
+    streams: dict[str, bytes] | None = None,
+) -> dict:
+    """Retain a case outcome while preserving any partial files already written to its folder."""
     existing = retained / capability / case
     if existing.exists():
-        path = existing / "driver-failure.json"
+        from ..installed_cases.records import (
+            IDENTIFIER,
+            MAX_CASE_BYTES,
+            MAX_OBSERVATION_BYTES,
+            MAX_STREAMS,
+            MAX_STREAM_BYTES,
+        )
+        streams = streams or {}
+        if (len(streams) > MAX_STREAMS or any(
+                not IDENTIFIER.fullmatch(name) or not isinstance(stream_raw, bytes) or len(stream_raw) > MAX_STREAM_BYTES
+                for name, stream_raw in streams.items())
+                or sum(map(len, streams.values())) > MAX_CASE_BYTES):
+            raise ValueError("installed case evidence stream exceeds its contract")
         raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
+        if len(raw) > MAX_OBSERVATION_BYTES or len(raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
+            raise ValueError("installed case observations exceed the aggregate evidence contract")
+        records = []
+        for name, stream_raw in streams.items():
+            stream_path = existing / (name + ".bin")
+            if stream_path.exists():
+                stream_path = existing / f"{name}-{status}.bin"
+            with stream_path.open("xb") as handle:
+                handle.write(stream_raw)
+            records.append({
+                "path": stream_path.relative_to(retained).as_posix(),
+                "sha256": hashlib.sha256(stream_raw).hexdigest(),
+            })
+        filename = "driver-failure.json" if status == "failed" else f"driver-{status}.json"
+        path = existing / filename
         with path.open("xb") as stream:
             stream.write(raw)
-        return evidence.CaseResult(id=case, status="failed", evidence=[{
-            "path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
-        }])
-    return retain(binding, capability, case, retained, "failed", reason)
+        records.append({
+            "path": path.relative_to(retained).as_posix(),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        })
+        return evidence.CaseResult(id=case, status=status, evidence=records)
+    return retain(binding, capability, case, retained, status, reason, streams)
+
+
+def _retain_driver_failure(binding: dict, capability: str, case: str, retained: Path, reason: dict) -> dict:
+    return retain_preserving_partial(binding, capability, case, retained, "failed", reason)
+
+
+def retain_case_timeout(binding: dict, capability: str, case: str, retained: Path, error: CaseTimeBudgetExceeded) -> dict:
+    """Record a case time-budget failure while preserving any partial retained files."""
+    reason = {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget}
+    return retain_preserving_partial(binding, capability, case, retained, "failed", reason)
 
 
 def within_budget(budget: int, call):
@@ -88,6 +135,7 @@ CONTROLLER_INPUTS = (
     "packaging/release-platforms.json",
     "Taskfile.yml",
     "scripts/verification-plan.json",
+    "lycaon/internal/scan/installed/fixtures.go",
 )
 
 
@@ -177,6 +225,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("fresh native installation failed; retained transaction requires recovery review")
     binding = bind(final, source, artifact_id, file_root, install_root, nix_program)
     binding['execution_nonce'] = execution_nonce
+    binding['environment_id'] = environment_id
+    binding['variant_id'] = variant_id
     execution = evidence.ExecutionBinding(
         format_version=1,
         execution_nonce=execution_nonce,
@@ -196,9 +246,13 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         binding["case_inputs"] = case_inputs
     if transaction is not None:
         binding["installation_transaction"] = transaction
+    if transaction is not None or (artifact.get("identity") or {}).get("kind") == "nix-closure":
         binding["execution_nonce"] = execution_nonce
-        from ..installed_cases.desktop import prepare_first_launch
-        binding["first_launch_transaction"] = prepare_first_launch(binding, retained)
+        from ..installed_cases.desktop import ExistingProfilePrecludesFirstLaunch, prepare_first_launch
+        try:
+            binding["first_launch_transaction"] = prepare_first_launch(binding, retained)
+        except ExistingProfilePrecludesFirstLaunch as error:
+            binding["first_launch_unavailable_reason"] = str(error)
     facts, observations = collect(environments[environment_id], binding, guest, variant["display"]["protocol"])
     if facts.keys() != set(catalog["recorded_environment_facts"]):
         raise ValueError("installed environment collector differs from the selected catalog")
@@ -237,8 +291,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                               if variant_error else execute_case(binding, row["capability"], case, retained))
                 except CaseTimeBudgetExceeded as error:
-                    result = retain(binding, row["capability"], case, retained, "failed",
-                                    {"reason": "case-time-budget-exceeded", "budget_seconds": error.budget})
+                    result = retain_case_timeout(binding, row["capability"], case, retained, error)
                 except CaseFailed as error:
                     failed_case = case if not (retained / row["capability"] / case).exists() else case + "-product-failure"
                     result = retain(binding, row["capability"], failed_case, retained, "failed",
@@ -246,8 +299,9 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                     getattr(error, "streams", None))
                     result["id"] = case
                 except CaseUnavailable as error:
-                    result = retain(binding, row["capability"], case, retained, "unverified",
-                                    {"reason": str(error), **getattr(error, "observations", {})}, getattr(error, "streams", None))
+                    result = retain_preserving_partial(binding, row["capability"], case, retained, "unverified",
+                                                       {"reason": str(error), **getattr(error, "observations", {})},
+                                                       getattr(error, "streams", None))
                 except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
                     reason = {"reason": "native-case-execution-failed", "error_type": type(error).__name__, "error": str(error)}
                     result = _retain_driver_failure(binding, row["capability"], case, retained, reason)

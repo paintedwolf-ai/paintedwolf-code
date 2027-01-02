@@ -2,8 +2,13 @@ package scanning
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"sort"
+	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -77,7 +82,7 @@ type Dependencies struct {
 	WorkflowRunsGet       func(context.Context, string) (*api.WorkflowRun, error)
 	WorkflowRunParams     func(context.Context, string, string, string) (map[string]any, error)
 	WorkflowRunEntryID    func(context.Context, string, string) (int64, bool, error)
-	OnDelta               func(context.Context, api.CodeScan, []api.SecurityFinding, []api.SecurityFinding)
+	OnDelta               func(context.Context, api.CodeScan, scanexecution.DeltaAttribution)
 	OnScanDone            func(context.Context, api.CodeScan)
 	OnScanCloseout        func(context.Context, api.CodeScan) error
 	WorkflowTerminals     func(context.Context, string) error
@@ -86,6 +91,9 @@ type Dependencies struct {
 
 // Build creates the scanning runtime, obligations, cadence, and runner.
 func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+	if deps.WorkflowRunsGet != nil && deps.WorkflowRunEntryID == nil {
+		return nil, fmt.Errorf("scanning.Build: WorkflowRunEntryID is required when WorkflowRunsGet is configured")
+	}
 	gatesCfg := scancfg.DefaultGatesConfig()
 	store := scan.NewSQLStore(deps.Database)
 	store.SetEventOutbox(deps.Events)
@@ -185,29 +193,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	obligation.Triggers = triggers
 	obligation.Full = cadence
 
-	runner.OnTerminal = func(c context.Context, completed api.CodeScan) {
-		if cadence != nil {
-			cadence.OnTerminal(c, completed)
-		}
-		if deps.OnScanDone != nil {
-			deps.OnScanDone(c, completed)
-		}
-		if deps.BindMovedFiles != nil {
-			_ = deps.BindMovedFiles(c, completed)
-		}
-		if deps.WorkflowTerminals != nil {
-			_ = deps.WorkflowTerminals(c, completed.ID)
-		}
-		if deps.OnScanCloseout != nil {
-			_ = deps.OnScanCloseout(c, completed)
-		}
-	}
-	runner.ReconcileTerminal = func(c context.Context) error {
-		if deps.WorkflowTerminals != nil {
-			return deps.WorkflowTerminals(c, "")
-		}
-		return nil
-	}
+	wireTerminalHandlers(runner, cadence, deps)
 
 	scanProvider := scan.NewGuidanceProvider(coord, gatesCfg.Gates.AgentBudget)
 	scanProvider.SetInjectRenderer(deps.InjectRenderer)
@@ -228,6 +214,94 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		GatesCfg:    gatesCfg,
 		Scopes:      scopes,
 	}, nil
+}
+
+const defaultReconcileBindTimeout = 10 * time.Second
+
+func bindRetryContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
+	budget := defaultReconcileBindTimeout
+	if deadline, ok := parent.Deadline(); ok {
+		avail := time.Until(deadline)
+		if avail > 0 && remaining > 0 {
+			slice := avail / time.Duration(remaining+1)
+			if slice > 0 && slice < budget {
+				budget = slice
+			}
+		}
+	}
+	return context.WithTimeout(parent, budget)
+}
+
+func wireTerminalHandlers(runner *scanexecution.Runner, cadence *scancadence.Service, deps Dependencies) {
+	var pendingBindMu sync.Mutex
+	var bindRetryMu sync.Mutex
+	// pendingBinds is in-memory only; failed bind retries are lost on restart.
+	pendingBinds := make(map[string]api.CodeScan)
+
+	runner.OnTerminal = func(c context.Context, completed api.CodeScan) {
+		if cadence != nil {
+			cadence.OnTerminal(c, completed)
+		}
+		if deps.OnScanDone != nil {
+			deps.OnScanDone(c, completed)
+		}
+		if deps.BindMovedFiles != nil {
+			if err := deps.BindMovedFiles(c, completed); err != nil {
+				slog.WarnContext(c, "bind moved files failed; queued for terminal repair", "scan_id", completed.ID, "err", err)
+				pendingBindMu.Lock()
+				pendingBinds[completed.ID] = completed
+				pendingBindMu.Unlock()
+			} else {
+				pendingBindMu.Lock()
+				delete(pendingBinds, completed.ID)
+				pendingBindMu.Unlock()
+			}
+		}
+		if deps.WorkflowTerminals != nil {
+			if err := deps.WorkflowTerminals(c, completed.ID); err != nil {
+				slog.WarnContext(c, "scan workflow terminal hook failed", "scan_id", completed.ID, "error", err)
+			}
+		}
+		if deps.OnScanCloseout != nil {
+			if err := deps.OnScanCloseout(c, completed); err != nil {
+				slog.WarnContext(c, "scan closeout hook failed", "scan_id", completed.ID, "error", err)
+			}
+		}
+	}
+	runner.ReconcileTerminal = func(c context.Context) error {
+		var errs []error
+		if deps.BindMovedFiles != nil {
+			bindRetryMu.Lock()
+			pendingBindMu.Lock()
+			ids := make([]string, 0, len(pendingBinds))
+			snapshot := make(map[string]api.CodeScan, len(pendingBinds))
+			for id, item := range pendingBinds {
+				ids = append(ids, id)
+				snapshot[id] = item
+			}
+			pendingBindMu.Unlock()
+			sort.Strings(ids)
+			for i, id := range ids {
+				itemCtx, cancel := bindRetryContext(c, len(ids)-i)
+				err := deps.BindMovedFiles(itemCtx, snapshot[id])
+				cancel()
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				pendingBindMu.Lock()
+				delete(pendingBinds, id)
+				pendingBindMu.Unlock()
+			}
+			bindRetryMu.Unlock()
+		}
+		if deps.WorkflowTerminals != nil {
+			if err := deps.WorkflowTerminals(c, ""); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
 }
 
 func loadSourceScope(dataDir string, appliesPath func(context.Context, string) bool, snapshots *sourcesnapshot.Store, resources ResourceTracker) (*sourcescope.Provider, error) {

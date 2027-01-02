@@ -107,7 +107,7 @@ func (m *VaultPresence) pendingHeldOption(ctx context.Context, sessionID, checkp
 	if row.Kind != api.CheckpointKindToolApproval {
 		return ApprovalPlan{}, ApprovalOption{}, ErrCheckpointKindMismatch
 	}
-	if row.Status != DecisionStatusPending {
+	if row.Status != api.CheckpointStatusPending {
 		return ApprovalPlan{}, ApprovalOption{}, ErrCheckpointNotPending
 	}
 	raw, _ := row.Payload["approval_plan"].(map[string]any)
@@ -197,7 +197,7 @@ func (m *VaultPresence) answerUnlockCards(ctx context.Context, unlock presence.U
 		}
 		result := DecisionResult{Approved: true, OptionID: unlockOptionID, Comments: "unlocked by confirming another approval in this chat"}
 		resolution := Resolution{By: authzledger.ResolvedByHuman, PersonID: unlock.PersonID}
-		if err := m.checkpoints.settlePending(ctx, row.ID, DecisionStatusApproved, result, resolution); err != nil {
+		if err := m.checkpoints.settlePending(ctx, row.ID, api.CheckpointStatusApproved, result, resolution); err != nil {
 			slog.WarnContext(ctx, "unlock card could not be settled", "checkpoint_id", row.ID, "error", err)
 		}
 	}

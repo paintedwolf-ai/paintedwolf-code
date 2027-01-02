@@ -129,7 +129,10 @@ boot_one() {
   tool_id="$(jq -r '.tool_result_message_id' <<<"${manifest}")"
 
   local tmp config_dir project_abs addr token pid log base
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-boot.XXXXXX")"
+  if ! tmp="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-boot.XXXXXX")" || [[ -z "${tmp}" || ! -d "${tmp}" ]]; then
+    echo "error: failed to create temporary directory for ${name}" >&2
+    return 1
+  fi
   # Materialized roots stay outside the config directory.
   config_dir="${tmp}/config"
   project_abs="${tmp}/project-root"
@@ -321,7 +324,10 @@ run_self_test() {
 
   # Select the candidate and every retained release, including skipped-release sources.
   local sel_root
-  sel_root="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-select.XXXXXX")"
+  if ! sel_root="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-select.XXXXXX")" || [[ -z "${sel_root}" || ! -d "${sel_root}" ]]; then
+    echo "error: failed to create temporary directory for self-test selection" >&2
+    return 1
+  fi
   mkdir -p "${sel_root}/scratch" "${sel_root}/candidate" "${sel_root}/0.1.0" "${sel_root}/0.3.0-rc.2" \
     "${sel_root}/0.4.0-rc.1" "${sel_root}/0.4.0-rc.10" "${sel_root}/0.4.0-rc.01" "${sel_root}/0.4.0"
   # Point CORPUS_ROOT at the temp tree for selection only.

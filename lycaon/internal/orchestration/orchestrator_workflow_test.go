@@ -3,9 +3,7 @@ package orchestration_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
-	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,8 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -32,6 +32,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,7 +60,8 @@ func (s *spyWorkflowRuns) TryAutoAdvanceWithEntry(ctx context.Context, runID str
 	if s.failNextAdvance != nil {
 		err := s.failNextAdvance
 		s.failNextAdvance = nil
-		return nil, 0, err
+		run, _ := s.inner.Store.Runs.Get(ctx, runID)
+		return run, 42, err
 	}
 	return s.inner.Phases.TryAutoAdvanceWithEntry(ctx, runID)
 }
@@ -318,6 +320,9 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 	if !strings.Contains(err.Error(), "paused") {
 		t.Fatalf("err = %v", err)
 	}
+	if !slices.Equal(rec.order, []string{"hunt_correctness"}) {
+		t.Fatalf("dispatched stages after pause = %v, want only [hunt_correctness]", rec.order)
+	}
 }
 
 func TestOrchestratorStatusReflectsPhase(t *testing.T) {
@@ -392,8 +397,13 @@ func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *
 			"workflow_run_id": wfRun.ID, "workflow_id": "bugbash", "workflow_version": "1.1.1",
 		},
 	}
-	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+	_, runErr := orch.Run(ctx, req)
+	if !errors.Is(runErr, injected) {
 		t.Fatalf("first bugbash Run err = %v, want %v", runErr, injected)
+	}
+	fromPhase, entryID, ok := orchestration.AdvancePhaseErrorDetails(runErr)
+	if !ok || fromPhase != "hunt" || entryID != 42 {
+		t.Fatalf("AdvancePhaseErrorDetails = (%q, %d, %v), want (hunt, 42, true)", fromPhase, entryID, ok)
 	}
 	if spy.recordCalls != 1 {
 		t.Fatalf("RecordTopologyStages calls after 3-stage wave = %d, want 1", spy.recordCalls)

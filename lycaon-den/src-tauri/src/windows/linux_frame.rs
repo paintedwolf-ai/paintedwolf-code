@@ -154,6 +154,25 @@ mod gtk_frame {
         }
     }
 
+    fn provider_for<T: Clone>(
+        providers: &mut HashMap<String, T>,
+        label: &str,
+        create: impl FnOnce() -> T,
+    ) -> T {
+        providers
+            .entry(label.to_string())
+            .or_insert_with(create)
+            .clone()
+    }
+
+    fn forget_from<T>(providers: &mut HashMap<String, T>, label: &str) {
+        providers.remove(label);
+    }
+
+    fn forget(label: &str) {
+        PROVIDERS.with(|providers| forget_from(&mut providers.borrow_mut(), label));
+    }
+
     pub(super) fn install(window: &WebviewWindow, gtk: &gtk::ApplicationWindow) {
         gtk.style_context().add_class(FRAME_CLASS);
         // An empty title bar widget keeps GTK's frame without its header bar.
@@ -161,6 +180,8 @@ mod gtk_frame {
             gtk.set_titlebar(Some(&gtk::EventBox::new()));
         }
         gtk.set_decorated(true);
+        let label = window.label().to_string();
+        gtk.connect_destroy(move |_| forget(&label));
         let window = window.clone();
         gtk.connect_window_state_event(move |gtk, event| {
             if event.changed_mask().intersects(FITTED) {
@@ -178,16 +199,12 @@ mod gtk_frame {
 
     pub(super) fn paint(label: &str, gtk: &gtk::ApplicationWindow, color: Color) {
         let provider = PROVIDERS.with(|providers| {
-            providers
-                .borrow_mut()
-                .entry(label.to_string())
-                .or_insert_with(|| {
-                    let provider = gtk::CssProvider::new();
-                    gtk.style_context()
-                        .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                    provider
-                })
-                .clone()
+            provider_for(&mut providers.borrow_mut(), label, || {
+                let provider = gtk::CssProvider::new();
+                gtk.style_context()
+                    .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                provider
+            })
         });
         if let Err(err) = provider.load_from_data(frame_css(color).as_bytes()) {
             eprintln!("window frame: css: {err}");
@@ -206,6 +223,33 @@ mod gtk_frame {
             assert!(!floating(WindowState::FULLSCREEN));
             assert!(!floating(WindowState::LEFT_TILED | WindowState::TILED));
             assert!(!floating(WindowState::TOP_TILED));
+        }
+
+        #[test]
+        fn destroying_a_window_removes_its_provider_so_reused_label_installs_a_new_one() {
+            let mut providers = HashMap::new();
+            let mut created = 0;
+
+            let first = provider_for(&mut providers, "editor", || {
+                created += 1;
+                created
+            });
+            assert_eq!(first, 1);
+            let repaint = provider_for(&mut providers, "editor", || {
+                created += 1;
+                created
+            });
+            assert_eq!(repaint, 1, "repainting the same window reuses its provider");
+
+            forget_from(&mut providers, "editor");
+            let second = provider_for(&mut providers, "editor", || {
+                created += 1;
+                created
+            });
+            assert_eq!(
+                second, 2,
+                "a second window with the same label must install a fresh provider"
+            );
         }
     }
 }

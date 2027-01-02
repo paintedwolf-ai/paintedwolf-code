@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
@@ -20,7 +19,7 @@ import (
 
 type WorkerAbort interface {
 	AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error
-	AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error
+	AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error
 }
 
 type WorkflowStop interface {

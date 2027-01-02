@@ -3,6 +3,7 @@ package survey
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -64,8 +65,19 @@ func TestRenderEvidenceDigest(t *testing.T) {
 }
 
 func TestTruncateTail(t *testing.T) {
-	got := TruncateTail("0123456789", 4)
+	got := TruncateTail("01234567890123456789", 19)
 	if got != "…(truncated)\n6789" {
-		t.Fatalf("TruncateTail = %q", got)
+		t.Fatalf("TruncateTail(20, 19) = %q, want %q", got, "…(truncated)\n6789")
+	}
+	if len(got) > 19 {
+		t.Fatalf("TruncateTail(20, 19) len=%d exceeds 19", len(got))
+	}
+	small := TruncateTail("0123456789", 4)
+	if small != "6789" || len(small) > 4 {
+		t.Fatalf("TruncateTail(10, 4) = %q, want %q", small, "6789")
+	}
+	wolves := TruncateTail("🐺🐺🐺🐺", 5)
+	if len(wolves) > 5 || !utf8.ValidString(wolves) {
+		t.Fatalf("TruncateTail(four wolves, 5) = %q (len=%d valid=%t)", wolves, len(wolves), utf8.ValidString(wolves))
 	}
 }

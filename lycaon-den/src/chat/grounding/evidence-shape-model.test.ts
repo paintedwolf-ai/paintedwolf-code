@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  evidenceRecordCountLabel,
   evidenceRecordDetailLines,
   evidenceShapeLabel,
   renderEvidenceRecordSummary,
@@ -57,5 +58,13 @@ describe("evidence-shape-model", () => {
       }),
     ).toContain("body");
     expect(evidenceShapeLabel("future_shape")).toBe("future shape");
+  });
+
+  it("formats the evidence record total when capped, complete, or absent", () => {
+    expect(evidenceRecordCountLabel(24, 61)).toBe("Showing 24 of 61 evidence records");
+    expect(evidenceRecordCountLabel(2, 2)).toBe("2 evidence records");
+    expect(evidenceRecordCountLabel(1, 1)).toBe("1 evidence record");
+    expect(evidenceRecordCountLabel(2, undefined)).toBeNull();
+    expect(evidenceRecordCountLabel(0, 0)).toBeNull();
   });
 });

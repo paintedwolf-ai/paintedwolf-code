@@ -464,6 +464,7 @@ dependencies = [
  "clap",
  "indexmap",
  "mlx-rs",
+ "mlx-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

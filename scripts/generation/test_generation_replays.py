@@ -72,6 +72,31 @@ class ReplyReplayTests(MLXFixture):
         with self.assertRaisesRegex(ValueError, "boundary"):
             self.logits.capture(self.model, dict(prompt_tokens=[2], checkpoint_tokens=1), self.root)
 
+    def test_dotted_fixture_names_keep_full_stem_without_colliding(self):
+        out = self.root / "dotted"
+        out.mkdir()
+        first = self.root / "run.a.json"
+        second = self.root / "run.b.json"
+        first.write_text(json.dumps(dict(prompt_tokens=[2, 3, 4], checkpoint_tokens=2)))
+        second.write_text(json.dumps(dict(prompt_tokens=[2, 3, 7], checkpoint_tokens=2)))
+        self.cli(self.logits, self.root, first, second, "--output", out, "--memory-limit", 1024)
+        for name in ("run.a.cold.f32", "run.a.cached.f32", "run.b.cold.f32", "run.b.cached.f32"):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertFalse((out / "run.cold.f32").exists())
+
+    def test_duplicate_fixture_names_are_refused_before_loading_model(self):
+        d1, d2, out = self.root / "d1", self.root / "d2", self.root / "dup-out"
+        for d in (d1, d2, out):
+            d.mkdir()
+        f1, f2 = d1 / "run.a.json", d2 / "run.a.json"
+        f1.write_text(json.dumps(dict(prompt_tokens=[2, 3, 4], checkpoint_tokens=2)))
+        f2.write_text(json.dumps(dict(prompt_tokens=[2, 3, 4], checkpoint_tokens=2)))
+        loader = MagicMock(return_value=(self.model, None))
+        with patch.object(self.logits, "load_model", loader):
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                self.cli(self.logits, self.root, f1, f2, "--output", out, "--memory-limit", 1024)
+        loader.assert_not_called()
+
     def test_reference_sampler_frames_and_restored_cache_do_not_leak_between_seeds(self):
         sampler = self.root / "sampler"
         sampler.write_text(f"#!{sys.executable}\n" + """

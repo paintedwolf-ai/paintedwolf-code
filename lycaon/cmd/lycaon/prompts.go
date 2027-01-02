@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configlayout"
+	"io"
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
@@ -125,9 +126,20 @@ type promptsRenderJSON struct {
 }
 
 func runPromptsRender(ctx context.Context, args []string) error {
-	flags, err := parsePromptsRenderFlags(args)
+	exitCode, err := executePromptsRender(ctx, args, os.Stdout, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
+	return nil
+}
+
+func executePromptsRender(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
+	flags, err := parsePromptsRenderFlags(args)
+	if err != nil {
+		return 0, err
 	}
 	moduleRoot := configlayout.FindModuleRoot()
 	projectDir := strings.TrimSpace(flags.projectDir)
@@ -137,7 +149,7 @@ func runPromptsRender(ctx context.Context, args []string) error {
 		}
 	}
 	if flags.check && flags.skillName == "" && strings.TrimSpace(flags.agentID) == "" {
-		fmt.Fprintln(os.Stderr, "pw: --check only checks persona contracts; pass --agent to enforce them")
+		fmt.Fprintln(stderr, "pw: --check only checks persona contracts; pass --agent to enforce them")
 	}
 
 	res, err := prompts.AuthorRender(ctx, prompts.AuthorRenderRequest{
@@ -153,26 +165,26 @@ func runPromptsRender(ctx context.Context, args []string) error {
 		Check:       flags.check,
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if flags.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(promptsRenderJSON{Output: res.Output, Violations: res.Violations, Revision: res.Revision}); err != nil {
-			return err
+			return 0, err
 		}
 	} else {
-		fmt.Print(res.Output)
+		fmt.Fprint(stdout, res.Output)
 		if !strings.HasSuffix(res.Output, "\n") {
-			fmt.Println()
+			fmt.Fprintln(stdout)
 		}
 		for _, v := range res.Violations {
-			fmt.Fprintf(os.Stderr, "violation: %s\n", v)
+			fmt.Fprintf(stderr, "violation: %s\n", v)
 		}
 	}
 	if len(res.Violations) > 0 {
-		os.Exit(1)
+		return 1, nil
 	}
-	return nil
+	return 0, nil
 }

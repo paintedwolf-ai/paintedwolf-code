@@ -12,6 +12,7 @@ import (
 
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var (
@@ -29,7 +30,7 @@ var (
 )
 
 // MaxRootDisplayLabelRunes limits root labels.
-const MaxRootDisplayLabelRunes = 64
+const MaxRootDisplayLabelRunes = api.UpdateProjectRootRequestLabelMaxLength
 
 // ErrInvalidRootLabel marks an invalid root label.
 var ErrInvalidRootLabel = errors.New("invalid root label")
@@ -198,7 +199,8 @@ func DeriveRootVariable(label string) string {
 
 // AllocateRootVariable picks the first free variable name for label:
 // the derived name, then <derived>_2, <derived>_3, ... skipping any name in
-// occupied, retired, or reserved.
+// occupied, retired, or reserved. When the first numbered name is reserved,
+// it continues with folder_<derived>, folder_<derived>_2, ...
 func AllocateRootVariable(label string, occupied, retired map[string]struct{}) string {
 	base := DeriveRootVariable(label)
 	free := func(candidate string) bool {
@@ -215,6 +217,12 @@ func AllocateRootVariable(label string, occupied, retired map[string]struct{}) s
 	}
 	if free(base) {
 		return base
+	}
+	if IsReservedRootVariable(base + "_2") {
+		base = "folder_" + base
+		if free(base) {
+			return base
+		}
 	}
 	for i := 2; ; i++ {
 		candidate := base + "_" + strconv.Itoa(i)

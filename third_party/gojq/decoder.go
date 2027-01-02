@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 )
 
@@ -145,17 +147,28 @@ func CanonicalNumber(n json.Number) (json.Number, error) {
 	mantissa, exponentText, hasExponent := strings.Cut(strings.ToLower(s), "e")
 	exponent := 0
 	if hasExponent {
-		if _, err := fmt.Sscan(exponentText, &exponent); err != nil {
+		parsed, err := strconv.Atoi(exponentText)
+		if err != nil {
 			return "", errNumberLiteral
 		}
+		exponent = parsed
 	}
 	whole, fraction, _ := strings.Cut(mantissa, ".")
 	coefficient := strings.TrimLeft(whole+fraction, "0")
 	if coefficient == "" {
 		coefficient = "0"
 	}
+	if exponent < math.MinInt+len(fraction) {
+		return "", errNumberLiteral
+	}
 	exponent -= len(fraction)
+	if exponent > math.MaxInt-(len(coefficient)-1) {
+		return "", errNumberLiteral
+	}
 	adjusted := exponent + len(coefficient) - 1
+	if adjusted == math.MinInt {
+		return "", errNumberLiteral
+	}
 	var out string
 	switch {
 	case exponent <= 0 && adjusted >= -6:

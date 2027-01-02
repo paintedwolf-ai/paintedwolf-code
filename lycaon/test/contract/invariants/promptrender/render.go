@@ -42,11 +42,23 @@ type Stock struct {
 
 // Engine renders the stock templates under the checkout's site overlay.
 func (s *Stock) Engine() *prompts.FileTemplateEngine {
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+	return s.engineFor(s.Catalog)
+}
+
+// engineFor pins catalog's sources as a turn does, so a template is compiled
+// once and not for every render.
+func (s *Stock) engineFor(catalog *extpacks.EffectiveCatalog) *prompts.FileTemplateEngine {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
 		Site:       s.Site,
-		Catalog:    s.Catalog,
+		Catalog:    catalog,
 	})
+	pinned, err := engine.Snapshot()
+	if err != nil {
+		// The unpinned engine reads the same source and reports the fault.
+		return engine
+	}
+	return pinned
 }
 
 // LoadStock resolves the stock catalog with no device choices.
@@ -140,6 +152,7 @@ type SkillSurfaceAudit struct {
 	DiscoveryChecks                int
 	PreloadProcedureChecks         int
 	PreloadPointerChecks           int
+	ToolEventChecks                int
 	WarmColdNarrowingChecks        int
 	Violations                     []string
 }
@@ -372,6 +385,9 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 
 	if err := verifyWarmColdSkillSchemaNarrowing(stock, loaded, &audit); err != nil {
 		return audit, err
+	}
+	if audit.PreloadProcedureChecks > 0 && audit.ToolEventChecks == 0 {
+		audit.Violations = append(audit.Violations, "skill injection audit never exercised tool-event lifecycle steps")
 	}
 	return audit, nil
 }

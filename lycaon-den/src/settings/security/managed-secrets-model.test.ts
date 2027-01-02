@@ -141,9 +141,19 @@ describe("draft validation", () => {
     expect(valueProblem(character.repeat(length + 1))).toBe("value_too_long");
   });
 
-  it("counts a name in characters rather than code units", () => {
-    expect(labelProblem("é".repeat(80), "p", false)).toBeUndefined();
-    expect(labelProblem("é".repeat(81), "p", false)).toBe("name_too_long");
+  it.each(["a", "é", "🐺"])("counts name and purpose in Unicode code points for %s", (character) => {
+    expect(labelProblem(character.repeat(80), "p", true)).toBeUndefined();
+    expect(labelProblem(character.repeat(81), "p", true)).toBe("name_too_long");
+    expect(labelProblem("n", character.repeat(240), true)).toBeUndefined();
+    expect(labelProblem("n", character.repeat(241), true)).toBe("purpose_too_long");
+  });
+
+  it("counts combining sequences by Unicode code points rather than grapheme clusters", () => {
+    const combining = "e\u0301";
+    expect(labelProblem(combining.repeat(40), "p", true)).toBeUndefined();
+    expect(labelProblem(`${combining.repeat(40)}a`, "p", true)).toBe("name_too_long");
+    expect(labelProblem("n", combining.repeat(120), true)).toBeUndefined();
+    expect(labelProblem("n", `${combining.repeat(120)}a`, true)).toBe("purpose_too_long");
   });
 
   it("does not trim the value", () => {

@@ -53,8 +53,9 @@ func (ss Stmts) String() string {
 
 // Action is pattern-action section of a program.
 type Action struct {
-	Pattern []Expr
-	Stmts   Stmts
+	Pattern    []Expr
+	PatternPos []lexer.Position
+	Stmts      Stmts
 }
 
 func (a *Action) String() string {

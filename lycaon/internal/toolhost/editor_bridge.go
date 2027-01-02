@@ -55,6 +55,10 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
+	return editorDraft(doc), true, nil
+}
+
+func editorDraft(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   strconv.FormatInt(doc.Revision, 10),
@@ -62,7 +66,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 		BaseSHA256: doc.BaseSHA256,
 		Dirty:      doc.Dirty,
 		Absent:     doc.Absent,
-	}, true, nil
+	}
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
@@ -82,11 +86,32 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
 
-	expectedRev := doc.Revision
-	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
-		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			expectedRev = parsed
+	conflict := func() error {
+		return &pythondocuments.RevisionConflictError{
+			Conflict: pythonruntime.RevisionConflict{
+				Target: pythonruntime.CanonicalTarget{
+					Namespace:  pythonruntime.NamespaceWorkspace,
+					RootID:     rootID,
+					Branch:     branch,
+					DocumentID: doc.ID,
+					RelPath:    relPath,
+				},
+				ExpectedRevision: baseRev.Identity(),
+				ActualRevision:   editorDraft(doc).PinnedRevision(rootID, branch).Identity(),
+			},
 		}
+	}
+
+	if baseRev.Absent != doc.Absent {
+		return pythondocuments.DocumentRevision{}, true, conflict()
+	}
+	if baseRev.DocumentID != "" && doc.ID != "" && baseRev.DocumentID != doc.ID {
+		return pythondocuments.DocumentRevision{}, true, conflict()
+	}
+	raw := strings.TrimSpace(baseRev.DocumentRevision)
+	expectedRev, parseErr := strconv.ParseInt(raw, 10, 64)
+	if raw == "" || parseErr != nil || expectedRev <= 0 {
+		return pythondocuments.DocumentRevision{}, true, conflict()
 	}
 
 	edit := tools.EditorDocumentEdit{
@@ -108,19 +133,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if err != nil {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
-			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-				Conflict: pythonruntime.RevisionConflict{
-					Target: pythonruntime.CanonicalTarget{
-						Namespace:  pythonruntime.NamespaceWorkspace,
-						RootID:     rootID,
-						Branch:     branch,
-						DocumentID: doc.ID,
-						RelPath:    relPath,
-					},
-					ExpectedRevision: baseRev.Identity(),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
-				},
-			}
+			return pythondocuments.DocumentRevision{}, true, conflict()
 		}
 		return pythondocuments.DocumentRevision{}, true, err
 	}

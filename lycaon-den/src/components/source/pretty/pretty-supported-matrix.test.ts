@@ -14,6 +14,7 @@ import {
   prettyLayoutForLanguage,
   prettyLayoutForPath,
 } from "../editor/codemirror-lang.ts";
+import { declaredLineWidth } from "../editor/format-settings.ts";
 import { finishFixtureParsing } from "../../../test/codemirror-parsing-fixture.ts";
 import { createPrettyExtension, prettyOutcomeOf } from "./pretty-layout.ts";
 import { PrettyBreakWidget, prettyLayoutDecorations } from "./pretty-view.ts";
@@ -376,7 +377,6 @@ describe("bidirectional supportedLanguages and Pretty catalog matrix", () => {
       const layout = prettyLayoutForLanguage(lang);
       expect(layout.kind, lang).not.toBe("none");
       expect(layout.kind, lang).not.toBe("containers");
-      expect(Array.isArray(formattersForBuffer("unknown", lang)), lang).toBe(true);
 
       const repPath = REPRESENTATIVE_PATHS[lang];
       expect(repPath, `representative path for ${lang}`).toBeDefined();
@@ -401,6 +401,34 @@ describe("bidirectional supportedLanguages and Pretty catalog matrix", () => {
     for (const kind of coveredKinds) {
       if (kind !== "none") expect(matrixKinds.has(kind), `matrix covers ${kind}`).toBe(true);
     }
+  });
+
+  it("applies configured formatter line width from detected language and falls back when unavailable", () => {
+    const tools = formattersForBuffer("unknown", "python");
+    expect(tools.length).toBeGreaterThan(0);
+    const configuredWidth = declaredLineWidth(
+      [{ tool: tools[0]!, configs: ["pyproject.toml"], settings: { line_width: 40 } }],
+      tools,
+    );
+    const unavailableWidth = declaredLineWidth([], tools);
+    expect(configuredWidth).toBe(40);
+    expect(unavailableWidth).toBeUndefined();
+
+    const sample = "result = compute(alpha_value, beta_value, gamma_value, delta_value, epsilon_value, zeta_value)\n";
+    const mountWithWidth = (lineWidth: number | undefined) => {
+      const extensions = [
+        languageExtensionForBuffer("unknown", "python")!,
+        createPrettyExtension({ enabled: true, path: "unknown", languageHint: "python", lineWidth }),
+      ];
+      const view = new EditorView({ state: EditorState.create({ doc: sample, extensions }) });
+      try {
+        expect(forceParsing(view, sample.length, 5_000)).toBe(true);
+        return breaks(view.state).length;
+      } finally {
+        view.destroy();
+      }
+    };
+    expect(mountWithWidth(configuredWidth)).toBeGreaterThan(mountWithWidth(unavailableWidth));
   });
 
   it("passes dense, formatted, idempotence, and malformed-edit convergence across all 44 supported languages and extras", () => {

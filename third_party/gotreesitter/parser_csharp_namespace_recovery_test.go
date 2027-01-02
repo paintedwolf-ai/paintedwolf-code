@@ -2,6 +2,7 @@ package gotreesitter_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -63,6 +64,68 @@ func TestCSharpNamespaceWithInternalErrorRecoversDeclarations(t *testing.T) {
 	}
 	if methods < 1 {
 		t.Fatalf("recovered methods = %d, want >= 1 (root type %s)", methods, root.Type(lang))
+	}
+}
+
+// TestCSharpRecoveryKeepsTheErrorOfWhatItSkipped requires every node around skipped source to
+// say so, while a sibling that was recovered whole stays clean.
+func TestCSharpRecoveryKeepsTheErrorOfWhatItSkipped(t *testing.T) {
+	lang := grammars.CSharpLanguage()
+	for name, tc := range map[string]struct {
+		source  string
+		clean   string
+		errored []string
+	}{
+		"member": {
+			source: "namespace N\n{\n    public class Broken\n    {\n        public void A() {}\n        public int @@@ Bad {}\n    }\n" +
+				"    public class Whole\n    {\n        public int B() { return 0; }\n    }\n}",
+			clean:   "Whole",
+			errored: []string{"namespace_declaration", "class_declaration"},
+		},
+		"type": {
+			source: "namespace N\n{\n    public enum Broken { A @@@ B, }\n" +
+				"    public class Whole\n    {\n        public int B() { return 0; }\n    }\n}",
+			clean:   "Whole",
+			errored: []string{"namespace_declaration"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := []byte(tc.source)
+			tree, err := gotreesitter.NewParser(lang).Parse(source)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			defer tree.Release()
+			if !tree.RootNode().HasError() {
+				t.Fatalf("broken source came out clean (root type %s)", tree.RootNode().Type(lang))
+			}
+			errored := map[string]bool{}
+			foundClean := false
+			var walk func(n *gotreesitter.Node)
+			walk = func(n *gotreesitter.Node) {
+				if n.HasError() {
+					errored[n.Type(lang)] = true
+				}
+				if n.Type(lang) == "class_declaration" && strings.HasPrefix(string(source[n.StartByte():n.EndByte()]), "public class "+tc.clean) {
+					foundClean = true
+					if n.HasError() {
+						t.Errorf("class %s was recovered whole but reports an error", tc.clean)
+					}
+				}
+				for i := 0; i < n.ChildCount(); i++ {
+					walk(n.Child(i))
+				}
+			}
+			walk(tree.RootNode())
+			if !foundClean {
+				t.Errorf("class %s was not recovered", tc.clean)
+			}
+			for _, kind := range tc.errored {
+				if !errored[kind] {
+					t.Errorf("no %s reports the skipped source", kind)
+				}
+			}
+		})
 	}
 }
 

@@ -373,12 +373,20 @@ def _derive_actual_range_and_numbering(
             if s >= 1 and e >= s:
                 tag_ranges.append(LineRange(s, e))
 
-    # Extract candidate source lines (excluding standalone delivery tag lines)
-    body_lines = [
+    # Extract candidate source lines (excluding standalone delivery tag lines and leading/trailing
+    # blank padding, while retaining interior blank source lines).
+    raw_lines = [
         ln
         for ln in delivered_text.splitlines()
-        if ln.strip() and not _DELIVERY_TAG_RE.fullmatch(ln.strip())
+        if not _DELIVERY_TAG_RE.fullmatch(ln.strip())
     ]
+    start_idx = 0
+    while start_idx < len(raw_lines) and not raw_lines[start_idx].strip():
+        start_idx += 1
+    end_idx = len(raw_lines)
+    while end_idx > start_idx and not raw_lines[end_idx - 1].strip():
+        end_idx -= 1
+    body_lines = raw_lines[start_idx:end_idx]
     printed_nums: list[int] = []
     stripped_lines: list[str] = []
     for ln in body_lines:
@@ -394,17 +402,31 @@ def _derive_actual_range_and_numbering(
         fixture_lines = fixture_file.read_text(encoding="utf-8", errors="replace").splitlines()
         probe_lines = stripped_lines if has_printed_nums else body_lines
         n = len(probe_lines)
-        for idx in range(0, len(fixture_lines) - n + 1):
-            if fixture_lines[idx : idx + n] == probe_lines:
-                true_start = idx + 1
-                true_end = idx + n
-                true_range = (LineRange(true_start, true_end),)
-                if has_printed_nums:
-                    expected_nums = list(range(true_start, true_end + 1))
-                    if printed_nums == expected_nums:
-                        return (true_range, True, False)
-                    return (true_range, False, True)
-                return (true_range, False, False)
+        matches = [
+            LineRange(idx + 1, idx + n)
+            for idx in range(0, len(fixture_lines) - n + 1)
+            if fixture_lines[idx : idx + n] == probe_lines
+        ]
+        chosen: LineRange | None = None
+        if len(matches) == 1:
+            chosen = matches[0]
+        elif len(matches) > 1:
+            if tag_ranges:
+                tagged = [m for m in matches if m in tag_ranges]
+                if len(tagged) == 1:
+                    chosen = tagged[0]
+            if chosen is None:
+                # Text appears at multiple file locations and the tag did not uniquely identify
+                # one of those real locations: never fall through and trust a mismatched tag range.
+                return ((), False, False)
+        if chosen is not None:
+            true_range = (chosen,)
+            if has_printed_nums:
+                expected_nums = list(range(chosen.start, chosen.end + 1))
+                if printed_nums == expected_nums:
+                    return (true_range, True, False)
+                return (true_range, False, True)
+            return (true_range, False, False)
 
     # 2. Otherwise require an authenticated host-issued delivery tag carrying a range
     if tag_ranges:

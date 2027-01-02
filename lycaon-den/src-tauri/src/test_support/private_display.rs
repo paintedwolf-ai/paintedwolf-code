@@ -10,6 +10,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 const SERVER_POLL: Duration = Duration::from_millis(50);
+const FIXTURE_COMPLETED_MARKER: &str = "PW_PRIVATE_DISPLAY_FIXTURE_COMPLETED";
 
 pub(crate) struct OwnedChild(pub(crate) Child);
 
@@ -36,13 +37,24 @@ pub(crate) fn fixture_command(test: &str) -> Command {
     command
 }
 
+/// Records that a private-display child fixture completed all assertions.
+pub(crate) fn mark_fixture_completed() {
+    use std::io::Write as _;
+    println!("{FIXTURE_COMPLETED_MARKER}");
+    let _ = std::io::stdout().flush();
+}
+
 pub(crate) fn run_fixture(command: &mut Command) -> Output {
     let output = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "display fixture failed: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        "display fixture failed: {stdout} {stderr}"
+    );
+    assert!(
+        stdout.lines().any(|line| line == FIXTURE_COMPLETED_MARKER),
+        "display fixture exited successfully but did not complete (missing completion marker): {stdout} {stderr}"
     );
     output
 }
@@ -129,5 +141,41 @@ pub(crate) fn start_sway(runtime: &Path) -> (OwnedChild, String) {
         );
         await_server(&mut server, &missing);
         std::thread::sleep(SERVER_POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_display_fixture_child_helper() {
+        if std::env::var("PW_PRIVATE_DISPLAY_TEST_COMPLETE").as_deref() == Ok("1") {
+            mark_fixture_completed();
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "did not complete")]
+    fn missing_child_test_fails_run_fixture() {
+        run_fixture(&mut fixture_command("nonexistent::renamed_child_fixture"));
+    }
+
+    #[test]
+    #[should_panic(expected = "did not complete")]
+    fn uncompleted_child_test_fails_run_fixture() {
+        run_fixture(&mut fixture_command(
+            "test_support::private_display::tests::private_display_fixture_child_helper",
+        ));
+    }
+
+    #[test]
+    fn completed_child_test_passes_run_fixture() {
+        run_fixture(
+            fixture_command(
+                "test_support::private_display::tests::private_display_fixture_child_helper",
+            )
+            .env("PW_PRIVATE_DISPLAY_TEST_COMPLETE", "1"),
+        );
     }
 }

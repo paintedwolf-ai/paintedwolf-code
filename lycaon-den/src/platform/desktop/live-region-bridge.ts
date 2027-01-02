@@ -55,13 +55,16 @@ export function classifyLiveRegion(element: Element, authorLive: string | null):
   };
 }
 
-function readableText(node: Node): string {
+function readableText(node: Node, skip?: ReadonlySet<Element>): string {
   if (node.nodeType === Node.TEXT_NODE) return (node as Text).data;
   if (!(node instanceof Element)) return "";
+  if (skip?.has(node)) return "";
   if (node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return "";
   // Element boundaries become word breaks, as speech reads separate rows apart.
   let text = "";
-  for (const child of node.childNodes) text += child instanceof Element ? ` ${readableText(child)} ` : readableText(child);
+  for (const child of node.childNodes) {
+    text += child instanceof Element ? ` ${readableText(child, skip)} ` : readableText(child, skip);
+  }
   return text;
 }
 
@@ -122,10 +125,46 @@ export function installLiveRegionBridge(root: Element, announce: Announce): () =
 
   const handle = (records: MutationRecord[]) => {
     const changed = new Map<Element, string[]>();
+    const announcedAssertive = new Set<Element>();
+    const batchAdded = new Set<Node>();
+    for (const record of records) {
+      if (record.type === "childList") {
+        for (const node of record.addedNodes) batchAdded.add(node);
+      }
+    }
+    const coveredByBatchAncestor = (node: Node): boolean => {
+      for (let anc = node.parentNode; anc && anc !== root; anc = anc.parentNode) {
+        if (batchAdded.has(anc)) return true;
+      }
+      return false;
+    };
+    const seenAdded = new Set<Node>();
     const note = (region: Element, text: string) => {
       const texts = changed.get(region) ?? [];
       texts.push(text);
       changed.set(region, texts);
+    };
+    const noteNestedAssertive = (container: Element): Set<Element> => {
+      const nestedAssertive = new Set<Element>();
+      for (const nested of container.querySelectorAll(LIVE_REGION_SELECTOR)) {
+        const nestedRegion = regions.get(nested);
+        if (!nestedRegion || nestedRegion.politeness !== "assertive") continue;
+        // Skip nested assertive elements when an assertive ancestor inside the
+        // inserted subtree is also being announced (atomic or not).
+        let coveredByAncestor = false;
+        for (let anc = nested.parentElement; anc && anc !== container; anc = anc.parentElement) {
+          if (regions.get(anc)?.politeness === "assertive") {
+            coveredByAncestor = true;
+            break;
+          }
+        }
+        if (!coveredByAncestor) {
+          nestedAssertive.add(nested);
+          announcedAssertive.add(nested);
+          note(nested, readableText(nested));
+        }
+      }
+      return nestedAssertive;
     };
     for (const record of records) {
       if (record.type === "attributes") {
@@ -142,25 +181,48 @@ export function installLiveRegionBridge(root: Element, announce: Announce): () =
         continue;
       }
       if (record.type === "characterData") {
+        if (coveredByBatchAncestor(record.target)) continue;
         const region = owner(record.target);
         if (region && !hiddenBelow(record.target, region)) note(region, (record.target as Text).data);
         continue;
       }
       for (const node of record.addedNodes) {
+        if (seenAdded.has(node) || coveredByBatchAncestor(node)) continue;
+        seenAdded.add(node);
         registerTree(node);
+        const region = owner(node);
+        const ownerPoliteness = region ? regions.get(region)?.politeness : undefined;
+        const ownerActive = Boolean(region && !hiddenBelow(node, region));
         const inserted = node instanceof Element ? regions.get(node) : undefined;
         if (inserted) {
-          if (inserted.politeness === "assertive") note(node as Element, readableText(node));
+          if (inserted.politeness === "assertive") {
+            if (ownerActive && ownerPoliteness === "assertive" && region) {
+              note(region, readableText(node));
+            } else {
+              announcedAssertive.add(node as Element);
+              note(node as Element, readableText(node));
+            }
+          } else if (inserted.politeness === "polite") {
+            noteNestedAssertive(node as Element);
+          }
           continue;
         }
-        const region = owner(node);
-        if (region && !hiddenBelow(node, region)) note(region, readableText(node));
+        if (ownerActive && ownerPoliteness === "assertive" && region) {
+          // The containing assertive region will announce the inserted subtree once.
+          note(region, readableText(node));
+          continue;
+        }
+        const nestedAssertive = node instanceof Element ? noteNestedAssertive(node) : undefined;
+        if (ownerActive && region) {
+          note(region, readableText(node, nestedAssertive));
+        }
       }
     }
     for (const [element, texts] of changed) {
       const region = regions.get(element);
       if (!region || region.politeness === "off" || !element.isConnected || concealed(element)) continue;
-      const text = normalized(region.atomic ? readableText(element) : texts.join(" "));
+      const skip = region.politeness === "polite" && announcedAssertive.size > 0 ? announcedAssertive : undefined;
+      const text = normalized(region.atomic ? readableText(element, skip) : texts.join(" "));
       if (text) announce(text, region.politeness);
     }
   };

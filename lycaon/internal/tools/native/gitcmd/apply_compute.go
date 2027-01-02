@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -108,6 +109,16 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 	if !r.cached && !r.index {
 		return "", nil
 	}
+	var scopePaths []string
+	if s.oldRel != "" {
+		scopePaths = append(scopePaths, s.oldRel)
+	}
+	if s.newRel != "" && s.newRel != s.oldRel {
+		scopePaths = append(scopePaths, s.newRel)
+	}
+	if err := r.captureStageScope(scopePaths); err != nil {
+		return "", err
+	}
 	rel := s.oldRel
 	if file.IsNew {
 		rel = s.newRel
@@ -117,7 +128,10 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		return "", err
 	}
 	s.indexMod = entry.mode
+	s.indexOID = entry.oid
 	switch {
+	case entry.unmerged != "":
+		return "is unmerged", nil
 	case file.IsNew && entry.oid != "":
 		return "already exists in index", nil
 	case file.IsNew:
@@ -137,6 +151,20 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 		}
 		return "", &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": rel}}
 	}
+	if (file.IsRename || file.IsCopy) && s.newRel != "" && s.newRel != rel {
+		targetEntry, err := r.indexEntry(s.newRel)
+		if err != nil {
+			return "", err
+		}
+		s.targetIndexMod = targetEntry.mode
+		s.targetIndexOID = targetEntry.oid
+		if targetEntry.unmerged != "" {
+			return "is unmerged", nil
+		}
+		if targetEntry.oid != "" {
+			return "already exists in index", nil
+		}
+	}
 	if r.cached {
 		s.before = content
 		return "", nil
@@ -147,9 +175,38 @@ func (r *applyRun) capture(s *applySection) (string, error) {
 	return "", nil
 }
 
-type indexRecord struct{ mode, oid string }
+type indexRecord struct {
+	mode, oid string
+	unmerged  string
+}
 
-// indexEntry reads one path's stage-0 index entry through the read door.
+func (r *applyRun) captureStageScope(paths []string) error {
+	scope, err := git.ReadStageScope(r.ctx, r.repo.Root, paths...)
+	if err != nil {
+		return err
+	}
+	if r.stageScope == nil {
+		r.stageScope = []git.ExpectedIndexEntry{}
+	}
+	type scopeKey struct {
+		path  string
+		stage int
+	}
+	seen := make(map[scopeKey]bool, len(r.stageScope))
+	for _, entry := range r.stageScope {
+		seen[scopeKey{path: entry.Path, stage: entry.Stage}] = true
+	}
+	for _, entry := range scope {
+		key := scopeKey{path: entry.Path, stage: entry.Stage}
+		if !seen[key] {
+			seen[key] = true
+			r.stageScope = append(r.stageScope, entry)
+		}
+	}
+	return nil
+}
+
+// indexEntry reads one path's index state (stage 0 or unmerged stages) through the read door.
 func (r *applyRun) indexEntry(rel string) (indexRecord, error) {
 	var out bytes.Buffer
 	diagnostics, code, err := (git.CommandReader{}).ReadCommand(r.ctx, r.repo.Root, []string{"ls-files", "--stage", "-z", "--", ":(literal)" + rel}, nil, &out)
@@ -159,14 +216,21 @@ func (r *applyRun) indexEntry(rel string) (indexRecord, error) {
 	if code != 0 {
 		return indexRecord{}, fmt.Errorf("read index entry: %s", bytes.TrimSpace(diagnostics))
 	}
+	var rec indexRecord
 	for _, record := range strings.Split(out.String(), "\x00") {
 		meta, path, ok := strings.Cut(record, "\t")
 		fields := strings.Fields(meta)
-		if ok && path == rel && len(fields) == 3 && fields[2] == "0" {
-			return indexRecord{mode: fields[0], oid: fields[1]}, nil
+		if !ok || path != rel || len(fields) != 3 {
+			continue
+		}
+		if fields[2] == "0" {
+			rec.mode = fields[0]
+			rec.oid = fields[1]
+		} else {
+			rec.unmerged += meta + ";"
 		}
 	}
-	return indexRecord{}, nil
+	return rec, nil
 }
 
 // direct applies a section exactly (offsets allowed, no fuzz) and reports
@@ -250,16 +314,76 @@ func (r *applyRun) merge(s *applySection) (bool, error) {
 	return true, nil
 }
 
+// expectedIndex returns the captured index state for every path a section reads
+// or targets (including rename/copy destinations).
+func (r *applyRun) expectedIndex(sections []*applySection) map[string]trackedEntry {
+	expected := make(map[string]trackedEntry, len(sections))
+	for _, s := range sections {
+		if s.file.IsNew {
+			if s.newRel != "" {
+				expected[s.newRel] = trackedEntry{path: s.newRel, mode: s.indexMod, oid: s.indexOID}
+			}
+			continue
+		}
+		if s.oldRel != "" {
+			expected[s.oldRel] = trackedEntry{path: s.oldRel, mode: s.indexMod, oid: s.indexOID}
+		}
+		if (s.file.IsRename || s.file.IsCopy) && s.newRel != "" && s.newRel != s.oldRel {
+			expected[s.newRel] = trackedEntry{path: s.newRel, mode: s.targetIndexMod, oid: s.targetIndexOID}
+		}
+	}
+	return expected
+}
+
+func (r *applyRun) checkExpectedIndex(expected map[string]trackedEntry) (string, error) {
+	for path, want := range expected {
+		got, err := r.indexEntry(path)
+		if err != nil {
+			return "", err
+		}
+		if got.oid != want.oid || got.mode != want.mode || got.unmerged != want.unmerged {
+			return path, nil
+		}
+	}
+	return "", nil
+}
+
 // publish lands the work tree through the shared patch publication, then
 // makes the index changes in one reviewed Git operation.
 func (r *applyRun) publish(sections []*applySection) error {
+	var expected map[string]trackedEntry
+	if r.cached || r.index {
+		expected = r.expectedIndex(sections)
+		if changedPath, err := r.checkExpectedIndex(expected); err != nil {
+			return err
+		} else if changedPath != "" {
+			writeLine(r.stderr, "error: "+changedPath+": index changed while applying patch")
+			r.status = 1
+			return nil
+		}
+	}
 	if !r.cached {
+		publishTC := r.tc
+		if r.index {
+			publishTC = (&fileMutation{ctx: r.ctx, p: r.p, tc: r.tc, repo: r.repo}).reviewContext(expected, nil)
+		}
 		for _, s := range sections {
-			effect, err := r.p.filesystem.PublishPatchTarget(r.ctx, r.tc, s.target, s.change)
+			effect, err := r.p.filesystem.PublishPatchTarget(r.ctx, publishTC, s.target, s.change)
 			if effect.Wrote || effect.Removed {
 				r.effects++
 			}
 			if err != nil {
+				if r.index && r.effects > 0 {
+					var writtenPaths []string
+					for _, sec := range sections {
+						if sec.newRel != "" {
+							writtenPaths = append(writtenPaths, sec.newRel)
+						} else if sec.oldRel != "" {
+							writtenPaths = append(writtenPaths, sec.oldRel)
+						}
+					}
+					writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(writtenPaths))
+				}
 				return err
 			}
 			if has(r.p.Argv, "-v") && s.stages == nil {
@@ -268,7 +392,7 @@ func (r *applyRun) publish(sections []*applySection) error {
 		}
 	}
 	if r.cached || r.index {
-		if err := r.stage(sections); err != nil {
+		if err := r.stage(sections, expected); err != nil {
 			return err
 		}
 	}
@@ -283,8 +407,8 @@ func (r *applyRun) publish(sections []*applySection) error {
 
 // stage records the sections' results in the index: new content at stage 0,
 // removals, and a conflict's three stages. Its review and session staging
-// follow git add.
-func (r *applyRun) stage(sections []*applySection) error {
+// follow git add, verifying captured index entries across review.
+func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEntry) error {
 	var entries []git.IndexEntry
 	for _, s := range sections {
 		if s.change.RemoveOld && s.oldRel != "" {
@@ -303,16 +427,37 @@ func (r *applyRun) stage(sections []*applySection) error {
 		paths[i] = entry.Path
 	}
 	tc := withRepoRoot(r.tc, r.repo.Root)
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
+	fm := &fileMutation{ctx: r.ctx, p: r.p, tc: tc, repo: r.repo}
+	worktreeWritten := !r.cached && r.effects > 0
+	expectedEntries := r.stageScope
+	if expectedEntries == nil {
+		expectedEntries = []git.ExpectedIndexEntry{}
+	}
+	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, fm.reviewContext(expected, nil), git.OperationRequest{
+		Kind:            "stage",
+		Entries:         entries,
+		Paths:           paths,
+		ExpectedEntries: expectedEntries,
+	})
 	if result.Attempted {
 		r.effects++
 	}
 	if err != nil {
+		if worktreeWritten {
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
+		}
 		return err
 	}
-	if result.Status == git.OperationFailed {
+	// Writing a conflict's stages is what was asked, so the unmerged entries
+	// that Git then reports are the index this run intended.
+	conflictsStaged := result.Status == git.OperationConflicts && result.ExitCode == 0 &&
+		slices.ContainsFunc(entries, func(entry git.IndexEntry) bool { return entry.Stages != nil })
+	if !result.Status.Succeeded() && !conflictsStaged {
+		if worktreeWritten {
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
+		}
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
-		r.status = 1
+		r.status = max(result.ExitCode, 1)
 		return nil
 	}
 	recordStaged(r.p.owners, tc.ChatSessionID(), r.repo.Root, paths)

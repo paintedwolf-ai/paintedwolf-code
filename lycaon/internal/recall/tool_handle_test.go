@@ -199,3 +199,89 @@ func TestEmbeddedChildHandleRecallResolvesAnchorAndFrameRecords(t *testing.T) {
 		t.Fatalf("child handle body mismatch: %+v", byChild.Hits[0])
 	}
 }
+
+func TestRecallExcludesSelfReferentialHitsBeforeApplyingLimit(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().UTC()
+	var rows []search.IndexRow
+	// Older real observations.
+	for i := range 2 {
+		handle := "read#" + string(rune('1'+i))
+		msg := api.Message{
+			ID:              "real-" + handle,
+			Role:            api.MessageRoleTool,
+			Content:         "[" + handle + "]\ncobalt finding",
+			EvidenceHandles: []string{handle},
+			ToolResult:      &api.ToolResult{Tool: "read", ToolCallID: "call-real-" + handle},
+			CreatedAt:       base.Add(time.Duration(i) * time.Second),
+		}
+		rows = append(rows, search.ProjectToolMessage(projectID, coordinatorSession, msg, "read")...)
+	}
+	// Newer self-referential recall hits that would crowd out the real hits if filtered after Limit.
+	for i := range 3 {
+		handle := "recall#" + string(rune('1'+i))
+		msg := api.Message{
+			ID:              "self-" + handle,
+			Role:            api.MessageRoleTool,
+			Content:         "[" + handle + "]\ncobalt finding",
+			EvidenceHandles: []string{handle},
+			ToolResult:      &api.ToolResult{Tool: "recall", ToolCallID: "call-self-" + handle},
+			CreatedAt:       base.Add(time.Duration(10+i) * time.Second),
+		}
+		rows = append(rows, search.ProjectToolMessage(projectID, coordinatorSession, msg, "recall")...)
+	}
+	f.seed(t, rows...)
+
+	res, err := f.svc.Answer(t.Context(), recall.Request{
+		Query:  "cobalt",
+		Limit:  2,
+		Widen:  recall.WidenDefault,
+		Caller: coordinator(),
+	})
+	testutil.FailErr(t, "Answer", err)
+	if res.Resolution != recall.ResolutionMatched {
+		t.Fatalf("resolution = %q, want matched", res.Resolution)
+	}
+	if len(res.Hits) != 2 {
+		t.Fatalf("hits = %d, want both non-recall hits: %+v", len(res.Hits), res.Hits)
+	}
+	if res.Truncated {
+		t.Fatalf("expected non-truncated exact result when only 2 non-recall hits exist")
+	}
+}
+
+func TestLedgerHandleFallbackReportsPartialWhenMoreRowsExist(t *testing.T) {
+	nonToolKinds := evidence.ActiveBinding().NonToolKinds()
+	if len(nonToolKinds) == 0 {
+		t.Fatal("expected at least one non-tool evidence kind")
+	}
+	kind := nonToolKinds[0]
+	handle := kind + "#1"
+
+	f := newFixture(t)
+	st := store.NewSQL(f.db)
+	st.SetDataDir(f.dataDir)
+	testutil.FailErr(t, "store coord record", st.Evidence.UpsertEvidenceRecord(t.Context(), coordinatorSession, evidence.Record{
+		Handle: handle, Kind: kind, Body: []string{"first body"},
+	}))
+	testutil.FailErr(t, "store worker record", st.Evidence.UpsertEvidenceRecord(t.Context(), workerSession, evidence.Record{
+		Handle: handle, Kind: kind, Body: []string{"second body"},
+	}))
+
+	res, err := f.svc.Answer(t.Context(), recall.Request{
+		Query:  "handle:" + handle,
+		Limit:  1,
+		Widen:  recall.WidenDefault,
+		Caller: coordinator(),
+	})
+	testutil.FailErr(t, "Answer", err)
+	if res.Resolution != recall.ResolutionMatched {
+		t.Fatalf("resolution = %q, want matched", res.Resolution)
+	}
+	if len(res.Hits) != 1 {
+		t.Fatalf("hits = %d, want 1", len(res.Hits))
+	}
+	if !res.Truncated || res.Count.Relation != recall.RelationAtLeast {
+		t.Fatalf("expected truncated/at_least fallback result, got truncated=%t count=%+v", res.Truncated, res.Count)
+	}
+}

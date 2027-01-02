@@ -40,7 +40,7 @@ func pathTrustForHandle(ledger Ledger, rec Record) string {
 		return ""
 	}
 	best := ""
-	for _, path := range IndexedPathsForRecord(rec) {
+	for _, path := range DisplayPathsForRecord(rec) {
 		if t, ok := ledger.PathFidelity[path]; ok {
 			best = mergePathFidelity(best, t)
 		}

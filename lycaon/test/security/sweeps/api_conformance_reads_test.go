@@ -53,6 +53,8 @@ type readEffect struct {
 // hostReadEffects are the effects the host's reads may declare.
 var hostReadEffects = map[string]readEffect{
 	"worktree_inventory": {tables: []string{"source_worktrees"}},
+	// Retrying a degraded watch announces the coverage change; no table keeps it.
+	"source_watch_recovery": {topics: []string{workspaceResync}},
 	"file_briefing": {
 		tables: []string{"file_briefings", "briefing_epochs", "briefing_manifests", "briefing_results", "briefing_records", "briefing_record_sections", "briefing_targets", "briefing_checkpoint_pins"},
 		topics: []string{string(wire.EventTopicFileBriefing)},
@@ -648,12 +650,32 @@ func (e *hostEffects) drain() []string {
 	e.held = pumpTake{}
 	published := make([]string, 0, len(taken.events)+1)
 	for _, env := range taken.events {
-		published = append(published, fmt.Sprintf("event %s", env.Topic))
+		published = append(published, "event "+eventLabel(env))
 	}
 	if taken.dropped {
 		published = append(published, "event stream dropped")
 	}
 	return published
+}
+
+// workspaceResync labels a source change that names no path: the host asks
+// readers to look again because its watch coverage changed.
+const workspaceResync = string(wire.EventTopicSourceChanged) + " (workspace resync)"
+
+// eventLabel names an event by its topic, and a source change by what it reports.
+func eventLabel(env wire.EventEnvelope) string {
+	var changed wire.SourceChangesEvent
+	if env.Topic != wire.EventTopicSourceChanged || json.Unmarshal(env.Data, &changed) != nil {
+		return string(env.Topic)
+	}
+	if changed.Resync && len(changed.Changes) == 0 {
+		return workspaceResync
+	}
+	paths := make([]string, 0, 4)
+	for _, change := range changed.Changes[:min(len(changed.Changes), cap(paths))] {
+		paths = append(paths, change.Path)
+	}
+	return fmt.Sprintf("%s (%d paths, resync %t: %s)", env.Topic, len(changed.Changes), changed.Resync, strings.Join(paths, ", "))
 }
 
 // settleSourceWatcher waits until the project's watcher has delivered every
@@ -749,7 +771,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	held, release := make(chan struct{}), make(chan struct{})
 	var heldOnce, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
+	defer unblock()
 
 	h := wiring.BuildForTest(t,
 		wiring.WithChangeDebounce(conformanceDebounce),
@@ -783,22 +805,45 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		Kind:        "file",
 	})
 	testutil.FailErr(t, "encode create request", err)
-	reqCtx, cancelReq := context.WithCancel(t.Context())
-	defer cancelReq()
-	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source", bytes.NewReader(body)).WithContext(reqCtx)
-	returned := make(chan struct{})
-	go func() {
-		defer close(returned)
-		h.Server.ServeHTTP(httptest.NewRecorder(), req)
-	}()
-	<-held
-	cancelReq()
-	<-returned
+	ctx, cancel := context.WithTimeout(t.Context(), security.BackgroundSettleBudget)
+	defer cancel()
+	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/source?checkout_target=project", bytes.NewReader(body)).WithContext(ctx)
+	expired := make(chan struct{})
+	close(expired)
+	h.Server.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return expired }
+	rec := httptest.NewRecorder()
+	h.Server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("held create status = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatalf("waiting for accepted file operation to reach hold: %v", ctx.Err())
+	}
 
-	ctx := t.Context()
 	type markResult struct {
 		version int64
 		err     error
+	}
+	waitingOnSettle := make(chan struct{})
+	var settleOnce sync.Once
+	baseSettle := effects.settle
+	effects.settle = func(qctx context.Context) error {
+		var probeErr error
+		settleOnce.Do(func() {
+			probeCtx, probeCancel := context.WithTimeout(qctx, 50*time.Millisecond)
+			defer probeCancel()
+			if err := baseSettle(probeCtx); err == nil {
+				probeErr = errors.New("settle returned while background file operation commit was still held")
+				return
+			}
+			close(waitingOnSettle)
+		})
+		if probeErr != nil {
+			return probeErr
+		}
+		return baseSettle(qctx)
 	}
 	marked := make(chan markResult, 1)
 	go func() {
@@ -807,14 +852,29 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	}()
 
 	select {
+	case <-waitingOnSettle:
+	case res := <-marked:
+		t.Fatalf("mark returned before background settlement blocked on the held commit: version=%d err=%v", res.version, res.err)
+	case <-ctx.Done():
+		t.Fatalf("waiting for background settlement to block on the held commit: %v", ctx.Err())
+	}
+	select {
 	case res := <-marked:
 		t.Fatalf("mark returned (%+v) while background file operation commit was still held", res)
 	default:
 	}
 
 	unblock()
-	res := <-marked
+	var res markResult
+	select {
+	case res = <-marked:
+	case <-ctx.Done():
+		t.Fatalf("waiting for mark after releasing the file operation: %v", ctx.Err())
+	}
 	testutil.FailErr(t, "mark host state", res.err)
+	if _, err := os.Stat(filepath.Join(projectDir, "deferred-commit.txt")); err != nil {
+		t.Fatalf("held file deferred-commit.txt was not written before mark returned: %v", err)
+	}
 
 	readRec := httptest.NewRecorder()
 	h.Server.ServeHTTP(readRec, security.AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID+"/vault", nil))

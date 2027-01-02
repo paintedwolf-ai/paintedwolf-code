@@ -2,6 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/pkg/api"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func (m *denySocketHITL) RequestCheckpoint(ctx context.Context, request hitl.Che
 }
 
 func (m *denySocketHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 
 func (m *denySocketHITL) socketCards() int {

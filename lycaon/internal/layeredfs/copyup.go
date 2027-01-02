@@ -147,39 +147,16 @@ func captureFromLowerOrParent(c *Core, qpath QualifiedPath) (BaseCapture, error)
 	retryHook := c.cfg.CaptureRetryHook
 	c.mu.RUnlock()
 
-	var syntheticLayer ParentLayer
-	var syntheticEntry ParentEntry
-	for _, pl := range parentLayers {
-		pe, ok, err := pl.Lookup(qpath)
-		if err != nil {
-			return BaseCapture{}, err
-		}
-		if !ok {
-			continue
-		}
-		if pe.Kind == EntryAbsent {
-			return BaseCapture{
-				Path:       qpath,
-				Layer:      LayerParent,
-				Kind:       EntryAbsent,
-				CapturedAt: time.Now(),
-			}, nil
-		}
-		if pe.Synthetic {
-			if syntheticLayer == nil {
-				syntheticLayer, syntheticEntry = pl, pe
-			}
-			continue
-		}
-		return captureParentEntry(c, qpath, pl, pe)
+	pe, pl, inParents, err := LookupParents(parentLayers, qpath)
+	if err != nil {
+		return BaseCapture{}, err
 	}
-
-	if syntheticLayer != nil {
-		if provider == nil {
-			return captureParentEntry(c, qpath, syntheticLayer, syntheticEntry)
+	if inParents {
+		if !pe.Synthetic || provider == nil {
+			return captureParentEntry(c, qpath, pl, pe)
 		}
 		if le, err := provider.Lstat(qpath.Rel); (err != nil && errors.Is(err, fs.ErrNotExist)) || (err == nil && le.Kind == EntryAbsent) {
-			return captureParentEntry(c, qpath, syntheticLayer, syntheticEntry)
+			return captureParentEntry(c, qpath, pl, pe)
 		}
 	}
 

@@ -19,8 +19,15 @@ const (
 	costPath     = "/v1/cost/summary"
 )
 
-// projectScopedPaths list a project through a required project_id query.
-var projectScopedPaths = map[string]bool{"/v1/workers": true, "/v1/events": true}
+// projectScopedPaths lists GET endpoints scoped by project_id, with true where
+// project_id must be marked required in OpenAPI.
+var projectScopedPaths = map[string]bool{
+	"/v1/workers": true,
+	"/v1/events":  false,
+}
+
+// namedSearches lists operations that search although neither their operation ID nor path says so.
+var namedSearches = map[string]bool{"getProjectCostReport": true}
 
 func routeQueries(r *invariants.Run) []wirespec.RouteQuery {
 	routes, err := spec(r).RouteQueries()
@@ -30,26 +37,29 @@ func routeQueries(r *invariants.Run) []wirespec.RouteQuery {
 
 func queryParametersFollowConventions(r *invariants.Run) {
 	for _, route := range routeQueries(r) {
+		site := routeSite(r, route.Path, strings.ToLower(route.Method))
+		for _, name := range route.QueryParams {
+			if _, forbidden := wirespec.ForbiddenOpenAPIQueryNames[name]; forbidden {
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key + ":" + name}, "%s %s takes query parameter %q; use %s or %s", route.Method, route.Path, name, projectQuery, sessionQuery)
+			}
+		}
 		if route.Method != "GET" {
 			continue
 		}
-		for _, name := range route.QueryParams {
-			if _, forbidden := wirespec.ForbiddenOpenAPIQueryNames[name]; forbidden {
-				r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s takes query parameter %q; use %s or %s", route.Path, name, projectQuery, sessionQuery)
-			}
-		}
-		if projectScopedPaths[route.Path] {
+		if mustRequire, scoped := projectScopedPaths[route.Path]; scoped {
 			if !slices.Contains(route.QueryParams, projectQuery) {
-				r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must declare query parameter %s, got %v", route.Path, projectQuery, route.QueryParams)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s must declare query parameter %s, got %v", route.Path, projectQuery, route.QueryParams)
+			} else if mustRequire && !slices.Contains(route.RequiredQueryParams, projectQuery) {
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key + ":required"}, "%s must require query parameter %s, got required=%v", route.Path, projectQuery, route.RequiredQueryParams)
 			}
 			for _, name := range route.QueryParams {
 				if strings.HasPrefix(name, "project") && name != projectQuery {
-					r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s takes project-related query parameter %q", route.Path, name)
+					r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key + ":" + name}, "%s takes project-related query parameter %q", route.Path, name)
 				}
 			}
 		}
 		if route.Path == costPath && (!slices.Contains(route.QueryParams, sessionQuery) || !slices.Contains(route.QueryParams, projectQuery)) {
-			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must accept %s and %s, got %v", costPath, sessionQuery, projectQuery, route.QueryParams)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s must accept %s and %s, got %v", costPath, sessionQuery, projectQuery, route.QueryParams)
 		}
 	}
 }
@@ -57,19 +67,16 @@ func queryParametersFollowConventions(r *invariants.Run) {
 func searchEndpointsTakeQ(r *invariants.Run) {
 	searches := 0
 	for _, route := range routeQueries(r) {
-		if route.Method != "GET" {
-			continue
-		}
 		site := routeSite(r, route.Path, strings.ToLower(route.Method))
-		if strings.HasPrefix(route.OperationID, "search") {
+		if route.Method == "GET" && (strings.HasPrefix(strings.ToLower(route.OperationID), "search") || strings.HasSuffix(route.Path, "/search") || namedSearches[route.OperationID]) {
 			searches++
 			if !slices.Contains(route.QueryParams, "q") {
-				r.ReportInput(site, "%s must take its search text as q, got %v", route.OperationID, route.QueryParams)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s must take its search text as q, got %v", route.OperationID, route.QueryParams)
 			}
 		}
 		for _, alias := range []string{"query", "search", "term"} {
 			if slices.Contains(route.QueryParams, alias) {
-				r.ReportInput(site, "%s takes query parameter %q; the search text is q", route.OperationID, alias)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key + ":" + alias}, "%s takes query parameter %q; the search text is q", route.OperationID, alias)
 			}
 		}
 	}

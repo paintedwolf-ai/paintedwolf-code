@@ -18,10 +18,11 @@ func TestDBWipeScriptPreservesDenAppPreferences(t *testing.T) {
 		"app-state-v1",
 		"6f6e626f617264696e67.json",
 	)
+	const wantOnboarding = `{"key":"onboarding","value":{"firstRunSetupCompleted":true}}`
 	projectMarker := filepath.Join(configDir, "projects", "stale")
 	for path, content := range map[string]string{
 		dbPath:         "store",
-		onboardingPath: `{"key":"onboarding","value":{"firstRunSetupCompleted":true}}`,
+		onboardingPath: wantOnboarding,
 		projectMarker:  "stale",
 	} {
 		contractcheck.FailErr(t, "create fixture directory", os.MkdirAll(filepath.Dir(path), 0o700))
@@ -50,7 +51,11 @@ func TestDBWipeScriptPreservesDenAppPreferences(t *testing.T) {
 	if _, err := os.Stat(projectMarker); !os.IsNotExist(err) {
 		t.Fatalf("store-keyed project state survived wipe: %v", err)
 	}
-	if _, err := os.Stat(onboardingPath); err != nil {
+	gotOnboarding, err := os.ReadFile(onboardingPath)
+	if err != nil {
 		t.Fatalf("onboarding preference was removed: %v", err)
+	}
+	if string(gotOnboarding) != wantOnboarding {
+		t.Fatalf("onboarding preference was altered: got %q, want %q", string(gotOnboarding), wantOnboarding)
 	}
 }

@@ -274,6 +274,20 @@ func TestSourceHistoryDiffACDF08RecordedBinaryRejectsOnBothPaths(t *testing.T) {
 	if reject.Data["version_id"] != binary || reject.Data["side"] != "base" {
 		t.Fatalf("explicit path reject = %v", reject.Data)
 	}
+
+	version := func(id string) (string, error) {
+		return h.tool.Run(t.Context(), map[string]any{"path": "a.bin", "mode": "version", "version_id": id}, h.tctx)
+	}
+	out, err := version(head)
+	testutil.FailErr(t, "read the text version", err)
+	if !strings.Contains(out, "text") {
+		t.Fatalf("text version = %s", out)
+	}
+	_, err = version(binary)
+	reject = expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
+	if reject.Data["version_id"] != binary || reject.Data["detail"] != "content is binary or not valid text" {
+		t.Fatalf("version path reject = %v", reject.Data)
+	}
 }
 
 func TestSourceHistoryDiffACDF09UnknownWindowIsStated(t *testing.T) {

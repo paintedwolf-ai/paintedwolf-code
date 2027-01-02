@@ -1,3 +1,8 @@
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+use tokio::sync::oneshot;
+
 use super::presentation::{
     emit_workspace_view_presentations_changed, seed_item_window_presentation,
 };
@@ -8,6 +13,167 @@ use super::{
 };
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewWindow};
 
+const DROP_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct PendingDropAck {
+    recipient: String,
+    tx: oneshot::Sender<bool>,
+}
+
+#[derive(Default)]
+struct DropAcks {
+    by_label: HashMap<String, PendingDropAck>,
+}
+
+impl DropAcks {
+    fn register(&mut self, drag_label: String, recipient: String) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        if let Some(previous) = self.by_label.insert(drag_label, PendingDropAck { recipient, tx }) {
+            let _ = previous.tx.send(false);
+        }
+        rx
+    }
+
+    fn settle(&mut self, drag_label: &str, caller: &str, accepted: bool) -> bool {
+        let matches = self
+            .by_label
+            .get(drag_label)
+            .is_some_and(|ack| ack.recipient == caller);
+        if !matches {
+            return false;
+        }
+        if let Some(ack) = self.by_label.remove(drag_label) {
+            let _ = ack.tx.send(accepted);
+            return true;
+        }
+        false
+    }
+
+    fn cancel_for_window(&mut self, label: &str) {
+        let labels: Vec<String> = self
+            .by_label
+            .iter()
+            .filter(|(_, ack)| ack.recipient == label)
+            .map(|(drag_label, _)| drag_label.clone())
+            .collect();
+        for drag_label in labels {
+            if let Some(ack) = self.by_label.remove(&drag_label) {
+                let _ = ack.tx.send(false);
+            }
+        }
+    }
+
+    fn remove(&mut self, drag_label: &str) {
+        self.by_label.remove(drag_label);
+    }
+}
+
+static PENDING_DROP_ACKS: LazyLock<Mutex<DropAcks>> = LazyLock::new(|| Mutex::new(DropAcks::default()));
+
+#[derive(Debug, PartialEq, Eq)]
+enum DropOutcome {
+    Accepted,
+    Refused,
+    EmitFailed,
+}
+
+async fn finish_target_drop_with<FEmit, FLeave, FTake, FClose, FFocus>(
+    acks: &Mutex<DropAcks>,
+    label: &str,
+    target: &str,
+    timeout: Duration,
+    emit_drop: FEmit,
+    emit_leave: FLeave,
+    take_pending: FTake,
+    close_drag: FClose,
+    focus_target: FFocus,
+) -> Result<DropOutcome, String>
+where
+    FEmit: FnOnce() -> Result<(), String>,
+    FLeave: FnOnce(),
+    FTake: FnOnce() -> Result<(), String>,
+    FClose: FnOnce() -> Result<(), String>,
+    FFocus: FnOnce(),
+{
+    let rx = acks
+        .lock()
+        .map_err(|_| "file tab drop ack registry lock poisoned".to_string())?
+        .register(label.to_string(), target.to_string());
+    if emit_drop().is_err() {
+        if let Ok(mut guard) = acks.lock() {
+            guard.remove(label);
+        }
+        emit_leave();
+        return Ok(DropOutcome::EmitFailed);
+    }
+    let accepted = matches!(tokio::time::timeout(timeout, rx).await, Ok(Ok(true)));
+    if let Ok(mut guard) = acks.lock() {
+        guard.remove(label);
+    }
+    take_pending()?;
+    close_drag()?;
+    if accepted {
+        focus_target();
+        Ok(DropOutcome::Accepted)
+    } else {
+        emit_leave();
+        Ok(DropOutcome::Refused)
+    }
+}
+
+pub(super) fn window_destroyed(label: &str) {
+    if let Ok(mut acks) = PENDING_DROP_ACKS.lock() {
+        acks.cancel_for_window(label);
+    }
+}
+
+fn settle_pending_drop(token: &str, caller: &str, accepted: bool) -> Result<bool, String> {
+    Ok(PENDING_DROP_ACKS
+        .lock()
+        .map_err(|_| "file tab drop ack registry lock poisoned".to_string())?
+        .settle(token, caller, accepted))
+}
+
+#[tauri::command(rename = "commit_file_tab_transfer")]
+pub fn ipc_commit_file_tab_transfer(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: String,
+) -> Result<(), String> {
+    if settle_pending_drop(&token, window.label(), true)? {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return super::native_drag::settle_file_tab_transfer(&app, window.label(), &token, true);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("unknown file tab transfer".into())
+    }
+}
+
+#[tauri::command(rename = "return_file_tab_transfer")]
+pub fn ipc_return_file_tab_transfer(
+    app: AppHandle,
+    window: WebviewWindow,
+    token: String,
+) -> Result<(), String> {
+    if settle_pending_drop(&token, window.label(), false)? {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return super::native_drag::settle_file_tab_transfer(&app, window.label(), &token, false);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("unknown file tab transfer".into())
+    }
+}
+
 #[tauri::command(rename = "begin_file_item_window_drag")]
 pub fn ipc_begin_file_item_window_drag(
     app: AppHandle,
@@ -15,6 +181,9 @@ pub fn ipc_begin_file_item_window_drag(
     project_id: String,
     root_id: String,
     path: String,
+    file_id: Option<String>,
+    worktree_id: Option<String>,
+    branch_id: Option<String>,
     title: String,
     position_x: f64,
     position_y: f64,
@@ -26,6 +195,9 @@ pub fn ipc_begin_file_item_window_drag(
         None,
         Some(root_id),
         Some(path),
+        file_id,
+        worktree_id,
+        branch_id,
         None,
         title,
         Some(position_x),
@@ -65,7 +237,7 @@ pub(super) fn discard_pending_drags_for(
     let mut discarded = Vec::with_capacity(pending.len());
     for (label, view, hovered_target) in pending {
         if let Some(target) = hovered_target {
-            let _ = emit_file_tab_drag_event(app, &target, "leave", &label, &view, 0.0, 0.0);
+            let _ = emit_file_tab_drag_event(app, &target, "leave", &label, &view, 0.0, 0.0, false);
         }
         if let Some(drag_window) = app.get_webview_window(&label) {
             let _ = drag_window.close();
@@ -174,6 +346,7 @@ fn emit_file_tab_drag_event(
     view: &ItemWindowView,
     position_x: f64,
     position_y: f64,
+    transfer: bool,
 ) -> Result<(), String> {
     app.emit_to(
         target_label,
@@ -184,10 +357,13 @@ fn emit_file_tab_drag_event(
             project_id: view.project_id.clone(),
             root_id: view.root_id.clone().unwrap_or_default(),
             path: view.path.clone().unwrap_or_default(),
+            file_id: view.file_id.clone(),
+            worktree_id: view.worktree_id.clone(),
+            branch_id: view.branch_id.clone(),
             title: view.title.clone(),
             position_x,
             position_y,
-            transfer: false,
+            transfer,
         },
     )
     .map_err(|err| err.to_string())
@@ -251,14 +427,14 @@ pub fn ipc_move_item_window_drag(
     if previous != target {
         if let Some(previous) = previous {
             let _ = emit_file_tab_drag_event(
-                &app, &previous, "leave", &label, &view, position_x, position_y,
+                &app, &previous, "leave", &label, &view, position_x, position_y, false,
             );
         }
     }
     if let Some(target) = target {
         let _ = drag_window.hide();
         let _ = emit_file_tab_drag_event(
-            &app, &target, "hover", &label, &view, local_x, local_y,
+            &app, &target, "hover", &label, &view, local_x, local_y, false,
         );
     } else {
         let _ = drag_window.show();
@@ -267,7 +443,7 @@ pub fn ipc_move_item_window_drag(
 }
 
 #[tauri::command(rename = "finish_item_window_drag")]
-pub fn ipc_finish_item_window_drag(
+pub async fn ipc_finish_item_window_drag(
     app: AppHandle,
     window: WebviewWindow,
     label: String,
@@ -295,27 +471,46 @@ pub fn ipc_finish_item_window_drag(
     if previous != target {
         if let Some(previous) = previous {
             let _ = emit_file_tab_drag_event(
-                &app, &previous, "leave", &label, &view, position_x, position_y,
+                &app, &previous, "leave", &label, &view, position_x, position_y, false,
             );
         }
     }
     if let Some(target) = target {
-        if emit_file_tab_drag_event(&app, &target, "drop", &label, &view, local_x, local_y)
-            .is_ok()
-        {
-            PENDING_ITEM_WINDOW_DRAGS
-                .lock()
-                .map_err(|_| "item window drag registry lock poisoned".to_string())?
-                .remove(&label);
-            drag_window.close().map_err(|err| err.to_string())?;
-            if let Some(target_window) = app.get_webview_window(&target) {
-                let _ = target_window.set_focus();
-            }
-            return Ok(true);
+        let outcome = finish_target_drop_with(
+            &PENDING_DROP_ACKS,
+            &label,
+            &target,
+            DROP_ACK_TIMEOUT,
+            || {
+                emit_file_tab_drag_event(
+                    &app, &target, "drop", &label, &view, local_x, local_y, true,
+                )
+            },
+            || {
+                let _ = emit_file_tab_drag_event(
+                    &app, &target, "leave", &label, &view, position_x, position_y, false,
+                );
+            },
+            || {
+                PENDING_ITEM_WINDOW_DRAGS
+                    .lock()
+                    .map_err(|_| "item window drag registry lock poisoned".to_string())?
+                    .remove(&label);
+                Ok(())
+            },
+            || drag_window.close().map_err(|err| err.to_string()),
+            || {
+                if let Some(target_window) = app.get_webview_window(&target) {
+                    let _ = target_window.set_focus();
+                }
+            },
+        )
+        .await?;
+        match outcome {
+            DropOutcome::Accepted => return Ok(true),
+            DropOutcome::Refused => return Ok(false),
+            DropOutcome::EmitFailed => {}
         }
-        let _ = emit_file_tab_drag_event(
-            &app, &target, "leave", &label, &view, position_x, position_y,
-        );
     }
     promote_pending_drag(&app, &drag_window, &view)?;
     Ok(true)
@@ -390,11 +585,138 @@ pub fn ipc_cancel_item_window_drag(
         .map_err(|_| "item window drag registry lock poisoned".to_string())?
         .remove(&label);
     if let Some(target) = pending.and_then(|drag| drag.hovered_target) {
-        let _ = emit_file_tab_drag_event(&app, &target, "leave", &label, &view, 0.0, 0.0);
+        let _ = emit_file_tab_drag_event(&app, &target, "leave", &label, &view, 0.0, 0.0, false);
     }
     let Some(drag_window) = app.get_webview_window(&label) else {
         return Ok(false);
     };
     drag_window.close().map_err(|err| err.to_string())?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn refused_drop_returns_refused_and_does_not_focus_target() {
+        let acks = Arc::new(Mutex::new(DropAcks::default()));
+        let acks_for_target = Arc::clone(&acks);
+        let closed = AtomicBool::new(false);
+        let focused = AtomicBool::new(false);
+        let left = AtomicBool::new(false);
+        let removed = AtomicBool::new(false);
+
+        let outcome = finish_target_drop_with(
+            &acks,
+            "drag-1",
+            "target-win",
+            Duration::from_secs(5),
+            || {
+                assert!(acks_for_target.lock().unwrap().settle("drag-1", "target-win", false));
+                Ok(())
+            },
+            || left.store(true, Ordering::SeqCst),
+            || {
+                removed.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            || {
+                closed.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            || focused.store(true, Ordering::SeqCst),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome, DropOutcome::Refused);
+        assert!(removed.load(Ordering::SeqCst));
+        assert!(closed.load(Ordering::SeqCst));
+        assert!(left.load(Ordering::SeqCst));
+        assert!(!focused.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn accepted_drop_returns_accepted_and_focuses_target() {
+        let acks = Arc::new(Mutex::new(DropAcks::default()));
+        let acks_for_target = Arc::clone(&acks);
+        let focused = AtomicBool::new(false);
+        let left = AtomicBool::new(false);
+
+        let outcome = finish_target_drop_with(
+            &acks,
+            "drag-2",
+            "target-win",
+            Duration::from_secs(5),
+            || {
+                // Wrong window cannot settle the pending drop.
+                assert!(!acks_for_target.lock().unwrap().settle("drag-2", "other-win", false));
+                assert!(acks_for_target.lock().unwrap().settle("drag-2", "target-win", true));
+                Ok(())
+            },
+            || left.store(true, Ordering::SeqCst),
+            || Ok(()),
+            || Ok(()),
+            || focused.store(true, Ordering::SeqCst),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome, DropOutcome::Accepted);
+        assert!(focused.load(Ordering::SeqCst));
+        assert!(!left.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn destroyed_target_window_refuses_pending_drop() {
+        let acks = Arc::new(Mutex::new(DropAcks::default()));
+        let acks_for_destroy = Arc::clone(&acks);
+        let start = tokio::time::Instant::now();
+        let outcome = finish_target_drop_with(
+            &acks,
+            "drag-3",
+            "target-win",
+            Duration::from_secs(5),
+            || {
+                acks_for_destroy.lock().unwrap().cancel_for_window("target-win");
+                Ok(())
+            },
+            || {},
+            || Ok(()),
+            || Ok(()),
+            || {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome, DropOutcome::Refused);
+        assert_eq!(
+            start.elapsed(),
+            Duration::ZERO,
+            "destroyed window must refuse the pending drop immediately without waiting for timeout"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_drop_times_out_as_refused() {
+        let acks = Mutex::new(DropAcks::default());
+        let outcome = finish_target_drop_with(
+            &acks,
+            "drag-4",
+            "target-win",
+            Duration::from_secs(5),
+            || Ok(()),
+            || {},
+            || Ok(()),
+            || Ok(()),
+            || {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome, DropOutcome::Refused);
+    }
 }

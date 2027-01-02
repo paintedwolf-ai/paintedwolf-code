@@ -107,10 +107,18 @@ var decoded struct {
 	mu      sync.Mutex
 	raw     []byte
 	catalog Catalog
+	// fixed marks a catalog decoded from the immutable embedded source at
+	// generation, which needs no second read.
+	fixed      bool
+	generation uint64
 }
 
 // Load reads and validates the coordinator surface catalog.
 func Load() (Catalog, error) {
+	generation, fixed := config.SourceGeneration(), config.SourceImmutable()
+	if catalog, ok := loadedFrom(generation, fixed); ok {
+		return catalog, nil
+	}
 	data, err := config.Read(config.CoordinatorSurface)
 	if err != nil {
 		return Catalog{}, fmt.Errorf("read coordinator surfaces: %w", err)
@@ -118,6 +126,7 @@ func Load() (Catalog, error) {
 	decoded.mu.Lock()
 	defer decoded.mu.Unlock()
 	if decoded.catalog.rows != nil && bytes.Equal(decoded.raw, data) {
+		decoded.generation, decoded.fixed = generation, fixed
 		return decoded.catalog, nil
 	}
 	var rows map[string]Surface
@@ -130,7 +139,14 @@ func Load() (Catalog, error) {
 	}
 	decoded.raw = append([]byte(nil), data...)
 	decoded.catalog = catalog
+	decoded.generation, decoded.fixed = generation, fixed
 	return catalog, nil
+}
+
+func loadedFrom(generation uint64, fixed bool) (Catalog, bool) {
+	decoded.mu.Lock()
+	defer decoded.mu.Unlock()
+	return decoded.catalog, fixed && decoded.fixed && decoded.generation == generation
 }
 
 func validate(rows map[string]Surface) (Catalog, error) {
@@ -142,6 +158,9 @@ func validate(rows map[string]Surface) (Catalog, error) {
 		id := strings.TrimSpace(rawID)
 		if id == "" {
 			return Catalog{}, fmt.Errorf("coordinator surfaces: empty surface id")
+		}
+		if _, dup := out.rows[id]; dup {
+			return Catalog{}, fmt.Errorf("coordinator surfaces: duplicate surface id %q", id)
 		}
 		if _, err := toolcontract.NewCommandEffects(row.CommandEffects...); err != nil {
 			return Catalog{}, fmt.Errorf("coordinator surface %q command effects: %w", id, err)

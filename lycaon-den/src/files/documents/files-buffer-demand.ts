@@ -88,7 +88,14 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
       const buf = neighbor ? s.byKey[neighbor] : undefined;
       if (!buf) return [];
       const eligible = ready && !buf.loadError && !versionForBuffer(buf) && (isWorkerFileBuffer(buf) || workspaceSettled());
-      return [{ buf, eligible }];
+      return [{
+        buf,
+        key: buf.key,
+        needsBody: filesBufferNeedsBody(buf),
+        suspended: buf.content.state === "suspended",
+        loading: buf.loading,
+        eligible,
+      }];
     });
     return { id: projectId(), key, neighbors };
   }, (demand) => {
@@ -97,16 +104,16 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     if (prefetchedAim !== key) {
       prefetchedAim = key;
       prefetchedNeighbors.clear();
-      for (const { buf } of neighbors) {
-        if (!filesBufferNeedsBody(buf)) prefetchedNeighbors.add(buf.key);
+      for (const neighbor of neighbors) {
+        if (!neighbor.needsBody) prefetchedNeighbors.add(neighbor.key);
       }
     }
     if (!key) return;
-    for (const { buf, eligible } of neighbors) {
-      if (!eligible || prefetchedNeighbors.has(buf.key)) continue;
-      prefetchedNeighbors.add(buf.key);
-      if (buf.content.state === "suspended" && !buf.loading) markFilesBufferLoading(id, buf.key);
-      if (buf.loading) untrack(() => loadBuffer(buf), false);
+    for (const neighbor of neighbors) {
+      if (!neighbor.eligible || prefetchedNeighbors.has(neighbor.key)) continue;
+      prefetchedNeighbors.add(neighbor.key);
+      if (neighbor.suspended && !neighbor.loading) markFilesBufferLoading(id, neighbor.key);
+      if (neighbor.loading || untrack(() => neighbor.buf.loading, false)) untrack(() => loadBuffer(neighbor.buf), false);
     }
   });
 

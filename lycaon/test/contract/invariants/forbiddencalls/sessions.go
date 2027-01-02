@@ -26,9 +26,9 @@ var sessions = []invariants.Invariant{{
 	Claim:   "Compaction views are published by the history service's three publication paths only.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/history", "Service.writeCompactionView")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/session/history.Service.runBackgroundCompactionPage", Reason: "background compaction publishes its page"},
-		{Key: "internal/session/history.Service.forceCompact", Reason: "forced compaction publishes its view"},
-		{Key: "internal/session/history.Service.publishReductionSynthesis", Reason: "reduction synthesis publishes its view"},
+		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.runBackgroundCompactionPage", Reason: "background compaction publishes its page"},
+		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.forceCompact", Reason: "forced compaction publishes its view"},
+		{Call: "check", Finding: "violation", Key: "internal/session/history.Service.publishReductionSynthesis", Reason: "reduction synthesis publishes its view"},
 	},
 	Check: func(r *invariants.Run) {
 		writeCompaction := invariants.Identity{
@@ -43,7 +43,7 @@ var sessions = []invariants.Invariant{{
 					site = f.Dir + "." + invariants.FuncName(fn)
 				}
 				r.RefsTo(f, decl, func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, site, "%s writes a compaction view outside the history service's publication paths", site)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "%s writes a compaction view outside the history service's publication paths", site)
 				}, writeCompaction)
 			}
 		}
@@ -56,12 +56,12 @@ var sessions = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for name := range matcherNeedleArgs {
 			if matcherNonNeedle[name] {
-				r.Report("matcher %s is classified as both needle-taking and needle-free", name)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "matcher %s is classified as both needle-taking and needle-free", name)
 			}
 		}
 		for _, f := range r.GoFiles(invariants.Production, gateProseScope...) {
 			for _, finding := range scanProseNeedles(r, f) {
-				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
+				r.ReportAt(finding.pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(finding.pos)}, "%s", finding.what)
 			}
 		}
 	},
@@ -86,7 +86,7 @@ var sessions = []invariants.Invariant{{
 					return true
 				}
 				if _, status := r.StringValue(f, other, invariants.AcceptUse("comparing two live phases does not hardcode a name")); status == invariants.StringConstant {
-					r.ReportAt(bin.Pos(), f.Site(bin.Pos()), "compares CurrentPhase with a phase name")
+					r.ReportAt(bin.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(bin.Pos())}, "compares CurrentPhase with a phase name")
 				}
 				return true
 			})
@@ -111,14 +111,14 @@ var sessions = []invariants.Invariant{{
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value has no prose needle"), func(call *ast.CallExpr, id invariants.Identity) {
 				for _, arg := range call.Args {
 					if needle, status := r.StringValue(f, arg, invariants.AcceptUse("runtime text does not embed a heuristic")); status == invariants.StringConstant && looksLikeProseNeedle(needle) {
-						r.ReportAt(arg.Pos(), f.Site(arg.Pos()), "prose matcher strings.%s(%q); branch on machine state", id.Name, needle)
+						r.ReportAt(arg.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(arg.Pos())}, "prose matcher strings.%s(%q); branch on machine state", id.Name, needle)
 					}
 				}
 			}, matcherTargets...)
 			if !invariants.Under(f, "internal/visual") {
 				for _, banned := range []string{"WorkflowID ==", "workflowID ==", "workflow_id =="} {
 					if strings.Contains(string(f.Bytes()), banned) {
-						r.Report("%s branches report sections on a workflow id (%q)", f.Rel, banned)
+						r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s branches report sections on a workflow id (%q)", f.Rel, banned)
 					}
 				}
 			}

@@ -141,12 +141,25 @@ describe("notice store caps", () => {
     expect(rows[0]?.repeats).toBe(3);
   });
 
-  it("bounds the number of buckets", () => {
+  it("bounds the number of buckets while preserving app scope and LRU retouch order", () => {
     const store = createNoticeStore();
-    for (let i = 0; i < MAX_NOTICE_BUCKETS + 5; i += 1) {
-      publish(store, sessionScope("proj-1", `sess-${i}`));
+    publish(store, APP_SCOPE, "app-global");
+    for (let i = 0; i < MAX_NOTICE_BUCKETS; i += 1) {
+      publish(store, sessionScope("proj-1", `sess-${i}`), `code-${i}`);
     }
-    expect(store.index().size).toBeLessThanOrEqual(MAX_NOTICE_BUCKETS);
+    expect(store.index().size).toBe(MAX_NOTICE_BUCKETS);
+    expect(selectAppNotices(store.index())).toHaveLength(1);
+    expect(store.index().has(noticeScopeKey(sessionScope("proj-1", "sess-0")))).toBe(false);
+    expect(store.index().has(noticeScopeKey(sessionScope("proj-1", "sess-1")))).toBe(true);
+
+    // Retouching the oldest remaining session keeps it and evicts the next oldest.
+    publish(store, sessionScope("proj-1", "sess-1"), "code-1");
+    publish(store, sessionScope("proj-1", "sess-new"), "code-new");
+    expect(store.index().size).toBe(MAX_NOTICE_BUCKETS);
+    expect(selectAppNotices(store.index())).toHaveLength(1);
+    expect(store.index().has(noticeScopeKey(sessionScope("proj-1", "sess-1")))).toBe(true);
+    expect(store.index().has(noticeScopeKey(sessionScope("proj-1", "sess-2")))).toBe(false);
+    expect(store.index().has(noticeScopeKey(sessionScope("proj-1", "sess-new")))).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@ import { SourceReader } from "../reader/SourceReader.tsx";
 import { SourceChangeChip } from "./SourceChangeChip.tsx";
 import { readerComparesSides, wholeFileChange } from "../reader/source-reader-change.ts";
 import { closeDiffViewer, type DiffViewerRequest } from "../../../platform/navigation/in-app-diff.ts";
-import { copyTextToClipboard } from "../../../utils/clipboard.ts";
+import { copyToClipboard } from "../../../utils/clipboard.ts";
 import { addToChat } from "../../../chat/composer/add-to-chat.ts";
 import { startChatAttachmentDrag } from "../../../chat/composer/chat-attachment-drag.ts";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
@@ -31,6 +31,7 @@ import {
 } from "../../../settings/appearance/display-prefs.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { BrowseSegmented } from "../../browse/BrowseSegmented.tsx";
+import { slashPath } from "../../../platform/files/reveal-in-file-manager.ts";
 
 type Props = {
   request: DiffViewerRequest;
@@ -38,7 +39,7 @@ type Props = {
 };
 
 function splitPathSegments(path: string): { dirs: string[]; file: string } {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  const parts = slashPath(path).split("/").filter(Boolean);
   const file = parts.pop() ?? path;
   return { dirs: parts, file };
 }
@@ -84,16 +85,13 @@ export function DiffViewerDrawer(props: Props) {
   };
   const onCopy = () => {
     const abs = absolutePath();
-    void copyTextToClipboard(abs ?? path());
-    flashCopied();
+    void copyToClipboard(abs ?? path(), { label: "path", onCopied: flashCopied });
   };
   const onCopyRelative = () => {
-    void copyTextToClipboard(path());
-    flashCopied();
+    void copyToClipboard(path(), { label: "path", onCopied: flashCopied });
   };
   const onCopyFileName = () => {
-    void copyTextToClipboard(splitPathSegments(path()).file);
-    flashCopied();
+    void copyToClipboard(splitPathSegments(path()).file, { label: "file name", onCopied: flashCopied });
   };
   const addToChatRef = createMemo(() => {
     const projectId = request().projectId?.trim() ?? "";

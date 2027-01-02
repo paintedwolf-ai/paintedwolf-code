@@ -182,7 +182,7 @@ class BuildImageTests(unittest.TestCase):
                 },
                 "distributions": [
                     package_spec("icalendar", "wheel", **source_spec(wheel)),
-                    package_spec("reportlab", "wheel", **source_spec(reportlab_wheel)),
+                    {**package_spec("reportlab", "wheel", **source_spec(reportlab_wheel)), "version": "5.1.3"},
                     package_spec("numpy", "sdist_pure_python", **source_spec(numpy)),
                     package_spec("pandas", "sdist_pure_python", **source_spec(pandas)),
                     package_spec("rpds-py", "wasi_pure_python", source_url="urn:fixture:rpds"),
@@ -374,3 +374,46 @@ class BuildImageTests(unittest.TestCase):
             (root / "packages/native.so").write_bytes(b"native")
             with self.assertRaisesRegex(RuntimeError, "Forbidden native/source files"):
                 builder["assert_no_host_binaries"](root / "packages")
+
+    def test_builder_reads_installed_metadata_and_rejects_lock_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            interpreter = tar_fixture(root / "interpreter.tar.gz", {
+                "bin/": None, "bin/python.wasm": archive_imports(),
+                "usr/local/lib/python3.12/os.py": b"NAME = 'fixture'\n",
+            })
+            mismatch_wheel = wheel_fixture(root / "reportlab.whl", {
+                "reportlab/__init__.py": "VERSION = '5.1.3'\n",
+                "reportlab-5.1.3.dist-info/METADATA": "Name: reportlab\nVersion: 5.1.3\n",
+                "reportlab-5.1.3.dist-info/RECORD": "reportlab/__init__.py,fixture,0\n",
+            })
+            builtin_extensions = {
+                "zlib": "1.0", "bzip2": "1.0", "sqlite3": "1.0", "libjpeg": "1.0",
+                "libxml2": "1.0", "libxslt": "1.0", "pillow": "1.0", "lxml": "1.0",
+                "regex": "1.0", "numpy": "1.0", "pandas": "1.0",
+            }
+            for case, locked_name, locked_version in (
+                ("version_mismatch", "reportlab", "1.0"),
+                ("name_mismatch", "otherpkg", "5.1.3"),
+            ):
+                with self.subTest(case=case):
+                    lock = {
+                        "interpreter": {
+                            **source_spec(interpreter), "name": "cpython", "version": "3.12.0",
+                            "target": "wasm32-wasi", "release_tag": "fixture", "wasi_sdk": "fixture",
+                            "builtin_extensions": builtin_extensions,
+                        },
+                        "distributions": [
+                            {**package_spec(locked_name, "wheel", **source_spec(mismatch_wheel)), "version": locked_version},
+                        ],
+                        "bundled_fonts": [],
+                    }
+                    lock_path = root / f"lock-{case}.json"
+                    lock_path.write_text(json.dumps(lock))
+                    command = [
+                        str(BUILDER), "--lock", str(lock_path), "--cache-dir", str(root / f"cache-{case}"),
+                        "--out-dir", str(root / f"out-{case}"), "--metered-wasm-sha256", "a" * 64,
+                    ]
+                    with (patch.object(sys, "argv", command), contextlib.redirect_stdout(io.StringIO())):
+                        with self.assertRaisesRegex(RuntimeError, "metadata mismatch"):
+                            runpy.run_path(str(BUILDER), run_name="__main__")

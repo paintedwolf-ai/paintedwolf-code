@@ -64,6 +64,13 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	_, _, err := catalog.ObserveWithin(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Minute)
 	testutil.FailErr(t, "warm catalog", err)
+	warmedStatus, err := catalog.Trees.IndexStatus(t.Context(), "p1", sourcecatalog.Root{ID: "r1", Path: root})
+	testutil.FailErr(t, "start the shared index", err)
+	testutil.WaitFor(t, "the shared index is published", func() bool {
+		warmedStatus, err = catalog.Trees.IndexStatus(t.Context(), "p1", sourcecatalog.Root{ID: "r1", Path: root})
+		testutil.FailErr(t, "read warmed index status", err)
+		return warmedStatus.Revision != 0
+	})
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
 	}, "")
@@ -73,6 +80,17 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	testutil.FailErr(t, "await brief", err)
 	if brief.FileCount != 1 || len(brief.Languages) != 1 || brief.Languages[0] != "Go" {
 		t.Fatalf("brief = %+v", brief)
+	}
+	// Discovery may publish again after the first revision.
+	sharedStatus, err := catalog.Trees.IndexStatus(ctx, "p1", sourcecatalog.Root{ID: "r1", Path: root})
+	testutil.FailErr(t, "read shared index status", err)
+	if brief.Generation < warmedStatus.Revision || brief.Generation > sharedStatus.Revision {
+		t.Fatalf("brief generation = %d, want a shared revision from %d to %d", brief.Generation, warmedStatus.Revision, sharedStatus.Revision)
+	}
+	fallbackStatus, err := catalog.Trees.IndexStatus(ctx, root, sourcecatalog.Root{ID: root, Path: root})
+	testutil.FailErr(t, "read fallback index status", err)
+	if fallbackStatus.Revision != 0 {
+		t.Fatalf("provider indexed path fallback instead of shared project identity: %+v", fallbackStatus)
 	}
 }
 
@@ -164,9 +182,16 @@ func TestProviderResolvesCatalogIdentityAtomically(t *testing.T) {
 	testutil.FailErr(t, "measure root", err)
 	mu.Lock()
 	defer mu.Unlock()
+	sawProject := false
 	for _, change := range observed {
-		if change.ProjectID == "project-uuid" && change.RootID != "root-uuid" {
-			t.Fatalf("torn catalog identity: project=%q root=%q", change.ProjectID, change.RootID)
+		if change.ProjectID == "project-uuid" {
+			if change.RootID != "root-uuid" {
+				t.Fatalf("torn catalog identity: project=%q root=%q", change.ProjectID, change.RootID)
+			}
+			sawProject = true
 		}
+	}
+	if !sawProject {
+		t.Fatalf("never observed project-uuid/root-uuid coverage change; observed=%+v", observed)
 	}
 }

@@ -53,6 +53,12 @@ from wait_watch.observers import (  # noqa: E402
     Correlation,
     correlate_observers,
 )
+from wait_watch.ww04_evidence import (  # noqa: E402
+    _has_two_distinct_bg_jobs,
+    _is_accepted_wait_result,
+    _is_helpful_watch_condition_rejection,
+    _settled_watch_message,
+)
 
 WW04_SLOTS = (
     "C07-rootless-restricted-closed",
@@ -250,7 +256,7 @@ def run_slot_c07(
         bad_text = json.dumps(bad_res, default=str)
         details["invalid_arg_outcome"] = bad_outcome
         details["invalid_arg_parsed"] = bad_parsed
-        if bad_outcome == "rejected" or "WATCH_CONDITION_INVALID" in bad_text:
+        if _is_helpful_watch_condition_rejection(bad_outcome, bad_text):
             checks["actionable_recovery_on_invalid_arg"] = True
 
         details["scope_note"] = (
@@ -260,7 +266,7 @@ def run_slot_c07(
         )
         # 4. Submit verbatim wait_condition unchanged to wait tool, then release barrier.
         if isinstance(wait_condition, dict):
-            _, wait_res, wait_parsed = driver.call_wait(
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(
                 [wait_condition],
                 until_complete=True,
                 timeout_ms=int(timeout_s * 1000),
@@ -269,17 +275,28 @@ def run_slot_c07(
             wait_outcome = str((wait_res or {}).get("outcome") or "")
             details["wait_outcome"] = wait_outcome
             details["wait_parsed"] = wait_parsed
-            if wait_outcome != "rejected":
+            if _is_accepted_wait_result(wait_outcome, wait_parsed):
                 checks["verbatim_watch_match_accepted"] = True
 
             if wait_parsed.get("status") == "parked":
                 _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
+            pre_wait_req = getattr(driver, "_last_pending", None)
+            pre_wait_msgs = pre_wait_req.get("messages") if isinstance(pre_wait_req, dict) else None
+            # Messages present before barrier.release(): everything seen at wait dispatch plus the wait call & answer.
+            pre_release_count = (len(pre_wait_msgs) + 2) if isinstance(pre_wait_msgs, list) else 0
             barrier.release()
             resumed_req = driver.await_pending("c07:resumed_pending")
             rendered_obs.record_pending(resumed_req, presentation_kind="new_model_presentation", handle=watch_handle)
-            resumed_blob = json.dumps(resumed_req.get("messages") or [], default=str)
-            if (watch_handle and watch_handle in resumed_blob) or (cmd_handle and cmd_handle in resumed_blob):
+            settled_msg = _settled_watch_message(
+                list(resumed_req.get("messages") or []),
+                wait_call_id=wait_call_id,
+                pre_release_count=pre_release_count,
+                watch_handle=watch_handle,
+                cmd_handle=cmd_handle,
+            )
+            if settled_msg:
                 checks["watch_settled_cleanly"] = True
+                details["settled_watch_message"] = settled_msg
             driver.finish_turn(resumed_req, "C07 verbatim watch_match verified.")
 
         admission_obs.capture_http(application, session_id=session_id, project_id=project_id, submission_ids=[sub_id])
@@ -312,6 +329,10 @@ def run_slot_c07(
         den_obs=den_obs,
         barrier_error=barrier_error,
     )
+
+
+def _delivered_to_watch(delivery: dict[str, Any], watch_id: str) -> bool:
+    return watch_id in json.loads(delivery["watch_ids_json"])
 
 
 def run_slot_c08(
@@ -406,7 +427,7 @@ def run_slot_c08(
         b_unsel.wait_child_exited(timeout_s=min(8.0, timeout_s))
         source_obs.record_event("unselected_released", handle=h_unsel)
 
-        unsel_watch_id = str(w_unsel.get("watch_id") or "")
+        unsel_watch_id = w_unsel["watch_id"]
         mid_guard = TimerGuard(min(8.0, timeout_s), phase="c08.observe_unselected_pending", verdict="incomplete", dump_state=driver._dump_state)
 
         def _check_unselected_state() -> dict[str, Any] | None:
@@ -417,7 +438,7 @@ def run_slot_c08(
             matches = tables.get("watch_matches") or []
             unsel_matches = [
                 m for m in matches
-                if (unsel_watch_id and m.get("watch_id") == unsel_watch_id)
+                if m.get("watch_id") == unsel_watch_id
                 or h_unsel in str(m.get("evidence_json") or "")
             ]
             if unsel_matches:
@@ -435,7 +456,7 @@ def run_slot_c08(
 
         unsel_lease_deliveries = [
             d for d in (mid_state.get("deliveries") or [])
-            if d.get("destination_kind") == "lease" and unsel_watch_handle in str(d.get("payload_json") or "")
+            if d.get("destination_kind") == "lease" and _delivered_to_watch(d, unsel_watch_id)
         ]
         unsel_pending_matches = [
             m for m in (mid_state.get("unsel_matches") or [])
@@ -470,16 +491,13 @@ def run_slot_c08(
         driver.finish_turn(resumed_req, "C08 selected vs unselected verified.")
 
         # Check durable storage for exact single admission (== 1) of selected watch.
-        sel_watch_id = str(w_sel.get("watch_id") or "")
+        sel_watch_id = w_sel["watch_id"]
         snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         deliveries = snap.get("tables", {}).get("watch_deliveries") or []
         sel_deliveries = [
             d for d in deliveries
             if d.get("destination_kind") != "final_receipt"
-            and (
-                (sel_watch_handle and sel_watch_handle in str(d.get("payload_json") or ""))
-                or (sel_watch_id and sel_watch_id in str(d.get("watch_ids_json") or ""))
-            )
+            and _delivered_to_watch(d, sel_watch_id)
         ]
         details["selected_delivery_count"] = len(sel_deliveries)
         checks["single_durable_admission"] = len(sel_deliveries) == 1
@@ -831,7 +849,7 @@ def run_slot_c12(
         bg_jobs = two_parsed.get("background_jobs") or []
         details["two_bg_jobs"] = {"primary_handle": two_handle, "outcome": (two_res or {}).get("outcome"), "bg_jobs": bg_jobs}
         details["primary_handle"] = two_handle
-        if len(bg_jobs) >= 2:
+        if _has_two_distinct_bg_jobs(bg_jobs):
             checks["two_bg_jobs_launched"] = True
 
         # 4. Wait on launched handles and verify shell foreground status is separate from background delivery.

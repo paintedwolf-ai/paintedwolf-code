@@ -42,12 +42,26 @@ func TestStopRunnersWithinHonorsTheCallerDeadline(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	app.stopRunnersWithin(ctx)
+	start := time.Now()
+	done := make(chan struct{})
+	go func() {
+		app.stopRunnersWithin(ctx)
+		close(done)
+	}()
+	limit := serveRunnerDrainTimeout / 2
+	select {
+	case <-done:
+	case <-time.After(limit):
+		t.Fatalf("stopRunnersWithin ignored the 100ms caller deadline and ran past %v", limit)
+	}
+	if elapsed := time.Since(start); elapsed >= limit {
+		t.Fatalf("stopRunnersWithin took %v, want return near the caller deadline before fallback %v", elapsed, serveRunnerDrainTimeout)
+	}
 
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("caller ctx err = %v, want deadline exceeded", ctx.Err())
 	}
-	if names := app.unfinishedRunners(); len(names) != 1 {
-		t.Fatalf("unfinished runners = %v, want the stubborn runner named", names)
+	if names := app.unfinishedRunners(); len(names) != 1 || names[0] != "stubborn" {
+		t.Fatalf("unfinished runners = %v, want [stubborn]", names)
 	}
 }

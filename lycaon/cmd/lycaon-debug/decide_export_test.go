@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -229,17 +231,22 @@ func assertExitCode(t *testing.T, err error, want int) {
 
 func captureDecideExportStdout(t *testing.T, args []string) ([]byte, error) {
 	t.Helper()
+	tmp, err := os.CreateTemp(t.TempDir(), "decide-export-stdout-*")
+	testutil.FailErr(t, "create stdout capture file", err)
+	defer func() {
+		_ = tmp.Close()
+	}()
 	origStdout := os.Stdout
-	r, w, err := os.Pipe()
-	testutil.FailErr(t, "stdout pipe", err)
-	os.Stdout = w
+	os.Stdout = tmp
+	defer func() {
+		os.Stdout = origStdout
+	}()
 	runErr := runDecideExport(args)
-	_ = w.Close()
-	os.Stdout = origStdout
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	_ = r.Close()
-	return buf.Bytes(), runErr
+	_, err = tmp.Seek(0, 0)
+	testutil.FailErr(t, "rewind stdout capture file", err)
+	data, err := io.ReadAll(tmp)
+	testutil.FailErr(t, "read stdout capture file", err)
+	return data, runErr
 }
 
 func TestDecideExportPreservesInputsAcrossOutputsAndAliases(t *testing.T) {
@@ -384,7 +391,7 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 		sub := filepath.Join(dir, "sub")
 		testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o700))
 		out := filepath.Join(dir, "dup.jsonl")
-		cleaned := filepath.Join(sub, "..", "dup.jsonl")
+		cleaned := sub + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "dup.jsonl"
 		stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", out, "--retention", cleaned})
 		assertExitCode(t, runErr, 2)
 		if len(stdout) != 0 {
@@ -451,20 +458,24 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 			t.Fatalf("pre-existing sentinel truncated on directory refusal: got %q", got)
 		}
 
-		// Late open failure after earlier output opened non-truncating: read-only parent directory.
-		roDir := filepath.Join(t.TempDir(), "readonly")
-		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
-		stdout, runErr = captureDecideExportStdout(t, []string{
-			"--db", f.path,
-			"--out", sentinelPath,
-			"--requests", filepath.Join(roDir, "req.jsonl"),
+		// Late open failure after earlier output opened non-truncating (deterministic injected open error).
+		inputs, err := collectExportInputs(f.path, "", nil)
+		testutil.FailErr(t, "collect inputs", err)
+		errInjectedLateOpen := errors.New("injected second-output open failure")
+		openCalls := 0
+		laterPath := filepath.Join(dir, "req.jsonl")
+		_, _, openErr := openAndVerifyExportOutputs(inputs, []exportOutputSpec{
+			{flag: "--out", path: sentinelPath},
+			{flag: "--requests", path: laterPath},
+		}, func(path string, appendMode bool) (*os.File, error) {
+			openCalls++
+			if openCalls == 2 {
+				return nil, errInjectedLateOpen
+			}
+			return openDecideOutput(path, appendMode)
 		})
-		if runErr == nil {
-			t.Fatalf("expected error on read-only parent directory target")
-		}
-		if len(stdout) != 0 {
-			t.Fatalf("expected zero stdout, got %d bytes", len(stdout))
+		if openCalls != 2 || !errors.Is(openErr, errInjectedLateOpen) {
+			t.Fatalf("openCalls=%d err=%v, want 2 and %v", openCalls, openErr, errInjectedLateOpen)
 		}
 		got, err = os.ReadFile(sentinelPath)
 		testutil.FailErr(t, "read sentinel after late open failure", err)
@@ -474,6 +485,60 @@ func TestDecideExportRejectsDuplicateOutputsAndPreservesExistingSentinels(t *tes
 	})
 }
 
+func TestDecideExportReservesAbsentSQLiteCompanionsAndAllowsDistinctSibling(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "plain.db")
+	testutil.FailErr(t, "write plain db", os.WriteFile(dbPath, []byte("sqlite-placeholder"), 0o600))
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+		companion := dbPath + suffix
+		if _, err := os.Stat(companion); !os.IsNotExist(err) {
+			t.Fatalf("expected companion %q absent before test, stat err = %v", companion, err)
+		}
+	}
+	inputs, err := collectExportInputs(dbPath, "", nil)
+	testutil.FailErr(t, "collect inputs with absent companions", err)
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+		companion := dbPath + suffix
+		_, _, openErr := openAndVerifyExportOutputs(inputs, []exportOutputSpec{
+			{flag: "--out", path: companion},
+		}, openDecideOutput)
+		assertExitCode(t, openErr, 2)
+		if _, err := os.Stat(companion); !os.IsNotExist(err) {
+			t.Fatalf("refused absent companion %q should not be created, stat err = %v", companion, err)
+		}
+	}
+
+	// Distinct unrelated sibling succeeds and real DB export reads cleanly.
+	f := newExportFixture(t)
+	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
+	sibling := filepath.Join(filepath.Dir(f.path), "unrelated-sibling.jsonl")
+	stdout, runErr := captureDecideExportStdout(t, []string{"--db", f.path, "--out", sibling})
+	testutil.FailErr(t, "export to unrelated sibling", runErr)
+	if len(stdout) != 0 {
+		t.Fatalf("expected zero stdout when --out is set, got %d bytes", len(stdout))
+	}
+	rows := decodeDecideRows(t, sibling)
+	if len(rows) != 1 || rows[0].Schema != rowSchema || rows[0].RootSession != f.root.ID {
+		t.Fatalf("unexpected exported rows in unrelated sibling: %+v", rows)
+	}
+}
+
+func decodeDecideRows(t *testing.T, path string) []decideRow {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read decide rows", err)
+	var rows []decideRow
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var row decideRow
+		testutil.FailErr(t, "unmarshal decide row", json.Unmarshal(line, &row))
+		rows = append(rows, row)
+	}
+	return rows
+}
+
 func TestDecideExportPreservesInterveningAndActualPaths(t *testing.T) {
 	f := newExportFixture(t)
 	f.receipt(t, f.root.ID, "u1", `{"host":"coordinator","user":"hello"}`, `{"floor":["read"],"candidates":{"loadable":["jq_edit"]}}`)
@@ -481,27 +546,31 @@ func TestDecideExportPreservesInterveningAndActualPaths(t *testing.T) {
 	t.Run("intervening_creation_is_never_deleted_or_truncated_on_later_open_failure", func(t *testing.T) {
 		dir := t.TempDir()
 		racePath := filepath.Join(dir, "intervening.jsonl")
-		roDir := filepath.Join(t.TempDir(), "readonly")
-		testutil.FailErr(t, "mkdir readonly", os.MkdirAll(roDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+		laterPath := filepath.Join(dir, "req.jsonl")
 
 		inputs, err := collectExportInputs(f.path, "", nil)
 		testutil.FailErr(t, "collect inputs", err)
 		intervening := []byte("INTERVENING-WRITER-CONTENT\n")
+		errInjectedLateOpen := errors.New("injected second-output open failure")
+		openCalls := 0
 		specs := []exportOutputSpec{
 			{flag: "--out", path: racePath},
-			{flag: "--requests", path: filepath.Join(roDir, "req.jsonl")},
+			{flag: "--requests", path: laterPath},
 		}
 		// Simulate another process creating racePath after preflight Lstat saw ENOENT
-		// and right before openDecideOutput opens it non-truncating.
+		// and right before openDecideOutput opens it non-truncating, followed by a deterministic later open error.
 		_, _, err = openAndVerifyExportOutputs(inputs, specs, func(path string, appendMode bool) (*os.File, error) {
+			openCalls++
+			if openCalls == 2 {
+				return nil, errInjectedLateOpen
+			}
 			if filepath.Base(path) == "intervening.jsonl" {
 				testutil.FailErr(t, "simulate intervening creation", os.WriteFile(path, intervening, 0o600))
 			}
 			return openDecideOutput(path, appendMode)
 		})
-		if err == nil {
-			t.Fatalf("expected error from read-only later output")
+		if openCalls != 2 || !errors.Is(err, errInjectedLateOpen) {
+			t.Fatalf("openCalls=%d err=%v, want 2 and %v", openCalls, err, errInjectedLateOpen)
 		}
 		got, readErr := os.ReadFile(racePath)
 		testutil.FailErr(t, "intervening file must not be deleted on rollback", readErr)
@@ -552,8 +621,12 @@ func TestDecideExportPreservesInterveningAndActualPaths(t *testing.T) {
 		}
 		gotSibling, err := os.ReadFile(lexicalSibling)
 		testutil.FailErr(t, "read exported sibling", err)
-		if len(bytes.TrimSpace(gotSibling)) == 0 {
-			t.Fatalf("expected exported row in distinct lexical sibling")
+		if bytes.Contains(gotSibling, []byte("decoy-sibling")) {
+			t.Fatalf("decoy content survived in distinct lexical sibling: %q", gotSibling)
+		}
+		rows := decodeDecideRows(t, lexicalSibling)
+		if len(rows) != 1 || rows[0].Schema != rowSchema || rows[0].RootSession != f.root.ID {
+			t.Fatalf("expected 1 decoded export row for root %q, got %+v", f.root.ID, rows)
 		}
 	})
 }

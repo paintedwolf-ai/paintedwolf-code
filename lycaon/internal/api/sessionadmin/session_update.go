@@ -77,7 +77,34 @@ func (s *Lifecycle) HandleUpdateSession(w http.ResponseWriter, r *http.Request) 
 
 func (s *Lifecycle) HandleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if err := s.Sessions.Chats.Delete(r.Context(), id); err != nil {
+	query := r.URL.Query()
+	var opts chats.DeleteOptions
+	if rawModes, present := query["background_admission"]; present {
+		if len(rawModes) != 1 {
+			s.responses.InvalidQueryParam(w, "background_admission", "must be reviewed or uncertain")
+			return
+		}
+		mode := chats.DeleteAdmissionMode(strings.TrimSpace(rawModes[0]))
+		if mode != chats.DeleteAdmissionReviewed && mode != chats.DeleteAdmissionUncertain {
+			s.responses.InvalidQueryParam(w, "background_admission", "must be reviewed or uncertain")
+			return
+		}
+		opts.BackgroundAdmission = mode
+	}
+	if rawExpected, present := query["expected_background_processes"]; present {
+		if opts.BackgroundAdmission != chats.DeleteAdmissionReviewed {
+			s.responses.InvalidQueryParam(w, "expected_background_processes", "requires background_admission=reviewed")
+			return
+		}
+		for _, handle := range rawExpected {
+			if strings.TrimSpace(handle) == "" {
+				s.responses.InvalidQueryParam(w, "expected_background_processes", "must not contain blank handles")
+				return
+			}
+		}
+		opts.ExpectedBackgroundProcesses = rawExpected
+	}
+	if err := s.Sessions.Chats.DeleteWithOptions(r.Context(), id, opts); err != nil {
 		s.writeSessionLifecycleError(w, r, err)
 		return
 	}
@@ -88,6 +115,8 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 	switch {
 	case errors.Is(err, naming.ErrInvalidDisplayTitle):
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "title must be 1–80 characters without control characters")
+	case errors.Is(err, chats.ErrInvalidDeleteAdmission):
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
 	case errors.Is(err, chats.ErrWorkerChildLifecycle), errors.Is(err, store.ErrWorkerChildPin):
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "worker child sessions have no chat lifecycle")
 	case errors.Is(err, store.ErrSessionArchived):
@@ -96,6 +125,8 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotPinned, "Pin this chat before moving it.")
 	case errors.Is(err, chats.ErrSessionBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotIdle, "session has a turn in flight — stop it first")
+	case errors.Is(err, chats.ErrSessionBackgroundChanged):
+		s.responses.Fail(w, wire.ApiErrorCodeSessionBackgroundChanged, "Background commands are running that were not in the list you confirmed.")
 	case errors.Is(err, chats.ErrSessionWorktreeBound):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeAlreadyBound, "Unbind this chat's worktree before deleting it.")
 	case errors.Is(err, store.ErrSessionNotFound):

@@ -102,7 +102,15 @@ func isPathUnavailable(err error) bool {
 }
 
 func inspectLockedPackage(locked LockedPackage) (packInspection, error) {
-	ins := packInspection{root: strings.TrimSpace(locked.Source)}
+	if locked.Kind == PackKindPath {
+		if err := validateLocalSourcePath(locked.Source); err != nil {
+			return packInspection{}, fmt.Errorf("package %s source: %w", locked.ID, err)
+		}
+	}
+	ins := packInspection{root: locked.Source}
+	if locked.Kind != PackKindPath {
+		ins.root = strings.TrimSpace(locked.Source)
+	}
 	root := ins.root
 	var cachedMeta *PackageBodyMetadata
 	if locked.Kind == PackKindGit {
@@ -147,11 +155,12 @@ func inspectLockedPackage(locked LockedPackage) (packInspection, error) {
 	lockedCopy := locked
 	ins.integrity = walked.Integrity
 	ins.content = PackContent{
-		Pack:     Pack{ID: locked.ID, Root: OnDisk(root)},
-		Manifest: man,
-		Kind:     locked.Kind,
-		Locked:   &lockedCopy,
-		Units:    walked.Units,
+		Pack:        Pack{ID: locked.ID, Root: OnDisk(root)},
+		Manifest:    man,
+		Kind:        locked.Kind,
+		Locked:      &lockedCopy,
+		Units:       walked.Units,
+		Diagnostics: walked.Diagnostics,
 	}
 	return ins, nil
 }

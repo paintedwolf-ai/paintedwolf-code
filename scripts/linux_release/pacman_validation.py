@@ -46,7 +46,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     signer, _ = selection(catalog, rehearsal)
     if type(receipt.get("signing_generation")) is not int or receipt.get("signing_generation") != signer["generation"] or receipt.get("key_fingerprint") != signer["fingerprint"]:
         raise ValueError("pacman generation differs from the selected signing identity")
-    repository = "painted-wolf-code" + ("-preview" if receipt["channel"] == "preview" else "")
+    repository = "painted-wolf-code" + release_channels()[receipt["channel"]]["repository_suffix"]
     if receipt.get("repository") != repository:
         raise ValueError("pacman database differs from its selected release channel")
     rows = receipt.get("objects", [])

@@ -1,6 +1,7 @@
 package reach
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/archlint"
@@ -113,38 +115,73 @@ func (p *pass) recordReads(sql string) {
 // collectEmbeddedStrings maps each package-level variable a //go:embed directive
 // fills to its file's text, so a statement kept in a .sql file counts as a
 // read where a reachable function loads the variable.
-func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.Info, out map[types.Object]string) {
+func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.Info, out map[types.Object]string) error {
+	readEmbed := func(dir string, comments []*ast.Comment, specs []ast.Spec) error {
+		// Only a string or []byte variable holds one file's text; an embed.FS holds a tree.
+		var holders []types.Object
+		for _, spec := range specs {
+			for _, id := range spec.(*ast.ValueSpec).Names {
+				if object := info.Defs[id]; object != nil && object.Type().String() != "embed.FS" {
+					holders = append(holders, object)
+				}
+			}
+		}
+		if len(holders) == 0 {
+			return nil
+		}
+		for _, comment := range comments {
+			name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
+			if !ok {
+				continue
+			}
+			name = strings.TrimSpace(name)
+			if unquoted, err := strconv.Unquote(name); err == nil {
+				name = unquoted
+			}
+			body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- a //go:embed source in the loaded module
+			if err != nil {
+				return fmt.Errorf("read //go:embed %q in %s: %w", name, dir, err)
+			}
+			for _, object := range holders {
+				out[object] = string(body)
+			}
+		}
+		return nil
+	}
 	for _, file := range files {
 		dir := filepath.Dir(fset.Position(file.Pos()).Filename)
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.VAR || gen.Doc == nil {
+			if !ok || gen.Tok != token.VAR {
 				continue
 			}
-			for _, comment := range gen.Doc.List {
-				name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
-				if !ok {
+			if gen.Doc != nil {
+				if err := readEmbed(dir, gen.Doc.List, gen.Specs); err != nil {
+					return err
+				}
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || vs.Doc == nil {
 					continue
 				}
-				// The compiler has already read the file, so it exists.
-				body, _ := os.ReadFile(filepath.Join(dir, strings.TrimSpace(name))) // #nosec G304 -- a //go:embed source in the loaded module
-				for _, spec := range gen.Specs {
-					for _, id := range spec.(*ast.ValueSpec).Names {
-						out[info.Defs[id]] = string(body)
-					}
+				if err := readEmbed(dir, vs.Doc.List, []ast.Spec{vs}); err != nil {
+					return err
 				}
 			}
 		}
 	}
+	return nil
 }
 
-// queriedTexts returns the texts of the variables Config.Queried names. A name
-// that matches none exempts nothing, so its columns are reported.
-func queriedTexts(names []string, embedded map[types.Object]string) map[string]bool {
-	out := map[string]bool{}
+// queriedTexts returns the scoped (package, text) keys of the variables
+// Config.Queried names. A name that matches none exempts nothing, so its
+// columns are reported.
+func queriedTexts(names []string, embedded map[types.Object]string) map[sqlText]bool {
+	out := map[sqlText]bool{}
 	for object, text := range embedded {
 		if slices.Contains(names, object.Pkg().Path()+"."+object.Name()) {
-			out[text] = true
+			out[sqlText{pkg: object.Pkg().Path(), text: text}] = true
 		}
 	}
 	return out

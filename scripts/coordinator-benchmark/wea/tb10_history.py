@@ -23,6 +23,31 @@ BASE = "pre-landing line\n"
 LANDED = "worker landed line\n"
 LATER = "later human line\n"
 
+_COMMON_LANDED_HISTORY_CHECKS: tuple[str, ...] = (
+    "baseline_version_recorded",
+    "worker_result_recorded",
+    "primary_unchanged_before_promotion",
+    "worker_change_landed",
+    "landed_version_attributed",
+    "anchor_observed",
+    "landing_attribution_preserved",
+)
+
+REQUIRED_LANDED_HISTORY_CHECKS: dict[str, tuple[str, ...]] = {
+    "X02-v1-rewind-landed-turn": _COMMON_LANDED_HISTORY_CHECKS
+    + ("rewind_previews_landed_file", "rewind_applied", "bytes_restored", "anchor_removed"),
+    "X02-v2-restore-pre-landing-version": _COMMON_LANDED_HISTORY_CHECKS
+    + ("restore_applied", "bytes_restored", "anchor_preserved"),
+    "X02-v3-rewind-blocker-later-contrib": _COMMON_LANDED_HISTORY_CHECKS
+    + (
+        "rewind_previews_landed_file",
+        "later_edit_committed",
+        "later_change_named_in_preview",
+        "rewind_refused",
+        "refused_rewind_unchanged",
+    ),
+}
+
 
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
     db = ledger_path(app.directory)
@@ -72,7 +97,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         return facts
 
     if variant == "X02-v2-restore-pre-landing-version":
-        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", source_restore_request(
+        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore?checkout_target=project", source_restore_request(
             operation_id=str(uuid4()), file_id=baseline["file_id"], root_id=root_id, path=TARGET,
             base={"state": "content", "sha256": landed_sha},
         ), method="POST")
@@ -86,7 +111,7 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         checks["rewind_previews_landed_file"] = before == 200 and bool(plan) and any(
             item.get("root_id") == root_id and item.get("path") == TARGET for item in preview.get("files", []))
         if variant == "X02-v3-rewind-blocker-later-contrib":
-            write, _ = _http_call(app, source, source_write_request(
+            write, _ = _http_call(app, f"{source}?checkout_target=project", source_write_request(
                 operation_id=str(uuid4()), root_id=root_id, path=TARGET, content=LATER, encoding="utf-8",
                 base_sha256=landed_sha,
             ), method="PUT")

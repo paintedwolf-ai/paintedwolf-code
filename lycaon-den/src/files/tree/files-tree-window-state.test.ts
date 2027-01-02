@@ -1,11 +1,12 @@
-import { flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
+import { setLayoutViewportWidth } from "../../shell/workspace-layout.ts";
+import { createFilesTreeLayout } from "./files-tree-layout.ts";
 import {
   filesTreeClaimed,
   filesTreeCollapsed,
   filesTreeStartsCollapsed,
   resetFilesTreeWindowStateForTests,
-  setFilesTreeClaimed,
   setFilesTreeCollapsed,
 } from "./files-tree-window-state.ts";
 
@@ -40,12 +41,26 @@ describe("files tree window state", () => {
   });
 
   it("keeps an explicit Show claim until the next resize clears it", () => {
-    expect(filesTreeClaimed()).toBe(false);
-    setFilesTreeClaimed(true);
+    setLayoutViewportWidth(1200);
     flush();
-    expect(filesTreeClaimed()).toBe(true);
-    resetFilesTreeWindowStateForTests();
-    flush();
-    expect(filesTreeClaimed()).toBe(false);
+    const { layout, dispose } = createRoot((dispose) => ({ layout: createFilesTreeLayout(() => undefined), dispose }));
+    try {
+      flush();
+      expect(filesTreeClaimed()).toBe(false);
+      layout.showFilesTree();
+      flush();
+      expect(filesTreeCollapsed()).toBe(false);
+      expect(filesTreeClaimed()).toBe(true);
+      // Same viewport width keeps the claim active.
+      setLayoutViewportWidth(1200);
+      flush();
+      expect(filesTreeClaimed()).toBe(true);
+      // Transitioning viewport width through layout releases the claim.
+      setLayoutViewportWidth(960);
+      flush();
+      expect(filesTreeClaimed()).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });

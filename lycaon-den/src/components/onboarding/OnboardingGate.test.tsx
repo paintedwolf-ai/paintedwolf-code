@@ -19,7 +19,7 @@ import {
   startupCompanionPref,
 } from "../../shell/workspace-layout.ts";
 import { includedProvider, publishedTier } from "../../test/local-generation-fixture.ts";
-import { createSignal, flush } from "solid-js";
+import { Show, createSignal, flush } from "solid-js";
 import { providerModel } from "../../test/provider-fixtures.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { ONBOARDING_LAYOUT_COPY } from "./onboarding-layout-copy.ts";
@@ -150,6 +150,7 @@ afterEach(() => {
   customChrome = true;
   firstRunComplete = false;
   modelStepComplete = false;
+  postponePrompt.mockClear();
   completeModelStep.mockClear();
   completeFirstRunSetup.mockClear();
   resetDispatcherForTests();
@@ -565,5 +566,55 @@ describe("OnboardingGate starting layout page", () => {
         ),
       ).toBe(true);
     }
+  });
+});
+
+describe("Setup completion save errors", () => {
+  it("reports a save failure and leaves setup open until a save succeeds", async () => {
+    const [closed, setClosed] = createSignal(false);
+    let closeCount = 0;
+    completeFirstRunSetup
+      .mockRejectedValueOnce(new Error("storage unavailable"))
+      .mockImplementationOnce(async () => {
+        closeCount += 1;
+        setClosed(true);
+      });
+
+    const store = createSettingsStore({
+      providers: [normalProvider, readyProvider],
+      modelPolicy: policyWithDefault,
+    });
+    render(() => (
+      <Show when={!closed()} fallback={<div data-testid="shell-ready" />}>
+        <OnboardingGate
+          client={mockClient()}
+          settingsStore={store}
+          settingsChecked={true}
+        />
+      </Show>
+    ));
+
+    await advanceToWelcome();
+    click(screen.getByTestId("onboarding-welcome-dismiss"));
+
+    await waitFor(() => {
+      const alert = screen.getByTestId("onboarding-dismiss-error");
+      expect(alert.getAttribute("role")).toBe("alert");
+      expect(alert.textContent).toContain("storage unavailable");
+    });
+    expect(screen.getByTestId("onboarding-gate")).toBeTruthy();
+    expect(screen.queryByTestId("shell-ready")).toBeNull();
+    expect(
+      (screen.getByTestId("onboarding-welcome-dismiss") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(closeCount).toBe(0);
+
+    click(screen.getByTestId("onboarding-welcome-dismiss"));
+    await waitFor(() => {
+      expect(screen.getByTestId("shell-ready")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("onboarding-gate")).toBeNull();
+    expect(closeCount).toBe(1);
   });
 });

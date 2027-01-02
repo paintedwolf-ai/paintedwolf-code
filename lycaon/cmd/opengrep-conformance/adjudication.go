@@ -20,9 +20,17 @@ func classifyProjectFindings(m *projectMeasurement, project projectCase, report 
 		m.Findings = append(m.Findings, item)
 		expected := -1
 		for index, want := range project.Findings {
-			if !matched[index] && want.File == item.File && want.Rule == item.Rule && want.Line == item.Line && (want.Column == 0 || want.Column == item.Column) {
+			if !matched[index] && want.File == item.File && want.Rule == item.Rule && want.Line == item.Line && want.Column == item.Column {
 				expected = index
 				break
+			}
+		}
+		if expected < 0 {
+			for index, want := range project.Findings {
+				if !matched[index] && want.File == item.File && want.Rule == item.Rule && want.Line == item.Line && want.Column == 0 {
+					expected = index
+					break
+				}
 			}
 		}
 		if expected >= 0 {

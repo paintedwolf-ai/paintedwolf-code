@@ -84,6 +84,7 @@ type sourceMutationPlan struct {
 	sourceMutationRecovery
 	sourceMutationAttribution
 	AgentEffect           *sourceeffect.Plan   `json:"agent_effect,omitempty"`
+	BatchPrepared         bool                 `json:"batch_prepared,omitempty"`
 	Kind                  sourcePlanKind       `json:"kind"`
 	RootID                string               `json:"root_id"`
 	RootPath              string               `json:"root_path"`
@@ -100,7 +101,6 @@ type sourceMutationPlan struct {
 	HistoryEntryID        string               `json:"history_entry_id,omitempty"`
 	BeforeMode            os.FileMode          `json:"-"`
 	HistoryTransition     string               `json:"history_transition,omitempty"`
-	CreateParents         bool                 `json:"create_parents,omitempty"`
 	Writes                []sourceMutationPlan `json:"writes,omitempty"`
 	Response              json.RawMessage      `json:"response"`
 }

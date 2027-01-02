@@ -249,6 +249,100 @@ class GoDigestTests(unittest.TestCase):
         self.assertIn("4.00s  example/test TestArchive/zip", result.stdout)
         self.assertNotIn("TestArchive/tar", result.stdout)
 
+    def test_repeated_run_failure_followed_by_pass_preserves_failure_output(self):
+        events = [
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "run"},
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "output",
+             "Output": "    flaky_test.go:12: first run assertion failed\n"},
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "fail"},
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "run"},
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "output",
+             "Output": "    flaky_test.go:18: second run passed\n"},
+            {"Package": "fixture/flaky", "Test": "TestFlaky", "Action": "pass"},
+            {"Package": "fixture/flaky", "Action": "fail"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.digest(events, directory)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("first run assertion failed", result.stdout)
+
+
+class LifecycleDigestTests(unittest.TestCase):
+    def test_long_test_output_keeps_first_assertion_within_line_cap(self):
+        scripts_dir = str(Path(__file__).resolve().parents[2])
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from verification_lifecycle import digest as lifecycle_digest
+
+        records = {"pkg/a": {"failed": [], "tests": {}, "package": [], "build": [], "pending": []}}
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestFirst", "Action": "output",
+                                                "Output": "    first_test.go:10: initial assertion failed\n"})
+        for i in range(100):
+            lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestFirst", "Action": "output",
+                                                    "Output": f"    cleanup trace line {i}\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestFirst", "Action": "output",
+                                                "Output": "    final cleanup error\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestFirst", "Action": "fail"})
+
+        _, lines = lifecycle_digest.go_diagnostics(records["pkg/a"])
+        self.assertLessEqual(len(lines), lifecycle_digest.TEST_OUTPUT_LINES)
+        self.assertTrue(any("initial assertion failed" in line for line in lines), lines[:5])
+        self.assertTrue(any("final cleanup error" in line for line in lines), lines[-5:])
+
+    def test_repeated_passing_output_does_not_evict_failed_attempt_assertion(self):
+        scripts_dir = str(Path(__file__).resolve().parents[2])
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from verification_lifecycle import digest as lifecycle_digest
+
+        records = {"pkg/a": {"failed": [], "tests": {}, "package": [], "build": [], "pending": []}}
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        for i in range(40):
+            lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                    "Output": f"    pass1 trace {i}\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "pass"})
+
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                "Output": "    repeat_test.go:42: failed attempt assertion\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "fail"})
+
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "run"})
+        for i in range(40):
+            lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "output",
+                                                    "Output": f"    pass2 trace {i}\n"})
+        lifecycle_digest.record_event(records, {"Package": "pkg/a", "Test": "TestRepeat", "Action": "pass"})
+
+        _, lines = lifecycle_digest.go_diagnostics(records["pkg/a"])
+        self.assertTrue(any("failed attempt assertion" in line for line in lines), lines)
+
+    def test_lead_lines_respect_available_line_limit(self):
+        scripts_dir = str(Path(__file__).resolve().parents[2])
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from verification_lifecycle import digest as lifecycle_digest
+
+        target = {
+            "name": "test:digest pkg/a",
+            "status": "failed",
+            "exit_code": 1,
+            "lead": ["Waiting: w1", "Waiting: w2", "Waiting: w3", "Tests: TestOne"],
+            "lines": ["failure detail 1", "failure detail 2"],
+        }
+        block = lifecycle_digest.target_block(target, available_bytes=2000, available_lines=3)
+        self.assertLessEqual(len(block), 3, block)
+        self.assertTrue(any("Tests: TestOne" in line for line in block), block)
+
+        record = {
+            "failed": ["TestOne"],
+            "tests": {},
+            "package": [],
+            "build": [],
+            "pending": ["w1", "w2", "w3"],
+        }
+        lead, _ = lifecycle_digest.go_diagnostics(record)
+        self.assertTrue(lead and lead[0].startswith("Tests: TestOne"), lead)
+
 
 class VitestDigestTests(unittest.TestCase):
     def test_timing_summary_uses_assertion_milliseconds_and_ignores_skipped_tests(self):

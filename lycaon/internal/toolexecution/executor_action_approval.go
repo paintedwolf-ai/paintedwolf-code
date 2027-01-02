@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
 	"strings"
 
@@ -165,11 +166,11 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
-	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
 		return nil, e.approvalRefusal(policycode.ApprovalDenied)
-	case final.Status == hitl.DecisionStatusExpired:
+	case final.Status == api.CheckpointStatusExpired:
 		return nil, e.approvalRefusal(policycode.ApprovalExpired)
-	case final.Status == hitl.DecisionStatusCanceled:
+	case final.Status == api.CheckpointStatusCanceled:
 		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)

@@ -248,21 +248,22 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
 
     def test_broken_app_negative_controls_fail_closed(self):
         cases = [
-            ("permanent_unlink_instead_of_trash", {"mode": "permanent_unlink"}),
-            ("missing_trashinfo_metadata", {"mode": "missing_trashinfo"}),
-            ("corrupted_trashed_payload", {"mode": "corrupt_payload"}),
-            ("file_never_removed", {"mode": "never_removed"}),
-            ("confirm_button_refuses_action", {"confirm_action_ok": False}),
-            ("pw_open_fails", {"pw_open_rc": 1}),
-            ("unhealthy_engine", {"app": _FakeApp(health_status=500)}),
-            ("post_trash_unhealthy_engine", {"app": _FakeApp(health_status=200, post_health=503)}),
-            ("incomplete_capture", {"app": _FakeApp(capture_complete=False)}),
+            ("permanent_unlink_instead_of_trash", {"mode": "permanent_unlink"}, "unlinked file or omitted valid XDG Trash"),
+            ("missing_trashinfo_metadata", {"mode": "missing_trashinfo"}, "unlinked file or omitted valid XDG Trash"),
+            ("corrupted_trashed_payload", {"mode": "corrupt_payload"}, "unlinked file or omitted valid XDG Trash"),
+            ("file_never_removed", {"mode": "never_removed"}, "did not remove file"),
+            ("confirm_button_refuses_action", {"confirm_action_ok": False}, "refused AT-SPI doAction(0)"),
+            ("pw_open_fails", {"pw_open_rc": 1}, "refused the owned trash fixture project"),
+            ("unhealthy_engine", {"app": _FakeApp(health_status=500)}, "/health returned 500"),
+            ("post_trash_unhealthy_engine", {"app": _FakeApp(health_status=200, post_health=503)}, "unhealthy after Move to trash: 503"),
+            ("incomplete_capture", {"app": _FakeApp(capture_complete=False)}, "capture"),
         ]
-        for label, kwargs in cases:
+        for label, kwargs, expected_reason in cases:
             with self.subTest(label=label):
                 app = kwargs.pop("app", _FakeApp())
-                res, _, _ = self._run_trash(app=app, **kwargs)
+                res, obs, _ = self._run_trash(app=app, **kwargs)
                 self.assertEqual(res["status"], "failed")
+                self.assertIn(expected_reason, obs.get("reason", ""), (label, obs))
 
     def test_missing_xdotool_or_file_node_returns_unverified(self):
         res, obs, _ = self._run_trash(app=_FakeApp(), xdotool_path=None)

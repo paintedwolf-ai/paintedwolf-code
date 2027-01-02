@@ -32,6 +32,47 @@ class CommandProvider(ProviderFixture):
         return answer
 
 
+LOCAL_PORT_SUBJECT_KIND = "local_port"
+
+
+def is_local_port_subject(kind: str | None) -> bool:
+    return kind == LOCAL_PORT_SUBJECT_KIND
+
+
+def extract_local_connect_ports(targets_or_json: str | list | None) -> list[int] | None:
+    """Decode connect ports from hitl.LocalPort.TargetDetails() approval targets."""
+    if not targets_or_json:
+        return None
+    if isinstance(targets_or_json, str):
+        try:
+            targets = json.loads(targets_or_json)
+        except ValueError:
+            return None
+    else:
+        targets = targets_or_json
+    if not isinstance(targets, list) or not targets:
+        return None
+    ports: list[int] = []
+    for target in targets:
+        if not isinstance(target, dict):
+            return None
+        details = target.get("details")
+        if not isinstance(details, dict):
+            return None
+        if details.get("connect") is not True or details.get("listen") is not False:
+            return None
+        if details.get("any_port", False) is not False:
+            return None
+        port = details.get("port")
+        if type(port) is not int or port <= 0 or port > 65535:
+            return None
+        ports.append(port)
+    return ports
+
+
+_extract_local_connect_ports = extract_local_connect_ports
+
+
 def pending_review(turn, call_id):
     # Read only the nonsecret fields needed for this immutable checkpoint.
     with _database(turn.app) as connection:
@@ -42,8 +83,7 @@ def pending_review(turn, call_id):
                 json_extract(payload_json,'$.approval_plan.presentation.location.secret_names'),
                 coalesce(json_extract(payload_json,'$.approval_plan.presentation.command'),
                          json_extract(args_json,'$.command')),
-                coalesce(json_extract(payload_json,'$.approval_plan.subject.targets[0].details.connect_ports'),
-                         json_extract(args_json,'$.capability_request.loopback_connect.ports'))
+                json_extract(payload_json,'$.approval_plan.subject.targets')
             FROM checkpoints WHERE session_id=? AND status='pending' AND kind='tool_approval'
             LIMIT 2""", (turn.session_id,)).fetchall()
     if not found:
@@ -56,10 +96,10 @@ def pending_review(turn, call_id):
 
 
 def choose_review(app, row, remote, command, decision):
-    checkpoint, _, kind, destination, names, recorded_command, ports = row
-    if kind == "loopback_connect":
-        if recorded_command != command or json.loads(ports or "null") != [remote.port]:
-            raise CaseFailed("loopback checkpoint did not match the exact command and port")
+    checkpoint, _, kind, destination, names, recorded_command, targets_json = row
+    if is_local_port_subject(kind):
+        if recorded_command != command or _extract_local_connect_ports(targets_json) != [remote.port]:
+            raise CaseFailed("local_port checkpoint did not match the exact command and port")
         label = "Allow for this chat"
     elif kind == "secret":
         if decision not in ("allow", "decline") or destination != remote.origin or json.loads(names or "null") != ["Saved Git credential"]:
@@ -163,7 +203,7 @@ def operation(turn, provider, remote, decision, ref):
         if pending and pending[0] not in reviews:
             # A persisted checkpoint can precede the assistant transcript. Bind
             # only the exact command and port, or the controlled allow recipient.
-            if host_id is None and pending[2] != "loopback_connect" and decision != "allow":
+            if host_id is None and not is_local_port_subject(pending[2]) and decision != "allow":
                 raise CaseFailed("credential checkpoint preceded the matching Git operation")
             reviews[pending[0]] = choose_review(turn.app, pending, remote, command, decision)
             host_id = pending[1]
@@ -181,8 +221,8 @@ def operation(turn, provider, remote, decision, ref):
         raise CaseUnavailable("installed Git operation timed out: " + json.dumps(observations, sort_keys=True))
     kinds = [review["kind"] for review in reviews.values()]
     expected = [] if decision == "clean" else ["secret"]
-    if decision == "decline" or "loopback_connect" in kinds:
-        expected.insert(0, "loopback_connect")
+    if decision == "decline" or LOCAL_PORT_SUBJECT_KIND in kinds:
+        expected.insert(0, LOCAL_PORT_SUBJECT_KIND)
     if len(results) != 1 or kinds != expected:
         observed = {"operation": decision, "call_id": host_id, "decisions": kinds, "expected": expected,
                     "result_count": len(results), "requests": remote.counts(),

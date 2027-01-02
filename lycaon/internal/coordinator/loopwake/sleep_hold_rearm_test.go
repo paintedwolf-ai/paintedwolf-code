@@ -26,7 +26,7 @@ func TestSkipRearmKeepsTheHoldItContinues(t *testing.T) {
 		interrupt func(*Waits, string)
 	}{
 		{name: "armed", interrupt: func(*Waits, string) {}},
-		{name: "broken by a wake", interrupt: func(w *Waits, id string) { w.breakSleep(t.Context(), id, "worker.task.finished", true) }},
+		{name: "broken by a wake", interrupt: func(w *Waits, id string) { w.BreakSleep(t.Context(), id, "worker.task.finished", true) }},
 	}
 	for _, hold := range holds {
 		for _, interruption := range interruptions {
@@ -94,7 +94,7 @@ func TestStaleIdleDecisionFollowsHoldKind(t *testing.T) {
 				if got := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID); got != want {
 					t.Fatalf("stale idle = %v, want %v", got, want)
 				}
-				h.loop.Waits.breakSleep(t.Context(), h.sessionID, "worker.task.finished", true)
+				h.loop.Waits.BreakSleep(t.Context(), h.sessionID, "worker.task.finished", true)
 				h.loop.Waits.rearmSleepAfterSkip(t.Context(), h.sessionID)
 				if got := h.loop.Waits.isStaleIdleAfterHostSleep(t.Context(), h.sessionID); got != want {
 					t.Fatalf("stale idle after re-arm = %v, want %v", got, want)
@@ -136,7 +136,7 @@ func TestSkipRearmContinuesOnlyTheHoldTheLastTurnLeft(t *testing.T) {
 				h := newWholeSetHarness(t, "sess-broken-turn")
 				ctx := t.Context()
 				h.loop.Waits.enterSleep(ctx, h.sessionID, arm(kind, "turn-before"))
-				h.loop.Waits.breakSleep(ctx, h.sessionID, "worker.task.finished", true)
+				h.loop.Waits.BreakSleep(ctx, h.sessionID, "worker.task.finished", true)
 
 				finishTurn := h.loop.Admission.BeginPromptExecution(ctx, h.sessionID)
 				if turnLeavesHold {
@@ -147,7 +147,7 @@ func TestSkipRearmContinuesOnlyTheHoldTheLastTurnLeft(t *testing.T) {
 					t.Fatalf("after the turn sleeping = %v, want %v", !turnLeavesHold, turnLeavesHold)
 				}
 				// A later worker wake breaks whatever the turn left, then is skipped.
-				h.loop.Waits.breakSleep(ctx, h.sessionID, "worker.task.finished", true)
+				h.loop.Waits.BreakSleep(ctx, h.sessionID, "worker.task.finished", true)
 				h.loop.Waits.rearmSleepAfterSkip(ctx, h.sessionID)
 				rec, sleeping := h.loop.Waits.ActiveSleepRecord(h.sessionID)
 				if !turnLeavesHold {

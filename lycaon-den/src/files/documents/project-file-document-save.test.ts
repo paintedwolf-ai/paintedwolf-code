@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import type { EditorDocument, ReplaceEditorDocumentRequest, SaveEditorDocumentRequest } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
+import { adoptDocumentProjectFolder } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { editorReplica, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
 import { connectFilesEditorDocuments } from "./files-document-opening.ts";
@@ -31,8 +32,9 @@ function loaded(path: string, content: string) {
 }
 
 async function setup(path = "a.txt", content = "base") {
-  const key = loaded(path, content);
   const host = new DocumentFixture(content, { path });
+  adoptDocumentProjectFolder(host.wire);
+  const key = loaded(path, content);
   const pins = new Map<number, EditorDocument & { text: string }>();
   const pin = vi.fn(async () => { const snapshot = host.accepted(); pins.set(snapshot.revision, { ...snapshot, text: host.text.toString() }); return snapshot; });
   const save = vi.fn(async (_project: string, _id: string, request: SaveEditorDocumentRequest) => {

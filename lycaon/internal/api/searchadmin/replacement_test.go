@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -232,5 +234,73 @@ func TestApplySearchReplacementBusyPathRoutesToSourceErrorAndRecovers(t *testing
 	testutil.FailErr(t, "read b.go after recovery", err)
 	if !strings.Contains(string(afterA), `"new"`) || !strings.Contains(string(afterB), `"new"`) {
 		t.Fatalf("recovered files not replaced: a=%q b=%q", afterA, afterB)
+	}
+}
+
+func TestApplySearchReplacementZeroBasedIndicesAcrossDistinctRoots(t *testing.T) {
+	sf := newSearchFixture(t)
+	firstBody := "package shared\n\nconst a = \"old\"\nconst b = \"old\"\nconst c = \"old\"\n"
+	secondBody := "package shared\n\nconst other = \"old\"\n"
+	firstDir, secondDir := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write root-one shared.go", os.WriteFile(filepath.Join(firstDir, "shared.go"), []byte(firstBody), 0o600))
+	testutil.FailErr(t, "write root-two shared.go", os.WriteFile(filepath.Join(secondDir, "shared.go"), []byte(secondBody), 0o600))
+	p, err := sf.projects.Create(t.Context(), project.CreateParams{
+		Name: "MultiRoot",
+		Roots: []project.AttachRootParams{
+			{Path: firstDir, Label: "root-one"},
+			{Path: secondDir, Label: "root-two"},
+		},
+	})
+	testutil.FailErr(t, "create multi-root project", err)
+	for _, r := range p.Roots {
+		testutil.FailErr(t, "settle root "+r.Label,
+			catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: r.ID, Path: r.Path}))
+	}
+	f := replaceFixture{searchFixture: sf, origin: p}
+
+	preview := f.preview(t, wire.SearchReplacePreviewRequest{
+		Query: "old", Replacement: "updated", OriginProjectID: p.ID,
+	})
+	byRoot := map[string]wire.SearchReplaceFilePreview{}
+	for _, file := range preview.Files {
+		if file.Path == "shared.go" {
+			byRoot[file.RootID] = file
+		}
+	}
+	firstFile, ok1 := byRoot[p.Roots[0].ID]
+	secondFile, ok2 := byRoot[p.Roots[1].ID]
+	if !ok1 || !ok2 || len(firstFile.Hunks) != 3 || len(secondFile.Hunks) != 1 {
+		t.Fatalf("multi-root preview = %+v", preview.Files)
+	}
+
+	// Select only zero-based hunk index 2 in root-one (skipping 0 and 1), and pass a stale SHA for root-two.
+	req := wire.SearchReplaceApplyRequest{
+		OperationID: uuid.NewString(), Query: "old", Replacement: "updated", OriginProjectID: p.ID,
+		Files: []wire.SearchReplaceApplyFile{
+			{RootID: firstFile.RootID, Path: firstFile.Path, SHA256: firstFile.SHA256, Hunks: []int{2}},
+			{RootID: secondFile.RootID, Path: secondFile.Path, SHA256: strings.Repeat("f", 64), Hunks: []int{0}},
+		},
+	}
+	resp := decodeOK[wire.SearchReplaceApplyResponse](t, f.post(t, "/v1/search/replace/apply", jsonBody(t, req)))
+	if len(resp.Files) != 2 {
+		t.Fatalf("apply response = %+v", resp)
+	}
+	if !resp.Files[0].Applied || resp.Files[0].Skipped || resp.Files[0].Matches != 1 || resp.Files[0].RootID != firstFile.RootID {
+		t.Fatalf("root-one outcome = %+v", resp.Files[0])
+	}
+	if resp.Files[1].Applied || !resp.Files[1].Skipped || resp.Files[1].Reason != "source_write_conflict" || resp.Files[1].RootID != secondFile.RootID {
+		t.Fatalf("root-two outcome = %+v", resp.Files[1])
+	}
+
+	gotFirst, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "shared.go"))
+	testutil.FailErr(t, "read root-one shared.go", err)
+	wantFirst := "package shared\n\nconst a = \"old\"\nconst b = \"old\"\nconst c = \"updated\"\n"
+	if string(gotFirst) != wantFirst {
+		t.Fatalf("root-one shared.go =\n%q\nwant:\n%q", string(gotFirst), wantFirst)
+	}
+	gotSecond, err := os.ReadFile(filepath.Join(secondDir, "shared.go"))
+	testutil.FailErr(t, "read root-two shared.go", err)
+	if string(gotSecond) != secondBody {
+		t.Fatalf("root-two shared.go mutated despite skip: %q", string(gotSecond))
 	}
 }

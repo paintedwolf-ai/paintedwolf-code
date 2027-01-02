@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { OperationScope } from "../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { createLycaonClient } from "../../api/client-impl.ts";
 import { noteContinuationHostBoot } from "../../notices/continuation-notices.ts";
@@ -11,6 +12,7 @@ export class ConnectionHost {
   private readonly clientSignal = createSignal<LycaonClient | null>(null);
   private clientValue: LycaonClient | null = null;
   private currentConnection: BackendConnection | null = null;
+  private readonly scope = new OperationScope();
   private currentGeneration = 0;
   private handshakePending = false;
   private get currentClient(): LycaonClient | null {
@@ -27,6 +29,7 @@ export class ConnectionHost {
   get generation(): number { return this.currentGeneration; }
   get handshakeInFlight(): boolean { return this.handshakePending; }
   advance(): void {
+    this.scope.invalidate();
     this.currentGeneration++;
     this.handshakePending = false;
     setActiveReachabilityConnection(null);
@@ -39,6 +42,7 @@ export class ConnectionHost {
     return this.currentClient;
   }
   clear(): void {
+    this.scope.invalidate();
     this.currentClient = null;
     this.currentConnection = null;
     this.handshakePending = false;
@@ -52,14 +56,18 @@ export class ConnectionHost {
     }
   }
   async handshake(client: LycaonClient, generation: number): Promise<HostInfoNote> {
+    const token = this.scope.capture();
     this.handshakePending = true;
     try {
       const info = await client.getHost();
+      if (!token.isCurrent()) {
+        throw new DOMException("Backend connection changed.", "AbortError");
+      }
       this.assertCurrent(generation, client);
       if (contractCompatible(info.contract_version)) noteContinuationHostBoot(info.host_id, info.boot_id);
       return noteHostInfo(info);
     } finally {
-      if (generation === this.currentGeneration) this.handshakePending = false;
+      if (token.finish() && generation === this.currentGeneration) this.handshakePending = false;
     }
   }
 }

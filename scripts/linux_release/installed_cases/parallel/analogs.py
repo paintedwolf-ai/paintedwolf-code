@@ -19,6 +19,9 @@ FILES = workload.DIRECTORIES * workload.FILES_PER_DIRECTORY
 SEARCH_OPERATION = 'search'
 
 
+_EXPECTED_FIXTURE_PATHS = tuple(f'module_{d}/file_0.py' for d in range(workload.DIRECTORIES))
+
+
 def index_stores(config: Path) -> list[dict]:
     """Facts of every file-index store holding the fixture: one per root is expected."""
     directory = config / 'cache' / 'sourcecatalog' / 'tree-v1'
@@ -26,6 +29,11 @@ def index_stores(config: Path) -> list[dict]:
         paths = sorted(directory.glob('*.db'))[:MAX_STORES]
     except OSError:
         return []
+    placeholders = ','.join('?' for _ in _EXPECTED_FIXTURE_PATHS)
+    query = (
+        f"SELECT count(DISTINCT path) FROM nodes WHERE path IN ({placeholders}) "
+        "AND name='file_0.py' AND indexed=1 AND regular=1"
+    )
     stores = []
     for path in paths:
         info = path.lstat()
@@ -34,8 +42,7 @@ def index_stores(config: Path) -> list[dict]:
         connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)
         try:
             connection.execute('PRAGMA query_only = ON')
-            holds = connection.execute(
-                "SELECT count(*) FROM nodes WHERE name='file_0.py' AND indexed=1 AND regular=1").fetchone()[0]
+            holds = connection.execute(query, _EXPECTED_FIXTURE_PATHS).fetchone()[0]
             if holds != workload.DIRECTORIES:
                 continue
             complete = connection.execute('SELECT complete FROM meta WHERE id=1').fetchone()

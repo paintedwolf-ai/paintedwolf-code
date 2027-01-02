@@ -92,6 +92,8 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 
 	// Held call settlement also records publication phase.
 	releaseHeld := make(chan struct{})
+	var closeHeld sync.Once
+	t.Cleanup(func() { closeHeld.Do(func() { close(releaseHeld) }) })
 	outcome, err := service.Held.Run(t.Context(), heldcall.Spec{
 		SessionID: "session", Tool: "grep", Budget: time.Millisecond,
 	}, func(ctx context.Context) heldcall.Settled {
@@ -101,25 +103,175 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 		}
 		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted, Content: secretOutput}
 	})
-	close(releaseHeld)
+	closeHeld.Do(func() { close(releaseHeld) })
 	testutil.FailErr(t, "run held call", err)
-	if outcome.Handle != "" {
-		testutil.WaitFor(t, "held call settles", func() bool {
-			st, sErr := service.Held.Status("session", outcome.Handle)
-			return sErr == nil && st.Settled != nil
-		})
-		service.HandleHeldCallSettled("session", outcome.Handle)
+	if outcome.Handle == "" {
+		t.Fatal("expected held call to exceed budget and return a handle")
+	}
+	testutil.WaitFor(t, "held call settles", func() bool {
+		st, sErr := service.Held.Status("session", outcome.Handle)
+		return sErr == nil && st.Settled != nil
+	})
+	if !service.HandlesRunning("session", nil) || !service.HandlesRunning("session", []string{outcome.Handle}) {
+		t.Fatal("settled held call with unpublished report allowed wait to return before publication")
+	}
+	if !service.handleHeldCallSettled(phaseCtx, "session", outcome.Handle) {
+		t.Fatal("held call report publication failed")
+	}
+	if service.HandlesRunning("session", nil) || service.HandlesRunning("session", []string{outcome.Handle}) {
+		t.Fatal("published held call report kept HandlesRunning true")
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(phases) == 0 {
-		t.Fatal("expected process_report_published phase records")
+	seenBG, seenHeld := false, false
+	for _, rec := range phases {
+		if rec.Phase != "process_report_published" {
+			continue
+		}
+		if rec.Handle == handle {
+			seenBG = true
+		}
+		if rec.Handle == outcome.Handle {
+			seenHeld = true
+		}
+	}
+	if !seenBG || !seenHeld {
+		t.Fatalf("expected process_report_published phase records for both background (%q, seen=%v) and held (%q, seen=%v) publishers; got %+v",
+			handle, seenBG, outcome.Handle, seenHeld, phases)
 	}
 	raw, mErr := json.Marshal(phases)
 	testutil.FailErr(t, "marshal phases", mErr)
 	if strings.Contains(string(raw), secretOutput) {
 		t.Fatalf("phase record leaked command output: %s", string(raw))
+	}
+}
+
+func TestHeldCallSettledRetriesAfterFailedReportSave(t *testing.T) {
+	f := &completionFixture{}
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	service := newCompletionFixtureService(t, f)
+	service.Held = heldcall.New(nil, service.HandleHeldCallSettled)
+	t.Cleanup(func() { _ = service.Held.Close(context.Background()) })
+
+	// Force command_completions inserts to fail once, then restore the DB.
+	_, err := service.database.ExecContext(t.Context(), `
+		CREATE TRIGGER fail_command_completions_insert
+		BEFORE INSERT ON command_completions
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated db failure');
+		END;
+	`)
+	testutil.FailErr(t, "install failing trigger", err)
+
+	releaseHeld := make(chan struct{})
+	var closeHeld sync.Once
+	t.Cleanup(func() { closeHeld.Do(func() { close(releaseHeld) }) })
+	outcome, err := service.Held.Run(t.Context(), heldcall.Spec{
+		SessionID: "session", Tool: "grep", Budget: time.Millisecond,
+	}, func(ctx context.Context) heldcall.Settled {
+		select {
+		case <-releaseHeld:
+		case <-ctx.Done():
+		}
+		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted, Content: "ok"}
+	})
+	testutil.FailErr(t, "run held call", err)
+	if outcome.Handle == "" {
+		t.Fatal("expected held call handle")
+	}
+	closeHeld.Do(func() { close(releaseHeld) })
+	testutil.WaitFor(t, "held call settles", func() bool {
+		st, sErr := service.Held.Status("session", outcome.Handle)
+		return sErr == nil && st.Settled != nil
+	})
+
+	// Drop the trigger so the retry loop can persist the report.
+	_, err = service.database.ExecContext(t.Context(), `DROP TRIGGER fail_command_completions_insert;`)
+	testutil.FailErr(t, "drop failing trigger", err)
+
+	testutil.WaitFor(t, "held call report saved after retry", func() bool {
+		_, ok := service.Report("session", outcome.Handle)
+		return ok
+	})
+	if service.HandlesRunning("session", []string{outcome.Handle}) {
+		t.Fatal("HandlesRunning remained true after retried held report succeeded")
+	}
+}
+
+func TestHeldCallSettledNotPrunedBeforeReportSavedAcross17Results(t *testing.T) {
+	f := &completionFixture{}
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	service := newCompletionFixtureService(t, f)
+
+	firstGate := make(chan struct{})
+	var closeFirstGate sync.Once
+	var firstMu sync.Mutex
+	var firstHandle string
+
+	service.Held = heldcall.New(nil, func(sessID, h string) {
+		firstMu.Lock()
+		isFirst := h == firstHandle
+		firstMu.Unlock()
+		if isFirst {
+			<-firstGate
+		}
+		service.HandleHeldCallSettled(sessID, h)
+	})
+	t.Cleanup(func() { _ = service.Held.Close(context.Background()) })
+	// Close waits for the first call's report, so its gate opens before Close.
+	t.Cleanup(func() { closeFirstGate.Do(func() { close(firstGate) }) })
+
+	runHeld := func(args string) string {
+		release := make(chan struct{})
+		var closeOnce sync.Once
+		t.Cleanup(func() { closeOnce.Do(func() { close(release) }) })
+		out, err := service.Held.Run(t.Context(), heldcall.Spec{
+			SessionID: "session", Tool: "grep", ArgsDigest: args, Budget: time.Millisecond,
+		}, func(ctx context.Context) heldcall.Settled {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted, Content: "ok"}
+		})
+		testutil.FailErr(t, "run held call", err)
+		if out.Handle == "" {
+			t.Fatal("expected held call handle")
+		}
+		firstMu.Lock()
+		if firstHandle == "" {
+			firstHandle = out.Handle
+		}
+		firstMu.Unlock()
+		closeOnce.Do(func() { close(release) })
+		return out.Handle
+	}
+
+	// Settle 17 held calls while the first call's report is held back.
+	h1 := runHeld("first")
+	others := make([]string, 0, 16)
+	for i := range 16 {
+		h := runHeld(fmt.Sprintf("later-%d", i))
+		others = append(others, h)
+		testutil.WaitFor(t, "later held call report saved", func() bool {
+			_, ok := service.Report("session", h)
+			return ok
+		})
+	}
+
+	// The first call must still be retained in the registry until reported.
+	if st, err := service.Held.Status("session", h1); err != nil || st.Settled == nil {
+		t.Fatalf("unreported first held call %q was pruned before its report was saved: st=%+v err=%v", h1, st, err)
+	}
+
+	closeFirstGate.Do(func() { close(firstGate) })
+	testutil.WaitFor(t, "first held call report saved after release", func() bool {
+		_, ok := service.Report("session", h1)
+		return ok
+	})
+	if service.HandlesRunning("session", append([]string{h1}, others...)) {
+		t.Fatal("HandlesRunning remained true after all 17 held calls reported")
 	}
 }
 

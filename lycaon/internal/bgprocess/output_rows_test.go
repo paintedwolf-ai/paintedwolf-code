@@ -206,6 +206,55 @@ func TestOutputRowsAreContinuousAndScreenedInEverySchedule(t *testing.T) {
 	}
 }
 
+// Complete rows before a begun protected value are delivered at once, the held
+// row is named exactly, and the rest arrives screened after the end.
+func TestCompleteRowsBeforeBegunSecretAreDeliveredAtOnce(t *testing.T) {
+	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
+	proc := outputProcess(t, reg, "a")
+
+	const firstRow = "first complete row\n"
+	const secondRow = "second complete row\n"
+	for _, written := range []string{firstRow, secondRow, projectionSecret[:begunFixtureBytes]} {
+		proc.buffer.Append("stdout", []byte(written))
+	}
+	reg.Output.publishStream(t.Context(), proc, "stdout", 0)
+
+	got, err := allRows(t.Context(), reg)
+	if err != nil {
+		t.Fatalf("read rows before end: %v", err)
+	}
+	got = got.ByNumber()
+	if len(got.Rows) != 2 || got.Rows[0].Text != firstRow || got.Rows[1].Text != secondRow {
+		t.Fatalf("delivered rows before end = %+v, want %q and %q at once", got.Rows, firstRow, secondRow)
+	}
+	if len(got.Tasks) != 1 {
+		t.Fatalf("tasks = %+v, want 1 task", got.Tasks)
+	}
+	task := got.Tasks[0]
+	wantHeld := int64(len(firstRow + secondRow))
+	if task.Held != wantHeld || task.HeldSeq == 0 || task.HeldSeq <= got.Rows[1].Seq || task.End <= task.Held {
+		t.Fatalf("held bounds = %+v, want Held=%d HeldSeq>%d End>%d", task, wantHeld, got.Rows[1].Seq, wantHeld)
+	}
+
+	proc.buffer.Append("stdout", []byte(projectionSecret[begunFixtureBytes:]+"\n"))
+	reg.Output.publishStream(t.Context(), proc, "stdout", 0)
+	endOutput(reg, proc)
+
+	after, err := allRows(t.Context(), reg)
+	if err != nil {
+		t.Fatalf("read rows after end: %v", err)
+	}
+	after = after.ByNumber()
+	if len(after.Tasks) != 1 || !after.Tasks[0].Ended || after.Tasks[0].Held != after.Tasks[0].End || after.Tasks[0].HeldSeq != 0 {
+		t.Fatalf("ended task bounds = %+v, want Held==End and HeldSeq==0", after.Tasks)
+	}
+	// Each write keeps its own row: the first takes the mark for the whole value,
+	// the second what follows the value.
+	if len(after.Rows) != 4 || after.Rows[2].Seq != task.HeldSeq || after.Rows[2].Text != "[REDACTED]" || after.Rows[3].Text != "\n" {
+		t.Fatalf("rows after end = %+v, want the screened held row at seq %d and the end of its line", after.Rows, task.HeldSeq)
+	}
+}
+
 // What a job writes while a read is under way belongs to the next read, for
 // every task alike, and is neither delivered nor called held back.
 func TestOutputWrittenDuringAReadBelongsToTheNext(t *testing.T) {

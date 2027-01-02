@@ -321,34 +321,28 @@ class CaptureLayoutTests(unittest.TestCase):
         return bool(parts) and (parts[0] == capture_storage.CONFIG or bool(self.ENTRIES & set(parts)))
 
     def test_capture_paths_resolve_only_through_the_layout(self):
-        violations = []
-        modules = [p for p in sorted(self.HERE.glob('*.py')) if not p.name.startswith('test_') and p != pathlib.Path(capture_storage.__file__)]
-        self.assertTrue(modules)
-        for module in modules:
-            for node in ast.walk(ast.parse(module.read_text(), str(module))):
-                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-                    operands = [node.right]
-                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {'glob', 'rglob', 'joinpath'}:
-                    operands = node.args
-                else:
-                    continue
-                violations.extend(f'{module.name}:{operand.lineno} {operand.value!r}' for operand in operands
-                                  if isinstance(operand, ast.Constant) and isinstance(operand.value, str) and self.restated(operand.value))
-        launcher = self.HERE.parent / 'eval-agent-live.sh'
-        names = '|'.join(re.escape(name) for name in sorted({capture_storage.CONFIG, *self.ENTRIES}))
-        for number, line in enumerate(launcher.read_text().splitlines(), 1):
-            if re.search(r'\$\{?(?:EVAL_RUN_DIR|LYCAON_CONFIG_DIR|EVAL_CONFIG)\}?/(?:' + names + r')\b', line):
-                violations.append(f'{launcher.name}:{number}')
-        evaluation = self.HERE.parent.parent / 'lycaon'
-        readers = [p for directory in ('internal/eval', 'cmd/lycaon-debug') for p in sorted((evaluation / directory).rglob('*.go'))
-                   if not p.name.endswith('_test.go')]
-        self.assertTrue(readers)
-        literal = re.compile(r'"(?:[^"\\\n]|\\.)*"|`[^`]*`')
-        for reader in readers:
-            for match in literal.finditer(reader.read_text()):
-                if match.group()[1:-1] == capture_storage.LEDGER:
-                    violations.append(f'{reader.relative_to(evaluation)}:{reader.read_text().count(chr(10), 0, match.start()) + 1}')
-        self.assertEqual(violations, [])
+        import analyze, episode_evidence, focused_evidence, ledger, report
+        session, job = '11111111-1111-4111-8111-111111111111', 'job'
+        relocated_cfg = 'relocated-cfg-' + secrets.token_hex(4)
+        relocated_db = 'relocated-' + secrets.token_hex(4) + '.sqlite'
+        with patch.object(capture_storage, 'CONFIG', relocated_cfg), \
+                patch.object(capture_storage, 'LEDGER', relocated_db), \
+                tempfile.TemporaryDirectory() as tmp:
+            capture = pathlib.Path(tmp) / 'capture'
+            entry, verification = self.write_episode(capture, session, job)
+            self.assertFalse((capture / 'config').exists())
+            self.assertFalse((capture / relocated_cfg / 'store.db').exists())
+            self.assertTrue((capture / relocated_cfg / relocated_db).is_file())
+            inputs = set(report.measurement_inputs(capture))
+            self.assertIn(capture / relocated_cfg / relocated_db, inputs)
+            self.assertIn(verification, inputs)
+            cost = analyze.cost_observation(capture)
+            self.assertEqual((cost['calls'], cost['phases']['preparation']['calls'], cost['priced_usd']), (2, 1, 3))
+            spec = {'prelude': [{'id': 'step'}]}
+            self.assertEqual(focused_evidence.prepared_case(capture, {'session_id': session}, spec)['preparation'], entry)
+            self.assertEqual(ledger.scripted_outcome(capture, job)['kind'], 'complete')
+            facts = episode_evidence.export(capture, {'session_id': session}, self.HERE.parent.parent)
+            self.assertEqual((facts['version'], facts['root_session_id'], len(facts['verification'])), (episode_evidence.VERSION, session, 1))
 
     def write_episode(self, capture, session, job):
         from test_episode_evidence import seed_ledger

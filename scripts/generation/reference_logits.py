@@ -31,10 +31,22 @@ def capture(model, spec, target):
         logits = np.asarray(evaluate(model, prefix, tokens[checkpoint:], 128)).reshape(-1)
         if not np.isfinite(logits).all():
             raise ValueError("non-finite reference logits")
-        logits.astype("<f4").tofile(target.with_suffix("." + mode + ".f32"))
+        logits.astype("<f4").tofile(target.with_name(f"{target.name}.{mode}.f32"))
         top = np.argsort(-logits, kind="stable")[:8]
         print(json.dumps(dict(case=target.name, mode=mode, top=top.tolist(),
                               logits=logits[top].tolist(), peak=mx.get_peak_memory())), flush=True)
+
+
+def fixture_targets(fixtures, output):
+    targets = []
+    seen = set()
+    for file in fixtures:
+        name = file.stem
+        if name in seen:
+            raise ValueError("duplicate fixture name: " + name)
+        seen.add(name)
+        targets.append((file, output / name))
+    return targets
 
 
 def main():
@@ -44,13 +56,14 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--memory-limit", type=int, required=True)
     args = parser.parse_args()
+    targets = fixture_targets(args.fixtures, args.output)
     mx.set_memory_limit(args.memory_limit)
     mx.set_wired_limit(0)
     mx.set_cache_limit(128 << 20)
     model, _ = load_model(args.model, lazy=True)
     mx.eval(model.parameters())
-    for file in args.fixtures:
-        capture(model, json.loads(file.read_text()), args.output / file.stem)
+    for file, target in targets:
+        capture(model, json.loads(file.read_text()), target)
         mx.clear_cache()
 
 

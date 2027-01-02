@@ -19,6 +19,13 @@ func TestPageableInsertsRequireTransaction(t *testing.T) {
 		t.Fatalf("direct insert error = %v", err)
 	}
 	assertRowCount(t, sqlDB, "code_scans", "SELECT count(*) FROM code_scans", 0)
+
+	testdbseed.InsertSession(t, sqlDB, "session-1", "project-1")
+	err = New(sqlDB).InsertWorkflowRun(t.Context(), workflowRunInsertParams("run-direct"))
+	if !errors.Is(err, errPageInsertRequiresTx) {
+		t.Fatalf("direct workflow run insert error = %v", err)
+	}
+	assertRowCount(t, sqlDB, "workflow_runs", "SELECT count(*) FROM workflow_runs", 0)
 }
 
 func TestPageableInsertsCommitEntityAndOrdinal(t *testing.T) {

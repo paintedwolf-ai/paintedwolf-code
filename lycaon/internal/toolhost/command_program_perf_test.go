@@ -139,6 +139,13 @@ func (f *perfFixture) run(tb testing.TB, source string) string {
 	if err != nil {
 		tb.Fatalf("%s: %v\n%s", source, err, out)
 	}
+	var outcome command.ProgramOutcome
+	if unmarshalErr := json.Unmarshal([]byte(out), &outcome); unmarshalErr != nil {
+		tb.Fatalf("%s: invalid JSON outcome: %v\n%s", source, unmarshalErr, out)
+	}
+	if outcome.Refusal != nil || outcome.State != "completed" || outcome.Status != 0 {
+		tb.Fatalf("%s: refused or incomplete outcome: state=%q status=%d refusal=%+v", source, outcome.State, outcome.Status, outcome.Refusal)
+	}
 	return out
 }
 
@@ -346,7 +353,32 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 			f.spillsCreated.Store(0)
 			beforeChanges := f.writerRowChanges(t)
 			start := time.Now()
+			stopSample := make(chan struct{})
+			sampleDone := make(chan uint64, 1)
+			go func() {
+				var localPeak uint64
+				var sample runtime.MemStats
+				// Each reading stops the program under test, so space them.
+				pause := time.NewTicker(10 * time.Millisecond)
+				defer pause.Stop()
+				for {
+					runtime.ReadMemStats(&sample)
+					if sample.HeapInuse > localPeak {
+						localPeak = sample.HeapInuse
+					}
+					select {
+					case <-stopSample:
+						sampleDone <- localPeak
+						return
+					case <-pause.C:
+					}
+				}
+			}()
 			out, err := f.Call(t, context.Background(), c.program)
+			close(stopSample)
+			if duringPeak := <-sampleDone; duringPeak > peakHeapInuse {
+				peakHeapInuse = duringPeak
+			}
 			elapsed := time.Since(start)
 			writerChanges := f.writerRowChanges(t) - beforeChanges
 			spillsCreated := f.spillsCreated.Load()
@@ -355,17 +387,13 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 				t.Fatalf("%s leaked %d active sort spill runs", c.name, spillsActive)
 			}
 			var outcome command.ProgramOutcome
-			if len(out) > 0 && out[0] == '{' {
-				testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(out), &outcome))
-			}
-			var receipts programReceiptCounts
-			if outcome.ProgramID != "" {
-				receipts = f.receiptCounts(t, outcome.ProgramID)
-			}
 			if c.wantError == "" {
-				if err != nil || outcome.Refusal != nil {
-					t.Fatalf("%s failed: err=%v out=%s", c.name, err, out)
+				testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(out), &outcome))
+				if err != nil || outcome.Refusal != nil || outcome.State != "completed" || outcome.Status != 0 || outcome.ProgramID == "" {
+					t.Fatalf("%s failed: err=%v state=%q status=%d refusal=%+v program_id=%q out=%s",
+						c.name, err, outcome.State, outcome.Status, outcome.Refusal, outcome.ProgramID, out)
 				}
+				receipts := f.receiptCounts(t, outcome.ProgramID)
 				if receipts.invokedRows != int64(outcome.ExecutedChildren) {
 					t.Fatalf("%s invoked rows = %d, want executed_children = %d", c.name, receipts.invokedRows, outcome.ExecutedChildren)
 				}
@@ -373,6 +401,10 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 				case "noop", "fifty-statements", "builtins-and-redirects-count-visits":
 					if outcome.ExecutedChildren != 0 || receipts.executionRows != 0 {
 						t.Fatalf("%s charged child executions for builtins/redirects: executed_children=%d rows=%d", c.name, outcome.ExecutedChildren, receipts.executionRows)
+					}
+				case "native-child-wc":
+					if outcome.ExecutedChildren != 1 || !strings.Contains(outcome.Stdout, "100") {
+						t.Fatalf("%s unexpected wc outcome: children=%d stdout=%q", c.name, outcome.ExecutedChildren, outcome.Stdout)
 					}
 				case "loop-9999-iterations":
 					// The 9,999-iteration loop dispatches 2 real children (cat words.txt and echo $n)
@@ -394,15 +426,28 @@ func checkResourceCeilings(t *testing.T, f *perfFixture, cases []resourceCeiling
 				if c.name != "sort-spill-8MiB" && spillsCreated != 0 {
 					t.Fatalf("%s unexpectedly created %d sort spill files", c.name, spillsCreated)
 				}
-			} else if !strings.Contains(out, c.wantError) && (err == nil || !strings.Contains(err.Error(), c.wantError)) {
-				t.Fatalf("%s: want %s, got err=%v out=%s", c.name, c.wantError, err, out)
+			} else {
+				if len(out) > 0 && out[0] == '{' {
+					_ = json.Unmarshal([]byte(out), &outcome)
+				}
+				if !strings.Contains(out, c.wantError) && (err == nil || !strings.Contains(err.Error(), c.wantError)) {
+					t.Fatalf("%s: want %s, got err=%v out=%s", c.name, c.wantError, err, out)
+				}
+			}
+			var receipts programReceiptCounts
+			if outcome.ProgramID != "" {
+				receipts = f.receiptCounts(t, outcome.ProgramID)
 			}
 			if active := f.Background.ActiveJobs(f.Session); len(active) != 0 {
 				t.Fatalf("%s leaked %d active background jobs", c.name, len(active))
 			}
 			for _, sub := range []string{"command-spills", ".painted-wolf-sort-spills"} {
 				spillsDir := filepath.Join(f.ScratchDir, sub)
-				if entries, readErr := os.ReadDir(spillsDir); readErr == nil && len(entries) != 0 {
+				entries, readErr := os.ReadDir(spillsDir)
+				if readErr != nil && !os.IsNotExist(readErr) {
+					t.Fatalf("%s read spills dir %s: %v", c.name, spillsDir, readErr)
+				}
+				if len(entries) != 0 {
 					t.Fatalf("%s left %d spill entries in %s", c.name, len(entries), spillsDir)
 				}
 			}

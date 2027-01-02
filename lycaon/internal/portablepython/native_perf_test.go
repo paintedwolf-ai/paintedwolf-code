@@ -88,6 +88,8 @@ type workbookBenchReceipt struct {
 	GOARCH             string                              `json:"goarch"`
 	GoVersion          string                              `json:"go_version"`
 	Revision           string                              `json:"revision"`
+	GitDirty           *bool                               `json:"git_dirty,omitempty"`
+	HostID             string                              `json:"host_id,omitempty"`
 	RequestedBackend   string                              `json:"requested_backend"`
 	DefaultBackendUsed bool                                `json:"default_backend_used"`
 	SelectedBackend    string                              `json:"selected_backend"`
@@ -518,6 +520,20 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 		engineSHA = rtInfo.NativeEngine.LibrarySHA256
 	}
 
+	hostID := strings.TrimSpace(os.Getenv("PW_PERF_HOST_ID"))
+	if hostID == "" {
+		if hn, err := os.Hostname(); err == nil && strings.TrimSpace(hn) != "" {
+			sum := sha256.Sum256([]byte(hn))
+			hostID = hex.EncodeToString(sum[:8])
+		}
+	}
+	var gitDirty *bool
+	if rawDirty := strings.TrimSpace(os.Getenv("PW_PERF_GIT_DIRTY")); rawDirty != "" {
+		if parsed, err := strconv.ParseBool(rawDirty); err == nil {
+			gitDirty = &parsed
+		}
+	}
+
 	receipt := workbookBenchReceipt{
 		SchemaVersion:      "portable-python.py06-perf/v1",
 		RecordedAt:         time.Now().UTC().Format(time.RFC3339),
@@ -527,6 +543,8 @@ func TestPY06NativePerfWorkbookMatrix(t *testing.T) {
 		GOARCH:             runtime.GOARCH,
 		GoVersion:          runtime.Version(),
 		Revision:           strings.TrimSpace(os.Getenv("PW_PERF_REVISION")),
+		GitDirty:           gitDirty,
+		HostID:             hostID,
 		RequestedBackend:   rawBackend,
 		DefaultBackendUsed: defaultBackendUsed,
 		SelectedBackend:    string(rtInfo.Backend),

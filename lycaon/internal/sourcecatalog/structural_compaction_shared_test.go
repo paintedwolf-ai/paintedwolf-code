@@ -1,11 +1,13 @@
 package sourcecatalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +28,18 @@ func seedDummySegments(t *testing.T, dir string, dst map[uint32]*structuralSegme
 		entry.refs.Store(1)
 		dst[id] = entry
 	}
+}
+
+// awaitFirstCheckpoint returns once the checkpoint that the first publication
+// starts in the background has ended, or the next one is minutes away. Until
+// then that checkpoint could compact segments a test adds to the head.
+func awaitFirstCheckpoint(t *testing.T, store *indexStore) {
+	t.Helper()
+	testutil.WaitFor(t, "first checkpoint ends", func() bool {
+		store.checkpoint.mu.Lock()
+		defer store.checkpoint.mu.Unlock()
+		return store.checkpoint.done == nil || time.Now().Before(store.checkpoint.nextWrite)
+	})
 }
 
 // holdAllButOneCatalogConnection reserves every Catalog descriptor slot except
@@ -71,6 +85,7 @@ func TestConcurrentDirectoryReadsShareSingleCompactionAcrossSegmentBound(t *test
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -146,6 +161,7 @@ func TestSharedCompactionWaiterAndStarterCancelDoNotAbortOtherWaiters(t *testing
 
 	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
 	store.mu.Lock()
 	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
 	store.mu.Unlock()
@@ -241,6 +257,7 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 
 			store, err := catalog.Trees.indexStore(t.Context(), "project", root)
 			testutil.FailErr(t, "resolve index store", err)
+			awaitFirstCheckpoint(t, store)
 			store.mu.Lock()
 			seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, tc.headSegments)
 			expected := store.structure.id
@@ -272,5 +289,288 @@ func TestOversizedBuilderTerminatesInsteadOfLooping(t *testing.T) {
 				t.Fatalf("compacted head triggered redundant head compaction: lastCompacted=%d want %d", store.compaction.lastCompactedGen(), expected)
 			}
 		})
+	}
+}
+
+type compactionPublication struct {
+	catalog *Catalog
+	root    Root
+	store   *indexStore
+	pin     *GenerationPin
+}
+
+func newCompactionPublication(t *testing.T) compactionPublication {
+	t.Helper()
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	testutil.FailErr(t, "create dir-b", os.Mkdir(filepath.Join(rootPath, "dir-b"), 0o700))
+	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "dir-b", "marker.txt"), []byte("ok"), 0o600))
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	awaitFirstCheckpoint(t, store)
+	store.mu.Lock()
+	seedDummySegments(t, filepath.Dir(store.structureFile), store.structure.segments, maxPublishedSegments)
+	store.mu.Unlock()
+
+	pin, err := store.retainGeneration(headGeneration, true)
+	testutil.FailErr(t, "retain head", err)
+	return compactionPublication{catalog: catalog, root: root, store: store, pin: pin}
+}
+
+func (p compactionPublication) startCandidate(ctx context.Context) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		packed, err := p.store.compaction.compactCandidate(ctx, p.store, p.pin.value)
+		if packed != nil {
+			packed.close()
+		}
+		done <- err
+	}()
+	return done
+}
+
+func (p compactionPublication) startPublisher(t *testing.T) <-chan error {
+	t.Helper()
+	testutil.WaitFor(t, "compaction flight registers before publication", func() bool {
+		p.store.compaction.mu.Lock()
+		defer p.store.compaction.mu.Unlock()
+		return p.store.compaction.active != nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.catalog.Directories.ObserveDirectory(t.Context(), "project", p.root, "dir-b", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		done <- err
+	}()
+	return done
+}
+
+// awaitJoined returns once the publisher waits for the running compaction, or has ended without it.
+func (p compactionPublication) awaitJoined(t *testing.T, publisher <-chan error) {
+	t.Helper()
+	stacks := make([]byte, 4<<20)
+	testutil.WaitFor(t, "publisher joins the running compaction", func() bool {
+		return len(publisher) > 0 ||
+			bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("(*sharedCompaction).compactHead("))
+	})
+}
+
+func (p compactionPublication) requirePublishedMarker(t *testing.T) {
+	t.Helper()
+	nav, err := p.catalog.Directories.OpenNavigation(t.Context(), "project", p.root)
+	testutil.FailErr(t, "open navigation", err)
+	defer func() { _ = nav.Close() }()
+	entry, err := nav.Entry(t.Context(), "dir-b/marker.txt")
+	testutil.FailErr(t, "read dir-b marker", err)
+	if entry.Path != "dir-b/marker.txt" {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
+func exhaustCatalogConnections() func() {
+	var held []*descriptors.Lease
+	for {
+		lease, ok := descriptors.Process().TryAcquire(descriptors.Catalog, descriptors.PrimaryConnectionSlots)
+		if !ok {
+			break
+		}
+		held = append(held, lease)
+	}
+	released := false
+	return func() {
+		if released {
+			return
+		}
+		released = true
+		for _, lease := range held {
+			lease.Release()
+		}
+	}
+}
+
+// releaseBeforeRetry lets a blocked compaction fail without connections and
+// gives them back before its waiters can retry. A failed compaction needs the
+// compaction mutex, held here, to end its flight. The frame names the deferred
+// function that ends it, so a compaction still at work does not match.
+func releaseBeforeRetry(t *testing.T, store *indexStore, frame string, unblock, releaseConnections func()) {
+	t.Helper()
+	store.compaction.mu.Lock()
+	defer store.compaction.mu.Unlock()
+	unblock()
+	testutil.WaitForMutexWaiter(t, "failed compaction ends its flight", frame, func() bool { return false })
+	releaseConnections()
+}
+
+func TestSharedCompactionCandidateIsolationAndSharedFailure(t *testing.T) {
+	t.Run("candidate_cancel_does_not_fail_waiter_publication", func(t *testing.T) {
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
+
+		// The candidate registers before acquiring the store lock to start copying.
+		publication.store.mu.Lock()
+		candCtx, candCancel := context.WithCancel(t.Context())
+		defer candCancel()
+		candDone := publication.startCandidate(candCtx)
+		pubDone := publication.startPublisher(t)
+
+		candCancel()
+		publication.store.mu.Unlock()
+
+		if cerr := <-candDone; !errors.Is(cerr, context.Canceled) {
+			t.Fatalf("compactCandidate err = %v, want context.Canceled", cerr)
+		}
+		if perr := <-pubDone; perr != nil {
+			t.Fatalf("waiter B publication err = %v, want nil after caller A canceled candidate", perr)
+		}
+		publication.requirePublishedMarker(t)
+	})
+
+	t.Run("candidate_over_limit_does_not_fail_waiter_publication", func(t *testing.T) {
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
+		releaseAll := exhaustCatalogConnections()
+		defer releaseAll()
+
+		publication.store.mu.Lock()
+		candDone := publication.startCandidate(t.Context())
+		pubDone := publication.startPublisher(t)
+
+		testutil.WaitForMutexWaiter(t, "publisher waits for the store", "(*Directories).", func() bool { return len(pubDone) > 0 })
+		releaseBeforeRetry(t, publication.store, "(*sharedCompaction).compactCandidate.func", publication.store.mu.Unlock, releaseAll)
+
+		if cerr := <-candDone; !errors.Is(cerr, descriptors.ErrCapacity) {
+			t.Fatalf("real compactCandidate err = %v, want descriptors.ErrCapacity", cerr)
+		}
+
+		if perr := <-pubDone; perr != nil {
+			t.Fatalf("waiter B publication err = %v, want nil after caller A candidate hit limit", perr)
+		}
+		publication.requirePublishedMarker(t)
+	})
+
+	t.Run("checkpoint_failure_does_not_fail_publisher", func(t *testing.T) {
+		publication := newCompactionPublication(t)
+		defer publication.pin.Release()
+		releaseAll := exhaustCatalogConnections()
+		defer releaseAll()
+
+		store := publication.store
+		// Freeze publication so checkpoint compaction starts and blocks before
+		// attempting to open its workspace, allowing the publisher to join it.
+		thaw, err := store.freezeStructurePublication(t.Context())
+		testutil.FailErr(t, "freeze publication", err)
+		thawed := false
+		defer func() {
+			if !thawed {
+				thaw()
+			}
+		}()
+
+		cpDone := make(chan error, 1)
+		go func() {
+			retPin, cpErr := store.compaction.compact(t.Context(), store, publication.pin, false)
+			if retPin != nil {
+				retPin.Release()
+			}
+			cpDone <- cpErr
+		}()
+		pubDone := publication.startPublisher(t)
+
+		publication.awaitJoined(t, pubDone)
+		thawed = true
+		releaseBeforeRetry(t, store, "(*sharedCompaction).startLocked.func1.", thaw, releaseAll)
+
+		if cpErr := <-cpDone; !errors.Is(cpErr, descriptors.ErrCapacity) {
+			t.Fatalf("checkpoint compaction err = %v, want descriptors.ErrCapacity", cpErr)
+		}
+
+		if perr := <-pubDone; perr != nil {
+			t.Fatalf("publisher err = %v, want nil after checkpoint compaction failed", perr)
+		}
+		publication.requirePublishedMarker(t)
+	})
+
+	t.Run("shared_head_compaction_failure_reaches_all_waiters", func(t *testing.T) {
+		t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+		rootPath := t.TempDir()
+		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "marker.txt"), []byte("ok"), 0o600))
+
+		catalog := New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+		root := Root{ID: "root", Path: rootPath}
+		_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		testutil.FailErr(t, "observe root", err)
+
+		store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+		testutil.FailErr(t, "resolve index store", err)
+		pin, err := store.retainGeneration(headGeneration, true)
+		testutil.FailErr(t, "retain head", err)
+		// Force c.run to fail immediately with pagedview.ErrBudget.
+		pin.Generation = headGeneration - 1
+
+		var c sharedCompaction
+		c.mu.Lock()
+		flight := c.startLocked(t.Context(), store, pin, false, compactionHead)
+		c.mu.Unlock()
+
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				retPin, werr := c.await(t.Context(), store, flight)
+				if retPin != nil {
+					retPin.Release()
+				}
+				errs <- werr
+			}()
+		}
+		for range 2 {
+			if werr := <-errs; !errors.Is(werr, pagedview.ErrBudget) {
+				t.Fatalf("waiter on failed shared head compaction err = %v, want pagedview.ErrBudget", werr)
+			}
+		}
+	})
+}
+
+func TestSharedCompactionStartPanicClosesFlight(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	rootPath := t.TempDir()
+	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(rootPath, "marker.txt"), []byte("ok"), 0o600))
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	root := Root{ID: "root", Path: rootPath}
+	_, err := catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "observe root", err)
+
+	store, err := catalog.Trees.indexStore(t.Context(), "project", root)
+	testutil.FailErr(t, "resolve index store", err)
+	pin, err := store.retainGeneration(headGeneration, true)
+	testutil.FailErr(t, "retain head", err)
+
+	var c sharedCompaction
+	c.mu.Lock()
+	flight := c.startLocked(t.Context(), nil, pin, false, compactionHead)
+	c.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	retPin, err := c.await(ctx, store, flight)
+	if retPin != nil {
+		retPin.Release()
+	}
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("await after startLocked panic = %v, want compaction failure error", err)
+	}
+	c.mu.Lock()
+	active := c.active
+	c.mu.Unlock()
+	if active != nil {
+		t.Fatal("c.active remained set after startLocked panic")
 	}
 }

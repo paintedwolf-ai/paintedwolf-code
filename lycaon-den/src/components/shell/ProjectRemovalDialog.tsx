@@ -1,5 +1,10 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
-import type { ProjectRemovalAssessment, ProjectRemovalCheck, ProjectRemovalReason } from "../../api/types.ts";
+import type {
+  ProjectBackgroundProcess,
+  ProjectRemovalAssessment,
+  ProjectRemovalCheck,
+  ProjectRemovalReason,
+} from "../../api/types.ts";
 import { createModalFocusTrap } from "../../platform/interaction/modal-focus-trap.ts";
 import { formatBackgroundCommandWithChat } from "../../session/confirm-chat-delete.ts";
 import { chromeProps } from "../../styling/ui-chrome.ts";
@@ -12,6 +17,7 @@ import { PROJECT_REMOVAL_CHECK_STATE } from "../../api/vocab.generated.ts";
 
 type Review = {
   assessment: ProjectRemovalAssessment | null;
+  backgroundProcesses?: readonly ProjectBackgroundProcess[];
   projectName: string;
   onOpenRunning?: () => void;
   resolve: (ids: string[] | null) => void;
@@ -41,10 +47,11 @@ export function createProjectRemovalReview() {
       assessment: ProjectRemovalAssessment | null,
       projectName = "this project",
       onOpenRunning?: () => void,
+      backgroundProcesses?: readonly ProjectBackgroundProcess[],
     ): Promise<string[] | null> => {
       if (disposed) return Promise.resolve(null);
       return new Promise((resolve) => {
-        const request = { assessment, projectName, onOpenRunning, resolve };
+        const request = { assessment, backgroundProcesses, projectName, onOpenRunning, resolve };
         if (active) queue.push(request);
         else {
           active = request;
@@ -87,7 +94,13 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
     onEscape: () => props.review.settle(null),
   });
   return (
-    <Show when={props.review.pending()} keyed>{(request) => (
+    <Show when={props.review.pending()} keyed>{(request) => {
+      const backgroundProcesses = () =>
+        request.backgroundProcesses ?? request.assessment?.background_processes ?? [];
+      const backgroundUnknown = () => request.assessment
+        ? request.assessment.background_processes_state === PROJECT_REMOVAL_CHECK_STATE.UNKNOWN
+        : !request.backgroundProcesses;
+      return (
       <ResidentPortal mount={document.body}>
         <div class="den-dialog-backdrop">
           <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
@@ -97,32 +110,36 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
             role="dialog"
             aria-modal="true"
             aria-labelledby="project-removal-title"
+            aria-describedby="project-removal-history project-removal-commands project-removal-commands-unknown project-removal-extensions-unknown"
             data-testid="project-removal-dialog"
           >
             <header class="den-dialog__header" {...chromeProps()}>
               <h2 data-testid="delete-project" id="project-removal-title">Delete project</h2>
             </header>
             <Scrollport class="den-dialog__body">
-              <p class="den-dialog__hint">History and any unsaved draft workspace for <strong>{request.projectName}</strong> will be deleted. Attached folders stay on disk.</p>
+              <p id="project-removal-history" class="den-dialog__hint">History and any unsaved draft workspace for <strong>{request.projectName}</strong> will be deleted. Attached folders stay on disk.</p>
+              <Show when={backgroundProcesses().length}>{count => (
+                <div id="project-removal-commands" data-testid="project-removal-background-processes">
+                  <p class="den-dialog__hint">
+                    {count() === 1
+                      ? "1 background command is running in this project and will stop when the project is deleted:"
+                      : `${count()} background commands are running in this project and will stop when the project is deleted:`}
+                  </p>
+                  <ul class="den-dialog__hint">
+                    <For each={backgroundProcesses()}>{(proc) => (
+                      <li>{formatBackgroundCommandWithChat(proc)}</li>
+                    )}</For>
+                  </ul>
+                </div>
+              )}</Show>
+              <Show when={backgroundUnknown()}>
+                <p id="project-removal-commands-unknown" class="den-dialog__hint">Could not check whether background commands are running in this project. Any that are running will stop when the project is deleted.</p>
+              </Show>
               <Show
                 when={request.assessment}
-                fallback={<p class="den-dialog__hint" role="status">Extension references could not be assessed. All extensions will be kept.</p>}
+                fallback={<p id="project-removal-extensions-unknown" class="den-dialog__hint">Extension references could not be assessed. All extensions will be kept.</p>}
                 keyed
               >{(assessment) => <>
-                <Show when={assessment.background_processes?.length}>{count => (
-                  <div data-testid="project-removal-background-processes">
-                    <p class="den-dialog__hint">
-                      {count() === 1
-                        ? "1 background command is running in this project and will stop when the project is deleted:"
-                        : `${count()} background commands are running in this project and will stop when the project is deleted:`}
-                    </p>
-                    <ul class="den-dialog__hint">
-                      <For each={assessment.background_processes}>{(proc) => (
-                        <li>{formatBackgroundCommandWithChat(proc)}</li>
-                      )}</For>
-                    </ul>
-                  </div>
-                )}</Show>
                 <Show when={assessment.extensions.length > 0}>
                   <p class="den-dialog__hint">These extensions were installed from this project. They are shared across this device. Choose which to remove after the project is deleted.</p>
                   <For each={assessment.extensions}>{(pack, index) => (
@@ -159,7 +176,7 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
             </Scrollport>
             <footer class="den-dialog__footer">
               <div class="den-dialog__footer-end">
-                <Show when={request.onOpenRunning && (request.assessment?.background_processes?.length ?? 0) > 0}>
+                <Show when={request.onOpenRunning && backgroundProcesses().length > 0}>
                   <DenButton
                     variant="ghost"
                     data-testid="project-removal-open-running"
@@ -185,6 +202,7 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
           </div>
         </div>
       </ResidentPortal>
-    )}</Show>
+      );
+    }}</Show>
   );
 }

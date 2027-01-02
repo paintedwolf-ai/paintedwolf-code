@@ -64,7 +64,12 @@ def failed_family_checks(summary, output):
             for name, value in typed.items()
             if isinstance(value, dict) and ("asked" in value or "timed_out" in value)
         }
-        checks[slot] = {"failed_checks": result["failure_reasons"], "checkpoints": checkpoint_states}
+        observed = {
+            name: value
+            for name, value in {**typed, **receipt.get("independent_observation", {})}.items()
+            if isinstance(value, (bool, int))
+        }
+        checks[slot] = {"failed_checks": result["failure_reasons"], "checkpoints": checkpoint_states, "observed": observed}
     return checks
 
 
@@ -106,6 +111,25 @@ def run_batches(batches):
                 failures.append(str(error))
     if failures:
         raise AssertionError("\n".join(failures))
+
+
+class FailedFamilyTests(unittest.TestCase):
+    def test_a_failed_slot_names_what_it_observed_and_the_call_that_got_no_turn(self):
+        slot = "A02-07-scope-chat-revoked-reasks"
+        with tempfile.TemporaryDirectory() as output:
+            receipts = Path(output) / "receipts"
+            receipts.mkdir()
+            (receipts / f"{slot}.json").write_text(json.dumps({
+                "typed_result": {"grants_before_revoke": 1, "asked_after_revoke": False,
+                                 "call": {"asked": False, "timed_out": True, "plan_id": "plan"}},
+                "independent_observation": {"fixture_arrivals_delta": 0, "marker_path": "notes.txt"},
+            }))
+            checks = failed_family_checks({"failed_slots": [{"slot_id": slot, "failure_reasons": ["assertion_failed"]}]}, output)
+        self.assertEqual(checks[slot], {
+            "failed_checks": ["assertion_failed"],
+            "checkpoints": {"call": {"asked": False, "timed_out": True}},
+            "observed": {"grants_before_revoke": 1, "asked_after_revoke": False, "fixture_arrivals_delta": 0},
+        })
 
 
 def load_tests(loader, tests, pattern):

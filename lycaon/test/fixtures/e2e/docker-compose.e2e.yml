@@ -261,6 +261,7 @@ services:
       VITE_LYCAON_PROXY: "1"
       VITE_LYCAON_PROXY_TARGET: ${LYCAON_E2E_PROXY_TARGET:-http://sidecar:8787}
       LYCAON_E2E_FROZEN: "1"
+      TAURI_ENV_PLATFORM: ${TAURI_ENV_PLATFORM:-}
     command:
       - node
       - node_modules/vite/bin/vite.js

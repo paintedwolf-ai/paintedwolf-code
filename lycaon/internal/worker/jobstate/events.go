@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,7 +108,7 @@ func JobEvent(task api.WorkerTask) api.WorkerEvent {
 		WorkspaceKind:        task.WorkspaceKind,
 		Scope:                task.Scope,
 		WorkspacePreparation: task.WorkspacePreparation,
-		Result:               task.Result,
+		Result:               workerresults.PublicResult(task.Result),
 		Failure:              task.Failure,
 		Error:                task.Error,
 	}

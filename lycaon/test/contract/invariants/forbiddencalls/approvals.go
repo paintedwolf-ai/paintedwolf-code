@@ -2,6 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -15,9 +17,9 @@ var approvals = []invariants.Invariant{{
 	Claim:   "The approval face is computed only by plan construction, refacing and the checkpoint wire projection.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/hitl", "ApprovalPlan.RecommendedOptionID")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/hitl/approval_plan.go:NewApprovalPlanWithPathSubjects", Reason: "plan construction"},
-		{Key: "internal/hitl/checkpoint_wire.go:wireApprovalPlan", Reason: "checkpoint wire projection"},
-		{Key: "internal/hitl/approval_offers.go:refaceAfterFilter", Reason: "refacing after the option filter"},
+		{Call: "check", Finding: "violation", Key: "internal/hitl/approval_plan.go:NewApprovalPlanWithPathSubjects", Reason: "plan construction"},
+		{Call: "check", Finding: "violation", Key: "internal/hitl/checkpoint_wire.go:wireApprovalPlan", Reason: "checkpoint wire projection"},
+		{Call: "check", Finding: "violation", Key: "internal/hitl/approval_offers.go:(*ApprovalPlan).refaceAfterFilter", Reason: "refacing after the option filter"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
@@ -36,7 +38,7 @@ var approvals = []invariants.Invariant{{
 					}
 				}
 				if at != nil {
-					r.ReportAt(at.Pos(), f.Site(at.Pos()), "writes RecommendedOptionID outside approval plan construction")
+					r.ReportAt(at.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(at.Pos())}, "writes RecommendedOptionID outside approval plan construction")
 				}
 				return true
 			})
@@ -57,7 +59,7 @@ var approvals = []invariants.Invariant{{
 					return
 				}
 				if id, ok := r.Qualified(f, call.Fun); ok && id.Is(gate, "Posture") {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "gate.Posture(...) conversion carries an unchecked token; use gate.ParsePosture")
 				}
 			})
 		}
@@ -91,7 +93,7 @@ var approvals = []invariants.Invariant{{
 					}
 				}
 				if named["ProjectID"] && !named["ProjectDir"] {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "names a project without its folder, so the project's own rules do not count; a tool call takes its scope from ToolContext.ApprovalScope")
 				}
 				return true
 			})
@@ -108,8 +110,8 @@ var concurrency = []invariants.Invariant{{
 		invariants.Func("internal/coordinator/loopwake", "Admission.setDeps"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/coordinator/loopwake/admission.go:loopDeps", Reason: "reads under depsMu"},
-		{Key: "internal/coordinator/loopwake/admission.go:setDeps", Reason: "writes under depsMu"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/admission.go:(*Admission).loopDeps", Reason: "reads under depsMu"},
+		{Call: "check", Finding: "violation", Key: "internal/coordinator/loopwake/admission.go:(*Admission).setDeps", Reason: "writes under depsMu"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator/loopwake") {
@@ -121,7 +123,7 @@ var concurrency = []invariants.Invariant{{
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "deps" {
 						if id, ok := sel.X.(*ast.Ident); ok && id.Name == recv {
-							r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
+							r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos())}, "%s reads %s.deps directly; snapshot through %s.loopDeps()", fn.Name.Name, recv, recv)
 						}
 					}
 					return true
@@ -136,14 +138,14 @@ var isolation = []invariants.Invariant{{
 	Claim:   "Isolation codes come from the outcome registry's constants.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/policycode/codes.generated.go", Reason: "generated from the catalog and supplies the registry's code values"},
-		{Key: "internal/policycode/stock.generated.go", Reason: "generated from the catalog and lists every stock code"},
+		{Call: "check", Finding: "violation", Key: "internal/policycode/codes.generated.go", Reason: "generated from the catalog and supplies the registry's code values"},
+		{Call: "check", Finding: "violation", Key: "internal/policycode/stock.generated.go", Reason: "generated from the catalog and lists every stock code"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "SANDBOX_") || strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_") {
-					r.ReportAt(lit.Pos(), f.Rel, "isolation code %s outside internal/isolation/outcomes.go", value)
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "isolation code %s outside internal/isolation/outcomes.go", value)
 				}
 			})
 		}
@@ -153,8 +155,8 @@ var isolation = []invariants.Invariant{{
 	Claim:   "Approval verdicts stay silent handling or a human ask; the control plane and human rules are the only hard denies.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/gate", "Verdict"), invariants.Decl("internal/hitl", "ApprovalResult.Denied")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/settings/rule_gate.go:deniedByRules", Reason: "a human policy rule denies"},
-		{Key: "internal/settings/rule_gate.go:controlPlaneDenyResult", Reason: "the control plane is the one path-shaped hard deny"},
+		{Call: "check", Finding: "violation", Key: "internal/settings/rule_gate.go:deniedByRules", Reason: "a human policy rule denies"},
+		{Call: "check", Finding: "violation", Key: "internal/settings/rule_gate.go:controlPlaneDenyResult", Reason: "the control plane is the one path-shaped hard deny"},
 	},
 	Check: func(r *invariants.Run) {
 		gate := r.TypedPackage("internal/gate").Types
@@ -166,36 +168,60 @@ var isolation = []invariants.Invariant{{
 				}
 			}
 		}
-		r.Agree(
-			snib.Side{Name: "allowed verdicts", Items: invariants.ValuesAt(r.Declaration("internal/gate", "Verdict").Pos, []string{"Ask", "Silent"})},
+		r.ExactCoverage("agree_1", snib.Side{Name: "allowed verdicts", Items: invariants.ValuesAt(r.Declaration("internal/gate", "Verdict").Pos, []string{"Ask", "Silent"})},
 			snib.Side{Name: "gate.Verdict constants", Items: verdicts},
 		)
 		minted := map[string]bool{}
-		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok || invariants.TypeName(lit.Type) != "ApprovalResult" || !trueField(lit, "Denied") {
+		reportDeny := func(f *invariants.GoFile, pos token.Pos) {
+			site := f.Site(pos)
+			if minted[site] {
+				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: site + ":duplicate"}, "more than one hard deny")
+			}
+			minted[site] = true
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
+		}
+		for _, pkg := range r.TypedPackages("internal") {
+			syntax := pkg.Syntax()
+			for i, f := range pkg.Files {
+				ast.Inspect(syntax[i], func(n ast.Node) bool {
+					switch node := n.(type) {
+					case *ast.CompositeLit:
+						if isModuleType(pkg.Info.TypeOf(node), "internal/hitl", "ApprovalResult") && trueField(pkg.Info, node, "Denied") {
+							reportDeny(f, node.Pos())
+						}
+					case *ast.AssignStmt:
+						for idx, lhs := range node.Lhs {
+							sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+							if !ok || sel.Sel.Name != "Denied" || idx >= len(node.Rhs) {
+								continue
+							}
+							s := pkg.Info.Selections[sel]
+							if s != nil && isModuleType(s.Recv(), "internal/hitl", "ApprovalResult") && isConstTrue(pkg.Info, node.Rhs[idx]) {
+								reportDeny(f, node.Pos())
+							}
+						}
+					}
 					return true
-				}
-				site := f.Site(lit.Pos())
-				if minted[site] {
-					r.ReportAt(lit.Pos(), site+":duplicate", "more than one hard deny")
-				}
-				minted[site] = true
-				r.ReportAt(lit.Pos(), site, "ApprovalResult{Denied: true} outside human policy and control-plane enforcement")
-				return true
-			})
+				})
+			}
 		}
 	},
 }}
 
-// trueField reports a composite literal setting field to true.
-func trueField(lit *ast.CompositeLit, field string) bool {
+func isConstTrue(info *types.Info, expr ast.Expr) bool {
+	if tv, ok := info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.Bool {
+		return constant.BoolVal(tv.Value)
+	}
+	id, ok := ast.Unparen(expr).(*ast.Ident)
+	return ok && id.Name == "true"
+}
+
+// trueField reports a composite literal setting field to true (including constant-folded booleans).
+func trueField(info *types.Info, lit *ast.CompositeLit, field string) bool {
 	for _, elt := range lit.Elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == field {
-				value, ok := kv.Value.(*ast.Ident)
-				return ok && value.Name == "true"
+				return isConstTrue(info, kv.Value)
 			}
 		}
 	}
@@ -220,7 +246,7 @@ var bootRecovery = []invariants.Invariant{{
 					name := invariants.CalleeName(call)
 					if (strings.HasPrefix(name, "Recover") || strings.HasPrefix(name, "runRecover")) &&
 						!insideEntry(r, f, stack) {
-						r.ReportAt(call.Pos(), f.Site(call.Pos()), "calls %s inline; register a bootrecovery.Entry", name)
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "calls %s inline; register a bootrecovery.Entry", name)
 					}
 				}
 				stack = append(stack, n)
@@ -252,13 +278,13 @@ var person = []invariants.Invariant{{
 	Claim:   "Only admitted authorship falls back to the host's person; a decision uses people.Deciding and refuses without a caller.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/people", "Acting"), invariants.Func("internal/people", "Deciding")},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/session/store:sqlSessions.CreateWithStatus", Reason: "a root chat the host opens belongs to the host's person"},
-		{Key: "internal/session/store:sqlSessions.CreateReserved", Reason: "a reserved root chat uses the same admitted ownership as other root chats"},
-		{Key: "internal/session/transcript:Service.PromptAuthor", Reason: "a prompt without an admission receipt is authored by its request's caller"},
-		{Key: "internal/session/submissions:Service.admitPrompt", Reason: "a user prompt admission names its request's caller"},
-		{Key: "internal/editordoc:authorshipTracker.personActor", Reason: "editor transitions are authored by their client's person"},
-		{Key: "internal/sourceledger:Store.operationPerson", Reason: "user-origin source operations without an explicit person"},
-		{Key: "internal/projectsource:SourceMutationJournal.insertWith", Reason: "user file mutations journal their person"},
+		{Call: "check", Finding: "violation", Key: "internal/session/store:sqlSessions.CreateWithStatus", Reason: "a root chat the host opens belongs to the host's person"},
+		{Call: "check", Finding: "violation", Key: "internal/session/store:sqlSessions.CreateReserved", Reason: "a reserved root chat uses the same admitted ownership as other root chats"},
+		{Call: "check", Finding: "violation", Key: "internal/session/transcript:Service.PromptAuthor", Reason: "a prompt without an admission receipt is authored by its request's caller"},
+		{Call: "check", Finding: "violation", Key: "internal/session/submissions:Service.admitPrompt", Reason: "a user prompt admission names its request's caller"},
+		{Call: "check", Finding: "violation", Key: "internal/editordoc:authorshipTracker.personActor", Reason: "editor transitions are authored by their client's person"},
+		{Call: "check", Finding: "violation", Key: "internal/sourceledger:Store.operationPerson", Reason: "user-origin source operations without an explicit person"},
+		{Call: "check", Finding: "violation", Key: "internal/projectsource:SourceMutationJournal.insertWith", Reason: "user file mutations journal their person"},
 	},
 	Check: func(r *invariants.Run) {
 		acting := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/people", Name: "Acting"}
@@ -266,7 +292,7 @@ var person = []invariants.Invariant{{
 			f.Funcs(func(fn *ast.FuncDecl) {
 				key := f.Dir + ":" + invariants.FuncName(fn)
 				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
-					r.ReportAt(ref.Pos, key, "people.Acting credits the host's person outside admitted authorship")
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "people.Acting credits the host's person outside admitted authorship")
 				}, acting)
 			})
 		}
@@ -279,10 +305,10 @@ var person = []invariants.Invariant{{
 		invariants.Func("internal/api", "registerRootOperation"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/api/harness_control.go:registerHarnessRoutes", Reason: "harness control plane for driven test stacks"},
-		{Key: "internal/api/harness_preparation.go:registerHarnessPreparation", Reason: "harness preparation for driven test stacks"},
-		{Key: "internal/api/routes.go:registerV1Operation", Reason: "records the person action before dispatch"},
-		{Key: "internal/api/routes.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
+		{Call: "check", Finding: "violation", Key: "internal/api/harness_control.go:(*HarnessControl).registerHarnessRoutes", Reason: "harness control plane for driven test stacks"},
+		{Call: "check", Finding: "violation", Key: "internal/api/harness_preparation.go:(*HarnessPreparation).registerHarnessPreparation", Reason: "harness preparation for driven test stacks"},
+		{Call: "check", Finding: "violation", Key: "internal/api/routes.go:(*Server).registerV1Operation", Reason: "records the person action before dispatch"},
+		{Call: "check", Finding: "violation", Key: "internal/api/routes.go:registerRootOperation", Reason: "root-operations-are-reads checks the method of each supplied operation"},
 	},
 	Check: func(r *invariants.Run) {
 		decl := r.Declaration("internal/api", "Server.registerV1Operation")
@@ -292,7 +318,7 @@ var person = []invariants.Invariant{{
 			records = true
 		}, invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/api", Recv: "Server", Name: "recordPersonAction"})
 		if !records {
-			r.ReportAt(fn.Pos(), decl.File.Site(fn.Pos())+":record", "registerV1Operation must wrap every handler with recordPersonAction")
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: decl.File.Site(fn.Pos()) + ":record"}, "registerV1Operation must wrap every handler with recordPersonAction")
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
 			if f.Dir != "internal/api" {
@@ -300,7 +326,7 @@ var person = []invariants.Invariant{{
 			}
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if registersStateChangingRoute(r, f, call) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "registers a state-changing route outside registerV1Operation")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "registers a state-changing route outside registerV1Operation")
 				}
 			})
 		}
@@ -341,9 +367,9 @@ var person = []invariants.Invariant{{
 				}
 				op, ok := call.Args[1].(*ast.Ident)
 				if !ok {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "registerRootOperation takes a generated operation variable")
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "registerRootOperation takes a generated operation variable")
 				} else if methods[op.Name] != "GET" {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s is %q; root operations must be reads", op.Name, methods[op.Name])
+					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "%s is %q; root operations must be reads", op.Name, methods[op.Name])
 				}
 			}, registerRoot)
 		}

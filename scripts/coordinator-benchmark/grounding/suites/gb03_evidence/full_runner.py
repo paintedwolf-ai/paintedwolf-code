@@ -26,9 +26,11 @@ import pathlib
 import sys
 from typing import Any, Callable
 from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_results import evaluate_run_result, split_unavailable
 from grounding.suites.gb03_evidence.catalog import (
     GB03_FAMILY_IDS,
     GB03_FIXED_SLOTS,
+    SLOTS_BY_SELECTOR,
     V02_GENERATED_SPEC,
 )
 from .sidecar_support import (
@@ -113,9 +115,11 @@ class GB03WorkItem:
 
 def parse_families_arg(raw: str) -> tuple[str, ...]:
     """Parse and validate `--families` comma-separated list."""
-    if not raw or not raw.strip():
+    if not raw:
         return GB03_FAMILY_IDS
     parts = [p.strip().upper() for p in raw.split(",") if p.strip()]
+    if not parts:
+        raise ValueError("Empty GB03 family list")
     unknown = [p for p in parts if p not in GB03_FAMILY_IDS]
     if unknown:
         raise ValueError(f"Unknown GB03 family IDs: {unknown}; valid={GB03_FAMILY_IDS}")
@@ -135,6 +139,8 @@ def select_gb03_work_items(
     shards: int = 1,
 ) -> tuple[GB03WorkItem, ...]:
     """Deterministically enumerate and shard GB03 sidecar work items."""
+    if not families:
+        raise ValueError("Empty GB03 family list")
     if shards < 1:
         raise ValueError(f"shards must be >= 1, got {shards}")
     if shard < 0 or shard >= shards:
@@ -331,11 +337,18 @@ def run_gb03_full_sidecar(
                 divergences.append(div)
 
     per_family: dict[str, dict[str, int]] = {}
+    not_observable, unavailable = split_unavailable(
+        [rep for rep in slots_report if rep.get("status") == "unavailable"], SLOTS_BY_SELECTOR,
+    )
+    not_observable_slots = [str(rep["selector"]) for rep in not_observable]
+    unavailable_slots = [str(rep["selector"]) for rep in unavailable]
     for rep in slots_report:
         fam = str(rep["family_id"])
-        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "divergences": 0})
+        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "not_observable": 0, "unavailable": 0, "divergences": 0})
         bucket["executed"] += 1
-        if rep.get("passed"):
+        if rep.get("status") == "unavailable":
+            bucket["not_observable" if rep["selector"] in not_observable_slots else "unavailable"] += 1
+        elif rep.get("passed"):
             bucket["passed"] += 1
         else:
             bucket["divergences"] += 1
@@ -359,16 +372,31 @@ def run_gb03_full_sidecar(
         "run_manifest": manifest.to_dict(),
         "executed_slots": len(slots_report),
         "passed_slots": sum(1 for r in slots_report if r.get("passed")),
+        "not_observable_count": len(not_observable_slots),
+        "not_observable_slots": not_observable_slots,
+        "unavailable_count": len(unavailable_slots),
+        "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "per_family": per_family,
         "slots": slots_report,
         "divergences": divergences,
-        "passed": len(divergences) == 0,
+        "observed": len(slots_report) > len(not_observable_slots) + len(unavailable_slots),
     }
+    summary["passed"], _ = _run_result(summary)
     (out_dir / "gb03-sidecar-summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
     return summary
+
+
+def _run_result(summary: dict[str, Any]) -> tuple[bool, int]:
+    return evaluate_run_result(
+        slot_count=int(summary["executed_slots"]),
+        passed_count=int(summary["passed_slots"]),
+        divergence_count=int(summary["divergence_count"]),
+        unavailable_count=int(summary["unavailable_count"]),
+        not_observable_count=int(summary["not_observable_count"]),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -402,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
         poll_timeout=args.poll_timeout,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "slots"}, indent=2, sort_keys=True))
-    return 0
+    _, exit_code = _run_result(summary)
+    return exit_code
 
 
 if __name__ == "__main__":

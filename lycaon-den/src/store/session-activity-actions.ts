@@ -307,8 +307,18 @@ export function reconcileBootstrapLlmCall(
     const alreadyTerminated = Boolean(callId && order.terminatedCallIds.includes(callId));
     const floorAdvances =
       snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq);
+    const restoresClearedAtEqualSeq =
+      !entry.llmTurn &&
+      order.highWaterSeq !== undefined &&
+      snapSeq !== undefined &&
+      snapSeq === order.highWaterSeq;
     if (!alreadyTerminated) {
-      if (order.highWaterSeq === undefined || (callSeq !== undefined && callSeq > order.highWaterSeq) || floorAdvances) {
+      if (
+        order.highWaterSeq === undefined ||
+        (callSeq !== undefined && callSeq > order.highWaterSeq) ||
+        floorAdvances ||
+        restoresClearedAtEqualSeq
+      ) {
         const prevCallId = entry.llmTurn?.callId?.trim();
         if (prevCallId && callId && prevCallId !== callId) {
           rememberTerminatedCallId(order, prevCallId);

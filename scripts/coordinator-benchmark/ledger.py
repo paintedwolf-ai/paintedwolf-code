@@ -89,7 +89,9 @@ def tool_results(facts, session_ids):
 def checkpoints(facts, session_ids):
     return [{'id': card['id'], 'session_id': session['id'], 'status': card['status'],
              'created_at': card['issued_at'], 'tool_call_id': card['tool_approval']['tool_call_id'],
-             'subject': card['tool_approval']['plan']['subject']['kind']}
+             'subject': card['tool_approval']['plan']['subject']['kind'],
+             **({'targets': card['tool_approval']['plan']['subject']['targets']}
+                if card['tool_approval']['plan']['subject'].get('targets') else {})}
             for session in facts['sessions'] if session['id'] in session_ids
             for card in session['checkpoints'] if card['kind'] == 'tool_approval']
 

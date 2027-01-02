@@ -16,7 +16,7 @@ import (
 func TestMirrorInputs(t *testing.T) {
 	const spec = "docs/openapi.yaml"
 	const types = "lycaon-den/src/api/types.ts"
-	const alias = "export type Session = components[\"schemas\"][\"Session\"];\n"
+	const alias = "export interface components {\n    schemas: {\n        Session: {};\n    };\n}\nexport type Session = components[\"schemas\"][\"Session\"];\n"
 	const config = "lycaon-den/shared/brand.ts"
 	const configNames = "const CONFIG_DIR_NAME = \"paintedwolf\";\n"
 	const client = "lycaon-den/src/notices/client-notices.generated.ts"
@@ -73,7 +73,7 @@ func TestMirrorInputs(t *testing.T) {
 			files:   map[string]string{"lycaon/config/packs/painted-wolf/platform/host/client-notices/retry.yaml": "title: Retry\n"},
 			valid:   "  retry: {\n  },\n",
 			invalid: "  retry: {\n  },\n  lost: {\n  },\n",
-			sites:   []invariants.Finding{{File: client, Line: 3, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_1", Name: "only_in_registered", File: client, Line: 3, Key: "lost"}},
 		},
 		{
 			name: "den-types-are-generated-only", input: types,
@@ -122,27 +122,29 @@ func TestResearchMirrorInputs(t *testing.T) {
 		{
 			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
 			valid: render(row, row), invalid: render(`{ id: "web", roles: ["results", "seeds"] }`, row),
-			sites: []invariants.Finding{{File: catalog, Line: 2, Key: "seeds"}},
+			sites: []invariants.Finding{{Call: "web_research_roles_web_research_catalog_web", Name: "only_in_registered", File: catalog, Line: 2, Key: "seeds"}},
 		},
 		{
 			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
 			valid: render(row, row), invalid: render(row, enabled),
-			sites: []invariants.Finding{{File: catalog, Line: 3, Key: "web"}},
+			sites: []invariants.Finding{{Call: "web_research_defaults_catalog_by_id", Name: "only_in_registered", File: catalog, Line: 3, Key: "web"}},
 		},
 		{
 			name: ruleName, input: catalog, files: map[string]string{providers: "providers: [{id: web, default_enabled: true}]\n"},
 			valid: render(enabled, enabled), invalid: render(row, enabled),
-			sites: []invariants.Finding{{File: providers, Line: 1, Key: "web"}},
+			sites: []invariants.Finding{{Call: "web_research_defaults_web_research_catalog", Name: "only_in_declared", File: providers, Line: 1, Key: "web"}},
 		},
 		{
 			name: ruleName, input: catalog, files: map[string]string{providers: yaml},
 			valid: render(row, row), invalid: render(row+`, { id: "extra", roles: ["results"] }`, row),
-			sites: []invariants.Finding{{File: catalog, Line: 2, Key: "extra"}},
+			sites: []invariants.Finding{{Call: "web_research_providers_web_research_catalog", Name: "only_in_registered", File: catalog, Line: 2, Key: "extra"}},
 		},
 	})
 	t.Run("duplicate provider", func(t *testing.T) {
 		rule := invariantstest.Bare(invariantstest.Rule(t, specsync.Family, ruleName))
 		tree := invariantstest.Fixture(t, map[string]string{providers: yaml, catalog: render(row+", "+row, row)})
-		invariantstest.Expect(t, invariants.Evaluate(tree, rule), invariantstest.Fails, 0)
+		res := invariants.Evaluate(tree, rule)
+		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, res.Violations, catalog, 2, 0, invariants.ID{Call: "web_research_providers_web_research_catalog", Finding: "duplicate_in_registered", Key: "web"})
 	})
 }

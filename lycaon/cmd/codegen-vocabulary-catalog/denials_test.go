@@ -15,6 +15,7 @@ terms:
 patterns:
   - pattern: ^old_([a-z]+)$
     hint: new_${1}
+  - pattern: ^(gone_a|gone_b)$
 `
 
 // Each mutation breaks one declared rule of the denial catalog; every one is refused.
@@ -26,6 +27,7 @@ func TestParseDenialsRefusesEveryBrokenRule(t *testing.T) {
 		"unknown key":                  {"default_hint: see docs", "default_hint: see docs\nextra: 1"},
 		"missing default hint":         {"default_hint: see docs", "default_hint: \"\""},
 		"unanchored pattern":           {"^old_([a-z]+)$", "old_([a-z]+)"},
+		"half anchored alternatives":   {"^(gone_a|gone_b)$", "^gone_a|gone_b$"},
 		"invalid pattern":              {"^old_([a-z]+)$", "^old_([a-z]+$"},
 		"id with argument":             {"id: legacy_term", "id: legacy_term:x"},
 		"empty id":                     {"id: legacy_term", "id: \"\""},

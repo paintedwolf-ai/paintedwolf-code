@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,14 +20,14 @@ import (
 func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 	setup := func(t *testing.T, name string) *workerFlow {
 		t.Helper()
-		f := newWorkerFlow(t, name)
-		f.seed("main.go", "package main\n")
-		overlayDir := filepath.Join(f.dir, settingsoverlay.DirName())
-		testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(overlayDir, 0o755))
-		testutil.FailErr(t, "write verify config", os.WriteFile(
-			filepath.Join(overlayDir, "verify.yaml"), []byte("test: \"true\"\n"), 0o600,
-		))
-		return f
+		return newWorkerFlow(t, name, func(dir string) {
+			testutil.FailErr(t, "seed main.go", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
+			overlayDir := filepath.Join(dir, settingsoverlay.DirName())
+			testutil.FailErr(t, "mkdir overlay dir", os.MkdirAll(overlayDir, 0o755))
+			testutil.FailErr(t, "write verify config", os.WriteFile(
+				filepath.Join(overlayDir, "verify.yaml"), []byte("test: \"true\"\n"), 0o600,
+			))
+		})
 	}
 
 	t.Run("checked", func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 		r1 := f.result("editor", 1)
 
 		raw := f.run("preview_overlay", map[string]any{"overlay_id": r1.ResultID})
-		var preview worker.OverlayToolResult
+		var preview tooloutput.OverlayToolResult
 		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
 		if preview.SourceEvidence == nil ||
 			preview.SourceEvidence.Status != workercompletion.EvidenceStatusSatisfied ||
@@ -80,7 +80,7 @@ func TestOverlayPreviewEvidenceUsesWorkspaceObservations(t *testing.T) {
 		r1 := f.result("editor", 1)
 
 		raw := f.run("preview_overlay", map[string]any{"overlay_id": r1.ResultID})
-		var preview worker.OverlayToolResult
+		var preview tooloutput.OverlayToolResult
 		testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(raw), &preview))
 		if preview.SourceEvidence == nil ||
 			preview.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet ||

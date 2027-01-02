@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 
 type manifestInsertTrace struct {
 	prepares, live, maximum int
+	succeeded               int
 	arguments               []int
 	entrySQL                string
 	afterExec               func()
@@ -77,8 +79,11 @@ func (s *manifestTraceStmt) ExecContext(ctx context.Context, args []driver.Named
 		s.trace.arguments = append(s.trace.arguments, len(args))
 	}
 	result, err := s.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
-	if s.entry && err == nil && s.trace.afterExec != nil {
-		s.trace.afterExec()
+	if s.entry && err == nil {
+		s.trace.succeeded++
+		if s.trace.afterExec != nil {
+			s.trace.afterExec()
+		}
 	}
 	return result, err
 }
@@ -185,11 +190,29 @@ func TestManifestMigrationBatchFailureAndCancellationRollBack(t *testing.T) {
 			} else {
 				entries[70].size = -1
 			}
-			if _, err := writeLayoutChunk(ctx, tx, insert, entries); err == nil {
+			_, writeErr := writeLayoutChunk(ctx, tx, insert, entries)
+			if writeErr == nil {
 				t.Fatal("interrupted conversion accepted")
 			}
-			if len(trace.arguments) == 0 {
-				t.Fatal("interruption did not exercise an already written batch")
+			if trace.succeeded != 1 {
+				t.Fatalf("succeeded batches before interruption = %d, want 1", trace.succeeded)
+			}
+			var writtenRows int
+			testutil.FailErr(t, "count rows written before rollback", tx.QueryRow(`SELECT COUNT(*) FROM source_manifest_entries`).Scan(&writtenRows))
+			if writtenRows != 64 {
+				t.Fatalf("rows written in first batch before rollback = %d, want 64", writtenRows)
+			}
+			if cancellation {
+				if !errors.Is(ctx.Err(), context.Canceled) || !errors.Is(writeErr, context.Canceled) {
+					t.Fatalf("cancellation variant: ctx.Err()=%v writeErr=%v, want context.Canceled", ctx.Err(), writeErr)
+				}
+			} else {
+				if ctx.Err() != nil {
+					t.Fatalf("constraint variant unexpectedly canceled context: %v", ctx.Err())
+				}
+				if errors.Is(writeErr, context.Canceled) || !strings.Contains(strings.ToLower(writeErr.Error()), "constraint") {
+					t.Fatalf("constraint variant error = %v, want SQLite constraint failure on second batch", writeErr)
+				}
 			}
 			testutil.FailErr(t, "close interrupted insert", insert.Close())
 			testutil.FailErr(t, "roll back whole conversion", tx.Rollback())

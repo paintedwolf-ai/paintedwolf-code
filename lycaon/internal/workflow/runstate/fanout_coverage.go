@@ -23,6 +23,15 @@ func taskLineageKey(task api.WorkerTask) string {
 	return "job:" + task.ID
 }
 
+// TaskLegKey names the leg a worker job belongs to within its run. A planned
+// leg keeps its name through every attempt, any other worker through every round.
+func TaskLegKey(task api.WorkerTask) string {
+	if work := strings.TrimSpace(task.WorkflowWorkID); work != "" {
+		return "work:" + task.WorkflowPhase + "/" + work
+	}
+	return taskLineageKey(task)
+}
+
 func FanoutCoverage(plan FanoutPlan, tasks []api.WorkerTask, phase string) []FanoutLegCoverage {
 	tasks = append([]api.WorkerTask(nil), tasks...)
 	sort.Slice(tasks, func(i, j int) bool {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,6 +58,13 @@ func loadConfig(root, path string) (fileConfig, error) {
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&cfg); err != nil {
+		return fileConfig{}, fmt.Errorf("decode config: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return fileConfig{}, errors.New("decode config: unexpected trailing JSON value")
+		}
 		return fileConfig{}, fmt.Errorf("decode config: %w", err)
 	}
 	return cfg, nil

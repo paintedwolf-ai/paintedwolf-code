@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/tools"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 )
 
@@ -14,14 +14,17 @@ import (
 func TestMultiRootDisclosureCommandCwdIsTheOnlyRootSelector(t *testing.T) {
 	exec := toolfixture.ContractToolExecutor(t)
 	for _, rootCount := range []int{0, 1, 2, 3} {
-		metas := tools.ListToolsForProfile(context.Background(), exec.Metadata, platform.ToolFilter{
+		metas, err := exec.Metadata.List(context.Background(), platform.ToolFilter{
 			ProfileID:        "implement",
 			ProjectRootCount: rootCount,
 		})
+		contractcheck.FailErr(t, "list tools for implement profile", err)
+		commandCount := 0
 		for _, meta := range metas {
 			if meta.Name != "command" {
 				continue
 			}
+			commandCount++
 			props, _ := meta.ArgsSchema["properties"].(map[string]any)
 			if props == nil {
 				t.Fatalf("command schema properties missing at root count %d", rootCount)
@@ -37,6 +40,9 @@ func TestMultiRootDisclosureCommandCwdIsTheOnlyRootSelector(t *testing.T) {
 			if !strings.Contains(desc, "@label") {
 				t.Fatalf("command cwd description must teach @label addressing, got %q", desc)
 			}
+		}
+		if commandCount != 1 {
+			t.Fatalf("root count %d: found %d command tool entries, want 1", rootCount, commandCount)
 		}
 	}
 }

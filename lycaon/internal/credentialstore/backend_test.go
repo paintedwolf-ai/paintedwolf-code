@@ -141,7 +141,16 @@ func TestVaultSerializesConcurrentWriters(t *testing.T) {
 	final, err := left.Snapshot()
 	testutil.FailErr(t, "snapshot", err)
 	if len(final.Values) != 40 {
-		t.Fatalf("stored credentials = %d", len(final.Values))
+		t.Fatalf("stored credentials = %d, want 40", len(final.Values))
+	}
+	for i := range 20 {
+		wantVal := fmt.Sprintf("value-%02d", i)
+		for _, prefix := range []string{"left", "right"} {
+			key := fmt.Sprintf("%s-%02d", prefix, i)
+			if got, ok := final.Values[key]; !ok || got != wantVal {
+				t.Fatalf("final.Values[%q] = %q (ok=%v), want %q", key, got, ok, wantVal)
+			}
+		}
 	}
 }
 

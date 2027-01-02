@@ -291,9 +291,10 @@ func (b *brokenCommit) Open(ctx context.Context, path string, ro bool) (*Lease, 
 	if err != nil {
 		return nil, err
 	}
-	l.Publish = func(_ context.Context, _ int64, commit func() error) error {
-		defer b.stop()
-		return errors.Join(os.Remove(l.Path+"-journal"), commit())
+	l.Publish = func(ctx context.Context, _ int64, commit func() error) error {
+		err := errors.Join(os.Remove(l.Path+"-journal"), commit())
+		b.stop()
+		return errors.Join(err, ctx.Err())
 	}
 	return l, nil
 }
@@ -325,4 +326,75 @@ func TestStopNeverHidesAnUncertainCommit(t *testing.T) {
 			})
 		})
 	}
+}
+
+type latePublish struct {
+	*testHost
+	publish func(ctx context.Context) error
+}
+
+func (p *latePublish) Open(ctx context.Context, path string, ro bool) (*Lease, error) {
+	l, err := p.testHost.Open(ctx, path, ro)
+	if err != nil {
+		return nil, err
+	}
+	l.Publish = func(ctx context.Context, _ int64, _ func() error) error {
+		return p.publish(ctx)
+	}
+	return l, nil
+}
+
+// A statement's own error after the deadline stays its real kind without a
+// hardening.Limit; a statement genuinely stopped by the deadline still names
+// the time limit.
+func TestStatementOwnErrorAfterDeadlineKeepsItsKind(t *testing.T) {
+	t.Run("own error after deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
+			in := Invocation{
+				Broker: &latePublish{
+					testHost: h,
+					publish: func(ctx context.Context) error {
+						<-ctx.Done()
+						return os.ErrPermission
+					},
+				},
+				Budget:      h,
+				OperationID: "write-own-error",
+				Args:        []string{mainPath, "INSERT INTO saved VALUES(1)"},
+			}
+			_, err := Run(t.Context(), in)
+			var limit *hardening.Limit
+			if errors.As(err, &limit) {
+				t.Fatalf("own error after deadline unexpectedly carries limit %v: %v", limit, err)
+			}
+			if Kind(err) != Unreadable {
+				t.Fatalf("own error after deadline kind = %q, want %q (err=%v)", Kind(err), Unreadable, err)
+			}
+		})
+	})
+
+	t.Run("statement stopped by deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := graphHost(t)
+			invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE saved(n)")
+			in := Invocation{
+				Broker: &latePublish{
+					testHost: h,
+					publish: func(ctx context.Context) error {
+						<-ctx.Done()
+						return ctx.Err()
+					},
+				},
+				Budget:      h,
+				OperationID: "write-stopped-by-deadline",
+				Args:        []string{mainPath, "INSERT INTO saved VALUES(1)"},
+			}
+			_, err := Run(t.Context(), in)
+			if !endedBy(err, timeLimit) {
+				t.Fatalf("statement stopped by deadline: err=%v kind=%q, want timeLimit + %q", err, Kind(err), BudgetExceeded)
+			}
+		})
+	})
 }

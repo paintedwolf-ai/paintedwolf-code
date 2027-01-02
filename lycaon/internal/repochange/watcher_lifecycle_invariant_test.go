@@ -2,9 +2,11 @@ package repochange
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -155,13 +157,14 @@ func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T
 	mu.Lock()
 	paths = nil
 	mu.Unlock()
-	testutil.FailErr(t, "write after remount", os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("after"), 0o644))
-	testutil.WaitFor(t, "post-remount write observed", func() bool {
+	AwaitReport(t, "post-remount write observed", func(attempt int) {
+		testutil.FailErr(t, "write after remount", os.WriteFile(filepath.Join(root, fmt.Sprintf("recovered-%d.txt", attempt)), []byte("after"), 0o644))
+	}, func() bool {
 		ResetDebouncerForTest(t.Context())
 		mu.Lock()
 		defer mu.Unlock()
-		return slices.Contains(paths, "recovered.txt")
-	})
+		return slices.ContainsFunc(paths, func(path string) bool { return strings.HasPrefix(path, "recovered-") })
+	}, func() string { return fmt.Sprintf("coverage=%+v", reg.Coverage(root)) })
 }
 
 func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
@@ -234,13 +237,14 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	mu.Lock()
 	paths = nil
 	mu.Unlock()
-	testutil.FailErr(t, "write after mountpoint remount", os.WriteFile(filepath.Join(root, "post-remount.txt"), []byte("live"), 0o644))
-	testutil.WaitFor(t, "post-remount mountpoint write observed", func() bool {
+	AwaitReport(t, "post-remount mountpoint write observed", func(attempt int) {
+		testutil.FailErr(t, "write after mountpoint remount", os.WriteFile(filepath.Join(root, fmt.Sprintf("post-remount-%d.txt", attempt)), []byte("live"), 0o644))
+	}, func() bool {
 		ResetDebouncerForTest(t.Context())
 		mu.Lock()
 		defer mu.Unlock()
-		return slices.Contains(paths, "post-remount.txt")
-	})
+		return slices.ContainsFunc(paths, func(path string) bool { return strings.HasPrefix(path, "post-remount-") })
+	}, func() string { return fmt.Sprintf("coverage=%+v", reg.Coverage(root)) })
 }
 
 func TestMountOutageUsesTheUnderlyingMountTarget(t *testing.T) {

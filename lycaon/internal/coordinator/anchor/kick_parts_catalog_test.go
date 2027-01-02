@@ -137,6 +137,27 @@ func TestCatalogKicksThatListFoldersListCurrentOnes(t *testing.T) {
 			if !ok || !strings.Contains(text, "CURRENT_FOLDER") || strings.Contains(text, "QUEUED_FOLDER") {
 				t.Fatalf("delivered folders are not current:\n%s", text)
 			}
+
+			// Same root queued without a database reflects a database newly available at delivery.
+			kicksDB := &kick.KickEngine{}
+			kicksDB.SetPromptEngine(engine)
+			kicksDB.SetRootRows(func(_ context.Context, _, _ string, data map[string]any) {
+				data["after"] = []map[string]any{{
+					"id":       "root",
+					"label":    "SAME_FOLDER",
+					"variable": "SAME_FOLDER",
+					"database": map[string]any{"Operand": "$db_same", "Index": true},
+				}}
+			})
+			busDB := anchor.NewBus(kicksDB)
+			busDB.SetRegistry(reg)
+			busDB.Emit(t.Context(), "s1", binding.On, anchor.Envelope{Vars: folders("SAME_FOLDER")})
+			kicksDB.TakePendingKickIDUnless("s1", nil)
+			dbText, _, dbOK, err := kicksDB.RenderPendingNudge(t.Context(), "s1", kick.CoordinatorKickRenderContext{Reader: reader})
+			testutil.FailErr(t, "render queued kick with new database", err)
+			if !dbOK || !strings.Contains(dbText, "$db_same") || !strings.Contains(dbText, "Source index") {
+				t.Fatalf("delivered nudge did not reflect database newly available on same root:\n%s", dbText)
+			}
 		})
 	}
 	if listing == 0 {

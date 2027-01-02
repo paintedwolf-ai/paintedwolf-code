@@ -70,7 +70,7 @@ func configRootNamesMirror(r *invariants.Run) {
 		text := r.Text(path)
 		for _, needle := range needles {
 			if !strings.Contains(text, needle) {
-				r.ReportInput(snib.InputSite{File: path, Line: 1, Key: needle}, "%s does not spell %s", path, needle)
+				r.ReportInput(snib.InputSite{File: path, Line: 1, Key: needle}, invariants.ID{Call: "check", Finding: "violation", Key: needle}, "%s does not spell %s", path, needle)
 			}
 		}
 	}
@@ -97,11 +97,11 @@ func operationsDeclarePersonAction(r *invariants.Run) {
 			switch strings.ToUpper(method) {
 			case "GET", "HEAD", "OPTIONS":
 				if op.PersonAction != "" {
-					r.ReportInput(routeSite(r, path, method), "%s: a read is never recorded as a person action", label)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s: a read is never recorded as a person action", label)
 				}
 			default:
 				if op.PersonAction != "record" && op.PersonAction != "none" {
-					r.ReportInput(routeSite(r, path, method), "%s: declare x-person-action: record or none", label)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s: declare x-person-action: record or none", label)
 				}
 			}
 		}
@@ -137,7 +137,7 @@ func workflowVocabularyValidates(r *invariants.Run) {
 			if label == "the live export" {
 				file = vocabularySchemaPath
 			}
-			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: label}, "%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
+			r.ReportInput(snib.InputSite{File: file, Line: 1, Key: label}, invariants.ID{Call: "check", Finding: "violation", Key: label}, "%s does not satisfy %s: %v", label, vocabularySchemaPath, err)
 		}
 	}
 	var snapshot struct {
@@ -145,7 +145,7 @@ func workflowVocabularyValidates(r *invariants.Run) {
 	}
 	must(r, "decode "+vocabularyCatalogPath, json.Unmarshal(committed, &snapshot))
 	if len(snapshot.Entries) != len(entries) {
-		r.ReportInput(snib.InputSite{File: vocabularyCatalogPath, Line: 1, Key: "entries"}, "%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
+		r.ReportInput(snib.InputSite{File: vocabularyCatalogPath, Line: 1, Key: "entries"}, invariants.ID{Call: "check", Finding: "violation", Key: "entries"}, "%s holds %d entries, the export %d; regenerate it", vocabularyCatalogPath, len(snapshot.Entries), len(entries))
 	}
 }
 
@@ -164,22 +164,68 @@ func generatedClientNoticesMatch(r *invariants.Run) {
 	for _, m := range clientNoticeKey.FindAllStringSubmatchIndex(text, -1) {
 		generated = append(generated, snib.InputItem(invariants.TextSite(clientNoticesPath, text, m[2], text[m[2]:m[3]])))
 	}
-	r.Agree(snib.Side{Name: "client notice kinds", Items: kinds}, snib.Side{Name: "generated notices", Items: generated})
+	r.ExactCoverage("agree_1", snib.Side{Name: "client notice kinds", Items: kinds}, snib.Side{Name: "generated notices", Items: generated})
+}
+
+var (
+	denSchemaMember = regexp.MustCompile(`^        ([A-Za-z_][A-Za-z0-9_]*):`)
+	denSchemaNext   = regexp.MustCompile(`^    [a-zA-Z]`)
+	denSchemaAlias  = regexp.MustCompile(`(?m)^export type ([A-Za-z_][A-Za-z0-9_]*)\s*=\s*components\["schemas"\]\["([^"]+)"\];$`)
+)
+
+// denTypesSchemaAndAliases extracts eligible components.schemas identifiers and
+// flat exported schema aliases from generated Den wire types.
+func denTypesSchemaAndAliases(text string) (schemas []string, aliases [][2]string, offsets []int) {
+	inSchemas := false
+	for _, line := range strings.Split(text, "\n") {
+		if !inSchemas {
+			if line == "    schemas: {" {
+				inSchemas = true
+			}
+			continue
+		}
+		if denSchemaNext.MatchString(line) {
+			break
+		}
+		if m := denSchemaMember.FindStringSubmatch(line); m != nil {
+			schemas = append(schemas, m[1])
+		}
+	}
+	for _, m := range denSchemaAlias.FindAllStringSubmatchIndex(text, -1) {
+		aliases = append(aliases, [2]string{text[m[2]:m[3]], text[m[4]:m[5]]})
+		offsets = append(offsets, m[2])
+	}
+	return schemas, aliases, offsets
 }
 
 // Den's wire types come only from codegen: the generated file carries its
-// marker and flat aliases, and no hand mirror sits beside it.
+// marker and exact flat aliases for every eligible component schema, and no
+// hand mirror sits beside it.
 func denTypesAreGeneratedOnly(r *invariants.Run) {
 	text := r.Text(denTypesPath)
 	if !strings.Contains(text, denTypesMarker) {
-		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "marker"}, "%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
+		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "marker"}, invariants.ID{Call: "check", Finding: "violation", Key: "marker"}, "%s lacks %q; regenerate with ./task codegen:den-types", denTypesPath, denTypesMarker)
 	}
 	if !strings.Contains(text, `export type Session = components["schemas"]["Session"]`) {
-		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "Session"}, "%s lacks the flat Session alias codegen emits", denTypesPath)
+		r.ReportInput(snib.InputSite{File: denTypesPath, Line: 1, Key: "Session"}, invariants.ID{Call: "check", Finding: "violation", Key: "Session"}, "%s lacks the flat Session alias codegen emits", denTypesPath)
 	}
+	schemaNames, aliasPairs, aliasOffsets := denTypesSchemaAndAliases(text)
+	var schemaItems, aliasItems []snib.Item
+	for _, name := range schemaNames {
+		schemaItems = append(schemaItems, snib.InputItem(snib.InputSite{File: denTypesPath, Line: 1, Key: name}))
+	}
+	for i, pair := range aliasPairs {
+		site := invariants.TextSite(denTypesPath, text, aliasOffsets[i], pair[0])
+		if pair[0] != pair[1] {
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: "alias-mismatch:" + pair[0]}, "%s exports %s pointing to schema %q instead of %q", denTypesPath, pair[0], pair[1], pair[0])
+		}
+		aliasItems = append(aliasItems, snib.InputItem(site))
+	}
+	r.Expect(len(schemaItems), denTypesPath+" component schemas")
+	r.ExactCoverage("agree_den_aliases", snib.Side{Name: "eligible component schemas", Items: schemaItems}, snib.Side{Name: "exported flat aliases", Items: aliasItems})
 	for _, path := range r.Glob("lycaon-den/src/api/types*.ts") {
 		if path != denTypesPath && !strings.HasSuffix(path, ".test.ts") {
-			r.ReportInput(snib.InputSite{File: path, Key: path}, "%s mirrors wire types by hand beside %s", path, denTypesPath)
+			r.ReportInput(snib.InputSite{File: path, Key: path}, invariants.ID{Call: "check", Finding: "violation", Key: path}, "%s mirrors wire types by hand beside %s", path, denTypesPath)
 		}
 	}
 }
@@ -224,27 +270,27 @@ func apiErrorCodesMapToOneStatus(r *invariants.Run) {
 	vocab := apiErrorVocab(r)
 	for _, entry := range vocab {
 		if len(entry.Status) != 1 {
-			r.ReportInput(entry.Site, "%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
+			r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "%s declares %d statuses; exactly one is required", entry.ID, len(entry.Status))
 			continue
 		}
 		status := entry.Status[0]
 		if status < 400 || status > 599 {
-			r.ReportInput(entry.Site, "%s declares non-error status %d", entry.ID, status)
+			r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "%s declares non-error status %d", entry.ID, status)
 		}
 		if got := wire.ApiErrorCode(entry.ID).HTTPStatus(); got != status {
-			r.ReportInput(entry.Site, "%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
+			r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "%s: generated HTTPStatus() = %d, the vocabulary says %d", entry.ID, got, status)
 		}
 		if status == 404 && entry.ID != "not_found" && !strings.HasSuffix(entry.ID, "_not_found") {
-			r.ReportInput(entry.Site, "%s answers 404 but is not named <resource>_not_found", entry.ID)
+			r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "%s answers 404 but is not named <resource>_not_found", entry.ID)
 		}
 		for _, key := range entry.Keys {
 			if key == "deprecated" || key == "successor" {
-				r.ReportInput(entry.Site, "%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
+				r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "%s carries %s; retired codes are deleted, not deprecated", entry.ID, key)
 			}
 		}
 	}
 	if len(vocab) != len(wire.AllApiErrorCodeValues()) {
-		r.ReportInput(snib.InputSite{File: apiErrorVocabPath, Line: 1, Key: "values"}, "the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
+		r.ReportInput(snib.InputSite{File: apiErrorVocabPath, Line: 1, Key: "values"}, invariants.ID{Call: "check", Finding: "violation", Key: "values"}, "the vocabulary lists %d codes but Go declares %d", len(vocab), len(wire.AllApiErrorCodeValues()))
 	}
 }
 
@@ -253,7 +299,7 @@ var snakeCode = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 func apiErrorCodesAreSnakeCase(r *invariants.Run) {
 	for _, entry := range apiErrorVocab(r) {
 		if !snakeCode.MatchString(entry.ID) {
-			r.ReportInput(entry.Site, "error code %q is not lowercase snake_case", entry.ID)
+			r.ReportInput(entry.Site, invariants.ID{Call: "check", Finding: "violation", Key: entry.Site.Key}, "error code %q is not lowercase snake_case", entry.ID)
 		}
 	}
 }
@@ -277,7 +323,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		rust = append(rust, snakeCase(v[1]))
 	}
 	if !slices.Equal(rust, want) {
-		r.ReportInput(invariants.TextSite(rustStartupPath, r.Text(rustStartupPath), strings.Index(r.Text(rustStartupPath), enum[0]), "StartupPhase"), "Rust startup phases %v, want %v", rust, want)
+		r.ReportInput(invariants.TextSite(rustStartupPath, r.Text(rustStartupPath), strings.Index(r.Text(rustStartupPath), enum[0]), "StartupPhase"), invariants.ID{Call: "check", Finding: "violation", Key: "StartupPhase"}, "Rust startup phases %v, want %v", rust, want)
 	}
 	list := regexp.MustCompile(`(?s)ENGINE_STARTUP_PHASES = \[(.*?)\] as const`).FindStringSubmatch(r.Text(tsStartupPath))
 	if list == nil {
@@ -288,7 +334,7 @@ func startupPhasesAgree(r *invariants.Run) {
 		ts = append(ts, q[1])
 	}
 	if visible := want[:len(want)-1]; !slices.Equal(ts, visible) {
-		r.ReportInput(invariants.TextSite(tsStartupPath, r.Text(tsStartupPath), strings.Index(r.Text(tsStartupPath), list[0]), "ENGINE_STARTUP_PHASES"), "TypeScript startup phases %v, want %v", ts, visible)
+		r.ReportInput(invariants.TextSite(tsStartupPath, r.Text(tsStartupPath), strings.Index(r.Text(tsStartupPath), list[0]), "ENGINE_STARTUP_PHASES"), invariants.ID{Call: "check", Finding: "violation", Key: "ENGINE_STARTUP_PHASES"}, "TypeScript startup phases %v, want %v", ts, visible)
 	}
 }
 
@@ -339,7 +385,7 @@ func webResearchCatalogMatchesDen(r *invariants.Run) {
 	if m := denProviderIDs.FindStringSubmatchIndex(den); m != nil {
 		ids = stringItems(webResearchCatalogPath, den, m[2], m[3])
 	}
-	r.Agree(snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: "WebResearchProviderId", Items: ids})
+	r.ExactCoverage("agree_2", snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: "WebResearchProviderId", Items: ids})
 	// The generator repeats every entry in a lookup table. Check the two
 	// collections independently so one cannot hide drift in the other.
 	start := strings.Index(den, "const WEB_RESEARCH_CATALOG")
@@ -368,11 +414,11 @@ func (want researchCatalog) check(r *invariants.Run, den, name string, start, en
 			got.roles[id] = nil
 		}
 	}
-	r.Agree(snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: name, Items: got.ids})
-	r.Agree(snib.Side{Name: "enabled providers", Items: want.defaults, AllowEmptyReason: optional}, snib.Side{Name: name + " enabled", Items: got.defaults, AllowEmptyReason: optional})
+	r.ExactCoverage(callIdent("web_research_providers", name), snib.Side{Name: "providers", Items: want.ids}, snib.Side{Name: name, Items: got.ids})
+	r.ExactCoverage(callIdent("web_research_defaults", name), snib.Side{Name: "enabled providers", Items: want.defaults, AllowEmptyReason: optional}, snib.Side{Name: name + " enabled", Items: got.defaults, AllowEmptyReason: optional})
 	for _, id := range sortedNames(want.roles) {
 		if roles, ok := got.roles[id]; ok {
-			r.Agree(snib.Side{Name: id + " roles", Items: want.roles[id]}, snib.Side{Name: name + " " + id + " roles", Items: roles})
+			r.ExactCoverage(callIdent("web_research_roles", name, id), snib.Side{Name: id + " roles", Items: want.roles[id]}, snib.Side{Name: name + " " + id + " roles", Items: roles})
 		}
 	}
 }
@@ -400,7 +446,7 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		want = append(want, snib.InputItem(snib.InputSite{File: row.File, Line: row.Child(r, "id").Node.Line, Key: topic.ID + ".json"}))
 		_, payload, ok := strings.Cut(topic.Payload, schemaRefPrefix)
 		if !ok {
-			r.ReportInput(snib.InputSite{File: row.File, Line: row.Node.Line, Key: topic.ID}, "topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
+			r.ReportInput(snib.InputSite{File: row.File, Line: row.Node.Line, Key: topic.ID}, invariants.ID{Call: "check", Finding: "violation", Key: topic.ID}, "topic %s has payload ref %q outside %s", topic.ID, topic.Payload, schemaRefPrefix)
 			continue
 		}
 		var schema struct {
@@ -410,13 +456,13 @@ func eventSchemasFollowTopics(r *invariants.Run) {
 		path := eventSchemasDir + "/" + topic.ID + ".json"
 		must(r, "decode "+path, json.Unmarshal(r.Bytes(path), &schema))
 		if wantRef := "../../openapi/components/schemas/" + topic.Payload; schema.Title != payload || schema.Ref != wantRef {
-			r.ReportInput(snib.InputSite{File: path, Line: 1, Key: topic.ID}, "%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
+			r.ReportInput(snib.InputSite{File: path, Line: 1, Key: topic.ID}, invariants.ID{Call: "check", Finding: "violation", Key: topic.ID}, "%s has title %q and $ref %q, want %q and %q", path, schema.Title, schema.Ref, payload, wantRef)
 		}
 	}
 	for _, path := range r.Glob(eventSchemasDir + "/*.json") {
 		got = append(got, snib.InputItem(snib.InputSite{File: path, Key: strings.TrimPrefix(path, eventSchemasDir+"/")}))
 	}
-	r.Agree(snib.Side{Name: "event vocabulary", Items: want}, snib.Side{Name: "generated event schemas", Items: got})
+	r.ExactCoverage("agree_6", snib.Side{Name: "event vocabulary", Items: want}, snib.Side{Name: "generated event schemas", Items: got})
 }
 
 var quotedItem = regexp.MustCompile(`"([^"]+)"`)

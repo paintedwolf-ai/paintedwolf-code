@@ -22,3 +22,7 @@ func writePathXattrs(p string, xattrs map[string][]byte) error {
 	}
 	return fmt.Errorf("write xattrs on %q: %w", p, errors.ErrUnsupported)
 }
+
+func removePathXattr(p, name string) error {
+	return fmt.Errorf("remove xattr %q on %q: %w", name, p, errors.ErrUnsupported)
+}

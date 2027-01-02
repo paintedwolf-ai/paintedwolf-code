@@ -29,8 +29,10 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return s, false
 	case "command":
 		cmd := truncate(argStr(a, "command"), 48)
-		code := objInt(r, "ExitCode", "exit_code")
-		return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
+		if code, ok := toolExitCode(result); ok {
+			return "`" + cmd + "`" + dimDot(fmt.Sprintf("exit %d", code)), code != 0
+		}
+		return "`" + cmd + "`", false
 	case "grep":
 		return quoteArg(a, "pattern", "query") + dimDot(countLabel(r, "matches")), false
 	case "find":
@@ -86,8 +88,119 @@ func normalizeToolName(name string) string {
 	return n
 }
 
+const (
+	captureBodyRefPrefix = "[capture-body "
+	captureBodyRefSuffix = " — identical to its first appearance in this file]"
+	captureBodyDigestLen = 16
+	maxCaptureBodyRefs   = 4096
+)
+
+func isCaptureBodyDigest(digest string) bool {
+	if len(digest) != captureBodyDigestLen {
+		return false
+	}
+	for i := 0; i < len(digest); i++ {
+		c := digest[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func parseCaptureBodyFirst(s string) (body, digest string, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	idx := strings.LastIndex(trimmed, "\n"+captureBodyRefPrefix)
+	if idx < 0 || !strings.HasSuffix(trimmed, "]") {
+		return "", "", false
+	}
+	digest = trimmed[idx+len("\n"+captureBodyRefPrefix) : len(trimmed)-1]
+	if !isCaptureBodyDigest(digest) {
+		return "", "", false
+	}
+	return strings.TrimSpace(trimmed[:idx]), digest, true
+}
+
+func parseCaptureBodyRef(s string) (digest string, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	rest, hasPrefix := strings.CutPrefix(trimmed, captureBodyRefPrefix)
+	if !hasPrefix {
+		return "", false
+	}
+	digest, hasSuffix := strings.CutSuffix(rest, captureBodyRefSuffix)
+	if !hasSuffix || !isCaptureBodyDigest(digest) {
+		return "", false
+	}
+	return digest, true
+}
+
+type captureBodyResolver struct {
+	limit  int
+	bodies map[string]string
+	order  []string
+}
+
+func (r *captureBodyResolver) resolve(s string) string {
+	if body, digest, ok := parseCaptureBodyFirst(s); ok {
+		if r.bodies == nil {
+			r.bodies = make(map[string]string)
+		}
+		limit := r.limit
+		if limit <= 0 {
+			limit = maxCaptureBodyRefs
+		}
+		if _, exists := r.bodies[digest]; !exists {
+			if len(r.order) >= limit {
+				delete(r.bodies, r.order[0])
+				r.order = r.order[1:]
+			}
+			r.order = append(r.order, digest)
+		}
+		r.bodies[digest] = body
+		return body
+	}
+	if digest, ok := parseCaptureBodyRef(s); ok {
+		if body, found := r.bodies[digest]; found {
+			return body
+		}
+	}
+	return s
+}
+
+func expandCaptureBodyRefs(recs []LLMRecord) []LLMRecord {
+	if len(recs) == 0 {
+		return recs
+	}
+	var resolver captureBodyResolver
+	out := make([]LLMRecord, len(recs))
+	for i, rec := range recs {
+		if len(rec.Messages) > 0 {
+			msgs := make([]LLMMessage, len(rec.Messages))
+			for j, m := range rec.Messages {
+				text := messageText(m.Content)
+				if resolved := resolver.resolve(text); resolved != text {
+					if raw, err := json.Marshal(resolved); err == nil {
+						m.Content = raw
+					}
+				}
+				msgs[j] = m
+			}
+			rec.Messages = msgs
+		}
+		out[i] = rec
+	}
+	return out
+}
+
+func stripCaptureBodyTag(s string) string {
+	if body, _, ok := parseCaptureBodyFirst(s); ok {
+		return body
+	}
+	return strings.TrimSpace(s)
+}
+
 func parseObj(s string) map[string]any {
-	s = strings.TrimSpace(s)
+	s = stripCaptureBodyTag(s)
 	if !strings.HasPrefix(s, "{") {
 		return nil
 	}
@@ -125,13 +238,80 @@ func quoteArg(m map[string]any, keys ...string) string {
 	return "—"
 }
 
-func objInt(m map[string]any, keys ...string) int {
-	for _, k := range keys {
+func exitCodeFromObj(m map[string]any) (int, bool) {
+	for _, k := range []string{"ExitCode", "exit_code"} {
 		if v, ok := m[k].(float64); ok {
-			return int(v)
+			return int(v), true
 		}
 	}
-	return 0
+	return 0, false
+}
+
+func toolExitCode(result string) (int, bool) {
+	cleaned := stripCaptureBodyTag(stripToolTag(result))
+	if m := parseObj(cleaned); m != nil {
+		return exitCodeFromObj(m)
+	}
+	return scanTopLevelExitCode(cleaned)
+}
+
+// scanTopLevelExitCode reads a top-level "ExitCode" or "exit_code" integer from
+// a JSON object that was shortened before its closing brace.
+func scanTopLevelExitCode(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "{") {
+		return 0, false
+	}
+	dec := json.NewDecoder(strings.NewReader(s))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return 0, false
+	}
+	depth := 1
+	expectKey := true
+	var pendingKey string
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+				if depth == 2 {
+					pendingKey = ""
+					expectKey = false
+				}
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return 0, false
+				}
+				if depth == 1 {
+					expectKey = true
+				}
+			}
+			continue
+		}
+		if depth != 1 {
+			continue
+		}
+		if expectKey {
+			if key, ok := tok.(string); ok {
+				pendingKey = key
+			}
+			expectKey = false
+			continue
+		}
+		if pendingKey == "ExitCode" || pendingKey == "exit_code" {
+			if v, ok := tok.(float64); ok {
+				return int(v), true
+			}
+		}
+		pendingKey = ""
+		expectKey = true
+	}
 }
 
 func arrLen(m map[string]any, key string) (int, bool) {

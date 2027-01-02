@@ -168,6 +168,12 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 	}
 	if reason != "" {
 		out["paintedwolf.rejection_reason"] = reason
+		switch reason {
+		case "definition_changed":
+			out["paintedwolf.mcp_definition_changed"] = true
+		case "tool_removed":
+			out["paintedwolf.mcp_tool_removed"] = true
+		}
 	}
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true

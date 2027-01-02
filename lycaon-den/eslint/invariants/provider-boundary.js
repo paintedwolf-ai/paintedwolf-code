@@ -12,32 +12,45 @@ export function loadDeclaredProviderKinds(root = repoRoot) {
   const kinds = new Set();
 
   const providerKindsPath = path.join(root, "lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml");
-  if (existsSync(providerKindsPath)) {
-    const doc = parseYAML(readFileSync(providerKindsPath, "utf8"));
-    if (doc && typeof doc === "object" && doc.kinds && typeof doc.kinds === "object") {
-      for (const kind of Object.keys(doc.kinds)) {
-        const trimmed = kind.trim();
-        if (trimmed) kinds.add(trimmed);
+  if (!existsSync(providerKindsPath)) {
+    throw new Error(`provider-boundary invariant: missing required catalog ${providerKindsPath}`);
+  }
+  const kindsDoc = parseYAML(readFileSync(providerKindsPath, "utf8"));
+  let kindsFromCatalog = 0;
+  if (kindsDoc && typeof kindsDoc === "object" && kindsDoc.kinds && typeof kindsDoc.kinds === "object") {
+    for (const kind of Object.keys(kindsDoc.kinds)) {
+      const trimmed = kind.trim();
+      if (trimmed) {
+        kinds.add(trimmed);
+        kindsFromCatalog += 1;
       }
     }
   }
+  if (kindsFromCatalog === 0) {
+    throw new Error(`provider-boundary invariant: loaded zero provider kinds from ${providerKindsPath}`);
+  }
 
   const providersPath = path.join(root, "lycaon/config/packs/painted-wolf/platform/host/providers.yaml");
-  if (existsSync(providersPath)) {
-    const doc = parseYAML(readFileSync(providersPath, "utf8"));
-    if (doc && typeof doc === "object" && Array.isArray(doc.providers)) {
-      for (const entry of doc.providers) {
-        if (entry && typeof entry.kind === "string") {
-          const trimmed = entry.kind.trim();
-          if (trimmed) kinds.add(trimmed);
+  if (!existsSync(providersPath)) {
+    throw new Error(`provider-boundary invariant: missing required catalog ${providersPath}`);
+  }
+  const providersDoc = parseYAML(readFileSync(providersPath, "utf8"));
+  let kindsFromProviders = 0;
+  if (providersDoc && typeof providersDoc === "object" && Array.isArray(providersDoc.providers)) {
+    for (const entry of providersDoc.providers) {
+      if (entry && typeof entry.kind === "string") {
+        const trimmed = entry.kind.trim();
+        if (trimmed) {
+          kinds.add(trimmed);
+          kindsFromProviders += 1;
         }
       }
     }
   }
-
-  if (kinds.size === 0) {
-    throw new Error("provider-boundary invariant: loaded zero declared provider kinds from structured YAML catalogs");
+  if (kindsFromProviders === 0) {
+    throw new Error(`provider-boundary invariant: loaded zero provider kinds from ${providersPath}`);
   }
+
   return [...kinds].sort();
 }
 

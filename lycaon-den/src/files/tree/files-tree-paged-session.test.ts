@@ -491,21 +491,57 @@ it("dispatches folder toggles while accepted expansion prepares and keeps the co
 });
 
 it("keeps an unsaved acceptance unpublished and saves it before the next command", async () => {
-  const host = treeViewFixture();
+  const host = treeViewFixture([
+    treeRow(".", "directory", true),
+    treeRow("src", "directory", false),
+  ]);
+  const events: string[] = [];
+  host.update((cmd) => {
+    if (cmd.kind === "disclose") {
+      const target = cmd.disclosures[0];
+      events.push(`host-apply:${target?.address.path}:${target?.open}`);
+    }
+  });
+  const saveMock = vi.mocked(saveFilesTreeIntent);
+  saveMock.mockClear();
+  let failOnce = true;
+  saveMock.mockImplementation(async (_ws, rev) => {
+    if (failOnce) {
+      failOnce = false;
+      events.push(`save-fail:${rev}`);
+      throw new Error("Disk unavailable");
+    }
+    events.push(`save-ok:${rev}`);
+  });
   const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
   const detach = session.attach();
-  vi.mocked(saveFilesTreeIntent).mockRejectedValueOnce(new Error("Disk unavailable"));
   try {
     const before = await session.ready();
-    const command = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "." }, open: true, recursive: true }] };
-    await expect(session.command(command)).rejects.toThrow("Disk unavailable");
+    const firstCommand = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "." }, open: true, recursive: true }] };
+    const secondCommand = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "src" }, open: true, recursive: false }] };
+    await expect(session.command(firstCommand)).rejects.toThrow("Disk unavailable");
     await session.refresh();
     expect(session.state()?.intent_revision).toBe(before.intent_revision);
-    const accepted = host.state().intent_revision;
-    await session.command(command);
-    expect(saveFilesTreeIntent).toHaveBeenCalledWith("ws1", accepted, expect.any(Array));
-    expect(session.state()?.intent_revision).toBe(host.state().intent_revision);
-  } finally { detach(); await session.close(); }
+    const firstAccepted = host.state().intent_revision;
+
+    await session.command(secondCommand);
+    const secondAccepted = host.state().intent_revision;
+    expect(secondAccepted).not.toBe(firstAccepted);
+    expect(saveMock).toHaveBeenCalledWith("ws1", firstAccepted, expect.any(Array));
+    expect(saveMock).toHaveBeenCalledWith("ws1", secondAccepted, expect.any(Array));
+    expect(events).toEqual([
+      "host-apply:.:true",
+      `save-fail:${firstAccepted}`,
+      `save-ok:${firstAccepted}`,
+      "host-apply:src:true",
+      `save-ok:${secondAccepted}`,
+    ]);
+    expect(session.state()?.intent_revision).toBe(secondAccepted);
+  } finally {
+    saveMock.mockImplementation(async () => {});
+    detach();
+    await session.close();
+  }
 });
 
 
@@ -645,18 +681,28 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
   let markStaleStarted!: () => void;
   const staleStarted = new Promise<void>(resolve => { markStaleStarted = resolve; });
   let blockNext = false;
-  host.read(async () => {
-    if (blockNext) {
-      blockNext = false;
-      markStaleStarted();
-      await staleGate;
-    }
-  });
-  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  let staleDelivered: SourceTreeFrame | undefined;
+  const client = {
+    ...host.client,
+    getSourceViewRows: async (...args: Parameters<typeof host.client.getSourceViewRows>) => {
+      if (blockNext) {
+        blockNext = false;
+        // Fetch the real pre-reconnect frame before expiry, then hold it past
+        // reconnect/cancellation and still resolve successfully.
+        const staleFrame = await host.client.getSourceViewRows(args[0], args[1], args[2]) as SourceTreeFrame;
+        markStaleStarted();
+        await staleGate;
+        staleDelivered = staleFrame;
+        return staleFrame;
+      }
+      return host.client.getSourceViewRows(...args);
+    },
+  };
+  const session = new FilesTreeSession(client, "project", "ws1", undefined, {});
   const detach = session.attach();
   try {
     const initialState = await session.ready();
-    // Start an uncached frame read on the old view and hold it in flight.
+    // Start an uncached frame read on the old view and hold its successful reply in flight.
     blockNext = true;
     const inflight = session.frame(0).catch(() => undefined);
     await staleStarted;
@@ -666,14 +712,21 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
     await session.refresh();
     const fresh = await session.frame(0);
     expect(fresh.view_id).not.toBe(initialState.id);
-    // Now release the superseded pre-reconnect frame read.
+    // Now deliver the superseded successful pre-reconnect frame reply.
     releaseStale();
     await inflight;
-    // Retained frames must reflect only the fresh post-reconnect view.
+    expect(staleDelivered?.view_id).toBe(initialState.id);
+    expect(staleDelivered?.rows.some(r => r.address.path === "before.ts")).toBe(true);
+    // Retained frames and presentation must reflect only the fresh post-reconnect view.
     const retained = session.frames.frames();
     expect(retained.length).toBeGreaterThan(0);
     expect(retained.every(f => f.view_id === fresh.view_id)).toBe(true);
     expect(retained[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
     expect(retained[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
+    const presentation = session.presentation();
+    expect(presentation.frames.length).toBeGreaterThan(0);
+    expect(presentation.frames.every(f => f.view_id === fresh.view_id)).toBe(true);
+    expect(presentation.frames[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
+    expect(presentation.frames[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
   } finally { releaseStale(); detach(); await session.close(); }
 });

@@ -392,8 +392,18 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	}
 	_, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
 	testutil.FailErr(t, "read stopped publication", err)
-	if _, err := f.engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id); err != nil {
-		t.Fatalf("stopped publication %q: %v", id, err)
+	manifest, err := f.engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id)
+	testutil.FailErr(t, "verify stopped publication "+id, err)
+	var savedBytes []byte
+	for _, entry := range manifest.Entries {
+		if entry.Path == primaryPath && entry.Final.SHA256 != "" {
+			savedBytes, err = f.engine.Recovery.CheckpointStore().ReadBlob(entry.Final.SHA256)
+			testutil.FailErr(t, "read stopped checkpoint blob", err)
+			break
+		}
+	}
+	if string(savedBytes) != "unsealed\n" {
+		t.Fatalf("stopped checkpoint bytes for %v = %q, want %q", primaryPath, string(savedBytes), "unsealed\n")
 	}
 }
 
@@ -662,7 +672,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot, nil))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot, nil).Report())
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

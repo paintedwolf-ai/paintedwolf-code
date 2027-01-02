@@ -106,10 +106,7 @@ export function FindingFilterChip(props: Props) {
                 {(scanner) => (
                   <label class="den-finding-filter__row den-finding-filter__row--stacked">
                     <DenCheckboxControl
-                      checked={
-                        ledger().scannerIds().size === 0 ||
-                        ledger().scannerIds().has(scanner.id)
-                      }
+                      checked={ledger().scannerIds().has(scanner.id)}
                       data-testid={`ledger-filter-scanner-${scanner.id}`}
                       onChange={() => ledger().toggleScanner(scanner.id)}
                     />

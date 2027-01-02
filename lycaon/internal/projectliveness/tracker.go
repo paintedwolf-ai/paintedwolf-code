@@ -4,6 +4,7 @@ package projectliveness
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,10 @@ const (
 
 	// DefaultMaxActiveProjects bounds concurrent active projects.
 	DefaultMaxActiveProjects = 8
+
+	// sessionRechecks divides the active window into the pauses between checks
+	// of a project whose sessions stay busy, or could not be read.
+	sessionRechecks = 12
 )
 
 // SessionActivityChecker reports active sessions in project storage.
@@ -43,13 +48,19 @@ type Config struct {
 
 type projectState struct {
 	workspaceClaims int
-	sessions        map[string]int
 	turns           map[string]int
 	parked          bool
 	deliveredParked bool
 	notifying       bool
 	lastActive      time.Time
 	parkTimer       *time.Timer
+	// epoch changes with every claim and release. A park decided for an older
+	// epoch no longer applies.
+	epoch uint64
+}
+
+func (p *projectState) hasActiveClaim() bool {
+	return p.workspaceClaims > 0 || len(p.turns) > 0
 }
 
 // Tracker manages project active and parked states.
@@ -109,24 +120,6 @@ func (t *Tracker) ClaimWorkspace(projectID string) func() {
 	})
 }
 
-// ClaimSession tracks an active chat session in the project.
-func (t *Tracker) ClaimSession(projectID, sessionID string) func() {
-	sessionID = strings.TrimSpace(sessionID)
-	return t.claim(projectID, func(p *projectState) {
-		if sessionID != "" {
-			p.sessions[sessionID]++
-		}
-	}, func(p *projectState) {
-		if sessionID != "" {
-			if count := p.sessions[sessionID] - 1; count > 0 {
-				p.sessions[sessionID] = count
-			} else {
-				delete(p.sessions, sessionID)
-			}
-		}
-	})
-}
-
 // ClaimTurn tracks an executing agent turn in the project.
 func (t *Tracker) ClaimTurn(projectID, turnID string) func() {
 	turnID = strings.TrimSpace(turnID)
@@ -160,17 +153,19 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 		p.parkTimer.Stop()
 		p.parkTimer = nil
 	}
+	p.epoch++
 	p.parked = false
 	p.lastActive = t.now()
 	onClaim(p)
 
-	t.evictOldestActiveLocked(projectID)
+	candidates := t.evictionCandidatesLocked(projectID)
 	runSync := t.beginSyncDeliveryLocked(p)
 	t.mu.Unlock()
 
 	if runSync {
 		t.drainBackgroundNotifications(projectID, p)
 	}
+	t.evictOldestIdle(candidates)
 
 	var once sync.Once
 	return func() {
@@ -185,8 +180,11 @@ func (t *Tracker) claim(projectID string, onClaim, onRelease func(*projectState)
 				return
 			}
 			onRelease(p)
+			p.epoch++
 			p.lastActive = t.now()
-			t.evaluateProjectLocked(context.Background(), projectID, p)
+			if !p.hasActiveClaim() {
+				t.scheduleParkLocked(projectID, p, t.parkGrace)
+			}
 		})
 	}
 }
@@ -195,8 +193,7 @@ func (t *Tracker) getOrCreateLocked(projectID string) *projectState {
 	p := t.projects[projectID]
 	if p == nil {
 		p = &projectState{
-			sessions: make(map[string]int),
-			turns:    make(map[string]int),
+			turns: make(map[string]int),
 		}
 		t.projects[projectID] = p
 	}
@@ -225,6 +222,10 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	}
 	projectID = strings.TrimSpace(projectID)
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return false
+	}
 	p, ok := t.projects[projectID]
 	if !ok || p.parked {
 		t.mu.Unlock()
@@ -248,94 +249,122 @@ func (t *Tracker) ParkNow(ctx context.Context, projectID string) bool {
 	return true
 }
 
-func (t *Tracker) evaluateProjectLocked(ctx context.Context, projectID string, p *projectState) {
-	if p.parked || p.workspaceClaims > 0 || len(p.turns) > 0 || len(p.sessions) > 0 {
-		if p.parkTimer != nil {
-			p.parkTimer.Stop()
-			p.parkTimer = nil
-		}
-		return
+// hasActiveSessions reads project storage, so it is never called with t.mu held:
+// a slow read must not hold up the claims of every project. A failed read
+// counts as active.
+func (t *Tracker) hasActiveSessions(projectID string) bool {
+	if t.sessions == nil {
+		return false
 	}
-
-	if t.sessions != nil {
-		activeSince := t.now().Add(-t.activeWindow)
-		hasActive, err := t.sessions.HasActiveProjectSessions(ctx, projectID, activeSince)
-		if err == nil && hasActive {
-			if p.parkTimer != nil {
-				p.parkTimer.Stop()
-				p.parkTimer = nil
-			}
-			return
-		}
-	}
-
-	if p.parkTimer != nil {
-		return
-	}
-
-	p.parkTimer = time.AfterFunc(t.parkGrace, func() {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.closed {
-			return
-		}
-		cur, ok := t.projects[projectID]
-		if !ok || cur != p || cur.parked {
-			return
-		}
-		if cur.workspaceClaims > 0 || len(cur.turns) > 0 || len(cur.sessions) > 0 {
-			cur.parkTimer = nil
-			return
-		}
-		if t.sessions != nil {
-			activeSince := t.now().Add(-t.activeWindow)
-			hasActive, err := t.sessions.HasActiveProjectSessions(context.Background(), projectID, activeSince)
-			if err == nil && hasActive {
-				cur.parkTimer = nil
-				return
-			}
-		}
-		cur.parked = true
-		cur.parkTimer = nil
-		t.scheduleAsyncDeliveryLocked(projectID, cur)
-	})
+	active, err := t.sessions.HasActiveProjectSessions(t.ctx, projectID, t.now().Add(-t.activeWindow))
+	return err != nil || active
 }
 
-func (t *Tracker) evictOldestActiveLocked(currentProjectID string) {
-	if t.maxActiveProjects <= 0 {
+// mayParkLocked reports whether a park decided at epoch still applies.
+func (t *Tracker) mayParkLocked(projectID string, p *projectState, epoch uint64) bool {
+	return !t.closed && t.projects[projectID] == p && p.epoch == epoch && !p.parked && !p.hasActiveClaim()
+}
+
+// scheduleParkLocked replaces the park timer of p.
+func (t *Tracker) scheduleParkLocked(projectID string, p *projectState, delay time.Duration) {
+	if p.parkTimer != nil {
+		p.parkTimer.Stop()
+	}
+	epoch := p.epoch
+	p.parkTimer = time.AfterFunc(delay, func() { t.parkIfIdle(projectID, p, epoch) })
+}
+
+func (t *Tracker) parkIfIdle(projectID string, p *projectState, epoch uint64) {
+	t.mu.Lock()
+	current := t.mayParkLocked(projectID, p, epoch)
+	t.mu.Unlock()
+	if !current {
 		return
 	}
+	active := t.hasActiveSessions(projectID)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.mayParkLocked(projectID, p, epoch) {
+		return
+	}
+	if active {
+		// Recent activity ends with its window; a busy session has no known end.
+		delay := p.lastActive.Add(t.activeWindow).Sub(t.now())
+		if delay <= 0 {
+			delay = t.activeWindow / sessionRechecks
+		}
+		t.scheduleParkLocked(projectID, p, delay)
+		return
+	}
+	t.parkLocked(projectID, p)
+}
+
+func (t *Tracker) parkLocked(projectID string, p *projectState) {
+	if p.parkTimer != nil {
+		p.parkTimer.Stop()
+		p.parkTimer = nil
+	}
+	p.parked = true
+	t.scheduleAsyncDeliveryLocked(projectID, p)
+}
+
+type evictionCandidate struct {
+	id         string
+	state      *projectState
+	epoch      uint64
+	lastActive time.Time
+}
+
+func (t *Tracker) overLimitLocked() bool {
 	activeCount := 0
 	for _, p := range t.projects {
 		if !p.parked {
 			activeCount++
 		}
 	}
-	if activeCount <= t.maxActiveProjects {
-		return
-	}
+	return activeCount > t.maxActiveProjects
+}
 
-	var oldestID string
-	var oldestTime time.Time
+// evictionCandidatesLocked lists the unclaimed projects, oldest first, when more
+// projects are active than the limit allows.
+func (t *Tracker) evictionCandidatesLocked(currentProjectID string) []evictionCandidate {
+	if !t.overLimitLocked() {
+		return nil
+	}
+	var candidates []evictionCandidate
 	for id, p := range t.projects {
-		if id == currentProjectID || p.parked || p.workspaceClaims > 0 || len(p.turns) > 0 {
+		if id == currentProjectID || p.parked || p.hasActiveClaim() {
 			continue
 		}
-		if oldestID == "" || p.lastActive.Before(oldestTime) {
-			oldestID = id
-			oldestTime = p.lastActive
+		candidates = append(candidates, evictionCandidate{id: id, state: p, epoch: p.epoch, lastActive: p.lastActive})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].lastActive.Equal(candidates[j].lastActive) {
+			return candidates[i].id < candidates[j].id
+		}
+		return candidates[i].lastActive.Before(candidates[j].lastActive)
+	})
+	return candidates
+}
+
+// evictOldestIdle parks the first candidate that is still idle and over the limit.
+func (t *Tracker) evictOldestIdle(candidates []evictionCandidate) {
+	for _, c := range candidates {
+		if t.hasActiveSessions(c.id) {
+			continue
+		}
+		t.mu.Lock()
+		over := !t.closed && t.overLimitLocked()
+		evict := over && t.mayParkLocked(c.id, c.state, c.epoch)
+		if evict {
+			t.parkLocked(c.id, c.state)
+		}
+		t.mu.Unlock()
+		if evict || !over {
+			return
 		}
 	}
-	if oldestID == "" {
-		return
-	}
-	oldest := t.projects[oldestID]
-	if oldest.parkTimer != nil {
-		oldest.parkTimer.Stop()
-		oldest.parkTimer = nil
-	}
-	oldest.parked = true
-	t.scheduleAsyncDeliveryLocked(oldestID, oldest)
 }
 
 func (t *Tracker) beginSyncDeliveryLocked(p *projectState) bool {

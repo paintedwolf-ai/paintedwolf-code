@@ -6,6 +6,7 @@ import {
   normalizeLineRange,
   type SelectionVerb,
 } from "../../chat/composer/path-file-ref.ts";
+import { selectionLines } from "../../components/source/editor/selection-lines.ts";
 import { fileDisplayName } from "../components/project-files-model.ts";
 
 export type EditorSelectionRange = {
@@ -17,11 +18,8 @@ export type EditorSelectionRange = {
 /** 1-based inclusive lines; an empty selection uses the caret line. */
 export function editorSelectionRange(view: EditorView): EditorSelectionRange {
   const sel = view.state.selection.main;
-  const fromLine = view.state.doc.lineAt(sel.from).number;
-  const toLine = view.state.doc.lineAt(sel.to).number;
-  const start = Math.min(fromLine, toLine);
-  const end = Math.max(fromLine, toLine);
-  return { startLine: start, endLine: end, empty: sel.empty };
+  const { first, last } = selectionLines(view.state.doc, sel);
+  return { startLine: first, endLine: last, empty: sel.empty };
 }
 
 export type AddSelectionToChatArgs = {

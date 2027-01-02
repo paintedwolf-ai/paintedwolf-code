@@ -3,6 +3,7 @@ import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import {
   PRODUCT_TEXT_SCALES,
+  isProductTextScale,
   type DenAppearancePrefs,
   type ProductTextScale,
 } from "../../../shared/app-state-types.ts";
@@ -43,7 +44,9 @@ export function productTextScale(): ProductTextScale {
 export function resolveProductTextScale(
   prefs?: DenAppearancePrefs,
 ): ProductTextScale {
-  return prefs?.textScale ?? DEFAULT_PRODUCT_TEXT_SCALE;
+  return isProductTextScale(prefs?.textScale)
+    ? prefs.textScale
+    : DEFAULT_PRODUCT_TEXT_SCALE;
 }
 
 function applySelection(next: ProductTextScale): void {

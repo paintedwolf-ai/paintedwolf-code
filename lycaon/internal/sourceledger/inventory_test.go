@@ -419,3 +419,45 @@ func TestEnsureInventoryPreservesNewerCompletedGenerationState(t *testing.T) {
 			rawBefore.Phase, rawBefore.RequestedEpoch, rawBefore.CompletedEpoch)
 	}
 }
+
+func TestEnsureInventoryInvalidatesSameGenerationWhenEpochAdvances(t *testing.T) {
+	st, ctx := openLedger(t)
+	root := t.TempDir()
+	var calls atomic.Int32
+	st.Inventory.inventoryReconcile = func(_ context.Context, _ string, _ []RootSpec) (int, error) {
+		calls.Add(1)
+		return 1, nil
+	}
+
+	req := InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 1,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+		Wait:            true,
+	}
+	testutil.FailErr(t, "initial inventory", st.Inventory.EnsureInventory(ctx, req))
+	if calls.Load() != 1 {
+		t.Fatalf("initial reconcile calls = %d, want 1", calls.Load())
+	}
+	firstState, err := st.Inventory.InventoryState(ctx, "p1", "", 1)
+	testutil.FailErr(t, "first inventory state", err)
+	st.Inventory.inventoryNow = func() time.Time { return firstState.CompletedAt }
+
+	// Within the reuse window with unchanged epoch, EnsureInventory reuses the state.
+	testutil.FailErr(t, "unchanged epoch reuse", st.Inventory.EnsureInventory(ctx, req))
+	if calls.Load() != 1 {
+		t.Fatalf("reconcile calls after unchanged epoch = %d, want 1 (reused)", calls.Load())
+	}
+
+	// Advancing the worktree epoch within the same generation and reuse window must re-run.
+	repochangetest.Touch(t, root)
+	testutil.FailErr(t, "inventory after epoch advance", st.Inventory.EnsureInventory(ctx, req))
+	if calls.Load() != 2 {
+		t.Fatalf("reconcile calls after epoch advance = %d, want 2", calls.Load())
+	}
+	secondState, err := st.Inventory.InventoryState(ctx, "p1", "", 1)
+	testutil.FailErr(t, "second inventory state", err)
+	if secondState.EpochToken == firstState.EpochToken {
+		t.Fatalf("persisted EpochToken did not advance: still %q", secondState.EpochToken)
+	}
+}

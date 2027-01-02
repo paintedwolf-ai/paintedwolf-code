@@ -122,6 +122,7 @@ func TestFittedReachedRootExecutesThroughNativeHostedAndExternalDispatch(t *test
 			receipts, err := f.Database.QueryContext(t.Context(), `SELECT native_command, scope_json FROM invocation_program_executions WHERE native_command != 'cd'`)
 			testutil.FailErr(t, "read reached attribution", err)
 			defer receipts.Close()
+			seenCommands := map[string]int{}
 			count := 0
 			for receipts.Next() {
 				var name, encoded string
@@ -131,11 +132,12 @@ func TestFittedReachedRootExecutesThroughNativeHostedAndExternalDispatch(t *test
 				if scope.RootID != second.ID || scope.BranchID != branch.String() || scope.Directory != second.Path {
 					t.Fatalf("%s receipt retained entry scope: %+v", name, scope)
 				}
+				seenCommands[name]++
 				count++
 			}
 			testutil.FailErr(t, "finish reached attribution", receipts.Err())
-			if count != 3 {
-				t.Fatalf("expected pwd, mutation and external receipts; got %d", count)
+			if count != 3 || len(seenCommands) != 3 || seenCommands["pwd"] != 1 {
+				t.Fatalf("expected 3 distinct reached receipts (pwd, native mutation, external), got count=%d commands=%v", count, seenCommands)
 			}
 		})
 	}

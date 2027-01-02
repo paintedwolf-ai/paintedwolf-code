@@ -5,6 +5,8 @@ export type ConfirmDestructiveRequest = {
   cancelLabel?: string;
   destructive?: boolean;
   onOpenRunning?: () => void;
+  retryLabel?: string;
+  onRetry?: () => void;
 };
 
 export type ConfirmDestructivePresenter = (

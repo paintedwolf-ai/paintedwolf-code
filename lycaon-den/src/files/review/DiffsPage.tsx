@@ -23,7 +23,7 @@ import {
   type DiffsFile,
   type DiffsInventory,
 } from "./diffs-inventory.ts";
-import { loadTurnDiffs } from "./turn-diffs.ts";
+import { loadTurnDiffs, subscribeTurnDiffsInvalidation } from "./turn-diffs.ts";
 import { loadGitDiffs } from "./git-diffs.ts";
 import { diffsFileNetSelector, diffsFileRowSource } from "./diffs-row-source.ts";
 import { createDiffsDigests } from "./diffs-digests.ts";
@@ -36,7 +36,7 @@ import { editorDisplayPrefs } from "../../components/source/editor/editor-displa
 import { diffWordWrapPref, saveDiffWordWrap } from "../../settings/appearance/display-prefs.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { createLayoutBandRef, LAYOUT_BAND_SCALES } from "../../layout/layout-bands.ts";
-import { observeSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
+import { observeSurfaceFailure, reportSurfaceFailure, type SurfaceFailureCopy } from "../../notices/surface-failure.ts";
 import { registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 
@@ -64,22 +64,23 @@ export function DiffsPage(props: Props) {
   const scope = getOwner();
   const pageBand = createLayoutBandRef(LAYOUT_BAND_SCALES.diffsPage);
   const [host, setHost] = createSignal<HTMLDivElement>();
-  const [sectionErrors, setSectionErrors] = createSignal(new Map<string, string>());
-  const error = createMemo(() => {
-    const values = [...sectionErrors().values()];
-    return values.at(-1);
-  });
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const [allOpen, setAllOpen] = createSignal(true);
   const [revisions, setRevisions] = createSignal(new Map<string, number>());
   const [reloading, setReloading] = createSignal(new Set<string>());
 
   const [lensRevision, setLensRevision] = createSignal(0);
+  const [turnInvalidation, setTurnInvalidation] = createSignal(0);
   onCleanup(subscribeResolvedScope((projectId) => {
     if (projectId === props.projectId.trim()) setLensRevision((value) => value + 1);
   }));
   onCleanup(subscribeReviewScope((projectId) => {
     if (projectId === props.projectId.trim()) setLensRevision((value) => value + 1);
+  }));
+  onCleanup(subscribeTurnDiffsInvalidation((projectId) => {
+    if (projectId === undefined || projectId === props.projectId.trim()) {
+      setTurnInvalidation((value) => value + 1);
+    }
   }));
 
   const lens = createMemo<DiffsLensState>(() => {
@@ -102,9 +103,10 @@ export function DiffsPage(props: Props) {
       const address = props.address;
       if (!client || !projectId || address.kind !== "turn" || address.turn < 1) return null;
       const marks = markUserEdits();
+      const invalidation = turnInvalidation();
       return {
-        client, projectId, address, marks,
-        key: JSON.stringify([projectId, diffsAddressKey(address), marks]),
+        client, projectId, address, marks, invalidation,
+        key: JSON.stringify([projectId, diffsAddressKey(address), marks, invalidation]),
         scope: JSON.stringify([projectId, address.sessionId]),
       };
     },
@@ -150,7 +152,6 @@ export function DiffsPage(props: Props) {
   // The lens page's failures are reported where the panel's scope resolves.
   observeSurfaceFailure(DIFFS_UNAVAILABLE, () => props.address.kind === "turn" ? turnQuery.error() : undefined, () => props.projectId);
   observeSurfaceFailure(DIFFS_UNAVAILABLE, () => props.address.kind === "git" ? gitQuery.error() : undefined, () => props.projectId);
-  observeSurfaceFailure(DIFFS_UNAVAILABLE, error, () => props.projectId);
 
   const rowContext = {
     client: () => props.client,
@@ -215,6 +216,7 @@ export function DiffsPage(props: Props) {
   function foldEvery(open: boolean): void {
     setAllOpen(open);
     setCollapsed(open ? new Set<string>() : new Set(sections().map((section) => section.key)));
+    if (open) reader.reloadFailed();
   }
 
   function chooseRevision(key: string, revision: number | null): void {
@@ -246,23 +248,8 @@ export function DiffsPage(props: Props) {
         return next;
       });
     },
-    onLoaded: (key) => {
-      setSectionErrors((held) => {
-        if (!held.has(key)) return held;
-        const next = new Map(held);
-        next.delete(key);
-        return next;
-      });
-    },
-    onError: (cause, key) => {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      const bucket = key ?? "\u0000page";
-      setSectionErrors((held) => {
-        const next = new Map(held);
-        next.delete(bucket);
-        next.set(bucket, message);
-        return next;
-      });
+    onError: (cause) => {
+      if (props.projectId) reportSurfaceFailure(DIFFS_UNAVAILABLE, cause, props.projectId);
     },
     pageHeading: () => (
       <DiffsPageHeading
@@ -272,7 +259,11 @@ export function DiffsPage(props: Props) {
         unavailable={unread()}
         fileCount={files().length}
         total={total()}
-        writes={props.address.kind === "git" ? null : writeCount(files().reduce((sum, row) => sum + diffsFileWriteCount(row), 0))}
+        writes={
+          props.address.kind === "git" || (unread() && files().length === 0)
+            ? null
+            : writeCount(files().reduce((sum, row) => sum + diffsFileWriteCount(row), 0))
+        }
         turnAddress={props.address.kind === "turn" ? props.address : null}
         onWalkTurn={props.onWalkTurn}
         foldable={files().length > 1}
@@ -341,10 +332,10 @@ export function DiffsPage(props: Props) {
   });
   createEffect(comparisonIdentity, () => {
     untrack(() => {
-      setSectionErrors(new Map());
       setRevisions(new Map());
       setReloading(new Set<string>());
-      foldEvery(true);
+      setAllOpen(true);
+      setCollapsed(new Set<string>());
       reader.reset();
     }, false);
   });

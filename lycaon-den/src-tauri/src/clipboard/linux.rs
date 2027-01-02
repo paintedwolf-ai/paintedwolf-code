@@ -81,6 +81,9 @@ impl NativeClipboard {
 impl ClipboardAdapter for NativeClipboard {
     fn write_text(&mut self, main: &dyn MainThread, text: String) -> Reply<()> {
         on_main_thread(main, move |reply| {
+            if reply.is_closed() {
+                return;
+            }
             let _ = reply.send(clipboard().map(|clipboard| clipboard.set_text(&text)));
         })
     }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -13,9 +14,16 @@ type untrustedCount struct {
 	warm bool
 }
 
-// SessionUntrustedContent reads the cache with a background context.
+// SessionUntrustedContent reads the cache with a background context for session
+// event projection. SessionEvent.UntrustedContent uses omitempty so returning
+// false on a read error omits the field on the wire, letting Den keep what it
+// already knew instead of stamping an unverified untrusted mark.
 func (ev *sqlEvidence) SessionUntrustedContent(sessionID string) bool {
-	value, _ := sessionUntrustedContentResultSQL(context.Background(), ev.core, sessionID)
+	value, err := sessionUntrustedContentResultSQL(context.Background(), ev.core, sessionID)
+	if err != nil {
+		slog.Warn("session untrusted content read failed; omitting claim", "session_id", sessionID, "error", err)
+		return false
+	}
 	return value
 }
 

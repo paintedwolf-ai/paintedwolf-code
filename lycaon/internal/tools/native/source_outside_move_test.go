@@ -150,7 +150,7 @@ func TestNativeOutsideMutationsRetainExactEffects(t *testing.T) {
 			return applyAgentFile(ctx, tc, target, edited, first, textfile.SHA256(first))
 		}},
 		{api.SourceChangeOpWrite, "edited", "edited", func() error {
-			return chmodAgentPath(ctx, tc, target, 0o644)
+			return chmodAgentPath(ctx, tc, target, 0o600)
 		}},
 		{api.SourceChangeOpRename, "edited", "edited", func() error {
 			return renameAgentEntry(ctx, tc, target, next, deleteTreeSummary{}, memory)

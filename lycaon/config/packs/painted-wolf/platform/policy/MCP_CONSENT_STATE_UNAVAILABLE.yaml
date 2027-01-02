@@ -3,20 +3,37 @@ id: MCP_CONSENT_STATE_UNAVAILABLE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.provider, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.mcp_definition_changed, paintedwolf.mcp_tool_removed, paintedwolf.provider, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MCP_CONSENT_STATE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mcp
 message: MCP consent state is unavailable
-what: The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.
-cause: The host could not persist the tool definition required for this call.
-why: The call cannot continue without durable consent state.
-fix: The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.
-instead: Report the consent-storage failure and preserve the pending action
+what: >-
+  {% if paintedwolf.mcp_definition_changed %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since the provider was last synced.{% else %}{% if paintedwolf.mcp_tool_removed %}MCP provider {{ paintedwolf.provider }} no longer offers tool {{ tool }}.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}{% endif %}
+cause: >-
+  {% if paintedwolf.mcp_definition_changed %}The server now advertises a different tool definition than the one registered for this call.{% else %}{% if paintedwolf.mcp_tool_removed %}The server did not list {{ tool }} when Ask mode verified the live tool catalog.{% else %}The host could not persist the tool definition required for this call.{% endif %}{% endif %}
+why: >-
+  {% if paintedwolf.mcp_definition_changed %}Ask mode will not call a connected tool whose definition changed after sync.{% else %}{% if paintedwolf.mcp_tool_removed %}Ask mode cannot call a tool that the connected provider no longer advertises.{% else %}The call cannot continue without durable consent state.{% endif %}{% endif %}
+fix: >-
+  {% if paintedwolf.mcp_definition_changed %}Resync provider {{ paintedwolf.provider }} in MCP settings to load the updated tool definition, then retry this call.{% else %}{% if paintedwolf.mcp_tool_removed %}Resync provider {{ paintedwolf.provider }} in MCP settings to refresh its tool list, then choose an available tool.{% else %}The host must restore durable consent storage before calling this provider. Inspect the reported host issue; retry only after storage is healthy. Chat approval cannot substitute for the missing persisted tool definition.{% endif %}{% endif %}
+instead: >-
+  {% if paintedwolf.mcp_definition_changed %}Report the changed tool definition so the user can resync the provider and retry{% else %}{% if paintedwolf.mcp_tool_removed %}Report that the provider no longer offers this tool so the user can resync it{% else %}Report the consent-storage failure and preserve the pending action{% endif %}{% endif %}
 x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
       provider: fixture
       tool: mcp_fixture_echo
+  - id: definition_changed
+    vars:
+      profile: coordinator
+      provider: fixture
+      tool: mcp_fixture_echo
+      reason: definition_changed
+  - id: tool_removed
+    vars:
+      profile: coordinator
+      provider: fixture
+      tool: mcp_fixture_echo
+      reason: tool_removed

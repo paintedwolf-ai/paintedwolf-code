@@ -1,4 +1,5 @@
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { readEditorScrollPosition, setEditorScrollTop } from "../../components/source/editor/editor-scroll-position.ts";
 import { createSignal } from "solid-js";
 import type { EditorView } from "@codemirror/view";
@@ -167,7 +168,7 @@ export function rekeyFilesEditorHostsUnderPath(
   for (const [from, entry] of live) {
     if (entry.projectId !== projectId) continue;
     const buf = state.byKey[entry.key];
-    if (scopedWorktree ? buf?.worktreeId !== scopedWorktree : Boolean(buf?.worktreeId)) {
+    if (linkedCheckoutWorktreeId(buf) !== scopedWorktree) {
       continue;
     }
     const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);
@@ -199,6 +200,8 @@ export function rekeyFilesEditorHostsUnderPath(
   for (const move of moves) {
     live.delete(move.from);
     live.set(move.to, move.entry);
+    const detachedIdx = detachedOrder.indexOf(move.from);
+    if (detachedIdx >= 0) detachedOrder[detachedIdx] = move.to;
     const handlers = handlerBags.get(move.from);
     if (handlers) {
       handlerBags.delete(move.from);

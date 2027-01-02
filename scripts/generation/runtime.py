@@ -316,12 +316,17 @@ def bench(args):
     print(destination)
     if result.returncode:
         raise RuntimeError("benchmark failed; inspect its retained logs")
+    output = (destination / "stdout.log").read_text()
+    if not output.strip():
+        raise RuntimeError("benchmark produced no output; inspect its retained logs")
     if args.backend == "native":
-        for line in (destination / "stdout.log").read_text().splitlines():
+        for line in output.splitlines():
+            if not line.strip():
+                continue
             record = json.loads(line)
             print(json.dumps({key: value for key, value in record.items() if key not in {"steps", "tokens"}}))
     else:
-        print((destination / "stdout.log").read_text())
+        print(output)
 
 
 def main():

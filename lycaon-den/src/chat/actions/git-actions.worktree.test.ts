@@ -74,6 +74,64 @@ describe("landWorktree", () => {
     expect(outcome.landed).toBe(true);
     expect(outcome.commits).toBe(3);
   });
+
+  it("preserves conflicts_unavailable, empty conflict lists, and quoted filenames", async () => {
+    const runBlocked = async (details: Record<string, unknown>) => {
+      const client = stubClient({
+        landGitWorktree: vi.fn(async () => {
+          throw new LycaonApiError("blocked", 409, "worktree_land_blocked", {
+            details,
+          });
+        }),
+        listGitRepos: vi.fn(async () => ({ repos: [], active_repo_id: "" })),
+        ...gitStatusReads(() => status),
+      });
+      return landWorktree(appStoreStub(), client, "p1", "s1");
+    };
+
+    const unavailable = await runBlocked({
+      reason: "conflict",
+      base_branch: "main",
+      landed: false,
+      commits: 0,
+      conflicts: [],
+      conflicts_unavailable: true,
+    });
+    expect(unavailable).toEqual({
+      landed: false,
+      base_branch: "main",
+      commits: 0,
+      reason: "conflict",
+      conflicts: [],
+      conflicts_unavailable: true,
+    });
+
+    const empty = await runBlocked({
+      reason: "conflict",
+      base_branch: "main",
+      landed: false,
+      commits: 0,
+      conflicts: [],
+    });
+    expect(empty).toEqual({
+      landed: false,
+      base_branch: "main",
+      commits: 0,
+      reason: "conflict",
+      conflicts: [],
+    });
+    expect(empty.conflicts_unavailable).toBeUndefined();
+
+    const quoted = await runBlocked({
+      reason: "conflict",
+      base_branch: "main",
+      landed: false,
+      commits: 0,
+      conflicts: ['dir/a "quoted" file.txt'],
+    });
+    expect(quoted.conflicts).toEqual(['dir/a "quoted" file.txt']);
+    expect(quoted.conflicts_unavailable).toBeUndefined();
+  });
 });
 
 describe("commitChanges", () => {

@@ -226,7 +226,7 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 		t.Fatal("prose without a host-observed blocker must remain blocked before report phase")
 	}
 
-	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{Phase: "report"}}))
+	mgr.SetWorkflowDomains(workflowDomainFixture(phaseGuardWorkflowView{state: workflowfacts.ReportPhase{Phase: "report", Declared: true}}))
 	if _, blocked := mgr.Coordinator.Guards.BeforeReportPhase(
 		context.Background(), sess, phaseGuardDraft("Done."), "implement_synthesis", true,
 	); blocked {

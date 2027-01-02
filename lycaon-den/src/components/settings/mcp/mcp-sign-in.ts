@@ -1,7 +1,9 @@
 import { createEffect, createSignal } from "solid-js";
 import type { McpProvider } from "../../../api/types.ts";
-import type { AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
+import { APP_SCOPE } from "../../../notices/notice-scope.ts";
 import type { McpSettingsScope } from "./McpSettingsPanel.tsx";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type McpSignInOptions = Pick<McpSettingsScope, "currentClient" | "projectId" | "live" | "providerWriter" | "reloadProviders" | "catchNotice" | "setOperationError">;
 
@@ -9,6 +11,15 @@ const OAUTH_POLL_MS = 1500;
 
 export function createMcpSignIn({ currentClient, projectId, live,
   providerWriter, reloadProviders, catchNotice, setOperationError }: McpSignInOptions) {
+  const writer = createSettingsWriter({
+    client: currentClient,
+    projectId,
+    formatError: (err) => catchNotice(err).message,
+  });
+  const toNotice = (message: string, err: unknown, phase: string) =>
+    phase === "write"
+      ? catchNotice(err)
+      : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE);
   const [oauthBusyId, setOauthBusyId] = createSignal<string | undefined>();
   const [oauthPending, setOauthPending] = createSignal<
     { id: string; state: string } | undefined
@@ -21,18 +32,21 @@ export function createMcpSignIn({ currentClient, projectId, live,
     setOauthBusyId(provider.id);
     setOauthError(undefined);
     setOauthManual(false);
-    try {
-      const started = await currentClient().startMcpOAuth(provider.id);
-      setOauthPending({ id: provider.id, state: started.state });
-      setOauthCode("");
-      if (typeof window !== "undefined" && started.authorize_url) {
-        window.open(started.authorize_url, "_blank", "noopener,noreferrer");
-      }
-    } catch (err) {
-      setOperationError(catchNotice(err));
-    } finally {
-      setOauthBusyId(undefined);
-    }
+    await writer.run({
+      setting: `MCP sign-in (${provider.id})`,
+      write: ({ client: startClient }) => startClient.startMcpOAuth(provider.id),
+      onSuccess: (started) => {
+        setOauthPending({ id: provider.id, state: started.state });
+        setOauthCode("");
+        if (typeof window !== "undefined" && started.authorize_url) {
+          window.open(started.authorize_url, "_blank", "noopener,noreferrer");
+        }
+      },
+      showInline: (message, err, phase) => setOperationError(toNotice(message, err, phase)),
+      onFinally: () => {
+        if (writer.isMounted()) setOauthBusyId(undefined);
+      },
+    });
   };
 
   const cancelSignIn = async () => {
@@ -40,18 +54,22 @@ export function createMcpSignIn({ currentClient, projectId, live,
     if (!pending || oauthBusyId()) return;
     setOauthBusyId(pending.id);
     setOauthError(undefined);
-    try {
-      await currentClient().cancelMcpOAuth(pending.id, { state: pending.state });
-      if (oauthPending() === pending) {
-        setOauthPending(undefined);
-        setOauthCode("");
-        setOauthManual(false);
-      }
-    } catch (err) {
-      setOauthError(catchNotice(err));
-    } finally {
-      setOauthBusyId(undefined);
-    }
+    await writer.run({
+      setting: `MCP sign-in cancellation (${pending.id})`,
+      write: ({ client: startClient }) =>
+        startClient.cancelMcpOAuth(pending.id, { state: pending.state }),
+      onSuccess: () => {
+        if (oauthPending() === pending) {
+          setOauthPending(undefined);
+          setOauthCode("");
+          setOauthManual(false);
+        }
+      },
+      showInline: (message, err, phase) => setOauthError(toNotice(message, err, phase)),
+      onFinally: () => {
+        if (writer.isMounted()) setOauthBusyId(undefined);
+      },
+    });
   };
 
   const completeSignIn = async () => {
@@ -60,34 +78,39 @@ export function createMcpSignIn({ currentClient, projectId, live,
     if (!pending) return;
     setOauthBusyId(pending.id);
     setOauthError(undefined);
-    try {
-      const updated = await currentClient().completeMcpOAuth(pending.id, {
-        code: oauthCode().trim(),
-        state: pending.state,
-      });
-      setProviders((prev) =>
-        prev.map((s) => (s.id === updated.id ? updated : s)),
-      );
-      setOauthPending(undefined);
-      setOauthCode("");
-    } catch (err) {
-      setOauthError(catchNotice(err));
-    } finally {
-      setOauthBusyId(undefined);
-    }
+    await writer.run({
+      setting: `MCP sign-in completion (${pending.id})`,
+      write: ({ client: startClient }) =>
+        startClient.completeMcpOAuth(pending.id, {
+          code: oauthCode().trim(),
+          state: pending.state,
+        }),
+      onSuccess: (updated) => {
+        setProviders((prev) =>
+          prev.map((s) => (s.id === updated.id ? updated : s)),
+        );
+        setOauthPending(undefined);
+        setOauthCode("");
+      },
+      showInline: (message, err, phase) => setOauthError(toNotice(message, err, phase)),
+      onFinally: () => {
+        if (writer.isMounted()) setOauthBusyId(undefined);
+      },
+    });
   };
 
   const signOut = async (provider: McpProvider) => {
     setOauthBusyId(provider.id);
     setOperationError(undefined);
-    try {
-      await currentClient().revokeMcpOAuth(provider.id);
-      await reloadProviders();
-    } catch (err) {
-      setOperationError(catchNotice(err));
-    } finally {
-      setOauthBusyId(undefined);
-    }
+    await writer.run({
+      setting: `MCP sign-out (${provider.id})`,
+      write: ({ client: startClient }) => startClient.revokeMcpOAuth(provider.id),
+      reload: () => reloadProviders(),
+      showInline: (message, err, phase) => setOperationError(toNotice(message, err, phase)),
+      onFinally: () => {
+        if (writer.isMounted()) setOauthBusyId(undefined);
+      },
+    });
   };
 
   const observeSignIn = () => {

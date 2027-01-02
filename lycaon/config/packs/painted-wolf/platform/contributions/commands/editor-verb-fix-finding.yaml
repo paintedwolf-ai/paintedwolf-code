@@ -7,7 +7,9 @@ keywords:
   - "resolve finding"
 category: "ai"
 when:
-  fact: "files_stage_active"
+  all:
+    - fact: "files_stage_active"
+    - fact: "editor_has_finding"
 action:
   kind: editor_action
   ref: painted-wolf/platform:action-fix-finding

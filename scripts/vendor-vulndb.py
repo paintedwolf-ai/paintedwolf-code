@@ -17,9 +17,11 @@ import gzip
 import hashlib
 import http.client
 import json
+import os
 import shutil
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -173,32 +175,67 @@ def refresh() -> int:
         from concurrent.futures import ThreadPoolExecutor
 
         def _fetch_one(ident: str) -> tuple[str, dict]:
-            return ident, json.loads(fetch(f"ID/{ident}"))
+            entry = json.loads(fetch(f"ID/{ident}"))
+            if not isinstance(entry, dict) or entry.get("id") != ident:
+                raise ValueError(
+                    f"vendor-vulndb: fetched advisory id {entry.get('id') if isinstance(entry, dict) else type(entry).__name__!r} "
+                    f"does not match requested {ident!r}"
+                )
+            return ident, entry
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             for ident, entry in pool.map(_fetch_one, to_fetch):
                 entries[ident] = entry
     _close_thread_connection()
 
-    if VENDOR.exists():
-        shutil.rmtree(VENDOR)
-    write_json(VENDOR / "index" / "modules.json", kept)
-    write_json(VENDOR / "index" / "db.json", db)
-    write_json(VENDOR / "index" / "vulns.json", [v for v in vulns if v.get("id") in ids])
-    for vuln_id, entry in entries.items():
-        write_json(VENDOR / "ID" / f"{vuln_id}.json", entry)
+    VENDOR.parent.mkdir(parents=True, exist_ok=True)
+    PROVENANCE.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".vulndb-staging-", dir=VENDOR.parent))
+    backup = VENDOR.parent / f".vulndb-backup-{os.getpid()}"
+    tmp_prov = PROVENANCE.parent / f".{PROVENANCE.name}.tmp-{os.getpid()}"
+    had_existing = False
+    vendor_swapped = False
+    try:
+        write_json(staging / "index" / "modules.json", kept)
+        write_json(staging / "index" / "db.json", db)
+        write_json(staging / "index" / "vulns.json", [v for v in vulns if v.get("id") in ids])
+        for vuln_id, entry in entries.items():
+            write_json(staging / "ID" / f"{vuln_id}.json", entry)
+        digest = tree_digest(staging)
+        write_json(
+            tmp_prov,
+            {
+                "source": UPSTREAM,
+                "database_modified": db.get("modified", ""),
+                "coverage": "complete",
+                "covered_modules": len(kept),
+                "entries": len(ids),
+                "tree_sha256": digest,
+            },
+        )
 
-    write_json(
-        PROVENANCE,
-        {
-            "source": UPSTREAM,
-            "database_modified": db.get("modified", ""),
-            "coverage": "complete",
-            "covered_modules": len(kept),
-            "entries": len(ids),
-            "tree_sha256": tree_digest(VENDOR),
-        },
-    )
+        if backup.exists():
+            shutil.rmtree(backup)
+        had_existing = VENDOR.exists()
+        if had_existing:
+            VENDOR.rename(backup)
+        staging.rename(VENDOR)
+        vendor_swapped = True
+        os.replace(tmp_prov, PROVENANCE)
+    except Exception:
+        if vendor_swapped:
+            if VENDOR.exists():
+                shutil.rmtree(VENDOR, ignore_errors=True)
+            if had_existing and backup.exists():
+                backup.rename(VENDOR)
+        elif had_existing and backup.exists() and not VENDOR.exists():
+            backup.rename(VENDOR)
+        tmp_prov.unlink(missing_ok=True)
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if had_existing and backup.exists():
+        shutil.rmtree(backup)
     print(
         f"vendor-vulndb: {len(ids)} entries ({len(to_fetch)} fetched, {reused} unchanged) "
         f"covering all {len(kept)} indexed modules (database modified {db.get('modified', 'unknown')})",
@@ -246,6 +283,13 @@ def check() -> int:
     missing = sorted(i for i in ids if not (VENDOR / "ID" / f"{i}.json").is_file())
     if missing:
         print(f"vendor-vulndb: index references absent entries: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    if pin.get("covered_modules") != len(covered) or pin.get("entries") != len(ids):
+        print(
+            f"vendor-vulndb: pin counts (covered_modules={pin.get('covered_modules')}, entries={pin.get('entries')}) "
+            f"differ from vendored index (covered_modules={len(covered)}, entries={len(ids)})",
+            file=sys.stderr,
+        )
         return 1
     print(f"vendor-vulndb: {len(ids)} entries pinned at {pin.get('database_modified', 'unknown')}")
     return 0

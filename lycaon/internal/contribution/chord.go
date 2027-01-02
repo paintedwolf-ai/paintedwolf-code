@@ -45,31 +45,47 @@ func validateBinding(binding string) error {
 	}
 }
 
+var punctKeys = map[string]bool{
+	",": true, "/": true, ".": true, ";": true, "'": true,
+	"[": true, "]": true, "\\": true, "-": true, "=": true, "`": true,
+	"?": true,
+}
+
+func splitChord(chord string) ([]string, string) {
+	if strings.HasSuffix(chord, "++") {
+		prefix := strings.TrimSuffix(chord, "++")
+		if prefix == "" {
+			return nil, "+"
+		}
+		return strings.Split(prefix, "+"), "+"
+	}
+	tokens := strings.Split(chord, "+")
+	if len(tokens) == 1 {
+		return nil, tokens[0]
+	}
+	return tokens[:len(tokens)-1], tokens[len(tokens)-1]
+}
+
 func validateChord(chord string) error {
 	if chord == "Leader" {
 		return fmt.Errorf("leader alone is not a binding")
 	}
-	tokens := strings.Split(chord, "+")
-	// A literal plus key produces two trailing separators.
-	if strings.HasSuffix(chord, "++") {
-		tokens = append(tokens[:len(tokens)-2], "+")
-	}
+	mods, key := splitChord(chord)
 	seen := map[string]bool{}
-	for i, token := range tokens {
-		last := i == len(tokens)-1
-		if !last {
-			if !slices.Contains(shellVocabulary.ChordModifiers, token) {
-				return fmt.Errorf("chord %q: unknown modifier %q", chord, token)
-			}
-			if seen[token] {
-				return fmt.Errorf("chord %q: duplicate modifier %q", chord, token)
-			}
-			seen[token] = true
-			continue
+	for _, token := range mods {
+		if !slices.Contains(shellVocabulary.ChordModifiers, token) {
+			return fmt.Errorf("chord %q: unknown modifier %q", chord, token)
 		}
-		if err := validateKey(token); err != nil {
-			return fmt.Errorf("chord %q: %w", chord, err)
+		if seen[token] {
+			return fmt.Errorf("chord %q: duplicate modifier %q", chord, token)
 		}
+		seen[token] = true
+	}
+	if err := validateKey(key); err != nil {
+		return fmt.Errorf("chord %q: %w", chord, err)
+	}
+	if key == "?" && seen["Shift"] {
+		return fmt.Errorf("chord %q: ? already implies Shift; omit Shift", chord)
 	}
 	return nil
 }
@@ -78,15 +94,17 @@ func validateKey(key string) error {
 	if key == "" {
 		return fmt.Errorf("missing key")
 	}
-	if namedKeys[key] {
+	if namedKeys[key] || punctKeys[key] {
 		return nil
 	}
 	if slices.Contains(shellVocabulary.ChordModifiers, key) {
 		return fmt.Errorf("%q is a modifier, not a key", key)
 	}
-	runes := []rune(key)
-	if len(runes) == 1 && runes[0] > ' ' {
-		return nil
+	if len(key) == 1 {
+		b := key[0]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+			return nil
+		}
 	}
 	return fmt.Errorf("unknown key %q", key)
 }
@@ -103,10 +121,13 @@ func bindingProducible(platform, binding string) bool {
 	if len(parts) != 1 {
 		return false
 	}
-	tokens := strings.Split(parts[0], "+")
+	mods, key := splitChord(parts[0])
 	held := map[string]bool{}
-	for _, token := range tokens[:len(tokens)-1] {
+	for _, token := range mods {
 		held[token] = true
+	}
+	if key == "?" && held["Shift"] {
+		return false
 	}
 	return !held[modKey[hostos.CatalogPlatform(platform).Conventions().ShortcutModifier]]
 }
@@ -131,12 +152,11 @@ func orderModifiers(binding string, less func(a, b string) bool) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	tokens := strings.Split(parts[0], "+")
-	if len(tokens) == 1 {
-		return tokens[0]
+	rawMods, key := splitChord(parts[0])
+	if len(rawMods) == 0 {
+		return key
 	}
-	key := tokens[len(tokens)-1]
-	mods := append([]string(nil), tokens[:len(tokens)-1]...)
+	mods := append([]string(nil), rawMods...)
 	sort.SliceStable(mods, func(i, j int) bool { return less(mods[i], mods[j]) })
 	return strings.Join(append(mods, key), "+")
 }

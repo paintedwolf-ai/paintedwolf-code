@@ -1,7 +1,10 @@
 import { createSignal } from "solid-js";
 import { SETUP_REVISION } from "../../../shared/app-state-types.ts";
-import { getAppStateSnapshot } from "../../store/app-state-snapshot.ts";
-import { persistAppStateInBackground } from "../../store/app-state-background-write.ts";
+import {
+  getAppStateSnapshot,
+  getPersistedAppStateSnapshot,
+  persistAppState,
+} from "../../store/app-state-snapshot.ts";
 
 const [firstRunSetupCompleted, setFirstRunSetupCompleted] = createSignal(false);
 const [localModelOnboardingCompleted, setLocalModelOnboardingCompleted] = createSignal(false);
@@ -29,7 +32,7 @@ export function onboardingPrefsReady(): boolean {
 }
 
 export function syncOnboardingPrefsFromSnapshot(): void {
-  const saved = getAppStateSnapshot().onboarding;
+  const saved = getPersistedAppStateSnapshot().onboarding;
   setLocalModelOnboardingCompleted((saved?.completedLocalModelStepRevision ?? 0) >= SETUP_REVISION);
   setFirstRunSetupCompleted((saved?.completedSetupRevision ?? 0) >= SETUP_REVISION);
   setPrefsReady(true);
@@ -37,7 +40,7 @@ export function syncOnboardingPrefsFromSnapshot(): void {
 
 export async function completeLocalModelOnboarding(): Promise<void> {
   if (localModelOnboardingCompleted()) return;
-  await persistAppStateInBackground({
+  await persistAppState({
     onboarding: { ...getAppStateSnapshot().onboarding, completedLocalModelStepRevision: SETUP_REVISION },
   });
   setLocalModelOnboardingCompleted(true);
@@ -45,7 +48,7 @@ export async function completeLocalModelOnboarding(): Promise<void> {
 
 export async function completeFirstRunSetup(): Promise<void> {
   if (firstRunSetupCompleted()) return;
-  await persistAppStateInBackground({
+  await persistAppState({
     onboarding: { ...getAppStateSnapshot().onboarding, completedSetupRevision: SETUP_REVISION },
   });
   setFirstRunSetupCompleted(true);

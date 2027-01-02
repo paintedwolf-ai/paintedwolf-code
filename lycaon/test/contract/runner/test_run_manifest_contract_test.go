@@ -61,7 +61,11 @@ func TestGoTestRunManifestPreservesReplayInputs(t *testing.T) {
 		t.Fatalf("create manifest: %v\n%s", err, output)
 	}
 	contractcheck.FailErr(t, "write failed packages", os.WriteFile(failedPath, []byte("example/b\nexample/a\nexample/a\n"), 0o600))
-	cmd = exec.Command("python3", helper, "finalize", "--manifest", manifestPath, "--failed-packages", failedPath)
+	// Only a run with recorded failures can be replayed.
+	failedTestsPath := filepath.Join(tmp, "failed-tests.json")
+	contractcheck.FailErr(t, "write failed tests", os.WriteFile(failedTestsPath, []byte(
+		`{"failed_tests":[{"package":"example/a","test":"TestJourney"}],"failed_packages_without_tests":["example/b"]}`), 0o600))
+	cmd = exec.Command("python3", helper, "finalize", "--manifest", manifestPath, "--failed-packages", failedPath, "--failed-tests", failedTestsPath)
 	output, err = cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("finalize manifest: %v\n%s", err, output)

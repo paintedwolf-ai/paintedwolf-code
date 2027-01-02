@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/test/contract/internal/catalogfixture"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -143,21 +144,25 @@ func TestRenderedPhaseKicksNeverNameFullyRetiredTools(t *testing.T) {
 	kickEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "compile tool plans", err)
+	checked := 0
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
 		contractcheck.FailErr(t, "read workflow", err)
+		manifest, err := workflowdef.ParseManifestYAML(raw)
+		contractcheck.FailErr(t, "parse workflow manifest "+file, err)
 		var workflow workflowPhaseBindings
 		contractcheck.FailErr(t, "decode workflow", yaml.Unmarshal(raw, &workflow))
-		surfaces := map[string]string{}
-		for _, phase := range workflow.Phases {
-			surfaces[phase.ID] = phase.Surface
-		}
 		for _, inject := range workflow.Injects {
-			id, known := surfaces[inject.Selector.Phase]
-			_, planKnown := plans[id]
-			if inject.On != "phase.entered" || !known || !planKnown {
+			if inject.On != "phase.entered" {
 				continue
 			}
+			binding, err := workflowdef.ResolveSurfaceBinding(manifest, inject.Selector.Phase, manifest.ID)
+			contractcheck.FailErr(t, "resolve surface binding for "+manifest.ID+"/"+inject.Selector.Phase, err)
+			id := binding.CoordinatorSurface
+			if _, planKnown := plans[id]; !planKnown {
+				continue
+			}
+			checked++
 			t.Run(filepath.Base(filepath.Dir(file))+"/"+inject.Selector.Phase, func(t *testing.T) {
 				reader := coordinatorTestReader(t, id, 1)
 				data := promptrender.KickFixture()
@@ -167,6 +172,9 @@ func TestRenderedPhaseKicksNeverNameFullyRetiredTools(t *testing.T) {
 				checkBannedMention(t, retired, fmt.Sprintf("phase kick %s on %s", inject.Render, id), corpus)
 			})
 		}
+	}
+	if checked == 0 {
+		t.Fatal("no phase kicks were checked")
 	}
 }
 

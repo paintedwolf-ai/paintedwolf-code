@@ -104,7 +104,6 @@ export function Shell(props: ShellProps) {
   const [launcherOpen, setLauncherOpen] = createSignal(false);
   const [helpOpen, setHelpOpen] = createSignal(false);
   let recentSwitcher: ReturnType<ShellScope["recentSwitcher"]>;
-  let peerViewSwitcher: ReturnType<ShellScope["peerViewSwitcher"]>;
 
   const scope: ShellScope = {
     shell: props.shell, appStore: props.appStore, projects: props.projects, recents: props.recents,
@@ -112,7 +111,7 @@ export function Shell(props: ShellProps) {
     activeProject, activeChat, readyChat, stageScope, nav, setNav, showProjects: () => setNav("projects"),
     stageAvailable, splitLive, reportError: reportAppError,
     isPeerWindow: itemSubject != null, helpOpen, setHelpOpen, launcherOpen, setLauncherOpen,
-    recentSwitcher: () => recentSwitcher, peerViewSwitcher: () => peerViewSwitcher,
+    recentSwitcher: () => recentSwitcher,
   };
 
   const panes = createShellPaneVisibility({
@@ -121,6 +120,7 @@ export function Shell(props: ShellProps) {
     stageColumnOccupied: () => showStageColumn(),
     presentedStageId: () => presentedStageColumn().stageId,
     sessionDrawerOpen: () => sessionDrawer.drawerContent() !== null,
+    splitColumns: () => splitColumns(),
   });
   const { windowNavUserCollapsed, windowNavCollapsed, navAutomaticallyCollapsed, navSlotWidthCss, showConversation, hideConversation, contextHidden, revealConversation, splitFitClaim, conversationHidden, stageIsLeading, stageEdges} = panes;
 
@@ -146,7 +146,7 @@ export function Shell(props: ShellProps) {
     revealFromSearch: (reveal, projectId, sessionId) => revealFromSearch(reveal, projectId, sessionId),
   });
   const { observeActiveChat,
-    openWorkers, closeDrawer, openNotificationSession, revealInTranscript} = sessionDrawer;
+    openWorkers, closeDrawer, openNotificationSession, revealInTranscript, revealWorkerAnchor } = sessionDrawer;
   const { modelsChecked, showOnboardingGate, suppressShellForFirstRun,
     providerGap, showNoProviderBanner, observeProviders, observeBootFallback } =
     createShellOnboarding(props.appStore, props.projects, props.settingsStore);
@@ -155,7 +155,7 @@ export function Shell(props: ShellProps) {
     ...scope, openStageWithPlacement: (stage, arrival, open) => openStageWithPlacement(stage, arrival, open),
     openRunningForProject: (projectId) => openRunningForProject(projectId),
     openSearch, openNotificationSession, revealConversation,
-    resumeSession: (row, options) => resumeSession(row, options), openWorkers,
+    resumeSession: (row, options) => resumeSession(row, options), revealWorkerAnchor,
     closeSearch, closeCrossbar, setNav, openSettings,
     selectContextSection: (section) => selectContextSection(section), showNoProviderBanner,
   });
@@ -218,7 +218,7 @@ export function Shell(props: ShellProps) {
 
   const homeLaunch = createHomeLaunchController({
     shell: props.shell, appStore: props.appStore, recents: props.recents,
-    showProjects: scope.showProjects, resumeSession: (row) => resumeSession(row),
+    showProjects: scope.showProjects, resumeSession: async (row) => { await resumeSession(row); },
   });
   void homeLaunch.load();
 
@@ -358,12 +358,12 @@ export function Shell(props: ShellProps) {
     openFileInNewWindow, beginFileWindowDrag, transferFileTab, closeStageWindows, focusedPeerSubject, ...peerWindows } = createShellPeerWindows({
       ...scope, itemSubject, stageColumnStageId, placeableStageId, splitLive, openStage: (stage) => stageOpeners[stage](),
     });
-  const { focusedPeerViews } = peerWindows;
+  const { projectPeerViews } = peerWindows;
 
   const { crossbarActions } = createShellContributions({
     shell: props.shell, appStore: props.appStore, activeChat, readyChat, nav,
     windowNavCollapsed, contextHidden, splitLive, stageColumnStageId,
-    stageFeatureFlags, focusedPeerSubject, focusedPeerViews,
+    stageFeatureFlags, focusedPeerSubject, projectPeerViews,
     openStageWithPlacement: (stage, arrival) => openStageWithPlacement(stage, arrival),
     openCommand: (commandId) => openCrossbar({ originProjectId: props.shell.state.activeProjectId, commandId }),
     windowFocused,
@@ -380,7 +380,7 @@ export function Shell(props: ShellProps) {
   const { claimStageChrome, applyStagePlacement, stageChromeDeficitPx } = createShellStagePlacement({
     ...scope, ...search, windowNavUserCollapsed, navigationIntent, startNewChat,
     sidebarSections,
-    resumeConversation: (row) => resumeSession(sidebarRowAsRecent(row)),
+    resumeConversation: async (row) => { await resumeSession(sidebarRowAsRecent(row)); },
     openStage: (stage) => stageOpeners[stage](),
     suppressShellForFirstRun, chatReady: () => stageScope().phase === "ready",
   });
@@ -655,7 +655,6 @@ export function Shell(props: ShellProps) {
         navigateFromCrossbarGoto={navigateFromCrossbarGoto} navigateFromSearch={navigateFromSearch}
         proposeFolderAsProject={proposeFolderAsProject} recentChatEntries={recentChatEntries}
         recentSwitcherRef={(handle) => (recentSwitcher = handle)}
-        peerViewSwitcherRef={(handle) => (peerViewSwitcher = handle)} focusedPeerViews={focusedPeerViews}
         openKeyboardSettings={openKeyboardSettings} navSlotWidthCss={navSlotWidthCss}
       />
       <ProjectDialogs

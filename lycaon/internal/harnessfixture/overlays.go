@@ -63,8 +63,12 @@ type Evidence struct {
 }
 
 func (o Overlay) completionStatus() (api.CompletionLegStatus, error) {
+	// A fixture that names no status describes finished work.
+	if o.ResultStatus == "" {
+		return api.CompletionLegStatusComplete, nil
+	}
 	switch api.CompletionLegStatus(o.ResultStatus) {
-	case "", api.CompletionLegStatusComplete:
+	case api.CompletionLegStatusComplete:
 		return api.CompletionLegStatusComplete, nil
 	case api.CompletionLegStatusPartial:
 		return api.CompletionLegStatusPartial, nil

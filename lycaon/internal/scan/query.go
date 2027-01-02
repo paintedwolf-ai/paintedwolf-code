@@ -53,6 +53,9 @@ type QueryRequest struct {
 	// after this time; FixedSince also returns what it fixed since then.
 	IntroducedSince *time.Time
 	FixedSince      *time.Time
+	// Scope narrows findings, guidance, and fixed_since to what one caller may
+	// see. Nil means unscoped (the caller sees the whole stored scan).
+	Scope *scanfindings.InventoryScope
 }
 
 // queryStringFilters declares every string-valued scan_query filter: its
@@ -96,6 +99,9 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 	if scanID == "" {
 		return nil, fmt.Errorf("scan_id required")
 	}
+	if req.Scope != nil {
+		return c.queryScoped(ctx, scanID, req)
+	}
 	scan, err := c.Summary(ctx, scanID)
 	if err != nil {
 		return nil, err
@@ -115,7 +121,15 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 			},
 		}
 	}
-	if scan.FindingSetID != "" && scan.FindingsStored > 0 {
+	if counts := (scanfindings.InventoryScope{}).Counts(*scan); counts.Unchecked {
+		out, err := paginateQueryResponse(scanID, nil, nil, req)
+		if err != nil {
+			return nil, err
+		}
+		out.DetailsUnavailable = true
+		return c.findings.attachFixedSince(ctx, scan, req, out)
+	}
+	if scan.FindingSetID != "" && scan.FindingsStored != nil && *scan.FindingsStored > 0 {
 		var out *api.ScanQueryResponse
 		if req.IntroducedSince != nil {
 			// Introduction filters require history stored separately from the finding index.
@@ -190,14 +204,85 @@ func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidan
 	if req.ScanID == "" {
 		req.ScanID = scanID
 	}
-	filtered := FilterAndDedupeFindings(findings, req)
+	if req.Scope != nil {
+		findings = req.Scope.Findings(findings)
+	}
+	introduced := FilterIntroducedSince(findings, req.IntroducedSince)
+	filtered := FilterAndDedupeFindings(introduced, req)
 	matchedGuidance := guidanceForFindings(filtered, guidance)
 	return paginateQueryResponse(scanID, filtered, matchedGuidance, req)
 }
 
+func (c *CoordinatorImpl) queryScoped(ctx context.Context, scanID string, req QueryRequest) (*api.ScanQueryResponse, error) {
+	scan, err := c.Get(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	if scan == nil {
+		return nil, &DrilldownReject{
+			Code: policycode.ScanNotFound,
+			Data: map[string]any{"scan_id": scanID},
+		}
+	}
+	if scan.Status != api.CodeScanStatusComplete {
+		return nil, &DrilldownReject{
+			Code: policycode.ScanNotComplete,
+			Data: map[string]any{
+				"scan_id": scanID,
+				"status":  string(scan.Status),
+			},
+		}
+	}
+	scoped, counts := req.Scope.ViewScan(*scan)
+	if !counts.Known || counts.Unchecked {
+		scoped.Findings = nil
+		scoped.Guidance = nil
+	} else if len(scoped.Guidance) > 0 {
+		scoped.Guidance = narrowQueryGuidance(scoped.Guidance, scoped.Findings, *req.Scope, len(scan.Findings) > 0)
+	}
+	var out *api.ScanQueryResponse
+	if !counts.Known || counts.Unchecked || scan.FindingSetID != "" || len(scan.Findings) > 0 || counts.Withheld {
+		// Pass req without re-running Scope.Findings since ViewScan already narrowed scoped.Findings.
+		evalReq := req
+		evalReq.Scope = nil
+		out, err = QuerySecurityFindings(scanID, scoped.Findings, scoped.Guidance, evalReq)
+	} else {
+		filtered := filterGuidance(scoped.Guidance, req)
+		if req.Dedupe {
+			filtered = dedupeQueryGuidance(filtered)
+		}
+		out, err = paginateQueryResponse(scanID, nil, filtered, req)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.DetailsUnavailable = counts.Unchecked
+	return c.findings.attachFixedSince(ctx, scan, req, out)
+}
+
+func narrowQueryGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.SecurityFinding, inv scanfindings.InventoryScope, hadFindings bool) []api.ScanGuidanceSummary {
+	visibleRules := make(map[string]bool, len(visibleFindings))
+	for _, f := range visibleFindings {
+		if f.RuleID != "" {
+			visibleRules[f.RuleID] = true
+		}
+	}
+	kept := make([]api.ScanGuidanceSummary, 0, len(guidance))
+	for _, g := range guidance {
+		if g.File != "" && !inv.PathReadable(g.File) {
+			continue
+		}
+		if hadFindings && g.RuleID != "" && !visibleRules[g.RuleID] {
+			continue
+		}
+		kept = append(kept, g)
+	}
+	return kept
+}
+
 func paginateQueryResponse(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
 	scope := queryScope(req)
-	offset := 0
+	offset := req.Offset
 	if req.Cursor != "" {
 		dec, err := scanQueryPages.Decode(req.Cursor, scope)
 		if err != nil {
@@ -319,25 +404,60 @@ func guidanceForFindings(findings []api.SecurityFinding, guidance []api.ScanGuid
 	if len(findings) == 0 || len(guidance) == 0 {
 		return nil
 	}
-	byRule := map[string][]api.ScanGuidanceSummary{}
-	for _, g := range guidance {
-		byRule[g.RuleID] = append(byRule[g.RuleID], g)
+	type ruleFileKey struct {
+		rule string
+		file string
 	}
-	out := make([]api.ScanGuidanceSummary, 0, len(findings))
+	byCluster := make(map[guidanceClusterKey]int, len(guidance))
+	byRuleFile := make(map[ruleFileKey][]int, len(guidance))
+	var general []int
+	for i, g := range guidance {
+		if g.RuleID == "" && g.File == "" {
+			general = append(general, i)
+			continue
+		}
+		k := guidanceSummaryClusterKey(g)
+		if k.code != "" {
+			if _, exists := byCluster[k]; !exists {
+				byCluster[k] = i
+			}
+		}
+		rf := ruleFileKey{rule: g.RuleID, file: g.File}
+		byRuleFile[rf] = append(byRuleFile[rf], i)
+	}
+	emitted := make([]bool, len(guidance))
+	out := make([]api.ScanGuidanceSummary, 0, len(findings)+len(general))
+	emit := func(idx int) {
+		if emitted[idx] {
+			return
+		}
+		emitted[idx] = true
+		out = append(out, guidance[idx])
+	}
 	for _, f := range findings {
-		rows := byRule[f.RuleID]
+		k := findingClusterKey(f)
+		if k.code != "" {
+			if idx, ok := byCluster[k]; ok {
+				emit(idx)
+			}
+			continue
+		}
+		rows := byRuleFile[ruleFileKey{rule: f.RuleID, file: k.file}]
 		if len(rows) == 0 {
 			continue
 		}
-		uri, line := primaryLocation(f)
+		_, line := primaryLocation(f)
 		matched := rows[0]
-		for _, g := range rows {
-			if g.File == uri && (line == 0 || g.Line == line) {
-				matched = g
+		for _, idx := range rows {
+			if line == 0 || guidance[idx].Line == line {
+				matched = idx
 				break
 			}
 		}
-		out = append(out, matched)
+		emit(matched)
+	}
+	for _, idx := range general {
+		emit(idx)
 	}
 	return out
 }
@@ -382,6 +502,22 @@ func dedupeQueryGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary
 	return out
 }
 
+// FilterIntroducedSince keeps only findings whose stamped history records
+// first observation at or after since.
+func FilterIntroducedSince(in []api.SecurityFinding, since *time.Time) []api.SecurityFinding {
+	if since == nil || len(in) == 0 {
+		return in
+	}
+	cutoff := since.UTC()
+	kept := make([]api.SecurityFinding, 0, len(in))
+	for _, finding := range in {
+		if finding.History != nil && !finding.History.IntroducedAt.Before(cutoff) {
+			kept = append(kept, finding)
+		}
+	}
+	return kept
+}
+
 // queryIntroducedSince loads the set, stamps history, and keeps the findings
 // the series first observed at or after the requested time.
 func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeScan, req QueryRequest) (*api.ScanQueryResponse, error) {
@@ -400,13 +536,7 @@ func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeS
 	if err != nil {
 		return nil, err
 	}
-	since := req.IntroducedSince.UTC()
-	kept := make([]api.SecurityFinding, 0, len(findings))
-	for _, finding := range findings {
-		if finding.History != nil && !finding.History.IntroducedAt.Before(since) {
-			kept = append(kept, finding)
-		}
-	}
+	kept := FilterIntroducedSince(findings, req.IntroducedSince)
 	return QuerySecurityFindings(scan.ID, kept, scan.Guidance, req)
 }
 
@@ -419,6 +549,13 @@ func (s *FindingStore) attachFixedSince(ctx context.Context, scan *api.CodeScan,
 	fixed, err := s.FixedFindingsSince(ctx, scan.CanonicalPath, scan.ScannerID, *req.FixedSince)
 	if err != nil {
 		return nil, err
+	}
+	if req.Scope != nil {
+		if req.Scope.Readable != nil {
+			fixed = req.Scope.Findings(fixed)
+		} else if req.Scope.Limited() {
+			fixed = nil
+		}
 	}
 	out.FixedFindings = FilterFindings(fixed, req)
 	return out, nil

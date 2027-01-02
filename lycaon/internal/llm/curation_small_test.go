@@ -124,6 +124,65 @@ func TestRegistrySummarizerCurate_usesSystemUserMessages(t *testing.T) {
 	}
 }
 
+func TestRegistrySummarizerCurate_candidateEvidenceReachesProvider(t *testing.T) {
+	snapshot := evidence.AssembleLedger([]evidence.Record{
+		{
+			Handle:     "read#1",
+			Kind:       "read",
+			Shape:      evidence.ShapeFileRegion,
+			SourceTool: "read_file",
+			Path:       "pkg/a.go",
+			LineRanges: []evidence.LineRange{{Start: 10, End: 12}},
+			Body:       []string{"10| func entry() {}", "11| return nil"},
+		},
+		{
+			Handle:     "gate#1",
+			Kind:       "gate",
+			GateType:   "approval",
+			Shape:      evidence.ShapeFileRegion,
+			SourceTool: "approval_gate",
+			Path:       "pkg/secret.go",
+			LineRanges: []evidence.LineRange{{Start: 1, End: 2}},
+			Body:       []string{"GATE_EXCLUDED_TOKEN"},
+		},
+		{
+			Handle:     "note#1",
+			Kind:       "worker_report",
+			Shape:      evidence.ShapeFileRegion,
+			SourceTool: "worker_completion",
+			Path:       "",
+			LineRanges: []evidence.LineRange{{Start: 1, End: 1}},
+			Body:       []string{"PATHLESS_EXCLUDED_TOKEN"},
+		},
+	})
+	provider := &captureCompleteProvider{
+		stubCuratorProvider: stubCuratorProvider{
+			id:        "lite",
+			responses: []string{`{"selections":[{"path":"pkg/a.go","line":10,"excerpt":"func entry() {}"}],"gloss":[]}`},
+		},
+	}
+	cur := newTestRegistrySummarizer(t, provider)
+	got, err := cur.Curate(context.Background(), snapshot, CurationFocus{Tool: "read", View: "outline", Target: "pkg/a.go"}, 3)
+	testutil.FailErr(t, "Curate", err)
+	if len(provider.lastReq.Messages) != 2 {
+		t.Fatalf("messages = %d want system+user", len(provider.lastReq.Messages))
+	}
+	userPrompt := provider.lastReq.Messages[1].Content
+	for _, want := range []string{"read#1", "pkg/a.go", "10-12", "func entry() {}"} {
+		if !strings.Contains(userPrompt, want) {
+			t.Fatalf("user prompt missing eligible candidate fragment %q:\n%s", want, userPrompt)
+		}
+	}
+	for _, forbidden := range []string{"gate#1", "pkg/secret.go", "GATE_EXCLUDED_TOKEN", "note#1", "PATHLESS_EXCLUDED_TOKEN"} {
+		if strings.Contains(userPrompt, forbidden) {
+			t.Fatalf("user prompt leaked excluded record %q:\n%s", forbidden, userPrompt)
+		}
+	}
+	if got.Report.Total != 1 || len(got.Selections) != 1 {
+		t.Fatalf("unexpected curation result: total=%d selections=%+v", got.Report.Total, got.Selections)
+	}
+}
+
 func TestCurationTaskHintFromContext(t *testing.T) {
 	ctx := curationctx.WithTaskHint(context.Background(), "audit altitude")
 	if got := curationctx.TaskHint(ctx); got != "audit altitude" {

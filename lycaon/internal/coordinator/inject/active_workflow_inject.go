@@ -39,6 +39,7 @@ type CoordinatorTurnFrame struct {
 	SessionState          *surface.ImplementSessionState
 	WorkerClaims          await.BatchClaims
 	WorkerNotices         []string
+	WorkerSummaries       []string
 	ObservedWorkerResults []api.WorkerResultRef
 	BatchWakeCount        int
 	// CloseoutObservations carries the typed snapshot rendered into this

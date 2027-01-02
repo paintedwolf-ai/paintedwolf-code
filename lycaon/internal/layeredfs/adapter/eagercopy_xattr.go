@@ -264,6 +264,23 @@ func chmodPath(p string, mode fs.FileMode) error {
 	return nil
 }
 
+// replacePathXattrs leaves p with exactly the given attributes, besides the system's own.
+func replacePathXattrs(p string, xattrs map[string][]byte) error {
+	present, err := readPathXattrs(p)
+	if err != nil {
+		return err
+	}
+	for name := range present {
+		if _, keep := xattrs[name]; keep || layeredfs.SystemXattr(name) {
+			continue
+		}
+		if err := removePathXattr(p, name); err != nil {
+			return err
+		}
+	}
+	return writePathXattrs(p, xattrs)
+}
+
 func cloneBaseCaptureRecord(b layeredfs.BaseCapture) layeredfs.BaseCapture {
 	b.Xattrs = cloneXattrMap(b.Xattrs)
 	return b

@@ -7,7 +7,7 @@ from ..profile_observer import wait_session_idle
 from ..desktop_ui import interactive_window
 from ..profile_observer import default_model_policy, sessions_for_project
 from ..provider import MODEL
-from ..records import CaseFailed
+from ..records import CaseFailed, require_complete_capture
 from ..ui_adapter import (GuiToolTurn, add_litellm_provider_via_ui, remove_provider_via_ui,
                           select_discovered_model_via_ui)
 
@@ -41,13 +41,14 @@ def first_credential_turn(app, provider):
         turn = credential_turn(app, provider, provider_id)
         return {'provider_label': label, 'provider_id': provider_id, 'model_selection': selection,
                 'engine_pid': app.observations['engine_identity']['pid'], 'turn': turn}
-    except Exception:
+    except BaseException:
         remove_provider_via_ui(app, label)
         raise
 
 
 def reconnect_credential_turn(binding, provider, first):
     with InstalledApp(binding) as app:
+        removed = False
         try:
             window = interactive_window(app)
             pid = app.observations['engine_identity']['pid']
@@ -58,6 +59,10 @@ def reconnect_credential_turn(binding, provider, first):
             turn = credential_turn(app, provider, first['provider_id'])
             if turn['session_id'] == first['turn']['session_id'] or turn['project_id'] == first['turn']['project_id']:
                 raise CaseFailed('reconnect reused the earlier project or session')
-            return {'engine_pid': pid, 'default_model': policy, 'turn': turn, 'window': window}, app.streams()
+            result = {'engine_pid': pid, 'default_model': policy, 'turn': turn, 'window': window}
         finally:
-            remove_provider_via_ui(app, first['provider_label'])
+            removed = remove_provider_via_ui(app, first['provider_label'])
+        if not removed:
+            raise CaseFailed('installed app UI failed to remove credential provider during cleanup')
+    streams = require_complete_capture(app, 'restarted installed app lost its bounded process capture')
+    return result, streams

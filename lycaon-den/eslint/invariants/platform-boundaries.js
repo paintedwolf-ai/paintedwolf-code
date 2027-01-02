@@ -1,4 +1,25 @@
+import { API_OPERATIONS } from "../../src/api/operations.generated.ts";
+
 const SRC = "src/**/*.{ts,tsx}";
+
+// POST operations that only read, check, test, or preview without mutating host state.
+const READ_ONLY_POST_OPERATIONS = new Set([
+  "checkMcpProviders",
+  "checkScanners",
+  "importDetectionPack",
+  "previewHistoryRetention",
+  "refreshHostResources",
+  "refreshProviderModels",
+  "resolveSocketGrant",
+  "testProvider",
+  "testWebResearchProvider",
+]);
+
+const SETTINGS_WRITE_OPERATIONS = Object.entries(API_OPERATIONS)
+  .filter(([name, op]) => op.method !== "GET" && !READ_ONLY_POST_OPERATIONS.has(name))
+  .map(([name]) => name)
+  .sort()
+  .join("|");
 
 /** Native bridges, persistence and navigation each have one module that reaches them. */
 export default [
@@ -81,12 +102,12 @@ export default [
       { from: "src/shortcuts/dispatcher.ts", names: ["claimOverlayScope"] },
     ],
     seed: {
-      file: "src/components/shell/PeerViewSwitcher.tsx",
+      file: "src/components/shell/RecentChatSwitcher.tsx",
       code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap.ts"; export { activateFocusTrap };`,
     },
     cases: [
       {
-        file: "src/components/shell/PeerViewSwitcher.tsx",
+        file: "src/components/shell/RecentChatSwitcher.tsx",
         code: `import { activateFocusTrap } from "../../platform/interaction/focus-trap"; export { activateFocusTrap };`,
         errors: 1,
       },
@@ -252,5 +273,55 @@ export default [
     files: ["src/components/checkpoint/ApprovalCard.tsx"],
     imports: [{ from: "src/notifications/**" }, { from: "src/notices/**" }, { from: "src/attention/**" }],
     seed: { code: `import * as attention from "../../attention/attention-model.ts"; export { attention };` },
+  },
+  {
+    name: "settings-writes-use-shared-helper",
+    message: "Start settings writes through createSettingsWriter instead of hand-rolling mount/visibility guards.",
+    files: ["src/components/settings/**/*.{ts,tsx}"],
+    ignores: [
+      "src/components/settings/settings-write-error.ts",
+      "src/components/settings/SettingsStagePanel.tsx",
+    ],
+    imports: [
+      {
+        from: "src/components/settings/settings-write-error.ts",
+        names: ["createMountedGuard"],
+      },
+    ],
+    seed: {
+      file: "src/components/settings/security/DeviceTrustPanel.tsx",
+      code: `import { createMountedGuard } from "../settings-write-error.ts"; export { createMountedGuard };`,
+    },
+  },
+  {
+    name: "settings-client-writes-go-through-writer",
+    message: "Run settings client writes inside createSettingsWriter (`write:` callback) so connection, project, reload, and unmount outcomes are handled consistently.",
+    files: ["src/components/settings/**/*.{ts,tsx}"],
+    ignores: ["src/components/settings/settings-write-error.ts"],
+    syntax: [
+      `CallExpression[callee.property.name=/^(${SETTINGS_WRITE_OPERATIONS})$/]:not(Property[key.name='write'] *)`,
+      "CallExpression[callee.property.name='importDetectionPack']:not(Property[key.name='write'] *):not(:has(Property[key.name='dry_run'][value.value=true]))",
+    ],
+    seed: {
+      file: "src/components/settings/security/DeviceTrustPanel.tsx",
+      code: `export const save = (client: { updateTrustSettings(body: unknown): Promise<unknown> }) => client.updateTrustSettings({});`,
+    },
+    cases: [
+      {
+        file: "src/components/settings/security/DeviceTrustPanel.tsx",
+        code: `export const save = (writer: { run(spec: unknown): Promise<unknown> }, client: { updateTrustSettings(body: unknown): Promise<unknown> }) => writer.run({ setting: "Device trust", write: () => client.updateTrustSettings({}) });`,
+        errors: 0,
+      },
+      {
+        file: "src/components/settings/security/DetectionPackImportDialog.tsx",
+        code: `export const commit = (client: { importDetectionPack(body: unknown): Promise<unknown> }) => client.importDetectionPack({ path: "/pack", dry_run: false });`,
+        errors: 1,
+      },
+      {
+        file: "src/components/settings/security/DetectionPackImportDialog.tsx",
+        code: `export const preview = (client: { importDetectionPack(body: unknown): Promise<unknown> }) => client.importDetectionPack({ path: "/pack", dry_run: true });`,
+        errors: 0,
+      },
+    ],
   },
 ];

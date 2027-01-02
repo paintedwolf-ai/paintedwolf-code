@@ -147,18 +147,23 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 	rng := rand.New(rand.NewSource(20261206))
 	accesses := []Access{AccessRead, AccessWrite}
 
+	sep := string(filepath.Separator)
 	spellings := func(rel string) []string {
+		relNative := filepath.FromSlash(rel)
+		// Compose raw dot and parent re-entry paths without filepath.Join so
+		// uncleaned segments reach Canonical, Covers, and CoversCanonicalTarget.
 		out := []string{
 			filepath.Join(home, rel),
 			filepath.Join(realHome, rel),
 			filepath.Join(homeLink, rel),
 			"~/" + rel,
-			filepath.Join(home, "Alpha", "..", rel),
+			home + sep + "." + sep + relNative,
+			home + sep + "Alpha" + sep + ".." + sep + relNative,
 		}
 		// Trailing slash is a valid spelling only for directories and absent paths,
 		// not existing regular files (where POSIX returns ENOTDIR).
 		if info, err := os.Stat(filepath.Join(home, rel)); err != nil || info.IsDir() {
-			out = append(out, filepath.Join(homeLink, "Work", "..", rel)+string(filepath.Separator))
+			out = append(out, homeLink+sep+"Work"+sep+".."+sep+relNative+sep)
 		}
 		if runtime.GOOS == "darwin" {
 			if rest, ok := strings.CutPrefix(realHome, "/private/tmp/"); ok {
@@ -166,6 +171,27 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 			}
 		}
 		return out
+	}
+
+	// Verify the fixture spellings actually preserve raw "." and ".." segments
+	// distinct from the cleaned path rather than collapsing via filepath.Join.
+	for _, sampleRel := range []string{"Alpha/One.txt", "Work"} {
+		clean := filepath.Join(home, sampleRel)
+		var sawDot, sawParent bool
+		for _, s := range spellings(sampleRel) {
+			if s == clean {
+				continue
+			}
+			if strings.Contains(s, sep+"."+sep) {
+				sawDot = true
+			}
+			if strings.Contains(s, sep+".."+sep) {
+				sawParent = true
+			}
+		}
+		if !sawDot || !sawParent {
+			t.Fatalf("spellings(%q) missing uncleaned dot/parent variants (dot=%v parent=%v): %v", sampleRel, sawDot, sawParent, spellings(sampleRel))
+		}
 	}
 
 	checkPair := func(label, grantRel string, grantAccess Access, tree bool, targetRel string, reqAccess Access) {

@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -22,6 +23,10 @@ import (
 )
 
 const testTopic = api.EventTopicProject
+
+func testEventID(name string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("eventoutbox-test:"+name)).String()
+}
 
 func testDB(t *testing.T) db.Handle {
 	t.Helper()
@@ -77,7 +82,7 @@ func TestEnqueueTxJoinsTheCallersTransaction(t *testing.T) {
 	tx, err := sqlDB.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin rolled-back tx", err)
 	testutil.FailErr(t, "enqueue in rolled-back tx",
-		outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-rollback"}, map[string]string{"op": "noop"}))
+		outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-rollback")}, map[string]string{"op": "noop"}))
 	testutil.FailErr(t, "rollback", tx.Rollback())
 	if n := outboxRows(t, sqlDB); n != 0 {
 		t.Fatalf("outbox rows = %d want 0 after the caller rolled back", n)
@@ -86,7 +91,7 @@ func TestEnqueueTxJoinsTheCallersTransaction(t *testing.T) {
 	tx, err = sqlDB.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin committed tx", err)
 	testutil.FailErr(t, "enqueue in committed tx",
-		outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-commit"}, map[string]string{"op": "noop"}))
+		outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-commit")}, map[string]string{"op": "noop"}))
 	testutil.FailErr(t, "commit", tx.Commit())
 	if n := outboxRows(t, sqlDB); n != 1 {
 		t.Fatalf("outbox rows = %d want 1 after the caller committed", n)
@@ -130,7 +135,8 @@ func TestDrainPreservesOrderAcrossFailedPublishesAndRestart(t *testing.T) {
 			sqlDB := testDB(t)
 			hub := &recordingHub{failures: failures}
 			outbox := New(sqlDB, hub)
-			for _, id := range []string{"ev-1", "ev-2", "ev-3"} {
+			ev1, ev2, ev3 := testEventID("ev-1"), testEventID("ev-2"), testEventID("ev-3")
+			for _, id := range []string{ev1, ev2, ev3} {
 				testutil.FailErr(t, "enqueue "+id,
 					outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: id}, map[string]string{"op": id}))
 			}
@@ -144,7 +150,7 @@ func TestDrainPreservesOrderAcrossFailedPublishesAndRestart(t *testing.T) {
 				outbox = New(sqlDB, hub)
 			}
 			testutil.FailErr(t, "drain after recovery", outbox.drain(t.Context()))
-			want := append(slices.Repeat([]string{"ev-1"}, failures), "ev-1", "ev-2", "ev-3")
+			want := append(slices.Repeat([]string{ev1}, failures), ev1, ev2, ev3)
 			if got := hub.deliveries(); !slices.Equal(got, want) {
 				t.Fatalf("deliveries = %v, want %v", got, want)
 			}
@@ -198,7 +204,7 @@ func TestNotifyWakesTheDispatcher(t *testing.T) {
 		tx, err := sqlDB.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
 		testutil.FailErr(t, "enqueue",
-			outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-wake"}, map[string]string{"op": "noop"}))
+			outbox.EnqueueTx(t.Context(), tx, testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-wake")}, map[string]string{"op": "noop"}))
 		testutil.FailErr(t, "commit", tx.Commit())
 		synctest.Wait()
 		if got := hub.deliveries(); len(got) != 0 {
@@ -220,19 +226,55 @@ func TestEnqueueWithoutADatabaseReportsNotWired(t *testing.T) {
 }
 
 func TestDrainCallsOnDeliveredAfterPublish(t *testing.T) {
-	sqlDB := testDB(t)
-	hub := &recordingHub{}
-	outbox := New(sqlDB, hub)
-	var got []api.EventTopic
-	outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
-		got = append(got, delivered.Topic)
-	}
-	testutil.FailErr(t, "enqueue",
-		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-1"}, map[string]string{}))
-	testutil.FailErr(t, "drain", outbox.drain(t.Context()))
-	if len(got) != 1 || got[0] != testTopic {
-		t.Fatalf("OnDelivered topics = %v want [%s]", got, testTopic)
-	}
+	t.Run("runs after hub publish", func(t *testing.T) {
+		sqlDB := testDB(t)
+		hub := &recordingHub{}
+		outbox := New(sqlDB, hub)
+		eventID := testEventID("ev-1")
+		var got []api.EventTopic
+		var publishedAtCallback []string
+		outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
+			got = append(got, delivered.Topic)
+			publishedAtCallback = hub.deliveries()
+		}
+		testutil.FailErr(t, "enqueue",
+			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: eventID}, map[string]string{}))
+		testutil.FailErr(t, "drain", outbox.drain(t.Context()))
+		if len(got) != 1 || got[0] != testTopic {
+			t.Fatalf("OnDelivered topics = %v want [%s]", got, testTopic)
+		}
+		if !slices.Equal(publishedAtCallback, []string{eventID}) {
+			t.Fatalf("hub deliveries when OnDelivered ran = %v, want [%s] (publish must precede callback)", publishedAtCallback, eventID)
+		}
+	})
+
+	t.Run("skipped when publish fails", func(t *testing.T) {
+		sqlDB := testDB(t)
+		hub := &recordingHub{failures: 1}
+		outbox := New(sqlDB, hub)
+		eventID := testEventID("ev-fail-then-ok")
+		var got []api.EventTopic
+		var publishedAtCallback []string
+		outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
+			got = append(got, delivered.Topic)
+			publishedAtCallback = hub.deliveries()
+		}
+		testutil.FailErr(t, "enqueue",
+			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: eventID}, map[string]string{}))
+		if err := outbox.drain(t.Context()); err == nil {
+			t.Fatal("expected drain to fail when hub.Publish fails")
+		}
+		if len(got) != 0 {
+			t.Fatalf("OnDelivered ran on failed publish: %v", got)
+		}
+		testutil.FailErr(t, "retry drain", outbox.drain(t.Context()))
+		if len(got) != 1 || got[0] != testTopic {
+			t.Fatalf("OnDelivered after retry = %v want [%s]", got, testTopic)
+		}
+		if !slices.Equal(publishedAtCallback, []string{eventID, eventID}) {
+			t.Fatalf("hub deliveries when OnDelivered ran after retry = %v, want two publish attempts for %s", publishedAtCallback, eventID)
+		}
+	})
 }
 
 // Reject invalid scope before it can block FIFO delivery.
@@ -277,15 +319,16 @@ func TestDrainPassesAStoredRowThatCannotBeDecoded(t *testing.T) {
 	sqlDB := testDB(t)
 	hub := &recordingHub{}
 	outbox := New(sqlDB, hub)
-	for _, id := range []string{"malformed", "valid"} {
+	malformedID, validID := testEventID("malformed"), testEventID("valid")
+	for _, id := range []string{malformedID, validID} {
 		testutil.FailErr(t, "enqueue "+id,
 			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: id}, nil))
 	}
-	_, err := sqlDB.ExecContext(t.Context(), `UPDATE event_outbox SET data_json = '' WHERE event_id = 'malformed'`)
+	_, err := sqlDB.ExecContext(t.Context(), `UPDATE event_outbox SET data_json = '' WHERE event_id = ?`, malformedID)
 	testutil.FailErr(t, "corrupt queued payload", err)
 
 	testutil.FailErr(t, "drain", outbox.drain(t.Context()))
-	if got := hub.deliveries(); !slices.Equal(got, []string{"valid"}) {
+	if got := hub.deliveries(); !slices.Equal(got, []string{validID}) {
 		t.Fatalf("deliveries = %v, want only the valid event", got)
 	}
 	if rows := outboxRows(t, sqlDB); rows != 0 {
@@ -313,7 +356,7 @@ func TestStartIsSafeUnderConcurrentCalls(t *testing.T) {
 		t.Cleanup(func() { testutil.FailErr(t, "close", outbox.Close()) })
 
 		testutil.FailErr(t, "enqueue",
-			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-once"}, map[string]string{}))
+			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-once")}, map[string]string{}))
 		outbox.Notify()
 		// Once every goroutine is blocked, any second dispatcher has had its chance to deliver.
 		synctest.Wait()
@@ -339,7 +382,7 @@ func TestOutboxWaitBlocksUntilCommitCompletes(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close", outbox.Close()) })
 
 	testutil.FailErr(t, "enqueue",
-		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-wait"}, map[string]string{}))
+		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-wait")}, map[string]string{}))
 	outbox.Notify()
 	<-entered
 
@@ -374,8 +417,9 @@ func TestOutboxStartDuringHeldWaitDeliversOnce(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = outbox.Close() })
 
+	raceID := testEventID("ev-race")
 	testutil.FailErr(t, "enqueue",
-		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: "ev-race"}, map[string]string{}))
+		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: raceID}, map[string]string{}))
 
 	waited := make(chan error, 1)
 	go func() { waited <- outbox.Wait(t.Context()) }()
@@ -388,8 +432,8 @@ func TestOutboxStartDuringHeldWaitDeliversOnce(t *testing.T) {
 	testutil.FailErr(t, "initial wait", <-waited)
 	testutil.FailErr(t, "wait after start", outbox.Wait(t.Context()))
 
-	if got := hub.deliveries(); !slices.Equal(got, []string{"ev-race"}) {
-		t.Fatalf("deliveries = %v, want [ev-race] (exactly once)", got)
+	if got := hub.deliveries(); !slices.Equal(got, []string{raceID}) {
+		t.Fatalf("deliveries = %v, want [%s] (exactly once)", got, raceID)
 	}
 	if n := outboxRows(t, sqlDB); n != 0 {
 		t.Fatalf("outbox rows after Start+Wait = %d, want 0", n)

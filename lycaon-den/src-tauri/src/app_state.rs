@@ -166,19 +166,82 @@ fn delete_app_state_slice(dir: &Path, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn merge_object_slice(
+    dir: &Path,
+    key: &str,
+    incoming: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let Some(incoming_map) = incoming.as_object() else {
+        return Ok(incoming.clone());
+    };
+    let path = app_state_slices_dir(dir).join(app_state_slice_name(key));
+    let mut merged = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("value").cloned())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(error) => return Err(error.to_string()),
+    };
+    for (k, v) in incoming_map {
+        if v.is_null() {
+            merged.remove(k);
+        } else {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    Ok(serde_json::Value::Object(merged))
+}
+
+fn resolve_and_apply_app_state_patch_at(
+    dir: &Path,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    validate_app_state_patch(patch)?;
+    let mut applied = serde_json::Map::with_capacity(patch.len());
+    for (key, value) in patch {
+        if value.is_null() {
+            delete_app_state_slice(dir, key)?;
+            applied.insert(key.clone(), serde_json::Value::Null);
+        } else if key == "display" {
+            let merged = merge_object_slice(dir, key, value)?;
+            write_app_state_slice(dir, key, &merged)?;
+            // Preserve explicit null tombstones from the incoming patch so peer windows
+            // remove keys that were cleared while still converging on the merged state.
+            let mut peer_value = merged;
+            if let (Some(incoming_map), Some(peer_map)) =
+                (value.as_object(), peer_value.as_object_mut())
+            {
+                for (k, v) in incoming_map {
+                    if v.is_null() {
+                        peer_map.insert(k.clone(), serde_json::Value::Null);
+                    }
+                }
+            }
+            applied.insert(key.clone(), peer_value);
+        } else if key == "unfinishedRewinds" {
+            let merged = merge_object_slice(dir, key, value)?;
+            if merged.as_object().is_some_and(|map| map.is_empty()) {
+                delete_app_state_slice(dir, key)?;
+                applied.insert(key.clone(), serde_json::Value::Null);
+            } else {
+                write_app_state_slice(dir, key, &merged)?;
+                applied.insert(key.clone(), merged);
+            }
+        } else {
+            write_app_state_slice(dir, key, value)?;
+            applied.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(applied)
+}
+
 pub(crate) fn apply_app_state_patch_at(
     dir: &Path,
     patch: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
-    validate_app_state_patch(patch)?;
-    for (key, value) in patch {
-        if value.is_null() {
-            delete_app_state_slice(dir, key)?;
-        } else {
-            write_app_state_slice(dir, key, value)?;
-        }
-    }
-    Ok(())
+    resolve_and_apply_app_state_patch_at(dir, patch).map(|_| ())
 }
 
 #[cfg(test)]
@@ -211,7 +274,8 @@ pub(crate) async fn patch_app_state(
 ) -> Result<(), String> {
     let dir = config_dir::host_config_dir().ok().ok_or_else(|| "no home dir".to_string())?;
     let label = window.label().to_string();
-    let echo = tauri::async_runtime::spawn_blocking(move || {
+    let app_for_emit = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
         let _writer = APP_STATE_WRITER
             .lock()
             .map_err(|_| "app_state_lock_poisoned".to_string())?;
@@ -232,16 +296,16 @@ pub(crate) async fn patch_app_state(
             let merged = views::merge_window_intents(current, requested, &label)?;
             patch.insert("filesTreeIntent".to_string(), merged);
         }
-        apply_app_state_patch_at(&dir, &patch)?;
-        Ok::<_, String>(patch)
+        let echo = resolve_and_apply_app_state_patch_at(&dir, &patch)?;
+        // Emit while holding the writer lock so peer windows observe patches in write order.
+        let _ = app_for_emit.emit(
+            "app-state-changed",
+            serde_json::json!({ "originLabel": label, "patch": echo }),
+        );
+        Ok::<(), String>(())
     })
     .await
     .map_err(|e| format!("app_state_write_did_not_complete: {e}"))??;
-    // Peers receive only changed slices.
-    let _ = app.emit(
-        "app-state-changed",
-        serde_json::json!({ "originLabel": window.label(), "patch": echo }),
-    );
     Ok(())
 }
 

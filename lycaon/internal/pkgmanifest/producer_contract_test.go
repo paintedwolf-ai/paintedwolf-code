@@ -191,3 +191,28 @@ func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
 		t.Fatalf("incomplete payload kinds in shared producer corpus: %v", seen)
 	}
 }
+
+func TestSharedManifestSizeBoundariesAcceptOverOneMiBAndExactLimitOnly(t *testing.T) {
+	corpus := filepath.Join(testutil.CheckoutRoot(t), "packaging/linux/manifest/testdata")
+	raw := contractRead(t, filepath.Join(corpus, "x86_64.json"))
+	padTo := func(size int) []byte {
+		padded := make([]byte, size)
+		copy(padded, raw)
+		for i := len(raw); i < size; i++ {
+			padded[i] = ' '
+		}
+		return padded
+	}
+
+	for _, acceptedSize := range []int{(1 << 20) + 1, pkgmanifest.MaxManifestBytes} {
+		manifest, err := pkgmanifest.Read(bytes.NewReader(padTo(acceptedSize)))
+		testutil.FailErr(t, "read padded manifest within 16 MiB limit", err)
+		if manifest.Architecture != "x86_64" {
+			t.Fatalf("architecture = %q, want x86_64", manifest.Architecture)
+		}
+	}
+
+	if _, err := pkgmanifest.Read(bytes.NewReader(padTo(pkgmanifest.MaxManifestBytes + 1))); err == nil {
+		t.Fatal("accepted manifest one byte over 16 MiB limit")
+	}
+}

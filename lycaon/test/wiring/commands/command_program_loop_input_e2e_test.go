@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,8 +159,18 @@ func TestCommandProgramLoopKeepsInput(t *testing.T) {
 	})
 
 	t.Run("external program exits promptly while producer is silent", func(t *testing.T) {
-		s := p.program(t, `sleep 0.2 | { sh -c 'exit 0'; printf 'immediate\n'; }`, "")
-		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+		// The host publishes a stage's own redirect when the whole pipeline ends,
+		// so an external program writes the marker.
+		s := p.program(t, `(while [ ! -f producer.go ]; do sleep 0.02; done) | { sh -c 'exit 0'; printf 'immediate\n'; sh -c 'printf ok > reader_done.txt'; }`, "")
+		done := make(chan error, 1)
+		go func() { done <- s.prompt(t.Context()) }()
+		readerDonePath := filepath.Join(s.dir, "reader_done.txt")
+		testutil.WaitFor(t, "reader finishes while producer input is still open", func() bool {
+			_, err := os.Stat(readerDonePath)
+			return err == nil
+		})
+		testutil.FailErr(t, "release silent producer", os.WriteFile(filepath.Join(s.dir, "producer.go"), []byte("go\n"), 0o644))
+		testutil.FailErr(t, "prompt", <-done)
 		if result := s.outcome(t, "program-1"); result.State != "completed" || result.Status != 0 || result.Stdout != "immediate\n" {
 			t.Fatalf("outcome = %+v, want stdout %q", result, "immediate\n")
 		}
@@ -178,7 +189,15 @@ func TestCommandProgramLoopKeepsInput(t *testing.T) {
 		})
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Fatalf("unexpected cancel error: %v", err)
+			}
+			var state string
+			testutil.FailErr(t, "read canceled program state", s.h.DB.QueryRowContext(context.Background(), `SELECT state FROM invocation_programs ORDER BY rowid DESC LIMIT 1`).Scan(&state))
+			if state != "interrupted" {
+				t.Fatalf("canceled program state = %q, want interrupted", state)
+			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("prompt did not return promptly after cancel")
 		}

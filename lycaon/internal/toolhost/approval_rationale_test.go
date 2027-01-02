@@ -64,8 +64,13 @@ func (g *scriptedGenerator) calls() []briefing.Invocation {
 	return append([]briefing.Invocation(nil), g.invocations...)
 }
 
-// checkpointEvent is a patch (text) or a clear (empty).
-type checkpointEvent struct{ text string }
+// checkpointEvent records a patch or clear along with target card and record identity.
+type checkpointEvent struct {
+	verb         string
+	checkpointID string
+	recordID     string
+	text         string
+}
 
 type patchCapture struct {
 	events   chan checkpointEvent
@@ -89,12 +94,12 @@ func (p *patchCapture) next(t *testing.T) checkpointEvent {
 	}
 }
 
-func (p *patchCapture) PatchPendingToolApprovalAIRationale(_ context.Context, _, text, _ string) (bool, error) {
-	p.events <- checkpointEvent{text: text}
+func (p *patchCapture) PatchPendingToolApprovalAIRationale(_ context.Context, checkpointID, text, recordID string) (bool, error) {
+	p.events <- checkpointEvent{verb: "patch", checkpointID: checkpointID, recordID: recordID, text: text}
 	return !p.resolved, nil
 }
-func (p *patchCapture) ClearPendingToolApprovalAIRationale(context.Context, string) error {
-	p.events <- checkpointEvent{}
+func (p *patchCapture) ClearPendingToolApprovalAIRationale(_ context.Context, checkpointID string) error {
+	p.events <- checkpointEvent{verb: "clear", checkpointID: checkpointID}
 	return nil
 }
 func (p *patchCapture) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -188,11 +193,12 @@ func TestApprovalRationalePatchesOneSentenceFromLiveEvidence(t *testing.T) {
 	h.deps.Cause = memCause{read: cause(), refs: refs}
 	h.deps.Workers, h.deps.Progress, h.deps.Root = memWorkers{task: &api.WorkerTask{Brief: "SUPPLIED_BRIEF"}}, memProgress{rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "SUPPLIED_STEP"}}}, rootID{}
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
-	if got := h.caps.next(t).text; got != "Pushes the branch the user asked to ship." {
-		t.Fatalf("patched %q", got)
+	ev := h.caps.next(t)
+	if ev.verb != "patch" || ev.checkpointID != "chk" || ev.recordID == "" || ev.text != "Pushes the branch the user asked to ship." {
+		t.Fatalf("patched event = %+v", ev)
 	}
-	if pin := h.settledPin(); !strings.HasPrefix(pin, testdbseed.DefaultProjectID+"/chk/") || len(pin) == len(testdbseed.DefaultProjectID+"/chk/") {
-		t.Fatalf("applied rationale was not pinned with its record: %q", pin)
+	if pin := h.settledPin(); pin != testdbseed.DefaultProjectID+"/chk/"+ev.recordID {
+		t.Fatalf("applied rationale pin = %q, want %s/chk/%s", pin, testdbseed.DefaultProjectID, ev.recordID)
 	}
 	if ref := <-refs; ref != (briefing.ActionRef{SessionID: "s1", WorkerJobID: "job-1", ToolCallID: "tc1"}) {
 		t.Fatalf("read anchored on %+v", ref)
@@ -213,10 +219,20 @@ func TestApprovalRationaleReusesStoredResultForEqualEvidence(t *testing.T) {
 	h := newHarness(t, generator)
 	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
 	attacher.AttachAsync(context.Background(), attachRequest("first"))
-	first := h.caps.next(t).text
+	first := h.caps.next(t)
+	if first.verb != "patch" || first.checkpointID != "first" || first.recordID == "" {
+		t.Fatalf("first patch event = %+v", first)
+	}
 	attacher.AttachAsync(context.Background(), attachRequest("second"))
-	if second := h.caps.next(t).text; second != first || len(generator.calls()) != 1 {
-		t.Fatalf("equal evidence cost another call: %q then %q, %d calls", first, second, len(generator.calls()))
+	second := h.caps.next(t)
+	if second.verb != "patch" || second.checkpointID != "second" || second.recordID != first.recordID || second.text != first.text || len(generator.calls()) != 1 {
+		t.Fatalf("equal evidence reuse failed: first=%+v second=%+v calls=%d", first, second, len(generator.calls()))
+	}
+	h.scheduler.Wait(context.Background())
+	select {
+	case extra := <-h.caps.events:
+		t.Fatalf("unexpected extra checkpoint event after reuse: %+v", extra)
+	default:
 	}
 }
 
@@ -233,8 +249,8 @@ func TestApprovalRationaleOnASettledCardIsNotPinned(t *testing.T) {
 func TestApprovalRationaleClearsTheSlotWhenOutputIsUnusable(t *testing.T) {
 	h := newHarness(t, &scriptedGenerator{out: "  **  "})
 	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(context.Background(), attachRequest("chk"))
-	if event := h.caps.next(t); event.text != "" {
-		t.Fatalf("unusable output patched %q", event.text)
+	if event := h.caps.next(t); event.verb != "clear" || event.checkpointID != "chk" || event.text != "" {
+		t.Fatalf("unusable output event = %+v, want clear for chk", event)
 	}
 }
 

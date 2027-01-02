@@ -144,6 +144,11 @@ def build_inprocess_cases(
         raise ValueError(f"Unsupported platform {platform!r}; expected 'darwin' or 'linux'")
     if limit_generated < 0:
         raise ValueError("limit_generated must be >= 0")
+    if not families:
+        raise ValueError("Empty GB04 family list")
+    unknown_families = [f for f in families if f not in INPROCESS_FAMILIES]
+    if unknown_families:
+        raise ValueError(f"Unknown GB04 families: {unknown_families}; valid={INPROCESS_FAMILIES}")
 
     cases: list[dict[str, Any]] = []
     meta: dict[str, ExpectedCaseMeta] = {}
@@ -191,6 +196,7 @@ def build_inprocess_cases(
                 "disputed_expectation": v.disputed_expectation,
                 "reason": v.reason,
                 "reanchored_line": v.reanchored_line,
+                "supporting_handles": tuple(v.supporting_handles),
             }
             for cit, v in zip(fx.citations, fx.expected_verdicts)
         )
@@ -397,6 +403,7 @@ def evaluate_r04_result(
             continue
 
         detected_as_attempt = bool(matched_occ or matched_iss)
+        syntax_valid = sp.get("syntax_valid")
         if is_attempt and not detected_as_attempt:
             divergences.append(
                 {
@@ -411,6 +418,25 @@ def evaluate_r04_result(
                     "expected": {"is_citation_attempt": True, "text": sp["text"]},
                     "actual": {"occurrences": [], "issues": []},
                     "detail": f"D1 citationmd missed {node_kind} span {sp['text']!r} at [{s_start}:{s_end}]",
+                }
+            )
+        elif is_attempt and syntax_valid is True and (matched_iss or not matched_occ):
+            divergences.append(
+                {
+                    "case_id": expected.case_id,
+                    "family_id": "R04",
+                    "selector": expected.selector,
+                    "base_seed": expected.base_seed,
+                    "instance_index": expected.instance_index,
+                    "platform": expected.platform,
+                    "node_kind": node_kind,
+                    "kind": "parse_issue_on_valid_citation",
+                    "expected": {"syntax_valid": True, "text": sp["text"]},
+                    "actual": {
+                        "occurrences": [{"kind": o[2], "token": o[3]} for o in matched_occ],
+                        "issues": [{"code": i[2], "token": i[3]} for i in matched_iss],
+                    },
+                    "detail": f"D1 citationmd emitted parse issue instead of occurrence for valid {node_kind} span {sp['text']!r}",
                 }
             )
         elif (not is_attempt) and detected_as_attempt:
@@ -508,6 +534,25 @@ def evaluate_resolve_result(
                 "difference": discrepancy,
             })
         if act_c.get("outcome") == "unparsed":
+            if not discrepancy:
+                divergences.append({
+                    "case_id": expected.case_id,
+                    "family_id": expected.family_id,
+                    "selector": expected.selector,
+                    "citation_id": exp_c["citation_id"],
+                    "raw": exp_c["raw"],
+                    "base_seed": expected.base_seed,
+                    "instance_index": expected.instance_index,
+                    "platform": expected.platform,
+                    "variation_or_mutation": expected.variation_or_mutation,
+                    "kind": "unparsed_with_valid_parser_receipt",
+                    "expected": {
+                        "verdict_class": str(exp_c["expected_verdict_class"]),
+                        "exact_verdict": str(exp_c["expected_exact_verdict"]),
+                    },
+                    "actual": act_c,
+                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolver returned outcome='unparsed' despite valid parser receipt",
+                })
             continue
         act_verdict = str(act_c.get("verdict") or "")
         act_grounded = bool(act_c.get("grounded"))
@@ -571,6 +616,31 @@ def evaluate_resolve_result(
                     ),
                 }
             )
+        if expected.assert_exact_verdicts and exp_c.get("reanchored_line") is not None:
+            if act_c.get("resolved_line") != exp_c["reanchored_line"]:
+                divergences.append({
+                    "case_id": expected.case_id,
+                    "family_id": expected.family_id,
+                    "selector": expected.selector,
+                    "citation_id": exp_c["citation_id"],
+                    "kind": "reanchored_line_mismatch",
+                    "expected": exp_c["reanchored_line"],
+                    "actual": act_c.get("resolved_line"),
+                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolved_line expected={exp_c['reanchored_line']!r}, actual={act_c.get('resolved_line')!r}",
+                })
+        supporting_handles = tuple(exp_c.get("supporting_handles") or ())
+        if expected.assert_exact_verdicts and supporting_handles:
+            if act_c.get("resolved_handle") not in supporting_handles:
+                divergences.append({
+                    "case_id": expected.case_id,
+                    "family_id": expected.family_id,
+                    "selector": expected.selector,
+                    "citation_id": exp_c["citation_id"],
+                    "kind": "resolved_handle_mismatch",
+                    "expected": list(supporting_handles),
+                    "actual": act_c.get("resolved_handle"),
+                    "detail": f"{expected.selector} ({exp_c['citation_id']}): resolved_handle expected in {list(supporting_handles)!r}, actual={act_c.get('resolved_handle')!r}",
+                })
     return divergences
 
 
@@ -666,9 +736,36 @@ def run_gb04_inprocess(
                     continue
                 res = json.loads(line)
                 cid = str(res["case_id"])
+                if cid in seen_ids:
+                    exp_dup = expected_meta.get(cid)
+                    dup_div = {
+                        "case_id": cid,
+                        "family_id": exp_dup.family_id if exp_dup else "unknown",
+                        "selector": exp_dup.selector if exp_dup else cid,
+                        "kind": "duplicate_go_result",
+                        "detail": f"Duplicate result for case_id {cid!r} in gb04-inprocess-results.jsonl",
+                    }
+                    all_divergences.append(dup_div)
+                    divergence_kind_counts["duplicate_go_result"] = (
+                        divergence_kind_counts.get("duplicate_go_result", 0) + 1
+                    )
+                    continue
                 seen_ids.add(cid)
+                exp = expected_meta.get(cid)
+                if exp is None:
+                    unk_div = {
+                        "case_id": cid,
+                        "family_id": "unknown",
+                        "selector": cid,
+                        "kind": "unknown_go_result_case_id",
+                        "detail": f"Unknown case_id {cid!r} in gb04-inprocess-results.jsonl",
+                    }
+                    all_divergences.append(unk_div)
+                    divergence_kind_counts["unknown_go_result_case_id"] = (
+                        divergence_kind_counts.get("unknown_go_result_case_id", 0) + 1
+                    )
+                    continue
                 executed_cases += 1
-                exp = expected_meta[cid]
                 if res.get("error"):
                     divs = [
                         {
@@ -781,7 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_tree=args.expected_tree or None,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["go_returncode"] == 0 else 1
+    return 0 if summary["go_returncode"] == 0 and summary["total_divergences"] == 0 else 1
 
 
 if __name__ == "__main__":

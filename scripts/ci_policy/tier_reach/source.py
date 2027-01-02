@@ -136,12 +136,11 @@ def build_tags(goos, goarch, tags):
 
 
 FUNCTION = re.compile(r"^func (\([^)]*\) )?(\w+)")
-TEST = re.compile(r"^func (Test(?:[^a-z(]\w*)?|Fuzz(?:[^a-z(]\w*)?)\(\w+ \*testing\.([TF])\) \{")
+TEST = re.compile(r"^func (Test(?:[^a-z(]\w*)?|Fuzz(?:[^a-z(]\w*)?)\((?:\w+\s+)?\*testing\.([TF])\) \{")
 IMPORT = re.compile(r'^\s*(?:import\s+)?(?:(\w+|\.)\s+)?"([^"]+)"')
 CONSTANT = re.compile(r'^(?:const\s+|\t)(\w+)(?:\s+string)?\s*=\s*"((?:\\.|[^"\\])*)"\s*(?://.*)?$')
 CALL = re.compile(r"(\w+)\(")
 SKIP_TEXT = re.compile(r"\.Skip(?:f|Now)?\(")
-BARE_RETURN = re.compile(r"^\s+return$", re.M)
 
 
 class Function:
@@ -153,7 +152,6 @@ class Function:
         self._body = None
         self.calls = set(CALL.findall(text))
         self.skips = SKIP_TEXT.search(text) is not None
-        self.returns = BARE_RETURN.search(text) is not None
         self.bindings = {}
 
     @property

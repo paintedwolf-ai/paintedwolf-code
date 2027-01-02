@@ -3,10 +3,14 @@ package store
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,6 +161,9 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	if err != nil {
 		return nil, err
 	}
+	prov.CustodyPaths = pathsFromFolder(roots, projectDir, prov.CustodyPaths)
+	prov.CustodyTrees = pathsFromFolder(roots, projectDir, prov.CustodyTrees)
+	prov.ClearedPaths = pathsFromFolder(roots, projectDir, prov.ClearedPaths)
 	recs := programProvenanceRecords(roots, prov)
 	var inserted []evidence.Record
 	for i := range recs {
@@ -199,7 +206,27 @@ func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, p
 	if err != nil {
 		return evidence.ExternalContent{}, err
 	}
-	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, paths)), nil
+	return evidence.ExternalCustody(metaLedger, custodyQueryKeys(roots, pathsFromFolder(roots, projectDir, paths))), nil
+}
+
+// pathsFromFolder spells paths that are relative to projectDir for a session that
+// may work in another project folder, as a chat does for its worker. Absolute and
+// labeled paths already name their folder.
+func pathsFromFolder(roots evidence.CitationRoots, projectDir string, paths []string) []string {
+	folder := slices.IndexFunc(roots.Roots, func(root projectroot.RootRef) bool {
+		return filepath.Clean(root.Path) == filepath.Clean(projectDir)
+	})
+	if folder < 0 || roots.Roots[folder].ID == roots.ActiveRootID {
+		return paths
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "@") {
+			p = projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, roots.Roots[folder].ID, evidence.NormalizeLedgerPath(p))
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // custodyQueryKeys maps path tokens to the keys custody is indexed under, so

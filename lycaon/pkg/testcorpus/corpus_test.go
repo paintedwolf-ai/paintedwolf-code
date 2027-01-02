@@ -198,6 +198,66 @@ func TestLoadDoesNotFollowSymlinkedFiles(t *testing.T) {
 	}
 }
 
+func TestLoadFollowsSymlinkedRootWithoutFollowingNestedSymlinks(t *testing.T) {
+	target := fixtureTree(t)
+	writeFixture(t, target, "vendor/skipped.go", "package skipped\n")
+
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.go")
+	writeFixture(t, outsideDir, "outside.go", "package outside\n")
+	if err := os.Symlink(outsideFile, filepath.Join(target, "nested", "linked_file.go")); err != nil {
+		t.Skipf("symlink fixture unavailable: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(target, "nested", "linked_dir")); err != nil {
+		t.Skipf("symlink fixture unavailable: %v", err)
+	}
+
+	linkParent := t.TempDir()
+	linkedRoot := filepath.Join(linkParent, "corpus-link")
+	if err := os.Symlink(target, linkedRoot); err != nil {
+		t.Skipf("symlink fixture unavailable: %v", err)
+	}
+
+	corpus, err := testcorpus.Load(linkedRoot, testcorpus.Options{Extensions: []string{"go", ".ts"}})
+	testutil.FailErr(t, "load corpus through symlinked root", err)
+
+	got := make([]string, 0, len(corpus.Files()))
+	for _, file := range corpus.Files() {
+		got = append(got, file.Rel)
+		wantPath := filepath.Join(linkedRoot, filepath.FromSlash(file.Rel))
+		if file.Path != wantPath {
+			t.Fatalf("file.Path = %q, want %q", file.Path, wantPath)
+		}
+	}
+	want := []string{"a.go", "nested/b_test.go", "nested/c.ts"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("symlinked root files = %v, want %v", got, want)
+	}
+
+	goCorpus, err := testcorpus.LoadGo(linkedRoot, testcorpus.Options{}, parser.SkipObjectResolution)
+	testutil.FailErr(t, "load Go corpus through symlinked root", err)
+	goGot := make([]string, 0, len(goCorpus.Files()))
+	for _, file := range goCorpus.Files() {
+		goGot = append(goGot, file.Rel)
+	}
+	if !reflect.DeepEqual(goGot, []string{"a.go", "nested/b_test.go"}) {
+		t.Fatalf("symlinked root Go files = %v, want [a.go nested/b_test.go]", goGot)
+	}
+	sub, err := goCorpus.Sub(filepath.Join(linkedRoot, "nested"))
+	testutil.FailErr(t, "sub under symlinked root", err)
+	if files := sub.Files(); len(files) != 1 || files[0].Rel != "b_test.go" {
+		t.Fatalf("sub under symlinked root = %+v, want [b_test.go]", files)
+	}
+
+	linkedFileRoot := filepath.Join(linkParent, "file-link.go")
+	if err := os.Symlink(filepath.Join(target, "a.go"), linkedFileRoot); err != nil {
+		t.Skipf("symlink fixture unavailable: %v", err)
+	}
+	if _, err := testcorpus.Load(linkedFileRoot, testcorpus.Options{}); err == nil {
+		t.Fatal("Load accepted a symlink to a regular file as its root")
+	}
+}
+
 func TestGoCorpusSubReusesParsedASTs(t *testing.T) {
 	root := fixtureTree(t)
 	full, err := testcorpus.LoadGo(root, testcorpus.Options{}, parser.ParseComments|parser.SkipObjectResolution)

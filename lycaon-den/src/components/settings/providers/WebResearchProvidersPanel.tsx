@@ -24,6 +24,7 @@ import {
   type WebResearchProviderId,
 } from "../../../settings/web-research-catalog.generated.ts";
 import { WEB_RESEARCH_SETTINGS_COPY } from "../../../settings/research/web-research-settings-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -95,6 +96,8 @@ export function WebResearchProvidersPanel(props: Props) {
   const drafts = new Map<string, ProviderCardDraft>();
   const testVersions = new Map<string, number>();
   let directTestVersion = 0;
+  let statusSequence = 0;
+  let lastPublishedStatusSequence = 0;
   const [draftsRevision, publishDrafts] = createSignal(0);
   const [addBusy, setAddBusy] = createSignal(false);
   let adding = false;
@@ -134,6 +137,19 @@ export function WebResearchProvidersPanel(props: Props) {
     testVersions.set(id, version);
     patchCard(id, { testing: false, testMessage: undefined });
     return version;
+  };
+
+  const invalidateDirectTest = () => {
+    directTestVersion += 1;
+    setDirectTesting(false);
+    setDirectTestMessage(undefined);
+  };
+
+  const invalidateCredentialTests = (id: string) => {
+    invalidateTest(id);
+    if (providerIdIsDirectBundled(id)) {
+      invalidateDirectTest();
+    }
   };
 
   const groups = () =>
@@ -229,45 +245,61 @@ export function WebResearchProvidersPanel(props: Props) {
     if (open) queueMicrotask(() => { if (addPickerOpen) addFilterRef?.focus(); });
   });
 
-  const reload = async () => {
-    props.onStatus(await props.client.getWebResearchProviders());
+  const refreshStatus = async (): Promise<WebResearchProvidersResponse | undefined> => {
+    const seq = ++statusSequence;
+    const next = await props.client.getWebResearchProviders();
+    if (seq < lastPublishedStatusSequence) return undefined;
+    lastPublishedStatusSequence = seq;
+    props.onStatus(next);
+    return next;
   };
+
+  const reload = () => refreshStatus();
+
+  const writer = createSettingsWriter({
+    client: () => props.client,
+  });
 
   const saveCredential = async (meta: WebResearchProviderMeta) => {
     const key = card(meta.id).apiKey.trim();
     if (!credentialSlot(meta) || !key) return;
     patchCard(meta.id, { savingKey: true, error: undefined });
-    try {
-      await props.client.replaceWebResearchCredential(meta.id, key);
-      invalidateTest(meta.id);
-      props.onStatus(await props.client.getWebResearchProviders());
-      patchCard(meta.id, { apiKey: "", savingKey: false });
-    } catch (err) {
-      patchCard(meta.id, {
-        savingKey: false,
-        error: err instanceof Error
-          ? err.message
-          : WEB_RESEARCH_SETTINGS_COPY.saveError,
-      });
-    }
+    await writer.run({
+      setting: "Web research credential",
+      write: ({ client: c }) => c.replaceWebResearchCredential(meta.id, key),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.saveError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        invalidateCredentialTests(meta.id);
+        patchCard(meta.id, { apiKey: "" });
+      },
+      reload: () => refreshStatus(),
+      onFinally: () => {
+        patchCard(meta.id, { savingKey: false });
+      },
+    });
   };
 
   const clearCredential = async (meta: WebResearchProviderMeta) => {
     if (!credentialSlot(meta)) return;
     patchCard(meta.id, { savingKey: true, error: undefined });
-    try {
-      await props.client.deleteWebResearchCredential(meta.id);
-      invalidateTest(meta.id);
-      props.onStatus(await props.client.getWebResearchProviders());
-      patchCard(meta.id, { savingKey: false });
-    } catch (err) {
-      patchCard(meta.id, {
-        savingKey: false,
-        error: err instanceof Error
-          ? err.message
-          : WEB_RESEARCH_SETTINGS_COPY.clearError,
-      });
-    }
+    await writer.run({
+      setting: "Web research credential",
+      write: ({ client: c }) => c.deleteWebResearchCredential(meta.id),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.clearError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        // Status reads that began before the removal still report the key as saved.
+        lastPublishedStatusSequence = ++statusSequence;
+        invalidateCredentialTests(meta.id);
+      },
+      reload: () => refreshStatus(),
+      onFinally: () => {
+        patchCard(meta.id, { savingKey: false });
+      },
+    });
   };
 
   const saveConfig = async (meta: WebResearchProviderMeta) => {
@@ -280,28 +312,34 @@ export function WebResearchProvidersPanel(props: Props) {
       config.endpoint = draft.endpoint.trim();
     }
     patchCard(meta.id, { savingConfig: true, error: undefined });
-    try {
-      await props.client.updateWebResearchProvider(meta.id, {
-        config,
-      });
-      invalidateTest(meta.id);
-      const next = await props.client.getWebResearchProviders();
-      props.onStatus(next);
-      const saved = next.providers.find((provider) => provider.id === meta.id);
-      const savedDraft = saved ? cardFromMeta(saved) : undefined;
-      patchCard(meta.id, {
-        savingConfig: false,
-        endpoint: savedDraft?.endpoint ?? draft.endpoint.trim(),
-        extra: savedDraft?.extra ?? { ...draft.extra },
-      });
-    } catch (err) {
-      patchCard(meta.id, {
-        savingConfig: false,
-        error: err instanceof Error
-          ? err.message
-          : WEB_RESEARCH_SETTINGS_COPY.configError,
-      });
-    }
+    await writer.run({
+      setting: "Web research provider",
+      write: ({ client: c }) => c.updateWebResearchProvider(meta.id, { config }),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.configError,
+      showInline: (m) => patchCard(meta.id, { error: m }),
+      onSuccess: () => {
+        invalidateTest(meta.id);
+        patchCard(meta.id, {
+          endpoint: draft.endpoint.trim(),
+          extra: { ...draft.extra },
+        });
+      },
+      reload: async () => {
+        const next = await refreshStatus();
+        const saved = next?.providers.find((provider) => provider.id === meta.id);
+        const savedDraft = saved ? cardFromMeta(saved) : undefined;
+        if (savedDraft) {
+          patchCard(meta.id, {
+            endpoint: savedDraft.endpoint,
+            extra: savedDraft.extra,
+          });
+        }
+      },
+      onFinally: () => {
+        patchCard(meta.id, { savingConfig: false });
+      },
+    });
   };
 
   const testProvider = async (meta: WebResearchProviderMeta) => {

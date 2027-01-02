@@ -21,7 +21,7 @@ type workerRoutes map[string]db.InsertWorkerResultPresentationParams
 // The output and its presentations share a transaction. Only the committed
 // batch can retire tickets on the admitted lease.
 func settleWorkerPresentations(ctx context.Context, q *db.Queries, out ModelOutput, replay bool) ([]api.WorkerResultRef, error) {
-	if !replay && len(out.WorkerNotices) == 0 && len(out.WorkerResults) == 0 {
+	if !replay && len(out.WorkerNotices) == 0 && len(out.WorkerResults) == 0 && len(out.WorkerSummaries) == 0 {
 		return nil, nil
 	}
 	routes := workerRoutes{}
@@ -47,6 +47,9 @@ func settleWorkerPresentations(ctx context.Context, q *db.Queries, out ModelOutp
 	}
 	batch, err := routes.addBatch(ctx, q, out)
 	if err != nil {
+		return nil, err
+	}
+	if err := routes.addSummaries(ctx, q, out); err != nil {
 		return nil, err
 	}
 	if replay {
@@ -107,6 +110,49 @@ func (routes workerRoutes) addBatch(ctx context.Context, q *db.Queries, out Mode
 	return batch, nil
 }
 
+// addSummaries records every other result whose summary stood in the request.
+// The request decides what was shown: a wait's claims can be shorter. The
+// summary's own message is the notice, and no wait ticket is released for it.
+func (routes workerRoutes) addSummaries(ctx context.Context, q *db.Queries, out ModelOutput) error {
+	for _, messageID := range out.WorkerSummaries {
+		row, err := q.ReadWorkerSummaryMessage(ctx, db.ReadWorkerSummaryMessageParams{
+			SessionID: out.SessionID,
+			MessageID: messageID,
+		})
+		if db.IsNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if row.ResultID == "" || row.JobID == "" {
+			continue
+		}
+		if _, seen := routes[row.ResultID]; seen {
+			continue
+		}
+		owner, err := q.ReadWorkerPresentationOwner(ctx, db.ReadWorkerPresentationOwnerParams{
+			ResultID:        row.ResultID,
+			ParentSessionID: db.NullString(out.SessionID),
+		})
+		if db.IsNoRows(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if owner.JobID != row.JobID || owner.Presented.Valid {
+			continue
+		}
+		routes[row.ResultID] = db.InsertWorkerResultPresentationParams{
+			ResultID: row.ResultID,
+			OutputID: db.NullString(out.ID),
+			NoticeID: messageID,
+		}
+	}
+	return nil
+}
+
 // A retained route still proves replay identity after a lease, notice or
 // attempt is pruned. It cannot release a new ticket.
 func (routes workerRoutes) checkReplay(ctx context.Context, q *db.Queries, out ModelOutput) error {
@@ -122,7 +168,7 @@ func (routes workerRoutes) checkReplay(ctx context.Context, q *db.Queries, out M
 			delete(routes, record.ResultID)
 			continue
 		}
-		if record.NoticeID != "" && slices.Contains(out.WorkerNotices, record.NoticeID) {
+		if record.NoticeID != "" && (slices.Contains(out.WorkerNotices, record.NoticeID) || slices.Contains(out.WorkerSummaries, record.NoticeID)) {
 			continue
 		}
 		if record.LeaseID == "" || record.LeaseID != out.ResumeLease || !slices.ContainsFunc(out.WorkerResults, func(ref api.WorkerResultRef) bool {

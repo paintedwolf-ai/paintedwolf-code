@@ -351,7 +351,7 @@ func (s *FileReceiptStore) ProjectPersistedForDen(
 		return pythonevidence.PythonActivityProjection{}, err
 	}
 	for _, adm := range admissions {
-		ledger.RecordAdmission(adm.Record, adm.ParentOperationID, nil)
+		_ = ledger.RecordAdmission(adm.Record, adm.ParentOperationID, nil)
 	}
 	if err := s.restoreHTTP(target, ledger); err != nil {
 		return pythonevidence.PythonActivityProjection{}, err
@@ -363,7 +363,7 @@ func (s *FileReceiptStore) ProjectPersistedForDen(
 	for _, pub := range pubs {
 		_ = ledger.RecordPublication(pub.Record, pub.ParentOperationID, pub.Attribution.HostPublicationID, pub.Attribution.AttributionKind, nil, nil)
 	}
-	ledger.RecordCompletion(target.CleanCompletion, target.ExitCode, target.Stop)
+	_ = ledger.RecordCompletion(target.CleanCompletion, target.ExitCode, target.Stop)
 	return pythonevidence.ProjectForDen(ledger, scope), nil
 }
 

@@ -5,7 +5,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/localdata"
-	"github.com/lycaon/lycaon/internal/observability"
 )
 
 // maxLogTailBytes bounds each included log tail.
@@ -105,13 +103,13 @@ func Build(ctx context.Context, in Input) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// writeJSONEntry marshals v and scrubs it before it reaches the archive.
+// writeJSONEntry scrubs v before marshaling it to indented JSON for the archive.
 func writeJSONEntry(ctx context.Context, zw *zip.Writer, name string, v any, redactor *Redactor) error {
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := redactor.RedactJSON(ctx, v)
 	if err != nil {
 		return fmt.Errorf("diagnostics: marshal %s: %w", name, err)
 	}
-	return writeEntry(zw, name, []byte(redactText(ctx, redactor, string(observability.ScrubJSON(raw)))))
+	return writeEntry(zw, name, raw)
 }
 
 func writeEntry(zw *zip.Writer, name string, data []byte) error {

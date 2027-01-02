@@ -76,6 +76,17 @@ export function renderEvidenceRecordSummary(rec: EvidenceRecordView): string {
   }
 }
 
+export function evidenceRecordCountLabel(
+  shown: number,
+  total?: number,
+): string | null {
+  if (total == null || !Number.isFinite(total) || total <= 0) return null;
+  if (total > shown) {
+    return `Showing ${shown} of ${total} evidence records`;
+  }
+  return `${total} evidence ${total === 1 ? "record" : "records"}`;
+}
+
 export function evidenceRecordDetailLines(rec: EvidenceRecordView): string[] {
   // The header already carries shape and trust.
   const lines: string[] = [];

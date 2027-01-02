@@ -57,7 +57,16 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 		if len(targets) == 0 {
 			return false, errors.New("socket once grant requires at least one target")
 		}
-		created := false
+		type preparedSocketOnce struct {
+			key  string
+			slot *onceGrantSlot
+		}
+		prepared := make([]preparedSocketOnce, 0, len(targets))
+		closePrepared := func() {
+			for _, item := range prepared {
+				item.slot.close()
+			}
+		}
 		for _, target := range targets {
 			sg := confine.SocketGrant{
 				ApprovedPath: strings.TrimSpace(target.ApprovedPath),
@@ -65,6 +74,7 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 				Binding:      target.Binding,
 			}
 			if sg.ApprovedPath == "" || sg.ResolvedPath == "" {
+				closePrepared()
 				return false, errors.New("socket once grant target is incomplete")
 			}
 			var lease *socketref.Lease
@@ -72,6 +82,7 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 				var err error
 				lease, err = sg.Binding.Acquire()
 				if err != nil {
+					closePrepared()
 					return false, err
 				}
 			}
@@ -80,6 +91,7 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 				if lease != nil {
 					lease.Close()
 				}
+				closePrepared()
 				return false, err
 			}
 			slotGrant := copySecretGrant(copied)
@@ -89,17 +101,22 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 			slotGrant.Predicate.Socket = &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
 				ApprovedPath: sg.ApprovedPath, ResolvedPath: sg.ResolvedPath, Binding: sg.Binding,
 			}}}
-			for _, evicted := range s.once.Store(key.String(), &onceGrantSlot{
-				grant:         slotGrant,
-				rootSessionID: rootSession,
-				sessionID:     strings.TrimSpace(identity.SessionID),
-				socketLease:   lease,
-			}) {
+			prepared = append(prepared, preparedSocketOnce{
+				key: key.String(),
+				slot: &onceGrantSlot{
+					grant:         slotGrant,
+					rootSessionID: rootSession,
+					sessionID:     strings.TrimSpace(identity.SessionID),
+					socketLease:   lease,
+				},
+			})
+		}
+		for _, item := range prepared {
+			for _, evicted := range s.once.Store(item.key, item.slot) {
 				evicted.close()
 			}
-			created = true
 		}
-		return created, nil
+		return len(prepared) > 0, nil
 	case hitl.ApprovalGrantCategoryDirectIP:
 		reqDigest := strings.TrimSpace(copied.Permit.RequestDigest)
 		confDigest := strings.TrimSpace(copied.Permit.ConfinementDigest)

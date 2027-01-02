@@ -48,9 +48,15 @@ func TestWriteStartupDiagnosticsBuildsAStoreFreeRedactedArchive(t *testing.T) {
 
 	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
 	testutil.FailErr(t, "open startup diagnostics zip", err)
-	entries := make(map[string]struct{}, len(zr.File))
+	entries := make(map[string]string, len(zr.File))
 	for _, file := range zr.File {
-		entries[file.Name] = struct{}{}
+		rc, openErr := file.Open()
+		testutil.FailErr(t, "open startup diagnostics entry "+file.Name, openErr)
+		var buf bytes.Buffer
+		_, readErr := buf.ReadFrom(rc)
+		_ = rc.Close()
+		testutil.FailErr(t, "read startup diagnostics entry "+file.Name, readErr)
+		entries[file.Name] = buf.String()
 	}
 	for _, want := range []string{
 		"manifest.json",
@@ -59,8 +65,16 @@ func TestWriteStartupDiagnosticsBuildsAStoreFreeRedactedArchive(t *testing.T) {
 		"config/settings.yaml",
 		"logs/engine.log",
 	} {
-		if _, ok := entries[want]; !ok {
-			t.Fatalf("startup CLI archive missing %q: %v", want, entries)
+		content, ok := entries[want]
+		if !ok || strings.TrimSpace(content) == "" {
+			t.Fatalf("startup CLI archive missing or empty %q: %v", want, entries)
+		}
+	}
+	for name, content := range entries {
+		for _, forbidden := range []string{secret, "must-not-appear"} {
+			if strings.Contains(name, forbidden) || strings.Contains(content, forbidden) {
+				t.Fatalf("startup CLI archive entry %q leaked %q", name, forbidden)
+			}
 		}
 	}
 	for _, forbidden := range []string{"config/credential-vault.age", "config/store.db", "logs/store.db"} {

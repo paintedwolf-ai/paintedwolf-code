@@ -159,13 +159,13 @@ pub(crate) mod brokered {
     use std::process::ExitStatus;
 
     #[derive(serde::Serialize)]
-    struct Request<'a> {
-        version: u32,
-        argv: &'a [String],
-        environment: &'a [String],
-        dir: &'a str,
+    pub(crate) struct Request<'a> {
+        pub(crate) version: u32,
+        pub(crate) argv: &'a [String],
+        pub(crate) environment: &'a [String],
+        pub(crate) dir: &'a str,
         #[serde(skip_serializing_if = "is_zero")]
-        extra_files: usize,
+        pub(crate) extra_files: usize,
     }
 
     fn is_zero(count: &usize) -> bool {
@@ -235,10 +235,7 @@ pub(crate) mod brokered {
             let event: Event = serde_json::from_slice(&buffer[..read as usize])
                 .map_err(|error| io::Error::other(format!("the launch broker sent an invalid event: {error}")))?;
             if !event.error.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("the launch broker refused: {}", event.error),
-                ));
+                return Err(event_error(&event));
             }
             if event.started > 0 {
                 return Ok(Call { channel, exited: false });
@@ -246,9 +243,12 @@ pub(crate) mod brokered {
         }
     }
 
+    /// Typed error code emitted by the broker when the requested program is absent.
+    pub(crate) const ERROR_CODE_NOT_FOUND: &str = "not_found";
+
     #[derive(serde::Deserialize, Default)]
     #[serde(deny_unknown_fields)]
-    pub(super) struct Event {
+    pub(crate) struct Event {
         #[serde(default)]
         pub started: i32,
         #[serde(default)]
@@ -259,6 +259,17 @@ pub(crate) mod brokered {
         pub signal: i32,
         #[serde(default)]
         pub error: String,
+        #[serde(default)]
+        pub error_code: String,
+    }
+
+    pub(crate) fn event_error(event: &Event) -> io::Error {
+        let kind = if event.error_code == ERROR_CODE_NOT_FOUND {
+            io::ErrorKind::NotFound
+        } else {
+            io::ErrorKind::PermissionDenied
+        };
+        io::Error::new(kind, format!("the launch broker refused: {}", event.error))
     }
 
     /// The finished status a call channel's events describe.
@@ -266,10 +277,7 @@ pub(crate) mod brokered {
         let mut started = false;
         for event in events {
             if !event.error.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("the launch broker refused: {}", event.error),
-                ));
+                return Err(event_error(event));
             }
             if event.started > 0 {
                 started = true;
@@ -284,7 +292,7 @@ pub(crate) mod brokered {
         Err(io::Error::other("the launch broker closed the call before the program finished"))
     }
 
-    fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    pub(crate) fn pair() -> io::Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0; 2];
         // SAFETY: socketpair writes two new descriptors into the local array.
         if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, fds.as_mut_ptr()) } != 0 {
@@ -309,7 +317,7 @@ pub(crate) mod brokered {
         send_with_flags(broker, payload, fds, 0)
     }
 
-    fn send_with_flags(broker: RawFd, payload: &[u8], fds: &[RawFd], flags: i32) -> io::Result<()> {
+    pub(crate) fn send_with_flags(broker: RawFd, payload: &[u8], fds: &[RawFd], flags: i32) -> io::Result<()> {
         let rights = std::mem::size_of_val(fds);
         // SAFETY: CMSG_SPACE only computes a size.
         let space = unsafe { libc::CMSG_SPACE(rights as u32) } as usize;
@@ -446,7 +454,8 @@ mod tests {
         assert_eq!(failed.code(), Some(3));
         let killed = brokered::outcome(&[event(r#"{"started": 41}"#), event(r#"{"exited": true, "signal": 9}"#)]).unwrap();
         assert_eq!(killed.signal(), Some(9));
-        assert!(brokered::outcome(&[event(r#"{"error": "not found"}"#)]).is_err());
+        assert_eq!(brokered::outcome(&[event(r#"{"error": "not found"}"#)]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(brokered::outcome(&[event(r#"{"error": "missing", "error_code": "not_found"}"#)]).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert!(brokered::outcome(&[event(r#"{"started": 41}"#)]).is_err());
         assert!(brokered::outcome(&[event(r#"{"exited": true}"#)]).is_err(), "an exit before a start is not a run");
         assert!(serde_json::from_str::<brokered::Event>(r#"{"started": 1, "unknown": 2}"#).is_err());

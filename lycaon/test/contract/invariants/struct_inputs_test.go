@@ -17,8 +17,8 @@ func TestStructInputs(t *testing.T) {
 	const plain = "package api\ntype Task struct { Name string }\n"
 	const reasons = "lycaon/test/contract/internal/wirespec/reasons.go"
 	const reasonsHeader = "package wirespec\nvar StructOneOfCarrier = map[string]string{}\nvar StructGoInternal = map[string]string"
-	typeSite := []invariants.Finding{{File: "pkg/api/task.go", Line: 2, Key: "Task"}}
-	fieldSite := []invariants.Finding{{File: "pkg/api/task.go", Line: 2, Key: "Task.Name"}}
+	typeSite := []invariants.Finding{{File: "lycaon/pkg/api/task.go", Line: 2, Column: 6, Key: "Task"}}
+	fieldSite := []invariants.Finding{{File: "lycaon/pkg/api/task.go", Line: 2, Column: 20, Key: "Task.Name"}}
 	checkInputs(t, specsync.Family, []inputPair{
 		{
 			name: "wire-structs-match-openapi-and-types", input: types, files: map[string]string{api: tagged, spec: schema},
@@ -41,7 +41,7 @@ func TestStructInputs(t *testing.T) {
 			name: "struct-exemptions-are-live", input: reasons, files: map[string]string{api: tagged},
 			valid:   reasonsHeader + "{\"Task\": \"internal\"}\n",
 			invalid: reasonsHeader + "{\"Removed\": \"internal\"}\n",
-			sites:   []invariants.Finding{{File: "test/contract/internal/wirespec/reasons.go", Line: 3, Key: "Removed"}},
+			sites:   []invariants.Finding{{File: "lycaon/test/contract/internal/wirespec/reasons.go", Line: 3, Column: 42, Key: "Removed"}},
 		},
 		{
 			name: "openapi-objects-have-go-types", input: spec, files: map[string]string{api: tagged, types: generated},
@@ -57,7 +57,7 @@ func TestStructInputs(t *testing.T) {
 			files:   map[string]string{spec: "components:\n  schemas:\n    Message: {type: object, properties: {name: {type: string}}}\n"},
 			valid:   "package api\ntype Message struct { RequestAssembly any `json:\"-\"` }\n",
 			invalid: "package api\ntype Message struct { RequestAssembly any `json:\"request_assembly\"` }\n",
-			sites:   []invariants.Finding{{File: "pkg/api/task.go", Line: 2, Key: "Message.RequestAssembly"}},
+			sites:   []invariants.Finding{{File: "lycaon/pkg/api/task.go", Line: 2, Column: 23, Key: "Message.RequestAssembly"}},
 		},
 		{
 			name: "json-tags-are-snake-case", input: api,

@@ -11,11 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -294,6 +297,7 @@ func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) 
 			if !got.IsDraft || got.Promotion == nil || got.LeftoverDraftPath == "" {
 				t.Fatalf("project after refused cancel = %#v", got)
 			}
+			assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 			testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
 			if via == "try_run" {
 				promotion.TryRunPromotion(ctx, p.ID)
@@ -355,6 +359,7 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	if got.LeftoverDraftPath == "" {
 		t.Fatal("expected leftover_draft_path to name preserved copy")
 	}
+	assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 
 	// Clearing the preserved copy lets TryRunPromotion finish the cancel even while busy.
 	testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
@@ -363,6 +368,22 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	after := readProject(t, srv, p.ID)
 	if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
 		t.Fatalf("project after cancel on busy project = %#v want canceled draft", after)
+	}
+}
+
+// assertLeftoverKeepsTheirFile checks that a refused cancel put the empty chosen
+// folder back and that the folder it names holds the changed copy.
+func assertLeftoverKeepsTheirFile(t *testing.T, leftover, dest string) {
+	t.Helper()
+	entries, err := os.ReadDir(dest)
+	testutil.FailErr(t, "read the chosen folder after the refused cancel", err)
+	if len(entries) != 0 {
+		t.Fatalf("chosen folder %s after the refused cancel holds %v, want it empty", dest, entries)
+	}
+	kept, err := os.ReadFile(filepath.Join(leftover, "theirs.txt"))
+	testutil.FailErr(t, "read changed copy at "+leftover, err)
+	if string(kept) != "keep" {
+		t.Fatalf("changed copy = %q, want keep", kept)
 	}
 }
 
@@ -498,11 +519,25 @@ func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
 				w := httptest.NewRecorder()
 				srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
 				got = readProject(t, srv, p.ID)
-				if committed := got.Promotion != nil; committed == got.IsDraft || (w.Code == http.StatusNoContent) == committed {
-					t.Fatalf("cancel status = %d, project = %#v", w.Code, got.Promotion)
-				}
-				if !got.IsDraft {
+				wantCommitted := write == "intent deleted"
+				if wantCommitted {
+					if w.Code != http.StatusConflict || got.IsDraft || got.Promotion == nil {
+						t.Fatalf("post-commit cancel status = %d, isDraft = %t, promotion = %#v, want 409 non-draft with promotion", w.Code, got.IsDraft, got.Promotion)
+					}
+					savedBytes, err := os.ReadFile(filepath.Join(destination, "idea.txt"))
+					testutil.FailErr(t, "read committed destination bytes", err)
+					if string(savedBytes) != "idea" {
+						t.Fatalf("committed destination bytes = %q, want %q", savedBytes, "idea")
+					}
 					return
+				}
+				if w.Code != http.StatusNoContent || !got.IsDraft || got.Promotion != nil {
+					t.Fatalf("pre-commit cancel status = %d, isDraft = %t, promotion = %#v, want 204 draft with nil promotion", w.Code, got.IsDraft, got.Promotion)
+				}
+				draftBytes, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "idea.txt"))
+				testutil.FailErr(t, "read draft bytes after cancel", err)
+				if string(draftBytes) != "idea" {
+					t.Fatalf("draft bytes after cancel = %q, want %q", draftBytes, "idea")
 				}
 				_, err = srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
 				testutil.FailErr(t, "queue another save", err)
@@ -635,5 +670,144 @@ func TestPromoteAttachAndRetryRefuseTrailingSpaceFolderAndSymlink(t *testing.T) 
 	afterAttach := readProject(t, srv, p.ID)
 	if len(afterAttach.Roots) != 1 || afterAttach.Roots[0].Path != wantPlain {
 		t.Fatalf("roots after refused attaches = %+v, want only %q", afterAttach.Roots, wantPlain)
+	}
+}
+
+type getHookRegistry struct {
+	project.Registry
+	onGet func(p *project.Project)
+}
+
+func (r *getHookRegistry) Get(ctx context.Context, id string) (*project.Project, error) {
+	p, err := r.Registry.Get(ctx, id)
+	if err == nil && r.onGet != nil {
+		r.onGet(p)
+	}
+	return p, err
+}
+
+func TestPromoteDoesNotAnswerForReplacedDestination(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+
+	destA := t.TempDir()
+	destB := t.TempDir()
+	wantDestB, err := filepath.EvalSymlinks(destB)
+	testutil.FailErr(t, "eval destB", err)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+	hook := &getHookRegistry{
+		Registry: reg,
+		onGet: func(got *project.Project) {
+			// Pause on the first Get after PromotionEngine.Create has stored destination A.
+			if got != nil && got.Promotion != nil {
+				triggered := false
+				enterOnce.Do(func() {
+					triggered = true
+					close(entered)
+				})
+				if triggered {
+					<-release
+				}
+			}
+		},
+	}
+	srv.Admin.Project.Promotion.Registry = hook
+
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- requestPromotion(t.Context(), srv, p.ID, destA)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for executeDraftPromote to read promotion A")
+	}
+
+	// Cancel destination A and queue destination B while request A is paused.
+	_, err = reg.CancelPromotion(t.Context(), p.ID)
+	testutil.FailErr(t, "cancel promotion A", err)
+	_, err = project.NewPromotionEngine(reg, nil).Create(t.Context(), p.ID, destB, false)
+	testutil.FailErr(t, "queue promotion B", err)
+
+	releaseOnce.Do(func() { close(release) })
+	code := <-codeCh
+	if code != http.StatusConflict {
+		t.Fatalf("request A status = %d, want 409 Conflict when replaced by destination B", code)
+	}
+	got := readProject(t, srv, p.ID)
+	if !got.IsDraft || got.Promotion == nil || got.Promotion.DestinationPath != wantDestB {
+		t.Fatalf("project after request A conflict = draft:%t promo:%#v, want queued draft for %q", got.IsDraft, got.Promotion, wantDestB)
+	}
+}
+
+func TestPromoteWindowCloseWritesAcceptedStatus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+	testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte("idea"), 0o600))
+
+	window, cancelWindow := context.WithCancel(t.Context())
+	defer cancelWindow()
+	srv.Admin.Project.Promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
+		if at == "staged" {
+			cancelWindow()
+		}
+		return nil
+	}}
+	code := requestPromotion(window, srv, p.ID, t.TempDir())
+	if code != http.StatusAccepted {
+		t.Fatalf("canceled-window promote status = %d, want 202 Accepted", code)
+	}
+	testutil.FailErr(t, "wait for background", srv.WaitForBackground(t.Context()))
+}
+
+func TestPromoteTransientWaitingStatePublishesProjectEvent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft", err)
+
+	release, err := srv.Admin.Project.Promotion.MutationGate.BeginRuntime(p.ID)
+	testutil.FailErr(t, "begin runtime", err)
+	defer release()
+
+	ch, unsub, err := srv.Admin.Project.Projects.Events.Subscribe(t.Context(), events.Subscription{
+		Project: p.ID,
+		Viewer:  testutil.HostOwner(),
+	})
+	testutil.FailErr(t, "subscribe project events", err)
+	defer unsub()
+
+	if code := requestPromotion(t.Context(), srv, p.ID, t.TempDir()); code != http.StatusAccepted {
+		t.Fatalf("busy promote status = %d, want 202 Accepted", code)
+	}
+
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case env := <-ch:
+			if env.Topic != wire.EventTopicProject {
+				continue
+			}
+			raw, err := json.Marshal(env.Data)
+			testutil.FailErr(t, "marshal event data", err)
+			var ev wire.ProjectEvent
+			testutil.FailErr(t, "unmarshal project event", json.Unmarshal(raw, &ev))
+			if ev.ID == p.ID && ev.Project != nil && ev.Project.Promotion != nil && ev.Project.Promotion.WaitingFor != "" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for project event announcing promotion waiting state")
+		}
 	}
 }

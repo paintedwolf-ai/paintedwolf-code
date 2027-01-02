@@ -399,7 +399,7 @@ func (s *ApprovalStore) grantsLocked(projectID string) []ApprovalGrant {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject && grant.ProjectID != projectID {
+		if !grant.ToDomain().AppliesInProject(projectID) {
 			continue
 		}
 		out = append(out, grant)
@@ -635,11 +635,7 @@ func (s *ApprovalStore) SocketPathsForProject(projectID string) []confine.Socket
 		if grant.Category != ApprovalCategorySocketPath {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject {
-			if grant.ProjectID != projectID {
-				continue
-			}
-		} else if grant.Scope != hitl.ApprovalGrantScopeDevice {
+		if !grant.ToDomain().AppliesInProject(projectID) {
 			continue
 		}
 		g := confine.SocketGrant{

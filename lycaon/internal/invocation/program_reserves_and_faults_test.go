@@ -82,6 +82,70 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 			byteLimit = limit.Maximum
 		}
 	}
+	quota := &outputQuota{}
+	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
+	readTraceCounters := func() (events, traceBytes int64, outputs int) {
+		t.Helper()
+		testutil.FailErr(t, "read trace counters", f.database.QueryRowContext(t.Context(), `SELECT trace_events,trace_bytes FROM invocation_programs WHERE id=?`, f.program).Scan(&events, &traceBytes))
+		testutil.FailErr(t, "count program outputs", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_outputs WHERE program_id=?`, f.program).Scan(&outputs))
+		return events, traceBytes, outputs
+	}
+
+	// With ample trace events, non-terminal output attachment must preserve the
+	// 65536-byte live settlement reserve independently of trace_events.
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536, f.program)
+	testutil.FailErr(t, "set trace_bytes to non-terminal boundary", err)
+	beforeEvents, beforeBytes, beforeOutputs := readTraceCounters()
+	const boundaryBody = "byte boundary output"
+	boundaryOutput := invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:byte-boundary", Complete: true}
+	boundarySpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
+	testutil.FailErr(t, "retain byte-boundary candidate stream", err)
+	_, _, attachErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, boundarySpill, quota)
+	reject := toolrejection.AsToolReject(attachErr)
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "trace_bytes" {
+		t.Fatalf("AttachProgramOutput byte-reserve refusal = %v (reject=%+v)", attachErr, reject)
+	}
+	testutil.FailErr(t, "close byte-rejected candidate stream", boundarySpill.Close())
+	afterEvents, afterBytes, afterOutputs := readTraceCounters()
+	if afterEvents != beforeEvents || afterBytes != beforeBytes || afterOutputs != beforeOutputs {
+		t.Fatalf("byte-rejected AttachProgramOutput mutated state: events %d->%d bytes %d->%d outputs %d->%d", beforeEvents, afterEvents, beforeBytes, afterBytes, beforeOutputs, afterOutputs)
+	}
+	observedBytes, ok := reject.Data["observed"].(int64)
+	if !ok || observedBytes <= byteLimit {
+		t.Fatalf("trace_bytes rejection missing observed byte total: %+v", reject.Data)
+	}
+	chargeBytes := observedBytes - byteLimit
+
+	// One byte short of fitting before the live settlement reserve must still be refused.
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536-chargeBytes+1, f.program)
+	testutil.FailErr(t, "set trace_bytes one byte past boundary", err)
+	beforeEvents, beforeBytes, beforeOutputs = readTraceCounters()
+	shortSpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
+	testutil.FailErr(t, "retain one-byte-short stream", err)
+	_, _, shortErr := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, shortSpill, quota)
+	shortReject := toolrejection.AsToolReject(shortErr)
+	if shortReject == nil || shortReject.Code != policycode.CommandLimitExceeded || shortReject.Data["limit_id"] != "trace_bytes" {
+		t.Fatalf("one-byte-short AttachProgramOutput refusal = %v (reject=%+v)", shortErr, shortReject)
+	}
+	testutil.FailErr(t, "close one-byte-short stream", shortSpill.Close())
+	afterEvents, afterBytes, afterOutputs = readTraceCounters()
+	if afterEvents != beforeEvents || afterBytes != beforeBytes || afterOutputs != beforeOutputs {
+		t.Fatalf("one-byte-short AttachProgramOutput mutated state: events %d->%d bytes %d->%d outputs %d->%d", beforeEvents, afterEvents, beforeBytes, afterBytes, beforeOutputs, afterOutputs)
+	}
+
+	// An identical attachment that fits exactly before the live settlement reserve succeeds.
+	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_bytes=? WHERE id=?`, byteLimit-65536-chargeBytes, f.program)
+	testutil.FailErr(t, "set trace_bytes to exact fit boundary", err)
+	fitSpill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString(boundaryBody))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":byte-boundary", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
+	testutil.FailErr(t, "retain just-fitting stream", err)
+	if _, _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, boundaryOutput, fitSpill, quota); err != nil {
+		t.Fatalf("just-fitting AttachProgramOutput failed: %v", err)
+	}
+	afterEvents, afterBytes, afterOutputs = readTraceCounters()
+	if afterEvents != beforeEvents+1 || afterBytes != byteLimit-65536 || afterOutputs != beforeOutputs+1 {
+		t.Fatalf("just-fitting AttachProgramOutput counters: events %d->%d bytes=%d (want %d) outputs %d->%d", beforeEvents, afterEvents, afterBytes, byteLimit-65536, beforeOutputs, afterOutputs)
+	}
+
 	_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET trace_events=? WHERE id=?`, eventLimit-128, f.program)
 	testutil.FailErr(t, "set trace_events to non-terminal boundary", err)
 
@@ -98,8 +162,6 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	}
 
 	// Non-terminal output attachment must also be refused when non-terminal trace events are exhausted.
-	quota := &outputQuota{}
-	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
 	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString("blocked output"))), tooloutput.StreamSpillOptions{Store: store, ClaimID: runningChild.Invocation().Identity.ExecutionID + ":blocked", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain candidate stream", err)
 	if _, _, err := f.recorder.AttachProgramOutput(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: runningChild.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:blocked", Complete: true}, spill, quota); err == nil {

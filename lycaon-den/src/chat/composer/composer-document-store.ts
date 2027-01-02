@@ -36,19 +36,32 @@ import {
   subscribeSharedComposerDocuments,
   type ChatDestination,
   type SharedComposerDocument,
+  type SharedComposerWriteToken,
 } from "./shared-composer-document.ts";
 import { windowViewId } from "../../platform/windows/window-subject.ts";
 import { composerAttachmentCapabilities, isByteAttachment } from "./composer-attachments.ts";
 import { INLINE_TEXT_TOO_LARGE_MESSAGE, inlineTextWithinLimit } from "./large-text-paste.ts";
+import {
+  matchesSubmittedOrigin,
+  noteOwnRevision,
+  snapshotSubmittedOrigin,
+  type SubmittedComposerOrigin,
+} from "./submitted-composer-origin.ts";
 
 type StageResult = { ok: true; draftPrefillApplied?: boolean } | { ok: false; reason: string };
+
+type PrefillOwner = {
+  token: symbol;
+  ownWriteDraft?: string;
+};
 
 const DRAFT_PUBLISH_DEBOUNCE_MS = 120;
 const draftPublishTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingDrafts = new Map<string, string>();
-const pendingPrefillOwners = new Map<string, symbol>();
+const pendingPrefillOwners = new Map<string, PrefillOwner>();
 const pendingDraftTokens = new Map<string, number>();
 const localDraftChangeSeq = new Map<string, number>();
+const localAttachmentChangeSeq = new Map<string, number>();
 let nextDraftWriteToken = 1;
 const draftPublishes = new Map<string, Promise<SharedComposerDocument | undefined>>();
 const editorClaims = new Map<string, Promise<SharedComposerDocument>>();
@@ -56,15 +69,15 @@ const attachmentWrites = new Map<string, Promise<StageResult>>();
 const attachmentWriteDocs = new Map<string, Promise<SharedComposerDocument | undefined>>();
 const inFlightOps = new Map<string, number>();
 const retirementEpochs = new Map<string, number>();
+const activeOwnMutationWrites = new Set<string>();
 let stopMirror: (() => void) | undefined;
 
-type SubmittedComposerOrigin = {
-  destination: ChatDestination;
-  revision: number | undefined;
-  draft: string;
-  attachmentIds: readonly string[];
-  ready: Promise<void>;
-};
+/** Marks a submitted origin cancelled (e.g. on failed send restore) so late cleanup never removes restored content. */
+export function cancelSubmittedComposerConsume(
+  origin: SubmittedComposerOrigin | undefined,
+): void {
+  if (origin) origin.cancelled = true;
+}
 
 function beginDocOp(documentKey: string): number {
   inFlightOps.set(documentKey, (inFlightOps.get(documentKey) ?? 0) + 1);
@@ -103,10 +116,11 @@ function mirror(
     document.attachments,
   );
   const documentKey = key(document);
+  const ownMutationInFlight = activeOwnMutationWrites.has(documentKey);
   const pendingDraft = pendingDrafts.get(documentKey);
   if (pendingDraft !== undefined) {
     if (
-      (preservePendingDraft || document.leaseClientId === windowViewId()) &&
+      (preservePendingDraft || ownMutationInFlight || document.leaseClientId === windowViewId()) &&
       document.draft !== pendingDraft
     ) {
       return;
@@ -115,7 +129,12 @@ function mirror(
     pendingDraftTokens.delete(documentKey);
   }
   replaceComposerDraftFromShared(document.sessionId, document.draft);
-  if (!keepPrefillOwner) invalidatePrefillOwner(document.sessionId);
+  if (!keepPrefillOwner) {
+    const owner = pendingPrefillOwners.get(document.sessionId.trim());
+    if (!owner || owner.ownWriteDraft !== document.draft) {
+      invalidatePrefillOwner(document.sessionId);
+    }
+  }
 }
 
 function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
@@ -124,13 +143,15 @@ function cancelPendingDraftsForSessions(sessionIds: readonly string[]): void {
   for (const sessionId of evicted) {
     pendingPrefillOwners.delete(sessionId);
   }
-  for (const documentKey of [...pendingDrafts.keys()]) {
+  const keys = new Set([...pendingDrafts.keys(), ...pendingDraftTokens.keys()]);
+  for (const documentKey of keys) {
     const separator = documentKey.indexOf("\0");
     const sessionId = documentKey.slice(separator + 1);
     if (!evicted.has(sessionId)) continue;
     clearTimeout(draftPublishTimers.get(documentKey));
     draftPublishTimers.delete(documentKey);
     pendingDrafts.delete(documentKey);
+    pendingDraftTokens.delete(documentKey);
   }
 }
 
@@ -149,6 +170,7 @@ export function startComposerDocumentMirror(): () => void {
       for (const timer of draftPublishTimers.values()) clearTimeout(timer);
       draftPublishTimers.clear();
       pendingDrafts.clear();
+      pendingDraftTokens.clear();
     }
   };
   stopMirror = stop;
@@ -247,8 +269,11 @@ export async function stageComposerMutation(
   }
 
   const documentKey = key(normalized);
+  const epoch = beginDocOp(documentKey);
+  const sharedWrite = beginSharedComposerWrite(normalized);
   const prior = attachmentWrites.get(documentKey);
-  const write = () => applyComposerMutation(normalized, attachments, draftPrefill);
+  const write = () =>
+    applyComposerMutation(normalized, attachments, draftPrefill, epoch, sharedWrite);
   const rawSettlement = prior ? prior.then(write, write) : write();
   const settlement = rawSettlement.then((outcome) => outcome.result);
   const docSettlement = rawSettlement.then((outcome) => outcome.document, () => undefined);
@@ -265,34 +290,49 @@ export async function stageComposerMutation(
 async function applyComposerMutation(
   destination: ChatDestination,
   attachments: ComposerPendingAttachment[],
-  draftPrefill?: string,
+  draftPrefill: string | undefined,
+  epoch: number,
+  sharedWrite: SharedComposerWriteToken,
 ): Promise<{ result: StageResult; document?: SharedComposerDocument }> {
   const { sessionId } = destination;
-  const previousAttachments = pendingAttachmentsForSession(sessionId);
-  const previousDraft = composerDraftForSession(sessionId);
-  const result = addPendingAttachments(sessionId, attachments);
-  if (!result.ok) return { result };
-  if (result.additions.length === 0 && !draftPrefill) return { result: { ok: true } };
-  const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
   const normalizedSessionId = sessionId.trim();
-  const prefillOwner = wantsPrefill ? Symbol("prefill") : undefined;
-  const ownsPrefill = () =>
-    prefillOwner !== undefined && pendingPrefillOwners.get(normalizedSessionId) === prefillOwner;
   const documentKey = key(destination);
-  const epoch = beginDocOp(documentKey);
-  const sharedWrite = beginSharedComposerWrite(destination);
-  const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
+  let prefillOwner: PrefillOwner | undefined;
+  const ownsPrefill = () =>
+    prefillOwner !== undefined &&
+    pendingPrefillOwners.get(normalizedSessionId)?.token === prefillOwner.token;
 
   try {
+    if (retiredSince(documentKey, epoch) || sharedWrite.invalidated) {
+      return { result: { ok: false, reason: "Chat is no longer available." } };
+    }
+    const previousAttachments = pendingAttachmentsForSession(sessionId);
+    const previousDraft = composerDraftForSession(sessionId);
+    const result = addPendingAttachments(sessionId, attachments);
+    if (!result.ok) return { result };
+    if (result.additions.length === 0 && !draftPrefill) return { result: { ok: true } };
+    if (result.additions.length > 0) {
+      localAttachmentChangeSeq.set(
+        documentKey,
+        (localAttachmentChangeSeq.get(documentKey) ?? 0) + 1,
+      );
+    }
+    const wantsPrefill = Boolean(draftPrefill && !previousDraft.trim());
+    prefillOwner = wantsPrefill ? { token: Symbol("prefill") } : undefined;
+    const pendingClear = wantsPrefill && pendingDrafts.get(documentKey)?.trim() === "";
+
     if (wantsPrefill && draftPrefill && prefillOwner) {
       pendingPrefillOwners.set(normalizedSessionId, prefillOwner);
       if (pendingClear) {
         const clearDraft = pendingDrafts.get(documentKey) ?? "";
         cancelPendingDraft(destination);
+        prefillOwner.ownWriteDraft = clearDraft;
         try {
           await publishSharedComposerDraft(destination, clearDraft);
         } catch {
           // Let applySharedComposerMutation observe the authoritative shared state.
+        } finally {
+          prefillOwner.ownWriteDraft = undefined;
         }
         if (retiredSince(documentKey, epoch)) {
           return { result: { ok: false, reason: "Chat is no longer available." } };
@@ -304,8 +344,12 @@ async function applyComposerMutation(
     }
 
     let document: SharedComposerDocument;
+    activeOwnMutationWrites.add(documentKey);
     try {
       const prefillArg = ownsPrefill() ? draftPrefill : undefined;
+      if (prefillOwner && prefillArg !== undefined) {
+        prefillOwner.ownWriteDraft = prefillArg;
+      }
       document = await applySharedComposerMutation(
         {
           ...destination,
@@ -327,6 +371,9 @@ async function applyComposerMutation(
         setComposerDraft(sessionId, previousDraft);
       }
       return { result: { ok: false, reason: "Could not stage content in that chat." } };
+    } finally {
+      activeOwnMutationWrites.delete(documentKey);
+      if (prefillOwner) prefillOwner.ownWriteDraft = undefined;
     }
 
     if (retiredSince(documentKey, epoch)) {
@@ -369,23 +416,38 @@ export async function protectComposerSelection(
   draft: string,
   attachment: ComposerPendingAttachment,
 ): Promise<void> {
-  const checkDraft = () => {
-    if (composerDraftForSession(destination.sessionId) !== original.draft) {
+  const documentKey = key(destination);
+  const epoch = beginDocOp(documentKey);
+  try {
+    const checkDraft = () => {
+      if (composerDraftForSession(destination.sessionId) !== original.draft) {
+        throw new Error("The selected draft changed. Select it again.");
+      }
+    };
+    checkDraft();
+    const leased = await acquireComposerDocumentLease(destination);
+    if (retiredSince(documentKey, epoch)) {
+      throw new Error("Chat is no longer available.");
+    }
+    checkDraft();
+    if (leased.draft !== original.draft && leased.draft !== original.sharedDraft) {
+      cancelPendingDraft(destination);
+      mirror(leased);
       throw new Error("The selected draft changed. Select it again.");
     }
-  };
-  checkDraft();
-  const leased = await acquireComposerDocumentLease(destination);
-  checkDraft();
-  if (leased.draft !== original.draft && leased.draft !== original.sharedDraft) {
     cancelPendingDraft(destination);
-    mirror(leased);
-    throw new Error("The selected draft changed. Select it again.");
+    const document = await protectSharedComposerSelection(destination, draft, attachment);
+    if (retiredSince(documentKey, epoch)) {
+      throw new Error("Chat is no longer available.");
+    }
+    mirror(document);
+    await flushComposerDraftsToDisk();
+    if (retiredSince(documentKey, epoch)) {
+      throw new Error("Chat is no longer available.");
+    }
+  } finally {
+    endDocOp(documentKey);
   }
-  cancelPendingDraft(destination);
-  const document = await protectSharedComposerSelection(destination, draft, attachment);
-  mirror(document);
-  await flushComposerDraftsToDisk();
 }
 
 /** Updates the local mirror before publishing the draft. */
@@ -472,18 +534,7 @@ export function captureSubmittedComposerOrigin(
   destination: ChatDestination,
 ): SubmittedComposerOrigin {
   const documentKey = key(destination);
-  const origin: SubmittedComposerOrigin = {
-    destination: {
-      projectId: destination.projectId,
-      sessionId: destination.sessionId,
-    },
-    revision: sharedComposerDocument(destination)?.revision,
-    draft: composerDraftForSession(destination.sessionId),
-    attachmentIds: pendingAttachmentsForSession(destination.sessionId).map(
-      (attachment) => attachment.id,
-    ),
-    ready: Promise.resolve(),
-  };
+  const origin = snapshotSubmittedOrigin(destination);
 
   const submittedToken = pendingDraftTokens.get(documentKey);
   const pending = submittedToken !== undefined ? pendingDrafts.get(documentKey) : undefined;
@@ -495,28 +546,20 @@ export function captureSubmittedComposerOrigin(
   const priorAttachmentDoc = attachmentWriteDocs.get(documentKey);
   const priorPublish = draftPublishes.get(documentKey);
 
-  const noteOwnRevision = (doc: SharedComposerDocument | undefined) => {
-    const ackRevision = acknowledgedComposerRevision(doc);
-    if (ackRevision === undefined) return;
-    if (origin.revision === undefined || ackRevision > origin.revision) {
-      origin.revision = ackRevision;
-    }
-  };
-
   origin.ready = (async () => {
     const claimed = await priorClaim?.catch(() => undefined);
-    noteOwnRevision(claimed);
+    noteOwnRevision(origin, claimed);
     const attached = await priorAttachmentDoc?.catch(() => undefined);
-    noteOwnRevision(attached);
+    noteOwnRevision(origin, attached);
     const publishedPrior = await priorPublish?.catch(() => undefined);
-    noteOwnRevision(publishedPrior);
+    noteOwnRevision(origin, publishedPrior);
     if (
       submittedToken !== undefined &&
       pending !== undefined &&
       pendingDraftTokens.get(documentKey) === submittedToken
     ) {
       const published = await publishPendingDraft(destination, pending, submittedToken);
-      noteOwnRevision(published);
+      noteOwnRevision(origin, published);
     }
   })();
 
@@ -535,18 +578,25 @@ function cancelPendingDraft(destination: ChatDestination): void {
 export async function flushComposerDocumentsToDisk(): Promise<void> {
   // Capture local drafts immediately, including those still inside the debounce.
   await flushComposerDraftsToDisk();
-  for (const [documentKey, draft] of [...pendingDrafts]) {
-    const token = pendingDraftTokens.get(documentKey);
-    if (token === undefined) continue;
-    clearTimeout(draftPublishTimers.get(documentKey));
-    draftPublishTimers.delete(documentKey);
-    const separator = documentKey.indexOf("\0");
-    const projectId = documentKey.slice(0, separator);
-    const sessionId = documentKey.slice(separator + 1);
-    await publishPendingDraft({ projectId, sessionId }, draft, token);
-    if (pendingDraftTokens.get(documentKey) === token) {
-      throw new Error("Could not preserve the latest chat draft.");
+  while (pendingDrafts.size > 0) {
+    const keys = [...pendingDrafts.keys()];
+    let progressed = false;
+    for (const documentKey of keys) {
+      const draft = pendingDrafts.get(documentKey);
+      const token = pendingDraftTokens.get(documentKey);
+      if (draft === undefined || token === undefined) continue;
+      progressed = true;
+      clearTimeout(draftPublishTimers.get(documentKey));
+      draftPublishTimers.delete(documentKey);
+      const separator = documentKey.indexOf("\0");
+      const projectId = documentKey.slice(0, separator);
+      const sessionId = documentKey.slice(separator + 1);
+      await publishPendingDraft({ projectId, sessionId }, draft, token);
+      if (pendingDraftTokens.get(documentKey) === token) {
+        throw new Error("Could not preserve the latest chat draft.");
+      }
     }
+    if (!progressed) break;
   }
   await flushComposerDraftsToDisk();
 }
@@ -620,60 +670,35 @@ export async function removeComposerDocumentAttachment(
 
 export async function clearComposerDocumentAttachments(
   destination: ChatDestination,
-): Promise<void> {
+): Promise<boolean> {
   const documentKey = key(destination);
   const epoch = beginDocOp(documentKey);
   try {
     clearPendingAttachments(destination.sessionId);
     const current = sharedComposerDocument(destination);
     if (!current) await ensureComposerDocument(destination);
-    if (retiredSince(documentKey, epoch)) return;
+    if (retiredSince(documentKey, epoch)) return false;
     try {
       const cleared = await clearSharedComposerDocument(destination, false);
-      if (retiredSince(documentKey, epoch)) return;
+      if (retiredSince(documentKey, epoch)) return false;
       mirror(cleared);
       await flushAppState();
+      if (retiredSince(documentKey, epoch)) return false;
+      return true;
     } catch {
-      if (retiredSince(documentKey, epoch)) return;
+      if (retiredSince(documentKey, epoch)) return false;
       await ensureComposerDocument(destination);
+      return false;
     }
   } finally {
     endDocOp(documentKey);
   }
 }
 
-function matchesSubmittedOrigin(
-  destination: ChatDestination,
-  expected: SubmittedComposerOrigin,
-): boolean {
-  if (
-    expected.destination.projectId !== destination.projectId ||
-    expected.destination.sessionId !== destination.sessionId
-  ) {
-    return false;
-  }
-  if (composerDraftForSession(destination.sessionId) !== expected.draft) {
-    return false;
-  }
-  const currentAttachmentIds = pendingAttachmentsForSession(
-    destination.sessionId,
-  ).map((attachment) => attachment.id);
-  if (currentAttachmentIds.length !== expected.attachmentIds.length) {
-    return false;
-  }
-  for (let i = 0; i < currentAttachmentIds.length; i += 1) {
-    if (currentAttachmentIds[i] !== expected.attachmentIds[i]) return false;
-  }
-  const currentDoc = sharedComposerDocument(destination);
-  if (currentDoc && currentDoc.revision !== expected.revision) {
-    return false;
-  }
-  return true;
-}
-
 export async function consumeComposerDocument(
   destination: ChatDestination,
   expected?: SubmittedComposerOrigin,
+  options?: { eagerLocalClear?: boolean },
 ): Promise<boolean> {
   const documentKey = key(destination);
   const epoch = beginDocOp(documentKey);
@@ -710,14 +735,69 @@ export async function consumeComposerDocument(
       return true;
     }
 
+    const eagerLocalClear = Boolean(options?.eagerLocalClear);
+    const preEagerChangeSeq = localDraftChangeSeq.get(documentKey) ?? 0;
+    const preEagerAttachmentSeq = localAttachmentChangeSeq.get(documentKey) ?? 0;
+    const removeSubmittedAttachmentsIfMovedByThisWindow = async (
+      doc: SharedComposerDocument | undefined,
+    ): Promise<void> => {
+      if (!eagerLocalClear || expected.cancelled) return;
+      const localMoved =
+        (localDraftChangeSeq.get(documentKey) ?? 0) !== preEagerChangeSeq ||
+        (localAttachmentChangeSeq.get(documentKey) ?? 0) !== preEagerAttachmentSeq;
+      if (!localMoved || !doc || doc.leaseClientId !== windowViewId()) return;
+      if (
+        expected.draft &&
+        (localDraftChangeSeq.get(documentKey) ?? 0) === preEagerChangeSeq &&
+        doc.draft === expected.draft
+      ) {
+        await publishSharedComposerDraft(destination, "");
+        if (retiredSince(documentKey, epoch) || expected.cancelled) return;
+      }
+      for (const attachmentId of expected.attachmentIds) {
+        if (retiredSince(documentKey, epoch) || expected.cancelled) return;
+        const latest = sharedComposerDocument(destination);
+        if (!latest || latest.leaseClientId !== windowViewId()) return;
+        if (!latest.attachments.some((attachment) => attachment.id === attachmentId)) {
+          continue;
+        }
+        await removeComposerDocumentAttachment(destination, attachmentId);
+      }
+    };
+    if (eagerLocalClear) {
+      cancelPendingDraft(destination);
+      clearPendingAttachments(destination.sessionId);
+      clearComposerDraft(destination.sessionId);
+      invalidatePrefillOwner(destination.sessionId);
+    }
+
     await expected.ready;
-    if (retiredSince(documentKey, epoch)) return false;
+    if (retiredSince(documentKey, epoch) || expected.cancelled) return false;
     const expectedRevision = expected.revision;
-    if (expectedRevision === undefined) return false;
-    if (!matchesSubmittedOrigin(destination, expected)) return false;
+    if (expectedRevision === undefined) {
+      if (eagerLocalClear) {
+        await flushComposerDraftsToDisk();
+      }
+      return false;
+    }
+    if (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected)) return false;
+    if (eagerLocalClear) {
+      const currentDoc = sharedComposerDocument(destination);
+      if (currentDoc && currentDoc.revision !== expectedRevision) {
+        await removeSubmittedAttachmentsIfMovedByThisWindow(currentDoc);
+        return false;
+      }
+    }
     await flushComposerDraftsToDisk();
-    if (retiredSince(documentKey, epoch)) return false;
-    if (!matchesSubmittedOrigin(destination, expected)) return false;
+    if (retiredSince(documentKey, epoch) || expected.cancelled) return false;
+    if (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected)) return false;
+    if (eagerLocalClear) {
+      const currentDoc = sharedComposerDocument(destination);
+      if (currentDoc && currentDoc.revision !== expectedRevision) {
+        await removeSubmittedAttachmentsIfMovedByThisWindow(currentDoc);
+        return false;
+      }
+    }
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const current =
@@ -726,20 +806,29 @@ export async function consumeComposerDocument(
       if (retiredSince(documentKey, epoch)) return false;
       if (
         current.revision !== expectedRevision ||
-        !matchesSubmittedOrigin(destination, expected)
+        (!eagerLocalClear && !matchesSubmittedOrigin(destination, expected))
       ) {
+        if (current.revision !== expectedRevision) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(current);
+        }
         return false;
       }
       try {
-        const preClearDraftChangeSeq = localDraftChangeSeq.get(documentKey) ?? 0;
-        const preClearDraftToken = pendingDraftTokens.get(documentKey);
-        const preClearDraft = composerDraftForSession(destination.sessionId);
+        const preClearDraftChangeSeq = eagerLocalClear
+          ? preEagerChangeSeq
+          : (localDraftChangeSeq.get(documentKey) ?? 0);
+        const preClearDraftToken = eagerLocalClear
+          ? undefined
+          : pendingDraftTokens.get(documentKey);
+        const preClearDraft = eagerLocalClear
+          ? ""
+          : composerDraftForSession(destination.sessionId);
         const cleared = await clearSharedComposerDocument(
           destination,
           true,
           expectedRevision,
         );
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         const clearAckRevision = acknowledgedComposerRevision(cleared);
         const latestShared = sharedComposerDocument(destination);
         const newerSharedArrived =
@@ -760,10 +849,13 @@ export async function consumeComposerDocument(
         const freshLocalAttachments = currentPendingAttachments.filter(
           (attachment) => !submittedSet.has(attachment.id),
         );
+        const expectedAttachmentCount = eagerLocalClear
+          ? 0
+          : expected.attachmentIds.length;
         const localAttachmentsUnchanged =
           !newerSharedArrived &&
           freshLocalAttachments.length === 0 &&
-          currentPendingAttachments.length === expected.attachmentIds.length;
+          currentPendingAttachments.length === expectedAttachmentCount;
 
         if (localDraftUnchanged && localAttachmentsUnchanged) {
           cancelPendingDraft(destination);
@@ -800,8 +892,11 @@ export async function consumeComposerDocument(
         await flushAppState();
         return localDraftUnchanged;
       } catch (error) {
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         if (isSharedComposerClearConflict(error)) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(
+            sharedComposerDocument(destination),
+          );
           return false;
         }
         if (attempt === 1) {
@@ -810,9 +905,10 @@ export async function consumeComposerDocument(
           );
         }
         const refreshed = await ensureComposerDocument(destination);
-        if (retiredSince(documentKey, epoch)) return false;
+        if (expected.cancelled || retiredSince(documentKey, epoch)) return false;
         // Never retarget a retry to a refreshed newer revision (lost-response or peer edit).
         if (refreshed.revision !== expectedRevision) {
+          await removeSubmittedAttachmentsIfMovedByThisWindow(refreshed);
           return false;
         }
       }
@@ -848,12 +944,14 @@ export function resetComposerDocumentStoreForTests(): void {
   pendingPrefillOwners.clear();
   pendingDraftTokens.clear();
   localDraftChangeSeq.clear();
+  localAttachmentChangeSeq.clear();
   draftPublishes.clear();
   attachmentWrites.clear();
   attachmentWriteDocs.clear();
   editorClaims.clear();
   inFlightOps.clear();
   retirementEpochs.clear();
+  activeOwnMutationWrites.clear();
   stopMirror?.();
   stopMirror = undefined;
   resetSharedComposerDocumentsForTests();

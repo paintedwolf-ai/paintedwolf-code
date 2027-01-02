@@ -27,8 +27,7 @@ func (s *Activity) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if projectID != "" {
-		if _, err := s.projectRegistry.Get(r.Context(), projectID); err != nil {
-			s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
+		if _, ok := requestscope.ProjectByID(s.projectRegistry, s.responses, w, r, projectID); !ok {
 			return
 		}
 	}

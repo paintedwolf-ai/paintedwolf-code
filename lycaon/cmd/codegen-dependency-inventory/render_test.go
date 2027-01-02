@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -33,6 +35,7 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 		}},
 		rows: []row{
 			{dependency: "held", judgement: judgement{Updates: updatesHold}},
+			{dependency: "patches-only", judgement: judgement{Updates: updatesPatchOnly}},
 			{dependency: "pinned-major", judgement: judgement{Updates: updatesNoMajor}},
 		},
 	}}
@@ -52,7 +55,8 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 				UpdateTypes []string `yaml:"update-types"`
 			} `yaml:"groups"`
 			Ignore []struct {
-				Name string `yaml:"dependency-name"`
+				Name        string   `yaml:"dependency-name"`
+				UpdateTypes []string `yaml:"update-types"`
 			} `yaml:"ignore"`
 		} `yaml:"updates"`
 	}
@@ -76,8 +80,17 @@ func TestDependabotSeparatesMajorsAndPreservesHolds(t *testing.T) {
 		!reflect.DeepEqual(g.UpdateTypes, []string{"minor", "patch"}) {
 		t.Errorf("routine group includes unintended updates: %+v", g)
 	}
-	if len(u.Ignore) != 2 || u.Ignore[0].Name != "held" || u.Ignore[1].Name != "pinned-major" {
-		t.Errorf("ignored dependencies = %+v", u.Ignore)
+	if len(u.Ignore) != 3 {
+		t.Fatalf("ignored dependencies = %+v, want 3 entries", u.Ignore)
+	}
+	if u.Ignore[0].Name != "held" || len(u.Ignore[0].UpdateTypes) != 0 {
+		t.Errorf("held ignore entry = %+v, want no update-types restriction", u.Ignore[0])
+	}
+	if u.Ignore[1].Name != "patches-only" || !reflect.DeepEqual(u.Ignore[1].UpdateTypes, []string{"version-update:semver-major", "version-update:semver-minor"}) {
+		t.Errorf("patches-only ignore entry = %+v, want major+minor update-types", u.Ignore[1])
+	}
+	if u.Ignore[2].Name != "pinned-major" || !reflect.DeepEqual(u.Ignore[2].UpdateTypes, []string{"version-update:semver-major"}) {
+		t.Errorf("pinned-major ignore entry = %+v, want major update-types", u.Ignore[2])
 	}
 }
 
@@ -137,6 +150,104 @@ func TestInventoryWithoutPriorityUpdatesOrConstraints(t *testing.T) {
 	}
 }
 
+func markdownSections(body string) map[string]string {
+	sections := map[string]string{}
+	var current string
+	var buf strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		if heading, ok := strings.CutPrefix(line, "## "); ok {
+			if current != "" {
+				sections[current] = buf.String()
+			}
+			current = strings.TrimSpace(heading)
+			buf.Reset()
+			continue
+		}
+		if current != "" {
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
+	}
+	if current != "" {
+		sections[current] = buf.String()
+	}
+	return sections
+}
+
+func markdownTableRows(sectionBody string) [][]string {
+	var rows [][]string
+	inTable := false
+	for _, line := range strings.Split(sectionBody, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") || !strings.HasSuffix(trimmed, "|") {
+			if inTable {
+				break
+			}
+			continue
+		}
+		parts := strings.Split(strings.Trim(trimmed, "|"), "|")
+		cells := make([]string, len(parts))
+		isDivider := true
+		for i, p := range parts {
+			cells[i] = strings.TrimSpace(p)
+			if strings.Trim(cells[i], "-: ") != "" {
+				isDivider = false
+			}
+		}
+		if !inTable {
+			inTable = true
+			continue // skip header row
+		}
+		if isDivider {
+			continue
+		}
+		rows = append(rows, cells)
+	}
+	return rows
+}
+
+func verifyPolicyInventoryStructure(body string, sections []section) []string {
+	var problems []string
+	byHeading := markdownSections(body)
+
+	sourceRows := markdownTableRows(byHeading["Complete inventory sources"])
+	sourcePolicyLinks := map[string]int{}
+	for _, cells := range sourceRows {
+		if len(cells) >= 3 {
+			sourcePolicyLinks[cells[2]]++
+		}
+	}
+
+	constraintRows := markdownTableRows(byHeading["Upgrade constraints"])
+	constraintNames := map[string]int{}
+	for _, cells := range constraintRows {
+		if len(cells) >= 1 {
+			constraintNames[cells[0]]++
+		}
+	}
+
+	for _, s := range sections {
+		wantLink := fmt.Sprintf("[Policy](../../dependencies/%s)", s.cfg.file)
+		switch count := sourcePolicyLinks[wantLink]; {
+		case count == 0:
+			problems = append(problems, fmt.Sprintf("Complete inventory sources missing %s", s.cfg.file))
+		case count > 1:
+			problems = append(problems, fmt.Sprintf("Complete inventory sources duplicated %s (%d times)", s.cfg.file, count))
+		}
+		for _, r := range s.rows {
+			if r.Friction == "high" || r.Updates != "" {
+				switch count := constraintNames[r.name]; {
+				case count == 0:
+					problems = append(problems, fmt.Sprintf("Upgrade constraints missing %s", r.name))
+				case count > 1:
+					problems = append(problems, fmt.Sprintf("Upgrade constraints duplicated %s (%d times)", r.name, count))
+				}
+			}
+		}
+	}
+	return problems
+}
+
 func TestCollectedInventoryRetainsAllPolicySections(t *testing.T) {
 	t.Parallel()
 	repo := filepath.Join("..", "..", "..")
@@ -147,14 +258,85 @@ func TestCollectedInventoryRetainsAllPolicySections(t *testing.T) {
 	snap, err := loadSnapshot(filepath.Join(repo, snapshotRel))
 	testutil.FailErr(t, "load upstream snapshot", err)
 	body := string(renderInventory(p, sections, snap))
-	for _, s := range sections {
-		if !strings.Contains(body, "../../dependencies/"+s.cfg.file) {
-			t.Errorf("inventory lost access to section %s", s.cfg.file)
+	if problems := verifyPolicyInventoryStructure(body, sections); len(problems) > 0 {
+		t.Fatalf("inventory structural policy check failed:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+func TestPolicyInventoryStructureRejectsMissingDuplicateAndMisplacedRows(t *testing.T) {
+	t.Parallel()
+	sections := []section{{
+		cfg: &sectionConfig{Title: "Core", file: "core.yaml"},
+		rows: []row{
+			{
+				name:      "alpha",
+				pins:      []value{{text: "1.0.0"}},
+				upstream:  []upstreamRef{{key: "alpha"}},
+				judgement: judgement{Friction: "high", Urgency: "high"},
+			},
+			{
+				name:      "beta",
+				pins:      []value{{text: "2.0.0"}},
+				upstream:  []upstreamRef{{key: "beta"}},
+				judgement: judgement{Updates: updatesHold, Urgency: "low"},
+			},
+		},
+	}}
+	snap := snapshot{Fetched: "2026-12-28", Versions: map[string]string{"alpha": "2.0.0"}}
+	validBody := string(renderInventory(&policy{Title: "Inventory"}, sections, snap))
+	if problems := verifyPolicyInventoryStructure(validBody, sections); len(problems) > 0 {
+		t.Fatalf("valid rendered inventory reported problems: %v", problems)
+	}
+
+	// Misplaced / decoy: alpha appears in Behind upstream, but its row is removed from Upgrade constraints.
+	misplaced := strings.Replace(validBody, "| alpha |", "| decoy |", 1)
+	if !strings.Contains(misplaced, "**alpha**") {
+		t.Fatal("fixture setup error: expected alpha decoy in Behind upstream")
+	}
+	if problems := verifyPolicyInventoryStructure(misplaced, sections); len(problems) == 0 {
+		t.Fatal("expected missing Upgrade constraints row to fail even when alpha appears in Behind upstream")
+	}
+
+	// Missing policy source row even if filename appears in intro prose.
+	missingSource := strings.Replace(validBody, "[Policy](../../dependencies/core.yaml)", "[Policy](../../dependencies/other.yaml)", 1)
+	missingSource = "See ../../dependencies/core.yaml\n" + missingSource
+	if problems := verifyPolicyInventoryStructure(missingSource, sections); len(problems) == 0 {
+		t.Fatal("expected missing Complete inventory sources row to fail even with prose decoy")
+	}
+
+	// Duplicate constrained row inside Upgrade constraints.
+	var dupLine string
+	for _, line := range strings.Split(validBody, "\n") {
+		if strings.HasPrefix(line, "| beta |") {
+			dupLine = line
+			break
 		}
-		for _, r := range s.rows {
-			if (r.Friction == "high" || r.Updates != "") && !strings.Contains(body, r.name) {
-				t.Errorf("inventory lost upgrade constraint for %s", r.name)
-			}
-		}
+	}
+	if dupLine == "" {
+		t.Fatal("fixture setup error: beta row not found")
+	}
+	duplicated := strings.Replace(validBody, dupLine, dupLine+"\n"+dupLine, 1)
+	if problems := verifyPolicyInventoryStructure(duplicated, sections); len(problems) == 0 {
+		t.Fatal("expected duplicate Upgrade constraints row to fail")
+	}
+}
+
+func TestLoadPolicyRejectsUnlistedSectionFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir sections", os.MkdirAll(filepath.Join(dir, "sections"), 0o755))
+	for name, content := range map[string]string{
+		"policy.yaml":          "title: Test\nsections:\n  - listed.yaml\n",
+		"intro.md":             "intro\n",
+		"ratings.md":           "ratings\n",
+		"runbooks.md":          "runbooks\n",
+		"sections/listed.yaml": "title: Listed\n",
+		"sections/orphan.yaml": "title: Orphan\n",
+	} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	_, err := loadPolicy(dir)
+	if err == nil || !strings.Contains(err.Error(), "sections/orphan.yaml") {
+		t.Fatalf("loadPolicy err = %v, want error naming sections/orphan.yaml", err)
 	}
 }

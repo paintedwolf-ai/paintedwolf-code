@@ -47,6 +47,8 @@ describe("update notices", () => {
       f.notices.dismiss(f.rows()[0]!.id);
       await f.send(stagedFixture());
       expect(f.rows()).toHaveLength(0);
+      await f.send(stagedFixture({ staged_release_id: "rel-next" }));
+      expect(f.rows().map(row => row.code)).toEqual(["update_ready"]);
       await f.send(updateFixture({ candidate: null, discovery: "up_to_date" }));
       await f.send(stagedFixture());
       expect(f.rows()).toHaveLength(1);

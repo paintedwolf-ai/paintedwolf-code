@@ -37,7 +37,7 @@ func (a *seedAccumulator) cloneChildren(srcRoot, seedDir, pristineDir string) (m
 	for _, entry := range entries {
 		name := entry.Name()
 		src := filepath.Join(srcRoot, name)
-		if name == ".git" || name == ".lycaon" || (entry.IsDir() && (a.hidden(src) || unlistable(entry))) {
+		if name == ".git" || (entry.IsDir() && (a.hidden(src) || unlistable(entry))) {
 			continue
 		}
 		if !entry.IsDir() && !entry.Type().IsRegular() {

@@ -10,6 +10,7 @@ BUILD = live(runs="check:drift")
 DEN = live(runs="den:typecheck")
 LINT = live(runs="test:fail-messages:check")
 ADMISSION = live(phase="admission")
+COVERAGE = live(runs="coverage:changes", profiles=["fast"])
 LINT_ADMISSION = live(runs="arch-lint:changes", area="always")
 ADMISSION_TESTS = live(phase="admission-tests")
 RUNNER = live(area="scripts")
@@ -42,9 +43,11 @@ class HostedScheduleTests(unittest.TestCase):
 
     def test_selected_profile_only_requires_its_own_rows(self):
         shards = {f"{ADMISSION_TESTS} {index}/4": 400 for index in range(1, 5)}
+        # Nightly does not run this lane, so it leads the unprioritized lanes with its budget.
+        budget = hosted_plan.lanes()[COVERAGE]["minutes"] * 60
         rows = hosted_plan.matrix("fast", timings={"lanes": {RUNNER: 350, ADMISSION: 300, LINT_ADMISSION: 200, DEN: 700, **shards}})["include"]
         self.assertEqual([(row["lane"], row["expected_seconds"], row["timing_basis"]) for row in rows],
-                         [(RUNNER, 350, "measured"), (DEN, 700, "measured"), *[(ADMISSION_TESTS, 400, "measured")] * 4,
+                         [(RUNNER, 350, "measured"), (COVERAGE, budget, "measured"), (DEN, 700, "measured"), *[(ADMISSION_TESTS, 400, "measured")] * 4,
                           (ADMISSION, 300, "measured"), (LINT_ADMISSION, 200, "measured")])
 
     def test_invalid_measurements_use_catalog_budgets(self):
@@ -64,6 +67,7 @@ class HostedScheduleTests(unittest.TestCase):
         self.assertIn("Estimate basis: `catalog-budget`", summary)
         self.assertIn(f"`{BEHAVIOR} 2/{SHARDS}`", summary)
         self.assertIn("Nightly timing source: run 30.", summary)
-        self.assertIn(f"| 2 | {RUNNER} |  | reject | 3600 |", summary)
+        runner_seconds = hosted_plan.lanes()[RUNNER]["minutes"] * 60
+        self.assertIn(f"| 2 | {RUNNER} |  | reject | {runner_seconds} |", summary)
         behavior_seconds = hosted_plan.lanes()[BEHAVIOR]["minutes"] * 60
         self.assertIn(f"| 3 | {BEHAVIOR} | 1/{SHARDS} | critical | {behavior_seconds} |", summary)

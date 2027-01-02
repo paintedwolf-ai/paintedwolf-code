@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,10 +32,18 @@ func (s *Service) completeFileBriefing(ctx context.Context, briefing Briefing, m
 	streamClamped := false
 	generatedText, err := s.generator.Generate(
 		generationCtx, GenerationRequest{ProjectID: briefing.ProjectID, ProjectDir: projectDir, Trigger: briefing.Trigger, SystemPrompt: s.config.SystemPrompt, Prompt: material.Prompt, MaxTokens: s.config.Generation.MaxOutputTokens},
-		func(delta string) {
+		func(ev llm.StreamEvent) {
+			if ev.Reset {
+				collected.Reset()
+				collectedRunes = 0
+				streamClamped = false
+			}
+			if ev.Delta == "" {
+				return
+			}
 			remaining := s.config.Generation.MaxOutputChars - collectedRunes
-			boundedDelta := runeclamp.Fit(delta, max(remaining, 0))
-			streamClamped = streamClamped || boundedDelta != delta
+			boundedDelta := runeclamp.Fit(ev.Delta, max(remaining, 0))
+			streamClamped = streamClamped || boundedDelta != ev.Delta
 			collected.WriteString(boundedDelta)
 			collectedRunes += utf8.RuneCountInString(boundedDelta)
 		},

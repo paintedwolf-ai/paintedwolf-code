@@ -16,6 +16,11 @@ type GoOverride = {
   license_text_files?: Record<string, string>;
 };
 
+type CatalogPin = {
+  file: string;
+  entry: string;
+};
+
 type CatalogBinary = {
   name: string;
   version: string;
@@ -25,8 +30,20 @@ type CatalogBinary = {
   license_text_file?: string;
   // Dependency attribution is separate from the binary's license text.
   notice_text_file?: string;
+  notice_vars?: Record<string, string>;
   artifact_notice_file?: string;
   artifact_license_file?: string;
+};
+
+type RawCatalogBinary = {
+  name: string;
+  pin?: CatalogPin;
+  version?: string;
+  license: string;
+  source_url?: string;
+  source_path?: string;
+  license_text_file?: string;
+  notice_text_file?: string;
 };
 
 type CatalogArtifact = { name: string; artifact: string };
@@ -37,6 +54,17 @@ type CatalogRulePack = {
   version: string;
   license: string;
   source_url: string;
+  license_text_file: string;
+  notice_text_file?: string;
+  notice_vars?: Record<string, string>;
+};
+
+type RawCatalogRulePack = {
+  name: string;
+  pin?: CatalogPin;
+  version?: string;
+  license: string;
+  source_url?: string;
   license_text_file: string;
   notice_text_file?: string;
 };
@@ -55,27 +83,310 @@ function readText(path: string): string {
   return readFileSync(path, "utf8");
 }
 
-function loadOverrides(): GoOverride[] {
+export function loadOverrides(): GoOverride[] {
   const path = join(LICENSING, "go-license-overrides.yaml");
   const doc = Bun.YAML.parse(readText(path)) as { overrides?: GoOverride[] };
   return doc.overrides ?? [];
 }
 
-function loadCatalog(opengrepArtifact: string): Catalog {
-  const path = join(LICENSING, "bundled-binaries.yaml");
-  const doc = Bun.YAML.parse(readText(path)) as { binaries: Array<CatalogBinary | CatalogArtifact> };
+type ResolvedPin = {
+  version: string;
+  source_url: string;
+  notice_vars?: Record<string, string>;
+};
+
+function requireField(value: string | undefined, label: string, pinFile: string): string {
+  if (!value || !value.trim()) {
+    throw new Error(`pin ${pinFile} is missing required field ${label}`);
+  }
+  return value.trim();
+}
+
+function stripGoComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const ch = source[i]!;
+    const nxt = i + 1 < n ? source[i + 1]! : "";
+    if (ch === "/" && nxt === "/") {
+      i += 2;
+      while (i < n && source[i] !== "\n") i++;
+    } else if (ch === "/" && nxt === "*") {
+      i += 2;
+      while (i < n && !(source[i] === "*" && i + 1 < n && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i++;
+      }
+      i += 2;
+    } else if (ch === '"') {
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "\\" && i < n) {
+          out += source[i]!;
+          i++;
+        } else if (c === '"') {
+          break;
+        }
+      }
+    } else if (ch === "`") {
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "`") break;
+      }
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+function resolvePin(pin: CatalogPin, rootDir: string): ResolvedPin {
+  if (!pin || typeof pin.file !== "string" || !pin.file.trim() || typeof pin.entry !== "string" || !pin.entry.trim()) {
+    throw new Error(`invalid pin specification: ${JSON.stringify(pin)}`);
+  }
+  const pinFile = pin.file.trim();
+  const entry = pin.entry.trim();
+  const fullPath = join(rootDir, pinFile);
+  if (!existsSync(fullPath)) {
+    throw new Error(`pin file does not exist: ${pinFile}`);
+  }
+  const raw = readText(fullPath);
+
+  if (pinFile.endsWith("gitengine/pin.yaml")) {
+    const doc = Bun.YAML.parse(raw) as {
+      git_version?: string;
+      lfs_version?: string;
+      platforms?: Record<string, { build?: string }>;
+    };
+    const gitVersion = requireField(doc.git_version, "git_version", pinFile);
+    if (entry === "git") {
+      return { version: gitVersion, source_url: "https://github.com/git/git" };
+    }
+    if (entry === "git-lfs") {
+      const lfsVersion = requireField(doc.lfs_version, "lfs_version", pinFile);
+      return { version: lfsVersion, source_url: "https://github.com/git-lfs/git-lfs" };
+    }
+    if (entry === "paintedwolf-git") {
+      const amd64Build = requireField(doc.platforms?.["linux-amd64"]?.build, "platforms.linux-amd64.build", pinFile);
+      const arm64Build = requireField(doc.platforms?.["linux-arm64"]?.build, "platforms.linux-arm64.build", pinFile);
+      if (amd64Build !== arm64Build) {
+        throw new Error(`pin ${pinFile} has differing Linux builds: ${amd64Build} vs ${arm64Build}`);
+      }
+      const version = `${gitVersion}+${amd64Build}`;
+      return {
+        version,
+        source_url: `https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v${version}/paintedwolf-git-${version}-source.tar.gz`,
+      };
+    }
+    throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+  }
+
+  if (pinFile.endsWith("ocrengine/pin.yaml")) {
+    const doc = Bun.YAML.parse(raw) as { engine_version?: string };
+    const engineVersion = requireField(doc.engine_version, "engine_version", pinFile);
+    const upstreamVersion = engineVersion.split("+")[0] ?? "";
+    if (!upstreamVersion) {
+      throw new Error(`pin ${pinFile} has empty upstream version in engine_version ${engineVersion}`);
+    }
+    if (entry === "tesseract") {
+      return {
+        version: upstreamVersion,
+        source_url: `https://github.com/tesseract-ocr/tesseract/archive/refs/tags/${upstreamVersion}.tar.gz`,
+      };
+    }
+    throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+  }
+
+  if (pinFile.endsWith("chrome_pin.go")) {
+    if (entry !== "chrome-headless-shell") {
+      throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+    }
+    const stripped = stripGoComments(raw);
+    const match = stripped.match(/const\s+PinnedChromeHeadlessShell\s*=\s*"([^"]+)"/);
+    if (!match || !match[1]) {
+      throw new Error(`pin ${pinFile} is missing PinnedChromeHeadlessShell constant`);
+    }
+    return {
+      version: match[1],
+      source_url: "https://github.com/GoogleChromeLabs/chrome-for-testing",
+    };
+  }
+
+  if (pinFile.endsWith("fonts/provenance.yaml")) {
+    const doc = Bun.YAML.parse(raw) as {
+      fonts?: Array<{ family?: string; release?: string; upstream?: string }>;
+    };
+    const font = (doc.fonts ?? []).find((item) => item.family === entry);
+    if (!font) {
+      throw new Error(`unknown font pin entry ${entry} in ${pinFile}`);
+    }
+    const release = requireField(font.release, `${entry}.release`, pinFile);
+    const upstream = requireField(font.upstream, `${entry}.upstream`, pinFile);
+    return {
+      version: release.replace(/^v/, ""),
+      source_url: upstream,
+    };
+  }
+
+  if (pinFile.endsWith("third_party/mlx/pin.json")) {
+    if (entry !== "mlx") {
+      throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+    }
+    const doc = JSON.parse(raw) as {
+      sources?: Array<{ name?: string; tag?: string; commit?: string; source_url?: string }>;
+      mlx_sys_crate?: { version?: string; commit?: string; mlx_c_commit?: string };
+      bialy_mlx_sys_crate?: { version?: string; commit?: string; mlx_c_commit?: string };
+    };
+    const sources = new Map((doc.sources ?? []).map((s) => [s.name ?? "", s]));
+    const mlx = sources.get("mlx");
+    if (!mlx) {
+      throw new Error(`pin ${pinFile} is missing sources entry mlx`);
+    }
+    const tag = requireField(mlx.tag, "sources[mlx].tag", pinFile);
+    const commit = requireField(mlx.commit, "sources[mlx].commit", pinFile);
+    const baseUrl = requireField(mlx.source_url, "sources[mlx].source_url", pinFile).replace(/\/+$/, "");
+
+    const gguflib = sources.get("gguflib");
+    const fmt = sources.get("fmt");
+    const jsonLib = sources.get("json");
+    const metalCpp = sources.get("metal_cpp");
+    const notice_vars: Record<string, string> = {
+      "mlx_sys_crate.version": requireField(doc.mlx_sys_crate?.version, "mlx_sys_crate.version", pinFile),
+      "mlx_sys_crate.mlx_c_commit": requireField(doc.mlx_sys_crate?.mlx_c_commit, "mlx_sys_crate.mlx_c_commit", pinFile),
+      "bialy_mlx_sys_crate.version": requireField(doc.bialy_mlx_sys_crate?.version, "bialy_mlx_sys_crate.version", pinFile),
+      "bialy_mlx_sys_crate.mlx_c_commit": requireField(doc.bialy_mlx_sys_crate?.mlx_c_commit, "bialy_mlx_sys_crate.mlx_c_commit", pinFile),
+      "source.gguflib.commit": requireField(gguflib?.commit, "sources[gguflib].commit", pinFile),
+      "source.fmt.tag": requireField(fmt?.tag, "sources[fmt].tag", pinFile),
+      "source.json.version": requireField(jsonLib?.tag, "sources[json].tag", pinFile).replace(/^v/, ""),
+      "source.metal_cpp.tag": requireField(metalCpp?.tag, "sources[metal_cpp].tag", pinFile),
+    };
+    return {
+      version: tag.replace(/^v/, ""),
+      source_url: `${baseUrl}/tree/${commit}`,
+      notice_vars,
+    };
+  }
+
+  if (pinFile.endsWith("decision-release.json")) {
+    if (entry !== "laya-multilingual") {
+      throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+    }
+    const doc = JSON.parse(raw) as {
+      backbone?: { model?: string; revision?: string };
+    };
+    const model = requireField(doc.backbone?.model, "backbone.model", pinFile);
+    const revision = requireField(doc.backbone?.revision, "backbone.revision", pinFile);
+    return {
+      version: revision.slice(0, 12),
+      source_url: `https://huggingface.co/${model}`,
+    };
+  }
+
+  if (pinFile.endsWith("generation/sources.json")) {
+    if (entry !== "llama.cpp") {
+      throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+    }
+    const doc = JSON.parse(raw) as {
+      "llama.cpp"?: { revision?: string };
+    };
+    const revision = requireField(doc["llama.cpp"]?.revision, "llama.cpp.revision", pinFile);
+    return {
+      version: revision,
+      source_url: `https://github.com/ggml-org/llama.cpp/tree/${revision}`,
+      notice_vars: {
+        "llama.cpp.revision": revision,
+      },
+    };
+  }
+
+  if (pinFile.endsWith("kingfisher/manifest.yaml")) {
+    if (entry !== "kingfisher") {
+      throw new Error(`unknown pin entry ${entry} in ${pinFile}`);
+    }
+    const doc = Bun.YAML.parse(raw) as {
+      source?: { version?: string; repository?: string };
+    };
+    const version = requireField(doc.source?.version, "source.version", pinFile);
+    const repository = requireField(doc.source?.repository, "source.repository", pinFile).replace(/\/+$/, "");
+    return {
+      version,
+      source_url: `${repository}/tree/${version}/crates/kingfisher-rules/data/rules`,
+    };
+  }
+
+  throw new Error(`unsupported pin file: ${pinFile}`);
+}
+
+function interpolateNoticeVars(text: string, vars: Record<string, string> | undefined, owner: string): string {
+  const rendered = text.replace(/\{\{pin:([^}]+)\}\}/g, (_match, key: string) => {
+    if (!vars || !(key in vars)) {
+      throw new Error(`notice for ${owner} references unknown pin variable {{pin:${key}}}`);
+    }
+    return vars[key]!;
+  });
+  if (/\{\{pin:[^}]+\}\}/.test(rendered)) {
+    throw new Error(`notice for ${owner} has unresolved pin placeholder`);
+  }
+  return rendered;
+}
+
+export function loadCatalog(opengrepArtifact: string, rootDir: string = ROOT): Catalog {
+  const path = join(rootDir, "licensing", "bundled-binaries.yaml");
+  const doc = Bun.YAML.parse(readText(path)) as { binaries: Array<RawCatalogBinary | CatalogArtifact> };
   if (!doc.binaries || !Array.isArray(doc.binaries)) {
     throw new Error(`${path}: missing binaries[]`);
   }
-  return { binaries: doc.binaries.map((binary) => "artifact" in binary ? releasedBinary(binary, opengrepArtifact) : binary) };
+  return {
+    binaries: doc.binaries.map((binary) => {
+      if ("artifact" in binary) {
+        return releasedBinary(binary, opengrepArtifact, rootDir);
+      }
+      if (binary.pin) {
+        if (binary.version !== undefined || binary.source_url !== undefined || binary.source_path !== undefined) {
+          throw new Error(
+            `bundled-binaries.yaml entry ${binary.name} specifies both pin and explicit version/source — remove duplicated fields`,
+          );
+        }
+        const resolved = resolvePin(binary.pin, rootDir);
+        return {
+          name: binary.name,
+          version: resolved.version,
+          license: binary.license,
+          source_url: resolved.source_url,
+          license_text_file: binary.license_text_file,
+          notice_text_file: binary.notice_text_file,
+          notice_vars: resolved.notice_vars,
+        };
+      }
+      return {
+        name: binary.name,
+        version: binary.version ?? "",
+        license: binary.license,
+        source_url: binary.source_url,
+        source_path: binary.source_path,
+        license_text_file: binary.license_text_file,
+        notice_text_file: binary.notice_text_file,
+      };
+    }),
+  };
 }
 
-function releasedBinary(binary: CatalogArtifact, artifactDirectory: string): CatalogBinary {
+function releasedBinary(binary: CatalogArtifact, artifactDirectory: string, rootDir: string = ROOT): CatalogBinary {
   if (binary.name !== "opengrep" || binary.artifact !== "opengrep" ||
     Object.keys(binary).some((key) => key !== "name" && key !== "artifact")) {
     throw new Error(`unsupported or overridden artifact attribution: ${JSON.stringify(binary)}`);
   }
-  const selected = Bun.YAML.parse(readText(join(ROOT, "lycaon/config/runtime/scanners/bundled-manifest.yaml"))) as {
+  const selected = Bun.YAML.parse(readText(join(rootDir, "lycaon/config/runtime/scanners/bundled-manifest.yaml"))) as {
     opengrep: { version: string; license: string };
   };
   const provenance = JSON.parse(readText(join(artifactDirectory, "provenance.json"))) as { version?: string };
@@ -92,13 +403,41 @@ function releasedBinary(binary: CatalogArtifact, artifactDirectory: string): Cat
   };
 }
 
-function loadRuleCatalog(): RuleCatalog {
-  const path = join(LICENSING, "bundled-rules.yaml");
-  const doc = Bun.YAML.parse(readText(path)) as RuleCatalog;
+export function loadRuleCatalog(rootDir: string = ROOT): RuleCatalog {
+  const path = join(rootDir, "licensing", "bundled-rules.yaml");
+  const doc = Bun.YAML.parse(readText(path)) as { rule_packs?: RawCatalogRulePack[] };
   if (!doc.rule_packs || !Array.isArray(doc.rule_packs)) {
     throw new Error(`${path}: missing rule_packs[]`);
   }
-  return doc;
+  return {
+    rule_packs: doc.rule_packs.map((pack) => {
+      if (pack.pin) {
+        if (pack.version !== undefined || pack.source_url !== undefined) {
+          throw new Error(
+            `bundled-rules.yaml entry ${pack.name} specifies both pin and explicit version/source_url — remove duplicated fields`,
+          );
+        }
+        const resolved = resolvePin(pack.pin, rootDir);
+        return {
+          name: pack.name,
+          version: resolved.version,
+          license: pack.license,
+          source_url: resolved.source_url,
+          license_text_file: pack.license_text_file,
+          notice_text_file: pack.notice_text_file,
+          notice_vars: resolved.notice_vars,
+        };
+      }
+      return {
+        name: pack.name,
+        version: pack.version ?? "",
+        license: pack.license,
+        source_url: pack.source_url ?? "",
+        license_text_file: pack.license_text_file,
+        notice_text_file: pack.notice_text_file,
+      };
+    }),
+  };
 }
 
 function applyOverride(pkg: string, license: string, overrides: GoOverride[]): string {
@@ -136,26 +475,51 @@ function findSavedLicense(saveRoot: string, pkg: string): string | null {
   return null;
 }
 
-function overrideText(license: string, overrides: GoOverride[], pkg: string): string | null {
+function matchingOverride(pkg: string, overrides: GoOverride[]): GoOverride | null {
   for (const o of overrides) {
     if (pkg === o.path_prefix || pkg.startsWith(o.path_prefix + "/")) {
-      const rel = o.license_text_files?.[license] ?? o.license_text_file ?? `texts/${license}.txt`;
-      const p = join(LICENSING, rel);
-      if (existsSync(p)) return readText(p);
-      return null;
+      return o;
     }
   }
   return null;
 }
 
-function renderGoSection(
+function overrideTexts(pkg: string, license: string, override: GoOverride | null): { id: string; rel: string; text: string }[] {
+  if (!override) return [];
+  if (override.license_text_files) {
+    const out: { id: string; rel: string; text: string }[] = [];
+    for (const [id, rel] of Object.entries(override.license_text_files)) {
+      const p = join(LICENSING, rel);
+      if (!existsSync(p)) {
+        throw new Error(`missing license text for Go module ${pkg}: ${rel} (${p})`);
+      }
+      out.push({ id, rel, text: readText(p) });
+    }
+    return out;
+  }
+  const rel = override.license_text_file ?? `texts/${license}.txt`;
+  const p = join(LICENSING, rel);
+  if (!existsSync(p)) {
+    throw new Error(`missing license text for Go module ${pkg}: ${rel} (${p})`);
+  }
+  return [{ id: license, rel, text: readText(p) }];
+}
+
+export function renderGoSection(
   csvPath: string,
   saveRoot: string,
   overrides: GoOverride[],
 ): string {
   // Exact-row deduplication preserves distinct licenses for a shared module.
   const lines = [...new Set(readText(csvPath).split(/\r?\n/).filter(Boolean))];
-  const entries: { pkg: string; url: string; license: string; text: string | null }[] = [];
+  const entries: {
+    pkg: string;
+    url: string;
+    license: string;
+    savedText: string | null;
+    override: GoOverride | null;
+    extraTexts: { id: string; rel: string; text: string }[];
+  }[] = [];
   const unknown: string[] = [];
 
   for (const line of lines) {
@@ -167,16 +531,24 @@ function renderGoSection(
     const url = line.slice(firstComma + 1, lastComma);
     let license = line.slice(lastComma + 1).trim();
     if (pkg.startsWith("github.com/lycaon/lycaon")) continue;
+    const override = matchingOverride(pkg, overrides);
     license = applyOverride(pkg, license, overrides);
     if (!license || license.toLowerCase() === "unknown") {
       unknown.push(pkg);
       continue;
     }
+    const extraTexts = overrideTexts(pkg, license, override);
+    const displayLicense =
+      override?.license_text_files && Object.keys(override.license_text_files).length > 1
+        ? Object.keys(override.license_text_files).join(", ")
+        : license;
     entries.push({
       pkg,
       url,
-      license,
-      text: findSavedLicense(saveRoot, pkg) ?? overrideText(license, overrides, pkg),
+      license: displayLicense,
+      savedText: findSavedLicense(saveRoot, pkg),
+      override,
+      extraTexts,
     });
   }
 
@@ -198,6 +570,7 @@ function renderGoSection(
     "(`lycaon/cmd/lycaon`, `lycaon/cmd/pw-logs`), unioned.",
     "",
   ];
+  const emittedOverrideFilesByPrefix = new Map<string, Set<string>>();
   for (const e of entries) {
     out.push(`### ${e.pkg}`);
     out.push("");
@@ -206,11 +579,27 @@ function renderGoSection(
       out.push(`- URL: ${e.url}`);
     }
     out.push("");
-    if (e.text && e.text.trim()) {
+    if (e.savedText && e.savedText.trim()) {
       out.push("```");
-      out.push(e.text.trimEnd());
+      out.push(e.savedText.trimEnd());
       out.push("```");
       out.push("");
+    }
+    const prefixKey = e.override?.path_prefix ?? e.pkg;
+    let emitted = emittedOverrideFilesByPrefix.get(prefixKey);
+    if (!emitted) {
+      emitted = new Set<string>();
+      emittedOverrideFilesByPrefix.set(prefixKey, emitted);
+    }
+    for (const extra of e.extraTexts) {
+      if (emitted.has(extra.rel)) continue;
+      emitted.add(extra.rel);
+      if (extra.text.trim()) {
+        out.push("```");
+        out.push(extra.text.trimEnd());
+        out.push("```");
+        out.push("");
+      }
     }
   }
   return out.join("\n");
@@ -291,7 +680,8 @@ function artifactNotice(binary: CatalogBinary, artifactDirectory: string): strin
   return demoteHeadings(notice, 3);
 }
 
-function renderCatalog(catalog: Catalog, opengrepArtifact: string): string {
+export function renderCatalog(catalog: Catalog, opengrepArtifact: string, rootDir: string = ROOT): string {
+  const licensingDir = join(rootDir, "licensing");
   const out: string[] = [
     "## Bundled binaries and assets",
     "",
@@ -321,11 +711,12 @@ function renderCatalog(catalog: Catalog, opengrepArtifact: string): string {
       : `- Source: ${b.source_url}`);
     out.push("");
     for (const rel of [b.license_text_file, b.notice_text_file].filter(Boolean) as string[]) {
-      const textPath = join(LICENSING, rel);
+      const textPath = join(licensingDir, rel);
       if (!existsSync(textPath)) {
         throw new Error(`missing license text for ${b.name}: ${textPath}`);
       }
-      const text = readText(textPath).trimEnd();
+      const rawText = readText(textPath).trimEnd();
+      const text = rel.endsWith(".md") ? interpolateNoticeVars(rawText, b.notice_vars, b.name) : rawText;
       if (rel.endsWith(".md")) {
         // Embedded notices retain their fences and nest beneath this heading.
         out.push(demoteHeadings(text, 3));
@@ -348,7 +739,8 @@ function renderCatalog(catalog: Catalog, opengrepArtifact: string): string {
   return out.join("\n");
 }
 
-function renderRuleCatalog(catalog: RuleCatalog): string {
+export function renderRuleCatalog(catalog: RuleCatalog, rootDir: string = ROOT): string {
+  const licensingDir = join(rootDir, "licensing");
   const out: string[] = [
     "## Bundled rule packs",
     "",
@@ -365,12 +757,14 @@ function renderRuleCatalog(catalog: RuleCatalog): string {
     out.push(`- Source: ${pack.source_url}`);
     out.push("");
     for (const rel of [pack.license_text_file, pack.notice_text_file].filter(Boolean) as string[]) {
-      const textPath = join(LICENSING, rel);
+      const textPath = join(licensingDir, rel);
       if (!existsSync(textPath)) {
         throw new Error(`missing notice text for ${pack.name}: ${textPath}`);
       }
+      const rawText = readText(textPath).trimEnd();
+      const text = interpolateNoticeVars(rawText, pack.notice_vars, pack.name);
       out.push("```");
-      out.push(readText(textPath).trimEnd());
+      out.push(text);
       out.push("```");
       out.push("");
     }

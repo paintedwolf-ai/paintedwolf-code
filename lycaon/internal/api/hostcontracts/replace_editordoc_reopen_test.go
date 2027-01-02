@@ -134,7 +134,7 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 		t.Fatalf("expected user-attributed after version and before version, got %+v", versResp.Versions)
 	}
 
-	restoreW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/source/versions/"+beforeVerID+"/restore", map[string]any{
+	restoreW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/source/versions/"+beforeVerID+"/restore?checkout_target=project", map[string]any{
 		"operation_id": uuid.NewString(),
 		"file_id":      reopened.FileID,
 		"root_id":      root.ID,

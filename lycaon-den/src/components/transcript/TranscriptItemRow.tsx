@@ -86,6 +86,61 @@ function blueprintCardItem(
   return item.kind === "blueprint_card" ? item : null;
 }
 
+function TranscriptBlueprintRow(props: {
+  blueprintItem: Extract<DisplayTranscriptItem, { kind: "blueprint_card" }>;
+  sessionId?: string | null;
+  projectId?: string;
+  blueprint?: ChatBlueprintState;
+  onBlueprintRevise?: (blueprintPath: string, text: string) => void;
+}) {
+  const blueprintPath = () => props.blueprintItem.meta.blueprint_path;
+  const content = createMemo(() =>
+    props.blueprint?.blueprintContentFor(blueprintPath()) ??
+      (props.blueprint && props.blueprintItem.view.canApprove ? null : props.blueprintItem.content),
+  );
+  const approval = () => props.blueprint?.inlineApprovalFor(blueprintPath());
+  return (
+    <BlueprintCard
+      anchorId={props.blueprintItem.key}
+      sessionId={props.sessionId}
+      entryKey={props.blueprintItem.key}
+      view={props.blueprintItem.view}
+      blueprintName={props.blueprint?.blueprintTitleFor(blueprintPath()) ?? props.blueprintItem.meta.blueprint_title}
+      content={content()}
+      displayContent={props.blueprint?.blueprintDisplayContentFor(blueprintPath()) ?? null}
+      tasks={props.blueprint?.blueprintTasksFor(blueprintPath()) ?? null}
+      tasksError={props.blueprint?.blueprintTasksErrorFor(blueprintPath()) ?? null}
+      tasksMissing={props.blueprint?.blueprintTasksMissingFor(blueprintPath()) ?? false}
+      loading={props.blueprint?.blueprintLoadingFor(blueprintPath()) ?? false}
+      warning={props.blueprint?.blueprintWarningFor(blueprintPath()) ?? null}
+      projectId={props.projectId}
+      onRevise={(text) => {
+        props.blueprint?.bindBlueprintPath(blueprintPath());
+        props.onBlueprintRevise?.(blueprintPath(), text);
+      }}
+      choiceTransitions={props.blueprint?.choiceTransitions() ?? []}
+      onOpen={() => {
+        props.blueprint?.bindBlueprintPath(blueprintPath());
+        props.blueprint?.openReview({ blueprintPath: blueprintPath() });
+      }}
+      onApprove={approval() === "ready"
+        ? () => props.blueprint?.approve(blueprintPath(), { reviewedContent: content() })
+        : undefined}
+      onRetry={approval() === "failed"
+        ? () => props.blueprint?.retryBlueprint(blueprintPath())
+        : undefined}
+      onReject={() => {
+        props.blueprint?.bindBlueprintPath(blueprintPath());
+        props.blueprint?.reject();
+      }}
+      onChoiceTransition={(id) => {
+        props.blueprint?.bindBlueprintPath(blueprintPath());
+        props.blueprint?.fireChoiceTransition(id);
+      }}
+    />
+  );
+}
+
 function workflowBoundaryItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "workflow_boundary" }> | null {
@@ -361,43 +416,15 @@ export function TranscriptItemRow(props: {
         )}
       </Match>
       <Match when={blueprintCardItem(item())} keyed>
-        {(blueprintItem) => {
-          const blueprintPath = blueprintItem.meta.blueprint_path;
-          const blueprintState = props.blueprint;
-          const wireContent = blueprintItem.content;
-          const loadedContent = blueprintState?.blueprintContentFor(blueprintPath);
-          return (
-            <BlueprintCard
-              anchorId={blueprintItem.key}
-              sessionId={props.sessionId}
-              entryKey={blueprintItem.key}
-              view={blueprintItem.view}
-              blueprintName={blueprintItem.meta.blueprint_title}
-              content={loadedContent ?? wireContent}
-              loading={blueprintState?.blueprintLoadingFor(blueprintPath) ?? false}
-              warning={blueprintState?.blueprintWarningFor(blueprintPath) ?? null}
-              projectId={props.projectId}
-              onRevise={(text) => {
-                blueprintState?.bindBlueprintPath(blueprintPath);
-                props.onBlueprintRevise?.(blueprintPath, text);
-              }}
-              choiceTransitions={blueprintState?.choiceTransitions() ?? []}
-              onOpen={() => {
-                blueprintState?.bindBlueprintPath(blueprintPath);
-                blueprintState?.openReview({ blueprintPath });
-              }}
-              onApprove={() => blueprintState?.approve(blueprintPath)}
-              onReject={() => {
-                blueprintState?.bindBlueprintPath(blueprintPath);
-                blueprintState?.reject();
-              }}
-              onChoiceTransition={(id) => {
-                blueprintState?.bindBlueprintPath(blueprintPath);
-                blueprintState?.fireChoiceTransition(id);
-              }}
-            />
-          );
-        }}
+        {(blueprintItem) => (
+          <TranscriptBlueprintRow
+            blueprintItem={blueprintItem}
+            sessionId={props.sessionId}
+            projectId={props.projectId}
+            blueprint={props.blueprint}
+            onBlueprintRevise={props.onBlueprintRevise}
+          />
+        )}
       </Match>
       <Match when={workflowBoundaryItem(item())}>
         {(boundary) => (

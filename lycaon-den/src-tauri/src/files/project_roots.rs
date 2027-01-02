@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -68,12 +68,47 @@ struct ProjectEvent {
 
 const PROJECT_TOPIC: &str = "project";
 
+struct WatcherLifecycle {
+    inner: Arc<Mutex<CacheState>>,
+    wake: Arc<Condvar>,
+}
+
+impl Drop for WatcherLifecycle {
+    fn drop(&mut self) {
+        let mut state = self.inner.lock().unwrap();
+        state.endpoint = None;
+        state.watcher_endpoint = None;
+        state.watcher_connected = false;
+        self.wake.notify_all();
+    }
+}
+
 /// Per-project cache of engine-verified attached root paths.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ProjectRootsCache {
     inner: Arc<Mutex<CacheState>>,
+    wake: Arc<Condvar>,
+    _lifecycle: Arc<WatcherLifecycle>,
     #[cfg(test)]
     watcher_disabled: bool,
+}
+
+impl Default for ProjectRootsCache {
+    fn default() -> Self {
+        let inner = Arc::new(Mutex::new(CacheState::default()));
+        let wake = Arc::new(Condvar::new());
+        let lifecycle = Arc::new(WatcherLifecycle {
+            inner: Arc::clone(&inner),
+            wake: Arc::clone(&wake),
+        });
+        Self {
+            inner,
+            wake,
+            _lifecycle: lifecycle,
+            #[cfg(test)]
+            watcher_disabled: false,
+        }
+    }
 }
 
 impl ProjectRootsCache {
@@ -83,10 +118,9 @@ impl ProjectRootsCache {
 
     #[cfg(test)]
     pub(crate) fn new_without_watcher() -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(CacheState::default())),
-            watcher_disabled: true,
-        }
+        let mut cache = Self::default();
+        cache.watcher_disabled = true;
+        cache
     }
 
     /// Resolves the attached root paths for `project_id` from the engine,
@@ -153,7 +187,7 @@ impl ProjectRootsCache {
             let spawn_allowed = true;
 
             if should_spawn_watcher && spawn_allowed {
-                spawn_sse_watcher(self.inner.clone(), sidecar.clone());
+                spawn_sse_watcher(self.inner.clone(), self.wake.clone(), sidecar.clone());
             }
 
             match fetcher(sidecar, project_id, worktree_id) {
@@ -276,8 +310,7 @@ fn fetch_project_roots(
                 project.roots.into_iter().map(|root| root.path).collect()
             };
             Ok(paths.into_iter()
-                .map(|path| path.trim().to_owned())
-                .filter(|path| !path.is_empty())
+                .filter(|path| !path.trim().is_empty())
                 .collect())
         }
         Err(ureq::Error::Status(404, _)) => Err("project not found".to_string()),
@@ -288,7 +321,11 @@ fn fetch_project_roots(
     }
 }
 
-fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
+fn spawn_sse_watcher(
+    inner: Arc<Mutex<CacheState>>,
+    wake: Arc<Condvar>,
+    sidecar: SidecarInfo,
+) {
     let endpoint = (sidecar.port, sidecar.generation);
     std::thread::spawn(move || loop {
         if inner.lock().unwrap().endpoint != Some(endpoint) {
@@ -328,16 +365,17 @@ fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
                 }
             }
         }
-        {
-            let mut state = inner.lock().unwrap();
-            if state.endpoint != Some(endpoint) {
-                return;
-            }
-            state.watcher_connected = false;
-            state.entries.clear();
-            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+        let mut state = inner.lock().unwrap();
+        if state.endpoint != Some(endpoint) {
+            return;
         }
-        std::thread::sleep(SSE_RECONNECT_DELAY);
+        state.watcher_connected = false;
+        state.entries.clear();
+        state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+        let (state, _) = wake.wait_timeout(state, SSE_RECONNECT_DELAY).unwrap();
+        if state.endpoint != Some(endpoint) {
+            return;
+        }
     });
 }
 

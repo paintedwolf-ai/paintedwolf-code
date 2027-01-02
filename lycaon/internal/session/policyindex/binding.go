@@ -84,8 +84,8 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return err
 			}
-			if failedMutation(err, mutations) {
-				return policyUnavailable(ctx, mutations[0].Path)
+			if failedPath, ok := failedMutation(err, mutations); ok {
+				return policyUnavailable(ctx, failedPath)
 			}
 			var limit *scopeLimitError
 			if errors.As(err, &limit) && len(mutations) > 0 {

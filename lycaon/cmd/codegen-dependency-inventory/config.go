@@ -113,13 +113,28 @@ func loadPolicy(dir string) (*policy, error) {
 		*dst = string(data)
 	}
 	var errs []error
+	listed := make(map[string]bool, len(p.Sections))
 	for _, name := range p.Sections {
+		listed[name] = true
 		s := sectionConfig{file: "sections/" + name}
 		if err := decodeStrict(filepath.Join(dir, s.file), &s); err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		p.sections = append(p.sections, s)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "sections"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("read sections directory: %w", err))
+	} else {
+		for _, entry := range entries {
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".yaml" {
+				continue
+			}
+			if !listed[entry.Name()] {
+				errs = append(errs, fmt.Errorf("sections/%s is not listed in policy.yaml", entry.Name()))
+			}
+		}
 	}
 	errs = append(errs, p.validate())
 	if err := errors.Join(errs...); err != nil {

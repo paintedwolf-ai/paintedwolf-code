@@ -24,11 +24,19 @@ func TestOrderedScansBoundLookahead(t *testing.T) {
 			var release sync.Once
 			defer release.Do(func() { close(gate.release) })
 			files := orderedScanFixture(t, window*4)
-			done := make(chan int, 1)
+			type scanResult struct {
+				count     int
+				firstPath string
+			}
+			done := make(chan scanResult, 1)
 			go func() {
 				if preview {
-					out := previewReplaceFiles(t.Context(), files, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1)
-					done <- len(out.files)
+					out := previewReplaceFilesBounded(t.Context(), files, gatedReplaceMatcher{gate: gate}, codePrefilter{}, "new", 1, 1, replacePreviewMaxBytes)
+					var first string
+					if len(out.files) > 0 {
+						first = out.files[0].Path
+					}
+					done <- scanResult{count: len(out.files), firstPath: first}
 					return
 				}
 				jobs := make([]codeScanJob, len(files))
@@ -36,21 +44,17 @@ func TestOrderedScansBoundLookahead(t *testing.T) {
 					jobs[i] = codeScanJob{file: file, content: true}
 				}
 				out := scanCodeFiles(t.Context(), jobs, codeScanSpec{matcher: gatedCodeMatcher{gate: gate}, wantLines: true, lineCap: 1})
-				done <- len(out.hits)
+				var first string
+				if len(out.hits) > 0 {
+					first = out.hits[0].Path
+				}
+				done <- scanResult{count: len(out.hits), firstPath: first}
 			}()
 			for range window {
-				select {
-				case <-gate.calls:
-				case <-t.Context().Done():
-					t.Fatal("scan did not fill its lookahead window")
-				}
+				testutil.Receive(t, "scan fills lookahead window", gate.calls)
 			}
 			for range window - 1 {
-				select {
-				case <-gate.finished:
-				case <-t.Context().Done():
-					t.Fatal("non-first workers did not finish their lookahead window")
-				}
+				testutil.Receive(t, "non-first workers finish lookahead window", gate.finished)
 			}
 			select {
 			case <-gate.calls:
@@ -58,13 +62,9 @@ func TestOrderedScansBoundLookahead(t *testing.T) {
 			default:
 			}
 			release.Do(func() { close(gate.release) })
-			select {
-			case count := <-done:
-				if count != 1 {
-					t.Fatalf("retained %d results, want 1", count)
-				}
-			case <-t.Context().Done():
-				t.Fatal("scan did not join workers after reaching the result cap")
+			got := testutil.Receive(t, "scan joins workers after reaching result cap", done)
+			if got.count != 1 || got.firstPath != "000.txt" {
+				t.Fatalf("retained %+v, want count=1 and firstPath=000.txt", got)
 			}
 		})
 	}

@@ -14,12 +14,13 @@ import (
 const MaxOperationCopyBytes int64 = 1 << 30
 
 type operationPlan struct {
-	request  OperationRequest
-	args     []string
-	stage    []string
-	refs     map[string]string
-	opts     gitexec.Opts
-	stashOID string
+	request             OperationRequest
+	args                []string
+	stage               []string
+	refs                map[string]string
+	opts                gitexec.Opts
+	stashOID            string
+	expectedStageBefore operationIndex
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {

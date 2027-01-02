@@ -83,7 +83,7 @@ func TestCapAgentsMDBodyOverCapWithHeadingsDegradesToOutline(t *testing.T) {
 }
 
 func TestCapAgentsMDBodyDegradePreviewIsRuneSafe(t *testing.T) {
-	maxBytes := 300
+	maxBytes := 600
 	// Multi-byte runes at the preview boundary must not get split.
 	prose := strings.Repeat("café — naïve “quote” ", 20)
 	var body strings.Builder
@@ -91,6 +91,15 @@ func TestCapAgentsMDBodyDegradePreviewIsRuneSafe(t *testing.T) {
 		fmt.Fprintf(&body, "## Section %d\n\n%s\n\n", i, prose)
 	}
 	got := governance.CapAgentsMDBody(body.String(), maxBytes, "AGENTS.md")
+	if len(got) > maxBytes {
+		t.Fatalf("degraded body len %d > max %d:\n%s", len(got), maxBytes, got)
+	}
+	if !strings.Contains(got, "structural outline") || !strings.Contains(got, "## Section 1") {
+		t.Fatalf("expected outline degradation path, got hard-cut fallback:\n%s", got)
+	}
+	if strings.Contains(got, prose) {
+		t.Fatalf("section preview was not cut:\n%s", got)
+	}
 	if !utf8.ValidString(got) {
 		t.Fatalf("degraded body is not valid UTF-8:\n%q", got)
 	}
@@ -130,5 +139,15 @@ func TestCapAgentsMDBodySanitizesBeforeCapping(t *testing.T) {
 	padded := "abcde\u200b\u200b\u200b\u200b\u200bfghij"
 	if got := governance.CapAgentsMDBody(padded, len(visible), "AGENTS.md"); got != visible {
 		t.Fatalf("got %q, want %q (strip then cap, not cap then strip)", got, visible)
+	}
+}
+
+func TestCapAgentsMDBodyFitsSmallLimit(t *testing.T) {
+	got := governance.CapAgentsMDBody("abcdefghijklmnopqrstuvwxyz", 10, "AGENTS.md")
+	if len(got) > 10 {
+		t.Fatalf("CapAgentsMDBody(_, 10, _) len=%d exceeds 10: %q", len(got), got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("CapAgentsMDBody(_, 10, _) produced invalid UTF-8: %q", got)
 	}
 }

@@ -2,19 +2,26 @@ package tools_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func neverAskExecutor(t *testing.T, gate *secretReleaseGateStub) *toolexecution.Executor {
 	t.Helper()
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	exec.Approvals.SetCheckpointManager(t.Context(), &secretScreenHITL{status: hitl.DecisionStatusApproved}, gate)
+	mgr := &reviewingSecretHITL{
+		secretScreenHITL: secretScreenHITL{status: api.CheckpointStatusApproved},
+		inspect: func(req hitl.CheckpointRequest) {
+			t.Fatalf("unexpected checkpoint card raised on unasked path: %+v", req)
+		},
+	}
+	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	return exec
 }
 

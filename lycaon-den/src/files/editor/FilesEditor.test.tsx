@@ -1,8 +1,12 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import {
   setupFilesEditorTests,
-  copyTextToClipboard,
+  copyToClipboard,
+  writeClipboardText,
 } from "./files-editor-test-harness.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
+import { selectProjectNoticeGroups } from "../../notices/notice-select.ts";
+import { sourceReaderFixture } from "../../test/source-reader-fixture.ts";
 
 import "../../test/document-outbox-fixture.ts";
 
@@ -42,7 +46,11 @@ import {
   flush,
 } from "solid-js";
 
+import { EditorState } from "@codemirror/state";
 import { FilesEditor } from "./FilesEditor.tsx";
+import { createEditorFormatActions } from "./editor-format-actions.ts";
+import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
+import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
 
 import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, discardFilesBufferDraft, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -125,11 +133,52 @@ describe("FilesEditor", () => {
   it("keeps routine synchronization silent and exposes blocked editing", () => {
     const loaded = loadedBuffer();
     const [buffer, setBuffer] = createSignal<FileBuffer>({ ...loaded, editorSynchronization: "preserving" });
-    render(() => <FilesEditor {...editorProps(buffer())} />);
+    render(() => <FilesEditor {...editorProps(loaded)} buffer={buffer()} editable={!buffer().editorEditingBlock} />);
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
     setBuffer({ ...loaded, editorSynchronization: "pending" });
     expect(screen.queryByTestId("files-editor-synchronization")).toBeNull();
-    setBuffer({ ...loaded, editorSynchronization: "error", editorEditingBlock: "storage" });
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "error", editorEditingBlock: "storage" });
+    flush();
+    expect(screen.getByTestId("files-editor-mode").getAttribute("data-editor-identity")).toBe("editing-paused");
+    setBuffer({ ...loaded, editorOpening: undefined, editorSynchronization: "accepted", editorEditingBlock: undefined });
+    flush();
+    expect(document.querySelector(".den-files-editor__status")?.getAttribute("data-editor-identity")).toBe("editing");
+  });
+
+  it("converts indentation through the format menu using the shown tab width", () => {
+    seedStockFrame();
+    try {
+      const buf = loadedBuffer({ path: "indent.ts", content: "\tconst x = 1;\n" });
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const view = new EditorView({
+        state: EditorState.create({ doc: "\tconst x = 1;\n" }),
+        parent: host,
+      });
+      try {
+        const actions = createEditorFormatActions({
+          projectId: () => PROJECT,
+          buffer: () => ({ ...buf, indentOverride: { style: "tabs", width: 4, tabWidth: 8 } }),
+          currentView: () => view,
+          editable: () => true,
+          indentChipEl: () => undefined,
+          eolChipEl: () => undefined,
+          setIndentMenu: vi.fn(),
+          setEolMenu: vi.fn(),
+        });
+        const items = actions.indentMenuItems();
+        items.find((item) => item.testId === "files-indent-convert-spaces")?.onSelect?.();
+        expect(view.state.doc.toString()).toBe("        const x = 1;\n");
+        items.find((item) => item.testId === "files-indent-convert-tabs")?.onSelect?.();
+        // Eight columns are two levels of four.
+        expect(view.state.doc.toString()).toBe("\t\tconst x = 1;\n");
+      } finally {
+        view.destroy();
+        host.remove();
+      }
+    } finally {
+      resetContributionStoreForTest();
+    }
   });
 
   it("can start the same markdown editor in preview mode", async () => {
@@ -179,19 +228,97 @@ describe("FilesEditor", () => {
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-relative-path"));
     flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith("src/main.ts");
+    expect(copyToClipboard).toHaveBeenCalledWith("src/main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-file-name"));
     flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith("main.ts");
+    expect(copyToClipboard).toHaveBeenCalledWith("main.ts");
 
     fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
     fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
-    flush();
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
-      "line1\nline2\nline3 target\nline4\n",
-    );
+    await waitFor(() => {
+      expect(writeClipboardText).toHaveBeenCalledWith(
+        "line1\nline2\nline3 target\nline4\n",
+      );
+    });
+  });
+
+  it("reports toolbar copy-contents failure while a historical reader is pending and copies once painted", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+    try {
+      const host = sourceReaderFixture();
+      let releaseRows!: () => void;
+      const rowsGate = new Promise<void>((resolve) => { releaseRows = resolve; });
+      const buf = loadedBuffer({ content: "current-body\n" });
+      const reference = host.prepare("historical-v1\n", "historical-v1\n", buf.path);
+      const version = {
+        source: { kind: "reader" as const, reader: reference },
+        versionId: "ver-1",
+        fileId: "file-1",
+        rootId: buf.rootId,
+        path: buf.path,
+        op: undefined,
+        ts: "2026-01-01T00:00:00Z",
+        beforeAvailability: "available" as const,
+        sha256: "ver-sha-1",
+        sizeBytes: 14,
+        availability: "available" as const,
+      };
+      const client = stubClient({
+        ...host.methods,
+        getSourceViewRows: vi.fn(async (...args: Parameters<typeof host.methods.getSourceViewRows>) => {
+          await rowsGate;
+          return host.methods.getSourceViewRows(...args);
+        }),
+      });
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          client={client}
+          version={version}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("source-reader")).toBeTruthy();
+      });
+
+      // Toolbar copy-contents is reachable while the mounted historical reader is pending.
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        const rows = selectProjectNoticeGroups(store.index()).find((g) => g.projectId === PROJECT)?.notices ?? [];
+        expect(rows).toMatchObject([{ code: "files_copy_contents_failed" }]);
+      });
+      expect(writeClipboardText).not.toHaveBeenCalled();
+      expect(screen.getByTestId("files-editor-copy").getAttribute("aria-label")).not.toContain("Copied");
+
+      // Once painted, toolbar copy-contents writes the displayed historical text.
+      releaseRows();
+      await waitFor(() => {
+        expect(screen.getByTestId("source-reader").textContent).toContain("historical-v1");
+      });
+
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        expect(writeClipboardText).toHaveBeenCalledWith("historical-v1\n");
+      });
+
+      // Clipboard write rejection reports a notice and does not claim copied.
+      writeClipboardText.mockRejectedValueOnce(new Error("clipboard denied"));
+      fireEvent.contextMenu(screen.getByTestId("files-editor-copy"));
+      fireEvent.click(await screen.findByTestId("files-editor-copy-contents"));
+      await waitFor(() => {
+        const rows = selectProjectNoticeGroups(store.index()).find((g) => g.projectId === PROJECT)?.notices ?? [];
+        expect(rows.some((n) => n.code === "files_copy_contents_failed" && n.message === "clipboard denied")).toBe(true);
+      });
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 
   it("exposes find and go to line as command bar disclosures and copy path as a plain button", async () => {

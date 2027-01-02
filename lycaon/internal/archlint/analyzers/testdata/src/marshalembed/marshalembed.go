@@ -36,9 +36,23 @@ type composed struct {
 	count int
 }
 
-// A skipped embedding is not encoded.
+// A json:"-" tag does not stop Go from promoting MarshalJSON.
 type skipped struct {
-	wire  `json:"-"`
+	wire  `json:"-"` // want `skipped embeds wire, whose MarshalJSON hides skipped's JSON fields`
+	Extra bool       `json:"extra"`
+}
+
+type otherWire struct {
+	Values []string `json:"values"`
+}
+
+func (w otherWire) MarshalJSON() ([]byte, error) { return json.Marshal(w.Values) }
+
+// Two promoted MarshalJSON methods at the same depth cancel out, so encoding/json
+// encodes the struct's own fields normally.
+type canceled struct {
+	wire
+	otherWire
 	Extra bool `json:"extra"`
 }
 
@@ -49,7 +63,7 @@ type promoted struct {
 
 func use() any {
 	return []any{
-		extended{}, pointer{}, decided{}, composed{count: 1}, skipped{}, promoted{},
+		extended{}, pointer{}, decided{}, composed{count: 1}, skipped{}, canceled{}, promoted{},
 		struct {
 			wire       // want `struct embeds wire, whose MarshalJSON hides struct's JSON fields`
 			Extra bool `json:"extra"`

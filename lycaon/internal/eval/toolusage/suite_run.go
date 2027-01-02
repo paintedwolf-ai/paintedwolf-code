@@ -48,6 +48,7 @@ type SuiteReport struct {
 type CaseReport struct {
 	WorkflowRunID      string                         `json:"workflow_run_id,omitempty"`
 	WorkflowID         string                         `json:"workflow_id,omitempty"`
+	WorkflowVersion    string                         `json:"workflow_version,omitempty"`
 	Execution          *episode.Execution             `json:"execution,omitempty"`
 	TaskAllowance      *store.ModelLimit              `json:"task_allowance,omitempty"`
 	Preparation        *harnessfixture.PreludeReceipt `json:"preparation,omitempty"`
@@ -107,8 +108,12 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteReport, error) {
 			return episode.ReadExecution(ctx, db, sessionID)
 		}
 	}
+	if err := claimSuiteReportPath(opts.Output); err != nil {
+		return SuiteReport{}, err
+	}
 	work, err := os.MkdirTemp("", "paintedwolf-projects-")
 	if err != nil {
+		_ = os.Remove(opts.Output)
 		return SuiteReport{}, err
 	}
 	report := SuiteReport{Version: 1, SuiteID: opts.Suite.ID, SuiteSHA256: opts.Suite.Digest, Label: opts.Label,
@@ -125,12 +130,15 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteReport, error) {
 			project := filepath.Join(work, fmt.Sprintf("project-%02d", len(report.Cases)+1))
 			index := len(report.Cases)
 			report.Cases = append(report.Cases, CaseReport{ID: spec.ID, Run: run, Status: "running"})
-			result := runSuiteCase(ctx, client, opts, spec, project, run, func(update CaseReport) error {
+			result := runSuiteCase(ctx, client, opts, cloneSuiteCase(spec), project, run, func(update CaseReport) error {
 				report.Cases[index] = update
 				if opts.Progress != nil {
 					opts.Progress(update)
 				}
-				return saveSuiteReport(opts.Output, report)
+				if err := saveSuiteReport(opts.Output, report); err != nil {
+					return errors.Join(&ExecutionFailure{Kind: "harness", Code: "report_save"}, err)
+				}
+				return nil
 			})
 			report.Cases[index] = result
 			if result.Profile != nil {
@@ -196,7 +204,7 @@ func validateSuiteOptions(opts SuiteOptions) error {
 
 func runSuiteCase(ctx context.Context, client *liveClient, opts SuiteOptions, spec SuiteCase, project string, run int, progress func(CaseReport) error) (result CaseReport) {
 	start := time.Now()
-	result = CaseReport{WorkflowID: spec.WorkflowID, ID: spec.ID, Run: run, ProjectDir: project, Status: "running", Outcomes: spec.Outcomes, Diagnostics: spec.Diagnostics}
+	result = CaseReport{WorkflowID: spec.WorkflowID, WorkflowVersion: spec.WorkflowVersion, ID: spec.ID, Run: run, ProjectDir: project, Status: "running", Outcomes: spec.Outcomes, Diagnostics: spec.Diagnostics}
 	defer func() { result.DurationMS = time.Since(start).Milliseconds() }()
 	candidateStarted := false
 	fail := func(err error) CaseReport { return failedSuiteCase(result, err, candidateStarted) }
@@ -324,6 +332,37 @@ func (c *liveClient) abortScenario(ctx context.Context, id string) error {
 		return fmt.Errorf("abort session %s: status %d", id, resp.StatusCode)
 	}
 	return nil
+}
+
+func claimSuiteReportPath(path string) error {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(absPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("report already exists; select a new --out path")
+		}
+		return err
+	}
+	return file.Close()
+}
+
+func cloneSuiteCase(spec SuiteCase) SuiteCase {
+	spec.Approvals = append([]ApprovalRule(nil), spec.Approvals...)
+	spec.Prelude = append([]harnessfixture.PreludeStep(nil), spec.Prelude...)
+	spec.FollowUps = append([]CorpusFollowUp(nil), spec.FollowUps...)
+	spec.Outcomes = append([]string(nil), spec.Outcomes...)
+	spec.Diagnostics = append([]string(nil), spec.Diagnostics...)
+	if spec.Setup != nil {
+		setupCopy := *spec.Setup
+		spec.Setup = &setupCopy
+	}
+	return spec
 }
 
 func saveSuiteReport(path string, report SuiteReport) error {

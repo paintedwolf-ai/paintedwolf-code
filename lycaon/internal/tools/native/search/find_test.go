@@ -72,7 +72,7 @@ func TestFindFormsProduceExactBytes(t *testing.T) {
 		{name: "perm all bits", argv: []string{"find", "tree/sub", "-type", "f", "-perm", "-600"}, stdout: "tree/sub/c.go\ntree/sub/empty.txt\n"},
 		{name: "perm any bit", argv: []string{"find", "tree/sub", "-type", "f", "-perm", "/111"}},
 		{name: "printf", argv: []string{"find", "tree/sub", "-printf", "%y %d %P|%f|%h|%m\\n"}, stdout: "d 0 |sub|tree|755\nf 1 c.go|c.go|tree/sub|644\nf 1 empty.txt|empty.txt|tree/sub|644\n"},
-		{name: "printf size", argv: []string{"find", "tree/sub", "-type", "f", "-printf", "%s\\t%T@\\n"}, stdout: "10\t1767323045.0000000000\n0\t1767323045.0000000000\n"},
+		{name: "printf size", argv: []string{"find", "tree/sub", "-type", "f", "-printf", "%s\\t%T@\\n"}, stdout: "10\t1767323045.000000000\n0\t1767323045.000000000\n"},
 		{name: "BSD -E and -s", argv: []string{"find", "-E", "-s", "tree", "-regex", ".*/[ab]\\.(go|txt)"}, stdout: "tree/a.go\ntree/b.txt\n"},
 		{name: "depth first", argv: []string{"find", "tree/sub", "-depth"}, stdout: "tree/sub/c.go\ntree/sub/empty.txt\ntree/sub\n"},
 		{name: "BSD -d", argv: []string{"find", "-d", "tree/sub"}, stdout: "tree/sub/c.go\ntree/sub/empty.txt\ntree/sub\n"},
@@ -98,6 +98,28 @@ func TestFindNewerComparesModificationTimes(t *testing.T) {
 	later := fixtureTime.Add(time.Hour)
 	testutil.FailErr(t, "touch", os.Chtimes(filepath.Join(h.root, "tree", "b.txt"), later, later))
 	h.exec("", "find", "tree", "-type", "f", "-newer", "tree/a.go").expect(t, "newer", "tree/b.txt\n", "", 0)
+}
+
+func TestFindPrintfEpochTimeFractionalAndPre1970(t *testing.T) {
+	cases := []struct {
+		name string
+		ts   time.Time
+		want string
+	}{
+		{name: "positive half second", ts: time.Unix(10, 500_000_000), want: "10.500000000\n"},
+		{name: "positive single digit nanos", ts: time.Unix(10, 5), want: "10.000000005\n"},
+		{name: "pre-1970 between minus one and zero", ts: time.Unix(-1, 500_000_000), want: "-0.500000000\n"},
+		{name: "pre-1970 fractional", ts: time.Unix(-10, 250_000_000), want: "-9.750000000\n"},
+		{name: "pre-1970 exact second", ts: time.Unix(-1, 0), want: "-1.000000000\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"f.txt": "x\n"})
+			p := filepath.Join(h.root, "f.txt")
+			testutil.FailErr(t, "chtimes", os.Chtimes(p, tc.ts, tc.ts))
+			h.exec("", "find", "f.txt", "-printf", "%T@\\n").expect(t, tc.name, tc.want, "", 0)
+		})
+	}
 }
 
 func TestFindPreservesHostileNames(t *testing.T) {
@@ -257,6 +279,10 @@ func TestFindVisitsLinksAsEntries(t *testing.T) {
 	h.exec("", "find", "-L", "d", "-type", "l").expect(t, "-L type l is unreachable links only", "", "", 0)
 	h.exec("", "find", "-H", "d/ld").expect(t, "-H follows the command line", "d/ld\nd/ld/t\n", "", 0)
 	h.exec("", "find", "-P", "d/ld").expect(t, "-P keeps links", "d/ld\n", "", 0)
+	h.exec("", "find", "-L", "-P", "d").expect(t, "-L -P cancels follow all", "d\nd/f\nd/ld\n", "", 0)
+	h.exec("", "find", "-H", "-P", "d/ld").expect(t, "-H -P cancels follow args", "d/ld\n", "", 0)
+	h.exec("", "find", "-P", "-L", "d").expect(t, "-P -L follows all", "d\nd/f\nd/ld\nd/ld/t\n", "", 0)
+	h.exec("", "find", "-P", "-H", "d/ld").expect(t, "-P -H follows command line", "d/ld\nd/ld/t\n", "", 0)
 	symlink(t, "..", filepath.Join(h.root, "d", "up"))
 	h.exec("", "find", "-L", "d", "-name", "t").expect(t, "loop detected", "d/ld/t\nd/up/target/t\n", "find: File system loop detected; 'd/up/d' is part of the same file system loop as 'd'.\n", 1)
 }

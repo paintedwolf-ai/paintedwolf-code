@@ -51,22 +51,27 @@ export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let symbolAttempts = 0;
+  let symbolRetryExhausted = false;
   const clear = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   };
-  const reset = () => { clear(); attempt = 0; symbolAttempts = 0; };
+  const reset = () => { clear(); attempt = 0; symbolAttempts = 0; symbolRetryExhausted = false; };
   const schedule = (result: Pick<SearchResponse, "issues">, rerun: () => void) => {
     clear();
     if (!searchCanAdvance(result)) { reset(); return; }
     const pendingSymbols = result.issues?.some((issue) => issue.reason === SEARCH_ISSUE_REASON.SYMBOL_PENDING) ?? false;
     if (pendingSymbols) {
-      if (symbolAttempts >= 20) return;
+      if (symbolAttempts >= 20) {
+        symbolRetryExhausted = true;
+        return;
+      }
       symbolAttempts++;
     }
+    symbolRetryExhausted = false;
     const delay = Math.min(750 * 2 ** attempt, 5000);
     attempt = Math.min(attempt + 1, 3);
     timer = setTimeout(() => { timer = undefined; rerun(); }, delay);
   };
-  return { clear, reset, schedule };
+  return { clear, reset, schedule, symbolExhausted: () => symbolRetryExhausted };
 }

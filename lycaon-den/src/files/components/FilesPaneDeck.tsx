@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent, ProjectRoot } from "../../api/types.ts";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { SurfaceDeck } from "../../components/primitives/SurfaceDeck.tsx";
 import { beginRenameCard } from "../../components/source/inline-edit/run-editor-action.ts";
@@ -16,7 +17,6 @@ import type { createFileDocumentCommands } from "../documents/file-document-comm
 import type { createFileMergeCommands } from "../documents/file-merge-commands.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
-import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { BufferMergeView } from "../editor/BufferMergeView.tsx";
 import type { createDefinitionNavigation } from "../editor/definition-navigation.ts";
 import type { createFilesEditorActions } from "../editor/files-editor-actions.ts";
@@ -24,6 +24,7 @@ import { FilesEditor } from "../editor/FilesEditor.tsx";
 import { FilesImageViewer } from "../editor/FilesImageViewer.tsx";
 import type { createFileRestoration } from "../history/file-restoration-commands.ts";
 import { listedRestoreDisabledReason, versionRestoreDisabledReason } from "../history/file-version-restore.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { createFilesReviewNavigation } from "../history/files-review-navigation.ts";
 import type { createFilesVersionHistory } from "../history/files-version-history.ts";
 import { selectedFileVersion } from "../history/files-version-selection.ts";
@@ -37,6 +38,7 @@ import { WalkStepPage } from "../walk/WalkStepPage.tsx";
 import { ChatContentPage } from "./ChatContentPage.tsx";
 import { parseFilesPaneKey } from "./files-pane-key.ts";
 import { FilesInfoCard } from "./FilesInfoCard.tsx";
+import { openSymbolJumpBuffer } from "./project-files-open.ts";
 import { pushProjectJump } from "./project-files-jump-bridge.ts";
 import type { FileBufferKey } from "./project-files-model.ts";
 
@@ -47,7 +49,11 @@ export function FilesPaneDeck(props: {
   client: LycaonClient | null;
   roots: ProjectRoot[];
   scanUpdate: Pick<CodeScanEvent, "scan_id" | "status"> | undefined;
-  document?: { initialMarkdownView?: "code" | "preview"; previewSource?: (source: string) => string };
+  document?: {
+    initialMarkdownView?: "code" | "preview";
+    previewSource?: (source: string) => string;
+    literalHtml?: LiteralHtmlMode;
+  };
   onRevealInTranscript?: (target: TranscriptRevealTarget) => void;
   activePane: string | null;
   onDisplayedChange: (pane: string | null) => void;
@@ -233,6 +239,7 @@ export function FilesPaneDeck(props: {
                           props.document?.initialMarkdownView
                         }
                         previewSource={props.document?.previewSource}
+                        literalHtml={props.document?.literalHtml}
                         saving={props.documents.saving()}
                         saveError={props.saveError}
                         conflict={buf.diverged}
@@ -249,6 +256,7 @@ export function FilesPaneDeck(props: {
                           const version = props.versions.versionForBuffer(buf);
                           if (!version) return null;
                           return versionRestoreDisabledReason({
+                            projectId: props.projectId,
                             buffer: buf,
                             history: props.history.versionHistoryForBuffer(buf),
                             version,
@@ -284,6 +292,7 @@ export function FilesPaneDeck(props: {
                         }
                         listedRestoreReason={(row) =>
                           listedRestoreDisabledReason({
+                            projectId: props.projectId,
                             buffer: buf,
                             history: props.history.versionHistoryForBuffer(buf),
                             restoring: props.restoringVersion,
@@ -296,7 +305,7 @@ export function FilesPaneDeck(props: {
                         stateActionBusy={props.documents.changingEditorState() || props.restoringVersion}
                         onOpenCurrent={() => props.documents.openCurrentProjectFile(buf)}
                         onOpenWorker={props.onOpenWorker}
-                        onMakeEditable={props.client ? () => props.documents.makeBufferEditable(buf) : undefined}
+                        onMakeEditable={props.client && !isOutsideRoot(props.projectId, buf.rootId) ? () => props.documents.makeBufferEditable(buf) : undefined}
                         onChooseLineEndings={(eol) => props.documents.chooseLineEndings(buf, eol)}
                         onRetryEditing={() => props.retryEditorOpening(key)}
                         onCursor={(line, col) => { if (props.activePane === paneKey) props.onCursor({ line, col }); }}
@@ -305,7 +314,7 @@ export function FilesPaneDeck(props: {
                         onSaveToActiveCheckout={props.client ? () => void props.documents.saveToActiveCheckout(key) : undefined}
                         onDiscard={() => props.confirmations.requestDiscard(key)}
                         onRejectHunk={(hunk) => void props.restoration.runEditorHunkReject(hunk)}
-                        onRevertFile={() => void props.restoration.runFileRevert(buf.rootId, buf.path)}
+                        onRevertFile={() => void props.restoration.runFileRevert(buf.rootId, buf.path, buf)}
                         onRestoreDeleted={(versionId) => void props.restoration.runDeletedFileRestore(buf, versionId)}
                         onReload={() => {
                           props.confirmations.requestReload(key);
@@ -316,22 +325,7 @@ export function FilesPaneDeck(props: {
                           props.revealInTree(rootId, path, isDir)
                         }
                         onSymbolJump={(line) => {
-                          pushProjectJump(props.projectId, {
-                            bufferKey: key,
-                            rootId: buf.rootId,
-                            path: buf.path,
-                            ...(buf.jobId ? { jobId: buf.jobId } : {}),
-                            workspaceKey: buf.workspaceKey,
-                            line,
-                          });
-                          openFilesBuffer(props.projectId, {
-                            rootId: buf.rootId,
-                            rootLabel: buf.rootLabel,
-                            path: buf.path,
-                            jobId: buf.jobId,
-                            intent: "permanent",
-                            revealLine: line,
-                          });
+                          openSymbolJumpBuffer(props.projectId, key, buf, line);
                         }}
                         onRenameSymbol={(name) => {
                           const ctx = props.editorActions.buildEditorActionContext();

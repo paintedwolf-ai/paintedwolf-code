@@ -3,7 +3,7 @@ extends: worker-leg-default
 description: "Alternate plan review / debate checklist"
 triggers:
   topology_patterns: ["*"]
-  phase_ids: ["plan", "review_test", "debate"]
+  phase_ids: ["plan", "review", "review_test", "debate"]
 checklist:
   - "Propose at least one credible alternative reading of the plan"
   - "Compare alternatives without claiming closeout or inspector verdicts"

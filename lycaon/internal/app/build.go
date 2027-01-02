@@ -76,13 +76,17 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 	buildPerf := observability.StartPerformanceOperation("app.build", nil)
 	buildOutcome := "error"
 	defer func() { buildPerf.End(buildOutcome) }()
-	resources := newRuntimeResources()
+	resources := newRuntimeResources(ctx)
 	if cfg.TestChangeDebounce > 0 {
 		restore := repochange.UseDebounce(ctx, cfg.TestChangeDebounce)
 		resources.Track("change-debounce", 95, func(context.Context) error { restore(); return nil })
 	}
 	b := &serveBuilder{startup: startupBootstrap{ctx: ctx, cfg: cfg, resources: resources, recovery: bootrecovery.New()},
 		storage: persistence.Runtime{CommitObserver: cfg.TestStoreCommitObserver}}
+	if err := resources.Err(); err != nil {
+		b.startup.closeFailedBuild(ctx)
+		return nil, fmt.Errorf("register runtime resources: %w", err)
+	}
 	for _, step := range []struct {
 		name  string
 		phase startupprotocol.Phase
@@ -114,7 +118,7 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 			b.localModels = localmodels.Start(ctx, llm.MockEnabled(cfg.TestLLMClient) || cfg.TestDecider != nil)
 			resources.Track("generation-engine", 46, b.localModels.CloseGeneration)
 			resources.Track("local-inference-resources", 48, b.localModels.CloseResources)
-			return b.providers.Build(ctx, providers.Options{LocalRuntime: b.localModels.Generation(), Client: cfg.TestLLMClient, Pricer: cfg.TestCostPricer, Startup: cfg.Startup, ModelFeedDocument: cfg.TestModelFeedDocument, UtilityCalls: cfg.TestUtilityCalls}, b.storage.Database, b.storage.Directory, b.settings.Service, resources, b.startup.recovery)
+			return b.providers.Build(ctx, providers.Options{LocalRuntime: b.localModels.Generation(), Client: cfg.TestLLMClient, Pricer: cfg.TestCostPricer, PricingGetBytes: cfg.TestPricingGetBytes, Startup: cfg.Startup, ModelFeedDocument: cfg.TestModelFeedDocument, UtilityCalls: cfg.TestUtilityCalls}, b.storage.Database, b.storage.Directory, b.settings.Service, resources, b.startup.recovery)
 		}},
 		{"tool-runtime", startupprotocol.PhaseTools, b.wireToolRuntime},
 		{"presence", startupprotocol.PhaseTools, func() error { return b.security.BuildPresence(b.execution.Host.Executor.Secrets) }},
@@ -152,6 +156,9 @@ func Build(ctx context.Context, cfg configuration.Config) (*ServeApp, error) {
 			}
 		}
 		err := step.fn()
+		if err == nil {
+			err = resources.Err()
+		}
 		buildPerf.Mark(step.name)
 		if err != nil {
 			if step.name == "store" && errors.Is(err, db.ErrStoreIncompatible) {

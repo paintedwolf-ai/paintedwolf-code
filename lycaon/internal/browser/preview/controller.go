@@ -14,6 +14,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -64,14 +65,30 @@ type AttachOpts struct {
 }
 
 // Controller manages one screencast stream per page id, gated by Den watch.
+// Lock order: castLocks[pageKey] is always acquired outside mu and never while
+// holding mu; external CDP/driver calls and channel waits run outside mu.
 type Controller struct {
 	mu           sync.Mutex
+	castLocks    keylock.Group
 	cfg          Config
 	publish      Publisher
+	driver       castDriver
 	pages        map[string]*stream // key: sessionID\0pageID
 	watching     map[string]bool    // key: watchingSessionID\0pageID
 	projector    *captureprojection.Projector
 	projectFrame frameProjector
+}
+
+// castDriver abstracts screencast startup/run/teardown so tests can substitute
+// a deterministic fake cast boundary without a live browser.
+type castDriver interface {
+	Start(
+		ctx context.Context,
+		castCtx context.Context,
+		st *stream,
+		h *castHandle,
+		req proto.PageStartScreencast,
+	) (run func(), stop func(context.Context), err error)
 }
 
 type frameProjector func(
@@ -109,6 +126,7 @@ type stream struct {
 // castHandle tracks one screencast run.
 type castHandle struct {
 	cancel context.CancelFunc
+	stop   func(context.Context)
 	done   chan struct{}
 }
 
@@ -137,7 +155,7 @@ func NewController(cfg Config, publish Publisher) *Controller {
 	if cfg.MaxHeight <= 0 {
 		cfg.MaxHeight = DefaultMaxHeight
 	}
-	return &Controller{
+	c := &Controller{
 		cfg: cfg, publish: publish,
 		pages: make(map[string]*stream), watching: make(map[string]bool),
 		projectFrame: func(
@@ -150,6 +168,8 @@ func NewController(cfg Config, publish Publisher) *Controller {
 			return safe, err
 		},
 	}
+	c.driver = rodCastDriver{controller: c}
+	return c
 }
 
 // Attach registers a held/driven page and emits an attach event.
@@ -176,6 +196,11 @@ func (c *Controller) Attach(ctx context.Context, opts AttachOpts) {
 		held:               opts.Held,
 		minInterval:        time.Second / time.Duration(c.cfg.MaxFPS),
 	}
+	unlock, err := c.castLocks.Acquire(context.WithoutCancel(ctx), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	stopPrev := func() {}
 	c.mu.Lock()
 	if prev := c.pages[key]; prev != nil {
@@ -183,7 +208,6 @@ func (c *Controller) Attach(ctx context.Context, opts AttachOpts) {
 		delete(c.pages, key)
 	}
 	c.pages[key] = st
-	watching := c.streamWatchedLocked(st)
 	projectID, eventSessionID, event := c.stampEventLocked(st, api.PreviewEvent{
 		Op:              api.PreviewEventOpAttach,
 		URL:             opts.Held.TargetURL,
@@ -196,9 +220,7 @@ func (c *Controller) Attach(ctx context.Context, opts AttachOpts) {
 	stopPrev()
 
 	c.publishEvent(ctx, projectID, eventSessionID, event)
-	if watching {
-		c.startCast(ctx, st)
-	}
+	c.syncPageCastLocked(ctx, key)
 }
 
 // Claim moves a page preview to the active tool invocation.
@@ -237,6 +259,11 @@ func (c *Controller) Detach(ctx context.Context, sessionID, pageID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	pageID = strings.TrimSpace(pageID)
 	key := streamKey(sessionID, pageID)
+	unlock, err := c.castLocks.Acquire(context.WithoutCancel(ctx), key)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	stop := func() {}
 	c.mu.Lock()
 	st := c.pages[key]
@@ -256,6 +283,16 @@ func (c *Controller) Detach(ctx context.Context, sessionID, pageID string) {
 	})
 }
 
+// IsWatching reports whether sessionID currently holds an active watch on pageID.
+func (c *Controller) IsWatching(sessionID, pageID string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.watching[streamKey(strings.TrimSpace(sessionID), strings.TrimSpace(pageID))]
+}
+
 // SetWatching toggles one session/page preview watch.
 func (c *Controller) SetWatching(ctx context.Context, sessionID string, watching bool, pageID string) api.PreviewWatchResult {
 	pageID = strings.TrimSpace(pageID)
@@ -267,8 +304,7 @@ func (c *Controller) SetWatching(ctx context.Context, sessionID string, watching
 	if sessionID == "" || pageID == "" {
 		return out
 	}
-	var starts []*stream
-	var stops []func()
+	var keys []string
 	c.mu.Lock()
 	watchKey := streamKey(sessionID, pageID)
 	if watching {
@@ -276,25 +312,19 @@ func (c *Controller) SetWatching(ctx context.Context, sessionID string, watching
 	} else {
 		delete(c.watching, watchKey)
 	}
-	for _, st := range c.pages {
+	for key, st := range c.pages {
 		if st.sessionID != sessionID && st.parentSessionID != sessionID {
 			continue
 		}
 		if st.pageID != pageID {
 			continue
 		}
-		if watching {
-			starts = append(starts, st)
-		} else if !c.streamWatchedLocked(st) {
-			stops = append(stops, c.stopCastLocked(ctx, st))
-		}
+		keys = append(keys, key)
 	}
 	c.mu.Unlock()
-	for _, stop := range stops {
-		stop()
-	}
-	for _, st := range starts {
-		c.startCast(ctx, st)
+	sort.Strings(keys)
+	for _, key := range keys {
+		c.syncPageCast(ctx, key)
 	}
 	out.Watching = watching
 	return out
@@ -312,6 +342,7 @@ func (c *Controller) SnapshotForSession(ctx context.Context, sessionID string) [
 	c.mu.Lock()
 	out := make([]api.PreviewAttachment, 0)
 	projectIDs := make([]string, 0)
+	pages := make([]*rod.Page, 0)
 	for _, st := range c.pages {
 		if st.sessionID != sessionID && st.parentSessionID != sessionID {
 			continue
@@ -325,17 +356,22 @@ func (c *Controller) SnapshotForSession(ctx context.Context, sessionID string) [
 			ParentSessionID:    st.parentSessionID,
 			Idle:               &idle,
 		}
+		var page *rod.Page
 		if st.held != nil {
 			attachment.URL = st.held.TargetURL
 			attachment.Width = st.held.Width
 			attachment.Height = st.held.Height
-			attachment.Title = pageTitle(st.held.Page)
+			page = st.held.Page
 		}
 		out = append(out, attachment)
 		projectIDs = append(projectIDs, st.projectID)
+		pages = append(pages, page)
 	}
 	c.mu.Unlock()
 	for i := range out {
+		if pages[i] != nil {
+			out[i].Title = pageTitle(pages[i])
+		}
 		projected, ok := c.projectMetadata(
 			ctx, projectIDs[i], out[i].SessionID, out[i].ParentSessionID,
 			api.PreviewEvent{URL: out[i].URL, Title: out[i].Title},
@@ -426,16 +462,28 @@ func (c *Controller) Close(ctx context.Context) {
 	if c == nil {
 		return
 	}
-	var stops []func()
 	c.mu.Lock()
-	for key, st := range c.pages {
-		stops = append(stops, c.stopCastLocked(ctx, st))
-		delete(c.pages, key)
+	keys := make([]string, 0, len(c.pages))
+	for key := range c.pages {
+		keys = append(keys, key)
 	}
 	clear(c.watching)
 	c.mu.Unlock()
-	for _, stop := range stops {
+	sort.Strings(keys)
+	for _, key := range keys {
+		unlock, err := c.castLocks.Acquire(context.WithoutCancel(ctx), key)
+		if err != nil {
+			continue
+		}
+		stop := func() {}
+		c.mu.Lock()
+		if st := c.pages[key]; st != nil {
+			stop = c.stopCastLocked(ctx, st)
+			delete(c.pages, key)
+		}
+		c.mu.Unlock()
 		stop()
+		unlock()
 	}
 }
 
@@ -468,53 +516,117 @@ func (c *Controller) DisposeSession(ctx context.Context, sessionID string) error
 	return nil
 }
 
-func (c *Controller) startCast(ctx context.Context, st *stream) {
-	if st == nil || st.held == nil || st.held.Page == nil {
+func (c *Controller) syncPageCast(ctx context.Context, key string) {
+	unlock, err := c.castLocks.Acquire(context.WithoutCancel(ctx), key)
+	if err != nil {
 		return
 	}
-	c.mu.Lock()
-	if c.pages[streamKey(st.sessionID, st.pageID)] != st || st.cast != nil || !c.streamWatchedLocked(st) {
-		c.mu.Unlock()
-		return
-	}
-	castCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	stopPage := context.AfterFunc(st.held.Page.GetContext(), cancel) //nolint:contextcheck // Page teardown ends the cast independently of its opening request.
-	h := &castHandle{cancel: func() { stopPage(); cancel() }, done: make(chan struct{})}
-	st.cast = h
-	page := st.held.Page.Context(castCtx)
-	quality := c.cfg.JPEGQuality
-	maxW := c.cfg.MaxWidth
-	maxH := c.cfg.MaxHeight
-	c.mu.Unlock()
+	defer unlock()
+	c.syncPageCastLocked(ctx, key)
+}
 
-	every := 1
-	req := proto.PageStartScreencast{
-		Format:        proto.PageStartScreencastFormatJpeg,
-		Quality:       &quality,
-		MaxWidth:      &maxW,
-		MaxHeight:     &maxH,
-		EveryNthFrame: &every,
+// syncPageCastLocked converges one page key's cast state while holding its
+// per-page cast lock (never holding c.mu across external driver calls).
+func (c *Controller) syncPageCastLocked(ctx context.Context, key string) {
+	for {
+		c.mu.Lock()
+		st := c.pages[key]
+		want := st != nil && c.streamWatchedLocked(st)
+		has := st != nil && st.cast != nil
+		if !want && has {
+			stop := c.stopCastLocked(ctx, st)
+			c.mu.Unlock()
+			stop()
+			continue
+		}
+		if !want || has {
+			c.mu.Unlock()
+			return
+		}
+		castCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		h := &castHandle{cancel: cancel, done: make(chan struct{})}
+		st.cast = h
+		quality := c.cfg.JPEGQuality
+		maxW := c.cfg.MaxWidth
+		maxH := c.cfg.MaxHeight
+		driver := c.driver
+		c.mu.Unlock()
+
+		every := 1
+		req := proto.PageStartScreencast{
+			Format:        proto.PageStartScreencastFormatJpeg,
+			Quality:       &quality,
+			MaxWidth:      &maxW,
+			MaxHeight:     &maxH,
+			EveryNthFrame: &every,
+		}
+		run, stopFn, err := driver.Start(ctx, castCtx, st, h, req)
+		if err != nil || run == nil {
+			c.mu.Lock()
+			if st.cast == h {
+				st.cast = nil
+			}
+			c.mu.Unlock()
+			h.cancel()
+			close(h.done)
+			return
+		}
+		c.mu.Lock()
+		h.stop = stopFn
+		stillWant := c.pages[key] == st && st.cast == h && c.streamWatchedLocked(st)
+		if !stillWant {
+			if st.cast == h {
+				st.cast = nil
+			}
+			c.mu.Unlock()
+			h.cancel()
+			if stopFn != nil {
+				stopFn(context.WithoutCancel(ctx))
+			}
+			close(h.done)
+			continue
+		}
+		c.mu.Unlock()
+		go func() {
+			defer close(h.done)
+			run()
+		}()
+		return
 	}
-	startCtx, cancelStart := context.WithTimeout(castCtx, browser.RasterizeTimeout)
+}
+
+type rodCastDriver struct {
+	controller *Controller
+}
+
+func (d rodCastDriver) Start(
+	ctx context.Context,
+	castCtx context.Context,
+	st *stream,
+	h *castHandle,
+	req proto.PageStartScreencast,
+) (func(), func(context.Context), error) {
+	if st == nil || st.held == nil || st.held.Page == nil {
+		return nil, nil, nil
+	}
+	stopPage := context.AfterFunc(st.held.Page.GetContext(), h.cancel) //nolint:contextcheck // Page teardown ends the cast independently of its opening request.
+	page := st.held.Page.Context(castCtx)
+	startCtx, cancelStart := context.WithTimeout(ctx, browser.RasterizeTimeout)
 	err := req.Call(page.Context(startCtx))
 	cancelStart()
-	c.mu.Lock()
-	current := st.cast == h
-	if err != nil || !current {
-		if current {
-			st.cast = nil
-		}
-		c.mu.Unlock()
-		h.cancel()
-		close(h.done)
-		if err == nil {
-			// Cancellation can race screencast startup.
-			stopPageCast(ctx, st.held.Page)
-		}
-		return
+	if err != nil {
+		stopPage()
+		return nil, nil, err
 	}
-	c.mu.Unlock()
-	go c.castLoop(castCtx, st, page, h)
+	run := func() {
+		defer stopPage()
+		d.controller.castLoop(castCtx, st, page, h)
+	}
+	stop := func(stopCtx context.Context) {
+		stopPage()
+		stopPageCast(stopCtx, st.held.Page)
+	}
+	return run, stop, nil
 }
 
 // stopCastLocked returns unlocked screencast cleanup.
@@ -529,9 +641,12 @@ func (c *Controller) stopCastLocked(ctx context.Context, st *stream) func() {
 	if st.held != nil {
 		page = st.held.Page
 	}
+	stopFn := h.stop
 	return func() {
 		h.cancel()
-		if page != nil {
+		if stopFn != nil {
+			stopFn(context.WithoutCancel(ctx))
+		} else if page != nil {
 			stopPageCast(ctx, page)
 		}
 		<-h.done
@@ -545,7 +660,6 @@ func stopPageCast(parent context.Context, page *rod.Page) {
 }
 
 func (c *Controller) castLoop(ctx context.Context, st *stream, page *rod.Page, h *castHandle) {
-	defer close(h.done)
 	wait := page.EachEvent(func(e *proto.PageScreencastFrame) {
 		if e == nil {
 			return

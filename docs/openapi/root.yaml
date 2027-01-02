@@ -551,6 +551,8 @@ paths:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1limits
   /v1/settings/review:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1review
+  /v1/settings/review/skip-path:
+    $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1review~1skip-path
   /v1/settings/file-summaries:
     $ref: paths/settings/preferences.yaml#/paths/~1v1~1settings~1file-summaries
   /v1/settings/power:
@@ -937,6 +939,10 @@ components:
       $ref: components/schemas/orchestration.yaml#/components/schemas/PoolSelection
     CreateBlueprintRequest:
       $ref: components/schemas/blueprint.yaml#/components/schemas/CreateBlueprintRequest
+    BlueprintTask:
+      $ref: components/schemas/blueprint.yaml#/components/schemas/BlueprintTask
+    BlueprintTasksError:
+      $ref: components/schemas/blueprint.yaml#/components/schemas/BlueprintTasksError
     Blueprint:
       $ref: components/schemas/blueprint.yaml#/components/schemas/Blueprint
     BlueprintApproveRequest:
@@ -1563,6 +1569,8 @@ components:
       $ref: components/schemas/settings/review.yaml#/components/schemas/ReviewSettingsResponse
     UpdateReviewSettingsRequest:
       $ref: components/schemas/settings/review.yaml#/components/schemas/UpdateReviewSettingsRequest
+    SkipReviewPathRequest:
+      $ref: components/schemas/settings/review.yaml#/components/schemas/SkipReviewPathRequest
     VerifySettingsResponse:
       $ref: components/schemas/settings/verification.yaml#/components/schemas/VerifySettingsResponse
     UpdateVerifySettingsRequest:

@@ -109,6 +109,8 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 	write("packs/platform/host/bindings/template.yaml", "'on': anchor.fired\neffect: inform\nrender: coordinator-tpl\n")
 	write("facts.yaml", "host_facts:\n  - name: paintedwolf.f\n")
 	write("anchors.yaml", "anchors:\n  - id: anchor.fired\n  - id: anchor.unfired\n")
+	write("mod/go.mod", "module example.com/bindings\n\ngo 1.24\n")
+	write("mod/cmd/app/main.go", "package main\n\nfunc main() { println(\"anchor.fired\") }\n")
 
 	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
 		Registry: "registry.json",
@@ -117,8 +119,33 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 		Anchors:  "anchors.yaml",
 	})
 	testutil.FailErr(t, "load emitters with host bindings", err)
-	if emitters == nil {
-		t.Fatal("expected non-nil emitters")
+
+	got, err := reach.Run(reach.Config{
+		Dir:      filepath.Join(dir, "mod"),
+		Patterns: []string{"./cmd/..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/bindings/`),
+		Product:  []string{"./cmd/app"},
+		Emitters: emitters,
+	})
+	testutil.FailErr(t, "reach.Run failed", err)
+
+	var unemitted, unfired []string
+	for _, f := range got {
+		switch f.Kind {
+		case reach.KindUnemittedCode:
+			unemitted = append(unemitted, f.Key)
+		case reach.KindUnfiredAnchor:
+			unfired = append(unfired, f.Key)
+		}
+	}
+	sort.Strings(unemitted)
+	sort.Strings(unfired)
+	if len(unemitted) != 1 || unemitted[0] != "UNFIRED_HINT" {
+		t.Fatalf("unemitted codes = %q, want [UNFIRED_HINT] (all findings: %v)", unemitted, got)
+	}
+	if len(unfired) != 1 || unfired[0] != "anchor.unfired" {
+		t.Fatalf("unfired anchors = %q, want [anchor.unfired] (all findings: %v)", unfired, got)
 	}
 }
 
@@ -422,10 +449,11 @@ func TestLoadEmittersTracksHostPolicyPassages(t *testing.T) {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
 	}
 	write("registry.json", `{"hint_codes":{"HINT":{"summary":"ok"}}}`)
-	write("packs/platform/policy/HINT.yaml", "spec_version: \"1.0\"\nid: HINT\nkind: hint\nmessage: ok\n")
-	write("packs/platform/host/policy-passages.yaml", "paintedwolf.host_passage: \"ok\"\n")
-	write("packs/platform/other/policy-passages.yaml", "paintedwolf.non_host_passage: \"ignored\"\n")
-	write("facts.yaml", "host_facts:\n  - name: paintedwolf.host_passage\n  - name: paintedwolf.non_host_passage\n")
+	write("packs/painted-wolf/platform/policy/HINT.yaml", "spec_version: \"1.0\"\nid: HINT\nkind: hint\nmessage: ok\n")
+	write("packs/painted-wolf/platform/host/policy-passages.yaml", "paintedwolf.host_passage: \"ok\"\n")
+	write("packs/other-pack/host/policy-passages.yaml", "paintedwolf.other_pack_passage: \"ignored\"\n")
+	write("packs/painted-wolf/platform/other/policy-passages.yaml", "paintedwolf.non_host_passage: \"ignored\"\n")
+	write("facts.yaml", "host_facts:\n  - name: paintedwolf.host_passage\n  - name: paintedwolf.other_pack_passage\n  - name: paintedwolf.non_host_passage\n")
 	write("anchors.yaml", "anchors:\n  - id: anchor.one\n")
 	write("mod/go.mod", "module example.com/passages\n\ngo 1.24\n")
 	write("mod/cmd/app/main.go", "package main\n\nfunc main() { _ = \"HINT\"; _ = \"anchor.one\" }\n")
@@ -453,7 +481,10 @@ func TestLoadEmittersTracksHostPolicyPassages(t *testing.T) {
 		}
 	}
 	if unproduced["paintedwolf.host_passage"] {
-		t.Errorf("host/policy-passages.yaml fact reported as unproduced: %v", got)
+		t.Errorf("painted-wolf/platform/host/policy-passages.yaml fact reported as unproduced: %v", got)
+	}
+	if !unproduced["paintedwolf.other_pack_passage"] {
+		t.Errorf("other-pack/host/policy-passages.yaml fact was not reported as unproduced: %v", got)
 	}
 	if !unproduced["paintedwolf.non_host_passage"] {
 		t.Errorf("non-host policy-passages.yaml fact was not reported as unproduced: %v", got)

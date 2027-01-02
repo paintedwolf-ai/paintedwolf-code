@@ -17,6 +17,7 @@ import (
 type appendLanding struct {
 	bytes           int
 	publishedSHA256 string
+	committed       bool
 }
 
 // landPinnedAppend copies the held original followed by the suffix through
@@ -68,8 +69,8 @@ func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projec
 		}
 		return admitSources()
 	}})
-	if err != nil {
+	if err != nil && !result.Publication.Committed() {
 		return appendLanding{}, err
 	}
-	return appendLanding{bytes: int(result.Bytes), publishedSHA256: result.SHA256}, nil
+	return appendLanding{bytes: int(result.Bytes), publishedSHA256: result.SHA256, committed: result.Publication.Committed()}, err
 }

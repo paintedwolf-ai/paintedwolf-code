@@ -77,6 +77,16 @@ func TestParseMidTurnNoteRepairControl(t *testing.T) {
 			text:       "[repair-note: abc123\nChecking the build [read#1].",
 			wantStatus: guidance.MidTurnNoteRepairMalformedControl,
 		},
+		{
+			name:       "control line with trailing backtick span is malformed control",
+			text:       "[repair-note: abc123] trailing `code` span\nBody.",
+			wantStatus: guidance.MidTurnNoteRepairMalformedControl,
+		},
+		{
+			name:       "control header with backtick inside token is malformed control",
+			text:       "[repair-note: `abc123`]\nBody.",
+			wantStatus: guidance.MidTurnNoteRepairMalformedControl,
+		},
 	}
 
 	for _, tc := range cases {

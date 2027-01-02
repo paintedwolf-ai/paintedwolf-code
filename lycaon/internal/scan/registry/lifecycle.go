@@ -45,6 +45,9 @@ func (r *Impl) Reload() error {
 	}
 	previous := r.adapters()
 	r.scannerRegistry().Replace(values)
+	r.mergedMu.Lock()
+	r.merged = nil
+	r.mergedMu.Unlock()
 	retirementCtx, retired, _ := r.work.Begin(context.Background())
 	r.lifecycleMu.Unlock()
 	// Replaced adapters finish in-flight scans before their workers stop.
@@ -97,6 +100,8 @@ func retireScanners(ctx context.Context, scanners []scan.CodeScanner) error {
 	for _, scanner := range scanners {
 		if retiring, ok := scanner.(interface{ Retire(context.Context) error }); ok {
 			errs = append(errs, retiring.Retire(ctx))
+		} else if closer, ok := scanner.(interface{ Close(context.Context) error }); ok {
+			errs = append(errs, closer.Close(ctx))
 		} else if closer, ok := scanner.(io.Closer); ok {
 			errs = append(errs, closer.Close())
 		}

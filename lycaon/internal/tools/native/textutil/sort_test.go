@@ -156,7 +156,7 @@ func TestSpillsReleaseInterruptedRunsAndRefuseAfterClose(t *testing.T) {
 	if _, err := spills.Create(t.Context()); err == nil {
 		t.Fatal("closed storage accepted a run")
 	}
-	if _, err := run.Open(1024, func(int64) error { return nil }); err == nil {
+	if _, err := run.Open(1024, func(int64) (func(), error) { return func() {}, nil }); err == nil {
 		t.Fatal("closed run accepted a reader")
 	}
 	testutil.FailErr(t, "close again", spills.Close())
@@ -169,7 +169,9 @@ type mergeCloseRun struct {
 	reader *mergeCloseReader
 }
 
-func (r mergeCloseRun) Open(int64, func(int64) error) (RunReader, error) { return r.reader, nil }
+func (r mergeCloseRun) Open(int64, func(int64) (func(), error)) (RunReader, error) {
+	return r.reader, nil
+}
 
 type mergeCloseReader struct {
 	emitted bool

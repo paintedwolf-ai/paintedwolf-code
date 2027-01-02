@@ -166,53 +166,12 @@ func TestRetiredScratchOperandRefusesInProgramEntryAndNativeOperation(t *testing
 }
 
 func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T) {
-	dir1 := t.TempDir()
-	dir2 := t.TempDir()
-	scratchDir := t.TempDir()
-	outputDir := t.TempDir()
-	marker := filepath.Join(dir2, "marker.txt")
-
-	app1 := projectroot.RootRef{ID: "r1", Label: "my.app", Variable: "my_app", Path: dir1, IsPrimary: true}
-	app2 := projectroot.RootRef{ID: "r2", Label: "my-app", Variable: "my_app_2", Path: dir2}
-
-	var history projectroot.History
-	const projectID = "proj-fp02-exec"
-	history.Record(projectID, []projectroot.RootRef{app1, app2}, []projectroot.RootRef{app2})
-
-	app2Primary := app2
-	app2Primary.IsPrimary = true
-
-	makeTC := func() tools.ToolContext {
-		return tools.ToolContext{
-			Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: "sess-1"},
-			Source: tools.InvocationSource{
-				Roots:        []projectroot.RootRef{app2Primary},
-				ActiveRootID: app2Primary.ID,
-				RootHistory:  history.View(projectID),
-			},
-			Host: tools.InvocationHost{
-				SessionScratchDir: scratchDir,
-				SessionOutputDir:  outputDir,
-			},
-		}
-	}
-
-	b := &Boundary{}
 	for _, toolName := range []string{"command", "verify", "terminal_open"} {
 		t.Run(toolName+"/compound", func(t *testing.T) {
-			tc := makeTC()
-			cmdStr := "touch " + marker + ` && cat "$my_app/config.json"`
+			host := newRetiredVariableHost(t)
+			cmdStr := "touch " + host.marker + ` && cat "$my_app/config.json"`
 			orig := map[string]any{"command": cmdStr}
-			handlerRan := false
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
-			if err == nil {
-				handlerRan = true
-				t.Fatalf("%s compound retired-variable command was not refused", toolName)
-			}
-			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
-				t.Fatalf("%s err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
-			}
+			rej := host.refuse(t, toolName, orig)
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
 			}
@@ -226,56 +185,112 @@ func TestFP02RetiredVariableRefusesBeforeEffectAcrossAllThreeTools(t *testing.T)
 			if orig["command"] != cmdStr {
 				t.Fatalf("%s requested command mutated: %q", toolName, orig["command"])
 			}
-			if handlerRan {
-				t.Fatal("handler must not run")
-			}
-			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-				t.Fatalf("%s marker file was created before refusal!", toolName)
-			}
 		})
 
 		t.Run(toolName+"/pipeline_stages", func(t *testing.T) {
-			tc := makeTC()
-			orig := map[string]any{
-				"pipeline": []any{"touch " + marker, `cat "$my_app/config.json"`},
-			}
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
-			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
-				t.Fatalf("%s pipeline err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
-			}
+			host := newRetiredVariableHost(t)
+			rej := host.refuse(t, toolName, map[string]any{
+				"pipeline": []any{"touch " + host.marker, `cat "$my_app/config.json"`},
+			})
 			if inCmd, _ := rej.Data["address_in_command"].(bool); !inCmd {
 				t.Fatalf("%s pipeline address_in_command = %v; want true", toolName, rej.Data["address_in_command"])
-			}
-			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-				t.Fatalf("%s pipeline marker file was created before refusal!", toolName)
 			}
 		})
 
 		t.Run(toolName+"/compound_unset_still_refuses_before_marker", func(t *testing.T) {
-			tc := makeTC()
-			cmdStr := "touch " + marker + ` && unset my_app && echo "$my_app"`
-			orig := map[string]any{"command": cmdStr}
-			_, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
-			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
-				t.Fatalf("%s unset+expand err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
-			}
-			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-				t.Fatalf("%s marker file was created before refusal!", toolName)
-			}
+			host := newRetiredVariableHost(t)
+			host.refuse(t, toolName, map[string]any{"command": "touch " + host.marker + ` && unset my_app && echo "$my_app"`})
 		})
 
 		t.Run(toolName+"/active_neighbor_allowed", func(t *testing.T) {
-			tc := makeTC()
+			host := newRetiredVariableHost(t)
 			orig := map[string]any{"command": `cat "$my_app_2/config.json"`}
-			got, err := b.expandCommandOperands(context.Background(), toolName, "coordinator", orig, &tc)
+			got, err := host.invoke(t, toolName, orig)
 			if err != nil {
 				t.Fatalf("%s active neighbor $my_app_2 was refused: %v", toolName, err)
 			}
-			if got["command"] != `cat "$my_app_2/config.json"` {
-				t.Fatalf("%s command = %q", toolName, got["command"])
+			if got == nil {
+				t.Fatalf("%s active neighbor $my_app_2 did not reach handler", toolName)
+			}
+			// The host resolves the address for a command; a terminal's shell
+			// resolves it itself.
+			want := `cat "$my_app_2/config.json"`
+			if toolName != "terminal_open" {
+				want = `cat "` + filepath.Join(host.attached, "config.json") + `"`
+			}
+			if got["command"] != want {
+				t.Fatalf("%s command = %q, want %q", toolName, got["command"], want)
+			}
+			if orig["command"] != `cat "$my_app_2/config.json"` {
+				t.Fatalf("%s requested command mutated: %q", toolName, orig["command"])
 			}
 		})
 	}
+}
+
+// retiredVariableHost is a session that lost its folder $my_app and kept $my_app_2.
+type retiredVariableHost struct {
+	attached string
+	marker   string
+	call     tools.ToolContext
+}
+
+func newRetiredVariableHost(t *testing.T) retiredVariableHost {
+	t.Helper()
+	const projectID = "proj-fp02-exec"
+	attached := t.TempDir()
+	app1 := projectroot.RootRef{ID: "r1", Label: "my.app", Variable: "my_app", Path: t.TempDir(), IsPrimary: true}
+	app2 := projectroot.RootRef{ID: "r2", Label: "my-app", Variable: "my_app_2", Path: attached}
+
+	var history projectroot.History
+	history.Record(projectID, []projectroot.RootRef{app1, app2}, []projectroot.RootRef{app2})
+
+	app2.IsPrimary = true
+	return retiredVariableHost{
+		attached: attached,
+		marker:   filepath.Join(attached, "marker.txt"),
+		call: tools.ToolContext{
+			Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: "sess-1"},
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{app2},
+				ActiveRootID: app2.ID,
+				RootHistory:  history.View(projectID),
+			},
+			Host: tools.InvocationHost{
+				SessionScratchDir: t.TempDir(),
+				SessionOutputDir:  t.TempDir(),
+			},
+		},
+	}
+}
+
+// invoke returns the arguments that reached the handler, nil if none did.
+func (h retiredVariableHost) invoke(t *testing.T, toolName string, args map[string]any) (map[string]any, error) {
+	t.Helper()
+	var reached map[string]any
+	reg := tools.NewDefaultRegistry()
+	contract, _ := toolcontract.Lookup(toolName)
+	testutil.FailErr(t, "register "+toolName, reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: toolName, ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract,
+		Handler: func(_ context.Context, got map[string]any, _ tools.ToolContext) (string, error) {
+			reached = got
+			return "ran", nil
+		},
+	}))
+	_, err := NewExecutor(nil, reg, "coordinator").Invoke(context.Background(), toolName, args, h.call)
+	return reached, err
+}
+
+func (h retiredVariableHost) refuse(t *testing.T, toolName string, args map[string]any) *toolrejection.ToolReject {
+	t.Helper()
+	reached, err := h.invoke(t, toolName, args)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.RootNotAttached {
+		t.Fatalf("%s err = %v; want ToolReject %s", toolName, err, policycode.RootNotAttached)
+	}
+	if reached != nil {
+		t.Fatalf("%s handler ran before the refusal", toolName)
+	}
+	return rej
 }

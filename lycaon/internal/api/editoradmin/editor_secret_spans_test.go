@@ -123,11 +123,34 @@ func TestScreenProjectionCompletesInTheBackground(t *testing.T) {
 func TestRefreshRepublishesScreenedDocuments(t *testing.T) {
 	f := newEditorFixture(t)
 	opened := f.open(t, "staging.ts", "window")
+	d, err := f.h.EditorDocuments.CurrentSnapshot(t.Context(), f.project.ID, opened.ID)
+	testutil.FailErr(t, "read document", err)
+	testutil.WaitFor(t, "initial open screening completes", func() bool {
+		status, _ := f.h.EditorScreenProjection(t.Context(), d)
+		return status == wire.SecretScreenComplete
+	})
+	f.h.background.Wait(t.Context())
+
 	updates, unsubscribe, err := f.h.Events.Subscribe(t.Context(), events.Subscription{Project: f.project.ID, Viewer: f.owner})
 	testutil.FailErr(t, "subscribe to editor events", err)
 	defer unsubscribe()
 
+	// Refreshing another project must not publish an editor document event for this project.
 	f.h.RefreshProjectSecretScreens(t.Context(), uuid.NewString())
+	f.h.background.Wait(t.Context())
+	for {
+		select {
+		case envelope := <-updates:
+			var event wire.EditorDocumentEvent
+			if envelope.Topic == wire.EventTopicEditorDocument && json.Unmarshal(envelope.Data, &event) == nil && event.ID == opened.ID {
+				t.Fatalf("wrong-project refresh published editor document event for %q", opened.ID)
+			}
+		default:
+			goto rightProject
+		}
+	}
+
+rightProject:
 	f.h.RefreshProjectSecretScreens(t.Context(), f.project.ID)
 	for {
 		select {

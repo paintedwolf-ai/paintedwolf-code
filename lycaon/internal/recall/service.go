@@ -90,6 +90,9 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	// result rather than re-derived from the count.
 	if plan.Store != nil {
 		plan.Store.Cap = limit + 1
+		if !queryTargetsRecall(plan.Interpretation) {
+			plan.Store.ExcludeHit = isSelfReferentialRecallHit
+		}
 	}
 	result, err := s.router.Execute(ctx, plan, limit)
 	if err != nil {
@@ -123,10 +126,12 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	if len(live) == 0 {
-		if ledgerHits, ledgerErr := s.ledgerHandleHits(ctx, scope, result.Interpretation, limit); ledgerErr != nil {
+		if ledgerHits, ledgerTruncated, ledgerErr := s.ledgerHandleHits(ctx, scope, result.Interpretation, limit); ledgerErr != nil {
 			return nil, ledgerErr
 		} else if len(ledgerHits) > 0 {
 			live = ledgerHits
+			truncated = truncated || ledgerTruncated
+			out.Truncated = truncated
 		}
 	}
 	if len(live) == 0 {

@@ -1,5 +1,5 @@
 import { HttpResponse } from "msw";
-import type { CreateMcpProviderRequest, PricingSourceMeta, SettingsPricing, UpdateMcpProviderRequest } from "../types.ts";
+import type { CreateMcpProviderRequest, CreateSessionRequest, PricingSourceMeta, SettingsPricing, UpdateMcpProviderRequest } from "../types.ts";
 import {
   mockMcpCheck,
   mockMcpProviders,
@@ -20,7 +20,17 @@ const fixturePricingSources = ["fixture-primary", "fixture-secondary"];
 export const lycaonHandlers = [
   operationHandler("getHost", () => TEST_HOST_INFO),
   operationHandler("listProjects", () => ({ projects: mockProjects })),
-  operationHandler("createSession", () => HttpResponse.json(mockSession, { status: 201 })),
+  operationHandler("createSession", async ({ request }) => {
+    const body = (await request.json()) as Partial<CreateSessionRequest>;
+    return HttpResponse.json(
+      {
+        ...mockSession,
+        project_id: body.project_id,
+        posture: body.posture,
+      },
+      { status: 201 },
+    );
+  }),
   operationHandler("getSession", () => mockSession),
   operationHandler("listMcpRecipes", () => ({ recipes: [] })),
   operationHandler("listMcpProviders", () => ({ providers: mockMcpProviders })),

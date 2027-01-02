@@ -15,11 +15,11 @@ const (
 )
 
 // updatesMessages matches a whole statement that changes, replaces or deletes a
-// stored message. SQL built in Go is not read.
+// stored message, including quoted SQLite identifiers. SQL built in Go is not read.
 var (
-	updatesMessages = regexp.MustCompile(`(?is)\b(?:UPDATE(?:\s+OR\s+\w+)?|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE\s+INTO|DELETE\s+FROM)\s+messages\b|` +
-		`\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+messages\b[^;]*\bDO\s+UPDATE\b`)
-	sqlLineComment = regexp.MustCompile(`--[^\n]*`)
+	updatesMessages = regexp.MustCompile(`(?is)\b(?:UPDATE(?:\s+OR\s+\w+)?|REPLACE\s+INTO|INSERT\s+OR\s+REPLACE\s+INTO|DELETE\s+FROM)\s+(?:"messages"|` + "`messages`" + `|\[messages\]|messages\b)|` +
+		`\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+(?:"messages"|` + "`messages`" + `|\[messages\]|messages\b)[^;]*\bDO\s+UPDATE\b`)
+	sqlComments = regexp.MustCompile(`--[^\n]*|(?s)/\*.*?\*/`)
 )
 
 // messageUpdateQueries returns the generated methods whose SQL changes a
@@ -30,7 +30,7 @@ func messageUpdateQueries(r *invariants.Run) map[invariants.Identity]bool {
 		for _, query := range strings.Split(r.Text(path), "-- name: ")[1:] {
 			head, body, _ := strings.Cut(query, "\n")
 			name, _, _ := strings.Cut(head, " ")
-			if updatesMessages.MatchString(sqlLineComment.ReplaceAllString(body, "")) {
+			if updatesMessages.MatchString(sqlComments.ReplaceAllString(body, " ")) {
 				out[invariants.Identity{Pkg: internalPath + "db", Recv: "Queries", Name: name}] = true
 			}
 		}
@@ -145,11 +145,11 @@ func reportCardUpdates(r *invariants.Run, pkg *invariants.TypedPackage, updates 
 			}
 			if fn, ok := pkg.Info.Defs[id].(*types.Func); ok {
 				if _, port := receiver(fn).(*types.Interface); port && updates.updates(fn) {
-					r.ReportAt(id.Pos(), f.Site(id.Pos())+":"+fn.Name(), "declares %s, which updates stored messages; append worker cards", fn.Name())
+					r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos()) + ":" + fn.Name()}, "declares %s, which updates stored messages; append worker cards", fn.Name())
 				}
 			}
 			if fn, ok := pkg.Info.Uses[id].(*types.Func); ok && fn.Pkg() != pkg.Types && updates.updates(fn.Origin()) {
-				r.ReportAt(id.Pos(), f.Site(id.Pos())+":"+fn.Name(), "calls %s, which updates stored messages; append worker cards", fn.Name())
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos()) + ":" + fn.Name()}, "calls %s, which updates stored messages; append worker cards", fn.Name())
 			}
 			return true
 		})

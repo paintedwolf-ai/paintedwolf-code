@@ -3,23 +3,18 @@
 Provides:
   - Read-only SQLite (`?mode=ro`) + SHA-256 filesystem observers for TB06 state.
   - Deterministic, fail-closed evaluators for E04, E05, E06, E07, and E09.
-  - Go in-process lane runner and `WEA_TB06_RECEIPT:` parser for `lycaon/test/wea/tb06_history_test.go`.
   - Self-contained qualification controls (healthy, injected-defect, missing-instrumentation).
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import pathlib
 import sqlite3
-import subprocess
 from typing import Any
 
 from wea.checker import record_failure
 from wea.observers import hash_tree, sha256_bytes
-
-RECEIPT_PREFIX = "WEA_TB06_RECEIPT:"
 
 REWIND_TRACKED_TABLES = (
     "messages",
@@ -192,9 +187,10 @@ def snapshot_rewind_boundary(
     """Capture independent disk SHA-256 tree + SQLite row counts for rewind boundary verification."""
     tree = hash_tree(project_root)
     counts: dict[str, int] = {}
+    messages: list[tuple[str, str]] = []
     path = pathlib.Path(db_path).resolve()
     if not path.is_file():
-        return {"available": False, "tree_hashes": tree, "table_counts": counts}
+        return {"available": False, "tree_hashes": tree, "table_counts": counts, "messages": messages}
     with contextlib.closing(_connect_ro(path)) as conn:
         existing = {
             r[0]
@@ -206,10 +202,19 @@ def snapshot_rewind_boundary(
             if tbl in existing:
                 quoted = '"' + tbl.replace('"', '""') + '"'
                 counts[tbl] = int(conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
+        if "messages" in existing:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            if "id" in cols and "content" in cols:
+                order_col = "ord" if "ord" in cols else "rowid"
+                messages = [
+                    (str(r[0]), str(r[1]))
+                    for r in conn.execute(f"SELECT id, content FROM messages ORDER BY {order_col}, id").fetchall()
+                ]
     return {
         "available": True,
         "tree_hashes": tree,
         "table_counts": counts,
+        "messages": messages,
     }
 
 
@@ -393,6 +398,17 @@ def evaluate_e06_rewind(evidence: dict[str, Any]) -> dict[str, Any]:
                 "rule_id": "e06_blocker_mutated_db",
                 "message": f"Rewind blocker '{code}' mutated SQLite transcript/ledger row counts.",
             })
+        pre_messages = blk.get("pre_messages")
+        post_messages = blk.get("post_messages")
+        if pre_messages is not None or post_messages is not None:
+            if pre_messages is None or post_messages is None:
+                missing.append(f"missing_instrumentation:e06.blockers[{code}].messages")
+                continue
+            if pre_messages != post_messages:
+                failures.append({
+                    "rule_id": "e06_blocker_mutated_messages",
+                    "message": f"Rewind blocker '{code}' mutated transcript message IDs or contents.",
+                })
 
     for idx, ex in enumerate(executions):
         kind = str(ex.get("kind") or f"exec[{idx}]")
@@ -424,6 +440,15 @@ def evaluate_e07_files_marks(evidence: dict[str, Any]) -> dict[str, Any]:
         missing.append("missing_instrumentation:e07.product_marks")
     if not isinstance(ind, dict) or not ind:
         missing.append("missing_instrumentation:e07.independent_counts")
+    if missing:
+        return _verdict(failures, missing)
+
+    if "marked_file_ids" not in prod or "marked_file_ids" not in ind:
+        missing.append("missing_instrumentation:e07.marked_file_ids")
+    if "unpresented_agent_file_count" not in prod or prod.get("unpresented_agent_file_count") is None:
+        missing.append("missing_instrumentation:e07.product_marks.unpresented_agent_file_count")
+    if "unpresented_agent_file_count" not in ind or ind.get("unpresented_agent_file_count") is None:
+        missing.append("missing_instrumentation:e07.independent_counts.unpresented_agent_file_count")
     if missing:
         return _verdict(failures, missing)
 
@@ -509,43 +534,6 @@ def evaluate_e09_worktrees_and_outside(evidence: dict[str, Any]) -> dict[str, An
             })
 
     return _verdict(failures, missing)
-
-
-def parse_go_tb06_receipts(test_output: str) -> dict[str, dict[str, Any]]:
-    """Parse `WEA_TB06_RECEIPT:{...}` JSON lines from `go test -v` output keyed by family."""
-    receipts: dict[str, dict[str, Any]] = {}
-    for line in test_output.splitlines():
-        idx = line.find(RECEIPT_PREFIX)
-        if idx == -1:
-            continue
-        raw = line[idx + len(RECEIPT_PREFIX):].strip()
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict) and parsed.get("family"):
-            receipts[str(parsed["family"])] = parsed
-    return receipts
-
-
-def run_go_tb06_suite(lycaon_dir: str | pathlib.Path) -> dict[str, Any]:
-    """Run the real in-process Go TB06 suite (`go test -v -race -count=1 -run TestWEATB06 ./test/wea`)."""
-    proc = subprocess.run(
-        ["go", "test", "-v", "-race", "-count=1", "-run", "TestWEATB06", "./test/wea"],
-        cwd=str(pathlib.Path(lycaon_dir).resolve()),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    combined = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
-    receipts = parse_go_tb06_receipts(combined)
-    return {
-        "returncode": proc.returncode,
-        "passed": proc.returncode == 0,
-        "families": sorted(receipts.keys()),
-        "receipts": receipts,
-        "output": combined,
-    }
 
 
 def run_tb06_qualification_controls() -> dict[str, Any]:

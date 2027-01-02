@@ -454,6 +454,19 @@ export function createDiffsReader(args: DiffsReaderArgs) {
         void release(key).then(() => publish());
       }
     },
+    /** Clears failed state on sections whose last read failed so expanding retries them. */
+    reloadFailed(): void {
+      let retried = false;
+      for (const [key, held] of runtimes) {
+        if (!held.failed) continue;
+        held.failed = false;
+        held.placeholder = undefined;
+        held.access?.retry?.();
+        retried = true;
+        void clearRows(key, held);
+      }
+      if (retried) publish();
+    },
     revealSection(sectionKey: string): boolean {
       if (!editor) return false;
       const span = editor.document.sectionSpan(sectionKey);

@@ -20,8 +20,8 @@ import type { AgentActivityKinds } from "../../settings/editor/editor-prefs.ts";
 /** One chat, with the palette slot every surface paints it in. */
 export type AgentChat = { sessionId: string; title: string; slot: number };
 
-export function agentFileKey(rootId: string, path: string): string {
-  return `${rootId}\0${path}`;
+export function agentFileKey(rootId: string, path: string, branchId = ""): string {
+  return `${rootId}\0${path}\0${branchId}`;
 }
 
 const UNTITLED_CHAT = "Untitled chat";
@@ -151,6 +151,10 @@ export type AgentFilePresence = {
   labels: readonly string[];
   /** Some fact about the file stays shown after it ends. */
   lingers: boolean;
+  /** The chat whose involvement lingers once live-only states end. */
+  lingeringHighlight: AgentChat | null;
+  /** Facts that stay shown after live-only states end. */
+  lingeringLabels: readonly string[];
 };
 
 const OPERATION_VERB: Record<AgentIntentOperation, string> = {
@@ -198,8 +202,8 @@ export function projectAgentFiles(
 ): Map<string, AgentFilePresence> {
   const facts = new Map<string, Array<FileFact & { chat: AgentChat; order: number }>>();
   let order = 0;
-  const add = (rootId: string, path: string, chat: AgentChat, fact: FileFact) => {
-    const key = agentFileKey(rootId, path);
+  const add = (rootId: string, path: string, branchId: string | undefined, chat: AgentChat, fact: FileFact) => {
+    const key = agentFileKey(rootId, path, branchId ?? "");
     const list = facts.get(key) ?? [];
     if (list.some((existing) => existing.chat === chat && existing.label === fact.label)) return;
     list.push({ ...fact, chat, order: order++ });
@@ -208,26 +212,27 @@ export function projectAgentFiles(
   for (const { chat, presence: raw } of orderedChats(sessions, openSessionId)) {
     const presence = shownAgentPresence(raw, kinds);
     const name = (fact: string) => `${chat.title}: ${fact}`;
-    const intentKeys = new Set(presence.intents.map((intent) => agentFileKey(intent.root_id, intent.path)));
+    const intentKeys = new Set(presence.intents.map((intent) => agentFileKey(intent.root_id, intent.path, intent.branch_id ?? "")));
     for (const intent of presence.intents) {
       const state = intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? "waiting" : "editing";
-      add(intent.root_id, intent.path, chat, { state, label: name(intentFact(intent)), lingers: agentStateLingers(state) });
+      add(intent.root_id, intent.path, intent.branch_id, chat, { state, label: name(intentFact(intent)), lingers: agentStateLingers(state) });
     }
     for (const activity of presence.activities) {
-      if (activity.kind === AGENT_ACTIVITY_KIND.EDITING && intentKeys.has(agentFileKey(activity.root_id, activity.path))) continue;
-      add(activity.root_id, activity.path, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
+      if (activity.kind === AGENT_ACTIVITY_KIND.EDITING && intentKeys.has(agentFileKey(activity.root_id, activity.path, activity.branch_id ?? ""))) continue;
+      add(activity.root_id, activity.path, activity.branch_id, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
     }
     for (const draft of presence.worker_drafts) {
-      add(draft.root_id, draft.path, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
+      add(draft.root_id, draft.path, draft.branch_id, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
     }
-    const readFiles = new Map<string, { rootId: string; path: string; stale: boolean }>();
+    const readFiles = new Map<string, { rootId: string; path: string; branchId: string; stale: boolean }>();
     for (const read of presence.reads) {
-      const key = agentFileKey(read.root_id, read.path);
+      const branchId = read.branch_id ?? "";
+      const key = agentFileKey(read.root_id, read.path, branchId);
       const seen = readFiles.get(key);
-      readFiles.set(key, { rootId: read.root_id, path: read.path, stale: (seen?.stale ?? false) || read.stale });
+      readFiles.set(key, { rootId: read.root_id, path: read.path, branchId, stale: (seen?.stale ?? false) || read.stale });
     }
     for (const read of readFiles.values()) {
-      add(read.rootId, read.path, chat, {
+      add(read.rootId, read.path, read.branchId, chat, {
         state: null,
         label: name(read.stale ? "read this turn, changed since" : "read this turn"),
         lingers: true,
@@ -241,12 +246,16 @@ export function projectAgentFiles(
       || a.order - b.order);
     const strongest = list[0]!.state ? list[0]! : null;
     const byOrder = [...list].sort((a, b) => a.order - b.order);
+    const lingeringFacts = list.filter((fact) => fact.lingers);
+    const lingeringByOrder = byOrder.filter((fact) => fact.lingers);
     files.set(key, {
       state: strongest?.state ?? null,
       stateChat: strongest?.chat ?? null,
       highlight: byOrder[0]!.chat,
       labels: list.map((fact) => fact.label),
-      lingers: list.some((fact) => fact.lingers),
+      lingers: lingeringFacts.length > 0,
+      lingeringHighlight: lingeringByOrder[0]?.chat ?? null,
+      lingeringLabels: lingeringFacts.map((fact) => fact.label),
     });
   }
   return files;
@@ -327,9 +336,11 @@ export function agentDocumentMarks(
   openSessionId: string | null | undefined,
   rootId: string,
   path: string,
+  branchId = "",
 ): AgentMark[] {
   const marks: AgentMark[] = [];
-  const here = (item: { root_id: string; path: string }) => item.root_id === rootId && item.path === path;
+  const here = (item: { root_id: string; path: string; branch_id?: string }) =>
+    item.root_id === rootId && item.path === path && (item.branch_id ?? "") === branchId;
   for (const { chat, presence: raw } of orderedChats(sessions, openSessionId)) {
     const presence = shownAgentPresence(raw, kinds);
     const reads = presence.reads.filter(here).sort((a, b) => a.sequence - b.sequence);

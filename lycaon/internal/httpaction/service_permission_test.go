@@ -3,6 +3,7 @@ package httpaction
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,10 +57,10 @@ func (r *servicePermissionReview) RequestCheckpoint(_ context.Context, req hitl.
 			r.t.Fatalf("unexpected service authority %s", delta.Kind)
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: fmt.Sprint(r.cards), Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: fmt.Sprint(r.cards), Status: api.CheckpointStatusPending}, nil
 }
 func (r *servicePermissionReview) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 func (r *servicePermissionReview) Await(context.Context, tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
 	r.t.Fatal("approved local service required another capability review")

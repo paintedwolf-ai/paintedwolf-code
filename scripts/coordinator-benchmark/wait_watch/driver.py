@@ -306,6 +306,7 @@ class WaitWatchDriver:
         self.sse_path = sse_path
         self.tool_history: list[dict[str, Any]] = []
         self._event_seq = 0
+        self._last_pending: dict[str, Any] | None = None
 
     def _next_seq(self) -> int:
         self._event_seq += 1
@@ -323,7 +324,9 @@ class WaitWatchDriver:
             verdict="incomplete",
             dump_state=self._dump_state,
         )
-        return guard.poll(lambda: smoke_workers.pending(self.app, self.session_id), detail=phase)
+        req = guard.poll(lambda: smoke_workers.pending(self.app, self.session_id), detail=phase)
+        self._last_pending = req
+        return req
 
     def send_calls(
         self,
@@ -605,15 +608,6 @@ def run_case(
             next_req = driver.await_pending("c01-fast-exit:post_wait_pending")
             report_text, observed_exit, observed_handle = _extract_report_from_pending(next_req, expected_handle=handle)
             report_ref = "rendered_input:pending.messages"
-            if not report_text:
-                w_report, w_exit, w_handle = _extract_report_from_wait_result(wait_res)
-                if w_report:
-                    report_text = w_report
-                    report_ref = f"tool_result:{wait_call_id}"
-                if observed_exit is None:
-                    observed_exit = w_exit
-                if not observed_handle:
-                    observed_handle = w_handle
 
             storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
             prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)

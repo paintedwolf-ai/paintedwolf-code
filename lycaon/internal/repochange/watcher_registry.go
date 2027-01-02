@@ -106,10 +106,10 @@ func SeedExistingWatch(ctx context.Context, root string, directories []WatchDire
 	processWatchers().SeedExisting(ctx, root, directories)
 }
 
-// CoverageRevalidationInterval bounds how stale an unwatched subtree may be.
-// A consumer whose root coverage is incomplete trusts events for this long
-// after its last walk, then walks again. Every disk-backed consumer of a root
-// shares this one interval.
+// CoverageRevalidationInterval bounds how long a change no event reported may
+// stay unseen. A consumer whose root coverage is not proven trusts events for
+// this long after its last walk, then walks again. Every disk-backed consumer
+// of a root shares this one interval.
 const CoverageRevalidationInterval = 15 * time.Minute
 
 // WatchCoverage describes watcher completeness for one root.
@@ -123,6 +123,9 @@ type WatchCoverage struct {
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
 	Complete        bool
+	// Proven means coverage is complete and the platform either delivers every
+	// change or says that it dropped some. macOS drops changes without a word.
+	Proven bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.
 	Faulted bool
@@ -140,6 +143,17 @@ type WatchCoverage struct {
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
+}
+
+// RevalidationDue reports whether a consumer that last read the whole root from
+// disk at read has to read it again. A proven watch reports every later change;
+// any other vouches for CoverageRevalidationInterval.
+func (c WatchCoverage) RevalidationDue(read, now time.Time) bool {
+	if c.Proven {
+		return false
+	}
+	age := now.Sub(read)
+	return read.IsZero() || age < 0 || age >= CoverageRevalidationInterval
 }
 
 // Coverage reports one root's watch registration state.
@@ -213,8 +227,7 @@ func (r *watcherRegistry) DirWatched(root, dir string) bool {
 // watchTarget resolves a root-relative directory to the absolute path a watcher
 // registers it under, or "" when the directory escapes the root.
 func watchTarget(root, dir string) string {
-	dir = strings.TrimSpace(dir)
-	if dir == "" || dir == "." {
+	if strings.TrimSpace(dir) == "" || dir == "." {
 		return root
 	}
 	target := filepath.Clean(filepath.Join(root, filepath.FromSlash(dir)))

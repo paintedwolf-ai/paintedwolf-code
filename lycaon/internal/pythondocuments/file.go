@@ -249,7 +249,7 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 		if f.canWrite() {
 			f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
 		} else {
-			k := f.adapter.canonicalKey(target)
+			k := f.adapter.mounts.canonicalKey(target)
 			if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
 				ro.openReadHandles--
 				if ro.openReadHandles <= 0 {

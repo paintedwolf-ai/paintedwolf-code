@@ -137,11 +137,11 @@ func workerLabelsFromEnvelopes(envs []WorkerEnvelope) []string {
 	return labels
 }
 
-// TruncateTail keeps the trailing maxBytes of s when over budget.
+// TruncateTail keeps the trailing bytes of s within maxBytes, marker included.
 func TruncateTail(s string, maxBytes int) string {
 	s = strings.TrimSpace(s)
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	return "…(truncated)\n" + s[len(s)-maxBytes:]
+	return runeclamp.FitBytesTailWithMarker(s, maxBytes, "…(truncated)\n")
 }

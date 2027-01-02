@@ -7,6 +7,10 @@ import {
 } from "../../settings/appearance/appearance-prefs.ts";
 import { onContributionFrameChange } from "../../contributions/contribution-store.ts";
 import { syncComposerDraftsFromSnapshot } from "../../chat/composer/composer-drafts.ts";
+import {
+  reconcileUnfinishedRewindsFromSnapshot,
+  syncUnfinishedRewindsFromSnapshot,
+} from "../../chat/recovery/session-recovery.ts";
 import { loadTranscriptRowHeightsFromSnapshot } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
 import { syncFilesHotExitFromSnapshot } from "../../files/documents/files-hot-exit.ts";
 import { syncFilesTreeViewFromSnapshot } from "../../files/tree/files-tree-view-state.ts";
@@ -33,6 +37,8 @@ import { isTauriRuntime } from "../runtime.ts";
 import {
   appStateUnwritten,
   getAppStateSnapshot,
+  mergePeerDisplayPatch,
+  mergePeerUnfinishedRewindsPatch,
   setAppStateSnapshot,
 } from "../../store/app-state-snapshot.ts";
 import { listenHostEvent } from "../windows/window-channel.ts";
@@ -65,6 +71,7 @@ export function applyBootAppStateSnapshot(): void {
   applyDevicePrefsFromSnapshot();
   loadTranscriptRowHeightsFromSnapshot();
   syncComposerDraftsFromSnapshot();
+  syncUnfinishedRewindsFromSnapshot();
   syncFilesHotExitFromSnapshot();
   syncSessionFidelityFromSnapshot();
   syncFilesTreeViewFromSnapshot();
@@ -105,10 +112,29 @@ export function subscribeAppStateBroadcast(): () => void {
         if (!patch) return;
         // Merge only the slices changed by the peer window.
         const next: Record<string, unknown> = { ...getAppStateSnapshot() };
+        let touchedUnfinishedRewinds = false;
         for (const [key, value] of Object.entries(patch)) {
           if (key === "version") continue;
           if (key === "filesTreeIntent") {
             next[key] = mergePeerTreeIntents(getAppStateSnapshot().filesTreeIntent, value, `window:${thisLabel}`);
+            continue;
+          }
+          if (key === "display" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+            next[key] = mergePeerDisplayPatch(
+              getAppStateSnapshot().display,
+              value as Record<string, unknown>,
+            );
+            continue;
+          }
+          if (key === "unfinishedRewinds") {
+            touchedUnfinishedRewinds = true;
+            const merged = mergePeerUnfinishedRewindsPatch(
+              typeof value === "object" && value !== null && !Array.isArray(value)
+                ? (value as Record<string, unknown>)
+                : null,
+            );
+            if (merged) next[key] = merged;
+            else delete next[key];
             continue;
           }
           if (key === "hiddenProposalOverflows" && appStateUnwritten("hiddenProposalOverflows")) {
@@ -119,6 +145,9 @@ export function subscribeAppStateBroadcast(): () => void {
         }
         setAppStateSnapshot(parseAppState(next));
         applyDevicePrefsFromSnapshot();
+        if (touchedUnfinishedRewinds) {
+          reconcileUnfinishedRewindsFromSnapshot();
+        }
       });
       if (disposed) {
         stop();

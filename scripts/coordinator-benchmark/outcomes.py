@@ -192,9 +192,15 @@ def service(feature):
              (['--min-score', '100'], []), (['--min-score', '93'], [records[2], records[1]])]
     for i, (args, expected) in enumerate(cases):
         check('selection-' + str(i), parsed(document(records, ['--json', *args])) == expected)
+        code, out, err = document(records, args)
+        check('selection-text-' + str(i), code == 0 and out == report_text(expected) and not err)
     many = [{'name': str(i), 'score': i} for i in range(15)]
     check('default-limit', parsed(document(many, ['--json'])) == list(reversed(many))[:8])
+    code, out, err = document(many)
+    check('default-limit-text', code == 0 and out == report_text(list(reversed(many))[:8]) and not err)
     check('explicit-limit', parsed(document(many, ['--json', '--limit', '12'])) == list(reversed(many))[:12])
+    code, out, err = document(many, ['--limit', '12'])
+    check('explicit-limit-text', code == 0 and out == report_text(list(reversed(many))[:12]) and not err)
     for option, value in [('--min-score', '-1'), ('--min-score', '101'), ('--min-score', '1.5'),
                           ('--limit', '0'), ('--limit', '-1'), ('--limit', 'wat')]:
         check(option + '-' + value, rejects(records, [option, value]))
@@ -272,8 +278,12 @@ def revision():
     for prefix, expected in [('am', [records[2], records[0]]), ('A', [records[1]]),
                               ('missing', []), ('', [records[3], records[1], records[2], records[0]])]:
         check('prefix-' + repr(prefix), parsed(document(records, ['--json', '--name-prefix', prefix])) == expected)
+        code, out, err = document(records, ['--name-prefix', prefix])
+        check('prefix-text-' + repr(prefix), code == 0 and out == report_text(expected) and not err)
     check('combined-filters', parsed(document(records, ['--json', '--name-prefix', 'am',
                                                        '--min-score', '50', '--limit', '1'])) == [records[2]])
+    code, out, err = document(records, ['--name-prefix', 'am', '--min-score', '50', '--limit', '1'])
+    check('combined-filters-text', code == 0 and out == report_text([records[2]]) and not err)
 
 
 def main():

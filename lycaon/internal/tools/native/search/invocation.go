@@ -338,7 +338,7 @@ func (o *output) literal(pin *toolcontract.SourcePin, p []byte, offset int64) er
 	}
 	if o.mappings == nil || pin == nil {
 		if o.mappings != nil {
-			o.projection.Copied(offset, outStart, int64(len(p)))
+			o.projection.CopiedLine(offset, outStart, int64(len(p)), o.printedLine)
 		}
 		o.printedLine = 0
 		return nil

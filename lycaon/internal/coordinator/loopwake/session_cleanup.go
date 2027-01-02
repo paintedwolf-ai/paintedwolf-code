@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -29,7 +30,10 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 		return
 	}
 	defer finish()
-	l.Subscriptions.interruptParkedProgram(ctx, sessionID, false)
+	if _, err := l.Subscriptions.interruptParkedProgram(ctx, sessionID, false); err != nil {
+		slog.WarnContext(ctx, "parked program interrupt failed during session release", "session_id", sessionID, "error", err)
+		l.Subscriptions.parkedPrograms.Delete(sessionID)
+	}
 	cause := "session deletion"
 	if stopped {
 		cause = "session stop"
@@ -97,6 +101,7 @@ func (l *Waits) ForgetSession(ctx context.Context, sessionID string) {
 			timerDone := st.timerDone
 			cancelSleepTimerLocked(st)
 			st.waitTriggers = nil
+			st.conditions = nil
 			st.processHandles = nil
 			st.workerHandles = nil
 			st.refusalHandles = nil

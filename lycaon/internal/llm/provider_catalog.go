@@ -31,6 +31,7 @@ type CatalogEntry struct {
 	Label                  string
 	BaseURL                string
 	EndpointStyle          EndpointStyle
+	LocalEndpointStyle     EndpointStyle
 	APIKeyEnv              string
 	RequiresAPIKey         bool
 	RequiresAPIKeyOverride bool
@@ -40,10 +41,12 @@ type CatalogEntry struct {
 	AdaptiveOrchestrationEffort      string
 	LocalAdaptiveOrchestrationEffort string
 	// AmbientAuth names the inherited credential chain.
-	AmbientAuth string
-	Models      []modelinfo.Entry
+	AmbientAuth      string
+	LocalAmbientAuth string
+	Models           []modelinfo.Entry
 	// LocalFree marks zero-cost local inference.
-	LocalFree bool
+	LocalFree    bool
+	LocalFreeSet bool
 	// SecretScreenTrust is the destination identity this instance was trusted
 	// with credentials under; see SecretScreenTrusted.
 	SecretScreenTrust string
@@ -51,7 +54,10 @@ type CatalogEntry struct {
 	// trust; empty for a person's Settings choice.
 	SecretScreenTrustOperation string
 	// Empty Platforms supports every host.
-	Platforms []string
+	Platforms      []string
+	LocalPlatforms []string
+	// HTTPRetryProfile names a ship-catalog retry policy when configured locally.
+	HTTPRetryProfile string
 	// HTTPRetry controls chat request retries.
 	HTTPRetry providerretry.ProviderHTTPRetry
 	// HTTPRetryOverride distinguishes a locally authored complete policy from
@@ -59,10 +65,16 @@ type CatalogEntry struct {
 	HTTPRetryOverride        bool
 	RejectionReasons         []ProviderRejectionRule
 	RejectionReasonsOverride bool
+	// PromptCacheProfile names a ship-catalog prompt-cache policy when configured locally.
+	PromptCacheProfile string
 	// PromptCache is the provider kind's prompt-cache policy.
 	PromptCache providerprofile.PromptCachePolicy
+	// ToolCallRejectionProfile names a ship-catalog parser rejection policy when configured locally.
+	ToolCallRejectionProfile string
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
+	// ModelIDNamespaceOverride preserves an explicit namespace override ("none" or custom).
+	ModelIDNamespaceOverride string
 }
 
 // kind is the declared behaviour of the instance's kind; Reload refuses an
@@ -506,22 +518,30 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 		Label:                            label,
 		BaseURL:                          p.BaseURL,
 		EndpointStyle:                    p.EndpointStyle.Normalize(),
+		LocalEndpointStyle:               p.EndpointStyle,
 		APIKeyEnv:                        p.APIKeyEnv,
 		RequiresAPIKey:                   requires,
 		RequiresAPIKeyOverride:           p.RequiresAPIKey != nil,
 		AmbientAuth:                      p.AmbientAuth,
+		LocalAmbientAuth:                 p.AmbientAuth,
 		Models:                           modelinfo.CloneEntries(p.Models),
-		MaxConcurrentRequests:            p.MaxConcurrentRequests,
+		MaxConcurrentRequests:            cloneIntPtr(p.MaxConcurrentRequests),
 		LocalFree:                        p.LocalFree,
+		LocalFreeSet:                     p.LocalFree,
 		SecretScreenTrust:                strings.TrimSpace(p.SecretScreenTrust),
 		SecretScreenTrustOperation:       strings.TrimSpace(p.SecretScreenTrustOperation),
 		Platforms:                        append([]string(nil), p.Platforms...),
+		LocalPlatforms:                   append([]string(nil), p.Platforms...),
+		HTTPRetryProfile:                 p.HTTPRetryProfile,
 		HTTPRetry:                        p.HTTPRetry.Clone(),
 		HTTPRetryOverride:                p.HTTPRetryOverride != nil,
 		RejectionReasons:                 append([]ProviderRejectionRule(nil), p.RejectionReasons...),
 		RejectionReasonsOverride:         len(p.RejectionReasons) > 0,
+		PromptCacheProfile:               p.PromptCacheProfile,
 		PromptCache:                      p.PromptCache,
+		ToolCallRejectionProfile:         p.ToolCallRejectionProfile,
 		ToolCallRejections:               p.ToolCallRejections,
+		ModelIDNamespaceOverride:         p.ModelIDNamespaceOverride,
 	}
 }
 
@@ -613,7 +633,16 @@ func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
 	return out
 }
 
+func cloneIntPtr(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
 func cloneCatalogEntry(entry CatalogEntry) CatalogEntry {
+	entry.MaxConcurrentRequests = cloneIntPtr(entry.MaxConcurrentRequests)
 	entry.RejectionReasons = append([]ProviderRejectionRule(nil), entry.RejectionReasons...)
 	entry.Models = modelinfo.CloneEntries(entry.Models)
 	entry.Platforms = append([]string(nil), entry.Platforms...)
@@ -622,6 +651,7 @@ func cloneCatalogEntry(entry CatalogEntry) CatalogEntry {
 }
 
 func cloneProviderEntry(entry ProviderEntry) ProviderEntry {
+	entry.MaxConcurrentRequests = cloneIntPtr(entry.MaxConcurrentRequests)
 	entry.RejectionReasons = append([]ProviderRejectionRule(nil), entry.RejectionReasons...)
 	entry.Models = modelinfo.CloneEntries(entry.Models)
 	entry.Platforms = append([]string(nil), entry.Platforms...)
@@ -673,6 +703,29 @@ func (c *ProviderCatalog) Remove(id string) (bool, error) {
 		return true, err
 	}
 	return true, replacePrivateConfig(c.localPath, out)
+}
+
+// StoredEntry reads the raw local-file entry for id without merging shipped defaults.
+func (c *ProviderCatalog) StoredEntry(id string) (ProviderEntry, bool, error) {
+	c.mutationMu.Lock()
+	defer c.mutationMu.Unlock()
+	data, err := os.ReadFile(c.localPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ProviderEntry{}, false, nil
+		}
+		return ProviderEntry{}, false, err
+	}
+	cfg, _, err := decodeDeviceProviderConfig(data)
+	if err != nil {
+		return ProviderEntry{}, false, fmt.Errorf("parse local providers: %w", err)
+	}
+	for _, p := range cfg.Providers {
+		if p.ID == id {
+			return p, true, nil
+		}
+	}
+	return ProviderEntry{}, false, nil
 }
 
 // Put stores one complete live instance.

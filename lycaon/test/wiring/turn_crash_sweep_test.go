@@ -340,9 +340,31 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 	if len(changed) > 0 {
 		t.Errorf("second boot changed the store:\n%s", strings.Join(changed, "\n"))
 	}
-	if !promptSettledPrefix(run.prompt, reference.prompt) {
-		t.Errorf("prompt after recovery is not the uninterrupted prompt up to its settled point:\n got %+v\nwant prefix of %+v", run.prompt, reference.prompt)
+	minPrompt := minRecoveredPromptLines(t, run.crashed)
+	if !promptSettledPrefix(run.prompt, reference.prompt, minPrompt) {
+		t.Errorf("prompt after recovery (len=%d, min=%d) is not the uninterrupted prompt up to its settled point:\n got %+v\nwant prefix of %+v", len(run.prompt), minPrompt, run.prompt, reference.prompt)
 	}
+}
+
+// minRecoveredPromptLines counts provider-facing transcript messages already
+// stored before the crash so recovery cannot satisfy the prefix check by
+// dropping persisted history.
+func minRecoveredPromptLines(t *testing.T, crashed storeDump) int {
+	t.Helper()
+	count := 0
+	for _, msg := range rowsOf(t, crashed, "messages") {
+		if msg["kind"] == string(wire.MessageKindAgentNote) {
+			continue
+		}
+		if vis, _ := msg["visibility"].(string); vis != "" && vis != string(wire.MessageVisibilityTranscript) {
+			continue
+		}
+		switch msg["role"] {
+		case string(wire.MessageRoleUser), string(wire.MessageRoleAssistant), string(wire.MessageRoleTool):
+			count++
+		}
+	}
+	return count
 }
 
 func withoutVolatile(dump storeDump) storeDump {
@@ -354,11 +376,12 @@ func withoutVolatile(dump storeDump) storeDump {
 }
 
 // promptSettledPrefix holds a recovered prompt to the uninterrupted one line
-// by line. Two departures follow from an unsettled phase: a call no result
-// answers yet is left out of its assistant line, and a call whose effect was in
-// flight is answered by the host's interruption result.
-func promptSettledPrefix(got, want []promptLine) bool {
-	if len(got) > len(want) {
+// by line, requiring at least minLines messages to come back. Two departures
+// follow from an unsettled phase: a call no result answers yet is left out of
+// its assistant line, and a call whose effect was in flight is answered by the
+// host's interruption result.
+func promptSettledPrefix(got, want []promptLine, minLines int) bool {
+	if len(got) < minLines || len(got) > len(want) {
 		return false
 	}
 	answered := map[string]bool{}
@@ -385,6 +408,22 @@ func promptSettledPrefix(got, want []promptLine) bool {
 		}
 	}
 	return true
+}
+
+func TestPromptSettledPrefixRequiresStoredMinimum(t *testing.T) {
+	want := []promptLine{
+		{Role: "user", Content: "first prompt"},
+		{Role: "assistant", Content: "first reply"},
+	}
+	if promptSettledPrefix(nil, want, 1) {
+		t.Fatal("empty recovered prompt accepted when 1 message was stored before crash")
+	}
+	if promptSettledPrefix(want[:1], want, 2) {
+		t.Fatal("truncated recovered prompt accepted when 2 messages were stored before crash")
+	}
+	if !promptSettledPrefix(want, want, 2) {
+		t.Fatal("complete recovered prompt rejected at stored minimum")
+	}
 }
 
 // Killed at any commit of a turn and booted twice, the store keeps every
@@ -689,6 +728,9 @@ func runBootChild(t *testing.T, dir string) {
 			waitForOutboxDrained(t, h)
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
+			}
+			if dump == crashBoot1 {
+				waitForBlobQueueDrained(t, h)
 			}
 			if dump == crashBoot2 {
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))

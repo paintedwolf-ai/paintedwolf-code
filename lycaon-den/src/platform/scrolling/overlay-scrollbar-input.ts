@@ -63,14 +63,26 @@ function bindAxis(
     else motion.commit(offset, source, { axis, measuredMaxOffset: range });
   };
 
+  const rebaseIfNeeded = (geometry: { offset: number; viewport: number; extent: number }): boolean => {
+    const range = Math.max(0, geometry.extent - geometry.viewport);
+    if (range === appliedRange) return false;
+    // Rebase the drag on the current content offset so extent changes move the thumb, not the content.
+    scrollStart = geometry.offset;
+    scrollRange = appliedRange = range;
+    pointerStart = lastAppliedPointer;
+    handleRange = readHandleRange();
+    return true;
+  };
+
   const applyPosition = () => {
+    if (pointerId === undefined) return;
+    const geometry = readGeometry();
+    rebaseIfNeeded(geometry);
     const currentHandleRange = readHandleRange();
     if (currentHandleRange > 0) handleRange = currentHandleRange;
-    if (pointerId === undefined || handleRange <= 0 || scrollRange <= 0) return;
+    if (handleRange <= 0 || scrollRange <= 0) return;
     const pointerDelta = pendingPointer - pointerStart;
     lastAppliedPointer = pendingPointer;
-    const geometry = readGeometry();
-    appliedRange = Math.max(0, geometry.extent - geometry.viewport);
     const fraction = Math.max(0, Math.min(1, scrollStart / scrollRange + pointerDelta / handleRange));
     commit(fraction * appliedRange, "thumb_drag", appliedRange);
   };
@@ -167,15 +179,7 @@ function bindAxis(
   return {
     refreshGeometry() {
       if (pointerId === undefined) return false;
-      const geometry = readGeometry();
-      const range = Math.max(0, geometry.extent - geometry.viewport);
-      if (range === appliedRange) return false;
-      // Rebase the drag on the current content offset so extent changes move the thumb, not the content.
-      scrollStart = geometry.offset;
-      scrollRange = appliedRange = range;
-      pointerStart = lastAppliedPointer;
-      handleRange = readHandleRange();
-      return true;
+      return rebaseIfNeeded(readGeometry());
     },
     dispose() {
       finish();

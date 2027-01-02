@@ -253,3 +253,218 @@ fn os_query_is_bounded_and_ignores_error_prose() {
     assert!(matches!(reader.read("/bin/sh", &["-c", script.as_str()]), Err(QueryReason::Cancelled)));
     cancel.join().unwrap();
 }
+
+#[test]
+fn failed_check_after_good_check_clears_previous_package_candidate_and_shows_reason() {
+    let path = std::path::Path::new("/opt/painted-wolf-code/bin/painted-wolf-code");
+    let mut package = crate::linux_install::InstalledPackage {
+        family: PackageFamily::Deb,
+        name: "painted-wolf-code".into(),
+        version: "1.0.2~rc.1".into(),
+        update_command: PackageFamily::Deb.update_command("painted-wolf-code"),
+        source: PackageSourceFacts::for_family(PackageFamily::Deb),
+    };
+    let mut good_reader = Fake::new(vec![
+        output("painted-wolf-code: /opt/painted-wolf-code/bin/painted-wolf-code\n"),
+        output(&apt_report().to_string()),
+    ]);
+    package.source = query::observe_installation(package.family, &package.name, Some(path), &mut good_reader);
+    assert_eq!(package.source.availability, SourceAvailability::CandidateFound);
+    assert_eq!(package.source.candidate.as_ref().map(|c| c.version.as_str()), Some("1.0.2"));
+    assert_eq!(package.source.reason, None);
+
+    for reason in [QueryReason::TimedOut, QueryReason::OutputLimit, QueryReason::Cancelled, QueryReason::QueryFailed] {
+        let mut failing_reader = Fake::new(vec![Err(reason)]);
+        package.source = query::observe_installation(package.family, &package.name, Some(path), &mut failing_reader);
+        assert_eq!(package.source.availability, SourceAvailability::Failed);
+        assert_eq!(package.source.candidate, None, "stale package candidate must not survive a failed check");
+        assert_eq!(package.source.database_version, None);
+        assert_eq!(package.source.reason, Some(reason));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn brokered_os_query_bounds_time_output_and_cancellation_and_ends_process() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    use std::time::Duration;
+
+    let (client, server) = crate::external_launch::brokered::pair().unwrap();
+    let killed_on_abandon = Arc::new(AtomicUsize::new(0));
+    let killed_ref = killed_on_abandon.clone();
+
+    // Stand-in broker mirroring launchguard's supervisor: spawns each request in its own
+    // session/process group and SIGKILLs -pid when the caller closes the call channel.
+    let broker_thread = std::thread::spawn(move || {
+        let mut payload = vec![0u8; 8192];
+        let mut control = vec![0u8; 256];
+        loop {
+            let mut iov = libc::iovec { iov_base: payload.as_mut_ptr().cast(), iov_len: payload.len() };
+            let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            message.msg_control = control.as_mut_ptr().cast();
+            message.msg_controllen = control.len() as _;
+            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+            if read <= 0 {
+                break;
+            }
+            let header = unsafe { libc::CMSG_FIRSTHDR(&message) };
+            let count = (unsafe { (*header).cmsg_len as usize } - unsafe { libc::CMSG_LEN(0) as usize }) / 4;
+            let mut received = vec![0i32; count];
+            unsafe {
+                std::ptr::copy_nonoverlapping(libc::CMSG_DATA(header).cast::<i32>(), received.as_mut_ptr(), count);
+            }
+            let channel = unsafe { OwnedFd::from_raw_fd(received[0]) };
+            let stdin_fd = unsafe { OwnedFd::from_raw_fd(received[1]) };
+            let stdout_fd = unsafe { OwnedFd::from_raw_fd(received[2]) };
+            let stderr_fd = unsafe { OwnedFd::from_raw_fd(received[3]) };
+            let req: serde_json::Value = serde_json::from_slice(&payload[..read as usize]).unwrap();
+            let argv: Vec<String> = req["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().into()).collect();
+            let mut cmd = Command::new(&argv[0]);
+            cmd.args(&argv[1..])
+                .stdin(Stdio::from(stdin_fd))
+                .stdout(Stdio::from(stdout_fd))
+                .stderr(Stdio::from(stderr_fd));
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::setsid() < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let mut child = cmd.spawn().unwrap();
+            drop(cmd);
+            let pid = child.id() as i32;
+            let started = format!(r#"{{"started":{pid}}}"#);
+            unsafe { libc::send(channel.as_raw_fd(), started.as_ptr().cast(), started.len(), libc::MSG_NOSIGNAL); }
+            let killed = killed_ref.clone();
+            let abandoned = Arc::new(AtomicBool::new(false));
+            let abandoned_watch = abandoned.clone();
+            let watch_fd = unsafe { libc::dup(channel.as_raw_fd()) };
+            let watcher = std::thread::spawn(move || {
+                let mut b = [0u8; 1];
+                let _ = unsafe { libc::read(watch_fd, b.as_mut_ptr().cast(), 1) };
+                unsafe { libc::close(watch_fd); }
+                if !abandoned_watch.swap(true, Ordering::AcqRel) {
+                    unsafe { libc::kill(-pid, libc::SIGKILL); }
+                    killed.fetch_add(1, Ordering::AcqRel);
+                }
+            });
+            let status = child.wait().unwrap();
+            if !abandoned.swap(true, Ordering::AcqRel) {
+                let exited = match status.signal() {
+                    Some(sig) => format!(r#"{{"exited":true,"signal":{sig}}}"#),
+                    None => format!(r#"{{"exited":true,"code":{}}}"#, status.code().unwrap_or(-1)),
+                };
+                unsafe { libc::send(channel.as_raw_fd(), exited.as_ptr().cast(), exited.len(), libc::MSG_NOSIGNAL); }
+            }
+            drop(channel);
+            watcher.join().unwrap();
+        }
+    });
+
+    // 1. Timeout bounds a hanging brokered command and ends its process group.
+    let mut reader = command::OsReader::with_broker(Duration::from_millis(80), Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    assert_eq!(reader.read("/bin/sh", &["-c", "sleep 20 & wait"]).err(), Some(QueryReason::TimedOut));
+
+    // 2. Output limit stops a runaway stream while running and ends its process group.
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    assert_eq!(reader.read("/bin/sh", &["-c", "yes x"]).err(), Some(QueryReason::OutputLimit));
+
+    // 3. Cancellation stops a running brokered command and ends its process group.
+    let scratch = crate::test_support::TempDir::new("broker-query-cancel");
+    let running = scratch.join("running");
+    let script = format!(": > '{}'; sleep 20 & wait", running.display());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = cancelled.clone();
+    let cancel = std::thread::spawn(move || {
+        while !running.exists() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        signal.store(true, Ordering::Release);
+    });
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), cancelled, client.as_raw_fd());
+    assert_eq!(reader.read("/bin/sh", &["-c", script.as_str()]).err(), Some(QueryReason::Cancelled));
+    cancel.join().unwrap();
+
+    // 4. Normal bounded brokered command preserves exit status and stdout, ignoring stderr prose.
+    let mut reader = command::OsReader::with_broker(Duration::from_secs(10), Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    let result = reader.read("/bin/sh", &["-c", "printf held; printf 'not installed' >&2; exit 7"]).unwrap();
+    assert_eq!(result.code, 7);
+    assert_eq!(result.stdout, "held");
+
+    drop(client);
+    broker_thread.join().unwrap();
+    assert_eq!(killed_on_abandon.load(Ordering::Acquire), 3, "timeout, output limit, and cancellation must all end the brokered process");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn brokered_missing_program_returns_adapter_unavailable_and_falls_through_to_rpm() {
+    use std::os::fd::AsRawFd;
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let (client, server) = crate::external_launch::brokered::pair().unwrap();
+    let broker_thread = std::thread::spawn(move || {
+        let mut payload = vec![0u8; 8192];
+        let mut control = vec![0u8; 256];
+        loop {
+            let mut iov = libc::iovec { iov_base: payload.as_mut_ptr().cast(), iov_len: payload.len() };
+            let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            message.msg_control = control.as_mut_ptr().cast();
+            message.msg_controllen = control.len() as _;
+            let read = unsafe { libc::recvmsg(server.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+            if read <= 0 {
+                break;
+            }
+            let header = unsafe { libc::CMSG_FIRSTHDR(&message) };
+            let count = (unsafe { (*header).cmsg_len as usize } - unsafe { libc::CMSG_LEN(0) as usize }) / 4;
+            let mut received = vec![0i32; count];
+            unsafe {
+                std::ptr::copy_nonoverlapping(libc::CMSG_DATA(header).cast::<i32>(), received.as_mut_ptr(), count);
+            }
+            let req: serde_json::Value = serde_json::from_slice(&payload[..read as usize]).unwrap();
+            let program = req["argv"][0].as_str().unwrap();
+            match program {
+                "/usr/bin/dpkg-query" => {
+                    let msg = br#"{"error":"absent binary","error_code":"not_found"}"#;
+                    unsafe { libc::send(received[0], msg.as_ptr().cast(), msg.len(), libc::MSG_NOSIGNAL); }
+                }
+                "/usr/bin/prose-only" => {
+                    let msg = br#"{"error":"no such file or directory"}"#;
+                    unsafe { libc::send(received[0], msg.as_ptr().cast(), msg.len(), libc::MSG_NOSIGNAL); }
+                }
+                "/usr/bin/rpm" => {
+                    let out = b"painted-wolf-code\t1.2.3\n";
+                    unsafe { libc::write(received[2], out.as_ptr().cast(), out.len()); }
+                    for json in [br#"{"started":99}"#.as_slice(), br#"{"exited":true,"code":0}"#.as_slice()] {
+                        unsafe { libc::send(received[0], json.as_ptr().cast(), json.len(), libc::MSG_NOSIGNAL); }
+                    }
+                }
+                other => panic!("unexpected brokered program {other}"),
+            }
+            for fd in received {
+                unsafe { libc::close(fd); }
+            }
+        }
+    });
+
+    let mut reader = command::OsReader::with_broker(crate::test_support::NO_DEADLINE, Arc::new(AtomicBool::new(false)), client.as_raw_fd());
+    // Prose saying "no such file or directory" without typed error_code stays QueryFailed.
+    assert_eq!(reader.read("/usr/bin/prose-only", &[]).err(), Some(QueryReason::QueryFailed));
+    // Typed not_found for dpkg-query maps to AdapterUnavailable so owner() continues to RPM.
+    let found = crate::linux_install::owner(std::path::Path::new("/opt/painted-wolf-code/bin/painted-wolf-code"), &mut reader)
+        .expect("missing dpkg-query must fall through to rpm")
+        .expect("rpm must report the owning package");
+    assert_eq!((found.family, found.name.as_str(), found.version.as_str()), (PackageFamily::Rpm, "painted-wolf-code", "1.2.3"));
+
+    drop(client);
+    broker_thread.join().unwrap();
+}

@@ -107,9 +107,9 @@ func storePlanCandidates(graph map[string]packageCandidate) error {
 
 // PrepareInstall resolves one install source into a package plan.
 func PrepareInstall(ctx context.Context, opts InstallOptions) (*PackagePlan, error) {
-	source := strings.TrimSpace(opts.Source)
-	if source == "" {
-		return nil, fmt.Errorf("extensions install: source required")
+	source, err := normalizeInstallSource(opts.Source)
+	if err != nil {
+		return nil, fmt.Errorf("extensions install: %w", err)
 	}
 	ref := strings.TrimSpace(opts.Ref)
 	version := strings.TrimSpace(opts.Version)
@@ -142,7 +142,6 @@ func PrepareInstall(ctx context.Context, opts InstallOptions) (*PackagePlan, err
 
 	var probe map[string]packageCandidate
 	var packID string
-	var err error
 	if ref != "" {
 		probe, packID, err = resolveExactGraph(ctx, source, ref, opts.ProjectDir)
 	} else {

@@ -1,7 +1,8 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createSettingsWriter } from "../settings-write-error.ts";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ContributionConfigurationProperty,
@@ -33,16 +34,60 @@ function parseConfigurationID(id: string): { packId: string; name: string } {
 }
 
 export function ExtensionsConfigurationPanel(props: Props) {
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: (m) => props.onError(m),
+  });
   const [pending, setPending] = createSignal<Record<string, ExtensionConfigurationValue>>({});
+  const [acceptedPacks, setAcceptedPacks] = createSignal<
+    Record<string, Record<string, ExtensionConfigurationValue>>
+  >({});
+  const [acceptedPacksRevision, setAcceptedPacksRevision] = createSignal("");
+  const [acceptedRevision, setAcceptedRevision] = createSignal("");
+  let lastSeenRevision = untrack(() => props.expectedRevision());
+  const supersededRevisions = new Set<string>();
+  let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
 
   const query = createSurfaceQuery({
     name: "extension-configuration",
-    source: () => ({ client: props.client, key: "device", revision: props.expectedRevision() }),
-    load: ({ client }) => client.getContributions(),
+    source: () => ({ client: props.client, key: "device" }),
+    load: async ({ client }) => {
+      const revision = untrack(() => currentRevision());
+      return {
+        frame: await client.getContributions(),
+        revision,
+      };
+    },
   });
-  const frame = query.value;
+  const frame = () => query.value()?.frame;
+  const loadedRevision = () => query.value()?.revision ?? "";
   const refetch = query.refresh;
+
+  createEffect(
+    () => props.expectedRevision(),
+    (rev) => {
+      const prevSeen = lastSeenRevision;
+      lastSeenRevision = rev;
+      const accepted = untrack(() => acceptedRevision());
+      const packsRev = untrack(() => acceptedPacksRevision());
+      if (accepted && rev === accepted) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+        return;
+      }
+      if ((accepted && supersededRevisions.has(rev)) || (packsRev && rev === packsRev)) {
+        return;
+      }
+      if (rev !== prevSeen) {
+        supersededRevisions.clear();
+        setAcceptedRevision("");
+        setAcceptedPacks({});
+        setAcceptedPacksRevision("");
+        void refetch().catch(() => undefined);
+      }
+    },
+  );
 
   const properties = createMemo(() => frame()?.configuration ?? []);
 
@@ -62,8 +107,21 @@ export function ExtensionsConfigurationPanel(props: Props) {
       .sort((a, b) => a.packId.localeCompare(b.packId));
   });
 
-  const valueOf = (property: ContributionConfigurationProperty): ExtensionConfigurationValue =>
-    (property.id in pending() ? pending()[property.id] : property.value) as ExtensionConfigurationValue;
+  const currentRevision = () => {
+    const rev = props.expectedRevision();
+    const accepted = acceptedRevision();
+    if (accepted && supersededRevisions.has(rev)) return accepted;
+    return rev;
+  };
+
+  const valueOf = (property: ContributionConfigurationProperty): ExtensionConfigurationValue => {
+    const staged = pending()[property.id];
+    if (staged !== undefined) return staged;
+    const { packId, name } = parseConfigurationID(property.id);
+    const accepted = acceptedPacks()[packId]?.[name];
+    if (accepted !== undefined) return accepted;
+    return property.value as ExtensionConfigurationValue;
+  };
 
   const dirty = createMemo(() => Object.keys(pending()).length > 0);
 
@@ -84,28 +142,88 @@ export function ExtensionsConfigurationPanel(props: Props) {
       packs.set(packId, values);
     }
     try {
+      const baseRevision = currentRevision();
+      const ownAccepted = acceptedRevision();
+      const ownAcceptedPacksRev = acceptedPacksRevision();
+      const isForeignToLoaded =
+        loadedRevision() !== baseRevision &&
+        !(ownAccepted && baseRevision === ownAccepted) &&
+        !(ownAcceptedPacksRev && baseRevision === ownAcceptedPacksRev);
+      const sourceProperties = isForeignToLoaded
+        ? (await props.client.getContributions())?.configuration ?? []
+        : properties();
+      const accepted = isForeignToLoaded ? {} : acceptedPacks();
+      if (isForeignToLoaded) {
+        setAcceptedPacks({});
+        setAcceptedPacksRevision("");
+      }
       const replacements: Record<string, Record<string, ExtensionConfigurationValue>> = {};
       for (const [packId, values] of packs) {
         const existing: Record<string, ExtensionConfigurationValue> = {};
-        for (const property of properties()) {
+        for (const property of sourceProperties) {
           const id = parseConfigurationID(property.id);
           if (id.packId !== packId) continue;
           if (property.is_default && !(property.id in edits)) continue;
-          existing[id.name] = valueOf(property);
+          const acceptedVal = accepted[packId]?.[id.name];
+          existing[id.name] = acceptedVal !== undefined
+            ? acceptedVal
+            : (property.value as ExtensionConfigurationValue);
         }
-        replacements[packId] = { ...existing, ...values };
+        replacements[packId] = { ...existing, ...accepted[packId], ...values };
       }
-      await props.client.updateExtensionConfiguration(
-        { expected_revision: props.expectedRevision(), packs: replacements },
-      );
-      setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
-        !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
-      void refetch();
-      props.onCommitted();
+      let committedSeq = 0;
+      await writer.run({
+        setting: "Extension configuration",
+        write: ({ client: c }) =>
+          c.updateExtensionConfiguration({
+            expected_revision: baseRevision,
+            packs: replacements,
+          }),
+        onSuccess: (response) => {
+          const nextRevision = response?.view?.revision?.trim() ?? "";
+          const seenRevision = untrack(() => props.expectedRevision());
+          // The catalog already shows a change made after this save; its values win.
+          const catalogMovedOn = nextRevision !== "" &&
+            seenRevision !== nextRevision &&
+            seenRevision !== baseRevision &&
+            !supersededRevisions.has(seenRevision);
+          if (catalogMovedOn) {
+            supersededRevisions.clear();
+            setAcceptedRevision("");
+            setAcceptedPacksRevision("");
+          } else if (nextRevision && nextRevision !== baseRevision) {
+            if (untrack(() => props.expectedRevision()) === nextRevision) {
+              supersededRevisions.clear();
+              setAcceptedRevision("");
+            } else {
+              supersededRevisions.add(baseRevision);
+              setAcceptedRevision(nextRevision);
+            }
+            setAcceptedPacksRevision(nextRevision);
+          }
+          committedSeq = ++saveSeq;
+          setAcceptedPacks((prev) => (catalogMovedOn ? {} : { ...prev, ...replacements }));
+          setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
+            !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
+          props.onCommitted();
+          if (writer.isMounted()) setSaving(false);
+        },
+        reload: async () => {
+          const refreshed = await refetch();
+          if (refreshed !== undefined && saveSeq === committedSeq) {
+            setAcceptedPacks({});
+            setAcceptedPacksRevision("");
+          }
+        },
+        onFinally: () => {
+          if (writer.isMounted()) setSaving(false);
+        },
+      });
     } catch (err) {
-      props.onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
+      if (writer.isMounted()) {
+        props.onError(err instanceof Error ? err.message : String(err));
+        setSaving(false);
+      }
     }
   };
 

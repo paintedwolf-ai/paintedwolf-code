@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -37,7 +38,7 @@ func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.Checkpoin
 			"reason": "capability approval returned no decision",
 		}}
 	}
-	if final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved {
+	if final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved {
 		reject := &toolrejection.ToolReject{Code: deniedCode}
 		if final.Result != nil {
 			toolrejection.AttachUserGuidance(reject, strings.TrimSpace(final.Result.Comments))

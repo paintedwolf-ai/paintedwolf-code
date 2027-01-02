@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -76,7 +75,7 @@ func (c *Coordinator) WorkerParents(ctx context.Context, worker string, ids []st
 }
 
 // StackedViewRequest specifies a stacked child worker view. Prepare builds the view over the parents,
-// through whichever claim path the worker's adapter takes, and Release undoes it if a later step fails.
+// through whichever claim path the worker's adapter takes, and Releaser gives it up if a later step fails.
 type StackedViewRequest struct {
 	ChildWorkerID      string
 	ChildViewID        string
@@ -85,7 +84,7 @@ type StackedViewRequest struct {
 	ParentCheckpointID string
 	AdapterID          adapter.AdapterID
 	Prepare            func(context.Context, StackedParents) (*adapter.PreparedView, error)
-	Release            func(context.Context, *adapter.PreparedView) error
+	Releaser           ViewReleaser
 }
 
 // StackedWorkerSession holds the prepared child worker view and its pinned parent chain claims.
@@ -102,8 +101,8 @@ type StackedWorkerSession struct {
 // claims and private Git object leases for the stacked child, opens the immutable chain as read-only
 // layers over live trunk, and prepares the child worker view.
 func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedViewRequest) (*StackedWorkerSession, error) {
-	if strings.TrimSpace(req.ChildWorkerID) == "" || strings.TrimSpace(req.ParentCheckpointID) == "" || req.Prepare == nil {
-		return nil, fmt.Errorf("recovery: ChildWorkerID, ParentCheckpointID, and Prepare are required")
+	if strings.TrimSpace(req.ChildWorkerID) == "" || strings.TrimSpace(req.ParentCheckpointID) == "" || req.Prepare == nil || req.Releaser == nil {
+		return nil, fmt.Errorf("recovery: ChildWorkerID, ParentCheckpointID, Prepare and Releaser are required")
 	}
 	if err := injectFault(c, PhasePreparation, "stacked_prepare_start"); err != nil {
 		return nil, err
@@ -143,18 +142,26 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 		ClaimID: claimID, Kind: ClaimStackedChild, HolderID: req.ChildWorkerID, WorkerID: req.ChildWorkerID, ViewID: req.ChildViewID,
 		CheckpointIDs: parents.CheckpointIDs, Blobs: blobs, GitObjects: gitObjs,
 	}); err != nil {
+		if gitLeaseID != "" {
+			err = errors.Join(err, c.cfg.GitStore.ReleaseLease(gitLeaseID))
+		}
 		return nil, err
 	}
 	view, err := req.Prepare(ctx, parents)
 	if err != nil {
+		if held, heldErr := c.viewAwaitsSettlement(req.ChildWorkerID, req.ChildViewID); held || heldErr != nil {
+			// The view outlived its own rollback and still reads the parents.
+			return nil, errors.Join(err, heldErr)
+		}
 		return nil, errors.Join(err, c.ReleaseClaim(claimID))
 	}
 	abort := func(cause error) (*StackedWorkerSession, error) {
-		var released error
-		if req.Release != nil {
-			released = req.Release(ctx, view)
+		// The claim holds the parents and their Git lease until the view is gone.
+		released := releaseUnownedView(ctx, c, req.Releaser, req.ChildWorkerID, view, claimID)
+		if released != nil {
+			released = errors.Join(released, c.recordAbandonedChild(req, parents))
 		}
-		return nil, errors.Join(cause, released, c.ReleaseClaim(claimID))
+		return nil, errors.Join(cause, released)
 	}
 	if len(manifests) > 0 {
 		if err := applyPrivateGitSnapshotToView(ctx, c, view, req.ChildWorkerID, manifests[0].PrivateGit); err != nil {
@@ -163,7 +170,7 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	}
 	// A materialized child has no view to rebuild; its claim alone keeps the chain retained.
 	if _, jErr := c.LoadWorkerJournal(req.ChildWorkerID); view.Facts.PreparationKind == adapter.PreparationMounted || jErr == nil {
-		if err := c.recordStackedWorker(req, parents, view); err != nil {
+		if err := c.recordStackedWorker(req, parents, view.ViewID); err != nil {
 			return abort(err)
 		}
 	}
@@ -173,14 +180,34 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	}, nil
 }
 
+// viewAwaitsSettlement reports whether a record still names viewID for a later settlement.
+func (c *Coordinator) viewAwaitsSettlement(workerID, viewID string) (bool, error) {
+	if _, recorded, err := c.LoadMountIdentity(workerID, viewID); err != nil || recorded {
+		return recorded, err
+	}
+	claims, err := c.ListClaims()
+	return slices.ContainsFunc(claims, func(claim RetentionClaim) bool {
+		return claim.Kind == ClaimUnresolvedSettlement && claim.WorkerID == workerID && claim.ViewID == viewID
+	}), err
+}
+
+// recordAbandonedChild gives a child without a journal one, because settlement reads it to find the
+// view that could not be released. It names no view: the worker never had one.
+func (c *Coordinator) recordAbandonedChild(req StackedViewRequest, parents StackedParents) error {
+	if _, err := c.LoadWorkerJournal(req.ChildWorkerID); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return c.recordStackedWorker(req, parents, "")
+}
+
 // recordStackedWorker keeps what a claim already recorded for this worker and adds its parent chain,
 // which garbage collection and rebuild both read.
-func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents StackedParents, view *adapter.PreparedView) error {
+func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents StackedParents, viewID string) error {
 	journal, err := c.LoadWorkerJournal(req.ChildWorkerID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	journal.FormatVersion, journal.WorkerID, journal.ViewID = FormatVersion, req.ChildWorkerID, view.ViewID
+	journal.FormatVersion, journal.WorkerID, journal.ViewID = FormatVersion, req.ChildWorkerID, viewID
 	journal.AdapterID, journal.BootID, journal.UpdatedAt = req.AdapterID, c.cfg.CurrentBootID, time.Now().UTC()
 	journal.ParentCheckpointIDs = parents.CheckpointIDs
 	journal.ProjectID, journal.TaskID = req.ProjectID, req.TaskID
@@ -193,59 +220,4 @@ func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents Stacke
 		}
 	}
 	return c.SaveWorkerJournal(journal)
-}
-
-// OverlayParentChainOnMaterializedView writes a parent chain into a materialized view's own tree,
-// oldest first, reading only immutable checkpoint content.
-func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.PreparedView, newestToOldest []checkpoint.Manifest) error {
-	for i := len(newestToOldest) - 1; i >= 0; i-- {
-		for _, e := range newestToOldest[i].Entries {
-			matPath := materializedPathForRoot(view, e.Path)
-			if matPath == "" {
-				continue
-			}
-			if err := c.overlayParentEntry(matPath, e); err != nil {
-				return fmt.Errorf("overlay parent entry %s: %w", e.Path.Rel, err)
-			}
-		}
-	}
-	return nil
-}
-
-func (c *Coordinator) overlayParentEntry(matPath string, e checkpoint.ManifestEntry) error {
-	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		return os.RemoveAll(matPath)
-	}
-	if e.DirectoryReplaced {
-		if err := os.RemoveAll(matPath); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(matPath), 0o755); err != nil {
-		return err
-	}
-	switch e.Kind {
-	case layeredfs.EntryDirectory:
-		return os.MkdirAll(matPath, e.Final.Mode.Perm()|0o700)
-	case layeredfs.EntrySymlink:
-		if err := os.RemoveAll(matPath); err != nil {
-			return err
-		}
-		return os.Symlink(e.Final.LinkTarget, matPath)
-	case layeredfs.EntryRegular:
-		raw, err := c.cfg.CheckpointStore.ReadBlob(e.Final.SHA256)
-		if err != nil {
-			return err
-		}
-		mode := e.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		if err := os.RemoveAll(matPath); err != nil {
-			return err
-		}
-		return os.WriteFile(matPath, raw, mode)
-	default:
-	}
-	return nil
 }

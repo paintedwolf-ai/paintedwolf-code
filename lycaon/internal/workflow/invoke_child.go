@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,8 @@ type Children struct {
 	HostObligationHeld func(ctx context.Context, sessionID string) (bool, error)
 	ScreenRequest      func(context.Context, string, string) string
 	woken              runEntryGate
+	deferredRecoveryMu sync.Mutex
+	deferredRecovery   []deferredChildRecovery
 }
 
 const maxReconcileSteps = 16
@@ -313,6 +316,11 @@ func (m *Children) invokeChild(
 			}
 		}
 		return nil, err
+	}
+	if spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != "" && m.Blueprints != nil {
+		if clearErr := m.Blueprints.ConsumePendingPlanForStart(ctx, parent.SessionID, childRun.BlueprintPath); clearErr != nil {
+			slog.WarnContext(ctx, "clear pending blueprint launch path after child start", "session_id", parent.SessionID, "path", childRun.BlueprintPath, "error", clearErr)
+		}
 	}
 	return m.finishChildStart(ctx, sess, parent, childRun, childManifest, vars, projectDir, terminalSink, phaseEnterDef)
 }
@@ -636,7 +644,7 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 	if !child.Status.IsTerminal() {
 		childOpts := opts
 		childOpts.announcedChildID = ""
-		childOpts.activatingInitial = false
+		childOpts.activatingInitial = opts.activatingInitial
 		if _, err := m.reconcileRun(hostCtx, child.ID, childOpts); err != nil {
 			return false, err
 		}

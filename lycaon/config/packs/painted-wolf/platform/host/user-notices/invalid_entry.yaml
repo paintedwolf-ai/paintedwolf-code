@@ -7,7 +7,7 @@ title: This catalog row is not valid
 message: >-
   The row is missing required fields, or mixes settings that cannot apply
   together.
-suggested_action: Check that HTTP rows have a URL, stdio rows have a command, and the two are not combined.
+suggested_action: Review the row's required fields and settings, fix any invalid values, then try again.
 scenarios:
   - id: default
     vars: {}

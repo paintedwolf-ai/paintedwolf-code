@@ -112,6 +112,38 @@ describe("overlay scrollbar input", () => {
     unbindScrollportMotion(host);
   });
 
+  it("rebases inside applyPosition when extent grows before the next frame without refreshGeometry", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    let offset = 0, extent = 5_500;
+    const targets: number[] = [];
+    const { host, vertical, stop } = createScrollbarFixture({
+      read: () => ({ offset, viewport: 500, extent }),
+      scrollTo: next => { offset = next; targets.push(next); },
+    });
+    vertical.handle.dispatchEvent(pointer("pointerdown", { clientY: 100 }));
+    vertical.handle.dispatchEvent(pointer("pointermove", { clientY: 325 }));
+    frames.shift()!(0);
+    expect(targets).toEqual([2_500]);
+
+    // Queue a pending move at the same pointer position, then grow range 5000 -> 10000 before rAF.
+    vertical.handle.dispatchEvent(pointer("pointermove", { clientY: 325 }));
+    extent = 10_500;
+    frames.shift()!(0);
+    expect(targets).toEqual([2_500, 2_500]);
+
+    // A later move continues smoothly from the rebased offset.
+    vertical.handle.dispatchEvent(pointer("pointermove", { clientY: 370 }));
+    frames.shift()!(0);
+    expect(targets).toEqual([2_500, 2_500, 3_500]);
+    vertical.handle.dispatchEvent(pointer("pointerup", { clientY: 370 }));
+    stop();
+    unbindScrollportMotion(host);
+  });
+
   it("keeps a thumb gesture in logical coordinates across physical recentering", () => {
     vi.stubGlobal("requestAnimationFrame", undefined);
     let logical = 2_000_000;

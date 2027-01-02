@@ -8,7 +8,6 @@ import type { LycaonClient } from "../../api/client.ts";
 import type {
   Message,
   PendingFeedback,
-  WorkflowFeedbackMeta,
 } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import {
@@ -148,6 +147,7 @@ function mountChatViewAskSlot(resolveWorkflowDecision: () => Promise<unknown>) {
   const c = stubClient({
     resolveWorkflowDecision: vi.fn(resolveWorkflowDecision),
     resolveWorkflowFeedback: vi.fn().mockResolvedValue({}),
+    getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
   });
   let submit: AskUserDockSubmitFn | undefined;
 
@@ -156,11 +156,11 @@ function mountChatViewAskSlot(resolveWorkflowDecision: () => Promise<unknown>) {
       pendingAskFeedbackEntry(appStore.state.messages, PENDING.phase_id),
     );
     const meta = createMemo(() => askUserDockMeta(PENDING, entry()?.meta));
-    const retained = createMemo<WorkflowFeedbackMeta | undefined>((previous) =>
-      retainAskDockMeta(previous, meta(), PENDING.phase_id),
+    const retained = createMemo<ReturnType<typeof retainAskDockMeta>>((previous) =>
+      retainAskDockMeta(previous, meta(), PENDING.phase_id, "run-1"),
     );
     return (
-      <Show when={retained()} keyed>
+      <Show when={retained()?.meta} keyed>
         {(dockMeta) => (
           <AskUserDock
             meta={dockMeta}

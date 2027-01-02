@@ -2,7 +2,7 @@ import {
   setupFilesEditorTests,
   openInExternalEditor,
   revealInFileManager,
-  copyTextToClipboard,
+  copyToClipboard,
   desktopRuntime,
 } from "./files-editor-test-harness.ts";
 import { readSourceText } from "../../test/stylesheet-source.ts";
@@ -75,7 +75,7 @@ describe("FilesEditor", () => {
 
     const copy = screen.getByTestId("files-editor-copy");
     fireEvent.click(copy);
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
+    expect(copyToClipboard).toHaveBeenCalledWith(
       "/checkouts/chat/src/main.ts",
     );
   });
@@ -118,8 +118,9 @@ describe("FilesEditor", () => {
     const copy = screen.getByTestId("files-info-copy-toolbar");
     expect(copy.hasAttribute("aria-haspopup")).toBe(false);
     fireEvent.click(copy);
-    expect(copyTextToClipboard).toHaveBeenCalledWith(
+    expect(copyToClipboard).toHaveBeenCalledWith(
       "/checkouts/chat/big.bin",
+      expect.objectContaining({ label: "path", onCopied: expect.any(Function) }),
     );
     fireEvent.click(screen.getByTestId("open-in-button"));
     flush();
@@ -143,10 +144,18 @@ describe("FilesEditor", () => {
     expect(screen.getByTestId("files-info-copy-file-name")).toBeTruthy();
     expect(screen.queryByTestId("files-info-copy-contents")).toBeNull();
     fireEvent.click(screen.getByTestId("files-info-copy-relative-path"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("big.bin");
+    flush();
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      "big.bin",
+      expect.objectContaining({ label: "path", onCopied: expect.any(Function) }),
+    );
     fireEvent.contextMenu(screen.getByTestId("files-info-copy-toolbar"));
+    flush();
     fireEvent.click(await screen.findByTestId("files-info-copy-file-name"));
-    expect(copyTextToClipboard).toHaveBeenCalledWith("big.bin");
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      "big.bin",
+      expect.objectContaining({ label: "file name", onCopied: expect.any(Function) }),
+    );
   });
 
   it("reveals the one-shot line target and clears it", async () => {
@@ -376,13 +385,34 @@ describe("FilesEditor", () => {
   it("refreshes host annotations when a scan completes without changing its ID or file bytes", async () => {
     const buf = loadedBuffer();
     const getProjectSourceAttribution = vi.fn(async () => ({ head_sha256: buf.baseSha256, intervals: [] }));
-    const listCodeScans = vi.fn(async () => ({ scans: [] }));
-    const client = stubClient({ getProjectSourceAttribution, listCodeScans });
+    const listCodeScans = vi.fn(async () => ({ scans: [{ id: "scan-a", status: "complete" as const }] }));
+    const queryCodeScan = vi.fn()
+      .mockResolvedValueOnce({
+        findings: [{
+          fingerprints: { primary: "fp-old" },
+          level: "medium",
+          message: "old finding",
+          rule_id: "rule-old",
+          tool: { name: "scanner" },
+          locations: [{ path: buf.path, start_line: 1, end_line: 1 }],
+        }],
+      })
+      .mockResolvedValueOnce({
+        findings: [{
+          fingerprints: { primary: "fp-new" },
+          level: "high",
+          message: "new finding",
+          rule_id: "rule-new",
+          tool: { name: "scanner" },
+          locations: [{ path: buf.path, start_line: 1, end_line: 1 }],
+        }],
+      });
+    const client = stubClient({ getProjectSourceAttribution, listCodeScans, queryCodeScan });
     const [scanStatus, setScanStatus] = createSignal<"running" | "complete">("running");
     render(() => <FilesEditor {...editorProps(buf)} client={client} scanUpdate={{ scan_id: "scan-a", status: scanStatus() }} />);
-    await waitFor(() => expect(listCodeScans).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryCodeScan).toHaveBeenCalledTimes(1));
     setScanStatus("complete");
-    await waitFor(() => expect(listCodeScans).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(queryCodeScan).toHaveBeenCalledTimes(2));
     expect(getProjectSourceAttribution).toHaveBeenLastCalledWith(PROJECT, {
       path: buf.path, rootId: buf.rootId, sessionId: undefined,
     });

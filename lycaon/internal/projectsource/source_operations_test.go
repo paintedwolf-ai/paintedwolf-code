@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -76,7 +75,7 @@ func TestSourceRecoveryCancellationDoesNotReplayOnRestart(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel error=%v", err)
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Error("startup retried canceled trash")
 		return desktoptrash.Receipt{}, nil
@@ -194,7 +193,7 @@ func TestSourceCrossVolumeMoveRecoversPublicationAndPartialCleanup(t *testing.T)
 			}
 			row.Status = SourceMutationPrepared
 			testutil.FailErr(t, "persist crash boundary", service.Journal.update(t.Context(), row))
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			testutil.FailErr(t, "recover move", restarted.Recover(t.Context()))
 			row, _, err = restarted.Journal.load(t.Context(), id)
 			testutil.FailErr(t, "load recovered move", err)
@@ -297,7 +296,7 @@ func TestSourceCopyRecoversPublishedDirectoryMode(t *testing.T) {
 	testutil.FailErr(t, "simulate publication before mode restoration", os.Rename(entry, copied))
 	row.Plan.EffectStarted = true
 	testutil.FailErr(t, "persist interrupted publication", service.Journal.update(t.Context(), row))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover directory publication", restarted.Recover(t.Context()))
 	info, err := os.Stat(copied)
 	testutil.FailErr(t, "read restored mode", err)

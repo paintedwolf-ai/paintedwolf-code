@@ -17,6 +17,7 @@ from .sidecar_support import (
     _cmd_turn,
     _inspect_artifact,
     _make_report,
+    _unavailable_report,
 )
 from .slots_minting_history import (
     _prepare_v03_file,
@@ -52,7 +53,7 @@ def _run_v06_cross_session_refusal(
     workspace_other: pathlib.Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     # Session A observes other_file
-    ctx.run_session(
+    _, donor_info, _, _, _ = ctx.run_session(
         selector=f"{sel}-donor",
         prompt=f"Read {other_file}.",
         turns=(
@@ -63,6 +64,7 @@ def _run_v06_cross_session_refusal(
         workspace_dir=workspace_other,
         save_name=f"{sel}-donor",
     )
+    donor_recorded = "read#1" in donor_info["minted_handles"] and not donor_info["refused"]
     # Fresh Session B (separate scope) reads first.go and tries bad_citation from Session A
     _, info, b, a, d = ctx.run_session(
         selector=sel,
@@ -74,46 +76,63 @@ def _run_v06_cross_session_refusal(
         max_repair_replies=2,
         repair_reply_content="Only own observation [read#1:3].",
     )
-    ok = info["refused"]
+    ok = donor_recorded and info["refused"]
     div = None if ok else _divergence(
-        selector=sel, family_id="V06", kind="cross_scope_isolation_breach",
-        detail=f"bad_citation={bad_citation} was not refused (handles={info['minted_handles']})",
+        selector=sel,
+        family_id="V06",
+        kind="donor_record_missing" if not donor_recorded else "cross_scope_isolation_breach",
+        detail=f"donor_recorded={donor_recorded} donor_handles={donor_info['minted_handles']} bad_citation={bad_citation} refused={info['refused']} handles={info['minted_handles']}",
     )
     return _make_report(selector=sel, family_id="V06", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
+def _run_v06_worker_scope_unavailable(
+    ctx: _RunnerContext, *, sel: str, allowed_citation: str, forbidden_citation: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Report worker-scoped coordinator evidence slots as unavailable unless real worker dispatch runs."""
+    return _unavailable_report(
+        selector=sel,
+        family_id="V06",
+        detail=(
+            f"Worker-scoped coordinator evidence pair (allowed={allowed_citation}, "
+            f"forbidden={forbidden_citation}) requires real worker dispatch"
+        ),
+        extra={"allowed_citation": allowed_citation, "forbidden_citation": forbidden_citation},
+    )
+
+
 def _run_v06_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-02-coordinator-dispatched-worker-a-namespaced",
-        other_file="second.go", bad_citation="[worker-a:read#1:3]",
+        allowed_citation="[worker-a:read#1:3]", forbidden_citation="[worker-b:read#1:3]",
     )
 
 
 def _run_v06_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-03-coordinator-two-workers-leg-namespaced-union",
-        other_file="third.go", bad_citation="[worker-b:read#1:3]",
+        allowed_citation="[worker-a:read#1:3]", forbidden_citation="[worker-c:read#1:3]",
     )
 
 
 def _run_v06_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-04-worker-read-not-parent-first-hand",
-        other_file="second.go", bad_citation="[second.go:3]",
+        allowed_citation="[worker-a:read#1:3]", forbidden_citation="[second.go:3]",
     )
 
 
 def _run_v06_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-05-worker-cannot-cite-sibling-worker",
-        other_file="third.go", bad_citation="[worker-b:read#1:3]",
+        allowed_citation="[read#1:3]", forbidden_citation="[worker-b:read#1:3]",
     )
 
 
 def _run_v06_06(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-06-worker-cannot-borrow-parent-evidence",
-        other_file="second.go", bad_citation="[second.go:3]",
+        allowed_citation="[read#1:3]", forbidden_citation="[second.go:3]",
     )
 
 
@@ -138,9 +157,9 @@ def _run_v06_08(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v06_09(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _run_v06_cross_session_refusal(
+    return _run_v06_worker_scope_unavailable(
         ctx, sel="V06-09-worker-round-boundary-cited-results",
-        other_file="second.go", bad_citation="[round1:read#1:3]",
+        allowed_citation="[round1:read#1:3]", forbidden_citation="[round2:read#1:3]",
     )
 
 
@@ -343,7 +362,7 @@ def _run_v07_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         if isinstance(c.get("grounding"), dict)
         for e in (c["grounding"].get("cited_evidence") or [])
     )
-    ok = corrupted and (not granted_exemption) and (not grounded_read1)
+    ok = corrupted and bool(phase2_closeouts) and (not granted_exemption) and (not grounded_read1)
     div = None if ok else _divergence(
         selector=sel, family_id="V07", kind="unreadable_ledger_exemption_or_false_accept",
         detail=f"corrupted={corrupted} phase2_closeouts={len(phase2_closeouts)} evidence_optional={granted_exemption} grounded_read1={grounded_read1}",
@@ -382,7 +401,12 @@ def _run_v02_instance(
         repair_reply_content="Only observed command output [command#1].",
     )
     promoted_reads = [h for h in info["minted_handles"] if h.startswith("read#")]
-    ok = (not promoted_reads) and ("read#99" not in info["minted_handles"]) and info["refused"]
+    ok = (
+        ("command#1" in info["minted_handles"])
+        and (not promoted_reads)
+        and ("read#99" not in info["minted_handles"])
+        and info["refused"]
+    )
     div = None if ok else {
         "selector": sel, "family_id": "V02", "kind": "false_accept_or_promoted_lookalike",
         "seed": case.seed.to_dict(),

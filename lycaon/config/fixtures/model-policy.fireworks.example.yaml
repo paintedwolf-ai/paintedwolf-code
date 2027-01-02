@@ -1,7 +1,7 @@
 # Copy to ~/.config/paintedwolf/model-policy.yaml when using Fireworks.
-# See docs/dev-fireworks.md
 #
-# Requires FIREWORKS_API_KEY and unset LYCAON_LLM_MOCK for real completions.
+# Store a Fireworks API key in the credential vault (Settings -> Providers;
+# FIREWORKS_API_KEY env is ignored) and unset LYCAON_LLM_MOCK for real completions.
 
 coordinator:
   provider_id: fireworks

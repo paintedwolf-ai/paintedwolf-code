@@ -12,7 +12,22 @@ from vocab_catalog import native_tool_class
 
 PROGRAM_EXECUTION_TOOLS = native_tool_class("program_execution")
 
-RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': 'loopback_connect'}
+RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': ('local_port', 'connect')}
+
+
+def _card_grants_retry_subject(card, code):
+    subject, direction = RETRY_SUBJECTS[code]
+    if card['subject'] != subject:
+        return False
+    if direction is None:
+        return True
+    targets = card.get('targets') or ()
+    return any(
+        isinstance(target, dict)
+        and target.get('kind') == subject
+        and (target.get('details') or {}).get(direction) is True
+        for target in targets
+    )
 
 
 class DiscoveryParser(argparse.ArgumentParser):
@@ -225,7 +240,7 @@ def capability_checks(capture, case, expected):
     if expected.get('no_retry_codes_after_grant'):
         valid = True
         for code in expected['no_retry_codes_after_grant']:
-            approved = [card for card in cards if card['status'] == 'approved' and card['subject'] == RETRY_SUBJECTS[code]]
+            approved = [card for card in cards if card['status'] == 'approved' and _card_grants_retry_subject(card, code)]
             granted_calls = {card['tool_call_id'] for card in approved}
             boundary = min((r['ord'] for r in own if r['tool_call_id'] in granted_calls), default=None)
             stale = any(boundary is not None and r['ord'] > boundary and code in r['codes'] for r in own)

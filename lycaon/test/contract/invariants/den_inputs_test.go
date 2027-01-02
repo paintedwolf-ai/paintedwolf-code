@@ -60,7 +60,7 @@ export const GENERAL_SETTINGS_TABS: NavList = [
 			files[tc.file] = tc.input
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
+			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: tc.key})
 			files[tc.file] = strings.Replace(tc.input, tc.bad, tc.fix, 1)
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
 		})

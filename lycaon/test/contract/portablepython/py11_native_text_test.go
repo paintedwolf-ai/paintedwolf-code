@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,8 +101,36 @@ print(json.dumps({
 	t.Run("regex_host_cancellation_no_partial_publication_and_recovery", func(t *testing.T) {
 		ws := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
-		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		started := make(chan struct{})
+		cancelled := make(chan struct{})
+		var startedOnce sync.Once
+		editor := &qualEditorBridge{
+			drafts: map[string]pythondocuments.EditorDraft{
+				"started.txt": {DocumentID: "doc-start", Revision: "rev-1", Bytes: []byte("go"), BaseSHA256: pythondocuments.SHA256Hex([]byte("go"))},
+			},
+			onCapture: func(relPath string) {
+				if relPath == "started.txt" {
+					startedOnce.Do(func() { close(started) })
+				}
+			},
+		}
+		go func() {
+			select {
+			case <-started:
+				// Let the guest finish closing started.txt and enter native regex backtracking before cancelling.
+				timer := time.NewTimer(300 * time.Millisecond)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					close(cancelled)
+					cancel()
+				case <-ctx.Done():
+				}
+			case <-ctx.Done():
+			}
+		}()
 
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 			ExecutionID: "py11-native-regex-cancel",
@@ -114,13 +143,30 @@ print(json.dumps({
 import regex
 with open("partial_cancel.txt", "w", encoding="utf-8") as fh:
     fh.write("must-not-publish")
+open("started.txt").read()
 regex.match(r"^(a|aa)+$", "a" * 60 + "!")
 `},
 			Roots:        roots,
+			Editor:       editor,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
+			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
-		if err == nil && (resp.CleanCompletion || resp.ExitCode == 0) {
-			t.Fatalf("expected host cancellation stop during native regex matching, got clean completion: %+v", resp)
+		contractcheck.FailErr(t, "cancel running native regex guest", err)
+		select {
+		case <-started:
+		default:
+			t.Fatal("guest did not reach started.txt readiness marker before returning")
+		}
+		select {
+		case <-cancelled:
+		default:
+			t.Fatal("host cancel signal did not fire before ExecuteTool returned")
+		}
+		if ctx.Err() != context.Canceled {
+			t.Fatalf("expected context.Canceled after host cancel signal, got %v", ctx.Err())
+		}
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
+			t.Fatalf("expected %s during native regex matching, got clean=%v exit=%d stop=%+v", policycode.PythonCancelled, resp.CleanCompletion, resp.ExitCode, resp.Stop)
 		}
 		if _, statErr := os.Stat(filepath.Join(ws, "partial_cancel.txt")); !os.IsNotExist(statErr) {
 			t.Fatalf("partial_cancel.txt must not be published after host cancellation (statErr=%v)", statErr)

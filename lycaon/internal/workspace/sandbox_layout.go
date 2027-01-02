@@ -308,9 +308,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, project *os.Root, bind
 			_, err = services.recovery.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
 				ChildWorkerID: binding.ID, ChildViewID: binding.ID, ProjectID: projectID,
 				ParentCheckpointID: parentCheckpointID, AdapterID: choice.Adapter.ID(),
-				Prepare: prepare,
-				// The caller destroys a branch whose creation failed, which settles its views.
-				Release: func(context.Context, *adapter.PreparedView) error { return nil },
+				Prepare: prepare, Releaser: branchViewReleaser{branchRoot: binding.Root},
 			})
 		}
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {

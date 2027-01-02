@@ -20,7 +20,7 @@ schema:
       description: Loopback http(s) URL (same as capture_page).
     process_handle:
       type: string
-      description: Optional command background:true handle.
+      description: Optional handle from a background command (trailing `&`).
     viewport:
       description: "Optional CSS-pixel viewport size for the capture/open."
       type: object

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -59,14 +60,39 @@ func TestMountTransitionBuildIsFreestandingAndRefusesUnprivilegedInputs(t *testi
 			break
 		}
 	}
-	for name, content := range map[string][]byte{"wrong machine": badMachine, "truncated section table": badTable, "entry in executable zero fill": badEntry} {
-		t.Run(name, func(t *testing.T) {
-			invalid := filepath.Join(t.TempDir(), "invalid-elf")
-			testutil.FailErr(t, "write invalid transition", os.WriteFile(invalid, content, 0o600))
-			command := exec.Command("python3", "-c", "from pathlib import Path; import sys; from scripts.linux_release.mount_intake import inspect; inspect(Path(sys.argv[1]).read_bytes(),sys.argv[2])", invalid, runtime.GOARCH)
+	// The driver prints the refusal itself, so a driver that cannot run fails
+	// the test instead of counting as a refusal.
+	const driver = `
+from pathlib import Path
+import sys
+from scripts.linux_release.mount_intake import inspect
+try:
+    inspect(Path(sys.argv[1]).read_bytes(), sys.argv[2])
+except ValueError as refusal:
+    print("refused:", refusal)
+else:
+    print("accepted")
+`
+	for _, tc := range []struct {
+		name, want string
+		content    []byte
+	}{
+		{"compiled transition", "accepted", raw},
+		{"wrong machine", "refused: intake transition is not the selected native static ELF", badMachine},
+		{"truncated section table", "refused: intake transition has invalid ELF metadata", badTable},
+		{"entry in executable zero fill", "refused: intake transition has no bounded executable entry/stack", badEntry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "transition-elf")
+			testutil.FailErr(t, "write transition", os.WriteFile(path, tc.content, 0o600))
+			command := exec.Command("python3", "-c", driver, path, runtime.GOARCH)
 			command.Dir = filepath.Join("..", "..", "..")
-			if _, err := command.CombinedOutput(); err == nil {
-				t.Fatal("accepted invalid native transition metadata")
+			out, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run inspection: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != tc.want {
+				t.Fatalf("inspection = %q, want %q", got, tc.want)
 			}
 		})
 	}

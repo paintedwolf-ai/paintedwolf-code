@@ -132,7 +132,7 @@ export function providerEndpointIsLoopback(url: string | undefined): boolean {
       host === "localhost" ||
       host === "::1" ||
       host === "[::1]" ||
-      host.startsWith("127.")
+      /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {
     return false;
@@ -320,12 +320,8 @@ export function parseModelRefKey(key: string): ModelRef | null {
   };
 }
 
-export function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
+function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-export function cloneModelPolicy(policy: ModelPolicy): ModelPolicy {
-  return JSON.parse(JSON.stringify(policy)) as ModelPolicy;
 }
 
 export function policyHasModelAssignments(policy: ModelPolicy): boolean {
@@ -502,12 +498,14 @@ export function setWorkerPoolEnabled(
   if (enabled) {
     if (usesWorkerPool(policy)) return policy;
     const worker = workerModelRef(policy);
+    const firstRow =
+      worker.provider_id && worker.model ? worker : { ...EMPTY_MODEL_REF };
     return addPoolRow({
       ...policy,
       agent_pool: {
         ...policy.agent_pool,
         selection: "random",
-        models: worker.provider_id && worker.model ? [worker] : [],
+        models: [firstRow],
       },
     });
   }
@@ -813,19 +811,54 @@ export function summarizerPatch(ref: ModelRef): ModelPolicyPatch {
   return { lite: assignedOrNull(ref) };
 }
 
+function normalizeAssignedRef(ref: ModelRef | undefined): ModelRef | null {
+  return ref ? assignedOrNull(ref) : null;
+}
+
+function normalizeAgentPool(pool: ModelPolicy["agent_pool"]): ModelPolicy["agent_pool"] {
+  return { ...pool, models: pool.models.filter(isAssigned) };
+}
+
 /** Send only edited roles. Empty slots restore inheritance. */
 export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): ModelPolicyPatch {
   const patch: ModelPolicyPatch = {};
-  if (!stored || !modelRefsEqual(policy.coordinator, stored.coordinator)) {
-    patch.coordinator = policy.coordinator ? assignedOrNull(policy.coordinator) : null;
+  const nextCoordinator = normalizeAssignedRef(policy.coordinator);
+  const prevCoordinator = stored ? normalizeAssignedRef(stored.coordinator) : undefined;
+  if (!stored || !modelRefsEqual(nextCoordinator ?? undefined, prevCoordinator ?? undefined)) {
+    patch.coordinator = nextCoordinator;
   }
-  if (!stored || !modelRefsEqual(policy.lite, stored.lite)) {
-    patch.lite = policy.lite ? assignedOrNull(policy.lite) : null;
+  const nextLite = normalizeAssignedRef(policy.lite);
+  const prevLite = stored ? normalizeAssignedRef(stored.lite) : undefined;
+  if (!stored || !modelRefsEqual(nextLite ?? undefined, prevLite ?? undefined)) {
+    patch.lite = nextLite;
   }
-  if (!stored || JSON.stringify(policy.agent_pool) !== JSON.stringify(stored.agent_pool)) {
-    patch.agent_pool = { ...policy.agent_pool, models: policy.agent_pool.models.filter(isAssigned) };
+  const nextPool = normalizeAgentPool(policy.agent_pool);
+  const prevPool = stored ? normalizeAgentPool(stored.agent_pool) : undefined;
+  if (!stored || JSON.stringify(nextPool) !== JSON.stringify(prevPool)) {
+    patch.agent_pool = nextPool;
   }
   return patch;
+}
+
+/**
+ * Puts the roles edited between `from` and `policy` on `onto`. A role that differs only by
+ * unfinished rows is no edit yet: the rows stay until the role is changed elsewhere.
+ */
+export function rebaseAssignments(policy: ModelPolicy, from: ModelPolicy, onto: ModelPolicy): ModelPolicy {
+  const mine = assignmentPatch(policy, from);
+  const theirs = assignmentPatch(onto, from);
+  const keeps = (role: "coordinator" | "lite" | "agent_pool") => role in mine || !(role in theirs);
+  return {
+    ...onto,
+    coordinator: keeps("coordinator") ? policy.coordinator : onto.coordinator,
+    lite: keeps("lite") ? policy.lite : onto.lite,
+    agent_pool: keeps("agent_pool") ? policy.agent_pool : onto.agent_pool,
+  };
+}
+
+/** Whether the cleaned assignment payload differs from stored settings. */
+export function hasAssignmentChanges(policy: ModelPolicy, stored: ModelPolicy): boolean {
+  return Object.keys(assignmentPatch(policy, stored)).length > 0;
 }
 
 function modelRefsEqual(a: ModelRef | undefined, b: ModelRef | undefined): boolean {

@@ -346,7 +346,7 @@ func (m *parityRecordHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: optionID},
 	}, nil
 }
@@ -354,7 +354,7 @@ func (m *parityRecordHITL) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 func (m *parityRecordHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
@@ -401,7 +401,8 @@ func generateDeclaredForm(rng *rand.Rand, host string, form int) string {
 // it runs, the pre-run decision (refused, allowed, or asked with its gate,
 // reasons, and detection) equals the decision the real in-run hop makes for
 // that destination with nothing approved; and after the pre-run card is
-// approved, that in-run hop raises zero cards.
+// approved, that in-run hop raises zero cards. One refused destination refuses
+// the whole call before it runs, whatever its other destinations would get.
 //
 // Inputs are drawn directly from the shipped detection catalog, generated user
 // egress rules (allow/ask/deny), all transports/origins (attributed_host and
@@ -533,35 +534,79 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			}
 		}
 
+		expectedDeclaredPort := func(form int) uint16 {
+			switch form % 6 {
+			case 1, 5:
+				return 80
+			case 2, 4:
+				return 8443
+			default:
+				return 443
+			}
+		}
+
 		formA := generateDeclaredForm(rng, host, iter)
 		formB := generateDeclaredForm(rng, host, iter+3)
-		declared := []any{formA}
+		secondaryHost := fmt.Sprintf("secondary-%d.example.test", iter)
+		secondaryForm := generateDeclaredForm(rng, secondaryHost, iter+1)
+		declared := []any{formA, secondaryForm}
+		expectedKeys := map[string]bool{
+			strings.ToLower(host) + ":" + strconv.Itoa(int(expectedDeclaredPort(iter))):            true,
+			strings.ToLower(secondaryHost) + ":" + strconv.Itoa(int(expectedDeclaredPort(iter+1))): true,
+		}
 		if formB != formA && rng.Intn(2) == 1 {
 			declared = append(declared, formB)
+			expectedKeys[strings.ToLower(host)+":"+strconv.Itoa(int(expectedDeclaredPort(iter+3)))] = true
 		}
 
 		tool := "http_request"
-		urlScheme := "https"
-		if iter%3 == 0 {
-			urlScheme = "http"
+		if iter%2 == 1 {
+			tool = "command"
 		}
-		rawURL := urlScheme + "://" + host + "/resource"
-		if iter%5 == 0 {
-			rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
-		}
-		args := map[string]any{
-			"url":    rawURL,
-			"method": "GET",
-			"capability_request": map[string]any{
-				"direct_ip": map[string]any{
-					"declared_destinations": declared,
+		var args map[string]any
+		if tool == "http_request" {
+			urlScheme := "https"
+			urlPort := uint16(443)
+			if iter%3 == 0 {
+				urlScheme = "http"
+				urlPort = 80
+			}
+			rawURL := urlScheme + "://" + host + "/resource"
+			if iter%5 == 0 {
+				rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
+				urlPort = 8443
+			}
+			expectedKeys[strings.ToLower(host)+":"+strconv.Itoa(int(urlPort))] = true
+			args = map[string]any{
+				"url":    rawURL,
+				"method": "GET",
+				"capability_request": map[string]any{
+					"direct_ip": map[string]any{
+						"declared_destinations": declared,
+					},
 				},
-			},
+			}
+		} else {
+			args = map[string]any{
+				"command": fmt.Sprintf("curl -sS https://%s/resource", host),
+				"capability_request": map[string]any{
+					"direct_ip": map[string]any{
+						"declared_destinations": declared,
+					},
+				},
+			}
 		}
 
 		targets := knownPreRunEgressTargets(tool, args, tc)
-		if len(targets) == 0 {
-			t.Fatalf("seed=%d iter=%d host=%s: expected >= 1 known pre-run target", seed, iter, host)
+		gotKeys := map[string]bool{}
+		for _, target := range targets {
+			gotKeys[strings.ToLower(target.ep.Host)+":"+strconv.Itoa(int(target.ep.Port))] = true
+		}
+		for wantKey := range expectedKeys {
+			if !gotKeys[wantKey] {
+				t.Fatalf("seed=%d iter=%d tool=%s host=%s: knownPreRunEgressTargets dropped expected destination %s (got=%v)",
+					seed, iter, tool, host, wantKey, gotKeys)
+			}
 		}
 
 		// Side 1: Pre-run preparePreRunEgress.
@@ -577,6 +622,15 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 		for i, p := range pending {
 			k := strings.ToLower(p.ep.Host) + ":" + strconv.Itoa(int(p.ep.Port))
 			preByEP[k] = reviews[i]
+		}
+
+		// The package boundary holds the launched program. The host sends an http_request itself.
+		refusedHere := func(h string) bool {
+			h = strings.ToLower(h)
+			return denyHosts[h] || pkgExec && tool == "command" && !slices.Contains(tc.Files.PackageExecution.AllowedHosts, h)
+		}
+		if refused := slices.ContainsFunc(targets, func(target preRunEgressTarget) bool { return refusedHere(target.ep.Host) }); refused != (preErr != nil) {
+			t.Fatalf("I11 VIOLATION seed=%d iter=%d posture=%s pkg=%v: pre-run error %v, want a refusal: %v", seed, iter, posture, pkgExec, preErr, refused)
 		}
 
 		// Side 2: Real in-run hop oracle across EVERY transport egressproxy admits
@@ -608,7 +662,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 				confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
 
 				if preErr != nil {
-					if inAllowed || len(inCards) != 0 {
+					if refusedHere(tEP.Host) && (inAllowed || len(inCards) != 0) {
 						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run refused (%v) but real in-run hop allowed=%v cards=%d",
 							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, preErr, inAllowed, len(inCards))
 					}

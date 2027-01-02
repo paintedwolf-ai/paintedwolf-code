@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -349,15 +350,15 @@ func (s *Walk) QueryJobChanges(ctx context.Context, projectID, jobID string) ([]
 	return out, nil
 }
 
-func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID string) ([]string, error) {
+func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID string) ([]JobPath, error) {
 	rows, err := s.queries.ListJobChangedFilesByFirstWrite(ctx, db.ListJobChangedFilesByFirstWriteParams{ProjectID: projectID, JobID: jobID, Limit: MaxJobChangedFiles})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(rows))
+	out := make([]JobPath, 0, len(rows))
 	for _, row := range rows {
 		if row.Path != "" {
-			out = append(out, row.Path)
+			out = append(out, JobPath{RootID: row.RootID, Path: row.Path})
 		}
 	}
 	return out, nil
@@ -390,7 +391,7 @@ func (s *Walk) SessionAuthoredPaths(ctx context.Context, projectID, sessionID, r
 	seen := make(map[string]struct{}, len(rows)*2)
 	for _, row := range rows {
 		for _, candidate := range []string{row.FromPath, row.Path} {
-			if candidate = strings.TrimSpace(candidate); candidate != "" {
+			if candidate != "" {
 				if _, ok := seen[candidate]; !ok {
 					seen[candidate] = struct{}{}
 					out = append(out, candidate)
@@ -465,8 +466,8 @@ func ParseBaseline(raw string) (Baseline, error) {
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
 			return Baseline{}, fmt.Errorf("turn baseline wants session,turn")
 		}
-		var turn int
-		if _, err := fmt.Sscanf(parts[1], "%d", &turn); err != nil || turn < 1 {
+		turn, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if err != nil || turn < 1 {
 			return Baseline{}, fmt.Errorf("turn baseline wants a positive turn")
 		}
 		return Baseline{Kind: BaselineTurn, SessionID: strings.TrimSpace(parts[0]), Turn: turn}, nil
@@ -477,7 +478,7 @@ func ParseBaseline(raw string) (Baseline, error) {
 // Walk projects causal source activity under an explicit history lens.
 type Walk struct {
 	queries  *db.Queries
-	sqlDB    db.Handle
+	reads    db.DBTX
 	commands walkCommandsPort
 	git      walkGitPort
 }
@@ -488,4 +489,16 @@ type walkCommandsPort interface {
 
 type walkGitPort interface {
 	GitTransitionsByIDs(ctx context.Context, ids []string) (map[string]GitTransition, error)
+}
+
+func (w *Walk) withReadTx(tx *sql.Tx, commands walkCommandsPort, git walkGitPort) *Walk {
+	if w == nil {
+		return nil
+	}
+	cp := *w
+	cp.queries = w.queries.WithTx(tx)
+	cp.reads = tx
+	cp.commands = commands
+	cp.git = git
+	return &cp
 }

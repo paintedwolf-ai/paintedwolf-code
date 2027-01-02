@@ -387,7 +387,13 @@ func TestEngineShutdownCancelsAndDrainsDetachedNaming(t *testing.T) {
 	if got.Title != "" {
 		t.Fatalf("cancelled naming published title %q", got.Title)
 	}
+	epochAfterShutdown := mgr.Runner.Curation.Epoch()
 	mgr.Runner.Curation.Kick(ctx, sess, "Another request after shutdown")
+	if gotEpoch := mgr.Runner.Curation.Epoch(); gotEpoch != epochAfterShutdown {
+		t.Fatalf("curation epoch advanced after shutdown: got %d want %d", gotEpoch, epochAfterShutdown)
+	}
+	close(blocker.release)
+	mgr.Runner.Curation.Wait(ctx)
 	select {
 	case <-blocker.entered:
 		t.Fatal("naming admitted after shutdown")

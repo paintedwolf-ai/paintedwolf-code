@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { AppNotice } from "../notices/notice-model.ts";
-import { noticeActions } from "../notices/notice-actions.ts";
+import { resolvedNoticeActions } from "../notices/notice-actions.ts";
 import { NOTICE_LIST_CAP, andNMore } from "../notices/notice-rollup.ts";
 import { SystemNudge } from "./SystemNudge.tsx";
 
@@ -53,7 +53,7 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
         <div class="den-project-notices__cards">
           <For each={shown()}>
             {(notice) => {
-              const actions = noticeActions(notice);
+              const actions = resolvedNoticeActions(notice);
               const primary = actions[0];
               const secondary = actions[1];
               const tertiary = actions[2];
@@ -78,8 +78,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: primary.label,
                           testId: "project-notice-action",
                           onClick: () => {
-                            primary.run();
-                            props.onDismiss(notice.id);
+                            primary.run?.();
+                            if (primary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -90,8 +90,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: secondary.label,
                           testId: "project-notice-action-secondary",
                           onClick: () => {
-                            secondary.run();
-                            props.onDismiss(notice.id);
+                            secondary.run?.();
+                            if (secondary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined
@@ -102,8 +102,8 @@ export function ProjectNoticeGroup(props: Props): JSX.Element {
                           label: tertiary.label,
                           testId: "project-notice-action-tertiary",
                           onClick: () => {
-                            tertiary.run();
-                            props.onDismiss(notice.id);
+                            tertiary.run?.();
+                            if (tertiary.dismiss !== false) props.onDismiss(notice.id);
                           },
                         }
                       : undefined

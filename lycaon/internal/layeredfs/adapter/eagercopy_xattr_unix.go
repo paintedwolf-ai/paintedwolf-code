@@ -32,3 +32,10 @@ func writePathXattrs(p string, xattrs map[string][]byte) error {
 	}
 	return nil
 }
+
+func removePathXattr(p, name string) error {
+	if err := unix.Lremovexattr(p, name); err != nil {
+		return fmt.Errorf("remove xattr %q on %q: %w", name, p, err)
+	}
+	return nil
+}

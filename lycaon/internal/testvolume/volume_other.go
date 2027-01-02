@@ -16,3 +16,5 @@ func sharedVolume(t *testing.T, kind Kind) (*Volume, bool) {
 }
 
 func sweepStrays() {}
+
+func closeShared() {}

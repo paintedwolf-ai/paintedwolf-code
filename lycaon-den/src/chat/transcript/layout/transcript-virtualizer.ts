@@ -142,6 +142,7 @@ export type MeasuredTranscriptVirtualizer = TranscriptVirtualizer & {
   resizeItems: (sizes: readonly RowSize[]) => void;
   runway: () => TranscriptRunwayState;
   prepareLanding: (targetOffsetPx: number) => void;
+  clearLanding: () => void;
   residentExtent: () => { startPx: number; endPx: number };
   rowRangeWithin: (
     topPx: number,
@@ -637,6 +638,10 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
       opts.originPx?.() ?? 0,
       residentHeight(),
     );
+  };
+  virtualizer.clearLanding = () => {
+    pendingLanding = undefined;
+    runwayBudget.clearLanding();
   };
   virtualizer.residentExtent = () => {
     virtualizer.getVirtualItemForOffset(0);

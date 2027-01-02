@@ -19,7 +19,7 @@ func Open(_ string) (*Library, error) {
 	return nil, &UnsupportedCapabilityError{
 		GOOS:   runtime.GOOS,
 		GOARCH: runtime.GOARCH,
-		Reason: "native AOT engine loader requires CGO_ENABLED=1 on darwin/arm64 or linux/amd64",
+		Reason: supportedPlatformsReason(),
 	}
 }
 

@@ -107,6 +107,67 @@ def current_project(ui, project):
     raise CaseUnavailable('live reconnect requires one visible installed desktop frame')
 
 
+TRANSCRIPT_CONTAINER_NAME = 'Conversation'
+
+
+def _visible_conversation_text(ui, deadline: float) -> str:
+    frames = [node for _, node in ui.windows(deadline) if node.getRole() == ui.api.ROLE_FRAME]
+    if len(frames) != 1:
+        raise CaseUnavailable('live reconnect requires one visible installed desktop frame')
+    transcripts = [
+        node for node in ui.descendants(frames[0], deadline)
+        if ui.visible(node) and (getattr(node, 'name', '') or '').strip() == TRANSCRIPT_CONTAINER_NAME
+    ]
+    if len(transcripts) != 1:
+        raise CaseUnavailable('live reconnect requires one visible Conversation transcript container')
+    transcript = transcripts[0]
+    chunks: list[str] = []
+    for node in ui.descendants(transcript, deadline):
+        if node is transcript or not ui.visible(node):
+            continue
+        text = ''
+        try:
+            text_iface = node.queryText()
+            if text_iface is not None:
+                text = text_iface.getText(0, -1) or ''
+        except Exception:
+            text = ''
+        if not text:
+            text = getattr(node, 'name', '') or ''
+        if not text or '\ufffc' in text:
+            continue
+        chunks.append(text)
+    return '\n'.join(chunks)
+
+
+def wait_visible_markers(ui, before: str, after: str, timeout: float = 15) -> dict:
+    """Require both streamed markers to appear in the visible conversation once and in order."""
+    first, second = before.strip(), after.strip()
+    deadline = time.monotonic() + timeout
+    last_counts = (0, 0)
+    while time.monotonic() < deadline:
+        try:
+            text = _visible_conversation_text(ui, deadline)
+        except Exception as error:
+            if not retry_inventory(ui.app, error):
+                raise
+            time.sleep(.1)
+            continue
+        first_count = text.count(first)
+        second_count = text.count(second)
+        last_counts = (first_count, second_count)
+        if second_count > 1:
+            raise CaseFailed('the reopened live stream duplicated the second marker in the conversation')
+        if first_count == 1 and second_count == 1:
+            if text.index(first) < text.index(second):
+                return {'first_marker_count': 1, 'second_marker_count': 1, 'ordered': True}
+            raise CaseFailed('the reopened live stream displayed markers out of order in the conversation')
+        time.sleep(.1)
+    raise CaseFailed(
+        f'the reopened live stream did not display both markers once and in order: counts={last_counts}'
+    )
+
+
 def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
     project_id, session_id = turn.observations['project_id'], turn.session_id
     route_capture = Path.home() / '.config/paintedwolf/debug/latest/http-requests.jsonl'
@@ -136,10 +197,12 @@ def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
                     provider.reconnected.set()
                     if not provider.second_flushed.wait(15):
                         raise CaseUnavailable('fixture did not flush the second streamed response')
+            stage = 'visible reopened stream markers'
             current_project(ui, turn.project)
+            markers = wait_visible_markers(ui, provider.before, provider.after)
             return {'via': 'native_project_switch', 'other_project_id': other.observations['project_id'],
                     'same_busy_session': True, 'live_stream_reopened_before_completion': True,
-                    'session_stream_requests': spans}
+                    'visible_markers': markers, 'session_stream_requests': spans}
     except CaseUnavailable as error:
         with provider.lock:
             requests = len(provider.observations)

@@ -487,17 +487,30 @@ describe("TabBar", () => {
     const onOpenChange = vi.fn();
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-progress");
-    dragRail(chip.parentElement as HTMLElement, 30);
-    click(chip);
+    dragRail(chip, 30);
+    fireEvent.click(chip, { detail: 1 });
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["keyboard activation of the dragged tab", "tab-progress", "tab-progress", 0, "progress"],
+    ["a click on another tab", "tab-progress", "tab-git", 1, "git"],
+    ["a click after a drag from blank rail space", null, "tab-progress", 1, "progress"],
+  ])("a drag without a trailing click keeps %s", (_label, dragFrom, target, detail, opened) => {
+    const onOpenChange = vi.fn();
+    render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
+    const chip = screen.getByTestId(target);
+    dragRail(dragFrom ? screen.getByTestId(dragFrom) : (chip.parentElement as HTMLElement), 30);
+    fireEvent.click(chip, { detail });
+    expect(onOpenChange).toHaveBeenCalledWith(opened);
   });
 
   it("a tap on a chip (no drag) still selects it under custom chrome", () => {
     const onOpenChange = vi.fn();
     render(() => <TabBar tabs={tabs} open={null} onOpenChange={onOpenChange} />);
     const chip = screen.getByTestId("tab-git");
-    dragRail(chip.parentElement as HTMLElement, 0);
-    click(chip);
+    dragRail(chip, 0);
+    fireEvent.click(chip, { detail: 1 });
     expect(onOpenChange).toHaveBeenCalledWith("git");
   });
 
@@ -662,5 +675,28 @@ describe("TabBar in a stage title bar", () => {
     expect(conversationPanel.id).not.toBe(stagePanel.id);
     expect(screen.getByTestId("tab-git").getAttribute("aria-controls")).toBe(conversationPanel.id);
     expect(screen.getByTestId("stage-tab-git").getAttribute("aria-controls")).toBe(stagePanel.id);
+  });
+
+  it("ignores a late layout measurement frame after rapid close", () => {
+    stubResizeObserver();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const onPanelHeightChange = vi.fn();
+    render(() => <TabBar tabs={tabs} onPanelHeightChange={onPanelHeightChange} />);
+    click(screen.getByTestId("tab-progress"));
+    const clip = mockOpenPanelHeight(180);
+    click(screen.getByTestId("tab-progress"));
+    onPanelHeightChange.mockClear();
+
+    while (frames.length > 0) {
+      const next = frames.shift()!;
+      next(16);
+    }
+
+    expect(onPanelHeightChange).not.toHaveBeenCalled();
+    expect(clip.style.height).toBe("0px");
   });
 });

@@ -1,6 +1,7 @@
 import type { Message, MessageEvent } from "../../../api/types.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import { reconcilePendingOnUserRow } from "../../send/pending-sends.ts";
+import { recordPromptMessageEchoes } from "../../send/prompt-receipt-retry.ts";
 import { llmTurnFor } from "../../session/session-activity.ts";
 import { rememberSessionChatFromStore } from "../../session/session-chat-cache.ts";
 import { syncWorkerFromTaskToolMessage } from "../../worker/workers-model.ts";
@@ -17,6 +18,9 @@ export function applyMessageEvent(appStore: AppStore, event: MessageEvent): bool
   const sessionId = event.session_id?.trim();
   const row = event.message;
   if (!sessionId || !row?.id?.trim()) return false;
+
+  // Record echoes even for closed or hydrating chats so pending/kept prompts retire.
+  recordPromptMessageEchoes(appStore, sessionId, [row.id]);
 
   if (hydrationBlocksParentEvent(appStore, sessionId)) {
     appStore.actions.bufferHydrationMessageEvent(event);

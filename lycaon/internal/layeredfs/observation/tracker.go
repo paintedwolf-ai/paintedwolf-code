@@ -11,11 +11,12 @@ import (
 
 // TrackerConfig configures a visibility, cache coherence, and source observation Tracker.
 type TrackerConfig struct {
-	ViewID string
-	Facts  VisibilityFacts
-	Core   *layeredfs.Core
-	Roots  []layeredfs.RootSpec
-	Clock  func() time.Time
+	ViewID     string
+	Facts      VisibilityFacts
+	Core       *layeredfs.Core
+	Roots      []layeredfs.RootSpec
+	Clock      func() time.Time
+	WatchEpoch func(rootID, trunkPath string) WatchEpoch
 }
 
 type recordedTrunkState struct {
@@ -37,11 +38,13 @@ type obsState struct {
 }
 
 type coherenceState struct {
-	trunkState     map[layeredfs.QualifiedPath]recordedTrunkState
-	staleObsIDs    map[string]string
-	pendingNotice  map[layeredfs.QualifiedPath]struct{}
-	pendingObsRefs map[string]struct{}
-	overflowByRoot map[string][]string
+	trunkState            map[layeredfs.QualifiedPath]recordedTrunkState
+	staleObsIDs           map[string]string
+	pendingNotice         map[layeredfs.QualifiedPath]struct{}
+	pendingObsRefs        map[string]struct{}
+	overflowGenByRoot     map[string]uint64
+	openingEpochByRoot    map[string]WatchEpoch
+	pendingOverflowByRoot map[string][]string
 }
 
 // CoherenceTracker provides trunk change and invalidation methods on a Tracker.
@@ -61,6 +64,7 @@ type Tracker struct {
 	core              *layeredfs.Core
 	rootsByID         map[string]layeredfs.RootSpec
 	clock             func() time.Time
+	watchEpoch        func(rootID, trunkPath string) WatchEpoch
 	store             obsState
 	coherence         coherenceState
 	invalidationSinks []InvalidationSink
@@ -90,11 +94,12 @@ func NewTracker(cfg TrackerConfig) (*Tracker, error) {
 		}
 	}
 	t := &Tracker{
-		viewID:    cfg.ViewID,
-		facts:     facts,
-		core:      cfg.Core,
-		rootsByID: rootsByID,
-		clock:     clock,
+		viewID:     cfg.ViewID,
+		facts:      facts,
+		core:       cfg.Core,
+		rootsByID:  rootsByID,
+		clock:      clock,
+		watchEpoch: cfg.WatchEpoch,
 		store: obsState{
 			sourceGen:       1,
 			rootGens:        rootGens,
@@ -103,11 +108,13 @@ func NewTracker(cfg TrackerConfig) (*Tracker, error) {
 			negativeLookups: make(map[layeredfs.QualifiedPath]uint64),
 		},
 		coherence: coherenceState{
-			trunkState:     make(map[layeredfs.QualifiedPath]recordedTrunkState),
-			staleObsIDs:    make(map[string]string),
-			pendingNotice:  make(map[layeredfs.QualifiedPath]struct{}),
-			pendingObsRefs: make(map[string]struct{}),
-			overflowByRoot: make(map[string][]string),
+			trunkState:            make(map[layeredfs.QualifiedPath]recordedTrunkState),
+			staleObsIDs:           make(map[string]string),
+			pendingNotice:         make(map[layeredfs.QualifiedPath]struct{}),
+			pendingObsRefs:        make(map[string]struct{}),
+			overflowGenByRoot:     make(map[string]uint64),
+			openingEpochByRoot:    make(map[string]WatchEpoch),
+			pendingOverflowByRoot: make(map[string][]string),
 		},
 	}
 	t.CoherenceTracker.tr = t
@@ -171,6 +178,18 @@ func (t *Tracker) RegisterInvalidationSink(sink InvalidationSink) {
 	t.invalidationSinks = append(t.invalidationSinks, sink)
 }
 
+// WatchEpochForRoot implements layeredfs.WatchEpochSnapshotting so readers can
+// capture the root's watch epoch when a read begins, before it finishes.
+func (t *Tracker) WatchEpochForRoot(rootID string) (string, uint64) {
+	if t == nil {
+		return "", 0
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	ep := watchEpochLocked(t, rootID)
+	return ep.BootID, ep.Value
+}
+
 // RecordObservation implements layeredfs.ObservationSink for server/core filesystem requests.
 func (t *Tracker) RecordObservation(ev layeredfs.ObservationEvent) {
 	_ = t.RecordServerFSObservation(ev)
@@ -197,6 +216,12 @@ func (t *Tracker) RecordNegativeLookup(qpath layeredfs.QualifiedPath) {
 
 // ObserveLookupResult records either a negative lookup on fs.ErrNotExist or a positive lookup observation.
 func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layeredfs.EntryAttr, err error) {
+	t.ObserveLookupResultWithEpoch(qpath, attr, err, "", 0, false)
+}
+
+// ObserveLookupResultWithEpoch records a lookup result attributed to the watch
+// epoch captured before the lookup access began.
+func (t *Tracker) ObserveLookupResultWithEpoch(qpath layeredfs.QualifiedPath, attr layeredfs.EntryAttr, err error, bootID string, value uint64, hasEpoch bool) {
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			t.RecordNegativeLookup(qpath)
@@ -204,14 +229,17 @@ func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layere
 		return
 	}
 	t.RecordServerFSObservation(layeredfs.ObservationEvent{
-		ViewID:     t.viewID,
-		Path:       qpath,
-		Layer:      attr.Layer,
-		NodeID:     attr.NodeID,
-		Generation: attr.Generation,
-		Kind:       layeredfs.ObserveLookup,
-		Size:       attr.Size,
-		ModTimeNS:  attr.ModTime.UnixNano(),
+		ViewID:           t.viewID,
+		Path:             qpath,
+		Layer:            attr.Layer,
+		NodeID:           attr.NodeID,
+		Generation:       attr.Generation,
+		Kind:             layeredfs.ObserveLookup,
+		Size:             attr.Size,
+		ModTimeNS:        attr.ModTime.UnixNano(),
+		WatchEpochBootID: bootID,
+		WatchEpochValue:  value,
+		HasWatchEpoch:    hasEpoch,
 	})
 }
 

@@ -211,6 +211,43 @@ func TestPromptPendingChangesDeliverBeforeTheirDebounce(t *testing.T) {
 	})
 }
 
+func TestSessionOlderLifecycleDoesNotSuppressNextTransition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewMemoryHub()
+		ch, unsub, err := hub.Subscribe(t.Context(), Subscription{Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003", Viewer: testutil.HostOwner()})
+		testutil.FailErr(t, "subscribe", err)
+		defer unsub()
+
+		publishSessionLifecycle(t, hub, 2, api.SessionStatusIdle, "")
+		synctest.Wait()
+		if env := receiveNow(t, ch); env.EntityRevision != 2 {
+			t.Fatalf("first revision = %d, want 2", env.EntityRevision)
+		}
+
+		// An out-of-order older busy (rev 1) must not overwrite stored idle state (rev 2).
+		publishSessionLifecycle(t, hub, 1, api.SessionStatusBusy, "")
+		synctest.Wait()
+		// Drain if an implementation delivered the stale event; we check rev 3 goes out immediately.
+		for {
+			select {
+			case env := <-ch:
+				if env.EntityRevision == 1 {
+					continue
+				}
+				t.Fatalf("unexpected revision %d before rev 3", env.EntityRevision)
+			default:
+				goto sendRev3
+			}
+		}
+	sendRev3:
+		publishSessionLifecycle(t, hub, 3, api.SessionStatusBusy, "")
+		synctest.Wait()
+		if env := receiveNow(t, ch); env.EntityRevision != 3 {
+			t.Fatalf("busy revision = %d, want 3 immediately without debounce", env.EntityRevision)
+		}
+	})
+}
+
 func receiveNow(t *testing.T, ch <-chan api.EventEnvelope) api.EventEnvelope {
 	t.Helper()
 	select {

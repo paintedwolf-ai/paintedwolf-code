@@ -84,4 +84,34 @@ describe("case conversion selections", () => {
     expect(state.doc.toString()).toBe("i̇");
     expect(state.selection.main.to).toBe(2);
   });
+
+  it("combines multiple cursors inside the same word into one replacement", () => {
+    const state = run(
+      toUpperCase,
+      "hello world",
+      EditorSelection.create([
+        EditorSelection.cursor(1),
+        EditorSelection.cursor(4),
+      ], 1),
+    );
+    expect(state.doc.toString()).toBe("HELLO world");
+    expect(state.selection.ranges.map(({ from, to }) => [from, to])).toEqual([
+      [0, 5],
+    ]);
+  });
+
+  it("orders expanded word ranges before merging when a caret follows a partial selection in the same word", () => {
+    const state = run(
+      toUpperCase,
+      "hello",
+      EditorSelection.create([
+        EditorSelection.range(2, 3),
+        EditorSelection.cursor(4),
+      ], 1),
+    );
+    expect(state.doc.toString()).toBe("HELLO");
+    expect(state.selection.ranges.map(({ from, to }) => [from, to])).toEqual([
+      [0, 5],
+    ]);
+  });
 });

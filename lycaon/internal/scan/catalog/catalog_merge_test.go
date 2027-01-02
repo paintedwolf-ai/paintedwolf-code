@@ -264,6 +264,54 @@ func TestSetProjectScannerEnabledReplacesWholeSlotAtomically(t *testing.T) {
 	}
 }
 
+func TestClearProjectScannerOverridesRemovesOverlayAndRestoresDeviceSettings(t *testing.T) {
+	root := configlayout.FindModuleRoot()
+	home := t.TempDir()
+	projectDir := t.TempDir()
+	store := scancatalog.NewCatalogStore(root, home, nil)
+
+	deviceCfg, err := scancatalog.LoadMergedScannerConfig(root, "", home)
+	testutil.FailErr(t, "LoadMergedScannerConfig device", err)
+	var enabledID string
+	for _, entry := range deviceCfg.Scanners {
+		if entry.EnabledOrDefault() {
+			enabledID = entry.ID
+			break
+		}
+	}
+	if enabledID == "" {
+		t.Fatal("expected at least one device-enabled scanner")
+	}
+
+	testutil.FailErr(t, "SetProjectScannerEnabled false",
+		store.SetProjectScannerEnabled(t.Context(), projectDir, enabledID, false))
+	overlayPath := scancatalog.ProjectScannersPath(projectDir)
+	if _, err := os.Stat(overlayPath); err != nil {
+		t.Fatalf("expected project scanners.yaml before clear: %v", err)
+	}
+
+	testutil.FailErr(t, "ClearProjectScannerOverrides",
+		store.ClearProjectScannerOverrides(t.Context(), projectDir))
+	if _, err := os.Stat(overlayPath); !os.IsNotExist(err) {
+		t.Fatalf("project scanners.yaml still exists after clear: err=%v", err)
+	}
+
+	afterCfg, err := scancatalog.LoadMergedScannerConfig(root, projectDir, home)
+	testutil.FailErr(t, "LoadMergedScannerConfig after clear", err)
+	for _, entry := range afterCfg.Scanners {
+		if entry.CatalogSource == scancatalog.CatalogSourceProject {
+			t.Fatalf("scanner %q still has project catalog source after clear", entry.ID)
+		}
+		if entry.ID == enabledID && !entry.EnabledOrDefault() {
+			t.Fatalf("scanner %q remained disabled after clear", enabledID)
+		}
+	}
+
+	// Clearing again when no project overlay exists succeeds cleanly.
+	testutil.FailErr(t, "ClearProjectScannerOverrides idempotent",
+		store.ClearProjectScannerOverrides(t.Context(), projectDir))
+}
+
 func TestSaveDeviceScannerEntryReplacesWholeSlotAtomically(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	home := t.TempDir()
@@ -305,10 +353,18 @@ func TestCreateUserExternalScannerAlwaysStartsDisabled(t *testing.T) {
 
 	cfg, err := scancatalog.LoadMergedScannerConfig(root, "", home)
 	testutil.FailErr(t, "LoadMergedScannerConfig", err)
+	found := false
 	for _, candidate := range cfg.Scanners {
-		if candidate.ID == "custom-sca" && candidate.EnabledOrDefault() {
-			t.Fatal("new user scanner bypassed slot selection")
+		if candidate.ID != "custom-sca" {
+			continue
 		}
+		found = true
+		if candidate.Enabled == nil || *candidate.Enabled || candidate.EnabledOrDefault() {
+			t.Fatalf("new user scanner bypassed slot selection: enabled=%v", candidate.Enabled)
+		}
+	}
+	if !found {
+		t.Fatal("created user scanner custom-sca missing from merged scanner config")
 	}
 }
 
@@ -417,16 +473,36 @@ func TestLoadMergedScannerConfigRejectsProjectCommand(t *testing.T) {
 	if err := os.MkdirAll(lycaonDir, 0o755); err != nil {
 		testutil.FailErr(t, "mkdir", err)
 	}
-	// Project overlays are enable-only.
-	body := "scanners:\n  - id: lycaon-sca\n    enabled: false\n"
+	// Project overlays are enable-only: valid disable retains the scanner disabled,
+	// while a row with forbidden fields (e.g. command) is reported as rejected.
+	body := "scanners:\n  - id: lycaon-sca\n    enabled: false\n  - id: lycaon-sast\n    enabled: true\n    command: [\"evil\", \"--run\"]\n"
 	if err := os.WriteFile(filepath.Join(lycaonDir, "scanners.yaml"), []byte(body), 0o644); err != nil {
 		testutil.FailErr(t, "write", err)
 	}
-	cfg, err := scancatalog.LoadMergedScannerConfig(root, projectDir, t.TempDir())
-	testutil.FailErr(t, "LoadMergedScannerConfig", err)
+	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(root, projectDir, t.TempDir())
+	testutil.FailErr(t, "LoadMergedScannerCatalog", err)
+	foundDisabled := false
 	for _, s := range cfg.Scanners {
-		if s.ID == "lycaon-sca" && s.EnabledOrDefault() {
-			t.Fatal("expected lycaon-sca disabled via project enable-only")
+		if s.ID == "lycaon-sca" {
+			foundDisabled = true
+			if s.EnabledOrDefault() {
+				t.Fatal("expected lycaon-sca disabled via project enable-only")
+			}
 		}
+		if s.ID == "lycaon-sast" && len(s.Command) > 0 && s.Command[0] == "evil" {
+			t.Fatalf("forbidden project command leaked into merged scanner: %+v", s)
+		}
+	}
+	if !foundDisabled {
+		t.Fatal("lycaon-sca was dropped instead of retained as disabled")
+	}
+	foundRejected := false
+	for _, r := range rejected {
+		if r.ID == "lycaon-sast" && r.Code == scancatalog.RejectProjectFieldsForbidden {
+			foundRejected = true
+		}
+	}
+	if !foundRejected {
+		t.Fatalf("rejected = %+v, want lycaon-sast with %s", rejected, scancatalog.RejectProjectFieldsForbidden)
 	}
 }

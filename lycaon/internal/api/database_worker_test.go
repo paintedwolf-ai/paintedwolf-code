@@ -3,17 +3,21 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -84,9 +88,10 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	ambient := sandbox.WithActorScope(ctx, e.sessionID, "parent", "old-job")
 	rows, _ := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
 	rows = host.Workspace.ProjectDatabases(ambient, sess.ID, profile, rows)
-	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, sess.WorkspaceRootID)
-	host.Workspace.RefreshDatabaseRows(ambient, sess.ID, profile, kick)
-	for _, projection := range [][]map[string]any{rows, kick["after"].([]map[string]any)} {
+	notice := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, sess.WorkspaceRootID)
+	delivered := deliverRootsKick(ambient, t, host, sess.ID, profile, notice)
+	host.Workspace.RefreshDatabaseRows(ambient, sess.ID, profile, notice)
+	for _, projection := range [][]map[string]any{rows, notice["after"].([]map[string]any), delivered} {
 		if len(projection) != 1 {
 			t.Fatalf("worker rows %+v", projection)
 		}
@@ -109,8 +114,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
 	testutil.FailErr(t, "replacement", err)
 	denied(ctx)
-	host.Workspace.RefreshDatabaseRows(active, sess.ID, profile, kick)
-	if _, ok := kick["after"].([]map[string]any)[0]["database_candidate"]; ok {
+	host.Workspace.RefreshDatabaseRows(active, sess.ID, profile, notice)
+	if _, ok := notice["after"].([]map[string]any)[0]["database_candidate"]; ok {
 		t.Fatal("stale worker kick retained a binding")
 	}
 	_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
@@ -124,6 +129,43 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
 		t.Fatal("replacement reused old authority")
 	}
+}
+
+// deliverRootsKick queues a folder notice in the host's own kick queue and
+// returns the folder rows its template receives at delivery.
+func deliverRootsKick(ctx context.Context, t *testing.T, host *session.Host, sessionID, profile string, data map[string]any) []map[string]any {
+	t.Helper()
+	engine := &kickDataEngine{PromptTemplateEngine: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})}
+	host.SetPromptEngine(engine)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{ProfileID: profile, Declared: true})
+	testutil.FailErr(t, "reader", err)
+	kicks := host.Coordinator.Runtime.Kicks()
+	kicks.QueueDeferred(sessionID, "coordinator-roots-changed", kick.WithTemplateTarget(kick.PartsInstruction), kick.WithCurrentRoots(), kick.WithVars(data))
+	kicks.TakePendingKickIDUnless(sessionID, nil)
+	_, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, kick.CoordinatorKickRenderContext{Reader: reader})
+	testutil.FailErr(t, "render folder notice", err)
+	if !ok {
+		t.Fatal("folder notice was not delivered")
+	}
+	kicks.AckPendingNudge(sessionID, lease)
+	return engine.after
+}
+
+type kickDataEngine struct {
+	prompts.PromptTemplateEngine
+	after []map[string]any
+}
+
+func (e *kickDataEngine) RenderKick(ctx context.Context, reader prompts.Reader, name string, data map[string]any) (string, error) {
+	// The engine projects the rows it is given in place.
+	after, _ := data["after"].([]map[string]any)
+	e.after = make([]map[string]any, len(after))
+	for i, row := range after {
+		e.after[i] = maps.Clone(row)
+	}
+	return e.PromptTemplateEngine.RenderKick(ctx, reader, name, data)
 }
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }

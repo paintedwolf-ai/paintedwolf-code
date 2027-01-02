@@ -10,8 +10,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,6 +78,11 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		t.Fatalf("expected coordinator-security-challenge for 2.0.0, got %+v", binding200)
 	}
 
+	// Session Live: no active workflow run, so GateObligations selects the live catalog.
+	dirLive := h.ProjectDir(t, "security-survey-live")
+	sessLive, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dirLive)
+	testutil.FailErr(t, "create live session", err)
+
 	// Each run resolves its own sealed archive key.
 	active100, ok := h.Workflows.Manager.Policy.ActiveManifest(ctx, sessA.ID)
 	if !ok || active100.Archive != "security-survey/1.0.0" {
@@ -85,32 +93,51 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		t.Fatalf("2.0.0 run archive = %+v, want security-survey/2.0.0", active200)
 	}
 
-	catalog, err := feedback.LoadGateFeedbackCatalog()
-	testutil.FailErr(t, "LoadGateFeedbackCatalog", err)
-	cat100 := catalog.WithWorkflowArchive(active100.Archive)
-	cat200 := catalog.WithWorkflowArchive(active200.Archive)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	plan := toolsurface.Compile([]string{"command", "summarize", "recall"}, nil)
+	noTaskReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: "worker_readonly",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	testutil.FailErr(t, "build no-task reader", err)
+	heldTaskReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Declared:  true,
+	})
+	testutil.FailErr(t, "build held-task reader", err)
 
 	const leaf = "evidence_passed:survey_challenged"
-	noTask := feedback.WithReaderFacts(nil, map[string]any{"profile_has_task": false})
-	heldTask := feedback.WithReaderFacts(nil, map[string]any{"profile_has_task": true})
+	frame := inject.CoordinatorTurnFrame{}
+	frame.RunContext.FailedLeaves = []string{leaf}
 
-	project := func(label string, cat *feedback.GateFeedbackCatalog, extras map[string]any) []string {
+	project := func(label, sessionID string, reader prompts.Reader) []string {
 		t.Helper()
-		obs := cat.ProjectObligations(ctx, []string{leaf}, "", extras)
+		obs, err := h.Sessions.Manager.Coordinator.Guidance.GateObligations(ctx, sessionID, frame, reader)
+		testutil.FailErr(t, label, err)
 		if len(obs) != 1 || obs[0].ID != leaf || len(obs[0].Satisfy) == 0 {
 			t.Fatalf("%s: expected single nonempty obligation %q, got %+v", label, leaf, obs)
 		}
 		return obs[0].Satisfy
 	}
 
-	// Exercise A -> B -> live -> A across task capability variation without prose matching.
-	steps100NoTask := project("1.0.0 no-task", cat100, noTask)
-	steps100Held := project("1.0.0 held-task", cat100, heldTask)
-	steps200NoTask := project("2.0.0 no-task", cat200, noTask)
-	steps200Held := project("2.0.0 held-task", cat200, heldTask)
-	stepsLiveNoTask := project("live no-task", catalog, noTask)
-	stepsLiveHeld := project("live held-task", catalog, heldTask)
-	steps100Again := project("1.0.0 repeat", cat100, noTask)
+	// Exercise A -> B -> live -> A through the real GateObligations archive selection path.
+	steps100NoTask := project("1.0.0 no-task", sessA.ID, noTaskReader)
+	steps100Held := project("1.0.0 held-task", sessA.ID, heldTaskReader)
+	steps200NoTask := project("2.0.0 no-task", sessB.ID, noTaskReader)
+	steps200Held := project("2.0.0 held-task", sessB.ID, heldTaskReader)
+	stepsLiveNoTask := project("live no-task", sessLive.ID, noTaskReader)
+	stepsLiveHeld := project("live held-task", sessLive.ID, heldTaskReader)
+	steps100Again := project("1.0.0 repeat", sessA.ID, noTaskReader)
 
 	// Both sealed archives remain unconditional across task capability variation, while live branches on it.
 	if !slices.Equal(steps100NoTask, steps100Held) {

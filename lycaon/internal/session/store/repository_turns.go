@@ -23,6 +23,7 @@ type TurnRepository interface {
 	LatestCompletedTurnOutcome(ctx context.Context, sessionID string) (string, time.Time, error)
 	LatestTurnHeadState(ctx context.Context, sessionID string) (TurnHeadState, error)
 	ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error)
+	ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)
 	MarkModelOutputProjected(ctx context.Context, outputID string) error

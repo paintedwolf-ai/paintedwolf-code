@@ -1,9 +1,13 @@
 package commandprogram
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // TestBB10I12PublicationFollowsProducerEligibility verifies BB10 I12 across
@@ -119,15 +123,19 @@ func TestBB10I12PublicationFollowsProducerEligibility(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			var out ProgramOutcome
+			var runErr error
 			go func() {
 				defer close(done)
-				out, _ = f.run(t, ctx, "echo early > prior; { sleep 10 | cat; } > out")
+				out, runErr = f.run(t, ctx, "echo early > prior; { sleep 10 | cat; } > out")
 			}()
 			for seen := 0; seen < 3; seen++ {
 				<-f.log.started
 			}
 			cancel()
 			<-done
+			if !errors.Is(runErr, context.Canceled) || out.Stop == nil || out.Stop.Kind != StopInterrupted {
+				t.Fatalf("expected cancellation stop, got outcome=%+v err=%v", out, runErr)
+			}
 			if f.publication.published["out"] != "seed\n" {
 				t.Fatalf("canceled producer published out=%q (outcome=%+v)", f.publication.published["out"], out)
 			}
@@ -140,8 +148,9 @@ func TestBB10I12PublicationFollowsProducerEligibility(t *testing.T) {
 			f := newEvalFixture(t)
 			f.publication.published = map[string]string{"out": "seed\n"}
 			out, err := f.run(t, t.Context(), "echo early > prior; { cat --unknown-i12-flag | cat; } > out")
-			if err == nil && out.Stop == nil {
-				t.Fatalf("expected typed refusal, got outcome=%+v", out)
+			var argvErr *ArgvError
+			if !errors.As(err, &argvErr) || argvErr.Code != policycode.CommandOptionUnsupported || out.Stop == nil {
+				t.Fatalf("expected typed option refusal, got outcome=%+v err=%v", out, err)
 			}
 			if f.publication.published["out"] != "seed\n" {
 				t.Fatalf("refused producer mutated out=%q", f.publication.published["out"])
@@ -178,10 +187,126 @@ func assertI12SameVisibleStatus(t *testing.T) {
 		t.Fatalf("control mismatch: stdout=(%q,%q) status=(%d,%d)",
 			eligibleFix.stdout.String(), ineligibleFix.stdout.String(), eligibleOut.Status, ineligibleOut.Status)
 	}
-	if eligibleFix.publication.published["out"] != "" || slices.Contains(eligibleFix.publication.abandoned, "out") {
+	if val, ok := eligibleFix.publication.published["out"]; !ok || val != "" || slices.Contains(eligibleFix.publication.abandoned, "out") {
 		t.Fatalf("eligible control did not publish empty result: pub=%v abandoned=%v", eligibleFix.publication.published, eligibleFix.publication.abandoned)
 	}
 	if ineligibleFix.publication.published["out"] != "seed\n" || !slices.Contains(ineligibleFix.publication.abandoned, "out") {
 		t.Fatalf("ineligible case did not preserve seed: pub=%v abandoned=%v", ineligibleFix.publication.published, ineligibleFix.publication.abandoned)
 	}
+}
+
+func TestNestedRedirectIneligibilityBlocksOuterPublication(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name:   "group",
+			script: "{ fail 1 | cat > inner1; echo ok > inner2; } > out",
+		},
+		{
+			name:   "group_plain_redirect",
+			script: "{ fail 1 > inner1; echo ok > inner2; } > out",
+		},
+		{
+			name:   "function",
+			script: "run_inner() { fail 1 | cat > inner1; echo ok > inner2; }; run_inner > out",
+		},
+		{
+			name:   "loop_first_round_ineligible",
+			script: `for i in 1 2; do case "$i" in 1) fail 1 | cat > inner1;; 2) echo ok > inner2;; esac; done > out`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEvalFixture(t)
+			f.publication.published = map[string]string{"out": "seed\n"}
+			out, err := f.run(t, t.Context(), tc.script)
+			if err != nil || out.Stop != nil {
+				t.Fatalf("outcome=%+v err=%v", out, err)
+			}
+			if f.publication.published["out"] != "seed\n" {
+				t.Fatalf("outer redirect published despite ineligible inner redirect: out=%q pub=%v abandoned=%v",
+					f.publication.published["out"], f.publication.published, f.publication.abandoned)
+			}
+			if !slices.Contains(f.publication.abandoned, "out") {
+				t.Fatalf("outer redirect not abandoned: abandoned=%v", f.publication.abandoned)
+			}
+		})
+	}
+
+	t.Run("all_eligible_nested_redirects_publish_outer", func(t *testing.T) {
+		f := newEvalFixture(t)
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "{ echo a > inner1; echo b > inner2; } > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		if val, ok := f.publication.published["out"]; !ok || val != "" || slices.Contains(f.publication.abandoned, "out") {
+			t.Fatalf("eligible outer redirect not published: pub=%v abandoned=%v", f.publication.published, f.publication.abandoned)
+		}
+	})
+}
+
+func TestAbandonedRedirectReportsReasonToStderr(t *testing.T) {
+	f := newEvalFixture(t)
+	var stderr bytes.Buffer
+	f.ports.Streams.Error = &stderr
+	f.publication.published = map[string]string{"out": "seed\n"}
+	out, err := f.run(t, t.Context(), "{ fail 1 || echo none; } > out")
+	if err != nil || out.Stop != nil || out.Status != 0 {
+		t.Fatalf("outcome=%+v err=%v", out, err)
+	}
+	if f.publication.published["out"] != "seed\n" || !slices.Contains(f.publication.abandoned, "out") {
+		t.Fatalf("expected out to remain seed and be abandoned: pub=%v abandoned=%v", f.publication.published, f.publication.abandoned)
+	}
+	want := "out was not written because fail ended with 1\n"
+	if got := stderr.String(); got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+
+	t.Run("substitution_names_inner_command", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "cat <(fail 1) > out")
+		if err != nil || out.Stop != nil {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "out was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("stays_on_program_error_stream_when_stderr_redirected", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.publication.published = map[string]string{"out": "seed\n"}
+		out, err := f.run(t, t.Context(), "{ fail 1 || echo none; } 2> err.txt > out")
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "err.txt was not written because fail ended with 1\nout was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("program stderr = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("escapes_control_characters_in_target", func(t *testing.T) {
+		f := newEvalFixture(t)
+		var errBuf bytes.Buffer
+		f.ports.Streams.Error = &errBuf
+		f.ports.ShellVariables = map[string]string{"target": "bad\nname\x1b"}
+		out, err := f.run(t, t.Context(), `{ fail 1 || echo none; } > "$target"`)
+		if err != nil || out.Stop != nil || out.Status != 0 {
+			t.Fatalf("outcome=%+v err=%v", out, err)
+		}
+		want := "bad\\nname\\x1b was not written because fail ended with 1\n"
+		if got := errBuf.String(); got != want {
+			t.Fatalf("stderr = %q, want %q", got, want)
+		}
+	})
 }

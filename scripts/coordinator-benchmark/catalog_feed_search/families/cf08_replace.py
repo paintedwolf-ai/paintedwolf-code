@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -22,6 +21,7 @@ from ..queries import CodeQuerySpec, ReplaceSpec
 from ..references import reference_replace
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from ..shrinker import FailingInstance, shrink_instance
+from .cf08_cli import parse_args, replay_command
 from .cf08_corpus import (
     DriftAction,
     FamilySummary,
@@ -32,7 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
-from harness_requests import editor_open_request, project_removal_request, source_restore_request, source_write_request
+from harness_requests import editor_open_request, settle_project_removal, source_restore_request, source_write_request
 
 
 class CF08SidecarRunner:
@@ -54,25 +54,36 @@ class CF08SidecarRunner:
         self._rg_bin = rg_bin
 
     def _remove_project(self, project_id: str) -> None:
+        assess = self._transport.request(
+            f"/v1/projects/{project_id}/removal-assessment", method="GET"
+        )
+        token = str(assess.get("assessment_token") or "")
+        if not token:
+            raise RuntimeError(f"project {project_id} removal assessment omitted assessment_token: {assess}")
+        receipt = settle_project_removal(self._transport.request, f"/v1/projects/{project_id}", assessment_token=token)
+        if receipt.get("project_state") != "deleted":
+            raise RuntimeError(f"project {project_id} was not removed: {receipt}")
+
+    def _safe_remove_project(self, project_id: str) -> str | None:
+        if not project_id:
+            return None
         try:
-            assess = self._transport.request(
-                f"/v1/projects/{project_id}/removal-assessment", method="GET"
-            )
-            token = str(assess.get("assessment_token") or "")
-            if token:
-                self._transport.request(
-                    f"/v1/projects/{project_id}/removals",
-                    project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
-                    method="POST",
-                )
-        except Exception:
-            pass
+            self._remove_project(project_id)
+            return None
+        except Exception as exc:
+            return f"project removal failed for {project_id}: {exc}"
 
     def _attach_settled(self, root_dir: Path, *, settle: bool = True) -> tuple[str, str]:
         project_id, root_ids = self._driver.attach_project([root_dir])
         root_id = root_ids[0] if root_ids else "root-0"
         if settle:
-            wait_catalog_settled(self._driver, project_id, root_id, max_wait_s=15.0, poll_interval_s=0.05)
+            settled, polls, summary = wait_catalog_settled(
+                self._driver, project_id, root_id, max_wait_s=15.0, poll_interval_s=0.05
+            )
+            if not settled:
+                raise TimeoutError(
+                    f"catalog did not settle for project={project_id} root={root_id} after {polls} polls: {summary}"
+                )
         return project_id, root_id
 
     def _person_write(self, project_id: str, root_id: str, rel_path: str, new_text: str) -> bool:
@@ -83,7 +94,7 @@ class CF08SidecarRunner:
         if not base_sha:
             return False
         self._transport.request(
-            f"/v1/projects/{project_id}/source",
+            f"/v1/projects/{project_id}/source?checkout_target=project",
             source_write_request(
                 operation_id=str(uuid.uuid4()), path=rel_path, root_id=root_id, content=new_text, encoding=enc,
                 base_sha256=base_sha,
@@ -135,6 +146,7 @@ class CF08SidecarRunner:
             mode = i % 3  # 0=ready, 1=limited (result_limit), 2=preparing_or_settled_contract
             case_dir = Path(tempfile.mkdtemp(prefix=f"r01_{i:03d}_", dir=str(self._work_root)))
             project_id = ""
+            failure_record: dict[str, object] | None = None
             try:
                 if mode == 0:
                     expect_match = i % 6 != 0
@@ -149,10 +161,7 @@ class CF08SidecarRunner:
                     issues = resp.get("issues") or []
                     want_len = 1 if expect_match else 0
                     if state != "ready" or len(issues) != 0 or len(files) != want_len:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "ready", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "ready", "resp": resp}
                 elif mode == 1:
                     # 5,010 matches in one file guarantees ReplaceMaxHunks (5,000) -> state=limited + result_limit.
                     (case_dir / "a_big.txt").write_bytes(("alpha " * 5010 + "\n").encode("utf-8"))
@@ -167,10 +176,7 @@ class CF08SidecarRunner:
                         if isinstance(iss, dict) and iss.get("reason"):
                             summary.record_gap(str(iss["reason"]))
                     if state != "limited" or not resp.get("truncated") or not issues:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "limited", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "limited", "resp": resp}
                 else:
                     # Attach without waiting and issue preview immediately; verify strict state invariants.
                     n_files = rng.randint(8, 20)
@@ -192,17 +198,22 @@ class CF08SidecarRunner:
                         or (state == "limited" and len(issues) > 0)
                     )
                     if not ok:
-                        summary.failed += 1
-                        summary.failures.append({"instance": i, "mode": "preparing_probe", "resp": resp})
-                    else:
-                        summary.passed += 1
+                        failure_record = {"instance": i, "mode": "preparing_probe", "resp": resp}
             except Exception as exc:
-                summary.failed += 1
-                summary.failures.append({"instance": i, "error": str(exc)})
+                failure_record = {"instance": i, "error": str(exc)}
             finally:
-                if project_id:
-                    self._remove_project(project_id)
+                removal_err = self._safe_remove_project(project_id)
                 shutil.rmtree(case_dir, ignore_errors=True)
+            if removal_err is not None:
+                if failure_record is None:
+                    failure_record = {"instance": i, "removal_error": removal_err}
+                else:
+                    failure_record["removal_error"] = removal_err
+            if failure_record is not None:
+                summary.failed += 1
+                summary.failures.append(failure_record)
+            else:
+                summary.passed += 1
 
         self._run_r01_edges(summary)
         return summary
@@ -220,20 +231,29 @@ class CF08SidecarRunner:
     def _r01_edge_empty_ready(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e01_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "a.txt").write_bytes(b"hello world\n")
             pid, _ = self._attach_settled(d)
             resp = self._preview_until_not_preparing(ReplaceSpec("no_match_xyz", "y"), pid)
             if resp.get("state") != "ready" or resp.get("files") or resp.get("issues"):
                 raise AssertionError(f"unexpected empty ready response: {resp}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_limited_selected_apply(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e02_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "a_first.txt").write_bytes(b"alpha one\n")
             (d / "z_huge.txt").write_bytes(("alpha " * 5010 + "\n").encode("utf-8"))
@@ -255,15 +275,23 @@ class CF08SidecarRunner:
             )
             if len(ans.files) != 1 or not ans.files[0].applied or (d / "a_first.txt").read_bytes() != b"beta one\n":
                 raise AssertionError(f"selected file from limited preview failed to apply: {ans}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_limited_unreadable_file(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e03_", dir=str(self._work_root)))
         unreadable = d / "locked.txt"
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "good.txt").write_bytes(b"alpha ok\n")
             unreadable.write_bytes(b"alpha locked\n")
@@ -284,16 +312,24 @@ class CF08SidecarRunner:
             )
             if len(ans.files) != 1 or not ans.files[0].applied or (d / "good.txt").read_bytes() != b"beta ok\n":
                 raise AssertionError(f"healthy file beside unreadable file failed to apply: {ans}")
+        except Exception as exc:
+            primary_err = exc
         finally:
             if unreadable.exists():
                 os.chmod(unreadable, 0o644)
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     def _r01_edge_input_change(self) -> None:
         d = Path(tempfile.mkdtemp(prefix="r01_e04_", dir=str(self._work_root)))
         pid = ""
+        primary_err: Exception | None = None
         try:
             (d / "swap.txt").write_bytes(b"alpha and beta\n")
             pid, _ = self._attach_settled(d)
@@ -304,10 +340,17 @@ class CF08SidecarRunner:
             h2 = (r2.get("files") or [{}])[0].get("hunks", [{}])[0]
             if "NEW_REPL" not in str(h2.get("after", "")) or "OLD_REPL" in str(h2.get("after", "")):
                 raise AssertionError(f"stale hunks leaked into second preview: {r2}")
+        except Exception as exc:
+            primary_err = exc
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(d, ignore_errors=True)
+        if primary_err is not None and removal_err is not None:
+            raise AssertionError(f"{primary_err}; {removal_err}") from primary_err
+        if primary_err is not None:
+            raise primary_err
+        if removal_err is not None:
+            raise RuntimeError(removal_err)
 
     # -------------------------------------------------------------------------
     # R02 · Revision guard (100 sidecar + 6 edges)
@@ -321,7 +364,9 @@ class CF08SidecarRunner:
     ) -> tuple[bool, str]:
         case_dir = Path(tempfile.mkdtemp(prefix="r02_", dir=str(self._work_root)))
         pid = ""
-        try:
+
+        def _body() -> tuple[bool, str]:
+            nonlocal pid
             materialize_tree(tree_spec, case_dir)
             ref_before = reference_replace(case_dir, spec, rg_bin=self._rg_bin, root_id="pending")
             pid, rid = self._attach_settled(case_dir)
@@ -341,6 +386,13 @@ class CF08SidecarRunner:
             preview = self._preview_until_not_preparing(spec, pid)
             if preview.get("state") != "ready":
                 return False, f"preview not ready: {preview}"
+            preview_items = [item for item in (preview.get("files") or []) if isinstance(item, dict)]
+            preview_keys = [
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
+                for item in preview_items
+            ]
+            if len(preview_keys) != len(set(preview_keys)) or set(preview_keys) != set(ref_map):
+                return False, f"preview (root, path) mismatch: got={sorted(preview_keys)} want={sorted(ref_map)}"
 
             drifted_keys: set[tuple[str, str]] = set()
             drifted_hashes: dict[tuple[str, str], str] = {}
@@ -385,12 +437,21 @@ class CF08SidecarRunner:
                 preview, query=spec.pattern, replacement=spec.replacement, origin_project_id=pid,
                 regex=spec.regex, case_sensitive=spec.case_sensitive, whole_word=spec.whole_word,
             )
+            answer_items = [item for item in (apply_resp.get("files") or []) if isinstance(item, dict)]
+            answer_keys = [
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./"))
+                for item in answer_items
+            ]
+            if len(answer_keys) != len(set(answer_keys)) or set(answer_keys) != set(ref_map):
+                return False, f"apply (root, path) mismatch: got={sorted(answer_keys)} want={sorted(ref_map)}"
 
-            for item in apply_resp.get("files") or []:
-                if not isinstance(item, dict):
-                    continue
-                rel = str(item.get("path") or "").removeprefix("./")
-                key = (rid, rel)
+            by_key = {
+                (str(item.get("root_id") or rid), str(item.get("path") or "").removeprefix("./")): item
+                for item in answer_items
+            }
+            for key, ref_res in ref_map.items():
+                item = by_key[key]
+                rel = key[1]
                 applied = bool(item.get("applied"))
                 skipped = bool(item.get("skipped"))
                 reason = str(item.get("reason") or "")
@@ -409,7 +470,7 @@ class CF08SidecarRunner:
                 else:
                     if not applied or skipped:
                         return False, f"unaffected {rel} not applied: {item}"
-                    if file_sha256(full) != ref_map[key].after_sha256:
+                    if not full.is_file() or file_sha256(full) != ref_res.after_sha256:
                         return False, f"unaffected {rel} hash mismatch after apply"
 
             for rel, want_sha in created_hashes.items():
@@ -418,10 +479,19 @@ class CF08SidecarRunner:
                     return False, f"post-preview file {rel} was modified or removed"
 
             return True, ""
+
+        try:
+            result = _body()
+        except Exception as exc:
+            result = (False, str(exc))
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason
 
     def run_r02(self, count: int = 100) -> FamilySummary:
         summary = FamilySummary("R02", "sidecar", self._base_seed, planned=count, edges_planned=6)
@@ -519,12 +589,19 @@ class CF08SidecarRunner:
             )
             res = check_replace(ref_map, answer)
             if res.verdict == Verdict.PASS:
-                return True, "", res.declared_gaps
-            return False, f"{res.reason} wrong={res.wrong_claims} extra={res.extra_claims} missing={res.missing_claims}", res.declared_gaps
+                result: tuple[bool, str, tuple[str, ...]] = (True, "", res.declared_gaps)
+            else:
+                result = (False, f"{res.reason} wrong={res.wrong_claims} extra={res.extra_claims} missing={res.missing_claims}", res.declared_gaps)
+        except Exception as exc:
+            result = (False, str(exc), ())
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason, gaps = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason, gaps
 
     def run_r03(self, count: int = 200) -> FamilySummary:
         summary = FamilySummary("R03", "sidecar", self._base_seed, planned=count, edges_planned=6)
@@ -628,7 +705,9 @@ class CF08SidecarRunner:
     ) -> tuple[bool, str]:
         case_dir = Path(tempfile.mkdtemp(prefix="r04_", dir=str(self._work_root)))
         pid = ""
-        try:
+
+        def _body() -> tuple[bool, str]:
+            nonlocal pid
             materialize_tree(tree_spec, case_dir)
             file_paths = tree_spec.file_paths()
             before_hashes = collect_disk_hashes(case_dir, file_paths)
@@ -666,15 +745,25 @@ class CF08SidecarRunner:
                 if got != ref.after_sha256:
                     return False, f"post-apply hash mismatch on {rel}: got={got} want={ref.after_sha256}"
 
-            # 2. Verify open draft documents reconciled per contract (reopen returns valid doc with updated base_sha256).
+            # 2. Verify open draft documents reconciled per contract (reopen preserves identity and updates base_sha256).
             for rel_path in open_drafts:
                 doc_after = self._transport.request(
-                    f"/v1/projects/{pid}/editor-documents",
+                    f"/v1/projects/{pid}/editor-documents?checkout_target=project",
                     editor_open_request(root_id=rid, path=rel_path, client_id="cfs-driver"),
                     method="POST",
                 )
-                if not doc_after.get("id") or not doc_after.get("file_id"):
-                    return False, f"open document lost identity for {rel_path}: {doc_after}"
+                opened = opened_docs[rel_path]
+                if (
+                    not doc_after.get("id")
+                    or not doc_after.get("file_id")
+                    or doc_after.get("id") != opened.get("id")
+                    or doc_after.get("file_id") != opened.get("file_id")
+                ):
+                    return False, f"open document identity mismatch for {rel_path}: before={opened} after={doc_after}"
+                want_base_sha = ref_raw[rel_path].after_sha256 if rel_path in ref_raw else before_hashes[rel_path]
+                got_base_sha = str(doc_after.get("base_sha256") or "")
+                if got_base_sha != want_base_sha:
+                    return False, f"open document base_sha256 mismatch for {rel_path}: got={got_base_sha} want={want_base_sha}"
 
             # 3. Verify each changed file gets a person-attributed version (`origin == "user"`)
             #    and restoring its pre-replace version returns the exact original bytes by SHA-256.
@@ -706,7 +795,7 @@ class CF08SidecarRunner:
                     return False, f"missing pre-replace version for {rel}: {versions}"
 
                 restore_resp = self._transport.request(
-                    f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore",
+                    f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore?checkout_target=project",
                     source_restore_request(
                         operation_id=str(uuid.uuid4()), file_id=file_id,
                         root_id=rid, path=rel, base={"state": "content", "sha256": ref.after_sha256},
@@ -720,10 +809,19 @@ class CF08SidecarRunner:
                     return False, f"restored disk bytes mismatch for {rel}: got={restored_disk_sha} want={before_hashes[rel]}"
 
             return True, ""
+
+        try:
+            result = _body()
+        except Exception as exc:
+            result = (False, str(exc))
         finally:
-            if pid:
-                self._remove_project(pid)
+            removal_err = self._safe_remove_project(pid)
             shutil.rmtree(case_dir, ignore_errors=True)
+        ok, reason = result
+        if removal_err is not None:
+            reason = f"{reason}; {removal_err}" if reason else removal_err
+            ok = False
+        return ok, reason
 
     def run_r04(self, count: int = 40) -> FamilySummary:
         summary = FamilySummary("R04", "sidecar", self._base_seed, planned=count, edges_planned=3)
@@ -813,23 +911,7 @@ class CF08SidecarRunner:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CF08 Replace across files (R01-R04) sidecar runner")
-    parser.add_argument("--base-url", required=True)
-    parser.add_argument("--token", default="")
-    parser.add_argument("--binary", required=True)
-    parser.add_argument("--harness-repo", required=True)
-    parser.add_argument("--d1-commit", default="3bb1464d22dd0a38a149d37610810e7a0324e8cf")
-    parser.add_argument("--d1-tree", default="")
-    parser.add_argument("--rg-bin", default="rg")
-    parser.add_argument("--seed", default=BASE_SEED_PRIMARY)
-    parser.add_argument("--families", default="R01,R02,R03,R04")
-    parser.add_argument("--r01-count", type=int, default=60)
-    parser.add_argument("--r02-count", type=int, default=100)
-    parser.add_argument("--r03-count", type=int, default=200)
-    parser.add_argument("--r04-count", type=int, default=40)
-    parser.add_argument("--out-dir", required=True)
-    parser.add_argument("--launch-receipt", default="")
-    args = parser.parse_args(argv)
+    args, requested = parse_args(argv)
 
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -838,7 +920,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         transport = HTTPTransport(args.base_url, args.token)
         runner = CF08SidecarRunner(transport, work_root, base_seed=args.seed, rg_bin=args.rg_bin)
-        selected = {f.strip().upper() for f in args.families.split(",") if f.strip()}
+        selected = set(requested)
         summaries: dict[str, dict[str, object]] = {}
         if "R01" in selected:
             summaries["R01"] = runner.run_r01(args.r01_count).to_dict()
@@ -850,8 +932,14 @@ def main(argv: list[str] | None = None) -> int:
             summaries["R04"] = runner.run_r04(args.r04_count).to_dict()
 
         summary_path = out_dir / "sidecar_summary.json"
-        all_passed = all(
-            int(s["failed"]) == 0 and int(s["edges_failed"]) == 0 and int(s["blocked"]) == 0
+        all_passed = set(summaries) == selected and all(
+            int(s["executed"]) == int(s["planned"])
+            and int(s["passed"]) == int(s["planned"])
+            and int(s["edges_executed"]) == int(s["edges_planned"])
+            and int(s["edges_passed"]) == int(s["edges_planned"])
+            and int(s["failed"]) == 0
+            and int(s["edges_failed"]) == 0
+            and int(s["blocked"]) == 0
             for s in summaries.values()
         )
         payload = {
@@ -883,23 +971,7 @@ def main(argv: list[str] | None = None) -> int:
             provenance,
             artifacts,
             extra={"all_passed": all_passed, "families": sorted(summaries)},
-            replay_command=[
-                "python3",
-                "-m",
-                "catalog_feed_search.families.cf08_replace",
-                "--seed",
-                args.seed,
-                "--families",
-                args.families,
-                "--r01-count",
-                str(args.r01_count),
-                "--r02-count",
-                str(args.r02_count),
-                "--r03-count",
-                str(args.r03_count),
-                "--r04-count",
-                str(args.r04_count),
-            ],
+            replay_command=replay_command(args, requested),
             launch_receipt=launch_receipt,
         )
         print(json.dumps(payload, indent=2, sort_keys=True))

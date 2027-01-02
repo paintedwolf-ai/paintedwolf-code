@@ -242,6 +242,15 @@ class TestGB08CatalogAndFullRunner(unittest.TestCase):
                     full_runner_main(["--run-id", "missing-required"])
             self.assertEqual(cm.exception.code, 2)
 
+            # A live run that selects only native slots executes nothing here and proves nothing.
+            buf3 = io.StringIO()
+            with contextlib.redirect_stdout(buf3):
+                rc3 = full_runner_main([
+                    "--engine-bin", "unused", "--product-root", "unused", "--out-dir", str(out_dir), "--families", "DEN",
+                ])
+            empty = json.loads(buf3.getvalue())
+            self.assertEqual((rc3, empty["headless_slot_count"], empty["passed"]), (1, 0, False))
+
 
 if __name__ == "__main__":
     unittest.main()

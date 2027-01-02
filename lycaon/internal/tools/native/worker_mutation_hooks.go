@@ -43,6 +43,10 @@ const (
 // Some operations return only an error, even when synchronization failed
 // after the entry changed. Never infer a path or completeness from that error.
 func entryOutcome(err error) (writeOutcome, error) {
+	var pubErr *fseffect.PublicationError
+	if errors.As(err, &pubErr) {
+		return publicationOutcome(pubErr.Publication, err)
+	}
 	switch {
 	case err == nil:
 		return writeCommitted, nil
@@ -50,6 +54,17 @@ func entryOutcome(err error) (writeOutcome, error) {
 		return writeUnchanged, err
 	default:
 		return writeUnconfirmed, err
+	}
+}
+
+func publicationOutcome(pub fseffect.PublicationState, err error) (writeOutcome, error) {
+	switch {
+	case pub.Committed():
+		return writeCommitted, err
+	case pub == fseffect.PublicationUnknown:
+		return writeUnconfirmed, err
+	default:
+		return writeUnchanged, err
 	}
 }
 
@@ -75,6 +90,11 @@ func publishReplacement(ctx context.Context, tc tools.ToolContext, path string, 
 }
 
 func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) error {
+	_, err := applyWorkerEffectOutcome(ctx, tc, mutation, apply)
+	return err
+}
+
+func applyWorkerEffectOutcome(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) (writeOutcome, error) {
 	settle := beginWorkerEffect(tc)
 	outcome, err := apply()
 	if outcome == writeCommitted {
@@ -84,7 +104,7 @@ func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agent
 		}
 	}
 	settle(outcome == writeUnconfirmed)
-	return err
+	return outcome, err
 }
 
 func observeCommittedWorkerWrite(ctx context.Context, tctx tools.ToolContext, absPath, sha256Hex string, size int64) {

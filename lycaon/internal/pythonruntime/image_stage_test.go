@@ -262,3 +262,41 @@ func TestStageImageArtifactPurgesStaleAndFailsClosed(t *testing.T) {
 		t.Fatal("expected StageImageArtifact to fail closed when image archive is missing")
 	}
 }
+
+func TestReplaceBundlePairAtomicRollsBackOnMissingEngine(t *testing.T) {
+	stageRoot := t.TempDir()
+	parent := filepath.Join(stageRoot, "portable-python")
+	oldImg := StagedImageDir(stageRoot)
+	oldEng := StagedEngineDir(stageRoot)
+	testutil.FailErr(t, "mkdir old image", os.MkdirAll(oldImg, 0o755))
+	testutil.FailErr(t, "mkdir old engine", os.MkdirAll(oldEng, 0o755))
+	testutil.FailErr(t, "write old image marker", os.WriteFile(filepath.Join(oldImg, "marker.txt"), []byte("old-image"), 0o644))
+	testutil.FailErr(t, "write old engine marker", os.WriteFile(filepath.Join(oldEng, "marker.txt"), []byte("old-engine"), 0o644))
+
+	stagingDir := filepath.Join(parent, ".bundle-staging-1")
+	testutil.FailErr(t, "mkdir staging", os.Mkdir(stagingDir, 0o700))
+	newImg := filepath.Join(stagingDir, "image")
+	testutil.FailErr(t, "mkdir new image", os.MkdirAll(newImg, 0o755))
+	testutil.FailErr(t, "write new image marker", os.WriteFile(filepath.Join(newImg, "marker.txt"), []byte("new-image"), 0o644))
+
+	stagingRel := filepath.Base(stagingDir)
+	err := ReplaceBundlePairAtomic(
+		stageRoot,
+		filepath.Join(stagingRel, "image"),
+		filepath.Join(stagingRel, "missing-engine"),
+	)
+	if err == nil {
+		t.Fatalf("expected ReplaceBundlePairAtomic to fail when staged engine is missing")
+	}
+
+	gotImg, err := os.ReadFile(filepath.Join(oldImg, "marker.txt"))
+	testutil.FailErr(t, "read restored old image marker", err)
+	if string(gotImg) != "old-image" {
+		t.Fatalf("old image was not rolled back: got %q, want %q", string(gotImg), "old-image")
+	}
+	gotEng, err := os.ReadFile(filepath.Join(oldEng, "marker.txt"))
+	testutil.FailErr(t, "read restored old engine marker", err)
+	if string(gotEng) != "old-engine" {
+		t.Fatalf("old engine was not restored: got %q, want %q", string(gotEng), "old-engine")
+	}
+}

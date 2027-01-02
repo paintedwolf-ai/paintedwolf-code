@@ -36,18 +36,33 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	case "pop":
 		id := firstOrDefault(rest, "stash@{0}")
-		applied, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "apply", Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err != nil || !applied.Status.Succeeded() {
-			return settleOperate(ctx, p, applied, out, stderr, quiet, err)
+		popped, err := git.PopStashWith(ctx, repo.Root, id, has(p.Argv, "--index"), func(ctx context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
+			return mut.Operate(ctx, tc, req)
+		})
+		if !popped.DropAttempted {
+			return settleOperate(ctx, p, popped.Applied, out, stderr, quiet, err)
 		}
-		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
-		if dropErr != nil {
-			return settleGitError(dropErr, stderr, toolcontract.EffectCompleted)
+		if err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectCompleted)
 		}
-		if !quiet && strings.TrimSpace(dropped.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, applied.Before.Stash)
+		if !popped.Dropped.Status.Succeeded() {
+			if diag := strings.TrimSpace(popped.Dropped.Diagnostics); diag != "" {
+				writeLine(stderr, diag)
+			}
+			return toolcontract.ProducerResult{Status: max(popped.Dropped.ExitCode, 1), Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 		}
-		return settleOperate(ctx, p, applied, out, stderr, quiet, nil)
+		if !quiet {
+			if diag := strings.TrimSpace(popped.Dropped.Diagnostics); diag != "" {
+				writeLine(out, diag)
+			} else {
+				_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, popped.OID)
+			}
+		}
+		combined := popped.Applied
+		if combined.Status == git.OperationNoOp && popped.Dropped.Status == git.OperationCompleted {
+			combined.Status = git.OperationCompleted
+		}
+		return settleOperate(ctx, p, combined, out, stderr, quiet, nil)
 	default:
 		includeUntracked := has(p.Argv, "-u")
 		rawPaths := append(append([]string{}, rest...), after...)
@@ -116,7 +131,7 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "reset", Mode: mode, Ref: ref, Paths: paths})
-	if err == nil {
+	if err == nil && res.Status.Succeeded() {
 		if len(paths) > 0 {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 		} else if mode != "soft" {

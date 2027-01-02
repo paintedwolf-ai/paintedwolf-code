@@ -18,6 +18,8 @@ func TestArtifactExceptionsRejectDuplicatesUnknownCategoriesAndMissingReasons(t 
 		{name: "unknown category", body: strings.Replace(raw, "source_files", "unknown", 1)},
 		{name: "missing reason", body: strings.Replace(raw, "fixed table", "", 1)},
 		{name: "duplicate", body: raw, duplicate: true},
+		{name: "duplicate key", body: strings.Replace(raw, `"cap":700`, `"cap":700,"cap":700`, 1)},
+		{name: "case variant key", body: strings.Replace(raw, `"cap":700`, `"Cap":700`, 1)},
 		{name: "trailing content", body: raw + " {}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

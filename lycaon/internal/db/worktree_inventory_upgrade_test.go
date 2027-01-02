@@ -102,7 +102,8 @@ func TestUpgradePreservesLegacyWorktreeBindingsAndAmbiguousHistory(t *testing.T)
 	})
 	testutil.FailErr(t, "reconcile migrated worktrees", err)
 
-	var sawBound, sawAmbiguousReplacement bool
+	var sawBound bool
+	var ambiguousReplacementID string
 	for _, item := range items {
 		if item.WorktreePath == boundWT {
 			sawBound = true
@@ -111,20 +112,20 @@ func TestUpgradePreservesLegacyWorktreeBindingsAndAmbiguousHistory(t *testing.T)
 			}
 		}
 		if item.WorktreePath == ambiguousWT {
-			sawAmbiguousReplacement = true
+			ambiguousReplacementID = item.ID
 			if item.ID == ambiguousID {
 				t.Fatalf("ambiguous legacy row reused old ID %s for detached checkout", ambiguousID)
 			}
 		}
 	}
-	if !sawBound || !sawAmbiguousReplacement {
+	if !sawBound || ambiguousReplacementID == "" {
 		t.Fatalf("expected both bound and ambiguous checkouts in %+v", items)
 	}
 
 	retiredAmbiguous, err := inv.Get(t.Context(), projectID, ambiguousID)
 	testutil.FailErr(t, "read retired ambiguous legacy row", err)
-	if retiredAmbiguous.State != "retired" || retiredAmbiguous.SupersededByID == "" {
-		t.Fatalf("expected ambiguous legacy row retired with superseded_by_id, got %+v", retiredAmbiguous)
+	if retiredAmbiguous.State != "retired" || retiredAmbiguous.SupersededByID != ambiguousReplacementID {
+		t.Fatalf("expected ambiguous legacy row retired with superseded_by_id=%q, got %+v", ambiguousReplacementID, retiredAmbiguous)
 	}
 	if gotBranch := sourcebranch.ForWorktree(ambiguousID); gotBranch == "" {
 		t.Fatal("expected historical branch addressable")

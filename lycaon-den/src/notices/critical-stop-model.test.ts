@@ -117,6 +117,52 @@ describe("resolveCriticalStop", () => {
     },
   );
 
+  it("pins vault recovery and reset options independently of the generated table", () => {
+    const startDetail = "vault key missing from keychain";
+
+    const missing = resolveCriticalStop({
+      sidecarStatus: "disconnected",
+      startFailure: "credential_vault_identity_missing",
+      startDetail,
+    });
+    expect(missing).toMatchObject({
+      code: "credential_vault_identity_missing",
+      recovery: "reconnect",
+      resettable: true,
+    });
+    expect(missing?.diagnostic).toBeUndefined();
+
+    const corrupt = resolveCriticalStop({
+      sidecarStatus: "disconnected",
+      startFailure: "credential_vault_corrupt",
+      startDetail,
+    });
+    expect(corrupt).toMatchObject({
+      code: "credential_vault_corrupt",
+      recovery: "reset_credential_vault",
+    });
+    expect(corrupt?.resettable).toBeUndefined();
+    expect(corrupt?.diagnostic).toBeUndefined();
+
+    for (const nonResettable of [
+      "credential_vault_launcher_refused",
+      "credential_vault_custodian_absent",
+      "credential_vault_custodian_unavailable",
+    ] as const) {
+      const stop = resolveCriticalStop({
+        sidecarStatus: "disconnected",
+        startFailure: nonResettable,
+        startDetail,
+      });
+      expect(stop).toMatchObject({
+        code: nonResettable,
+        recovery: "reconnect",
+      });
+      expect(stop?.resettable).toBeUndefined();
+      expect(stop?.diagnostic).toBeUndefined();
+    }
+  });
+
   it("holds the generic escalation until a retry fails", () => {
     const stop = resolveCriticalStop({ sidecarStatus: "disconnected" });
     expect(stop?.retryFailed).toBe(CLIENT_NOTICES.offline.suggestedAction);

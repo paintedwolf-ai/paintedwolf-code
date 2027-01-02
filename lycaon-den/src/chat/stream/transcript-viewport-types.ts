@@ -3,7 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { TranscriptDisclosureStore } from "../transcript/presentation/disclosure-state.tsx";
 import type { TranscriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
-import type { TranscriptRevealAnchor } from "../transcript/presentation/transcript-reveal-target.ts";
+import type { TranscriptRevealAnchor, TranscriptRevealResult } from "../transcript/presentation/transcript-reveal-target.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import type { TranscriptReadingPosition } from "../transcript/layout/transcript-virtualizer.ts";
 import type { TranscriptHistoryGeometry } from "../transcript/layout/transcript-load-more.ts";
@@ -83,6 +83,8 @@ export type TranscriptViewportController = {
     direction: "open" | "close",
   ) => () => void;
   resumeFollowing: () => void;
+  /** Taken before a request; the returned call follows the latest message unless the reader moved since. */
+  followWhenSettled: () => () => void;
   jumpToTail: (smooth?: boolean) => void;
   primeTail: (fadeMs?: number) => void;
   contentChanged: (change: TranscriptContentChange) => void;
@@ -98,7 +100,9 @@ export type TranscriptViewportController = {
       signal?: AbortSignal;
       element?: () => HTMLElement | null;
     },
-  ) => Promise<boolean>;
+  ) => Promise<TranscriptRevealResult>;
+  /** Advances when a jump starts or its viewport is invalidated, including during mount and paint. */
+  revealSequence: () => number;
   setNavigationDisclosures: (keys: readonly TranscriptDisclosureKey[]) => void;
   clearNavigationDisclosures: () => void;
   ensureVisible: (

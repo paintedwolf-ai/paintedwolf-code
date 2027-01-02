@@ -123,7 +123,8 @@ describe("createShellAttention", () => {
     expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-1");
     expect(seams.cancel).toHaveBeenCalledExactlyOnceWith(["session-1"]);
 
-    // Leaving focus then finishing does not stamp or cancel.
+    // Leaving focus then finishing does not stamp or cancel while unfocused,
+    // and returning to the idle chat stamps and cancels notifications again.
     seams.seen.mockClear();
     seams.cancel.mockClear();
     setFocused(false);
@@ -135,6 +136,12 @@ describe("createShellAttention", () => {
     await settle();
     expect(seams.seen).not.toHaveBeenCalled();
     expect(seams.cancel).not.toHaveBeenCalled();
+
+    setFocused(true);
+    flush();
+    await settle();
+    expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-1");
+    expect(seams.cancel).toHaveBeenCalledExactlyOnceWith(["session-1"]);
 
     dispose();
   });

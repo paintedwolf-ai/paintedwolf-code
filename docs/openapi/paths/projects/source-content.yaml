@@ -33,6 +33,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - name: file_id
         in: query
         description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -133,21 +134,23 @@ paths:
       - projects
       operationId: createProjectSourceEntry
       x-person-action: record
-      summary: Create a new, empty project file or folder from the Files tree
+      summary: Create a new project file or folder
       description: |
         Creates a file or folder that does not exist yet, under the same path
         jail as the source read; kind picks which. Missing parent folders are
         created along the way, so one call handles a nested path. The target
         must be a new path — an existing file or folder is refused with 409
         source_already_exists rather than overwritten or adopted; use PUT to
-        change a file that already exists. A new file starts empty and is then
-        read like any other file, so its first content arrives through PUT.
+        change a file that already exists. A new file starts empty when content
+        is omitted, or is created atomically with optional initial text content
+        and encoding bounded to the 4 MiB encoded file limit.
         Creation always lands on the project roots — worker overlays are
         read-only.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       requestBody:
         required: true
         content:
@@ -230,6 +233,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceReadOnlyWorkspaceKeyQuery
       requestBody:
         required: true
@@ -311,6 +315,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - name: path
         in: query
         required: true
@@ -339,6 +344,13 @@ paths:
         description: Required true when deleting a non-empty folder
         schema:
           type: boolean
+      - name: base_sha256
+        in: query
+        required: false
+        description: Expected SHA-256 hex digest of the file before moving to Trash; when provided and the live file differs, returns 409 source_write_conflict without deleting.
+        schema:
+          type: string
+          minLength: 1
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceReadOnlyWorkspaceKeyQuery
       responses:
         '202':
@@ -414,6 +426,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - name: file_id
         in: query
         description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
@@ -550,6 +563,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - name: path
         in: query
         required: true
@@ -617,6 +631,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       requestBody:
         required: true
         content:
@@ -700,6 +715,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceRootIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceDirQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
@@ -772,6 +788,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       requestBody:
         required: true
         content:
@@ -850,6 +867,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceCheckoutTargetQuery
       requestBody:
         required: true
         content:

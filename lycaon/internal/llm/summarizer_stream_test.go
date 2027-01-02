@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -50,8 +51,10 @@ func TestSummarizeStreamDeliversDeltasAndFullContent(t *testing.T) {
 	r := newTestRegistrySummarizer(t, provider)
 
 	var deltas []string
-	out, err := r.SummarizeStream(context.Background(), "system", "user", 100, func(d string) {
-		deltas = append(deltas, d)
+	out, err := r.SummarizeStream(context.Background(), "system", "user", 100, func(ev StreamEvent) {
+		if ev.Delta != "" {
+			deltas = append(deltas, ev.Delta)
+		}
 	})
 	testutil.FailErr(t, "SummarizeStream", err)
 	if out != `{"seeds":["https://a.example"],"leads":[]}` {
@@ -194,7 +197,7 @@ func TestUtilityAnswerBudgetSurvivesAlwaysOnReasoning(t *testing.T) {
 		_, err := r.Summarize(ctx, "s", "u", 120)
 		testutil.FailErr(t, "summarize", err)
 		plain := provider.last.MaxTokens
-		_, err = r.SummarizeStreamOnce(ctx, "s", "u", 120, func(string) {})
+		_, err = r.SummarizeStreamOnce(ctx, "s", "u", 120, func(StreamEvent) {})
 		testutil.FailErr(t, "stream", err)
 		return plain, provider.last.MaxTokens
 	}
@@ -206,4 +209,109 @@ func TestUtilityAnswerBudgetSurvivesAlwaysOnReasoning(t *testing.T) {
 	if plain, stream := sent(); plain != 120+low || stream != 120+low {
 		t.Fatalf("always-on reasoning got no room beside the answer: %d %d, want %d", plain, stream, 120+low)
 	}
+}
+
+type scriptStreamProvider struct {
+	captureProvider
+	chunks []modelcall.StreamChunk
+}
+
+func (p *scriptStreamProvider) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	p.last = req
+	ch := make(chan modelcall.StreamChunk, len(p.chunks))
+	for _, c := range p.chunks {
+		ch <- c
+	}
+	close(ch)
+	return ch, nil
+}
+
+func TestSummarizeStreamEmitsResetAndPreservesReportedZeroUsage(t *testing.T) {
+	t.Run("reset_before_good_answer_notifies_caller", func(t *testing.T) {
+		provider := &scriptStreamProvider{
+			captureProvider: captureProvider{id: "lite"},
+			chunks: []modelcall.StreamChunk{
+				{Content: "abandoned-"},
+				{Reset: true},
+				{Content: "fresh-"},
+				{Content: "answer", Usage: modelcall.TokenUsage{Present: true}, Done: true},
+			},
+		}
+		ledger := &receiptLedgerTracker{}
+		r := newTestRegistrySummarizer(t, provider)
+		r.Cost = ledger
+
+		var buf strings.Builder
+		resets := 0
+		out, err := r.SummarizeStream(t.Context(), "sys", "user", 100, func(ev StreamEvent) {
+			if ev.Reset {
+				resets++
+				buf.Reset()
+			}
+			buf.WriteString(ev.Delta)
+		})
+		testutil.FailErr(t, "SummarizeStream", err)
+		if resets != 1 || out != "fresh-answer" || buf.String() != "fresh-answer" {
+			t.Fatalf("resets=%d out=%q buf=%q, want 1 / fresh-answer / fresh-answer", resets, out, buf.String())
+		}
+		if len(ledger.sources) == 0 || ledger.sources[0] != cost.UsageFromProvider {
+			t.Fatalf("reported zero usage source = %v, want %q", ledger.sources, cost.UsageFromProvider)
+		}
+	})
+
+	t.Run("reset_before_failed_retry_clears_caller_and_returns_empty", func(t *testing.T) {
+		provider := &scriptStreamProvider{
+			captureProvider: captureProvider{id: "lite"},
+			chunks: []modelcall.StreamChunk{
+				{Content: "abandoned-partial"},
+				{Reset: true},
+				{Err: errors.New("second attempt failed")},
+			},
+		}
+		r := newTestRegistrySummarizer(t, provider)
+
+		var buf strings.Builder
+		resets := 0
+		out, err := r.SummarizeStreamOnce(t.Context(), "sys", "user", 100, func(ev StreamEvent) {
+			if ev.Reset {
+				resets++
+				buf.Reset()
+			}
+			buf.WriteString(ev.Delta)
+		})
+		if err == nil {
+			t.Fatal("expected stream error after reset")
+		}
+		if resets != 1 || out != "" || buf.String() != "" {
+			t.Fatalf("resets=%d out=%q buf=%q, want 1 / empty / empty", resets, out, buf.String())
+		}
+	})
+
+	t.Run("reset_without_usage_preserves_first_attempt_usage_on_second_failure", func(t *testing.T) {
+		provider := &scriptStreamProvider{
+			captureProvider: captureProvider{id: "lite"},
+			chunks: []modelcall.StreamChunk{
+				{Content: "first-attempt", Usage: modelcall.TokenUsage{PromptTokens: 40, CompletionTokens: 12, Present: true}},
+				{Reset: true},
+				{Err: errors.New("second attempt failed")},
+			},
+		}
+		ledger := &receiptLedgerTracker{}
+		r := newTestRegistrySummarizer(t, provider)
+		r.Cost = ledger
+
+		out, err := r.SummarizeStreamOnce(t.Context(), "sys", "user", 100, nil)
+		if err == nil {
+			t.Fatal("expected stream error after reset")
+		}
+		if out != "" {
+			t.Fatalf("out = %q, want empty after reset and failed retry", out)
+		}
+		if len(ledger.sources) == 0 || ledger.sources[0] != cost.UsageFromProvider {
+			t.Fatalf("usage source = %v, want %q preserving first attempt usage", ledger.sources, cost.UsageFromProvider)
+		}
+		if len(ledger.events) == 0 || ledger.events[0].PromptTokens != 40 || ledger.events[0].CompletionTokens != 12 {
+			t.Fatalf("recorded usage events = %+v, want PromptTokens=40 CompletionTokens=12", ledger.events)
+		}
+	})
 }

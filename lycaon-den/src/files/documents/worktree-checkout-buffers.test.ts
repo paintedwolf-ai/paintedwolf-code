@@ -3,7 +3,7 @@ import "../../test/document-outbox-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
 import type { SourceWorkspace, SubmitEditorDocumentUpdateRequest, SyncEditorDocumentRequest } from "../../api/types.ts";
-import { LycaonApiError } from "../../api/http.ts";
+import { type CheckoutWriteTarget, LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { getAppStateSnapshot, resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
@@ -140,12 +140,12 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     });
 
     let activeWorkspaceId = "ws-primary";
-    const openEditorDocument = vi.fn(async (_pid: string, req: { document_id?: string; path?: string }, _sid?: string, wt?: string | readonly string[]) => {
+    const openEditorDocument = vi.fn(async (_pid: string, req: { document_id?: string; path?: string }, _sid?: string, target?: CheckoutWriteTarget) => {
       if (req.document_id === primaryHost.wire.id) return primaryHost.snapshot();
       if (req.document_id === siblingHost.wire.id) return siblingHost.snapshot();
-      const targetWt = Array.isArray(wt) ? wt[0] : wt;
-      if (targetWt === siblingWorktreeId) return siblingHost.snapshot();
-      return primaryHost.snapshot();
+      if (target?.worktreeId === siblingWorktreeId) return siblingHost.snapshot();
+      if (target?.worktreeId === primaryWorktreeId) return primaryHost.snapshot();
+      throw new Error("Unexpected document checkout");
     });
 
     const client = stubClient({
@@ -383,7 +383,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
         content: "export const orphan = 'unsaved work';\n",
       }),
       undefined,
-      primaryWorktreeId,
+      { worktreeId: primaryWorktreeId },
     );
   });
 
@@ -474,5 +474,144 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     expect(coldBuf.workspaceId).toBe("ws-orphan-cold");
     expect(coldBuf.checkoutUnavailable).toBe(true);
     expect(coldBuf.sourcePresent).toBe(false);
+  });
+
+  it.each([
+    { label: "equal bytes", primarySha: "sha-equal", siblingSha: "sha-equal" },
+    { label: "different bytes", primarySha: "sha-primary", siblingSha: "sha-sibling" },
+  ])("targets each buffer's own checkout in makeBufferEditable with two checkouts ($label)", async ({ primarySha, siblingSha }) => {
+    const makeProjectSourceEditable = vi.fn(async () => ({
+      root_id: "root-repo",
+      path: "src/shared.ts",
+      writable: true,
+    }));
+    const client = stubClient({ makeProjectSourceEditable });
+
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(primaryWorktreeId, "", "/work/primary", "ws-primary"));
+    const primaryKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/shared.ts",
+      intent: "permanent",
+    });
+
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(siblingWorktreeId, `worktree:${siblingWorktreeId}`, "/work/sibling", "ws-sibling"));
+    const siblingKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/shared.ts",
+      intent: "permanent",
+    });
+
+    // Switch active workspace back to primary so the sibling buffer is not the active checkout.
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(primaryWorktreeId, "", "/work/primary", "ws-primary"));
+
+    const commands = createFileDocumentCommands({
+      projectId: () => projectId,
+      client: () => client,
+      sourceSessionId: () => "sess-1",
+      state: () => projectFilesState(projectId),
+      versionForBuffer: () => null,
+      refreshScopeMarks: async () => undefined,
+      setSaveError: vi.fn(),
+    });
+
+    const siblingBuf = { ...projectFilesState(projectId).byKey[siblingKey]!, baseSha256: siblingSha };
+    const primaryBuf = { ...projectFilesState(projectId).byKey[primaryKey]!, baseSha256: primarySha };
+
+    commands.makeBufferEditable(siblingBuf);
+    commands.makeBufferEditable(primaryBuf);
+    await Promise.resolve();
+
+    expect(makeProjectSourceEditable).toHaveBeenNthCalledWith(
+      1,
+      projectId,
+      { path: "src/shared.ts", root_id: "root-repo", base_sha256: siblingSha },
+      "sess-1",
+      { worktreeId: siblingWorktreeId },
+    );
+    expect(makeProjectSourceEditable).toHaveBeenNthCalledWith(
+      2,
+      projectId,
+      { path: "src/shared.ts", root_id: "root-repo", base_sha256: primarySha },
+      "sess-1",
+      { worktreeId: primaryWorktreeId },
+    );
+  });
+
+  it("openCurrentProjectFile ignores Git previews, trust comparisons, and other checkouts", () => {
+    resetProjectJumpHistoryForTests();
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(primaryWorktreeId, "", "/work/primary", "ws-primary"));
+
+    const gitPreviewKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+      previewSource: {
+        source: "git_preview",
+        changeId: "chg-1",
+        beforeCommit: "abc",
+        afterCommit: "def",
+      },
+    });
+    const trustKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+      previewSource: {
+        source: "trust_change",
+        reviewId: "rev-1",
+        changeId: "chg-2",
+      },
+    });
+    const siblingKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/app.ts",
+      intent: "permanent",
+      worktreeId: siblingWorktreeId,
+      branchId: `worktree:${siblingWorktreeId}`,
+    });
+    const workerKey = openFilesBuffer(projectId, {
+      rootId: "root-repo",
+      rootLabel: "repo",
+      path: "src/app.ts",
+      workspaceKey: "private-worker",
+      intent: "permanent",
+    });
+
+    const state = () => projectFilesState(projectId);
+    const worker = state().byKey[workerKey]!;
+    const client = stubClient({});
+    const commands = createFileDocumentCommands({
+      projectId: () => projectId,
+      client: () => client,
+      sourceSessionId: () => undefined,
+      state,
+      versionForBuffer: () => null,
+      refreshScopeMarks: async () => undefined,
+      setSaveError: vi.fn(),
+    });
+
+    commands.openCurrentProjectFile(worker);
+
+    const activeKey = state().pendingKey ?? state().activeKey;
+    expect(activeKey).toBeDefined();
+    expect(activeKey).not.toBe(gitPreviewKey);
+    expect(activeKey).not.toBe(trustKey);
+    expect(activeKey).not.toBe(siblingKey);
+    expect(activeKey).not.toBe(workerKey);
+    const live = state().byKey[activeKey!]!;
+    expect(live.source).toBeUndefined();
+    expect(live.branchId).toBe("");
+    expect(state().order).toHaveLength(5);
+
+    // Calling again reuses the live project buffer instead of opening another copy.
+    setFilesActiveBuffer(projectId, workerKey);
+    commands.openCurrentProjectFile(worker);
+    expect(state().pendingKey ?? state().activeKey).toBe(activeKey);
+    expect(state().order).toHaveLength(5);
   });
 });

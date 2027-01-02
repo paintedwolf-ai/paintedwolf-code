@@ -3,6 +3,7 @@
 package editorconfig
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -113,7 +114,7 @@ func Parse(dir, content string) File {
 
 // resolveContributors applies nearer sections last and lists their directories nearest first.
 func resolveContributors(path string, configs []File) (Properties, []string) {
-	file := strings.TrimPrefix(strings.ReplaceAll(path, "\\", "/"), "./")
+	file := strings.TrimPrefix(filepath.ToSlash(path), "./")
 	lowerFile := strings.ToLower(file)
 	isKotlin := strings.HasSuffix(lowerFile, ".kt") || strings.HasSuffix(lowerFile, ".kts")
 	var props Properties

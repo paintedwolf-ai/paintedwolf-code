@@ -160,6 +160,9 @@ describe("crossbar-model", () => {
 
   it("detects fielded DSL without NL heuristics", () => {
     expect(queryLooksLikeDsl("kind:code foo")).toBe(true);
+    expect(queryLooksLikeDsl("(path:src)")).toBe(true);
+    expect(queryLooksLikeDsl("(NOT kind:web) auth")).toBe(true);
+    expect(queryLooksLikeDsl('"(path:src)"')).toBe(false);
     expect(queryLooksLikeDsl("settings")).toBe(false);
   });
 
@@ -557,19 +560,23 @@ describe("crossbar-model", () => {
   });
 
   it("actions mode still matches actions under DSL-looking text", () => {
-    const rows = buildCrossbarRows({
-      query: "settings",
-      mode: "actions",
-      hits: [hit({ hit_kind: "code", project_id: "p" })],
-      includeEscalate: false,
-      contributionCommands: crossbarCommands().commands,
-    });
-    expect(
-      actionableCrossbarRows(rows).some(
-        (r) => r.kind === "action" && r.command.id === stockId("settings-open"),
-      ),
-    ).toBe(true);
-    expect(actionableCrossbarRows(rows).some((r) => r.kind === "hit")).toBe(false);
+    const query = "kind:code settings";
+    expect(queryLooksLikeDsl(query)).toBe(true);
+    const settings = crossbarCommands().commands.find((c) => c.id === stockId("settings-open"))!;
+    const matching = { ...settings, id: "demo:code-settings", title: "Open kind:code settings" };
+    const actionIds = (mode: "everything" | "actions") => {
+      const rows = actionableCrossbarRows(buildCrossbarRows({
+        query,
+        mode,
+        hits: [hit({ hit_kind: "code", project_id: "p" })],
+        includeEscalate: false,
+        contributionCommands: [settings, matching],
+      }));
+      expect(rows.some((r) => r.kind === "hit")).toBe(mode === "everything");
+      return rows.flatMap((r) => r.kind === "action" ? [r.command.id] : []);
+    };
+    expect(actionIds("actions")).toEqual([matching.id]);
+    expect(actionIds("everything")).toEqual([]);
   });
 });
 

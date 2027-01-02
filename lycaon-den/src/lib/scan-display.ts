@@ -14,6 +14,7 @@ import {
   FINDING_LEVEL,
   SCAN_COVERAGE_STATUS,
 } from "../api/vocab.generated.ts";
+import { slashPath } from "../platform/files/reveal-in-file-manager.ts";
 
 const LEVEL_ORDER = Object.values(FINDING_LEVEL);
 
@@ -68,7 +69,7 @@ function normalizeScanUri(uri: string): string {
       path = `/${path}`;
     }
   }
-  return path.replace(/\\/g, "/");
+  return slashPath(path);
 }
 
 export function relativizeScanUri(uri: string, repoRoot?: string | null): string {
@@ -235,11 +236,11 @@ export function scanFindingsCounts(scan: CodeScan): string {
   if (isCodeScanStatusActive(scan.status)) return "Results pending";
   if (scan.status !== CODE_SCAN_STATUS.COMPLETE) return "No completed results";
   const raw = scan.findings_count ?? 0;
-  const stored = scan.findings_stored ?? scan.findings?.length ?? 0;
-  if (raw > 0 && stored > 0 && raw !== stored) {
+  const stored = scan.findings_stored ?? scan.findings?.length;
+  if (stored !== undefined && raw > 0 && raw !== stored) {
     return `${stored} of ${raw} findings`;
   }
-  const n = stored || raw;
+  const n = stored ?? raw;
   return `${n} ${n === 1 ? "finding" : "findings"}`;
 }
 

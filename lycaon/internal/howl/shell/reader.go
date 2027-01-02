@@ -10,6 +10,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -66,7 +67,7 @@ func (r *Reader) Close() error {
 	if r.active != nil {
 		<-r.active.done
 		err = r.active.err
-		if Kind(err) == Interrupted && r.parent.Err() == nil {
+		if Kind(err) == Interrupted && r.parent.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, io.ErrClosedPipe) {
 			err = nil
 		}
 		r.active = nil
@@ -126,7 +127,7 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 			}
 		case []byte:
 			if len(x) > ReaderRowLimit {
-				return nil, nil, fail(BudgetExceeded, "blob limit")
+				return nil, nil, reached(hardening.BoundValue, ReaderRowLimit)
 			}
 		case float64:
 			if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -166,7 +167,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		return nil, fail(Admission, "reader unavailable")
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -188,7 +189,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.reader = cur
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
-		cur.err = s.statement(r.ctx, text, toks)
+		cur.err = nameLimit(s.statement(r.ctx, text, toks), ReaderRowLimit)
 		report(r.ctx, &cur.err)
 	}()
 	select {
@@ -246,7 +247,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		s := c.reader.s
 		c.captureCoverage(s.records.StatementCoverage())
 		if s.output.rowsLeft() <= 0 {
-			return fail(BudgetExceeded, "row limit")
+			return reached(hardening.BoundRows, maxRows)
 		}
 		values := make([]any, len(cols))
 		args := make([]any, len(cols))

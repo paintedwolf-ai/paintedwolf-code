@@ -233,7 +233,11 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		// Typed overlays match through their own cover functions.
 		return false
 	}
-	if strings.TrimSpace(grant.ProjectID) != strings.TrimSpace(action.Scope.ProjectID) {
+	if grant.Scope == hitl.ApprovalGrantScopeProject || grant.Scope == hitl.ApprovalGrantScopeDevice {
+		if !grant.AppliesInProject(action.Scope.ProjectID) {
+			return false
+		}
+	} else if strings.TrimSpace(grant.ProjectID) != strings.TrimSpace(action.Scope.ProjectID) {
 		return false
 	}
 	if len(grant.ExactActionSet) > 0 {
@@ -273,6 +277,9 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 			rule.Pattern == hitl.PackageCoordinatePattern(action.Execution.PackageExecution)
 	}
 	if rule.Category == ApprovalCategoryHost {
+		if action.Invocation.Tool != hitl.NetworkEgressTool {
+			return false
+		}
 		host, _ := action.Invocation.Args["host"].(string)
 		subj := hitl.HostSubjectFromPattern(rule.Pattern)
 		if grant.Predicate.Host != nil && grant.Predicate.Host.Valid() {
@@ -480,17 +487,11 @@ func hostResourceGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedActi
 
 // GrantScopeApplies is the device / project / chat binding shared by typed overlays.
 func GrantScopeApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	switch grant.Scope {
-	case hitl.ApprovalGrantScopeDevice:
-		return true
-	case hitl.ApprovalGrantScopeProject:
-		return strings.TrimSpace(grant.ProjectID) != "" && strings.TrimSpace(grant.ProjectID) == strings.TrimSpace(action.Scope.ProjectID)
-	case hitl.ApprovalGrantScopeChat:
+	if grant.Scope == hitl.ApprovalGrantScopeChat {
 		return strings.TrimSpace(grant.ChatSessionID) == strings.TrimSpace(action.Scope.ChatSession()) &&
 			strings.TrimSpace(grant.ProjectID) == strings.TrimSpace(action.Scope.ProjectID)
-	default:
-		return false
 	}
+	return grant.AppliesInProject(action.Scope.ProjectID)
 }
 
 func addHostResourcePattern(covered map[string]struct{}, pattern string) {

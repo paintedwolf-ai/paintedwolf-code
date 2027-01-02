@@ -103,23 +103,53 @@ mod tests {
     #[test]
     fn rejects_oversized_header_before_reading_payload() {
         use std::io::Write;
-        let path = std::env::temp_dir().join(format!(
+        let unique = format!(
             "paintedwolf-inventory-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        file.write_all(&((16_u64 << 20) + 1).to_le_bytes()).unwrap();
-        file.set_len(32 << 20).unwrap();
+        );
+
+        let tensor_body = r#""w":{"dtype":"F16","shape":[2],"data_offsets":[0,4]}"#;
+
+        // Accepted control: valid small JSON header with one tensor succeeds.
+        let valid_path = std::env::temp_dir().join(format!("{unique}-ok"));
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&valid_path)
+                .unwrap();
+            let header = format!("{{{tensor_body}}}");
+            file.write_all(&(header.len() as u64).to_le_bytes()).unwrap();
+            file.write_all(header.as_bytes()).unwrap();
+            file.write_all(&[0u8; 4]).unwrap();
+        }
+        let valid_res = safetensors(&valid_path);
+        std::fs::remove_file(&valid_path).unwrap();
+        assert_eq!(valid_res.unwrap(), (16384, 0));
+
+        // Refusal: identical valid JSON header padded to (16 MiB + 1) bytes must fail on the size cap.
+        let path = std::env::temp_dir().join(format!("{unique}-oversized"));
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            let oversized_len = (16_usize << 20) + 1;
+            file.write_all(&(oversized_len as u64).to_le_bytes()).unwrap();
+            let mut json_header = vec![b' '; oversized_len];
+            json_header[0] = b'{';
+            json_header[1..1 + tensor_body.len()].copy_from_slice(tensor_body.as_bytes());
+            json_header[oversized_len - 1] = b'}';
+            file.write_all(&json_header).unwrap();
+            file.write_all(&[0u8; 4]).unwrap();
+        }
         let result = safetensors(&path);
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(&path).unwrap();
         assert!(matches!(result, Err(Error::Checkpoint(_))));
     }
 
@@ -140,9 +170,12 @@ mod tests {
             inventory(&serde_json::to_vec(&values).unwrap(), 16).unwrap(),
             (16384, 12)
         );
-        values.get_mut("language_model.model.weight").unwrap()["data_offsets"] = json!([4, 8]);
-        assert!(inventory(&serde_json::to_vec(&values).unwrap(), 16).is_err());
-        values.get_mut("language_model.model.weight").unwrap()["shape"] = json!([u64::MAX, 4]);
-        assert!(inventory(&serde_json::to_vec(&values).unwrap(), 16).is_err());
+        let mut overlap = values.clone();
+        overlap.get_mut("language_model.model.weight").unwrap()["data_offsets"] = json!([4, 8]);
+        assert!(inventory(&serde_json::to_vec(&overlap).unwrap(), 16).is_err());
+
+        let mut overflow = values;
+        overflow.get_mut("language_model.model.weight").unwrap()["shape"] = json!([u64::MAX, 4]);
+        assert!(inventory(&serde_json::to_vec(&overflow).unwrap(), 16).is_err());
     }
 }

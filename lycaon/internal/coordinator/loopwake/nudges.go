@@ -37,6 +37,7 @@ type Nudges struct {
 
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
+	retriesStopped       atomic.Bool
 	nudgeSeq             atomic.Uint64
 	Admission            *Admission
 	Turns                *HostTurns
@@ -178,6 +179,46 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 	}
 }
 
+// settledWithoutDelivery ends a wake that carries no turn of its own: a retried
+// settlement or recovery, or any wake of a session its user stopped.
+func (l *Nudges) settledWithoutDelivery(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	if pending.retryParkedSettle {
+		if err := l.Subscriptions.retryParkedProgramSettle(ctx, sessionID, pending.leaseID); err != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, err)
+			return true
+		}
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", pending.leaseID)
+		return true
+	}
+	if l.Waits.isExplicitlyStopped(sessionID) {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
+		return true
+	}
+	if pending.recoverOwedOnRetry {
+		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, err)
+			return true
+		}
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+		return true
+	}
+	if pending.retryTimerSettle {
+		shouldWake, err := l.Waits.settleExpiredTimer(ctx, sessionID, pending.leaseID, pending.leaseLookupFailed, pending.timerUntil)
+		if err != nil {
+			l.deferForReadRetry(ctx, sessionID, pending, err)
+			return true
+		}
+		if !shouldWake {
+			pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", pending.leaseID)
+			return true
+		}
+		loopLogSleep(sessionID, "timer_fire", pending.timerReason, pending.timerUntil)
+		_ = l.Nudge(ctx, sessionID, anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
+		return true
+	}
+	return false
+}
+
 func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pendingLoopWake) {
 	// Retried and released continuations follow the same dispatch path as their first attempt.
 	if pending.settlementContinuation {
@@ -189,16 +230,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	pending.ticket = ticket
 	defer finishClaim()
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
-	if l.Waits.isExplicitlyStopped(sessionID) {
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
-		return
-	}
-	if pending.recoverOwedOnRetry {
-		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, err)
-			return
-		}
-		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+	if l.settledWithoutDelivery(ctx, sessionID, pending) {
 		return
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
@@ -253,6 +285,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		purpose = dispatchWorkflowRelease
 	}
 	state, reason, admErr := l.Admission.decision(ctx, sessionID, purpose)
+	if admErr != nil {
+		l.deferForReadRetry(ctx, sessionID, pending, admErr)
+		return
+	}
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -316,10 +352,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, completingJobID) {
 			l.holdWakeUntilRelease(ctx, sessionID, pending, reason)
 			l.Waits.parkForActiveHold(ctx, sessionID)
-			return
-		}
-		if reason == api.WakeReasonLookupFailed && admErr != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, admErr)
 			return
 		}
 		pending.ticket.Record(state, reason, "", "")
@@ -497,7 +529,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		return
 	}
 	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
-		l.Waits.breakSleep(ctx, sessionID, "wait resolved", false)
+		l.Waits.BreakSleep(ctx, sessionID, "wait resolved", false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
 	}
@@ -544,12 +576,9 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return
 	}
-	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		if reschedule || !l.HasPendingLoopWakes(sessionID) {
-			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
-		}
+		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
 	}()
 	for {
 		if l.Turns.hostTurnBlocked(ctx, sessionID) {
@@ -569,7 +598,6 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
-			reschedule = false
 			return
 		}
 	}

@@ -2,7 +2,7 @@ import { SOURCE_READER_ROW_KIND } from "../../../api/vocab.generated.ts";
 import { EditorSelection, RangeSet, StateEffect, StateField, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SourceReaderMatch } from "../../../api/types.ts";
-import { copyTextToClipboard } from "../../../utils/clipboard.ts";
+import { copyToClipboard } from "../../../utils/clipboard.ts";
 import { createSourceEditorState, applyEditorDisplayPrefs, sourceDisplayEffects, textNeedsSimplifiedDisplay, type EditorDisplayPrefs } from "../editor/codemirror-theme.ts";
 import type { EditorSurface } from "../editor/editor-scroll-lifecycle.ts";
 import type { DenReaderViewState } from "../../../../shared/app-state-types.ts";
@@ -317,6 +317,7 @@ export class ReaderEditor {
   selection(): ReaderSelection { return { ranges: structuredClone(this.sourceSelection), main: this.view.state.selection.mainIndex }; }
   /** Restoring a selection moves the caret; the document it lands in is unchanged. */
   restoreSelection(selection: ReaderSelection): void {
+    this.selectAll = false;
     this.sourceSelection = structuredClone(selection.ranges);
     const ranges = this.selectionRanges(this.document);
     if (!ranges.length) return;
@@ -328,11 +329,20 @@ export class ReaderEditor {
     }
   }
 
+  private compareBoundaries(document: ReaderDocument, a: ReaderBoundary, b: ReaderBoundary): number {
+    if (a.section !== b.section) {
+      return document.sections.indexOf(a.section) - document.sections.indexOf(b.section);
+    }
+    if (a.row !== b.row) return a.row - b.row;
+    return a.offset - b.offset;
+  }
+
   /** Maps the held source boundaries onto a document's positions. */
   private selectionRanges(document: ReaderDocument) {
     return this.sourceSelection.map(range => {
-      if (range.anchor.row === range.head.row && range.anchor.offset === range.head.offset) return EditorSelection.cursor(document.position(range.anchor, 1));
-      const forward = range.anchor.row < range.head.row || range.anchor.row === range.head.row && range.anchor.offset <= range.head.offset;
+      const cmp = this.compareBoundaries(document, range.anchor, range.head);
+      if (cmp === 0) return EditorSelection.cursor(document.position(range.anchor, 1));
+      const forward = cmp < 0;
       return EditorSelection.range(document.position(range.anchor, forward ? 1 : -1), document.position(range.head, forward ? -1 : 1));
     });
   }
@@ -507,22 +517,29 @@ export class ReaderEditor {
   }
 
   private copy(event: ClipboardEvent): boolean {
+    const sections = this.document.sections;
+    if (sections.length === 0) return false;
     const selection = this.view.state.selection;
-    const selectedSource = this.sourceSelection.some(range => range.anchor.row !== range.head.row || range.anchor.offset !== range.head.offset);
+    const selectedSource = this.sourceSelection.some(range => this.compareBoundaries(this.document, range.anchor, range.head) !== 0);
     if (selection.main.empty && !selectedSource && !this.selectAll) return false;
     event.preventDefault();
-    const sections = this.document.sections;
     if (this.selectAll) {
       // Selecting one comparison copies its source; selecting a page of them
       // copies the page, because no single comparison holds all of it.
       const whole = sections.length === 1 ? this.options.access(sections[0]!) : undefined;
-      if (whole) void whole.content(this.options.side ?? this.options.fullSide()).then(copyTextToClipboard).catch(this.options.error);
-      else void copyTextToClipboard(this.view.state.doc.toString()).catch(this.options.error);
+      if (whole) {
+        void whole.content(this.options.side ?? this.options.fullSide()).then(
+          (text) => { void copyToClipboard(text); },
+          this.options.error,
+        );
+      } else {
+        void copyToClipboard(this.view.state.doc.toString());
+      }
       return true;
     }
     const ranges = selection.ranges.map((range, index) => {
       const saved = this.sourceSelection[index];
-      const forward = saved && (saved.anchor.row < saved.head.row || saved.anchor.row === saved.head.row && saved.anchor.offset <= saved.head.offset);
+      const forward = saved && this.compareBoundaries(this.document, saved.anchor, saved.head) <= 0;
       const start = saved ? forward ? saved.anchor : saved.head : this.document.boundary(range.from, 1);
       const end = saved ? forward ? saved.head : saved.anchor : this.document.boundary(range.to, -1);
       if (!start || !end) return Promise.resolve("");
@@ -532,7 +549,10 @@ export class ReaderEditor {
       if (!access) return Promise.resolve(this.view.state.sliceDoc(range.from, range.to));
       return selectedReaderText(access, start, end);
     });
-    void Promise.all(ranges).then(parts => copyTextToClipboard(parts.join("\n"))).catch(this.options.error);
+    void Promise.all(ranges).then(
+      (parts) => { void copyToClipboard(parts.join("\n")); },
+      this.options.error,
+    );
     return true;
   }
 }

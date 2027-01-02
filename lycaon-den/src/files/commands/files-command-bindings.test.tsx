@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { createSignal, flush } from "solid-js";
 import { render, cleanup } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,7 +10,7 @@ import { bindFilesCommands } from "./files-command-bindings.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
-import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import { openFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { setFilesStore } from "../documents/files-buffer-state.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { requestScopePicker, toggleComparison, toggleDeletedLines, cycleSidebarScope } from "../review/review-pane.ts";
@@ -20,7 +22,10 @@ vi.mock("../review/review-pane.ts", async original => ({ ...await original<typeo
   requestScopePicker: vi.fn(), toggleComparison: vi.fn(), toggleDeletedLines: vi.fn(), cycleSidebarScope: vi.fn() }));
 vi.mock("../../settings/editor/editor-prefs.ts", async original => ({ ...await original<typeof import("../../settings/editor/editor-prefs.ts")>(),
   saveEditorLineNumbers: vi.fn().mockResolvedValue(undefined), saveEditorTabMovesFocus: vi.fn().mockResolvedValue(undefined) }));
-afterEach(() => { cleanup(); resetDispatcherForTests(); resetProjectFilesForTests(); resetEditorPrefsForTests(); vi.clearAllMocks(); });
+let mockEditorView: EditorView | undefined;
+vi.mock("../editor/files-editor-host.ts", async original => ({ ...await original<typeof import("../editor/files-editor-host.ts")>(),
+  getFilesEditorView: () => mockEditorView }));
+afterEach(() => { mockEditorView?.destroy(); mockEditorView = undefined; cleanup(); resetDispatcherForTests(); resetProjectFilesForTests(); resetEditorPrefsForTests(); vi.clearAllMocks(); });
 
 function fixture() {
   const f = filesControllerFixture("command-routing"); const key = f.open();
@@ -90,7 +95,7 @@ it("routes editor, history, and surface actions to their owning controller", () 
   expect(f.options.documents.performSave).toHaveBeenCalledExactlyOnceWith(f.key);
   f.options.restoration.runFileRevert.mockClear();
   expect(invokeCommand("files.revertFileChanges")).toBe("ran");
-  expect(f.options.restoration.runFileRevert).toHaveBeenCalledExactlyOnceWith("root", "file.ts");
+  expect(f.options.restoration.runFileRevert).toHaveBeenCalledExactlyOnceWith("root", "file.ts", f.options.scope.activeBuffer());
   invokeCommand("files.showSecretScreen"); expect(f.options.scope.setSaveError).toHaveBeenCalledWith("Secret report");
   invokeCommand("editor.goToLine"); expect(f.options.readerHandles.get(f.key)!.gotoLine).toHaveBeenCalledOnce();
   invokeCommand("files.openVersionHistory"); expect(f.clicked).toHaveBeenCalledOnce();
@@ -149,4 +154,47 @@ it("moves between Off, Wrap and Pretty, and leaves Pretty for the stored Wrap ch
   expect(after("editor.togglePretty")).toBe("pretty");
   expect(after("editor.lineLayoutOff")).toBe("off");
   expect(after("editor.lineLayoutOff")).toBe("off");
+});
+
+it("runs selection commands in read-only buffers while blocking mutating commands", () => {
+  fixture();
+  const makeView = (readOnly: boolean) => new EditorView({
+    state: EditorState.create({
+      doc: "alpha beta alpha",
+      selection: EditorSelection.single(0, 5),
+      extensions: [EditorState.allowMultipleSelections.of(true), EditorState.readOnly.of(readOnly)],
+    }),
+  });
+
+  mockEditorView = makeView(true);
+  expect(invokeCommand("editor.selectNextOccurrence")).toBe("ran");
+  expect(mockEditorView.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[0, 5], [11, 16]]);
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
+  expect(mockEditorView.state.doc.toString()).toBe("alpha beta alpha");
+  mockEditorView.destroy();
+
+  mockEditorView = makeView(false);
+  expect(invokeCommand("editor.toUpperCase")).toBe("ran");
+  expect(mockEditorView.state.doc.toString()).toBe("ALPHA beta alpha");
+});
+
+it.each([
+  { id: "editor.convertIndentationToSpaces", before: "\tone\n", after: "    one\n" },
+  { id: "editor.convertIndentationToTabs", before: "    one\n", after: "\tone\n" },
+])("$id converts a project file and leaves a worker's file alone", ({ id, before, after }) => {
+  const f = fixture();
+  const workerKey = openFilesBuffer(f.projectId, {
+    rootId: f.root.id, rootLabel: f.root.label, path: "worker.ts", jobId: "job-1", workspaceKey: "ws-worker", intent: "permanent",
+  });
+  const run = (key: string) => {
+    setFilesStore(f.projectId, state => { state.activeKey = key; });
+    flush();
+    mockEditorView?.destroy();
+    mockEditorView = new EditorView({ state: EditorState.create({ doc: before }) });
+    invokeCommand(id);
+    const buffer = f.scope.state().byKey[key]!;
+    return { text: mockEditorView.state.doc.toString(), override: buffer.indentOverride ?? null, dirty: buffer.dirty };
+  };
+  expect(run(workerKey)).toEqual({ text: before, override: null, dirty: false });
+  expect(run(f.key)).toMatchObject({ text: after, dirty: true });
 });

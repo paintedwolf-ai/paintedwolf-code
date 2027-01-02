@@ -171,31 +171,6 @@ func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
 }
 
 func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
-	setup := func(t *testing.T) (*fixture, *[]string) {
-		t.Helper()
-		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
-		_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.workerID, workerrecords.RoundSpec{
-			JobID: "job-1", ExecutionTarget: "local",
-		})
-		testutil.FailErr(t, "admit round 1", err)
-		f.settle(t, "job-1", string(api.CompletionLegStatusComplete), "cp-1")
-		var signaled []string
-		f.svc.Accounted = func(_ string, jobIDs []string) {
-			signaled = append(signaled, jobIDs...)
-		}
-		return f, &signaled
-	}
-
-	unaccounted := func(t *testing.T, f *fixture) []string {
-		t.Helper()
-		jobs, err := db.New(f.db).ListUnaccountedWorkerResultJobs(t.Context(), db.ListUnaccountedWorkerResultJobsParams{
-			WorkerID: f.workerID, PageLimit: 10,
-		})
-		testutil.FailErr(t, "list unaccounted", err)
-		return jobs
-	}
-
 	errBreak := errors.New("broken before shelve commit")
 
 	for _, repeat := range []bool{false, true} {
@@ -204,7 +179,7 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			name = "broken_before_commit_then_repeated"
 		}
 		t.Run(name, func(t *testing.T) {
-			f, signaled := setup(t)
+			f, signaled := newShelveFixture(t)
 			_, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{
 				ID: "shelve-before",
 				Hook: func(context.Context, *sql.Tx, any) error {
@@ -222,7 +197,7 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			if len(disps) != 0 {
 				t.Fatalf("dispositions after rollback = %+v, want empty", disps)
 			}
-			if got := unaccounted(t, f); !slices.Equal(got, []string{"job-1"}) {
+			if got := f.unaccounted(t); !slices.Equal(got, []string{"job-1"}) {
 				t.Fatalf("unaccounted after rollback = %v, want [job-1]", got)
 			}
 
@@ -234,7 +209,7 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			if d.ChangeState != workerrecords.ChangeShelved || d.AccountedAt == "" {
 				t.Fatalf("repeated shelve disposition = %+v, want shelved and accounted", d)
 			}
-			if got := unaccounted(t, f); len(got) != 0 {
+			if got := f.unaccounted(t); len(got) != 0 {
 				t.Fatalf("unaccounted after repeated Shelve = %v, want empty", got)
 			}
 			if !slices.Equal(*signaled, []string{"job-1"}) {
@@ -249,13 +224,13 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			name = "committed_then_repeated"
 		}
 		t.Run(name, func(t *testing.T) {
-			f, signaled := setup(t)
+			f, signaled := newShelveFixture(t)
 			d, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{ID: "shelve-after"}, "result-job-1", "hold for later")
 			testutil.FailErr(t, "Shelve", err)
 			if d.ChangeState != workerrecords.ChangeShelved || d.AccountedAt == "" {
 				t.Fatalf("shelve disposition = %+v, want shelved and accounted", d)
 			}
-			if got := unaccounted(t, f); len(got) != 0 {
+			if got := f.unaccounted(t); len(got) != 0 {
 				t.Fatalf("unaccounted after Shelve = %v, want empty", got)
 			}
 			if !slices.Equal(*signaled, []string{"job-1"}) {
@@ -270,7 +245,7 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			if replayed.ChangeState != workerrecords.ChangeShelved || replayed.AccountedAt == "" {
 				t.Fatalf("replayed shelve disposition = %+v, want shelved and accounted", replayed)
 			}
-			if got := unaccounted(t, f); len(got) != 0 {
+			if got := f.unaccounted(t); len(got) != 0 {
 				t.Fatalf("unaccounted after replay = %v, want empty", got)
 			}
 			if !slices.Equal(*signaled, []string{"job-1", "job-1"}) {
@@ -278,4 +253,95 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("carried_changes_roll_back_together", func(t *testing.T) {
+		f, signaled := newShelveFixture(t)
+		f.job(t, "job-2", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+		_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-2"), f.workerID, workerrecords.RoundSpec{
+			JobID: "job-2", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 2", err)
+		f.settle(t, "job-2", string(api.CompletionLegStatusComplete), "cp-2")
+
+		errBreak := errors.New("interrupted on target result")
+		_, err = f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{
+			ID: "shelve-carried",
+			Hook: func(context.Context, *sql.Tx, any) error {
+				return errBreak
+			},
+		}, "result-job-2", "hold both for later")
+		if !errors.Is(err, errBreak) {
+			t.Fatalf("Shelve err = %v, want %v", err, errBreak)
+		}
+		if len(*signaled) != 0 {
+			t.Fatalf("signaled after carried rollback = %v, want empty", *signaled)
+		}
+		disps, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
+		testutil.FailErr(t, "dispositions after carried rollback", err)
+		if len(disps) != 0 {
+			t.Fatalf("dispositions after carried rollback = %+v, want empty (carried round must roll back with target)", disps)
+		}
+		if got := f.unaccounted(t); !slices.Equal(got, []string{"job-2", "job-1"}) {
+			t.Fatalf("unaccounted after carried rollback = %v, want [job-2 job-1]", got)
+		}
+	})
+
+	t.Run("carried_shelve_replay_reports_all_jobs_after_interrupted_accounted", func(t *testing.T) {
+		f, signaled := newShelveFixture(t)
+		f.job(t, "job-2", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+		_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-2"), f.workerID, workerrecords.RoundSpec{
+			JobID: "job-2", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 2", err)
+		f.settle(t, "job-2", string(api.CompletionLegStatusComplete), "cp-2")
+
+		// Stop between storing and Accounted by dropping Accounted on the first call.
+		savedAccounted := f.svc.Accounted
+		f.svc.Accounted = nil
+		first, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{ID: "shelve-carried-replay"}, "result-job-2", "hold both for later")
+		testutil.FailErr(t, "first Shelve", err)
+		if first.ChangeState != workerrecords.ChangeShelved || first.AccountedAt == "" {
+			t.Fatalf("first shelve disposition = %+v, want shelved and accounted", first)
+		}
+		if len(*signaled) != 0 {
+			t.Fatalf("signaled during interrupted Accounted = %v, want empty", *signaled)
+		}
+
+		// Repeat Shelve with Accounted restored: must report both job-1 and job-2.
+		f.svc.Accounted = savedAccounted
+		replayed, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{ID: "shelve-carried-replay"}, "result-job-2", "hold both for later")
+		testutil.FailErr(t, "replayed Shelve", err)
+		if replayed.ChangeState != workerrecords.ChangeShelved || replayed.AccountedAt == "" {
+			t.Fatalf("replayed shelve disposition = %+v, want shelved and accounted", replayed)
+		}
+		if !slices.Equal(*signaled, []string{"job-1", "job-2"}) {
+			t.Fatalf("signaled on carried Shelve replay = %v, want [job-1 job-2]", *signaled)
+		}
+	})
+}
+
+// newShelveFixture holds one settled round with changes and lists the jobs reported as accounted.
+func newShelveFixture(t *testing.T) (*fixture, *[]string) {
+	t.Helper()
+	f := newFixture(t)
+	f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.workerID, workerrecords.RoundSpec{
+		JobID: "job-1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round 1", err)
+	f.settle(t, "job-1", string(api.CompletionLegStatusComplete), "cp-1")
+	var signaled []string
+	f.svc.Accounted = func(_ string, jobIDs []string) {
+		signaled = append(signaled, jobIDs...)
+	}
+	return f, &signaled
+}
+
+func (f *fixture) unaccounted(t *testing.T) []string {
+	t.Helper()
+	jobs, err := db.New(f.db).ListUnaccountedWorkerResultJobs(t.Context(), db.ListUnaccountedWorkerResultJobsParams{
+		WorkerID: f.workerID, PageLimit: 10,
+	})
+	testutil.FailErr(t, "list unaccounted", err)
+	return jobs
 }

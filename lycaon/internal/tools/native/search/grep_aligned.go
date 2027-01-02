@@ -12,7 +12,7 @@ import (
 // -T needs the final input size to align numeric prefixes. A non-seekable
 // input uses one anonymous, quota-admitted spool; file inputs already have the
 // captured descriptor's exact byte count and never enter this path.
-func (r *grepRun) searchAlignedStdin() (finalErr error) {
+func (r *grepRun) searchAlignedStdin(label string) (finalErr error) {
 	inv := r.inv
 	if inv.owners.Admission == nil {
 		return errors.New("aligned stdin requires program spill admission")
@@ -80,5 +80,5 @@ func (r *grepRun) searchAlignedStdin() (finalErr error) {
 	if err != nil {
 		return err
 	}
-	return r.searchStream("(standard input)", reader, 0, int(size), firstNull, nil, r.forcedNames(false))
+	return r.searchStream(label, reader, 0, int(size), firstNull, nil, r.forcedNames(false))
 }

@@ -79,8 +79,14 @@ describe("verbose visibility is monotone", () => {
 
   // Replay covers rows that only appear between terminal states.
   it("withdraws no row while a refused worker-dispatch batch settles", () => {
-    const withdrawn = withdrawnRowsDuringReplay(loadVisibilityFixture().frames);
+    const observed = new Set<string>();
+    const withdrawn = withdrawnRowsDuringReplay(loadVisibilityFixture().frames, {
+      onObserved: (keys) => {
+        for (const key of keys.keys()) observed.add(key);
+      },
+    });
 
+    expect(observed.size).toBeGreaterThan(0);
     expect(
       withdrawn.map((row) => `${row.key} withdrawn at frame ${row.frame} by ${row.cause}`),
       "a row rendered from a model-authored call and taken back when the host refused it",

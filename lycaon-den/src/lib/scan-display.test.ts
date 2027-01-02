@@ -74,6 +74,7 @@ describe("scan-display", () => {
   });
 
   it("labels malware reports and nothing else", () => {
+    expect(advisoryKindLabel({ kind: "malicious_package" })).toBe("Malicious package");
     expect(advisoryKindLabel({ kind: "vulnerability" })).toBe("");
     expect(advisoryKindLabel(undefined)).toBe("");
   });
@@ -94,16 +95,19 @@ describe("scan-display", () => {
   });
 
   it("renders scan findings counts", () => {
-    const scan: CodeScan = {
+    const base: CodeScan = {
       id: "s1",
       categories: ["sast"],
       status: "complete",
       findings_count: 10,
       long_running: false,
-      findings_stored: 8,
       created_at: "t",
     };
-    expect(scanFindingsCounts(scan)).toBe("8 of 10 findings");
+    expect(scanFindingsCounts({ ...base, findings_stored: 0 })).toBe("0 of 10 findings");
+    expect(scanFindingsCounts({ ...base, findings_stored: 8 })).toBe("8 of 10 findings");
+    expect(scanFindingsCounts(base)).toBe("10 findings");
+    expect(scanFindingsCounts({ ...base, findings_stored: 10 })).toBe("10 findings");
+    expect(scanFindingsCounts({ ...base, findings_count: 0, findings_stored: 0 })).toBe("0 findings");
   });
 
   it("emits a hint overlay snippet", () => {

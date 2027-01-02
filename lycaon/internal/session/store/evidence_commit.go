@@ -63,16 +63,16 @@ func mintCaptureFrameHighlightRecords(content string, nextOrdinal func(kind stri
 // and writes their handles back into it.
 type highlightMinter struct {
 	mint  func(evidence.CitationRoots, string) []evidence.Record
-	patch func(content string, handles []string) (string, error)
+	patch func(content string, records []evidence.Record) (string, error)
 }
 
 // highlightMinters are keyed by tool identity: each parses that tool's output.
 var highlightMinters = map[string]highlightMinter{
-	toolcontract.ToolRead:      {evidence.ReadHighlightRecords, evidence.PatchReadHighlightHandles},
-	toolcontract.ToolListDir:   {evidence.ListHighlightRecords, evidence.PatchReadHighlightHandles},
-	toolcontract.ToolGrep:      {evidence.GrepHighlightRecords, evidence.PatchReadHighlightHandles},
-	toolcontract.ToolFind:      {evidence.FindHighlightRecords, evidence.PatchReadHighlightHandles},
-	toolcontract.ToolSummarize: {evidence.SummarizeAnchorHighlightRecords, evidence.PatchSummarizeAnchorHandles},
+	toolcontract.ToolRead:      {evidence.ReadHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolListDir:   {evidence.ListHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolGrep:      {evidence.GrepHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolFind:      {evidence.FindHighlightRecords, evidence.PatchReadHighlightRecords},
+	toolcontract.ToolSummarize: {evidence.SummarizeAnchorHighlightRecords, evidence.PatchSummarizeAnchorRecords},
 }
 
 func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content string, nextOrdinal func(kind string) int) (patched string, records []evidence.Record) {
@@ -84,15 +84,13 @@ func mintToolHighlightRecords(roots evidence.CitationRoots, toolName, content st
 	if len(highlights) == 0 {
 		return content, nil
 	}
-	handles := make([]string, 0, len(highlights))
 	for _, rec := range highlights {
 		ord := nextOrdinal(rec.Kind)
 		handle := evidence.FormatHandle(rec.Kind, ord)
 		rec.Handle = handle
 		records = append(records, rec)
-		handles = append(handles, handle)
 	}
-	patchedOut, err := minter.patch(content, handles)
+	patchedOut, err := minter.patch(content, records)
 	if err != nil || strings.TrimSpace(patchedOut) == "" {
 		return content, records
 	}

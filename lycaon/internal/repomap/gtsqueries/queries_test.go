@@ -1,6 +1,7 @@
 package gtsqueries
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -118,27 +119,27 @@ var querySamples = map[string]string{
 	"css":             ".foo { color: red; }\n#bar { color: blue; }\n",
 	"scss":            "@mixin foo { color: red; }\n.bar { color: blue; }\n",
 	"less":            ".foo() { color: red; }\n",
-	"ruby":            "class Engine\n  def do_it(a)\n    1\n  end\nend\nmodule M\nend\n",
-	"apex":            "public class Engine {\n  public void run(Integer a) { log(a); }\n}\n",
-	"c":               "const unsigned int kNoCellIdx = 1;\nstruct Cell {};\nint run(void) { return 0; }\n",
-	"c_sharp":         "class Engine {\n  void Run(int a) { Log(a); }\n}\n",
-	"cpp":             "const uint32_t kNoCellIdx = 1;\nclass Cell {};\nint run() { return 0; }\n",
+	"ruby":            "class Engine\n  def do_it(a)\n    1\n  end\n  def self.build\n    new\n  end\nend\nmodule M\nend\n",
+	"apex":            "public class Engine {\n  public Engine() {}\n  public void run(Integer a) { log(a); }\n}\n",
+	"c":               "const unsigned int kNoCellIdx = 1;\nstruct Cell {};\nunion Val { int a; };\nenum Kind { K1 };\ntypedef int MyInt;\nint run(void) { return 0; }\n",
+	"c_sharp":         "class Engine {\n  public Engine() {}\n  void Run(int a) { Log(a); }\n}\ninterface IRun {}\nenum State { Ok }\n",
+	"cpp":             "const uint32_t kNoCellIdx = 1;\nclass Cell {};\nstruct Node {};\nunion Val { int a; };\nenum Kind { K1 };\nnamespace core {}\nusing Alias = int;\nint run() { return 0; }\n",
 	"dart":            "class Engine {\n  void run(int a) { log(a); }\n}\n",
 	"go":              "package p\nconst Max = 1\nvar Current = 2\ntype Box struct{}\nfunc Run() {}\nfunc (Box) Size() {}\n",
 	"hack":            "<?hh\nfunction run(int $a): void { log($a); }\n",
-	"java":            "class Engine {\n  void run(int a) { log(a); }\n}\n",
-	"javascript":      "class Engine {\n  run(a) { log(a); }\n}\nfunction top() { return 1; }\n",
-	"kotlin":          "class Engine {\n  fun run(a: Int) { log(a) }\n}\n",
-	"lua":             "function run(a)\n  log(a)\nend\n",
+	"java":            "class Engine {\n  Engine() {}\n  void run(int a) { log(a); }\n}\ninterface Runner {}\nenum State { OK }\n",
+	"javascript":      "class Engine {\n  run(a) { log(a); }\n}\nfunction top() { return 1; }\nfunction* gen() { yield 1; }\n",
+	"kotlin":          "class Engine {\n  fun run(a: Int) { log(a) }\n}\ninterface Runner {}\nobject Registry {}\nenum class State { OK }\ntypealias Name = String\n",
+	"lua":             "function run(a)\n  log(a)\nend\nfunction M.helper() end\nfunction M:method() end\n",
 	"move":            "module 0x1::engine {\n  public fun run(a: u64) { log(a); }\n}\n",
 	"python":          "class Engine:\n    def run(self, a):\n        log(a)\n",
-	"rust":            "struct Engine;\nfn run(a: i32) { log(a); }\n",
-	"scala":           "object Engine {\n  def run(a: Int) = { log(a) }\n}\n",
+	"rust":            "struct Engine;\nenum State { Ok }\ntrait Runner {\n    fn step(&self);\n}\nfn run(a: i32) { log(a); }\n",
+	"scala":           "trait Runner\nclass Engine\nobject Registry {\n  def run(a: Int) = { log(a) }\n}\n",
 	"solidity":        "contract Engine {\n  function run(uint a) public { log(a); }\n}\n",
-	"typescript":      "export const Max = 1;\nexport type Point = { x: number };\nexport class Box { size(): number { return 1; } }\nexport function run(): void {}\n",
-	"tsx":             "export function Widget() { return <div />; }\n",
-	"swift":           "class Engine {\n  func run() {}\n}\nstruct Point {}\nenum State {}\nprotocol Runner {}\n",
-	"elixir":          "defmodule M do\n  def run(a) do\n    1\n  end\n  defp priv() do\n    2\n  end\nend\n",
+	"typescript":      "export const Max = 1;\nexport type Point = { x: number };\nexport interface Runner {}\nexport enum State { Ok }\nexport class Box { size(): number { return 1; } }\nexport function run(): void {}\nexport function* gen() { yield 1; }\n",
+	"tsx":             "export const Max = 1;\nexport type Point = { x: number };\nexport interface Runner {}\nexport enum State { Ok }\nexport class Box { size(): number { return 1; } }\nexport function Widget() { return <div />; }\nexport function* gen() { yield 1; }\n",
+	"swift":           "class Engine {\n  func run() {}\n}\nstruct Point {}\nprotocol Runner {\n  func step()\n}\ntypealias Name = String\n",
+	"elixir":          "defmodule M do\n  def run(a) do\n    1\n  end\n  defp priv do\n    2\n  end\nend\n",
 	"julia":           "struct Engine\n  n::Int\nend\nfunction run(a)\n  1\nend\nrun2(x) = x\n",
 	"r":               "run <- function(a) { 1 }\nf2 = function(b) { 2 }\n",
 	"circom":          "template Run() {\n  signal input a;\n}\nfunction f(x) {\n  return x;\n}\n",
@@ -176,6 +177,212 @@ var querySamples = map[string]string{
 	"yuck":            "(defwidget foo []\n  (box))\n(defvar bar 1)\n",
 }
 
+type expectedDef struct {
+	Name string
+	Kind string
+	Line int
+}
+
+var expectedCuratedDefs = map[string][]expectedDef{
+	"go": {
+		{Name: "Max", Kind: "definition.constant", Line: 2},
+		{Name: "Current", Kind: "definition.variable", Line: 3},
+		{Name: "Box", Kind: "definition.type", Line: 4},
+		{Name: "Run", Kind: "definition.function", Line: 5},
+		{Name: "Size", Kind: "definition.method", Line: 6},
+	},
+	"python": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "run", Kind: "definition.function", Line: 2},
+	},
+	"rust": {
+		{Name: "Engine", Kind: "definition.type", Line: 1},
+		{Name: "State", Kind: "definition.type", Line: 2},
+		{Name: "Runner", Kind: "definition.type", Line: 3},
+		{Name: "step", Kind: "definition.function", Line: 4},
+		{Name: "run", Kind: "definition.function", Line: 6},
+	},
+	"ruby": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "do_it", Kind: "definition.method", Line: 2},
+		{Name: "build", Kind: "definition.method", Line: 5},
+		{Name: "M", Kind: "definition.module", Line: 9},
+	},
+	"java": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "Engine", Kind: "definition.constructor", Line: 2},
+		{Name: "run", Kind: "definition.method", Line: 3},
+		{Name: "Runner", Kind: "definition.interface", Line: 5},
+		{Name: "State", Kind: "definition.type", Line: 6},
+	},
+	"c_sharp": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "Engine", Kind: "definition.constructor", Line: 2},
+		{Name: "Run", Kind: "definition.method", Line: 3},
+		{Name: "IRun", Kind: "definition.interface", Line: 5},
+		{Name: "State", Kind: "definition.type", Line: 6},
+	},
+	"c": {
+		{Name: "kNoCellIdx", Kind: "definition.constant", Line: 1},
+		{Name: "Cell", Kind: "definition.type", Line: 2},
+		{Name: "Val", Kind: "definition.type", Line: 3},
+		{Name: "Kind", Kind: "definition.type", Line: 4},
+		{Name: "MyInt", Kind: "definition.type", Line: 5},
+		{Name: "run", Kind: "definition.function", Line: 6},
+	},
+	"cpp": {
+		{Name: "kNoCellIdx", Kind: "definition.constant", Line: 1},
+		{Name: "Cell", Kind: "definition.class", Line: 2},
+		{Name: "Node", Kind: "definition.type", Line: 3},
+		{Name: "Val", Kind: "definition.type", Line: 4},
+		{Name: "Kind", Kind: "definition.type", Line: 5},
+		{Name: "core", Kind: "definition.module", Line: 6},
+		{Name: "Alias", Kind: "definition.type", Line: 7},
+		{Name: "run", Kind: "definition.function", Line: 8},
+	},
+	"javascript": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "run", Kind: "definition.method", Line: 2},
+		{Name: "top", Kind: "definition.function", Line: 4},
+		{Name: "gen", Kind: "definition.function", Line: 5},
+	},
+	"typescript": {
+		{Name: "Max", Kind: "definition.constant", Line: 1},
+		{Name: "Point", Kind: "definition.type", Line: 2},
+		{Name: "Runner", Kind: "definition.interface", Line: 3},
+		{Name: "State", Kind: "definition.type", Line: 4},
+		{Name: "Box", Kind: "definition.class", Line: 5},
+		{Name: "size", Kind: "definition.method", Line: 5},
+		{Name: "run", Kind: "definition.function", Line: 6},
+		{Name: "gen", Kind: "definition.function", Line: 7},
+	},
+	"tsx": {
+		{Name: "Max", Kind: "definition.constant", Line: 1},
+		{Name: "Point", Kind: "definition.type", Line: 2},
+		{Name: "Runner", Kind: "definition.interface", Line: 3},
+		{Name: "State", Kind: "definition.type", Line: 4},
+		{Name: "Box", Kind: "definition.class", Line: 5},
+		{Name: "size", Kind: "definition.method", Line: 5},
+		{Name: "Widget", Kind: "definition.function", Line: 6},
+		{Name: "gen", Kind: "definition.function", Line: 7},
+	},
+	"kotlin": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "run", Kind: "definition.function", Line: 2},
+		{Name: "Runner", Kind: "definition.interface", Line: 4},
+		{Name: "Registry", Kind: "definition.object", Line: 5},
+		{Name: "State", Kind: "definition.enum", Line: 6},
+		{Name: "OK", Kind: "definition.enum_member", Line: 6},
+		{Name: "Name", Kind: "definition.type", Line: 7},
+	},
+	"lua": {
+		{Name: "run", Kind: "definition.function", Line: 1},
+		{Name: "helper", Kind: "definition.method", Line: 4},
+		{Name: "method", Kind: "definition.method", Line: 5},
+	},
+	"swift": {
+		{Name: "Engine", Kind: "definition.class", Line: 1},
+		{Name: "run", Kind: "definition.function", Line: 2},
+		{Name: "Point", Kind: "definition.type", Line: 4},
+		{Name: "Runner", Kind: "definition.interface", Line: 5},
+		{Name: "step", Kind: "definition.method", Line: 6},
+		{Name: "Name", Kind: "definition.type", Line: 8},
+	},
+	"elixir": {
+		{Name: "M", Kind: "definition.module", Line: 1},
+		{Name: "run", Kind: "definition.function", Line: 2},
+		{Name: "priv", Kind: "definition.function", Line: 5},
+	},
+	"julia": {
+		{Name: "Engine", Kind: "definition.type", Line: 1},
+		{Name: "run", Kind: "definition.function", Line: 4},
+		{Name: "run2", Kind: "definition.function", Line: 7},
+	},
+	"r": {
+		{Name: "run", Kind: "definition.function", Line: 1},
+		{Name: "f2", Kind: "definition.function", Line: 2},
+	},
+}
+
+func collectDefs(lang *gts.Language, query, sample string) ([]expectedDef, error) {
+	tg, err := gts.NewTagger(lang, query)
+	if err != nil {
+		return nil, err
+	}
+	var out []expectedDef
+	for _, tag := range tg.Tag([]byte(sample)) {
+		if strings.HasPrefix(tag.Kind, "definition.") {
+			out = append(out, expectedDef{
+				Name: tag.Name,
+				Kind: tag.Kind,
+				Line: int(tag.NameRange.StartPoint.Row) + 1,
+			})
+		}
+	}
+	return out, nil
+}
+
+// splitQueryPatterns splits a tree-sitter query into its top-level S-expression patterns.
+func splitQueryPatterns(query string) []string {
+	var patterns []string
+	var cur strings.Builder
+	depth := 0
+	inString := false
+	escaped := false
+	inComment := false
+	for i := 0; i < len(query); i++ {
+		ch := query[i]
+		if inComment {
+			if ch == '\n' {
+				inComment = false
+				if depth > 0 {
+					cur.WriteByte(ch)
+				}
+			}
+			continue
+		}
+		if inString {
+			cur.WriteByte(ch)
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case ';':
+			inComment = true
+		case '"':
+			inString = true
+			cur.WriteByte(ch)
+		case '(':
+			depth++
+			cur.WriteByte(ch)
+		case ')':
+			depth--
+			cur.WriteByte(ch)
+		default:
+			if depth == 0 && (ch == '\n' || ch == '\r') {
+				if trimmed := strings.TrimSpace(cur.String()); trimmed != "" {
+					patterns = append(patterns, trimmed)
+					cur.Reset()
+				}
+				continue
+			}
+			if depth > 0 || cur.Len() > 0 || (ch != ' ' && ch != '\t') {
+				cur.WriteByte(ch)
+			}
+		}
+	}
+	if trimmed := strings.TrimSpace(cur.String()); trimmed != "" {
+		patterns = append(patterns, trimmed)
+	}
+	return patterns
+}
+
 // Queries need both valid node types and a definition match.
 func TestCuratedQueries(t *testing.T) {
 	for name, query := range allCuratedQueries() {
@@ -192,26 +399,75 @@ func TestCuratedQueries(t *testing.T) {
 			if entry == nil || entry.Language() == nil {
 				t.Fatal("no grammar registered")
 			}
+			if strings.TrimSpace(entry.TagsQuery) != query {
+				t.Fatalf("registered TagsQuery differs from curated query for %s", name)
+			}
 			lang := entry.Language()
 
-			if _, err := gts.NewQuery(query, lang); err != nil {
+			if _, err := gts.NewQuery(entry.TagsQuery, lang); err != nil {
 				t.Fatalf("query does not compile: %v", err)
 			}
 
-			tg, err := gts.NewTagger(lang, query)
+			got, err := collectDefs(lang, entry.TagsQuery, sample)
 			if err != nil {
 				t.Fatalf("tagger: %v", err)
 			}
-			var defs int
-			for _, tag := range tg.Tag([]byte(sample)) {
-				if strings.HasPrefix(tag.Kind, "definition.") {
-					defs++
-				}
-			}
-			if defs == 0 {
+			if len(got) == 0 {
 				t.Fatal("sample produced no definition tags")
 			}
+			for _, d := range got {
+				if strings.TrimSpace(d.Name) == "" || d.Line < 1 {
+					t.Fatalf("invalid definition tag: %+v", d)
+				}
+			}
+
+			if want, hasExpected := expectedCuratedDefs[name]; hasExpected {
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("definitions mismatch:\ngot:  %+v\nwant: %+v", got, want)
+				}
+				patterns := splitQueryPatterns(entry.TagsQuery)
+				if len(patterns) > 1 {
+					for i := range patterns {
+						reduced := make([]string, 0, len(patterns)-1)
+						for j, p := range patterns {
+							if j != i {
+								reduced = append(reduced, p)
+							}
+						}
+						after, err := collectDefs(lang, strings.Join(reduced, "\n"), sample)
+						if err != nil {
+							t.Fatalf("reduced query without pattern %d failed: %v", i, err)
+						}
+						if reflect.DeepEqual(after, got) {
+							t.Fatalf("removing pattern %d (%q) did not change definitions %+v; sample does not exercise this pattern", i, patterns[i], got)
+						}
+					}
+				}
+			}
 		})
+	}
+}
+
+func TestRQueryDefinesOnlyAssignments(t *testing.T) {
+	entry := grammars.DetectLanguageByName("r")
+	if entry == nil || entry.Language() == nil {
+		t.Fatal("r grammar not registered")
+	}
+	query := allCuratedQueries()["r"]
+	tg, err := gts.NewTagger(entry.Language(), query)
+	if err != nil {
+		t.Fatalf("tagger: %v", err)
+	}
+	src := []byte("alpha <- function(x) x\nbeta <<- function(x) x\ngamma = function(x) x\nrun + function(a) 1\n")
+	var names []string
+	for _, tag := range tg.Tag(src) {
+		if strings.HasPrefix(tag.Kind, "definition.") {
+			names = append(names, tag.Name)
+		}
+	}
+	want := []string{"alpha", "beta", "gamma"}
+	if len(names) != len(want) || names[0] != want[0] || names[1] != want[1] || names[2] != want[2] {
+		t.Fatalf("R definitions = %v, want %v (non-assignment binary_operator must not define)", names, want)
 	}
 }
 
@@ -242,5 +498,87 @@ func TestEveryGrammarHasTags(t *testing.T) {
 		if strings.TrimSpace(grammars.ResolveTagsQuery(entry)) == "" {
 			t.Errorf("%s: no tags query (add a curated query in queries.go or add to the noDefinitions exception set)", entry.Name)
 		}
+	}
+}
+
+func TestCAndCPPQueriesCaptureDefinitionsNotUses(t *testing.T) {
+	captureNames := func(t *testing.T, langName, src string) map[string][]uint32 {
+		t.Helper()
+		entry := grammars.DetectLanguageByName(langName)
+		if entry == nil {
+			t.Fatalf("missing grammar %s", langName)
+		}
+		lang := entry.Language()
+		q, err := gts.NewQuery(generalTagsQueries[langName], lang)
+		testutil.FailErr(t, "compile "+langName+" query", err)
+		parser := gts.NewParser(lang)
+		tree, err := parser.Parse([]byte(src))
+		testutil.FailErr(t, "parse "+langName, err)
+		defer tree.Release()
+		out := make(map[string][]uint32)
+		for _, m := range q.Execute(tree) {
+			for _, cap := range m.Captures {
+				if cap.Name == "name" {
+					name := cap.Node.Text([]byte(src))
+					out[name] = append(out[name], cap.Node.StartPoint().Row+1)
+				}
+			}
+		}
+		return out
+	}
+
+	cSrc := `struct device;
+struct device {
+	int id;
+};
+int open_dev(struct device *d);
+int close_dev(struct device *d);
+struct device *alloc_dev(void);
+typedef struct raw_buf buf_t;
+enum mode { MODE_A = 1 };
+enum mode current_mode(enum mode m);
+union payload { int i; };
+union payload read_payload(union payload *p);
+`
+	cCaps := captureNames(t, "c", cSrc)
+	if rows := cCaps["device"]; len(rows) != 1 || rows[0] != 2 {
+		t.Fatalf("C device captures = %v, want single definition at line 2", rows)
+	}
+	if rows := cCaps["raw_buf"]; len(rows) != 0 {
+		t.Fatalf("C raw_buf captures = %v, want none", rows)
+	}
+	if rows := cCaps["buf_t"]; len(rows) != 1 || rows[0] != 8 {
+		t.Fatalf("C buf_t captures = %v, want single typedef at line 8", rows)
+	}
+	if rows := cCaps["mode"]; len(rows) != 1 || rows[0] != 9 {
+		t.Fatalf("C mode captures = %v, want single enum definition at line 9", rows)
+	}
+	if rows := cCaps["payload"]; len(rows) != 1 || rows[0] != 11 {
+		t.Fatalf("C payload captures = %v, want single union definition at line 11", rows)
+	}
+
+	cppSrc := `class Widget;
+class Widget {
+public:
+	int id;
+};
+void draw(class Widget *w);
+struct Node;
+struct Node {
+	int v;
+};
+void walk(struct Node *n, struct Node *m, struct Node *k);
+enum Color { Red };
+enum Color paint(enum Color c);
+`
+	cppCaps := captureNames(t, "cpp", cppSrc)
+	if rows := cppCaps["Widget"]; len(rows) != 1 || rows[0] != 2 {
+		t.Fatalf("C++ Widget captures = %v, want single class definition at line 2", rows)
+	}
+	if rows := cppCaps["Node"]; len(rows) != 1 || rows[0] != 8 {
+		t.Fatalf("C++ Node captures = %v, want single struct definition at line 8", rows)
+	}
+	if rows := cppCaps["Color"]; len(rows) != 1 || rows[0] != 12 {
+		t.Fatalf("C++ Color captures = %v, want single enum definition at line 12", rows)
 	}
 }

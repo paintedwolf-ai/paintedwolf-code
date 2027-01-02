@@ -126,4 +126,53 @@ describe("held release approvals", () => {
     expect(resolveCheckpointWithPresence).not.toHaveBeenCalled();
     expect(f.resolveCheckpoint).toHaveBeenCalled();
   });
+
+  it("propagates an immutable pathRungs selection when locked upfront", async () => {
+    resolveCheckpointWithPresence.mockReset().mockResolvedValue({});
+    const f = fixture();
+    const option = held.tool_approval!.plan.options.find((candidate) => candidate.decision_action === "approve")!;
+    const selection = [1, 0];
+    await resolveToolApproval(f.client, held, "approve", { optionId: option.id, pathRungs: selection });
+    selection[0] = 99;
+    expect(f.resolveCheckpoint).not.toHaveBeenCalled();
+    expect(resolveCheckpointWithPresence).toHaveBeenCalledWith(
+      "session-1",
+      "checkpoint-tool",
+      option.id,
+      [1, 0],
+    );
+  });
+
+  it("propagates the same immutable pathRungs selection on mid-flight presence_required fallback", async () => {
+    resolveCheckpointWithPresence.mockReset().mockResolvedValue({});
+    flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: true }));
+    try {
+      const f = fixture();
+      const selection = [2];
+      f.resolveCheckpoint.mockImplementationOnce(async () => {
+        selection[0] = 0;
+        throw new LycaonApiError("locked", 409, "presence_required");
+      });
+      const option = held.tool_approval!.plan.options.find((candidate) => candidate.decision_action === "approve")!;
+      await resolveToolApproval(f.client, held, "approve", { optionId: option.id, pathRungs: selection });
+      expect(f.resolveCheckpoint).toHaveBeenCalledWith(
+        "session-1",
+        "checkpoint-tool",
+        {
+          kind: "tool_approval",
+          action: "approve",
+          option_id: option.id,
+          path_rungs: [2],
+        },
+      );
+      expect(resolveCheckpointWithPresence).toHaveBeenCalledWith(
+        "session-1",
+        "checkpoint-tool",
+        option.id,
+        [2],
+      );
+    } finally {
+      flush(() => applyChatVault({ chat_session_id: "session-1", unlocked: false }));
+    }
+  });
 });

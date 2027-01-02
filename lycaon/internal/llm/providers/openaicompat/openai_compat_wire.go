@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
@@ -85,7 +86,7 @@ type Request struct {
 	Stream               bool                          `json:"stream,omitempty"`
 	MaxTokens            int                           `json:"max_tokens,omitempty"`
 	MaxCompletionTokens  int                           `json:"max_completion_tokens,omitempty"`
-	Temperature          float32                       `json:"temperature,omitempty"`
+	Temperature          *float32                      `json:"temperature,omitempty"`
 	ReasoningEffort      string                        `json:"reasoning_effort,omitempty"`
 	Thinking             *thinkingTypeWire             `json:"thinking,omitempty"`
 	Reasoning            *modelcall.ReasoningWire      `json:"reasoning,omitempty"`
@@ -225,11 +226,16 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 		PromptCache:             proj,
 		ToolResultImages:        p.profile.ToolResultImages,
 	}
+	includeTools := len(req.Tools) > 0 && (req.ToolsCallable() || !p.profile.OmitToolsWhenNotCallable)
+	wireToolCount := 0
+	if includeTools {
+		wireToolCount = len(req.Tools)
+	}
 	var wireMessages []Message
 	if req.Provenance != nil {
 		var wireEntries []providerwire.SequentialWireMessage
 		wireMessages, wireEntries = projectMessagesWithOrigins(preparedMsgs, preOrigins, rawOrigMsgs, msgProj)
-		attachWireProvenanceFromOrigins(req, rawOrigMsgs, wireEntries)
+		attachWireProvenanceFromOrigins(req, rawOrigMsgs, wireToolCount, wireEntries)
 	} else {
 		wireMessages = ProjectMessages(preparedMsgs, msgProj)
 	}
@@ -252,12 +258,13 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 		wire.MaxTokens = controls.MaxTokens
 	}
 	if controls.Temperature != nil {
-		wire.Temperature = float32(*controls.Temperature)
+		t := float32(*controls.Temperature)
+		wire.Temperature = &t
 	}
 	if stream {
 		wire.StreamOptions = &openai.StreamOptions{IncludeUsage: true}
 	}
-	if len(req.Tools) > 0 && (req.ToolsCallable() || !p.profile.OmitToolsWhenNotCallable) {
+	if includeTools {
 		wire.Tools = ProjectTools(req.Tools)
 		if !req.ToolsCallable() {
 			wire.ToolChoice = toolChoiceNone
@@ -538,7 +545,7 @@ func mapChatCompletionWire(resp *chatCompletionResponseWire) *modelcall.Completi
 		RouteProvider:    boundedRouteField(resp.Provider),
 		GenerationID:     boundedRouteField(resp.ID),
 	}
-	lengthCapped := choice.FinishReason == openai.FinishReasonLength
+	lengthCapped := failure.IsOutputLimitFinishReason(string(choice.FinishReason))
 	if len(msg.ToolCalls) > 0 {
 		out.ToolArgsDiagnostics = make(map[string]toolcontract.ToolCallArgsDiagnostic, len(msg.ToolCalls))
 	}
@@ -570,9 +577,6 @@ func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall,
 		ArgsTruncated: truncated,
 		ArgsMalformed: malformed,
 		ExtraContent:  providerwire.CloneMetadata(tc.ExtraContent),
-	}
-	if truncated {
-		out.SetTruncatedArgsBytes(len(raw))
 	}
 	diag := toolcontract.ToolCallArgsDiagnostic{
 		RawBytes:     len(raw),

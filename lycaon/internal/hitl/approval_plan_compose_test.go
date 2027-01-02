@@ -242,7 +242,7 @@ func TestCapabilityCompositionSkipsQuietWhenTaskLeasePresent(t *testing.T) {
 
 func TestPreparedApprovalAnswerBindsExactSubject(t *testing.T) {
 	review := capabilityPathReview(t, true)
-	ctx := WithPreparedApprovalAnswer(t.Context(), []*PreparedApproval{review}, &CheckpointResponse{Status: DecisionStatusApproved, Result: &DecisionResult{Approved: true}})
+	ctx := WithPreparedApprovalAnswer(t.Context(), []*PreparedApproval{review}, &CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &DecisionResult{Approved: true}})
 	if _, ok := PreparedApprovalAnswer(ctx, review.Request.ProposedAction, review.Request.ApprovalPlan); !ok {
 		t.Fatal("exact held subject lost its answer")
 	}

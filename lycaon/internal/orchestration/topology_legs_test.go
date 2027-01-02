@@ -64,3 +64,48 @@ func TestParseTopologyRequiresPipelineStageLabels(t *testing.T) {
 		t.Fatalf("err = %v, want label rejection", err)
 	}
 }
+
+func TestPlannedTopologyLegsPackProbes(t *testing.T) {
+	spec := &TopologySpec{Pack: &PackSpec{ProfileID: ProfilePathExplorer, Count: 3}}
+	legs := plannedTopologyLegs(
+		spec,
+		map[string]string{TopologyBindStagePack: "explore"},
+		map[string]api.LegStatus{"probe-0": api.LegStatusComplete, "probe-1": api.LegStatusRunning},
+	)
+	want := []api.WorkflowTopologyLeg{
+		{ID: "probe-0", Stage: TopologyBindStagePack, PhaseID: "explore", Label: "path-explorer #1", Status: api.LegStatusComplete},
+		{ID: "probe-1", Stage: TopologyBindStagePack, PhaseID: "explore", Label: "path-explorer #2", Status: api.LegStatusRunning},
+		{ID: "probe-2", Stage: TopologyBindStagePack, PhaseID: "explore", Label: "path-explorer #3", Status: api.LegStatusPending},
+	}
+	if diff := cmp.Diff(want, legs); diff != "" {
+		t.Fatalf("pack legs (-want +got):\n%s", diff)
+	}
+	if got := plannedTopologyLegs(spec, map[string]string{}, nil); got != nil {
+		t.Fatalf("an unbound pack projected %+v", got)
+	}
+}
+
+func TestPlannedTopologyLegsSupervisorUnits(t *testing.T) {
+	spec := &TopologySpec{Supervisor: &SupervisorSpec{
+		ProfileIDs: []string{ProfileCoordinator, ProfileImplementer, ProfileCodeReviewer},
+	}}
+	legs := plannedTopologyLegs(
+		spec,
+		map[string]string{"supervisor": "supervise"},
+		map[string]api.LegStatus{
+			supervisorWorkID:   api.LegStatusComplete,
+			ProfileImplementer: api.LegStatusRunning,
+		},
+	)
+	want := []api.WorkflowTopologyLeg{
+		{ID: supervisorWorkID, Stage: "supervisor", PhaseID: "supervise", Label: ProfileCoordinator, Status: api.LegStatusComplete},
+		{ID: ProfileImplementer, Stage: "supervisor", PhaseID: "supervise", Label: ProfileImplementer, Status: api.LegStatusRunning, WaitsFor: []string{supervisorWorkID}},
+		{ID: ProfileCodeReviewer, Stage: "supervisor", PhaseID: "supervise", Label: ProfileCodeReviewer, Status: api.LegStatusPending, WaitsFor: []string{supervisorWorkID}},
+	}
+	if diff := cmp.Diff(want, legs); diff != "" {
+		t.Fatalf("supervisor legs (-want +got):\n%s", diff)
+	}
+	if got := plannedTopologyLegs(spec, map[string]string{}, nil); got != nil {
+		t.Fatalf("an unbound supervisor projected %+v", got)
+	}
+}

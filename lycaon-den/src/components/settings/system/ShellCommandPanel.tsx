@@ -2,6 +2,7 @@ import { usePresentationParticipant } from "../../../ui/presentation-context.tsx
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { DenButton } from "../../primitives/DenButton.tsx";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import {
   installShellCommand,
   shellCommandStatus,
@@ -15,15 +16,18 @@ export function ShellCommandPanel(): JSX.Element {
   const [status, setStatus] = createSignal<ShellCommandStatus | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const writer = createSettingsWriter({
+    showInline: setError,
+  });
 
   usePresentationParticipant("shell-command-state", () => status() !== null || error() !== null);
 
-  const refresh = async () => {
+  const refresh = async (clearError = true) => {
     try {
       setStatus(await shellCommandStatus());
-      setError(null);
+      if (clearError) setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (clearError) setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -32,14 +36,19 @@ export function ShellCommandPanel(): JSX.Element {
   const run = async (action: () => Promise<ShellCommandStatus>) => {
     setBusy(true);
     setError(null);
-    try {
-      setStatus(await action());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
+    await writer.run({
+      setting: "Shell command",
+      write: () => action(),
+      onSuccess: (next) => {
+        setStatus(next);
+      },
+      onError: () => {
+        void refresh(false);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusy(false);
+      },
+    });
   };
 
   const s = status;

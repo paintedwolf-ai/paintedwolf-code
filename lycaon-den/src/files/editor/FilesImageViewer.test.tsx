@@ -58,13 +58,19 @@ describe("FilesImageViewer workspace binding", () => {
 
   it("keeps the decoded image painted until refreshed bytes are decoded", async () => {
     const pending: Decode[] = [];
+    let releaseSecondDecode!: () => void;
+    let decodeCall = 0;
     class Decode {
       onload?: () => void;
       onerror?: () => void;
       naturalWidth = 100;
       naturalHeight = 50;
       set src(_value: string) { pending.push(this); }
-      decode() { return Promise.resolve(); }
+      decode() {
+        decodeCall++;
+        if (decodeCall === 1) return Promise.resolve();
+        return new Promise<void>((resolve) => { releaseSecondDecode = resolve; });
+      }
     }
     let serial = 0;
     vi.stubGlobal("Image", Decode);
@@ -87,10 +93,12 @@ describe("FilesImageViewer workspace binding", () => {
       size_bytes: 100, mime: "image/png",
     });
     await waitFor(() => expect(pending).toHaveLength(2));
-    expect(screen.getByTestId("files-image-img")).toBe(image);
-    expect(image.getAttribute("src")).toBe("blob:image-1");
-    expect(screen.queryByTestId("files-image-loading")).toBeNull();
     pending[1]!.onload?.();
+    await Promise.resolve();
+    // While second decode is still pending, the first decoded image stays painted.
+    expect(screen.getByTestId("files-image-img").getAttribute("src")).toBe("blob:image-1");
+    expect(screen.queryByTestId("files-image-loading")).toBeNull();
+    releaseSecondDecode();
     await waitFor(() => expect(image.getAttribute("src")).toBe("blob:image-2"));
     expect(screen.getByTestId("files-image-img")).toBe(image);
     expect(image.getAttribute("src")).toBe("blob:image-2");
@@ -203,6 +211,48 @@ describe("FilesImageViewer workspace binding", () => {
       workspaceKey: "ws-key-1",
       expectedIncarnation: "inc-1",
     }));
+  });
+
+  it("copies the worker path format for a worker image and does not show Copied when clipboard fails", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const buffer = loadedBuffer({ path: "assets/logo.png", kind: "image" });
+    setFilesStore("p1", (state) => {
+      const target = state.byKey[buffer.key];
+      if (!target) return;
+      target.jobId = "job-1";
+      target.workspaceKey = "ws-key-1";
+      target.incarnation = "inc-1";
+      target.workerLabel = "Audit imports";
+      target.workerDisplayPrefix = "@R2/";
+    });
+    render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
+      client={stubClient({ getProjectSourceRaw: vi.fn(async () => new Blob(["image"], { type: "image/png" })) })}
+      onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
+
+    const copyBtn = screen.getByTestId("files-image-copy-toolbar");
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Audit imports: @R2/assets/logo.png"));
+    await waitFor(() => expect(copyBtn.classList.contains("den-files-editor__tool--ok")).toBe(true));
+
+    // When clipboard write fails on a fresh viewer, Copied feedback must not appear.
+    cleanup();
+    const failWrite = vi.fn(async () => { throw new Error("clipboard denied"); });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: failWrite },
+      configurable: true,
+    });
+    render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
+      client={stubClient({ getProjectSourceRaw: vi.fn(async () => new Blob(["image"], { type: "image/png" })) })}
+      onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
+    const failBtn = screen.getByTestId("files-image-copy-toolbar");
+    fireEvent.click(failBtn);
+    await waitFor(() => expect(failWrite).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(failBtn.classList.contains("den-files-editor__tool--ok")).toBe(false);
   });
 
 });

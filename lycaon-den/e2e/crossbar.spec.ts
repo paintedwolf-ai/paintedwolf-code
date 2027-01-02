@@ -6,19 +6,18 @@ import {
   expectShellReady,
   webE2e,
 } from "./helpers.ts";
+import { e2eChord } from "./shortcuts.ts";
+
+const OPEN_CROSSBAR = e2eChord("Mod+K");
+const CYCLE_CROSSBAR_MODE = e2eChord("Mod+Shift+]");
+const FIND_EVERYWHERE = e2eChord("Mod+Shift+F");
 
 async function waitShell(page: Page) {
   await expectShellReady(page);
 }
 
-async function appMod(page: Page): Promise<string> {
-  return (await page.evaluate(() => "__TAURI_INTERNALS__" in window))
-    ? "ControlOrMeta"
-    : "Meta";
-}
-
 async function openCrossbar(page: Page) {
-  await page.keyboard.press(`${await appMod(page)}+k`);
+  await page.keyboard.press(OPEN_CROSSBAR.press);
   await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 10_000 });
   // Mode chords are handled by the panel's keydown; focus lands after open.
   await expect(page.getByTestId("crossbar-input")).toBeFocused();
@@ -61,14 +60,13 @@ webE2e.describe("Crossbar", () => {
       page.getByTestId("crossbar-mode-everything"),
     ).toHaveAttribute("aria-selected", "true");
 
-    const mod = await appMod(page);
-    await page.keyboard.press(`${mod}+Shift+]`);
+    await page.keyboard.press(CYCLE_CROSSBAR_MODE.press);
     await expect(page.getByTestId("crossbar-mode-actions")).toHaveAttribute(
       "aria-selected",
       "true",
     );
     // Mod+Shift+] walks into the content groups: Messages is the first of them.
-    await page.keyboard.press(`${mod}+Shift+]`);
+    await page.keyboard.press(CYCLE_CROSSBAR_MODE.press);
     await expect(page.getByTestId("crossbar-mode-messages")).toHaveAttribute(
       "aria-selected",
       "true",
@@ -118,9 +116,15 @@ webE2e.describe("Crossbar", () => {
 
   webE2e("go-to lane: idle lists recent chats; typing matches the project", async ({
     page,
+    request,
   }) => {
     test.setTimeout(120_000);
-    await bootstrapChatSession(page);
+    const activeProject = await bootstrapChatSession(page, request);
+    const targetProject = await apiFindHarnessProject(request);
+    expect(targetProject.id).not.toBe(activeProject.id);
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${activeProject.id}"]`),
+    ).toBeVisible();
 
     // Open settings first so selecting the project proves navigation actually leaves settings.
     await page
@@ -135,8 +139,8 @@ webE2e.describe("Crossbar", () => {
     await expect(chat).toBeVisible();
     await expect(chat).toHaveAttribute("data-goto-kind", "session");
 
-    // Typing the project name surfaces a project go-to row.
-    await page.getByTestId("crossbar-input").fill("Harness");
+    // Typing the distinct project name surfaces its project go-to row and navigates there.
+    await page.getByTestId("crossbar-input").fill(targetProject.name ?? "Harness");
     const project = page.locator(
       '[data-testid="crossbar-goto"][data-goto-kind="project"]',
     );
@@ -144,7 +148,12 @@ webE2e.describe("Crossbar", () => {
     await project.click();
     await expect(page.getByTestId("crossbar")).toHaveCount(0);
     await expect(page.getByTestId("settings-view")).toBeHidden({ timeout: 15_000 });
-    await expect(page.getByTestId("shell")).toBeVisible();
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${targetProject.id}"]`),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.locator(`[data-testid="focused-project-nav"][data-project-id="${activeProject.id}"]`),
+    ).toHaveCount(0);
   });
 
   webE2e("filename query surfaces a File row that opens the file", async ({
@@ -175,7 +184,7 @@ webE2e.describe("Crossbar", () => {
     test.setTimeout(120_000);
     await bootstrapChatSession(page);
 
-    await page.keyboard.press(`${await appMod(page)}+Shift+f`);
+    await page.keyboard.press(FIND_EVERYWHERE.press);
     await expect(page.getByTestId("crossbar")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("crossbar-mode-evidence")).toHaveAttribute(
       "aria-selected",

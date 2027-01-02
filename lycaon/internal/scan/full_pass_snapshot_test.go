@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -211,4 +213,15 @@ func TestFullPassAndEvaluatePassStateDoNotRaceWithConcurrentScanBind(t *testing.
 			t.Fatalf("PassRecord = %+v, want state=%q while scan was being bound", got.rec, PassStateRunning)
 		}
 	})
+}
+
+func TestLoadScanPathsWithPropagatesQueryError(t *testing.T) {
+	store := testdbfixture.Open(t, "scan-paths.db")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	paths, err := loadScanPathsWith(ctx, db.New(store), "scan-1")
+	if !errors.Is(err, context.Canceled) || paths != nil {
+		t.Fatalf("loadScanPathsWith = (%v, %v), want (nil, context.Canceled)", paths, err)
+	}
 }

@@ -3,6 +3,7 @@ package hostfactsdoc
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -46,6 +48,36 @@ func TestSymbolResolverResolvesCompiledDeclarationsAndRejectsMissing(t *testing.
 	for _, sym := range bad {
 		if _, err := r.Resolve(sym); err == nil {
 			t.Fatalf("expected Resolve(%q) to fail", sym)
+		}
+	}
+}
+
+func TestSymbolResolverUsesGoBuildFileSelection(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "internal", "samplepkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	testutil.FailErr(t, "write compiled.go", os.WriteFile(filepath.Join(pkgDir, "compiled.go"), []byte("package samplepkg\nfunc CompiledSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write x_darwin.go", os.WriteFile(filepath.Join(pkgDir, "x_darwin.go"), []byte("package samplepkg\nfunc PlatformSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write x_linux.go", os.WriteFile(filepath.Join(pkgDir, "x_linux.go"), []byte("package samplepkg\nfunc PlatformSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write _ignored.go", os.WriteFile(filepath.Join(pkgDir, "_ignored.go"), []byte("package samplepkg\nfunc UnderscoreSymbol() {}\n"), 0o600))
+	testutil.FailErr(t, "write build_ignored.go", os.WriteFile(filepath.Join(pkgDir, "build_ignored.go"), []byte("//go:build ignore\n\npackage samplepkg\nfunc BuildIgnoredSymbol() {}\n"), 0o600))
+
+	r := NewSymbolResolver(root)
+	if res, err := r.Resolve("github.com/lycaon/lycaon/internal/samplepkg.CompiledSymbol"); err != nil || res.RepoPath != "lycaon/internal/samplepkg/compiled.go" {
+		t.Fatalf("CompiledSymbol = %+v, %v", res, err)
+	}
+	// A symbol defined in both x_darwin.go and x_linux.go resolves deterministically regardless of host OS.
+	if res, err := r.Resolve("github.com/lycaon/lycaon/internal/samplepkg.PlatformSymbol"); err != nil || res.RepoPath != "lycaon/internal/samplepkg/x_darwin.go" {
+		t.Fatalf("PlatformSymbol = %+v, %v; want lycaon/internal/samplepkg/x_darwin.go", res, err)
+	}
+	for _, sym := range []string{
+		"github.com/lycaon/lycaon/internal/samplepkg.UnderscoreSymbol",
+		"github.com/lycaon/lycaon/internal/samplepkg.BuildIgnoredSymbol",
+	} {
+		if res, err := r.Resolve(sym); err == nil {
+			t.Fatalf("uncompiled symbol %s resolved to %+v", sym, res)
 		}
 	}
 }
@@ -207,5 +239,34 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	}
 	if extensionFunctions == 0 {
 		t.Fatal("no installed observation function exercised extension-only publication")
+	}
+}
+
+func TestBuildReaderDomainsDescribesReceiptToolsNeutrally(t *testing.T) {
+	t.Parallel()
+
+	domains := buildReaderDomains(prompts.ReaderFactVocabulary{
+		Tools:        map[string]bool{"command": true},
+		ReceiptTools: map[string]bool{"command": true, "git_commit": true},
+	})
+	var receiptDom *readerDomainEntry
+	for i := range domains {
+		if domains[i].Key == "receipt_tools" {
+			receiptDom = &domains[i]
+			break
+		}
+	}
+	if receiptDom == nil {
+		t.Fatal("missing receipt_tools domain")
+	}
+	if strings.Contains(receiptDom.Title, "subset") {
+		t.Fatalf("receipt_tools title %q inaccurately claims subset of tools", receiptDom.Title)
+	}
+	if receiptDom.Title != "Receipt-kind keys (`receipt_tools`)" {
+		t.Fatalf("receipt_tools title = %q, want %q", receiptDom.Title, "Receipt-kind keys (`receipt_tools`)")
+	}
+	wantMembers := []string{"command", "git_commit"}
+	if len(receiptDom.Members) != len(wantMembers) || receiptDom.Members[0] != "command" || receiptDom.Members[1] != "git_commit" {
+		t.Fatalf("receipt_tools members = %v, want %v", receiptDom.Members, wantMembers)
 	}
 }

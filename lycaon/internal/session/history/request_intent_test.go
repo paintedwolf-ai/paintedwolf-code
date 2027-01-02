@@ -96,6 +96,76 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	}
 }
 
+func TestRestoredRequestNamesDisjointOmittedRangesAroundKeptRow(t *testing.T) {
+	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
+	omittedLeft := api.Message{ID: "omitted-left", Ord: 3, Role: api.MessageRoleAssistant, Content: "Left omitted work"}
+	keptMiddle := api.Message{ID: "kept-middle", Ord: 4, Role: api.MessageRoleAssistant, Content: "Kept middle work"}
+	omittedRight := api.Message{ID: "omitted-right", Ord: 5, Role: api.MessageRoleAssistant, Content: "Right omitted work"}
+	latest := api.Message{ID: "latest", Ord: 6, Role: api.MessageRoleAssistant, Content: "Recent work"}
+	source := []api.Message{opener, omittedLeft, keptMiddle, omittedRight, latest}
+	req := modelcall.CompletionRequest{Messages: []api.Message{keptMiddle, latest}}
+
+	_, restored, err := prepareRequestHistory(t.Context(), nil, &api.Session{}, source, req)
+	testutil.FailErr(t, "restore request with omissions on both sides of kept row", err)
+
+	if len(restored.Messages) != 5 {
+		t.Fatalf("restored length = %d, want 5 ([opener, notice 3..3, kept 4, notice 5..5, latest 6]): %+v", len(restored.Messages), restored.Messages)
+	}
+	if restored.Messages[0].ID != opener.ID || restored.Messages[2].ID != keptMiddle.ID || restored.Messages[4].ID != latest.ID {
+		t.Fatalf("unexpected non-notice message order: %+v", restored.Messages)
+	}
+	if restored.Messages[1].HostSignalID != formatOmissionSignal(3, 3) {
+		t.Fatalf("left omission signal = %q, want %q", restored.Messages[1].HostSignalID, formatOmissionSignal(3, 3))
+	}
+	if restored.Messages[3].HostSignalID != formatOmissionSignal(5, 5) {
+		t.Fatalf("right omission signal = %q, want %q", restored.Messages[3].HostSignalID, formatOmissionSignal(5, 5))
+	}
+}
+
+func TestFitRequestSplitsExistingOmissionNoticeAroundRetainedOrdinal(t *testing.T) {
+	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
+	omittedLeft := api.Message{ID: "omitted-left", Ord: 3, Role: api.MessageRoleAssistant, Content: "Left omitted work"}
+	keptMiddle := api.Message{ID: "kept-middle", Ord: 4, Role: api.MessageRoleAssistant, Content: "Kept middle work"}
+	omittedRight := api.Message{ID: "omitted-right", Ord: 5, Role: api.MessageRoleAssistant, Content: "Right omitted work"}
+	latest := api.Message{ID: "latest", Ord: 6, Role: api.MessageRoleAssistant, Content: "Recent work"}
+	source := []api.Message{opener, omittedLeft, keptMiddle, omittedRight, latest}
+
+	existingNotice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 3, 5)
+	testutil.FailErr(t, "build existing omission notice 3..5", err)
+
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+	svc := &Service{}
+	req := modelcall.CompletionRequest{
+		Model:    "large",
+		Messages: []api.Message{opener, *existingNotice, keptMiddle, latest},
+	}
+
+	fitted, err := svc.FitRequest(t.Context(), &api.Session{ID: "s-split", Model: "large"}, source, req, budgets, nil)
+	testutil.FailErr(t, "FitRequest with existing notice spanning retained ordinal", err)
+
+	if len(fitted.Messages) != 5 {
+		t.Fatalf("fitted length = %d, want 5 ([opener, notice 3..3, kept 4, notice 5..5, latest 6]): %+v", len(fitted.Messages), fitted.Messages)
+	}
+	if fitted.Messages[0].ID != opener.ID || fitted.Messages[2].ID != keptMiddle.ID || fitted.Messages[4].ID != latest.ID {
+		t.Fatalf("unexpected non-notice message order: %+v", fitted.Messages)
+	}
+	if fitted.Messages[1].HostSignalID != formatOmissionSignal(3, 3) {
+		t.Fatalf("left omission signal = %q, want %q", fitted.Messages[1].HostSignalID, formatOmissionSignal(3, 3))
+	}
+	if fitted.Messages[3].HostSignalID != formatOmissionSignal(5, 5) {
+		t.Fatalf("right omission signal = %q, want %q", fitted.Messages[3].HostSignalID, formatOmissionSignal(5, 5))
+	}
+	if fitted.Provenance == nil {
+		t.Fatal("expected provenance omissions on fitted request")
+	}
+	wantIntervals := []modelcall.HistoryOmissionInterval{{From: 3, Through: 3}, {From: 5, Through: 5}}
+	if len(fitted.Provenance.Omissions) != len(wantIntervals) ||
+		fitted.Provenance.Omissions[0] != wantIntervals[0] ||
+		fitted.Provenance.Omissions[1] != wantIntervals[1] {
+		t.Fatalf("provenance omissions = %+v, want %+v", fitted.Provenance.Omissions, wantIntervals)
+	}
+}
+
 func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	svc, sqlStore, sess := newTurnSession(t, cfg)

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../shared/app-state-types.ts";
 import {
   getAppStateSnapshot,
+  getPersistedAppStateSnapshot,
   flushAppState,
   loadSharedAppState,
   persistAppState,
@@ -149,7 +150,7 @@ describe("app-state-snapshot", () => {
     expect(patchAppState).toHaveBeenCalledTimes(1);
     const [patch] = patchAppState.mock.calls[0]!;
     expect(Object.keys(patch).sort()).toEqual(["contextNav", "display"]);
-    expect(patch.display).toEqual({ diffWordWrap: true });
+    expect(patch.display).toEqual({ diffCollapsed: true, diffWordWrap: true });
   });
 
   it("merges patches issued while a write is in flight", async () => {
@@ -277,6 +278,186 @@ describe("app-state-snapshot", () => {
       display: { diffCollapsed: true },
       contextNav: { visible: ["files"] },
     });
+  });
+
+  it("retries a change queued while an earlier flush is failing and stops on persistent failure", async () => {
+    vi.useFakeTimers();
+    let rejectFirst!: (error: Error) => void;
+    patchAppState
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...EMPTY_APP_STATE_V1,
+        display: { diffCollapsed: true, diffWordWrap: true },
+      });
+
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    const firstFlush = flushAppState();
+    await Promise.resolve();
+
+    // Queue a second distinct display field while the first save is in flight.
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    let secondSettled = false;
+    void second.then(() => {
+      secondSettled = true;
+    });
+
+    rejectFirst(new Error("transient io error"));
+    await expect(Promise.all([first, firstFlush])).rejects.toThrow("transient io error");
+    expect(secondSettled).toBe(false);
+    expect(patchAppState).toHaveBeenCalledTimes(1);
+
+    // Delayed retry runs after debounce and persists both merged fields.
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(second).resolves.toBeUndefined();
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+    expect(patchAppState.mock.calls[1]?.[0]).toEqual({
+      display: { diffCollapsed: true, diffWordWrap: true },
+    });
+  });
+
+  it("does not loop without delay when saves keep failing", async () => {
+    vi.useFakeTimers();
+    let rejectFirst!: (error: Error) => void;
+    patchAppState
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockRejectedValue(new Error("persistent disk failure"));
+
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    const firstFlush = flushAppState();
+    await Promise.resolve();
+
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    const secondOutcome = second.then(
+      () => "resolved",
+      (err: unknown) => (err instanceof Error ? err.message : String(err)),
+    );
+
+    rejectFirst(new Error("first failure"));
+    await expect(Promise.all([first, firstFlush])).rejects.toThrow("first failure");
+
+    // Advance past the single delayed retry; it fails and blocks further automatic retries.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await secondOutcome).toBe("persistent disk failure");
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+
+    // Advancing far into the future must not trigger an unbounded retry loop.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(patchAppState).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges peer display broadcasts without overwriting locally unwritten display fields", async () => {
+    const { mergePeerDisplayPatch } = await import("./app-state-snapshot.ts");
+    const pending = persistAppState({ display: { diffWordWrap: true } });
+
+    const merged = mergePeerDisplayPatch(getAppStateSnapshot().display, {
+      diffWordWrap: false,
+      diffCollapsed: false,
+    });
+    expect(merged).toEqual({
+      diffWordWrap: true,
+      diffCollapsed: false,
+    });
+
+    await Promise.all([pending, flushAppState()]);
+  });
+
+  it("clears a prior retry block on explicit flush so an edit queued during a failing retry still schedules", async () => {
+    vi.useFakeTimers();
+    let rejectRetry!: (error: Error) => void;
+    patchAppState
+      .mockRejectedValueOnce(new Error("first failure"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectRetry = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...EMPTY_APP_STATE_V1,
+        display: { diffCollapsed: true, diffWordWrap: true },
+      });
+
+    // First flush fails with nothing queued during flush, setting retryBlocked.
+    const first = persistAppState({ display: { diffCollapsed: true } });
+    await expect(Promise.all([first, flushAppState()])).rejects.toThrow("first failure");
+
+    // Explicit retry starts; a new edit arrives while it is in flight, then the retry fails.
+    const retryFlush = flushAppState();
+    await Promise.resolve();
+    const second = persistAppState({ display: { diffWordWrap: true } });
+    rejectRetry(new Error("retry failure"));
+    await expect(retryFlush).rejects.toThrow("retry failure");
+
+    // The newly queued edit must schedule and succeed after debounce rather than waiting forever.
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(second).resolves.toBeUndefined();
+    expect(patchAppState).toHaveBeenCalledTimes(3);
+    expect(patchAppState.mock.calls[2]?.[0]).toEqual({
+      display: { diffCollapsed: true, diffWordWrap: true },
+    });
+  });
+
+  it("merges peer unfinishedRewinds broadcasts while preserving locally unwritten per-chat edits", async () => {
+    const { mergePeerUnfinishedRewindsPatch, patchUnfinishedRewinds } = await import(
+      "./app-state-snapshot.ts"
+    );
+    const localEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-local",
+      action: "rewind" as const,
+      messageId: "m-local",
+      operationId: "op-local",
+      planDigest: "dg-local",
+      savedAt: 1_800_000_000_000,
+    };
+    const peerEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-peer",
+      action: "rewind" as const,
+      messageId: "m-peer",
+      operationId: "op-peer",
+      planDigest: "dg-peer",
+      savedAt: 1_800_000_001_000,
+    };
+
+    const pending = patchUnfinishedRewinds({ "sess-local": localEntry });
+    const merged = mergePeerUnfinishedRewindsPatch({ "sess-peer": peerEntry });
+    expect(merged).toEqual({
+      "sess-peer": peerEntry,
+      "sess-local": localEntry,
+    });
+
+    await Promise.all([pending, flushAppState()]);
+  });
+
+  it("keeps persisted snapshot unchanged until patchAppState succeeds", async () => {
+    patchAppState.mockRejectedValueOnce(new Error("disk full"));
+    const write = persistAppState({
+      onboarding: { completedSetupRevision: 2 },
+    });
+    const flush = flushAppState();
+    await expect(write).rejects.toThrow("disk full");
+    await expect(flush).rejects.toThrow("disk full");
+    expect(getAppStateSnapshot().onboarding?.completedSetupRevision).toBe(2);
+    expect(getPersistedAppStateSnapshot().onboarding?.completedSetupRevision).toBeUndefined();
+
+    patchAppState.mockResolvedValueOnce({
+      version: 1,
+      recents: [],
+      onboarding: { completedSetupRevision: 2 },
+    });
+    await flushAppState();
+    expect(getPersistedAppStateSnapshot().onboarding?.completedSetupRevision).toBe(2);
   });
 });
 

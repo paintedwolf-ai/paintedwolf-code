@@ -4,6 +4,7 @@ import { Show, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
   client?: LycaonClient | null;
@@ -27,21 +28,33 @@ export function PowerSettingsPanel(props: Props) {
     return () => clearInterval(timer);
   });
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setError,
+  });
   const save = (enabled: boolean) => {
-    const client = props.client;
     const previous = status();
-    if (!client || !previous || query.loading() || saving()) return;
+    if (!props.client || !previous || query.loading() || saving()) return;
     const target = query.capture();
     target.publish({ ...previous, keep_awake_while_working: enabled });
     setSaving(true);
     setError(null);
-    void client.updatePowerSettings({ keep_awake_while_working: enabled })
-      .then(target.publish)
-      .catch((cause) => {
+    void writer.run({
+      setting: "Power settings",
+      write: async ({ client }) => {
+        if (!client) return undefined;
+        return client.updatePowerSettings({ keep_awake_while_working: enabled });
+      },
+      onSuccess: (next) => {
+        if (next) target.publish(next);
+      },
+      onError: () => {
         target.publish(previous);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => setSaving(false));
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setSaving(false);
+      },
+    });
   };
 
   return (

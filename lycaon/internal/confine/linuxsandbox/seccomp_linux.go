@@ -237,7 +237,11 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 const socketTypeMask = 0xf
 
 // applySeccomp installs the filter on every thread of the process and returns
-// the descriptor its notifications arrive on.
+// the descriptor its notifications arrive on. A call the supervisor received
+// waits for its answer unless its caller is killed: a signal such as the Go
+// runtime's preemption would otherwise restart a call already performed, and a
+// second unlink answers that the name is missing. The flag needs Linux 5.19,
+// below the oldest kernel LandlockABIFloor admits.
 func applySeccomp() (int, error) {
 	raw, err := seccompProgram()
 	if err != nil {
@@ -248,7 +252,8 @@ func applySeccomp() (int, error) {
 		filter[i] = unix.SockFilter{Code: inst.Op, Jt: inst.Jt, Jf: inst.Jf, K: inst.K}
 	}
 	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	flags := unix.SECCOMP_FILTER_FLAG_TSYNC | unix.SECCOMP_FILTER_FLAG_TSYNC_ESRCH | unix.SECCOMP_FILTER_FLAG_NEW_LISTENER
+	flags := unix.SECCOMP_FILTER_FLAG_TSYNC | unix.SECCOMP_FILTER_FLAG_TSYNC_ESRCH |
+		unix.SECCOMP_FILTER_FLAG_NEW_LISTENER | unix.SECCOMP_FILTER_FLAG_WAIT_KILLABLE_RECV
 	listener, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, uintptr(flags), uintptr(unsafe.Pointer(&prog)))
 	if errno != 0 {
 		return -1, fmt.Errorf("seccomp filter: %w", errno)

@@ -75,7 +75,7 @@ func (r *grepRun) searchStdin() error {
 	}
 	var err error
 	if r.tabs {
-		err = r.searchAlignedStdin()
+		err = r.searchAlignedStdin(label)
 	} else {
 		err = r.inv.out.mapStdin(r.inv.ctx, r.inv.input, r.inv.owners.Revisions.Memory, func() error {
 			return r.searchStream(label, r.inv.input, r.inv.owners.streamBytes(), 0, -1, nil, r.forcedNames(false))

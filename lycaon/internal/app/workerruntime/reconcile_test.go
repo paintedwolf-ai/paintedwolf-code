@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -169,7 +170,10 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				}
 				rel, err := filepath.Rel(data, dir)
 				testutil.FailErr(t, "stored path", err)
-				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ?, workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, status, rel, baseID, id)
+				// An aborted round's folder goes only when its saved result says it ended cleanly.
+				result, err := db.MarshalJSON(api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+				testutil.FailErr(t, "encode result", err)
+				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, merge_status = ?, workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, result, status, rel, baseID, id)
 				testutil.FailErr(t, "store ended job", err)
 				if !modified {
 					// Stop after settlement, then after committing release but before removal.

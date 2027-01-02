@@ -12,14 +12,14 @@ func independentUses() []invariants.Exemption {
 	var reviewed []invariants.Exemption
 	review := func(file, binding, shape, tokens, reason string, domains ...string) {
 		for _, domain := range domains {
-			reviewed = append(reviewed, invariants.Exemption{Key: copyIdentity(file, binding, shape, domain, strings.Fields(tokens)), Reason: reason})
+			reviewed = append(reviewed, invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity(file, binding, shape, domain, strings.Fields(tokens)), Reason: reason})
 		}
 	}
 	review("scripts/linux_release/installed_cases/native_package/native.py", "command/=buffers/dictionary", "dict", "stderr stdout", "The native package guest always reads both piped descriptors. A size bound is checked on each selected bytearray before extending it.", "InvocationOutputStream")
 	review("scripts/linux_release/campaign/runtime.py", "=PROCESS_STREAMS/tuple", "tuple", "stderr stdout", "The installed package harness captures both OS pipes in a fixed order even if invocation output supports additional streams.", "InvocationOutputStream")
 	review("scripts/bialy/custom_model/data.py", "check_capture/any()/comparison_operator/tuple", "tuple", "developer system", "The training capture must contain a nonempty system or developer instruction before it can serve as a supervised example.", "ContentAuthority")
 	reviewed = append(reviewed, invariants.Exemption{
-		Key:    reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
+		Call: "check", Finding: "violation", Key: reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
 		Reason: "The bootstrap estimates confidence bounds. Its empty and measured results share lower and upper output fields independently of diagnostic severity.",
 	})
 	review("scripts/coordinator-benchmark/catalog_feed_search/families/cf07_g01.py", "=G01_COMMANDS/tuple", "tuple", "find grep summarize wc", "G01 measures four command routes independently of evidence categorization.", "evidence-kinds")
@@ -70,7 +70,7 @@ func independentUses() []invariants.Exemption {
 	review("scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py", "_slot_w02_06_binary_nontext/=_, _, prom_code/_call_tool()/dictionary/resolutions/list/dictionary", "dict", "action path", "Merge resolution entry keys are independent of ApprovalTargetKind.", "ApprovalTargetKind")
 	review("scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py", "_slot_w04_05_opaque_binary_conflict_and_invalid_resolution/=_, _, res_code/_call_tool()/dictionary/resolutions/list/dictionary", "dict", "action path", "Merge resolution entry keys are independent of ApprovalTargetKind.", "ApprovalTargetKind")
 	review("scripts/coordinator-benchmark/wea/tb09_sidecar_runner.py", "run_tb09_sidecar_slots/for_statement/comparison_operator/tuple", "tuple", "mcp web_search", "Headless sidecar harness explicitly marks the two external-egress/fixture seams blocked; adding a secret surface must not implicitly mark it blocked.", "ApprovalSecretSurface")
-	review("scripts/coordinator-benchmark/wea/tb08_sidecar_runner.py", "_build_receipt/comparison_operator/set", "set", "blocked unknown", "TB08 sidecar receipt override verdicts are benchmark harness outcomes independent of workflow TransitionCheckState.", "TransitionCheckState")
+	review("scripts/coordinator-benchmark/wea/tb08_outcomes.py", "_build_receipt/comparison_operator/set", "set", "blocked unknown", "TB08 sidecar receipt override verdicts are benchmark harness outcomes independent of workflow TransitionCheckState.", "TransitionCheckState")
 	review("lycaon/internal/worker/worker_tools.go", "RegisterWorkerTools", "map", "instruct_worker shelve_overlay worker_history", "This service installs concrete handlers for its three worker operations. The shared tool catalog includes handlers installed by other services.", "tool-names")
 	return reviewed
 }

@@ -1,10 +1,12 @@
 package scratch_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -74,17 +76,21 @@ func TestDatabaseBindingRestoresOnlyAssignedMigratedWorkAreas(t *testing.T) {
 
 	got, err := bindRecorded(t, f)
 	testutil.FailErr(t, "bind", err)
-	want := map[string]restored{
-		"assigned": {"assigned", "assigned", filepath.Join(root, "assigned")},
-		"renamed":  {"moved-session", "renamed", filepath.Join(root, "renamed")},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("restored %v, want %v", got, want)
-	}
-	for _, r := range got {
-		if want[r.name] != r {
-			t.Fatalf("restored %+v, want %+v", r, want[r.name])
+	slices.SortFunc(got, func(a, b restored) int {
+		if c := cmp.Compare(a.name, b.name); c != 0 {
+			return c
 		}
+		if c := cmp.Compare(a.session, b.session); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.dir, b.dir)
+	})
+	want := []restored{
+		{"assigned", "assigned", filepath.Join(root, "assigned")},
+		{"moved-session", "renamed", filepath.Join(root, "renamed")},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("restored %+v, want %+v", got, want)
 	}
 }
 

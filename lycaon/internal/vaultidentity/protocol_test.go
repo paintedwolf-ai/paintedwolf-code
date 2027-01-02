@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,12 +41,12 @@ func TestFramesRoundTripAndStayBounded(t *testing.T) {
 }
 
 func TestAccountsAreSingleSafePathSegments(t *testing.T) {
-	for _, ok := range []string{"age-x25519-identity-v1:0a1b", "a", "A.b_c-d:e"} {
+	for _, ok := range []string{"age-x25519-identity-v1:0a1b", "a", "A.b_c-d:e", strings.Repeat("a", 128)} {
 		if !ValidAccount(ok) {
 			t.Fatalf("%q rejected", ok)
 		}
 	}
-	for _, bad := range []string{"", ".hidden", "..", "a/b", "a b", "a\x00", string(make([]byte, 129))} {
+	for _, bad := range []string{"", ".hidden", "..", "a/b", "a b", "a\x00", strings.Repeat("a", 129)} {
 		if ValidAccount(bad) {
 			t.Fatalf("%q accepted", bad)
 		}
@@ -126,7 +127,13 @@ func TestClientReportsAnAbsentService(t *testing.T) {
 	path := shortSocketPath(t, "stale.sock")
 	listener, err := net.Listen("unix", path)
 	testutil.FailErr(t, "listen", err)
-	listener.Close()
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+	testutil.FailErr(t, "close listener keeping socket file", listener.Close())
+	info, err := os.Lstat(path)
+	testutil.FailErr(t, "stat leftover socket", err)
+	if info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("leftover path %s is not a socket: mode=%v", path, info.Mode())
+	}
 	if _, err := NewClient(path).Do(Request{Op: OpProbe}); !errors.Is(err, ErrServiceAbsent) {
 		t.Fatalf("stale socket: %v", err)
 	}

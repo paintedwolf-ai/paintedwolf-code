@@ -12,7 +12,7 @@ import type { TabId } from "../chatview/tabs.ts";
 import type { ShellSessionDrawer } from "./shell-session-drawer.ts";
 
 type Dependencies = Pick<ShellScope,
-  "recentSwitcher" | "peerViewSwitcher" | "helpOpen" | "setHelpOpen" | "launcherOpen" | "setLauncherOpen" | "splitLive" |
+  "recentSwitcher" | "helpOpen" | "setHelpOpen" | "launcherOpen" | "setLauncherOpen" | "splitLive" |
   "activeProjectId">
   & Pick<ShellSearchState, "crossbarOpen" | "closeCrossbar" | "searchOpen" | "closeSearch">
   & Pick<ShellNavigation, "dockTray" | "closeLayoutTray" | "isSettingsNav" | "closeSettingsNav">
@@ -23,7 +23,7 @@ type Dependencies = Pick<ShellScope,
 };
 
 export function registerShellDismissCommand({
-  recentSwitcher, peerViewSwitcher, helpOpen, setHelpOpen, crossbarOpen, closeCrossbar,
+  recentSwitcher, helpOpen, setHelpOpen, crossbarOpen, closeCrossbar,
   searchOpen, closeSearch, launcherOpen, setLauncherOpen, dockTray, closeLayoutTray,
   layoutTrigger, drawerContent, closeDrawer, stageTabs, isSettingsNav, splitLive, closeSettingsNav, activeProjectId,
 }: Dependencies) {
@@ -33,10 +33,6 @@ export function registerShellDismissCommand({
     // Escape cancels the transient switcher first.
     if (recentSwitcher()?.isOpen()) {
       recentSwitcher()?.cancel();
-      return;
-    }
-    if (peerViewSwitcher()?.isOpen()) {
-      peerViewSwitcher()?.cancel();
       return;
     }
     if (helpOpen()) {

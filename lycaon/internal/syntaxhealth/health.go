@@ -4,6 +4,7 @@ package syntaxhealth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -88,6 +89,9 @@ func AnalyzeWithTree(ctx context.Context, langName, filename string, src []byte,
 		if report, ok := cssLeadingMarkupReport(src); ok {
 			return report
 		}
+	}
+	if entry.Name == "json" && json.Valid(src) {
+		return Report{Language: entry.Name, Status: StatusClean}
 	}
 	report.Language = entry.Name
 	defer func() {
@@ -269,7 +273,7 @@ func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Languag
 		row := int(start.Row) + 1
 		var snippet string
 		if row >= 1 && row <= len(lines) {
-			snippet = runeclamp.ClampBytes(strings.TrimSpace(lines[row-1]), syntaxSnippetMaxLen)
+			snippet = runeclamp.FitBytes(strings.TrimSpace(lines[row-1]), syntaxSnippetMaxLen)
 		}
 		all = append(all, Diagnostic{
 			Row: row, Col: int(start.Column) + 1,

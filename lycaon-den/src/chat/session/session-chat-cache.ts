@@ -7,7 +7,10 @@ import type {
   SessionChatSnapshot,
 } from "./session-chat-snapshot.ts";
 import { getAppStateSnapshot } from "../../store/app-state-snapshot.ts";
-import { persistLastSessionSnapshot } from "./session-chat-persist.ts";
+import {
+  clearPersistedLastSessionSnapshotForScope,
+  persistLastSessionSnapshot,
+} from "./session-chat-persist.ts";
 import { flushTranscriptRowHeightsToDisk } from "../transcript/layout/transcript-row-heights-persist.ts";
 import { materializeTranscriptWindow } from "../transcript/layout/transcript-window.ts";
 import {
@@ -215,6 +218,22 @@ export function rememberSessionChatFromStore(
   }
 }
 
+/** Apply a saved or cached chat snapshot, dropping it and warning once on failure. */
+export function applySessionChatSnapshot(
+  appStore: AppStore,
+  snapshot: SessionChatSnapshot,
+): boolean {
+  try {
+    appStore.actions.restoreSessionChatSnapshot(snapshot);
+    return true;
+  } catch (err) {
+    console.warn("[session-chat-cache] ignoring unreadable chat snapshot", err);
+    dropSessionChatCache(snapshot.scope);
+    void clearPersistedLastSessionSnapshotForScope(snapshot.scope).catch(() => undefined);
+    return false;
+  }
+}
+
 /** Install an LRU snapshot so the store names this session. */
 export function restoreCachedSessionChat(
   appStore: AppStore,
@@ -223,6 +242,6 @@ export function restoreCachedSessionChat(
   const cached = getSessionChatCache(scope);
   if (!cached || !snapshotMatchesScope(cached, scope)) return false;
   noteTranscriptAnnouncementBaseline(cached.scope.sessionId, cached.messages);
-  appStore.actions.restoreSessionChatSnapshot(cached);
+  if (!applySessionChatSnapshot(appStore, cached)) return false;
   return appStore.state.currentSession?.id?.trim() === scope.sessionId.trim();
 }

@@ -135,6 +135,78 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MLX_SOURCE_PIN_MISMATCH", result.stderr)
 
+    def test_commented_git_tag_does_not_satisfy_mlx_pin(self):
+        (self.source / "CMakeLists.txt").write_text("# FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
+        commented = self.run_cmake()
+        self.assertNotEqual(commented.returncode, 0, commented.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", commented.stderr)
+
+    def test_bracket_comment_does_not_hide_mismatched_mlx_tag(self):
+        for opener, closer in (("#[[", "]]"), ("#[=[", "]=]")):
+            (self.source / "CMakeLists.txt").write_text(
+                f"{opener}\nFetchContent_Declare(mlx GIT_TAG v0.32.2)\n{closer}\n"
+                "FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
+            )
+            rejected = self.run_cmake()
+            self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
+            self.assertIn("MLX_SOURCE_PIN_MISMATCH", rejected.stderr)
+
+        (self.source / "CMakeLists.txt").write_text(
+            "#[[FetchContent_Declare(mlx GIT_TAG v0.99.0)]]\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.32.2)\n"
+        )
+        accepted = self.run_cmake()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_inactive_if_block_does_not_hide_mismatched_mlx_tag(self):
+        (self.source / "CMakeLists.txt").write_text(
+            "if(FALSE)\n"
+            "  FetchContent_Declare(mlx GIT_TAG v0.32.2)\n"
+            "endif()\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
+        )
+        rejected = self.run_cmake()
+        self.assertNotEqual(rejected.returncode, 0, rejected.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", rejected.stderr)
+
+        (self.source / "CMakeLists.txt").write_text(
+            "if(FALSE)\n"
+            "  FetchContent_Declare(mlx GIT_TAG v0.32.2)\n"
+            "endif()\n"
+        )
+        only_dead = self.run_cmake()
+        self.assertNotEqual(only_dead.returncode, 0, only_dead.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", only_dead.stderr)
+
+        (self.source / "CMakeLists.txt").write_text(
+            "if(FALSE)\n"
+            "  FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
+            "else()\n"
+            "  FetchContent_Declare(mlx GIT_TAG v0.32.2)\n"
+            "endif()\n"
+        )
+        accepted = self.run_cmake()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_other_target_git_tag_does_not_satisfy_mlx_pin(self):
+        (self.source / "CMakeLists.txt").write_text(
+            "FetchContent_Declare(other GIT_TAG v0.32.2)\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.99.0)\n"
+        )
+        other_target = self.run_cmake()
+        self.assertNotEqual(other_target.returncode, 0, other_target.stderr)
+        self.assertIn("MLX_SOURCE_PIN_MISMATCH", other_target.stderr)
+
+    def test_multiline_fetchcontent_declare_satisfies_mlx_pin(self):
+        (self.source / "CMakeLists.txt").write_text(
+            "FetchContent_Declare(\n"
+            "  mlx\n"
+            "  GIT_REPOSITORY \"https://github.com/ml-explore/mlx.git\"\n"
+            "  GIT_TAG v0.32.2)\n"
+        )
+        multiline = self.run_cmake()
+        self.assertEqual(multiline.returncode, 0, multiline.stderr)
+
     def test_non_apple_projects_need_no_source_archive(self):
         (self.vendor / "source.tar.gz").unlink()
         result = self.run_cmake(apple=False)
@@ -157,7 +229,8 @@ class MLXOfflineSource(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         (source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.16)\nproject(mlx.data LANGUAGES C)\n"
-            "# FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
+            "include(FetchContent)\n"
+            "FetchContent_Declare(mlx GIT_TAG v0.32.2)\n")
         configured = subprocess.run(
             ["cmake", "-S", str(source), "-B", str(self.root / "project-build"),
              f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",

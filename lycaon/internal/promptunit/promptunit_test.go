@@ -242,6 +242,7 @@ func TestShippedUnitsHaveValidAttachesAndNoWholeBodyReaderFactGuard(t *testing.T
 	if len(units) == 0 {
 		t.Fatal("no shipped units loaded")
 	}
+	foundPythonGuard := false
 	for _, u := range units {
 		for _, attach := range u.Attaches {
 			if !allowed[attach] {
@@ -252,13 +253,62 @@ func TestShippedUnitsHaveValidAttachesAndNoWholeBodyReaderFactGuard(t *testing.T
 		if !ok {
 			t.Fatalf("missing effective unit %s", u.UnitID)
 		}
-		if guarded, vars := wholeBodyReaderFactGuard(t, string(Body(eu.Content))); guarded {
+		body := string(Body(eu.Content))
+		if u.ID == "python-managed-requests" {
+			foundPythonGuard = true
+		}
+		if guarded, vars := wholeBodyReaderFactGuard(t, body); guarded {
 			t.Errorf("unit %s wraps its whole body in a reader-fact conditional (%v)", u.ID, vars)
 		}
 	}
+	if !foundPythonGuard {
+		t.Fatal("expected shipped python-managed-requests unit as an authority-guard control")
+	}
 
-	if guarded, vars := wholeBodyReaderFactGuard(t, "{% if profile_command_mutation != false or profile_has_restore_version %}\n### Editing\n{% endif %}\n"); !guarded || len(vars) != 2 {
-		t.Fatalf("expected whole-body reader-fact guard on synthetic unit, got guarded=%v vars=%v", guarded, vars)
+	for _, tc := range []struct {
+		name        string
+		body        string
+		wantGuarded bool
+		wantVars    int
+	}{
+		{
+			name:        "redundant_profile_guard",
+			body:        "{% if profile_command_mutation != false or profile_has_restore_version %}\n### Editing\n{% endif %}\n",
+			wantGuarded: true,
+			wantVars:    2,
+		},
+		{
+			name:        "redundant_is_coordinator_guard",
+			body:        "{% if is_coordinator %}\n### Coordinator\n{% endif %}\n",
+			wantGuarded: true,
+			wantVars:    1,
+		},
+		{
+			name:        "redundant_session_mode_guard",
+			body:        "{% if session_mode == \"build\" %}\n### Build\n{% endif %}\n",
+			wantGuarded: true,
+			wantVars:    1,
+		},
+		{
+			name:        "authority_python_secrets_guard",
+			body:        "{% if python_resolves_secrets %}\nUse os.environ.\n{% endif %}\n",
+			wantGuarded: false,
+			wantVars:    1,
+		},
+		{
+			name:        "authority_plus_reader_fact_guard",
+			body:        "{% if python_resolves_secrets and profile_has_python %}\nUse os.environ.\n{% endif %}\n",
+			wantGuarded: false,
+			wantVars:    2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guarded, vars := wholeBodyReaderFactGuard(t, tc.body)
+			if guarded != tc.wantGuarded || len(vars) != tc.wantVars {
+				t.Fatalf("wholeBodyReaderFactGuard = (guarded=%v, vars=%v), want (guarded=%v, len=%d)",
+					guarded, vars, tc.wantGuarded, tc.wantVars)
+			}
+		})
 	}
 }
 
@@ -310,7 +360,7 @@ func isReaderFactIdentifier(name string) bool {
 		}
 	}
 	switch name {
-	case "web_search_enabled", "recall_may_widen", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
+	case "is_coordinator", "session_mode", "web_search_enabled", "recall_may_widen", "progress_gated_tools", "root_count", "execution_mode", "has_file_tools":
 		return true
 	}
 	return false

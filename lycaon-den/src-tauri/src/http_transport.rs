@@ -12,23 +12,33 @@ pub(crate) async fn update_client(
     target: &str,
     timeout: std::time::Duration,
 ) -> Result<reqwest::Client, String> {
+    #[cfg(target_os = "linux")]
+    let proxy = linux_proxy::resolve(target)
+        .await
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "linux"))]
+    let proxy: Option<String> = {
+        let _ = target;
+        None
+    };
+    build_update_client(timeout, proxy)
+}
+
+pub(crate) fn build_update_client(
+    timeout: std::time::Duration,
+    proxy: Option<String>,
+) -> Result<reqwest::Client, String> {
     let builder = client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout);
-    #[cfg(target_os = "linux")]
-    let builder = match linux_proxy::resolve(target)
-        .await
-        .map_err(|error| error.to_string())?
-    {
+    let builder = match proxy {
         None => builder,
         Some(endpoint) => builder.proxy(
             reqwest::Proxy::all(endpoint)
                 .map_err(|_| "The configured update proxy is unsupported".to_owned())?,
         ),
     };
-    #[cfg(not(target_os = "linux"))]
-    let _ = target;
     builder
         .build()
         .map_err(|_| "The update transport could not be initialized".to_owned())

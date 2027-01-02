@@ -7,7 +7,7 @@ import type { SecretMarkPreview } from "../../../api/types.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
-import { markFailureMessage } from "./mark-secret-failure.ts";
+import { MarkSecretFailure, markFailureMessage } from "./mark-secret-failure.ts";
 import { SECRET_SPAN_COPY } from "./secret-span-copy.ts";
 import { isImeComposition } from "../../../platform/interaction/ime-composition.ts";
 
@@ -15,6 +15,7 @@ export type MarkSecretTarget = {
   path: string;
   line: number;
   dirty: boolean;
+  scope?: "project" | "chat";
   preview: (trim: boolean) => Promise<SecretMarkPreview>;
   mark: (args: { name: string; purpose: string; trim: boolean }) => Promise<string>;
 };
@@ -114,7 +115,12 @@ export function MarkSecretDialog(props: Props) {
       props.onMarked(marked);
       close();
     } catch (error) {
-      if (session !== openSession || props.target !== target) return;
+      if (session !== openSession || props.target !== target) {
+        if (error instanceof MarkSecretFailure && error.unresolvedCleanup) {
+          props.onError(markFailureMessage(error));
+        }
+        return;
+      }
       setSubmitting(false);
       props.onError(markFailureMessage(error));
     }
@@ -253,9 +259,15 @@ export function MarkSecretDialog(props: Props) {
                   <small>{SECRET_SPAN_COPY.sheetPurposeHint}</small>
                 </label>
 
-                <p class="den-dialog__hint">{SECRET_SPAN_COPY.sheetScopeHint}</p>
+                <p class="den-dialog__hint" data-testid="mark-secret-scope-hint">
+                  {target.scope === "chat"
+                    ? SECRET_SPAN_COPY.sheetChatScopeHint
+                    : SECRET_SPAN_COPY.sheetScopeHint}
+                </p>
                 <p class="den-mark-secret__guarantee">
-                  {SECRET_SPAN_COPY.sheetNoEditHint}
+                  {target.scope === "chat"
+                    ? SECRET_SPAN_COPY.sheetChatNoEditHint
+                    : SECRET_SPAN_COPY.sheetNoEditHint}
                 </p>
               </Scrollport>
 

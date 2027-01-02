@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -99,6 +100,7 @@ var sourceRecipes = map[string]successRecipe{
 	"getProjectSourceGitReview":       {prepare: sourceGitReviewInputs},
 
 	// Briefings, chat content and host settings.
+	"requestFileBriefing":      {prepare: sourceFileBriefingInputs, after: restoreFileBriefingModel},
 	"requestBriefing":          {prepare: sourceRequestBriefingInputs},
 	"getBriefingRecord":        {prepare: sourceBriefingRecordInputs},
 	"getChatContent":           {prepare: sourceChatContentInputs},
@@ -114,6 +116,7 @@ type sourceState struct {
 	versions        *sourceVersioned
 	git             *sourceGitFixture
 	briefing        map[string]any
+	briefingPolicy  llm.ModelPolicy
 	recordID        string
 	chatSHA         string
 	chatMessage     string

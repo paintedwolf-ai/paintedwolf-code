@@ -69,7 +69,7 @@ func highlightRecords(roots CitationRoots, sourceTool, content string) []Record 
 	}
 	binding := ActiveBinding()
 	var out []Record
-	for _, h := range wire.Highlights {
+	for idx, h := range wire.Highlights {
 		path := strings.TrimSpace(h.Path)
 		excerpt := strings.TrimSpace(h.Content)
 		if path == "" || h.Line <= 0 || excerpt == "" {
@@ -86,6 +86,7 @@ func highlightRecords(roots CitationRoots, sourceTool, content string) []Record 
 			Body:       []string{excerpt},
 			Fidelity:   FidelityStructured,
 		}
+		rec.setSourceRowIndex(idx)
 		if id := ResolvePathIdentity(roots, path); id.ScopeRel != "" {
 			rec.Path = id.ScopeRel
 			rec.RootID = id.RootID
@@ -93,6 +94,59 @@ func highlightRecords(roots CitationRoots, sourceTool, content string) []Record 
 		out = append(out, rec)
 	}
 	return out
+}
+
+func validWireRow(m map[string]any, excerptField string) bool {
+	path, _ := m["path"].(string)
+	excerpt, _ := m[excerptField].(string)
+	line, ok := m["line"].(float64)
+	return strings.TrimSpace(path) != "" && ok && line > 0 && strings.TrimSpace(excerpt) != ""
+}
+
+// PatchReadHighlightRecords rewrites highlight JSON using each record's original row position.
+func PatchReadHighlightRecords(content string, records []Record) (string, error) {
+	prefix, body, suffix := splitToolPayloadEnvelope(content)
+	var wire map[string]any
+	if err := json.Unmarshal([]byte(body), &wire); err != nil {
+		return content, err
+	}
+	raw, ok := wire["highlights"].([]any)
+	if !ok || len(raw) == 0 {
+		return content, nil
+	}
+	byPos := make(map[int]string, len(records))
+	var fallback []string
+	for _, rec := range records {
+		h := strings.TrimSpace(rec.Handle)
+		if h == "" {
+			continue
+		}
+		if idx, hasPos := rec.SourceRowIndex(); hasPos {
+			byPos[idx] = h
+		} else {
+			fallback = append(fallback, h)
+		}
+	}
+	if len(byPos) == 0 && len(fallback) > 0 {
+		return PatchReadHighlightHandles(content, fallback)
+	}
+	for idx, h := range byPos {
+		if idx < 0 || idx >= len(raw) {
+			continue
+		}
+		m, ok := raw[idx].(map[string]any)
+		if !ok {
+			continue
+		}
+		m["handle"] = h
+		raw[idx] = m
+	}
+	wire["highlights"] = raw
+	out, err := json.Marshal(wire)
+	if err != nil {
+		return content, err
+	}
+	return prefix + string(out) + suffix, nil
 }
 
 // PatchReadHighlightHandles rewrites read JSON with minted highlight handles.
@@ -110,13 +164,14 @@ func PatchReadHighlightHandles(content string, handles []string) (string, error)
 	hi := 0
 	for i, item := range raw {
 		m, ok := item.(map[string]any)
-		if !ok {
+		if !ok || !validWireRow(m, "content") {
 			continue
 		}
 		if hi >= len(handles) {
 			break
 		}
 		if strings.TrimSpace(handles[hi]) == "" {
+			hi++
 			continue
 		}
 		m["handle"] = handles[hi]
@@ -178,7 +233,7 @@ func SummarizeAnchorHighlightRecords(roots CitationRoots, content string) []Reco
 	}
 	binding := ActiveBinding()
 	var out []Record
-	for _, a := range wire.Anchors {
+	for idx, a := range wire.Anchors {
 		path := strings.TrimSpace(a.Path)
 		excerpt := strings.TrimSpace(a.Excerpt)
 		if path == "" || a.Line <= 0 || excerpt == "" {
@@ -195,6 +250,7 @@ func SummarizeAnchorHighlightRecords(roots CitationRoots, content string) []Reco
 			Body:       []string{excerpt},
 			Fidelity:   FidelityStructured,
 		}
+		rec.setSourceRowIndex(idx)
 		rel := path
 		if id := ResolvePathIdentity(roots, path); id.ScopeRel != "" {
 			rec.Path = id.ScopeRel
@@ -220,6 +276,67 @@ func SummarizeAnchorHighlightRecords(roots CitationRoots, content string) []Reco
 	return out
 }
 
+func stampAnchorHandle(obj map[string]any, m map[string]any, handle string) {
+	m["handle"] = handle
+	if pack, ok := obj["pack"].(map[string]any); ok {
+		if windows, ok := pack["substance"].([]any); ok {
+			for _, item := range windows {
+				if window, ok := item.(map[string]any); ok && window["path"] == m["path"] && windowContainsAnchor(window, m) {
+					window["handle"] = handle
+				}
+			}
+		}
+	}
+}
+
+// PatchSummarizeAnchorRecords rewrites summarize JSON using each record's original anchor position.
+func PatchSummarizeAnchorRecords(content string, records []Record) (string, error) {
+	prefix, body, suffix := splitToolPayloadEnvelope(content)
+	obj, ok := jsonToolPayload(body)
+	if !ok {
+		return content, nil
+	}
+	rawAnchors, _ := obj["anchors"].([]any)
+	byPos := make(map[int]string, len(records))
+	handles := make([]string, 0, len(records))
+	for _, rec := range records {
+		h := strings.TrimSpace(rec.Handle)
+		if h == "" {
+			continue
+		}
+		handles = append(handles, h)
+		if idx, hasPos := rec.SourceRowIndex(); hasPos {
+			byPos[idx] = h
+		}
+	}
+	if len(rawAnchors) > 0 {
+		if len(byPos) == 0 {
+			return PatchSummarizeAnchorHandles(content, handles)
+		}
+		for idx, h := range byPos {
+			if idx < 0 || idx >= len(rawAnchors) {
+				continue
+			}
+			m, ok := rawAnchors[idx].(map[string]any)
+			if !ok {
+				continue
+			}
+			stampAnchorHandle(obj, m, h)
+			rawAnchors[idx] = m
+		}
+		obj["anchors"] = rawAnchors
+	} else if len(handles) > 0 {
+		patchSummarizePackHandles(obj, handles)
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(obj); err != nil {
+		return content, err
+	}
+	return prefix + strings.TrimSuffix(out.String(), "\n") + suffix, nil
+}
+
 // PatchSummarizeAnchorHandles rewrites summarize JSON with minted anchor handles.
 func PatchSummarizeAnchorHandles(content string, handles []string) (string, error) {
 	prefix, body, suffix := splitToolPayloadEnvelope(content)
@@ -231,25 +348,17 @@ func PatchSummarizeAnchorHandles(content string, handles []string) (string, erro
 	hi := 0
 	for i, item := range rawAnchors {
 		m, ok := item.(map[string]any)
-		if !ok {
+		if !ok || !validWireRow(m, "excerpt") {
 			continue
 		}
 		if hi >= len(handles) {
 			break
 		}
 		if strings.TrimSpace(handles[hi]) == "" {
+			hi++
 			continue
 		}
-		m["handle"] = handles[hi]
-		if pack, ok := obj["pack"].(map[string]any); ok {
-			if windows, ok := pack["substance"].([]any); ok {
-				for _, item := range windows {
-					if window, ok := item.(map[string]any); ok && window["path"] == m["path"] && windowContainsAnchor(window, m) {
-						window["handle"] = handles[hi]
-					}
-				}
-			}
-		}
+		stampAnchorHandle(obj, m, handles[hi])
 		rawAnchors[i] = m
 		hi++
 	}

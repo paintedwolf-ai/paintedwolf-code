@@ -136,6 +136,25 @@ const misleading = "import('./missing')";
 	}
 }
 
+func TestMaintainabilityLocalDependenciesPreferFileOverFolderIndexAndDecodeEscapes(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, map[string]string{
+		"feature/one.ts":       "",
+		"feature/two.tsx":      "",
+		"feature/two/index.ts": "",
+	})
+	src := source{Path: "feature/main.ts", Language: "typescript", Body: []byte(`
+import { two } from './two';
+import { one } from '\u002e/one';
+`)}
+	_, got, err := measureTree(t.Context(), fixtureTree(t, root), src)
+	testutil.FailErr(t, "measure local dependencies with file/folder precedence and escaped import", err)
+	want := map[string]bool{"feature/two.tsx": true, "feature/one.ts": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("local dependencies = %v, want %v", got, want)
+	}
+}
+
 func TestMaintainabilityGoTypesAggregateAcrossFiles(t *testing.T) {
 	sources := []source{
 		{Path: "feature/linux.go", Language: "go", Body: []byte("//go:build linux\n\npackage feature\nfunc (m *Manager) Platform() {}\n")},

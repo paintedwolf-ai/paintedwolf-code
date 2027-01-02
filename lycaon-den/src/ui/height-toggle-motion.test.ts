@@ -13,6 +13,7 @@ import {
   HEIGHT_TOGGLE_TIMING,
   animateHeightToggle,
   heightToggleTargetFor,
+  isHeightToggleAnimating,
   followBodyHeight,
   type HeightMotionTiming,
 } from "./height-toggle-motion.ts";
@@ -109,6 +110,37 @@ describe("height toggle motion", () => {
     expect(shell.style.clipPath).toBe("");
     expect(getComputedStyle(shell).borderRadius).toBe("8px");
     expect(shell.hasAttribute("data-animating")).toBe(false);
+  });
+
+  it("stops and releases lock when a closing card is detached while bodyStillOpen stays true", async () => {
+    const shell = surface();
+    shell.setAttribute("data-open", "");
+    const animation = animationDouble(shell);
+    const onSettled = vi.fn();
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame");
+
+    animateHeightToggle(shell, {
+      direction: "close",
+      showBody: () => {},
+      hideBody: () => {},
+      closeBody: () => {},
+      resetBodyVisibility: () => {},
+      collapsedHeight: () => 28,
+      bodyStillOpen: () => true,
+      onSettled,
+    });
+
+    shell.remove();
+    animation.finish();
+    await nextFrame();
+    const callsAfterFirstFrame = rafSpy.mock.calls.length;
+    await nextFrame();
+
+    expect(isHeightToggleAnimating(shell)).toBe(false);
+    expect(shell.hasAttribute("data-animating")).toBe(false);
+    expect(shell.hasAttribute("data-closing")).toBe(false);
+    expect(onSettled).toHaveBeenCalledOnce();
+    expect(rafSpy.mock.calls.length).toBe(callsAfterFirstFrame + 1);
   });
 
   it("keeps the same corner through closing and cleanup", async () => {

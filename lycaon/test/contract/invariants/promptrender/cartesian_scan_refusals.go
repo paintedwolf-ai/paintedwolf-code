@@ -28,9 +28,9 @@ func scanRefusals() []scanRefusal {
 	one := map[string]any{"scan_id": "scan-1", "status": "running"}
 	pair := map[string]any{"scan_old_status": "complete", "scan_new_status": "running"}
 	out := []scanRefusal{
-		{code: policycode.ScanNotFound, tools: []string{"scan_query", "scan_summary"}, data: one},
-		{code: policycode.ScanNotComplete, tools: []string{"scan_query", "scan_summary"}, data: one},
-		{code: policycode.ScanPassNotFound, tools: []string{"scan_summary"}, data: map[string]any{"pass_id": "pass-1"}},
+		{code: policycode.ScanNotFound, tools: []string{"scan_query", "scan_summary", "scan_pack"}, data: one},
+		{code: policycode.ScanNotComplete, tools: []string{"scan_query", "scan_summary", "scan_pack"}, data: one},
+		{code: policycode.ScanPassNotFound, tools: []string{"scan_summary", "scan_pack"}, data: map[string]any{"pass_id": "pass-1"}},
 	}
 	for _, code := range []policycode.Code{
 		policycode.ScanCompareCoverageIncomplete, policycode.ScanCompareDefinitionMismatch, policycode.ScanCompareFingerprintSchemeMismatch,
@@ -43,7 +43,7 @@ func scanRefusals() []scanRefusal {
 }
 
 var (
-	scanToolNames     = regexp.MustCompile(`\bscan_(?:compare|query|summary|list)\b`)
+	scanToolNames     = regexp.MustCompile(`\bscan_(?:compare|pack|query|summary|list)\b`)
 	scanRelationNames = regexp.MustCompile(`\bscan_[a-z_]+\b`)
 )
 
@@ -63,10 +63,14 @@ func namesScanRelation(text string) bool {
 func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	reached := map[string]bool{}
 	var faults []error
+	recipients := make([]oarproducers.RefusalRecipient, len(cells))
+	for i, cell := range cells {
+		recipients[i] = cell.RefusalRecipient()
+	}
 	for _, refusal := range scanRefusals() {
 		for _, tool := range append([]string{"command"}, refusal.tools...) {
 			queried := tool == "command"
-			for _, cell := range cells {
+			for i, cell := range cells {
 				if cell.Reach.Status(tool) != toolreach.Callable {
 					continue
 				}
@@ -76,7 +80,8 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
 					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
 				}
-				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
+				rejectionID := fmt.Sprintf("scan/%s/%s", refusal.code, tool)
+				obs := h.ObserveRejectedToolOnce(ctx, cell, recipients[i], rejectionID, tool, nil, rejection)
 				label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
 				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
 					faults = append(faults, fmt.Errorf("%s: the refusal lost its text: %+v", label, obs))
@@ -90,7 +95,7 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 			}
 		}
 	}
-	for _, tool := range []string{"command", "scan_compare", "scan_query", "scan_summary"} {
+	for _, tool := range []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary"} {
 		if !reached[tool] {
 			faults = append(faults, fmt.Errorf("no cell can call %s", tool))
 		}

@@ -182,6 +182,12 @@ func headForSite(site Site) Head {
 // engine call runs aside so a warming engine cannot hold the site past the
 // deadline; a late answer is dropped.
 func (r Reranker) rankWithin(ctx context.Context, head Head, policy RerankPolicy, task string, texts []string) ([]float64, Engine, error) {
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, Engine{}, ErrDeadline
+		}
+		return nil, Engine{}, err
+	}
 	callCtx, cancel := context.WithTimeout(ctx, policy.Deadline)
 	defer cancel()
 	type answer struct {

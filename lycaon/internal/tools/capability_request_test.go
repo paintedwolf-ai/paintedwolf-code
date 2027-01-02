@@ -563,3 +563,27 @@ func TestCapabilityPathAuthorityLeavesOnlyInvokingScratch(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCapabilityRequestEnforcesUTF8ByteLimitsOnMultibyteBoundaries(t *testing.T) {
+	// 129 two-byte runes = 129 characters (<= 256) but 258 UTF-8 bytes (> 256).
+	overDirectIP := strings.Repeat("é", 129)
+	withinDirectIP := strings.Repeat("é", 128) // 256 UTF-8 bytes
+	if _, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": []any{overDirectIP}}}); rej == nil {
+		t.Fatal("direct_ip exceeding 256 UTF-8 bytes accepted")
+	}
+	if req, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": []any{withinDirectIP}}}); rej != nil || req == nil || req.DirectIP == nil || len(req.DirectIP.DeclaredDestinations) != 1 {
+		t.Fatalf("direct_ip at 256 UTF-8 bytes rejected: req=%+v rej=%+v", req, rej)
+	}
+
+	// "/" + 512 two-byte runes = 513 characters (<= 1024) but 1025 UTF-8 bytes (> 1024).
+	overPath := "/" + strings.Repeat("é", 512)
+	withinPath := "/" + strings.Repeat("é", 511) // 1023 UTF-8 bytes
+	for _, field := range []string{"write_root", "read_path"} {
+		if _, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{field: overPath}}); rej == nil {
+			t.Fatalf("%s exceeding 1024 UTF-8 bytes accepted", field)
+		}
+		if _, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{field: withinPath}}); rej != nil {
+			t.Fatalf("%s within 1024 UTF-8 bytes rejected: %+v", field, rej)
+		}
+	}
+}

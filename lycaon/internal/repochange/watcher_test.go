@@ -2,13 +2,14 @@ package repochange_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -40,24 +41,17 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	})
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
-	testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), nil, 0o644))
-	deadline := time.NewTimer(15 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for !seen.Load() {
+	repochange.AwaitReport(t, "the watch reports its barrier", func(attempt int) {
+		testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), fmt.Appendf(nil, "%d", attempt), 0o644))
+	}, func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
-		if seen.Load() {
-			break
-		}
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
-			t.Fatalf("ensureLiveRoot: watch did not report barrier %q for %q within 15s (coverage=%+v)", watchBarrier, root, repochange.Coverage(dir))
-		case <-t.Context().Done():
-			t.Fatalf("ensureLiveRoot: test ended before watch barrier %q arrived: %v", watchBarrier, t.Context().Err())
-		}
-	}
+		return seen.Load()
+	}, coverageOf(dir))
+}
+
+// coverageOf describes dir's watch for a missing report.
+func coverageOf(dir string) func() string {
+	return func() string { return fmt.Sprintf("coverage=%+v", repochange.Coverage(dir)) }
 }
 
 func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
@@ -74,17 +68,18 @@ func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Sources(), repochange.SourceWatcher) && slices.Contains(ev.Paths, "watched.txt") {
+		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Sources(), repochange.SourceWatcher) && slices.ContainsFunc(ev.Paths, func(path string) bool { return strings.HasPrefix(path, "watched-") }) {
 			n.Add(1)
 		}
 	}))
 
 	ensureLiveRoot(t, dir)
-	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "watched.txt"), []byte("hi"), 0o644))
-	testutil.WaitFor(t, "the watcher reports WorktreeChanged", func() bool {
+	repochange.AwaitReport(t, "the watcher reports WorktreeChanged", func(attempt int) {
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, fmt.Sprintf("watched-%d.txt", attempt)), []byte("hi"), 0o644))
+	}, func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
 		return n.Load() > 0
-	})
+	}, coverageOf(dir))
 }
 
 func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
@@ -113,10 +108,6 @@ func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
 	ensureLiveRoot(t, dir)
 
 	want := []string{"build", "vendor", "target", "out", "coverage", "dist", ".git", ".paintedwolf"}
-	for _, name := range want {
-		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644))
-	}
-
 	// Wait for each expected path.
 	missingNames := func() []string {
 		mu.Lock()
@@ -129,10 +120,14 @@ func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
 		}
 		return missing
 	}
-	testutil.WaitFor(t, "the watcher reports every source-file write", func() bool {
+	repochange.AwaitReport(t, "the watcher reports every source-file write", func(attempt int) {
+		for _, name := range missingNames() {
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), fmt.Appendf(nil, "%d", attempt), 0o644))
+		}
+	}, func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
 		return len(missingNames()) == 0
-	})
+	}, func() string { return fmt.Sprintf("missing=%v", missingNames()) })
 }
 
 func TestEnsureRootAcceptsRootWithNestedJunk(t *testing.T) {
@@ -170,10 +165,11 @@ func TestWatcherObservesHiddenAndMetadataChildren(t *testing.T) {
 	ensureLiveRoot(t, dir)
 	repochange.EnsureRoot(t.Context(), dir)
 	repochange.SeedExistingWatch(t.Context(), dir, directories)
-	for _, name := range []string{".hidden/new.txt", ".paintedwolf/new.txt", ".git/objects/new.txt", ".git/config"} {
-		testutil.FailErr(t, "write metadata child", os.WriteFile(filepath.Join(dir, name), nil, 0600))
-	}
-	testutil.WaitFor(t, "the hidden and tool-metadata writes are reported", func() bool {
+	repochange.AwaitReport(t, "the hidden and tool-metadata writes are reported", func(attempt int) {
+		for _, name := range []string{".hidden/new.txt", ".paintedwolf/new.txt", ".git/objects/new.txt", ".git/config"} {
+			testutil.FailErr(t, "write metadata child", os.WriteFile(filepath.Join(dir, name), fmt.Appendf(nil, "%d", attempt), 0600))
+		}
+	}, func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
 		mu.Lock()
 		defer mu.Unlock()
@@ -181,5 +177,5 @@ func TestWatcherObservesHiddenAndMetadataChildren(t *testing.T) {
 			t.Fatal("lazy Git metadata triggered source reconciliation")
 		}
 		return seen[".hidden/new.txt"] && seen[".paintedwolf/new.txt"]
-	})
+	}, coverageOf(dir))
 }

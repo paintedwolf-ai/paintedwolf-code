@@ -4,7 +4,7 @@ import { createProviderActions } from "./provider-actions.ts";
 import { settingControl, settingLabel } from "../../../settings/settings-registry.ts";
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createSignal, createStore, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createStore, untrack } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { JSX } from "@solidjs/web";
 import { createModalFocusTrap, shellChromeInertTargets } from "../../../platform/interaction/modal-focus-trap.ts";
@@ -73,8 +73,9 @@ export function ProvidersPanel(props: Props) {
     currentForm = { ...currentForm, ...patch };
     publishForm(draft => { Object.assign(draft, patch); });
   };
+  const currentClient = createMemo(() => props.client);
   const { card, patchCard, onKindChange, addProvider, pendingAddStep, resetPendingAdd, saveConcurrency, saveEndpoint, saveModels, setCredentialMode, setSecretScreenTrust, renameLabel, saveCredential, clearCredential, testProvider, refreshModels, toggleModelList, removeProvider, observeProviders } = createProviderActions({
-    client: () => props.client,
+    client: currentClient,
     providers: () => props.providers,
     settingsStore: () => props.settingsStore,
     form: () => currentForm,
@@ -89,7 +90,7 @@ export function ProvidersPanel(props: Props) {
     removeProviderFromSettings: (id) => props.onRemoveProvider(id),
   });
   const localGeneration = createLocalGenerationActions(
-    () => props.client,
+    currentClient,
     (providers) => props.settingsStore.actions.setProviders(providers),
   );
   const kinds = () => props.settingsStore.state.providerKinds ?? [];
@@ -191,6 +192,7 @@ export function ProvidersPanel(props: Props) {
     flattenGroupedProviders(groups()).length;
 
   const clearKind = () => {
+    resetPendingAdd();
     setForm(emptyForm());
   };
 

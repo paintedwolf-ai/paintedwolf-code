@@ -74,6 +74,11 @@ export function createFindingLedger(options: LedgerOptions) {
   const [page, setPage] = createSignal(0);
   const [pageCursors, setPageCursors] = createSignal<(string | undefined)[]>([undefined]);
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
+  const selectedByKey = new Map<string, FindingLedgerEntry>();
+  const clearSelectionState = () => {
+    selectedByKey.clear();
+    setSelected(new Set<string>());
+  };
   const [ignorePending, setIgnorePending] = createSignal(false);
   const [ignoreError, setIgnoreError] = createSignal<string | null>(null);
 
@@ -157,7 +162,7 @@ export function createFindingLedger(options: LedgerOptions) {
   const restart = () => {
     setPage(0);
     setPageCursors([undefined]);
-    setSelected(new Set<string>());
+    clearSelectionState();
   };
 
   function toggleIn<T>(
@@ -177,10 +182,15 @@ export function createFindingLedger(options: LedgerOptions) {
     restart();
   });
   createEffect(text, (value, previous) => {
+    if (value === untrack(settledText)) {
+      settleText.cancel();
+      return;
+    }
     if (value !== previous && (previous !== undefined || value !== "")) settleText();
   });
 
   const clearFilters = () => {
+    settleText.cancel();
     setText("");
     setSettledText("");
     setLevels(new Set<FindingLevel>());
@@ -191,41 +201,69 @@ export function createFindingLedger(options: LedgerOptions) {
     restart();
   };
 
-  const selectedEntries = createMemo(() =>
-    entries().filter((entry) => selected().has(ledgerEntryKey(entry))),
-  );
+  const selectedEntries = createMemo(() => {
+    const currentByKey = new Map(entries().map((entry) => [ledgerEntryKey(entry), entry] as const));
+    const list: FindingLedgerEntry[] = [];
+    for (const key of selected()) {
+      const entry = currentByKey.get(key) ?? selectedByKey.get(key);
+      if (entry) list.push(entry);
+    }
+    return list;
+  });
 
   const allOnPageSelected = createMemo(() => {
     const rows = entries();
     return rows.length > 0 && rows.every((entry) => selected().has(ledgerEntryKey(entry)));
   });
 
-  /** Refreshes queries after mutation. */
+  const deselectStored = (stored: readonly FindingIgnoreEntry[]) => {
+    const next = new Set(selected());
+    for (const entry of selectedEntries()) {
+      const written = stored.some((ignore) =>
+        ignore.fingerprint === entry.finding.fingerprints.primary && ignore.scanner === entry.scanner_id);
+      if (!written) continue;
+      const key = ledgerEntryKey(entry);
+      next.delete(key);
+      selectedByKey.delete(key);
+    }
+    setSelected(next);
+  };
+
+  /** Refreshes queries after a mutation, also a failed one: part of it may be stored. */
   const writeIgnores = async (write: (client: LycaonClient, projectId: string) => Promise<unknown>) => {
     const client = untrack(options.client);
     const projectId = untrack(options.projectId)?.trim();
     if (!client || !projectId) return false;
     setIgnorePending(true);
     setIgnoreError(null);
+    let failure: { cause: unknown } | undefined;
     try {
       await write(client, projectId);
-      await Promise.all([query.refresh(), ignores.refresh()]);
-      setSelected(new Set<string>());
-      return true;
-    } catch (err) {
-      setIgnoreError(String(err));
-      return false;
-    } finally {
-      setIgnorePending(false);
+    } catch (cause) {
+      failure = { cause };
     }
+    const refreshed = await Promise.allSettled([query.refresh(), ignores.refresh()]);
+    for (const result of refreshed) {
+      if (!failure && result.status === "rejected") failure = { cause: result.reason };
+    }
+    setIgnorePending(false);
+    if (failure) {
+      setIgnoreError(String(failure.cause));
+      return false;
+    }
+    clearSelectionState();
+    return true;
   };
 
   return {
     query,
     ignores,
-    /** Current query without pagination parameters. */
+    /** Current query without pagination parameters, using the text currently shown. */
     exportQuery: (): FindingLedgerQueryRequest => {
       const { limit: _limit, cursor: _cursor, ...rest } = request();
+      const shown = text().trim();
+      if (shown) rest.text = shown;
+      else delete rest.text;
       return rest;
     },
     entries,
@@ -290,20 +328,47 @@ export function createFindingLedger(options: LedgerOptions) {
     toggleSelected: (entry: FindingLedgerEntry) => {
       const key = ledgerEntryKey(entry);
       const next = new Set(selected());
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (next.has(key)) {
+        next.delete(key);
+        selectedByKey.delete(key);
+      } else {
+        next.add(key);
+        selectedByKey.set(key, entry);
+      }
       setSelected(next);
     },
-    toggleSelectAllOnPage: () =>
-      setSelected(
-        allOnPageSelected() ? new Set<string>() : new Set(entries().map(ledgerEntryKey)),
-      ),
-    clearSelection: () => setSelected(new Set<string>()),
+    toggleSelectAllOnPage: () => {
+      const rows = entries();
+      const next = new Set(selected());
+      if (allOnPageSelected()) {
+        for (const entry of rows) {
+          const key = ledgerEntryKey(entry);
+          next.delete(key);
+          selectedByKey.delete(key);
+        }
+      } else {
+        for (const entry of rows) {
+          const key = ledgerEntryKey(entry);
+          next.add(key);
+          selectedByKey.set(key, entry);
+        }
+      }
+      setSelected(next);
+    },
+    clearSelection: clearSelectionState,
     // A fingerprint scope writes one entry per finding.
     addIgnores: (write: FindingIgnoreEntry[]) =>
       writeIgnores(async (client, projectId) => {
-        for (const entry of write) {
-          await client.createProjectFindingIgnore(projectId, entry);
+        const stored: FindingIgnoreEntry[] = [];
+        try {
+          for (const entry of write) {
+            await client.createProjectFindingIgnore(projectId, entry);
+            stored.push(entry);
+          }
+        } catch (cause) {
+          // Stored findings leave the selection, so a retry writes only the rest.
+          deselectStored(stored);
+          throw cause;
         }
       }),
     removeIgnore: (entryId: string) =>

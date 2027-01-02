@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 )
 
 // SQLite keeps every page of the in-memory temp and private catalog schemas,
@@ -80,7 +82,7 @@ func (s *workspaceStore) tempCeiling(ctx context.Context, bytes int64) error {
 		return err
 	}
 	if limit <= 0 || limit*size > bytes {
-		return fail(BudgetExceeded, "workspace quota exceeded")
+		return reached(hardening.BoundDatabase, RootBytes)
 	}
 	return nil
 }

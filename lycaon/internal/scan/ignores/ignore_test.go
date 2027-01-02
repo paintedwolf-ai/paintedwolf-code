@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -238,6 +239,20 @@ findings:
 	if !strings.Contains(string(body), "# Agreed with the platform team on 2026-08-01.") {
 		t.Fatalf("withdrawing took a hand-written comment with it:\n%s", body)
 	}
+	catalog, err := LoadIgnoreCatalog([]string{root})
+	testutil.FailErr(t, "reload ignore catalog after withdrawal", err)
+	if len(catalog.Invalid) != 0 {
+		t.Fatalf("reloaded catalog has invalid entries: %+v", catalog.Invalid)
+	}
+	var paths []string
+	for _, rule := range catalog.Rules {
+		if rule.Source == IgnoreSourceProject {
+			paths = append(paths, rule.Path)
+		}
+	}
+	if len(paths) != 1 || paths[0] != "vendor/**" {
+		t.Fatalf("reloaded project ignore paths = %v, want [vendor/**]", paths)
+	}
 }
 
 func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {
@@ -246,6 +261,28 @@ func TestRemoveIgnoreEntryReportsAnUnknownID(t *testing.T) {
 	writeIgnoreFile(t, root, "version: 1\nfindings: []\n")
 	if err := RemoveIgnoreEntry(root, "nope"); !errors.Is(err, ErrIgnoreEntryNotFound) {
 		t.Fatalf("err = %v, want ErrIgnoreEntryNotFound", err)
+	}
+}
+
+func TestIgnorePathPreservesRecordedSpaces(t *testing.T) {
+	t.Parallel()
+	entry := IgnoreEntry{Path: "a", Reason: "fixture"}
+	if !entry.Matches(IgnoreSubject{Path: "a"}) {
+		t.Fatal("expected exact recorded path 'a' to match")
+	}
+	if entry.Matches(IgnoreSubject{Path: "a "}) {
+		t.Fatal("expected recorded path with trailing space 'a ' not to match 'a'")
+	}
+	spaceEntry := IgnoreEntry{Path: "a ", Reason: "fixture"}
+	if !spaceEntry.Matches(IgnoreSubject{Path: "a "}) {
+		t.Fatal("expected rule for 'a ' to match recorded path 'a '")
+	}
+	if spaceEntry.Matches(IgnoreSubject{Path: "a"}) {
+		t.Fatal("expected rule for 'a ' not to match recorded path 'a'")
+	}
+	dirEntry := IgnoreEntry{Path: "dir/a", Reason: "fixture"}
+	if dirEntry.Matches(IgnoreSubject{Path: "dir/a "}) {
+		t.Fatal("expected recorded path 'dir/a ' not to match 'dir/a'")
 	}
 }
 
@@ -371,6 +408,20 @@ func TestSharedIgnoreScopeAndPreviewParity(t *testing.T) {
 				t.Fatalf("%s: field %q = %q, want %q", tc.Name, k, got[k], wantV)
 			}
 		}
+	}
+}
+
+func TestDirectoryGlobWithBackslashBecomesEscapeOnPOSIX(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash is a path separator rather than a glob escape on Windows")
+	}
+	naive := IgnoreEntry{Path: `src/a\b/**`, Reason: "unwithheld directory glob"}
+	if naive.Matches(IgnoreSubject{Path: `src/a\b/file.ts`}) {
+		t.Fatal("expected appended glob to treat backslash as escape and miss literal directory")
+	}
+	if !naive.Matches(IgnoreSubject{Path: "src/ab/file.ts"}) {
+		t.Fatal("expected appended glob backslash escape to match unrelated sibling directory")
 	}
 }
 

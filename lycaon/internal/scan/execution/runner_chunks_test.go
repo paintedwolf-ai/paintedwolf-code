@@ -50,7 +50,7 @@ func newChunkRunner(t *testing.T, engine *chunkRecorder, chunk int) (*Runner, *a
 	runner := NewRunner(store, reg, nil, scancfg.DefaultRunnerConfig(), nil)
 	runner.ChunkFiles = chunk
 	runner.DataDir = t.TempDir()
-	job := &api.CodeScan{ID: "scan-1", CanonicalPath: t.TempDir(), ScannerID: engine.ID(), Categories: engine.Categories(), ClaimToken: "token", Status: api.CodeScanStatusRunning}
+	job := &api.CodeScan{ID: "scan-1", CanonicalPath: t.TempDir(), ScannerID: engine.ID(), Categories: engine.Categories(), ScanClaim: api.ScanClaim{ClaimToken: "token"}, Status: api.CodeScanStatusRunning}
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), *job, nil, ""))
 	return runner, job
 }
@@ -164,5 +164,65 @@ func TestChunkResumeRechecksInputsWhenBatchSizeChanges(t *testing.T) {
 		if finding.Locations[0].URI != req.Paths[i] {
 			t.Fatalf("path %d duplicated or skipped: %s", i, finding.Locations[0].URI)
 		}
+	}
+}
+
+func TestReconcileSpillsCleansInterruptedChunkWriterAndPreservesActiveScan(t *testing.T) {
+	ctx := t.Context()
+	store := scanbase.NewSQLStore(testdbfixture.Open(t, "chunks-reconcile.db"))
+	dataDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	interrupt := func(id string) string {
+		t.Helper()
+		engine := &chunkRecorder{failOn: 2}
+		runner := NewRunner(store, &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{engine}}, nil, scancfg.DefaultRunnerConfig(), nil)
+		runner.ChunkFiles = 4
+		runner.DataDir = dataDir
+		job := &api.CodeScan{
+			ID:            id,
+			CanonicalPath: projectDir,
+			ScannerID:     engine.ID(),
+			Categories:    engine.Categories(),
+			ScanClaim:     api.ScanClaim{ClaimToken: "token-" + id},
+			Status:        api.CodeScanStatusRunning,
+		}
+		testutil.FailErr(t, "insert "+id, store.Runs.Insert(ctx, *job, nil, ""))
+		req := scanbase.ScanRequest{ProjectDir: projectDir, ScannerID: engine.ID(), Paths: paths(10)}
+		if _, err := runner.runInChunks(ctx, job, req); err == nil || len(engine.batches) != 2 {
+			t.Fatalf("%s did not stop on second chunk: batches=%d err=%v", id, len(engine.batches), err)
+		}
+		dir := runner.chunkDir(ctx, job)
+		if _, err := os.Stat(chunkFile(dir, 0)); err != nil {
+			t.Fatalf("%s did not retain its first chunk: %v", id, err)
+		}
+		return dir
+	}
+
+	// Active scans with the same execution identity are deduplicated. Release
+	// the first record before starting the replacement in the same project.
+	const orphanID = "scan-interrupted-orphan"
+	orphanDir := interrupt(orphanID)
+	_, err := store.DB().ExecContext(ctx, "DELETE FROM code_scans WHERE id = ?", orphanID)
+	testutil.FailErr(t, "delete orphan scan record", err)
+	got, err := store.Reads.Get(ctx, orphanID)
+	testutil.FailErr(t, "verify orphan scan deleted", err)
+	if got != nil {
+		t.Fatalf("expected orphan scan record deleted, got %+v", got)
+	}
+	activeDir := interrupt("scan-interrupted-active")
+
+	removed, err := scanbase.ReconcileSpills(ctx, dataDir, store)
+	testutil.FailErr(t, "ReconcileSpills", err)
+	if removed != 1 {
+		t.Errorf("ReconcileSpills removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(filepath.Dir(orphanDir)); !os.IsNotExist(err) {
+		t.Errorf("expected orphan scan spill dir removed, stat err = %v", err)
+	}
+	result, kept, err := loadChunk(activeDir, 0, chunkInputPaths(projectDir, paths(4)))
+	testutil.FailErr(t, "read active scan chunk", err)
+	if !kept || result == nil || result.FindingsCount != 4 {
+		t.Errorf("expected active scan first chunk to remain reusable, got kept=%t result=%+v", kept, result)
 	}
 }

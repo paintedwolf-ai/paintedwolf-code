@@ -13,6 +13,7 @@ import {
 } from "../../../settings/providers/models-editor-model.ts";
 import { showAllModelsPref } from "../../../settings/appearance/display-prefs.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { AI_PROVIDERS_SECTION_LABEL } from "../../../settings/settings-nav-model.ts";
 import { ModelSlotPicker } from "../../model/ModelSlotPicker.tsx";
 import { ThinkingOverridesPanel } from "../../model/ThinkingOverridesPanel.tsx";
@@ -57,18 +58,35 @@ export function ProvidersSettingsPanel(props: Props) {
     return p ? summarizerOverrideRef(p) : { provider_id: "", model: "" };
   };
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => props.settingsStore.actions.setError(m),
+  });
   const applyModelPolicy = async (next: ModelPolicyPatch, propagateError = false) => {
     setSavingPolicy(true);
     props.settingsStore.actions.setError(undefined);
-    try {
-      const updated = await props.client.updateModelPolicySettings(next);
-      props.settingsStore.actions.setModelPolicy(updated);
-    } catch (err) {
-      if (propagateError) throw err;
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : String(err),
-      );
-    } finally { setSavingPolicy(false); }
+    let caught: unknown;
+    const answer = props.settingsStore.capture();
+    let failed = false;
+    await writer.run({
+      setting: "Model policy",
+      write: ({ client: c }) => c.updateModelPolicySettings(next),
+      isCancelled: () => propagateError,
+      onSuccess: (updated) => {
+        answer.setModelPolicy(updated, undefined);
+      },
+      onError: (err) => {
+        if (propagateError) {
+          failed = true;
+          caught = err;
+        }
+      },
+      onFinally: () => {
+        setSavingPolicy(false);
+      },
+    });
+    if (failed) throw caught;
   };
 
   const selectModel = async (ref: ModelRef) => {

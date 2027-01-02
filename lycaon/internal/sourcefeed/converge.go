@@ -88,20 +88,20 @@ func (c *changeConverger) busy() bool {
 	return c.active > 0
 }
 
-func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) {
+func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) bool {
 	if c == nil || rel == "" {
-		return
+		return true
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return
+		return false
 	}
 	// Past the per-window cap the flush is one invalidation, so individual
 	// paths stop being worth holding.
 	if c.overflow {
 		c.armLocked(ctx)
-		return
+		return true
 	}
 	key := root.ID + "\x00" + rel
 	if _, exists := c.pending[key]; exists || len(c.pending) < maxChangesPerEvent {
@@ -111,37 +111,40 @@ func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) 
 		clear(c.pending)
 	}
 	c.armLocked(ctx)
+	return true
 }
 
 // queueHeadMoved schedules a flush for a git ref movement with no file paths,
 // coalescing into the same window as any accompanying worktree changes so a
 // checkout reconciles once, not twice.
-func (c *changeConverger) queueHeadMoved(ctx context.Context) {
+func (c *changeConverger) queueHeadMoved(ctx context.Context) bool {
 	if c == nil {
-		return
+		return true
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return
+		return false
 	}
 	c.headMoved = true
 	c.armLocked(ctx)
+	return true
 }
 
 // queueResync records that the watcher could not identify every changed path.
 // The next flush reconciles the source ledger and publishes a resync event.
-func (c *changeConverger) queueResync(ctx context.Context) {
+func (c *changeConverger) queueResync(ctx context.Context) bool {
 	if c == nil {
-		return
+		return true
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return
+		return false
 	}
 	c.overflow = true
 	c.armLocked(ctx)
+	return true
 }
 
 func (c *changeConverger) armLocked(ctx context.Context) {

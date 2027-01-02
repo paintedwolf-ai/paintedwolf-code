@@ -35,9 +35,47 @@ func (c *WireCapture) record(req *CompletionRequest, body []byte) {
 	if req != nil {
 		source := *req
 		source.Messages = append([]api.Message(nil), req.Messages...)
-		source.Tools = append([]tools.ToolMeta(nil), req.Tools...)
+		source.Tools = cloneToolMetas(req.Tools)
 		source.ControlCapture, source.sourceCapture = nil, nil
 		c.source = &source
+	}
+}
+
+func cloneToolMetas(in []tools.ToolMeta) []tools.ToolMeta {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]tools.ToolMeta, len(in))
+	for i, t := range in {
+		t.ArgsSchema = cloneSchemaMap(t.ArgsSchema)
+		out[i] = t
+	}
+	return out
+}
+
+func cloneSchemaMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneSchemaValue(v)
+	}
+	return out
+}
+
+func cloneSchemaValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneSchemaMap(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i := range typed {
+			out[i] = cloneSchemaValue(typed[i])
+		}
+		return out
+	default:
+		return v
 	}
 }
 

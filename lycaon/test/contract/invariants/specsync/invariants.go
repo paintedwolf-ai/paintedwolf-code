@@ -108,10 +108,10 @@ func openAPIPathParameterInvariants(r *invariants.Run) {
 			expectedInPath[paramName] = true
 
 			if !rxSnakeCase.MatchString(paramName) {
-				r.ReportInput(wireSite(r, path, "paths", path), "%s: path parameter %q must be lowercase snake_case", path, paramName)
+				r.ReportInput(wireSite(r, path, "paths", path), invariants.ID{Call: "check", Finding: "violation", Key: wireSite(r, path, "paths", path).Key}, "%s: path parameter %q must be lowercase snake_case", path, paramName)
 			}
 			if forbiddenBareNouns[paramName] {
-				r.ReportInput(wireSite(r, path, "paths", path), "%s: path parameter %q is a bare noun; use %s_id", path, paramName, paramName)
+				r.ReportInput(wireSite(r, path, "paths", path), invariants.ID{Call: "check", Finding: "violation", Key: wireSite(r, path, "paths", path).Key}, "%s: path parameter %q is a bare noun; use %s_id", path, paramName, paramName)
 			}
 		}
 
@@ -141,17 +141,17 @@ func openAPIPathParameterInvariants(r *invariants.Run) {
 					name := asString(resolved["name"])
 					declaredPathParams[name] = true
 					if !expectedInPath[name] {
-						r.ReportInput(routeSite(r, path, method), "%s %s: declared path parameter %q does not exist in URL template", methodUpper, path, name)
+						r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: declared path parameter %q does not exist in URL template", methodUpper, path, name)
 					}
 					if !asBool(resolved["required"]) {
-						r.ReportInput(routeSite(r, path, method), "%s %s: path parameter %q must be required: true", methodUpper, path, name)
+						r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: path parameter %q must be required: true", methodUpper, path, name)
 					}
 				}
 			}
 
 			for p := range expectedInPath {
 				if !declaredPathParams[p] {
-					r.ReportInput(routeSite(r, path, method), "%s %s: template parameter {%s} is missing from operation parameter declarations", methodUpper, path, p)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: template parameter {%s} is missing from operation parameter declarations", methodUpper, path, p)
 				}
 			}
 		}
@@ -202,13 +202,13 @@ func openAPIQueryParameterInvariants(r *invariants.Run) {
 				}
 
 				if !rxSnakeCase.MatchString(name) {
-					r.ReportInput(routeSite(r, path, method), "%s %s: query parameter %q must be lowercase snake_case", methodUpper, path, name)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: query parameter %q must be lowercase snake_case", methodUpper, path, name)
 				}
 				if canonical, bad := forbiddenScoping[name]; bad {
-					r.ReportInput(routeSite(r, path, method), "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
 				}
 				if canonical, bad := forbiddenSearch[name]; bad {
-					r.ReportInput(routeSite(r, path, method), "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: query parameter %q is forbidden; use canonical %q", methodUpper, path, name, canonical)
 				}
 			}
 		}
@@ -238,7 +238,7 @@ func openAPIStatusCodeAndBodyInvariants(r *invariants.Run) {
 
 			if resp204 := asMap(responses["204"]); resp204 != nil {
 				if content := asMap(resp204["content"]); len(content) > 0 {
-					r.ReportInput(routeSite(r, path, method), "%s %s: status 204 No Content must not define a response body", methodUpper, path)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: status 204 No Content must not define a response body", methodUpper, path)
 				}
 			}
 
@@ -246,7 +246,7 @@ func openAPIStatusCodeAndBodyInvariants(r *invariants.Run) {
 				content := asMap(resp201["content"])
 				ref := asString(resp201["$ref"])
 				if len(content) == 0 && ref == "" {
-					r.ReportInput(routeSite(r, path, method), "%s %s: status 201 Created must define a response body schema", methodUpper, path)
+					r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: status 201 Created must define a response body schema", methodUpper, path)
 				}
 			}
 		}
@@ -265,7 +265,7 @@ func openAPISchemaPropertiesInvariants(r *invariants.Run) {
 		props := asMap(schemaMap["properties"])
 		for propName := range props {
 			if !rxSnakeCase.MatchString(propName) {
-				r.ReportInput(wireSite(r, schemaName+"."+propName, "components", "schemas", schemaName, "properties", propName), "schema %s: property %q must be lowercase snake_case", schemaName, propName)
+				r.ReportInput(wireSite(r, schemaName+"."+propName, "components", "schemas", schemaName, "properties", propName), invariants.ID{Call: "check", Finding: "violation", Key: wireSite(r, schemaName+"."+propName, "components", "schemas", schemaName, "properties", propName).Key}, "schema %s: property %q must be lowercase snake_case", schemaName, propName)
 			}
 		}
 	}
@@ -291,17 +291,17 @@ func openAPIOperationIDInvariants(r *invariants.Run) {
 
 			opID := asString(opMap["operationId"])
 			if opID == "" {
-				r.ReportInput(routeSite(r, path, method), "%s %s: missing operationId", methodUpper, path)
+				r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: missing operationId", methodUpper, path)
 				continue
 			}
 
 			if !rxLowerCamelCase.MatchString(opID) {
-				r.ReportInput(routeSite(r, path, method), "%s %s: operationId %q must be lowerCamelCase", methodUpper, path, opID)
+				r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "%s %s: operationId %q must be lowerCamelCase", methodUpper, path, opID)
 			}
 
 			route := methodUpper + " " + path
 			if prior, exists := seenIDs[opID]; exists {
-				r.ReportInput(routeSite(r, path, method), "duplicate operationId %q on %s (first seen on %s)", opID, route, prior)
+				r.ReportInput(routeSite(r, path, method), invariants.ID{Call: "check", Finding: "violation", Key: routeSite(r, path, method).Key}, "duplicate operationId %q on %s (first seen on %s)", opID, route, prior)
 			}
 			seenIDs[opID] = route
 		}

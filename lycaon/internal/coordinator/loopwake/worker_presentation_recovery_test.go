@@ -121,4 +121,18 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 	if !maps.Equal(want, remaining) {
 		t.Fatalf("restart after output reissued %v, want %v", remaining, want)
 	}
+	// The next request shows the last result by its summary alone. A stop before
+	// its answer is stored raises the result again; a stop after it does not.
+	restored = store.NewSQL(database)
+	summary := api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, Content: "worker result", WorkerSummary: &api.WorkerSummaryMeta{WorkerID: results[0].JobID, ResultHandle: results[0].ResultID, AgentType: "researcher", Status: api.WorkerSummaryStatusComplete}}
+	testutil.FailErr(t, "store the shown summary", restored.Transcript.AppendMessages(ctx, session, api.Message{ID: committed.MessageID, Role: api.MessageRoleAssistant, Content: committed.Content}, summary))
+	if _, unanswered := boot(); !maps.Equal(want, unanswered) {
+		t.Fatalf("restart before the answer was stored reissued %v, want %v", unanswered, want)
+	}
+	answer := store.ModelOutput{ID: uuid.NewString(), TurnAttemptID: turn.Attempt.ID, SessionID: session, Iteration: 2, MessageID: uuid.NewString(), Content: "seen", WorkerSummaries: []string{summary.ID}}
+	_, err = store.NewSQL(database).Turns.SettleModelOutput(ctx, answer)
+	testutil.FailErr(t, "settle the answer", err)
+	if _, repeated := boot(); len(repeated) != 0 {
+		t.Fatalf("restart reissued shown results %v", repeated)
+	}
 }

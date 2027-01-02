@@ -123,10 +123,27 @@ type call struct {
 	lifecycle sync.Mutex
 	settled   *Settled
 	settledAt time.Time
+	reported  bool
 }
 
 type sessionState struct {
-	calls map[string]*call
+	calls     map[string]*call
+	slotFreed chan struct{}
+}
+
+func (s *sessionState) notifySlotFreedLocked() {
+	if s == nil || s.slotFreed == nil {
+		return
+	}
+	close(s.slotFreed)
+	s.slotFreed = nil
+}
+
+func (s *sessionState) slotFreedChLocked() <-chan struct{} {
+	if s.slotFreed == nil {
+		s.slotFreed = make(chan struct{})
+	}
+	return s.slotFreed
 }
 
 // Registry supervises held calls for every session.
@@ -160,12 +177,29 @@ func (r *Registry) Run(ctx context.Context, spec Spec, fn Func) (Outcome, error)
 		r.discard(spec.SessionID, c)
 		return Outcome{Settled: c.settled}, nil
 	case <-timer.C:
-		if r.promote(ctx, spec.SessionID, c) {
-			return Outcome{Handle: c.handle, Waited: spec.Budget}, nil
+		for {
+			status, waitCh := r.promote(ctx, spec.SessionID, c)
+			switch status {
+			case promoteHeld:
+				return Outcome{Handle: c.handle, Waited: r.now().Sub(c.started)}, nil
+			case promoteSettled:
+				<-c.done
+				r.discard(spec.SessionID, c)
+				return Outcome{Settled: c.settled}, nil
+			case promoteAtCapacity:
+				select {
+				case <-c.done:
+					r.discard(spec.SessionID, c)
+					return Outcome{Settled: c.settled}, nil
+				case <-ctx.Done():
+					c.cancel()
+					<-c.done
+					r.discard(spec.SessionID, c)
+					return Outcome{Settled: c.settled}, nil
+				case <-waitCh:
+				}
+			}
 		}
-		<-c.done
-		r.discard(spec.SessionID, c)
-		return Outcome{Settled: c.settled}, nil
 	case <-ctx.Done():
 		c.cancel()
 		<-c.done
@@ -232,6 +266,9 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	c.settled = &result
 	c.settledAt = r.now()
 	held := c.held
+	if held {
+		r.sessions[sessionID].notifySlotFreedLocked()
+	}
 	r.pruneLocked(sessionID)
 	r.mu.Unlock()
 	close(c.done)
@@ -273,15 +310,42 @@ func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, o
 	})
 }
 
-// promote makes a running call visible as a handle, reporting false when it
-// settled first.
-func (r *Registry) promote(ctx context.Context, sessionID string, c *call) bool {
+type promoteStatus int
+
+const (
+	promoteHeld promoteStatus = iota
+	promoteSettled
+	promoteAtCapacity
+)
+
+// promote makes a running call visible as a handle, reporting promoteSettled
+// when it settled first or promoteAtCapacity when the session already holds
+// MaxRunningPerSession background calls.
+func (r *Registry) promote(ctx context.Context, sessionID string, c *call) (promoteStatus, <-chan struct{}) {
+	sessionID = strings.TrimSpace(sessionID)
 	c.lifecycle.Lock()
 	defer c.lifecycle.Unlock()
 	r.mu.Lock()
 	if c.settled != nil {
 		r.mu.Unlock()
-		return false
+		return promoteSettled, nil
+	}
+	state := r.sessions[sessionID]
+	heldRunning := 0
+	if state != nil {
+		for _, existing := range state.calls {
+			if existing.held && existing.settled == nil {
+				heldRunning++
+			}
+		}
+	}
+	if heldRunning >= MaxRunningPerSession {
+		var waitCh <-chan struct{}
+		if state != nil {
+			waitCh = state.slotFreedChLocked()
+		}
+		r.mu.Unlock()
+		return promoteAtCapacity, waitCh
 	}
 	c.held = true
 	r.mu.Unlock()
@@ -290,7 +354,7 @@ func (r *Registry) promote(ctx context.Context, sessionID string, c *call) bool 
 			ProcessID: c.handle, SessionID: sessionID, Stream: "stdout", Running: true,
 		})
 	}
-	return true
+	return promoteHeld, nil
 }
 
 // discard drops a call that settled before it was held.
@@ -306,6 +370,22 @@ func (r *Registry) discard(sessionID string, c *call) {
 }
 
 // pruneLocked evicts the oldest settled results past the retention bound.
+// MarkReported records that a settled held call's completion report has been
+// durably persisted, allowing bounded pruning of older settled entries.
+func (r *Registry) MarkReported(sessionID, handle string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.lookupLocked(sessionID, handle)
+	if c == nil || c.settled == nil {
+		return
+	}
+	c.reported = true
+	r.pruneLocked(strings.TrimSpace(sessionID))
+}
+
 func (r *Registry) pruneLocked(sessionID string) {
 	state := r.sessions[sessionID]
 	if state == nil {
@@ -313,7 +393,7 @@ func (r *Registry) pruneLocked(sessionID string) {
 	}
 	var settled []*call
 	for _, c := range state.calls {
-		if c.held && c.settled != nil {
+		if c.held && c.settled != nil && (r.onSettle == nil || c.reported) {
 			settled = append(settled, c)
 		}
 	}

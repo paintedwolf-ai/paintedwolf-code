@@ -532,3 +532,72 @@ func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadToolRetirements_RejectsDuplicateKeysAndAllowsSharedSuccessor(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantKey string
+	}{
+		{
+			name:    "duplicate_tool_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"],"\u0064elegate_dispatch":["task"]}}}`,
+			wantKey: "delegate_dispatch",
+		},
+		{
+			name:    "duplicate_vocabularies_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"]}},"vocabularies":{"tools":{"delegate_status":["pack_board"]}}}`,
+			wantKey: "vocabularies",
+		},
+		{
+			name:    "duplicate_tools_key",
+			body:    `{"vocabularies":{"tools":{"delegate_dispatch":["read"]},"tools":{"delegate_status":["pack_board"]}}}`,
+			wantKey: "tools",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dupPath := filepath.Join(dir, tc.name+".json")
+			if err := os.WriteFile(dupPath, []byte(tc.body), 0o600); err != nil {
+				t.Fatalf("write dup retirements: %v", err)
+			}
+			if _, err := loadToolRetirements(dupPath); err == nil || !strings.Contains(err.Error(), tc.wantKey) {
+				t.Fatalf("expected duplicate key error mentioning %q, got %v", tc.wantKey, err)
+			}
+		})
+	}
+
+	okPath := filepath.Join(dir, "ok.json")
+	okBody := `{"vocabularies":{"tools":{"delegate_status":["pack_board"],"handoff_health":["pack_board"]}}}`
+	if err := os.WriteFile(okPath, []byte(okBody), 0o600); err != nil {
+		t.Fatalf("write valid retirements: %v", err)
+	}
+	got, err := loadToolRetirements(okPath)
+	if err != nil {
+		t.Fatalf("loadToolRetirements unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 entries sharing successor, got %d", len(got))
+	}
+}
+
+func TestValidateWorkerDispatchTools_RejectsInvalidAndDuplicateNames(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	got, err := cfg.ValidateWorkerDispatchTools([]string{"task"})
+	if err != nil || len(got) != 1 || got[0] != "task" {
+		t.Fatalf("ValidateWorkerDispatchTools([task]) = (%v, %v), want ([task], nil)", got, err)
+	}
+	for name, raw := range map[string][]string{
+		"empty":      nil,
+		"blank":      {" "},
+		"whitespace": {" task "},
+		"duplicate":  {"task", "task"},
+		"unknown":    {"no_such_tool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := cfg.ValidateWorkerDispatchTools(raw); err == nil {
+				t.Fatalf("ValidateWorkerDispatchTools(%v) unexpectedly succeeded", raw)
+			}
+		})
+	}
+}

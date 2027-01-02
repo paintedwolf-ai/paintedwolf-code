@@ -96,3 +96,10 @@ func TestPostureCatalogFollowsBundledSourceChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeCatalogRejectsDuplicateTrimmedPosture(t *testing.T) {
+	raw := []byte("postures:\n  vet:\n    label: First\n  \"vet \":\n    label: Second\n")
+	if _, err := DecodeCatalog(raw, "test"); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("DecodeCatalog duplicate trimmed key error = %v, want duplicate posture error", err)
+	}
+}

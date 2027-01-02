@@ -6,14 +6,32 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"strconv"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"golang.org/x/sys/unix"
 )
 
 const fuseWriteInHeaderSize = 40
 
-func (s *Server) opOpen(nodeID uint64, body []byte) ([]byte, int32) {
+// openReplyFlags keeps the serving process from waiting on itself. A child it starts replaces
+// inherited descriptors before exec while its fork holds a scheduler slot that a pending
+// collection waits for. A FLUSH sent then could never be answered, because no goroutine of the
+// server can run. The process's own opens therefore need no FLUSH: RELEASE drops their locks.
+// Opens by other processes keep it, since POSIX locks end at any close of the file.
+func openReplyFlags(callerTID uint32) uint32 {
+	if callerTID == 0 {
+		return 0
+	}
+	// The caller waits inside open, so its thread still exists.
+	if err := unix.Access("/proc/self/task/"+strconv.FormatUint(uint64(callerTID), 10), unix.F_OK); err != nil {
+		return 0
+	}
+	return fopenNoFlush
+}
+
+func (s *Server) opOpen(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
 	if len(body) < 8 {
 		return nil, -int32(syscall.EINVAL)
 	}
@@ -51,10 +69,11 @@ func (s *Server) opOpen(nodeID uint64, body []byte) ([]byte, int32) {
 	})
 	out := make([]byte, 16)
 	binary.LittleEndian.PutUint64(out[0:8], fh)
+	binary.LittleEndian.PutUint32(out[8:12], openReplyFlags(callerTID))
 	return out, 0
 }
 
-func (s *Server) opCreate(nodeID uint64, body []byte) ([]byte, int32) {
+func (s *Server) opCreate(nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
 	if len(body) < 16 {
 		return nil, -int32(syscall.EINVAL)
 	}
@@ -90,6 +109,7 @@ func (s *Server) opCreate(nodeID uint64, body []byte) ([]byte, int32) {
 	out := make([]byte, len(entryBytes)+16)
 	copy(out, entryBytes)
 	binary.LittleEndian.PutUint64(out[len(entryBytes):len(entryBytes)+8], fh)
+	binary.LittleEndian.PutUint32(out[len(entryBytes)+8:len(entryBytes)+12], openReplyFlags(callerTID))
 	return out, 0
 }
 

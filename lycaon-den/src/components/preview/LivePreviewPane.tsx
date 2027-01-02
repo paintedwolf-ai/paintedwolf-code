@@ -24,7 +24,9 @@ type Props = {
 /** Read-only preview for one invocation-scoped page. */
 export function LivePreviewPane(props: Props) {
   const [tick, setTick] = createSignal(0);
-  const [paneVisible, setPaneVisible] = createSignal(true);
+  const [paneVisible, setPaneVisible] = createSignal(
+    typeof IntersectionObserver === "undefined",
+  );
   const [root, setRoot] = createSignal<HTMLElement>();
   createEffect(root, (element) => {
     if (!element) return;

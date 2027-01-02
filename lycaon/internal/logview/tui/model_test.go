@@ -68,8 +68,7 @@ func enter(m *Model)  { m.Update(tea.KeyMsg{Type: tea.KeyEnter}) }
 func escape(m *Model) { m.Update(tea.KeyMsg{Type: tea.KeyEsc}) }
 
 func TestCapturesPickerListsAndOpens(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	base := filepath.Join(home, ".config", "paintedwolf", "debug", "sessions")
 	mk := func(name, task string) {
 		d := filepath.Join(base, name)
@@ -113,8 +112,7 @@ func TestCapturesPickerListsAndOpens(t *testing.T) {
 }
 
 func TestLiveFeedStreamDrillResume(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -125,7 +123,7 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 		[]byte(`{"session_id":"c","agent_type":"coordinator","task":"Do"}`+"\n"), 0o600)
 	// Baseline record present before we attach (its backlog must be skipped).
 	_ = os.WriteFile(llmPath,
-		[]byte(`{"session_id":"c","agent_type":"coordinator","messages":[{"role":"user","content":"go"}]}`+"\n"), 0o600)
+		[]byte(`{"session_id":"c","agent_type":"coordinator","messages":[{"id":"u1","role":"user","content":"go"}]}`+"\n"), 0o600)
 	if err := os.Symlink(dir, filepath.Join(debug, "latest")); err != nil {
 		testutil.FailErr(t, "os.Symlink failed", err)
 	}
@@ -143,20 +141,35 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = next.(*Model)
 
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // f → live feed
+	_, enterCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // f → live feed
 	if m.level != levelLive || !m.follow {
 		t.Fatalf("f should open the live feed, got level=%v follow=%v", m.level, m.follow)
+	}
+	if enterCmd == nil {
+		t.Fatal("entering live feed must schedule a tick command")
 	}
 	if !strings.Contains(m.View(), "Live") {
 		t.Errorf("live header missing\n%s", m.View())
 	}
 
-	// First appended record establishes the per-session baseline (no events).
+	// First appended record after attaching must stream immediately (read), without re-emitting pre-attach backlog (go).
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"}]}`)
-	m.livePoll()
-	// Next record adds a new tool call → a streamed event.
+	_, tickCmd := m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("tickMsg while following must reschedule the next tick")
+	}
+	if !strings.Contains(viewText(m), "read") {
+		t.Errorf("live feed should stream the first post-attach tool call (read)\n%s", viewText(m))
+	}
+	if strings.Contains(viewText(m), "go") {
+		t.Errorf("live feed must not re-emit pre-attach backlog message (go)\n%s", viewText(m))
+	}
+	// Next record adds a second tool call → also streams and becomes selectable for drill.
 	appendLine(`{"session_id":"c","agent_type":"coordinator","iteration":3,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a1","role":"assistant","tool_calls":[{"name":"read","id":"r1"}]},{"id":"t1","role":"tool","content":"x"},{"id":"a2","role":"assistant","tool_calls":[{"name":"grep","id":"g1"}]},{"id":"t2","role":"tool","content":"[grep#1] {\"matches\":[1,2]}"}]}`)
-	m.livePoll()
+	_, tickCmd = m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("second tickMsg while following must keep rescheduling ticks")
+	}
 	if !strings.Contains(viewText(m), "grep") {
 		t.Errorf("live feed should stream the new tool call\n%s", viewText(m))
 	}
@@ -189,14 +202,16 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 	if m.follow || m.level == levelLive {
 		t.Errorf("f should exit the live feed, got level=%v follow=%v", m.level, m.follow)
 	}
+	if _, stoppedCmd := m.Update(tickMsg{}); stoppedCmd != nil {
+		t.Fatal("tickMsg after leaving live feed must not schedule another tick")
+	}
 }
 
 // liveModel sets up a model following a live capture, returning it and an appender
 // for streaming more transcript records.
 func liveModel(t *testing.T) (*Model, func(string)) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -233,8 +248,11 @@ func TestLivePauseIndependentOfDrill(t *testing.T) {
 		appendLine(fmt.Sprintf(`{"session_id":"c","agent_type":"coordinator","iteration":%d,"messages":[{"id":"u1","role":"user","content":"go"},{"id":"a%d","role":"assistant","content":"step %d"}]}`, it, it, it))
 		m.livePoll()
 	}
-	say(2) // baseline
-	say(3) // streams a say event
+	say(2) // first post-attach event must stream immediately
+	if !strings.Contains(viewText(m), "step 2") {
+		t.Fatalf("first post-attach event (step 2) should stream immediately\n%s", viewText(m))
+	}
+	say(3) // streams a second say event
 	last := func() bool { return m.liveList.Index() == len(m.liveList.Items())-1 }
 
 	// Drill while live, return — should stay following (not paused).
@@ -309,8 +327,7 @@ func TestLiveNavigationDoesNotPause(t *testing.T) {
 }
 
 func TestLiveDrillFindsNewlyStreamedTool(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -735,5 +752,152 @@ func TestTurnDetailSystemToggle(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
 	if strings.Contains(viewText(m), "coordinator system prompt") {
 		t.Error("toggling s should hide the system prompt")
+	}
+}
+
+func TestBackspaceDeletesWholeMultibyteRuneInSearchAndPipe(t *testing.T) {
+	m := newSized(t)
+
+	m.searching = true
+	m.search = "aé"
+	_, _ = m.filter().handleSearchKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.search != "a" {
+		t.Fatalf("search after backspace = %q (%x), want %q", m.search, m.search, "a")
+	}
+
+	m.piping = true
+	m.pipeCmd = "aé"
+	_, _ = m.pipe().handlePipeKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.pipeCmd != "a" {
+		t.Fatalf("pipeCmd after backspace = %q (%x), want %q", m.pipeCmd, m.pipeCmd, "a")
+	}
+}
+
+func TestDetailSiblingSyncsParentCursorOnPop(t *testing.T) {
+	m := newSized(t)
+	m.list.Select(0) // coordinator (has 2 turns)
+	enter(m)
+	m.list.Select(0)
+	enter(m) // turn 0 detail
+	m.nav().detailSibling(1)
+	if m.turnIdx != 1 {
+		t.Fatalf("turnIdx = %d, want 1", m.turnIdx)
+	}
+	m.nav().pop()
+	if m.list.Index() != 1 {
+		t.Fatalf("parent list cursor after pop = %d, want 1", m.list.Index())
+	}
+}
+
+func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testing.T) {
+	home := testutil.IsolateHome(t)
+	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
+	dir1 := filepath.Join(debug, "sessions", "20260622T203110Z")
+	dir2 := filepath.Join(debug, "sessions", "20260622T203210Z")
+	testutil.FailErr(t, "mkdir dir1", os.MkdirAll(dir1, 0o755))
+	testutil.FailErr(t, "mkdir dir2", os.MkdirAll(dir2, 0o755))
+
+	testutil.FailErr(t, "write dir1 sessions", os.WriteFile(filepath.Join(dir1, "sessions.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","task":"Old"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir1 llm", os.WriteFile(filepath.Join(dir1, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"old-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u0","role":"user","content":"old"}]}`+"\n"), 0o600))
+
+	latest := filepath.Join(debug, "latest")
+	testutil.FailErr(t, "symlink dir1", os.Symlink(dir1, latest))
+
+	m, err := New(logview.DefaultConfig(), "")
+	testutil.FailErr(t, "new model", err)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = next.(*Model)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")}) // first attach: primes dir1, does not emit backlog
+	if len(m.liveEvents) != 0 {
+		t.Fatalf("first attach should not emit pre-attach backlog, got %d events", len(m.liveEvents))
+	}
+
+	// Seed an event on the old capture so we verify switching clears it.
+	f, err := os.OpenFile(filepath.Join(dir1, "llm-requests.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	testutil.FailErr(t, "open dir1 llm", err)
+	_, err = f.WriteString(`{"session_id":"old-c","agent_type":"coordinator","iteration":2,"messages":[{"id":"u0","role":"user","content":"old"},{"id":"a0","role":"assistant","content":"old step"}]}` + "\n")
+	testutil.FailErr(t, "append dir1 llm", err)
+	testutil.FailErr(t, "close dir1 llm", f.Close())
+	m.livePoll()
+	if len(m.liveEvents) != 1 {
+		t.Fatalf("expected 1 live event from old capture, got %d", len(m.liveEvents))
+	}
+
+	// New capture already has two events written before the switch.
+	testutil.FailErr(t, "write dir2 sessions", os.WriteFile(filepath.Join(dir2, "sessions.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","task":"New task"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir2 llm", os.WriteFile(filepath.Join(dir2, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"new-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u1","role":"user","content":"first prompt"},{"id":"a1","role":"assistant","content":"first reply"}]}`+"\n"), 0o600))
+
+	testutil.FailErr(t, "remove old symlink", os.Remove(latest))
+	testutil.FailErr(t, "symlink dir2", os.Symlink(dir2, latest))
+
+	m.livePoll()
+	if m.liveDir != dir2 {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, dir2)
+	}
+	for _, ev := range m.liveEvents {
+		if ev.SessionID == "old-c" {
+			t.Fatalf("prior capture event leaked after switch: %+v", ev)
+		}
+	}
+	var sawPrompt, sawReply bool
+	for _, ev := range m.liveEvents {
+		if strings.Contains(ev.Summary, "first prompt") {
+			sawPrompt = true
+		}
+		if strings.Contains(ev.Summary, "first reply") {
+			sawReply = true
+		}
+	}
+	if !sawPrompt || !sawReply {
+		t.Fatalf("new capture pre-switch events missing after switch: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
+	}
+}
+
+func TestLiveWaitingReadsFirstCaptureFromStart(t *testing.T) {
+	home := testutil.IsolateHome(t)
+	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
+
+	m, err := New(logview.DefaultConfig(), "")
+	testutil.FailErr(t, "new model", err)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = next.(*Model)
+
+	// Enter live mode while no capture exists yet.
+	_, enterCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	if m.level != levelLive || !m.follow || m.liveDir != "" || enterCmd == nil {
+		t.Fatalf("waiting live state = level=%v follow=%v liveDir=%q cmd=%v", m.level, m.follow, m.liveDir, enterCmd != nil)
+	}
+
+	// Create the first capture with a newline-complete prompt and reply before the next tick.
+	dir1 := filepath.Join(debug, "sessions", "20260622T203500Z")
+	testutil.FailErr(t, "mkdir dir1", os.MkdirAll(dir1, 0o755))
+	testutil.FailErr(t, "write dir1 sessions", os.WriteFile(filepath.Join(dir1, "sessions.jsonl"),
+		[]byte(`{"session_id":"first-c","agent_type":"coordinator","task":"First live task"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write dir1 llm", os.WriteFile(filepath.Join(dir1, "llm-requests.jsonl"),
+		[]byte(`{"session_id":"first-c","agent_type":"coordinator","iteration":1,"messages":[{"id":"u1","role":"user","content":"initial prompt"},{"id":"a1","role":"assistant","content":"initial reply"}]}`+"\n"), 0o600))
+	testutil.FailErr(t, "symlink dir1", os.Symlink(dir1, filepath.Join(debug, "latest")))
+
+	_, tickCmd := m.Update(tickMsg{})
+	if tickCmd == nil {
+		t.Fatal("tickMsg while waiting for first capture must keep rescheduling")
+	}
+	if m.liveDir != dir1 {
+		t.Fatalf("liveDir = %q, want %q", m.liveDir, dir1)
+	}
+	var sawPrompt, sawReply bool
+	for _, ev := range m.liveEvents {
+		if strings.Contains(ev.Summary, "initial prompt") {
+			sawPrompt = true
+		}
+		if strings.Contains(ev.Summary, "initial reply") {
+			sawReply = true
+		}
+	}
+	if !sawPrompt || !sawReply {
+		t.Fatalf("first capture created after entering live mode missed initial lines: sawPrompt=%v sawReply=%v events=%+v", sawPrompt, sawReply, m.liveEvents)
 	}
 }

@@ -3,13 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PutPromptSubmission inserts or replays one admission receipt.
@@ -102,6 +105,27 @@ func (sub *sqlSubmissions) GetPromptSubmission(ctx context.Context, id string) (
 		return nil, fmt.Errorf("get prompt submission: %w", err)
 	}
 	return sub.core.promptSubmissionFromRow(ctx, row)
+}
+
+// TurnReceipts returns every receipt linked into the turn the given one opened,
+// in the order they were asked. A receipt that opened no turn stands alone.
+func (sub *sqlSubmissions) TurnReceipts(ctx context.Context, id string) ([]PromptSubmission, error) {
+	ids, err := sub.core.queries.ListTurnReceipts(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("list the receipts of a turn: %w", err)
+	}
+	if len(ids) == 0 {
+		ids = []string{id}
+	}
+	receipts := make([]PromptSubmission, 0, len(ids))
+	for _, linked := range ids {
+		row, err := sub.GetPromptSubmission(ctx, linked)
+		if err != nil {
+			return nil, err
+		}
+		receipts = append(receipts, *row)
+	}
+	return receipts, nil
 }
 
 // OpenedReceipts lists the waiting receipts an interrupted turn or a stored
@@ -307,25 +331,98 @@ func finishPromptSubmission(ctx context.Context, queries *db.Queries, id, claimT
 	return nil
 }
 
+// ApplyModeAndQueuedPromptSubmissionInputs applies an optional session mode
+// command and queued receipt input updates in one SQLite transaction.
+func (sub *sqlSubmissions) ApplyModeAndQueuedPromptSubmissionInputs(
+	ctx context.Context,
+	sessionID string,
+	mode *api.SessionMode,
+	updates []PromptSubmissionInputUpdate,
+) (bool, error) {
+	if mode == nil {
+		if len(updates) == 0 {
+			return true, nil
+		}
+		return sub.UpdateQueuedPromptSubmissionInputs(ctx, updates)
+	}
+	s := sub.core
+	id := strings.TrimSpace(sessionID)
+	protected, ok, err := protectQueuedSubmissionUpdates(ctx, s, updates)
+	if err != nil || !ok {
+		return ok, err
+	}
+	unlock, err := lockModeAdmission(ctx, s, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			_, lookupErr := s.queries.GetSessionProjectID(ctx, id)
+			if db.IsNoRows(lookupErr) {
+				return false, ErrSessionNotFound
+			}
+		}
+		return false, err
+	}
+	defer unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin queued mode and input update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := applyModeIntent(ctx, sqlModeRecords{core: s, tx: tx}, id, mode, false, nil); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			_, lookupErr := s.queries.WithTx(tx).GetSessionProjectID(ctx, id)
+			if db.IsNoRows(lookupErr) {
+				return false, ErrSessionNotFound
+			}
+		}
+		return false, err
+	}
+	queries := s.queries.WithTx(tx)
+	for i, update := range updates {
+		rows, updateErr := queries.UpdateQueuedPromptSubmissionInput(ctx, db.UpdateQueuedPromptSubmissionInputParams{
+			InputJson: protected[i],
+			ID:        update.ID,
+		})
+		if updateErr != nil {
+			return false, fmt.Errorf("update queued prompt submission %s: %w", update.ID, updateErr)
+		}
+		if rows != 1 {
+			return false, nil
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit queued mode and input update: %w", err)
+	}
+	s.outbox.Notify()
+	return true, nil
+}
+
+func protectQueuedSubmissionUpdates(ctx context.Context, s *sqlCore, updates []PromptSubmissionInputUpdate) ([]string, bool, error) {
+	protected := make([]string, len(updates))
+	for i, update := range updates {
+		row, err := s.queries.GetPromptSubmission(ctx, update.ID)
+		if db.IsNoRows(err) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		protected[i], err = s.protectJournal(ctx, "submission", update.ID, row.ProjectID, row.SessionID, update.InputJSON)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return protected, true, nil
+}
+
 // UpdateQueuedPromptSubmissionInputs updates a receipt set atomically.
 func (sub *sqlSubmissions) UpdateQueuedPromptSubmissionInputs(
 	ctx context.Context,
 	updates []PromptSubmissionInputUpdate,
 ) (bool, error) {
 	s := sub.core
-	protected := make([]string, len(updates))
-	for i, update := range updates {
-		row, err := s.queries.GetPromptSubmission(ctx, update.ID)
-		if db.IsNoRows(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		protected[i], err = s.protectJournal(ctx, "submission", update.ID, row.ProjectID, row.SessionID, update.InputJSON)
-		if err != nil {
-			return false, err
-		}
+	protected, ok, err := protectQueuedSubmissionUpdates(ctx, s, updates)
+	if err != nil || !ok {
+		return ok, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

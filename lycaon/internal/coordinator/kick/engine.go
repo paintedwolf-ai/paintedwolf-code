@@ -50,6 +50,11 @@ func (k *KickEngine) refreshRootRows(ctx context.Context, sessionID string, meta
 		return
 	}
 	if f := k.rootRows.Load(); f != nil && *f != nil {
+		// Merging the reader facts removes the folder ids that the source matches
+		// rows by, so it starts from the rows as queued.
+		if rows, ok := meta.vars["after"]; ok {
+			data["after"] = rows
+		}
 		(*f)(ctx, sessionID, reader.ProfileID(), data)
 	}
 }

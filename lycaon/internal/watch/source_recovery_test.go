@@ -203,3 +203,212 @@ func TestCommittedSubscriptionSurvivesUnavailableProducerSnapshot(t *testing.T) 
 		t.Fatalf("completion missed after replay retry: %+v", view)
 	}
 }
+
+func TestGitRefWatchSurvivesConcurrentRefRenames(t *testing.T) {
+	ctx := t.Context()
+	store, _, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	initTestGitRepo(t, dir)
+	rootID := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "rename-root", dir)
+	refPath := filepath.Join(dir, ".git", "refs", "heads", "main")
+	tmpPath := refPath + ".tmp"
+	shaA := strings.Repeat("a", 40)
+	shaB := strings.Repeat("b", 40)
+	shaC := strings.Repeat("c", 40)
+	testutil.FailErr(t, "seed ref", os.WriteFile(refPath, []byte(shaA+"\n"), 0o644))
+
+	receipt, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Repeat:     true,
+		Authority:  Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "repo", RootID: rootID, Path: dir}}},
+		Conditions: []awaitstore.Condition{{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}},
+	})
+	testutil.FailErr(t, "register git_ref watch", err)
+
+	stop := make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		defer close(writerDone)
+		shas := []string{shaA, shaB}
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := os.WriteFile(tmpPath, []byte(shas[i%2]+"\n"), 0o644); err != nil {
+				writerDone <- err
+				return
+			}
+			if err := os.Rename(tmpPath, refPath); err != nil {
+				writerDone <- err
+				return
+			}
+		}
+	}()
+
+	for range 120 {
+		_ = store.NotifyWorkspaceChange(ctx, owner.ProjectID, dir)
+	}
+	close(stop)
+	testutil.FailErr(t, "ref rename writer", <-writerDone)
+
+	testutil.FailErr(t, "write final ref", os.WriteFile(tmpPath, []byte(shaC+"\n"), 0o644))
+	testutil.FailErr(t, "rename final ref", os.Rename(tmpPath, refPath))
+	testutil.FailErr(t, "final notify", store.NotifyWorkspaceChange(ctx, owner.ProjectID, dir))
+
+	view, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect watch after renames", err)
+	if view.State != StateLive || view.Outcome == OutcomeSourceLost {
+		t.Fatalf("watch lost during concurrent ref renames: %+v", view)
+	}
+	if view.PendingMatches == 0 {
+		t.Fatalf("expected matches after ref updates, got %+v", view)
+	}
+}
+
+func TestGitRefWatchSurvivesUnreadableRefThenMatches(t *testing.T) {
+	ctx := t.Context()
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	initTestGitRepo(t, dir)
+	rootID := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "unreadable-root", dir)
+	refPath := filepath.Join(dir, ".git", "refs", "heads", "main")
+	sha1 := strings.Repeat("1", 40)
+	sha2 := strings.Repeat("2", 40)
+	testutil.FailErr(t, "seed ref", os.WriteFile(refPath, []byte(sha1+"\n"), 0o644))
+
+	receipt, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Authority:  Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "repo", RootID: rootID, Path: dir}}},
+		Conditions: []awaitstore.Condition{{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}},
+	})
+	testutil.FailErr(t, "register git_ref watch", err)
+
+	// Make the loose ref unreadable as a valid object name while the repo root remains intact.
+	testutil.FailErr(t, "corrupt ref", os.WriteFile(refPath, []byte("not-a-valid-sha\n"), 0o644))
+
+	clock.Advance(SamplerMinInterval)
+	if err := store.AdvanceDue(ctx); err == nil {
+		t.Fatal("expected AdvanceDue error for unreadable ref")
+	}
+	view, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect watch while ref unreadable", err)
+	if view.State != StateLive || view.Outcome == OutcomeSourceLost {
+		t.Fatalf("unreadable ref terminated watch: %+v", view)
+	}
+	if view.SourceStatus != SourceStatusUnreadable {
+		t.Fatalf("unreadable ref source_status = %q, want %q", view.SourceStatus, SourceStatusUnreadable)
+	}
+	firstWait := store.NextDueWait(time.Hour)
+
+	clock.Advance(firstWait)
+	if err := store.AdvanceDue(ctx); err == nil {
+		t.Fatal("expected second AdvanceDue error for persistent unreadable ref")
+	}
+	secondWait := store.NextDueWait(time.Hour)
+	if secondWait <= firstWait {
+		t.Fatalf("expected retry interval to grow on persistent error: first=%v second=%v", firstWait, secondWait)
+	}
+
+	// Restore the ref to a new valid SHA; the watch must still be live and record one match.
+	testutil.FailErr(t, "restore ref", os.WriteFile(refPath, []byte(sha2+"\n"), 0o644))
+	clock.Advance(secondWait)
+	testutil.FailErr(t, "advance after ref restored", store.AdvanceDue(ctx))
+
+	after, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect watch after recovery", err)
+	if after.PendingMatches != 1 || after.LatestMatch == nil || after.LatestMatch.SourceKind != "git_ref" {
+		t.Fatalf("expected one git_ref match after recovery, got %+v", after)
+	}
+	if after.Outcome == OutcomeSourceLost {
+		t.Fatalf("watch unexpectedly ended as source_lost: %+v", after)
+	}
+	if after.SourceStatus != "" {
+		t.Fatalf("expected cleared source_status after recovery, got %q", after.SourceStatus)
+	}
+}
+
+func TestNotifyWorkspaceChangeDeliversToSecondWatchWhenFirstFails(t *testing.T) {
+	ctx := t.Context()
+	store, _, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	initTestGitRepo(t, dir)
+	rootID := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "two-watch-root", dir)
+	brokenRef := filepath.Join(dir, ".git", "refs", "heads", "broken")
+	healthyRef := filepath.Join(dir, ".git", "refs", "heads", "healthy")
+	sha1 := strings.Repeat("1", 40)
+	sha2 := strings.Repeat("2", 40)
+	testutil.FailErr(t, "seed broken ref", os.WriteFile(brokenRef, []byte(sha1+"\n"), 0o644))
+	testutil.FailErr(t, "seed healthy ref", os.WriteFile(healthyRef, []byte(sha1+"\n"), 0o644))
+
+	auth := Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "repo", RootID: rootID, Path: dir}}}
+	first, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Authority:  auth,
+		Conditions: []awaitstore.Condition{{Kind: "git_ref", Root: "repo", Ref: "refs/heads/broken"}},
+	})
+	testutil.FailErr(t, "register first watch", err)
+	second, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Authority:  auth,
+		Conditions: []awaitstore.Condition{{Kind: "git_ref", Root: "repo", Ref: "refs/heads/healthy"}},
+	})
+	testutil.FailErr(t, "register second watch", err)
+
+	testutil.FailErr(t, "corrupt first ref", os.WriteFile(brokenRef, []byte("damaged\n"), 0o644))
+	testutil.FailErr(t, "advance second ref", os.WriteFile(healthyRef, []byte(sha2+"\n"), 0o644))
+
+	if err := store.NotifyWorkspaceChange(ctx, owner.ProjectID, dir); err == nil {
+		t.Fatal("expected NotifyWorkspaceChange to return error for failing first watch")
+	}
+
+	firstView, err := store.Inspect(ctx, owner, first.Handle)
+	testutil.FailErr(t, "inspect first watch", err)
+	if firstView.State != StateLive || firstView.SourceStatus != SourceStatusUnreadable {
+		t.Fatalf("first watch should remain live and unreadable after read error: %+v", firstView)
+	}
+	if store.Heap().Len() == 0 {
+		t.Fatal("expected failed watch retry scheduled on deadline heap")
+	}
+	secondView, err := store.Inspect(ctx, owner, second.Handle)
+	testutil.FailErr(t, "inspect second watch", err)
+	if secondView.PendingMatches != 1 || secondView.LatestMatch == nil || secondView.LatestMatch.SourceKind != "git_ref" {
+		t.Fatalf("second watch missed notification when first watch failed: %+v", secondView)
+	}
+}
+
+func TestRemovedFolderMarksSourceWatchLost(t *testing.T) {
+	ctx := t.Context()
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	initTestGitRepo(t, dir)
+	rootID := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "removed-root", dir)
+	testutil.FailErr(t, "seed watched file", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("v1\n"), 0o644))
+	auth := Authority{ProjectDir: dir, Roots: []WatchRootGrant{{Label: "repo", RootID: rootID, Path: dir}}}
+
+	gitWatch, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Authority:  auth,
+		Conditions: []awaitstore.Condition{{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}},
+	})
+	testutil.FailErr(t, "register git watch", err)
+	fileWatch, err := store.Register(ctx, RegisterRequest{
+		Owner:      owner,
+		Authority:  auth,
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "tracked.txt"}},
+	})
+	testutil.FailErr(t, "register file watch", err)
+
+	testutil.FailErr(t, "remove watched folder", os.RemoveAll(dir))
+	clock.Advance(SamplerMinInterval)
+	testutil.FailErr(t, "advance after folder removal", store.AdvanceDue(ctx))
+
+	for name, handle := range map[string]string{"git_ref": gitWatch.Handle, "file_change": fileWatch.Handle} {
+		view, err := store.Inspect(ctx, owner, handle)
+		testutil.FailErr(t, "inspect "+name+" watch", err)
+		if view.State != StateTerminal || view.Outcome != OutcomeSourceLost {
+			t.Fatalf("%s watch after folder removal = (%q, %q), want (%q, %q)", name, view.State, view.Outcome, StateTerminal, OutcomeSourceLost)
+		}
+	}
+}

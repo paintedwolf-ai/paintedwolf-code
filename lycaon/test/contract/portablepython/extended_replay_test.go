@@ -219,14 +219,17 @@ func TestExtendedWorkloadsReferenceReplay(t *testing.T) {
 	}
 	origSplits := readSplitDir(outDir)
 
-	invCmd := exec.Command(pyBin, "splitter.py", "inputs/late_invalid.jsonl", "out")
-	invCmd.Dir = splitDir
-	invRejected := invCmd.Run() != nil
+	runExpectExit2 := func(input string) bool {
+		cmd := exec.Command(pyBin, "splitter.py", input, "out")
+		cmd.Dir = splitDir
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		return errors.As(err, &exitErr) && exitErr.ExitCode() == 2
+	}
+	invRejected := runExpectExit2("inputs/late_invalid.jsonl")
 	afterInvalid := readSplitDir(outDir)
 
-	ovlCmd := exec.Command(pyBin, "splitter.py", "inputs/group_overlap.jsonl", "out")
-	ovlCmd.Dir = splitDir
-	ovlRejected := ovlCmd.Run() != nil
+	ovlRejected := runExpectExit2("inputs/group_overlap.jsonl")
 	afterOverlap := readSplitDir(outDir)
 
 	runRefPython(t, pyBin, splitDir, "splitter.py", "inputs/valid.jsonl", "out1")

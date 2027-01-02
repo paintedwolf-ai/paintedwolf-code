@@ -2,6 +2,7 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"testing"
 
@@ -94,5 +95,187 @@ func TestMintCollisionUsesNumericSuffix(t *testing.T) {
 	}
 	if IsProvisionalPath(second.Path) {
 		t.Fatalf("declared collision path should be locked: %q", second.Path)
+	}
+}
+
+func TestRetargetAvoidsPathWithPriorApprovalHistory(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := context.Background()
+
+	// Seed a prior approval row at the target slug with no file on disk.
+	occupied := ConventionPath("ship-oauth.md")
+	_, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'revoked', '2026-01-01T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+		testdbseed.DefaultProjectID, occupied, ContentDigest("old"))
+	testutil.FailErr(t, "seed prior approval", err)
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	to, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, from, "Ship OAuth")
+	testutil.FailErr(t, "RetargetToTitle", err)
+	if to == occupied {
+		t.Fatalf("retarget collided with prior approval path %q", occupied)
+	}
+	if got := PathFileStem(to); got != "ship-oauth-2" {
+		t.Fatalf("retargeted stem = %q, want ship-oauth-2", got)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, to); err != nil {
+		t.Fatalf("moved file missing at %q: %v", to, err)
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, to, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after retarget", err)
+	if !ok {
+		t.Fatalf("approval did not relocate to %q", to)
+	}
+}
+
+func TestRetargetRollsBackFileAndApprovalWhenAfterRetargetFails(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := context.Background()
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	mgr.AfterRetarget = func(_ context.Context, _, _, _ string) error {
+		return errors.New("after retarget failed")
+	}
+
+	if _, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, from, "Ship OAuth"); err == nil {
+		t.Fatal("expected RetargetToTitle to fail when AfterRetarget fails")
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, from); err != nil {
+		t.Fatalf("file was not rolled back to %q: %v", from, err)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, ConventionPath("ship-oauth.md")); err == nil {
+		t.Fatal("destination file should not remain after rollback")
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after rollback", err)
+	if !ok {
+		t.Fatalf("approval row was not rolled back to %q", from)
+	}
+}
+
+func TestRetargetRollsBackFileAndApprovalWhenRequestContextIsCancelled(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	bp, err := mgr.Create(reqCtx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	from := bp.Path
+	_, err = sqlDB.ExecContext(reqCtx, `
+		INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+		VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+		testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "seed provisional approval", err)
+
+	mgr.AfterRetarget = func(_ context.Context, _, _, _ string) error {
+		cancel()
+		return reqCtx.Err()
+	}
+
+	if _, err := mgr.RetargetToTitle(reqCtx, testdbseed.DefaultProjectID, from, "Ship OAuth"); err == nil {
+		t.Fatal("expected RetargetToTitle to fail when request context is cancelled")
+	}
+
+	verifyCtx := context.Background()
+	if _, err := mgr.Get(verifyCtx, testdbseed.DefaultProjectID, from); err != nil {
+		t.Fatalf("file was not rolled back to %q under cancelled request context: %v", from, err)
+	}
+	if _, err := mgr.Get(verifyCtx, testdbseed.DefaultProjectID, ConventionPath("ship-oauth.md")); err == nil {
+		t.Fatal("destination file remained after rollback under cancelled request context")
+	}
+	ok, err := approvals.Approved(verifyCtx, testdbseed.DefaultProjectID, from, ContentDigest(bp.Content))
+	testutil.FailErr(t, "Approved after cancelled-context rollback", err)
+	if !ok {
+		t.Fatalf("approval row was not rolled back to %q under cancelled request context", from)
+	}
+}
+
+// Two chats can choose one title at the same moment. When the approval cannot
+// follow the file, both stay where they were.
+func TestRetargetPutsTheFileBackWhenItsApprovalCannotMove(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := t.Context()
+	approve := func(path, digest string) {
+		t.Helper()
+		_, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+			VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+			testdbseed.DefaultProjectID, path, digest)
+		testutil.FailErr(t, "approve "+path, err)
+	}
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	digest := ContentDigest(bp.Content)
+	approve(bp.Path, digest)
+	var destination string
+	mgr.BeforeRetarget = func(_ context.Context, _, _, to string) {
+		destination = to
+		approve(to, ContentDigest("another chat"))
+	}
+
+	if _, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, bp.Path, "Ship OAuth"); err == nil {
+		t.Fatal("retarget onto an approved path succeeded")
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, bp.Path); err != nil {
+		t.Fatalf("the file is not back at %q: %v", bp.Path, err)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, destination); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reading %q = %v, want ErrNotFound", destination, err)
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, bp.Path, digest)
+	testutil.FailErr(t, "Approved", err)
+	if !ok {
+		t.Fatal("the blueprint lost its approval")
+	}
+}
+
+// A stopped listing is an error, never a list that merely looks short.
+func TestStoppedListIsAnError(t *testing.T) {
+	store := NewFileStoreForTest(t.TempDir())
+	_, err := NewManager(store).Create(t.Context(), testdbseed.DefaultProjectID, "Add OAuth", "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if items, err := store.List(stopped, testdbseed.DefaultProjectID); !errors.Is(err, context.Canceled) || items != nil {
+		t.Fatalf("List = (%+v, %v), want context.Canceled", items, err)
 	}
 }

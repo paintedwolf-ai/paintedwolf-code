@@ -34,14 +34,11 @@ const pythonHelpOutput = "source.go 2\n"
 
 // Execute every distinct program taught in an eligible database cell in the
 // staged guest, bound to exactly the namespace and basename the cell names.
-// The guest is opened first so a missing image costs no matrix build.
+// The guest is opened first so a missing image costs no renders.
 func TestDatabasePythonProgramsExecute(t *testing.T) {
 	svc := databaseGuest(t)
-	ctx := t.Context()
-	stock, err := LoadStock(ctx)
-	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 	mapped := 0
 	for _, n := range sum.PythonPrograms {
 		mapped += n

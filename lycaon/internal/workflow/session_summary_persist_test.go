@@ -66,6 +66,11 @@ phases:
 	if len(rec.EffectiveSummary.Phases) != len(result.EffectiveSummary.Phases) {
 		t.Fatalf("stored phases = %d want %d", len(rec.EffectiveSummary.Phases), len(result.EffectiveSummary.Phases))
 	}
+	for i := range result.EffectiveSummary.Phases {
+		if rec.EffectiveSummary.Phases[i].ID != result.EffectiveSummary.Phases[i].ID {
+			t.Fatalf("stored phase[%d].ID = %q, want %q", i, rec.EffectiveSummary.Phases[i].ID, result.EffectiveSummary.Phases[i].ID)
+		}
+	}
 	if err := wfSessionStore.Delete(context.Background(), sess.ID, "hotfix-session", "1.0.0"); err != nil {
 		testutil.FailErr(t, "wfSessionStore.Delete failed", err)
 	}

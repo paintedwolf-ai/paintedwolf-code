@@ -1,4 +1,5 @@
 import path from "node:path";
+import { resolveVariable } from "./ast.js";
 
 const COMPARISONS = new Set(["===", "!==", "==", "!="]);
 const FORBIDDEN_METHODS = new Set(["includes", "startsWith"]);
@@ -39,17 +40,40 @@ function isErrorTypeName(name) {
 function isErrorTyped(services, node) {
   if (!services?.program || !services.getTypeAtLocation) return false;
   try {
-    const type = services.getTypeAtLocation(node);
-    const parts = type.isUnion?.() ? type.types : [type];
-    return parts.some((part) => {
-      const symbol = part.getSymbol?.() ?? part.aliasSymbol;
+    const check = (type) => {
+      if (!type) return false;
+      if (type.aliasSymbol && isErrorTypeName(type.aliasSymbol.name)) return true;
+      if (type.isUnion?.() || type.isIntersection?.()) {
+        return type.types.some(check);
+      }
+      const symbol = type.getSymbol?.();
       if (symbol && isErrorTypeName(symbol.name)) return true;
-      const bases = part.getBaseTypes?.() ?? [];
+      const bases = type.getBaseTypes?.() ?? [];
       return bases.some((base) => {
         const baseSym = base.getSymbol?.();
         return baseSym && isErrorTypeName(baseSym.name);
       });
-    });
+    };
+    return check(services.getTypeAtLocation(node));
+  } catch {
+    return false;
+  }
+}
+
+function isUnknownOrAnyType(type) {
+  const parts = type.isUnion?.() ? type.types : [type];
+  // TypeScript TypeFlags.Any = 1, TypeFlags.Unknown = 2.
+  return parts.some(
+    (part) => ((part.flags ?? 0) & (1 | 2)) !== 0 || part.intrinsicName === "any" || part.intrinsicName === "unknown",
+  );
+}
+
+function isKnownNonErrorType(services, node) {
+  if (!services?.program || !services.getTypeAtLocation) return false;
+  try {
+    const type = services.getTypeAtLocation(node);
+    if (isUnknownOrAnyType(type)) return false;
+    return !isErrorTyped(services, node);
   } catch {
     return false;
   }
@@ -70,27 +94,32 @@ export default {
     const relFile = path.relative(DEN_ROOT, context.filename).split(path.sep).join("/");
     const scopes = [];
     const exempted = new Set();
+    const catchVars = new Set();
+    const taintedVars = new Set();
 
     const currentScope = () => scopes[scopes.length - 1];
 
     const isErrorReceiver = (node) => {
       const target = unwrap(node);
       if (!target) return false;
-      const scope = currentScope();
-      if (target.type === "Identifier" && scope?.catchVars.has(target.name)) return true;
-      if (isErrorTyped(services, target)) return true;
       if (target.type === "Identifier") {
+        const variable = resolveVariable(context.sourceCode, target, target.name);
+        if (variable && catchVars.has(variable)) return true;
+        if (isErrorTyped(services, target)) return true;
+        if (variable && variable.defs.length > 0 && isKnownNonErrorType(services, target)) {
+          return false;
+        }
         return /^(?:err|error|cause|[a-z][A-Za-z0-9]*Error|[a-z][A-Za-z0-9]*Err)$/.test(target.name);
       }
-      return false;
+      return isErrorTyped(services, target);
     };
 
     const isErrorTextExpr = (node) => {
       const target = unwrap(node);
       if (!target) return false;
-      const scope = currentScope();
       if (target.type === "Identifier") {
-        return scope?.tainted.has(target.name) ?? false;
+        const variable = resolveVariable(context.sourceCode, target, target.name);
+        return variable !== undefined && taintedVars.has(variable);
       }
       if (target.type === "MemberExpression" && !target.computed && target.property.type === "Identifier" && target.property.name === "message") {
         return isErrorReceiver(target.object);
@@ -135,7 +164,7 @@ export default {
     };
 
     const enterFunction = (node) => {
-      scopes.push({ name: functionName(node), catchVars: new Set(), tainted: new Set() });
+      scopes.push({ name: functionName(node) });
     };
     const exitFunction = () => {
       scopes.pop();
@@ -156,21 +185,23 @@ export default {
       ArrowFunctionExpression: enterFunction,
       "ArrowFunctionExpression:exit": exitFunction,
       CatchClause(node) {
-        const scope = currentScope();
-        if (scope && node.param?.type === "Identifier") {
-          scope.catchVars.add(node.param.name);
+        if (node.param?.type === "Identifier") {
+          for (const v of context.sourceCode.getDeclaredVariables(node)) {
+            if (v.name === node.param.name) catchVars.add(v);
+          }
         }
       },
       VariableDeclarator(node) {
-        const scope = currentScope();
-        if (scope && node.id?.type === "Identifier" && node.init && isErrorTextExpr(node.init)) {
-          scope.tainted.add(node.id.name);
+        if (node.id?.type === "Identifier" && node.init && isErrorTextExpr(node.init)) {
+          for (const v of context.sourceCode.getDeclaredVariables(node)) {
+            if (v.name === node.id.name) taintedVars.add(v);
+          }
         }
       },
       AssignmentExpression(node) {
-        const scope = currentScope();
-        if (scope && node.operator === "=" && node.left?.type === "Identifier" && isErrorTextExpr(node.right)) {
-          scope.tainted.add(node.left.name);
+        if (node.operator === "=" && node.left?.type === "Identifier" && isErrorTextExpr(node.right)) {
+          const variable = resolveVariable(context.sourceCode, node.left, node.left.name);
+          if (variable) taintedVars.add(variable);
         }
       },
       BinaryExpression(node) {
@@ -212,6 +243,14 @@ export const cases = [
   { code: 'export function f() { if (/locked/.test(err.message)) return 1; return 0; }', errors: 1 },
   { code: 'export function f() { switch (err.message) { case "missing": return 1; default: return 0; } }', errors: 1 },
   { code: 'export function f() { try { work(); } catch (e) { if (String(e) === "missing") return 1; } return 0; }', errors: 1 },
+  { code: 'export function f() { try { work(); } catch (e) { const inner = () => String(e) === "missing"; return inner() ? 1 : 0; } return 0; }', errors: 1 },
+  { code: 'export function f() { const msg = err.message; const check = () => msg.includes("timeout"); return check() ? 1 : 0; }', errors: 1 },
+  { code: 'export function f(err: unknown) { return String(err) === "x"; }', errors: 1 },
+  { code: 'export function f(err: unknown) { return (err as { message: string }).message === "x"; }', errors: 1 },
+  { code: 'export function f(x: Error & { code: string }) { return x.message === "missing"; }', errors: 1 },
+  { code: 'type LoadError = { code: string } & { message: string }; export function f(x: LoadError) { return x.message === "missing"; }', errors: 1 },
+  { code: 'export function f() { try { work(); } catch (e) { const inner = (e: { message: string }) => e.message === "ready"; return inner(notice) ? 1 : 0; } return 0; }', errors: 0 },
+  { code: 'export function f() { const msg = err.message; const inner = () => { const msg = notice.message; return msg === "ready"; }; return inner() ? 1 : 0; }', errors: 0 },
   { code: 'export function f() { if (err.message !== "") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (err.code === "not_found") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (notice.message === "ready") return 1; return 0; }', errors: 0 },

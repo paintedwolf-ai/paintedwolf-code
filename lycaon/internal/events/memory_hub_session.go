@@ -40,6 +40,6 @@ func (h *MemoryHub) publishSession(env api.EventEnvelope, key PublishKey, window
 	}
 	h.deliverLocked(env)
 	if decoded {
-		h.lifecycles[dkey] = lifecycle
+		h.recordLifecycleLocked(dkey, lifecycle, env.EntityRevision)
 	}
 }

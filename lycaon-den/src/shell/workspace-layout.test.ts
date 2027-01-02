@@ -23,6 +23,7 @@ import {
   setSplitFocusRegion,
   setSplitHostWidth,
   setSplitProjectId,
+  splitHostWidthPx,
   stagePlacementMode,
   startupCompanionPref,
   workspaceOrientationPref,
@@ -30,6 +31,7 @@ import {
   swapSplitColumns,
   toggleWorkspaceOrientation,
 } from "./workspace-layout.ts";
+import { LAYOUT_BAND_SCALES, bandTokens } from "../layout/layout-bands.ts";
 import { resetLayoutForTests } from "../layout/layout-test-support.ts";
 import { syncLayoutFromSnapshot } from "../layout/layout-preferences.ts";
 import {
@@ -43,6 +45,7 @@ import {
 import {
   CHAT_WIDTH_DEFAULT_PX,
   DIVIDER_PX,
+  splitColumnsOnScreen,
   STAGE_COL_MIN,
 } from "./stage-placement.ts";
 
@@ -308,6 +311,17 @@ describe("layout contracts", () => {
     setSplitHostWidth(1200);
     expect(stagePlacementMode()).toBe("split");
     expect(companionStageId()).toBe("files");
+  });
+
+  it("counts both columns as on screen at exactly the widths whose band shows both", () => {
+    for (const [width, band] of [[900, "max-900"], [900.25, "max-900"], [900.5, "max-900"], [900.99, "max-900"], [901, "min-901"]] as const) {
+      setSplitHostWidth(width);
+      flush();
+      expect(bandTokens(LAYOUT_BAND_SCALES.stageHost, width, 16)).toBe(band);
+      expect(splitColumnsOnScreen({
+        splitLive: true, hidden: null, hostWidthPx: splitHostWidthPx(), narrowSurvivor: "stage",
+      })).toEqual({ conversation: band === "min-901", stage: true });
+    }
   });
 
   it("publishes placement and companion inside one settled layout transaction", async () => {

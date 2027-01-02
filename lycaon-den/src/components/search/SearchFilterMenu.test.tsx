@@ -41,6 +41,16 @@ function renderMenu(overrides?: {
 describe("SearchFilterMenu", () => {
   it("keeps result types out of Filter and exposes other facets", () => {
     renderMenu();
+    expect(screen.queryByTestId("search-facet-kind-code")).toBeNull();
+    expect(screen.queryByTestId("search-facet-verified-true")).toBeNull();
+    expect(screen.queryByTestId("search-facet-verified-false")).toBeNull();
+    expect(screen.getByTestId("search-filter-verified-any")).toBeTruthy();
+    expect(screen.getByTestId("search-filter-verified-true")).toBeTruthy();
+    expect(screen.getByTestId("search-filter-verified-false")).toBeTruthy();
+    expect(screen.getByTestId("search-facet-source-tool")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByTestId("search-include-glob")).toBeTruthy();
+    expect(screen.getByTestId("search-exclude-glob")).toBeTruthy();
   });
 
   it("sets verification as one explicit status choice", () => {
@@ -83,16 +93,43 @@ describe("SearchFilterMenu", () => {
   });
 
   it("always exposes verification and file-pattern filters", () => {
-    renderMenu({ facets: [] });
+    const { onQueryChange, onIncludeChange, onExcludeChange } = renderMenu({ facets: [] });
     expect(screen.getByTestId("search-filter-menu")).toBeTruthy();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("search-filter-verified-true"));
+    expect(onQueryChange).toHaveBeenCalledWith("auth kind:code verified:true");
+
+    fireEvent.input(screen.getByTestId("search-include-glob"), {
+      target: { value: "src/**" },
+    });
+    expect(onIncludeChange).toHaveBeenCalledWith("src/**");
+
+    fireEvent.input(screen.getByTestId("search-exclude-glob"), {
+      target: { value: "dist/**" },
+    });
+    expect(onExcludeChange).toHaveBeenCalledWith("dist/**");
   });
 });
 
 it("offers explicit dependency discovery and clears the option with filters", () => {
- const change = vi.fn();
- render(() => <SearchFilterMenu query="needle" facets={[]} onQueryChange={() => {}} include="" exclude="" onIncludeChange={() => {}} onExcludeChange={() => {}} includeDependencies={true} onIncludeDependenciesChange={change} />);
- fireEvent.click(screen.getByTestId("search-include-dependencies"));
- expect(change).toHaveBeenCalledWith(false);
- fireEvent.click(screen.getByTestId("search-filter-clear"));
- expect(change).toHaveBeenCalledTimes(2);
+  const change = vi.fn();
+  render(() => (
+    <SearchFilterMenu
+      query="needle"
+      facets={[]}
+      onQueryChange={() => {}}
+      include=""
+      exclude=""
+      onIncludeChange={() => {}}
+      onExcludeChange={() => {}}
+      includeDependencies={true}
+      onIncludeDependenciesChange={change}
+    />
+  ));
+  fireEvent.click(screen.getByTestId("search-include-dependencies"));
+  expect(change).toHaveBeenNthCalledWith(1, false);
+  fireEvent.click(screen.getByTestId("search-filter-clear"));
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(change).toHaveBeenNthCalledWith(2, false);
 });

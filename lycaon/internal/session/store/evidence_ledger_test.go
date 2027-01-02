@@ -357,11 +357,17 @@ func TestCommitEvidenceToolResult_reReadPreservesMutation(t *testing.T) {
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
-	if _, ok := evidence.ResolveHandle(ev, "write#1"); !ok {
-		t.Fatal("read of a written path must not supersede the write mutation handle")
+	writeRec, ok := evidence.ResolveHandle(ev, "write#1")
+	if !ok || writeRec.SupersededBy != "" {
+		t.Fatalf("read of a written path must keep write#1 live and unsuperseded: ok=%v rec=%+v", ok, writeRec)
 	}
-	if _, ok := evidence.ResolveHandle(ev, "read#1"); !ok {
-		t.Fatal("read#1 should remain live for content citations")
+	readRec, ok := evidence.ResolveHandle(ev, "read#1")
+	if !ok || readRec.SupersededBy != "" {
+		t.Fatalf("read#1 should remain live and unsuperseded for content citations: ok=%v rec=%+v", ok, readRec)
+	}
+	byPath := ev.ByPath["game.py"]
+	if !slices.Contains(byPath, "write#1") || !slices.Contains(byPath, "read#1") {
+		t.Fatalf("ByPath[game.py] = %v, want both write#1 and read#1", byPath)
 	}
 }
 
@@ -380,8 +386,12 @@ func TestStoreCommitEvidence_reReadPreservesMutation(t *testing.T) {
 
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
-	if _, ok := evidence.ResolveHandle(ev, "write#1"); !ok {
-		t.Fatal("read of a written path must not supersede the write mutation handle")
+	writeRec, ok := evidence.ResolveHandle(ev, "write#1")
+	if !ok || writeRec.SupersededBy != "" {
+		t.Fatalf("read of a written path must not supersede write#1: ok=%v rec=%+v", ok, writeRec)
+	}
+	if !slices.Contains(ev.ByPath["game.py"], "write#1") || !slices.Contains(ev.ByPath["game.py"], "read#1") {
+		t.Fatalf("ByPath[game.py] = %v, want both write#1 and read#1", ev.ByPath["game.py"])
 	}
 }
 
@@ -408,6 +418,15 @@ func TestCommitEvidenceToolResult_grepDoesNotRetireReadOnPartialOverlap(t *testi
 	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "Engine", "path": "."}, grepTouchREADME)
 	testutil.FailErr(t, "grep touch README", err)
 
+	evMid, err := store.Evidence.LoadLedger(ctx, sess.ID)
+	testutil.FailErr(t, "LoadLedger after first grep", err)
+	if rec, ok := evidence.ResolveHandle(evMid, "read#1"); !ok || rec.SupersededBy != "" {
+		t.Fatalf("read#1 superseded after first grep: ok=%v rec=%+v", ok, rec)
+	}
+	if !slices.Contains(evMid.ByPath["README.md"], "read#1") {
+		t.Fatalf("ByPath[README.md] after first grep = %v, want read#1", evMid.ByPath["README.md"])
+	}
+
 	grepTestsOnly := `{"matches":[{"path":"tests/a.py","line":1,"content":"def test_x():"}]}`
 	_, _, err = store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "grep", map[string]any{"pattern": "test_", "path": "tests"}, grepTestsOnly)
 	testutil.FailErr(t, "grep tests only", err)
@@ -415,8 +434,11 @@ func TestCommitEvidenceToolResult_grepDoesNotRetireReadOnPartialOverlap(t *testi
 	ev, err := store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger", err)
 	got, ok := evidence.ResolveHandle(ev, "read#1")
-	if !ok {
-		t.Fatal("read#1 must stay live after greps that touched then dropped README")
+	if !ok || got.SupersededBy != "" {
+		t.Fatalf("read#1 must stay live and unsuperseded after greps that touched then dropped README: ok=%v rec=%+v", ok, got)
+	}
+	if !slices.Contains(ev.ByPath["README.md"], "read#1") {
+		t.Fatalf("ByPath[README.md] after second grep = %v, want read#1", ev.ByPath["README.md"])
 	}
 	if !slices.Contains(evidence.ObservedPathsSorted(ev), "README.md") {
 		t.Fatalf("README.md missing from live paths: %v", evidence.ObservedPathsSorted(ev))
@@ -519,6 +541,54 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 	}
 	if !ok2 || rec2.UntrustedContent || rec2.HasExternalCustody() {
 		t.Fatalf("read after full local write must not inherit stale external custody: %+v", rec2)
+	}
+
+	// Clean session: external custody without a URL still marks an exact minted
+	// highlight record untrusted when read into model context.
+	s3, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "Create clean highlight session", err)
+	untrusted3, err := store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult clean start", err)
+	if untrusted3 {
+		t.Fatal("clean session started marked untrusted")
+	}
+	// Rows a command saved from a record have no address to name.
+	_, err = store.Evidence.CommitProgramHTTPProvenance(ctx,
+		evidence.ProgramProvenanceTarget{SessionID: s3.ID, ChatSessionID: s3.ID, ProjectDir: dir},
+		evidence.ProgramHTTPProvenance{ProgramID: "program:nameless", CustodyPaths: []string{"nameless.txt"}})
+	testutil.FailErr(t, "save nameless.txt without an address", err)
+	untrusted3, err = store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult after nameless download", err)
+	if untrusted3 {
+		t.Fatal("download without read must not mark untrusted")
+	}
+	_, _, err = store.Evidence.CommitEvidenceToolResult(
+		ctx, s3.ID, dir, "read",
+		map[string]any{"path": "nameless.txt"},
+		`{"mode":"outline","path":"nameless.txt","highlights":[{"path":"nameless.txt","line":1,"content":"external highlight body"}]}`,
+	)
+	testutil.FailErr(t, "commit read highlight on nameless.txt", err)
+	untrusted3, err = store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
+	testutil.FailErr(t, "SessionUntrustedContentResult after highlight read", err)
+	if !untrusted3 {
+		t.Fatal("highlight from external-custody file without URL must mark session untrusted")
+	}
+	ev3, err := store.Evidence.LoadLedger(ctx, s3.ID)
+	testutil.FailErr(t, "LoadLedger for nameless highlight", err)
+	foundHighlight := false
+	for _, rec := range ev3.Handles {
+		if rec.Kind == "read" && !rec.Survey && len(rec.Body) > 0 && rec.Body[0] == "external highlight body" {
+			foundHighlight = true
+			if !rec.UntrustedContent {
+				t.Fatalf("exact highlight record %s not marked UntrustedContent: %+v", rec.Handle, rec)
+			}
+			if urls := evidence.ObservedURLsForRecord(rec); len(urls) != 0 {
+				t.Fatalf("highlight without URL unexpectedly had URLs: %v", urls)
+			}
+		}
+	}
+	if !foundHighlight {
+		t.Fatalf("missing minted highlight record in ledger: %+v", ev3.Handles)
 	}
 
 	// Rows without custody are skipped, not retained.
@@ -1154,22 +1224,22 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	}
 }
 
-// Paths owned by a root other than the record's primary root survive the v=1
-// payload, so a multi-root record keeps each path's folder after reload.
+// The folders a path was seen in survive the v=1 payload, so a multi-root record
+// keeps them after reload.
 func TestStoredLineRangesPayloadRoundTripsPathRoots(t *testing.T) {
 	rec := evidence.Record{Kind: "read", Path: "a.txt", RootID: "root-a"}
 	evidence.ApplyRecordAux(&rec, evidence.RecordAux{
 		PathsTouched: []string{"a.txt", "b.txt"},
-		PathRoots:    map[string]string{"b.txt": "root-b"},
+		PathRoots:    map[string][]string{"b.txt": {"root-a", "root-b"}},
 	})
 	raw, err := evidenceLineRanges(rec).encode()
 	testutil.FailErr(t, "marshal rooted record", err)
-	if !strings.Contains(raw, `"v":1`) || !strings.Contains(raw, `"path_roots":{"b.txt":"root-b"}`) {
+	if !strings.Contains(raw, `"v":1`) || !strings.Contains(raw, `"path_roots":{"b.txt":["root-a","root-b"]}`) {
 		t.Fatalf("rooted record payload = %s, want v=1 with path_roots", raw)
 	}
 	var decoded evidence.Record
 	testutil.FailErr(t, "unmarshal rooted record", unmarshalEvidenceLineRanges(raw, &decoded))
-	if got := evidence.CloneRecordForStore(decoded).PathRoots; len(got) != 1 || got["b.txt"] != "root-b" {
-		t.Fatalf("decoded path roots = %v, want b.txt -> root-b", got)
+	if got := evidence.CloneRecordForStore(decoded).PathRoots; len(got) != 1 || !slices.Equal(got["b.txt"], []string{"root-a", "root-b"}) {
+		t.Fatalf("decoded path roots = %v, want b.txt in root-a and root-b", got)
 	}
 }

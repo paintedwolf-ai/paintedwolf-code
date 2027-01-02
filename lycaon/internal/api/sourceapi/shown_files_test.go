@@ -138,7 +138,41 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 		t.Fatalf("editordoc.ErrNotFound did not drop %s: %+v", pathTwo, got)
 	}
 	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
-		t.Fatalf("diff should remain while project is present: %+v", got)
+		t.Fatalf("editordoc.ErrNotFound dropped unrelated diff %s: %+v", pathDiff, got)
+	}
+
+	// Foreign-branch documents and worker-scoped diffs at the same root/path are
+	// excluded while matching-branch documents and ordinary diffs are followed.
+	const (
+		docForeign    = "doc-foreign"
+		foreignRel    = "foreign.txt"
+		workerDiffRel = "worker-diff.txt"
+		matchDoc      = "doc-match"
+		matchRel      = "match.txt"
+	)
+	docs.docs[docForeign] = &editordoc.Document{ID: docForeign, ProjectID: projID, RootID: rootID, BranchID: "other-branch", Path: foreignRel}
+	docs.docs[matchDoc] = &editordoc.Document{ID: matchDoc, ProjectID: projID, RootID: rootID, BranchID: p.BranchForRoot(rootID), Path: matchRel}
+	testutil.FailErr(t, "show foreign doc and worker diff", views.Replace(projID, "person-3", wire.ReplaceProjectViewRequest{
+		ClientID: "win-3",
+		Editor:   &wire.ViewReportEditor{DocumentID: docForeign},
+		Diff:     &wire.ViewReportPath{RootID: rootID, Path: workerDiffRel, WorkspaceKey: "worker-1"},
+	}))
+	testutil.FailErr(t, "show matching doc", views.Replace(projID, "person-4", wire.ReplaceProjectViewRequest{
+		ClientID: "win-4",
+		Editor:   &wire.ViewReportEditor{DocumentID: matchDoc},
+	}))
+	got = sf.onScreen(t.Context())
+	if _, ok := got[filepath.Join(rootDir, foreignRel)]; ok {
+		t.Fatalf("foreign-branch doc unexpectedly followed: %+v", got)
+	}
+	if _, ok := got[filepath.Join(rootDir, workerDiffRel)]; ok {
+		t.Fatalf("worker-scoped diff unexpectedly followed: %+v", got)
+	}
+	if _, ok := got[filepath.Join(rootDir, matchRel)][shownFile{root: rootDir, rel: matchRel}]; !ok {
+		t.Fatalf("matching-branch doc control missing: %+v", got)
+	}
+	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
+		t.Fatalf("ordinary diff control missing: %+v", got)
 	}
 	delete(docs.errs, docTwo)
 

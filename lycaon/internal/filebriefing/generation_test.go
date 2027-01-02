@@ -3,10 +3,13 @@ package filebriefing
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,9 +17,9 @@ import (
 // Summaries are never shown while they are written, so a generation that
 // streams publishes only its settled states.
 func TestGenerationPublishesNoPartialText(t *testing.T) {
-	service, _, _ := serviceFixture(t, generationFunc(func(_ context.Context, _ GenerationRequest, emit func(string)) (string, error) {
-		emit("- Purpose: Builds")
-		emit(" the binary")
+	service, _, _ := serviceFixture(t, generationFunc(func(_ context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
+		emit(llm.StreamEvent{Delta: "- Purpose: Builds"})
+		emit(llm.StreamEvent{Delta: " the binary"})
 		return recordedSummary, nil
 	}))
 	hub := events.NewMemoryHub()
@@ -88,4 +91,65 @@ func TestCompletedFileBriefingPartialEndsAtLastUsefulSentence(t *testing.T) {
 	if got := completedPartial("Too short.", 20); got != "" {
 		t.Fatalf("short partial = %q", got)
 	}
+}
+
+func TestFileBriefingResetsCollectedTextAndClampOnStreamRetry(t *testing.T) {
+	t.Run("good_answer_after_reset_drops_abandoned_prefix", func(t *testing.T) {
+		service, store, _ := serviceFixture(t, generationFunc(func(_ context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
+			emit(llm.StreamEvent{Delta: "- Purpose: Stale abandoned attempt"})
+			emit(llm.StreamEvent{Reset: true})
+			emit(llm.StreamEvent{Delta: recordedSummary})
+			return "", nil
+		}))
+		target := serviceTarget("good.go")
+		started, err := service.Request(t.Context(), target, "manual")
+		testutil.FailErr(t, "request", err)
+		service.jobs.scheduler.Wait(t.Context())
+		got, err := store.Get(t.Context(), target.ProjectID, target.RootID, target.Input.Path, started.TargetKey)
+		testutil.FailErr(t, "get", err)
+		if got.Status != StatusComplete || got.Truncated {
+			t.Fatalf("got = %+v, want complete and not truncated", got)
+		}
+		if len(got.Sections) == 0 || strings.Contains(got.Sections[0].Text, "Stale abandoned") {
+			t.Fatalf("sections leaked abandoned attempt: %+v", got.Sections)
+		}
+	})
+
+	t.Run("failed_retry_after_reset_does_not_salvage_abandoned_attempt", func(t *testing.T) {
+		service, store, _ := serviceFixture(t, generationFunc(func(_ context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
+			emit(llm.StreamEvent{Delta: strings.Repeat("abandoned partial text ", 20)})
+			emit(llm.StreamEvent{Reset: true})
+			return "", errors.New("retry stream broke")
+		}))
+		target := serviceTarget("failed.go")
+		started, err := service.Request(t.Context(), target, "manual")
+		testutil.FailErr(t, "request", err)
+		service.jobs.scheduler.Wait(t.Context())
+		got, err := store.Get(t.Context(), target.ProjectID, target.RootID, target.Input.Path, started.TargetKey)
+		testutil.FailErr(t, "get", err)
+		if got.Status != StatusFailed || got.FallbackText != "" || len(got.Sections) != 0 {
+			t.Fatalf("got status=%q fallback=%q sections=%d, want failed with no salvaged fallback or sections", got.Status, got.FallbackText, len(got.Sections))
+		}
+	})
+
+	t.Run("first_attempt_over_limit_then_short_retry_is_not_marked_truncated", func(t *testing.T) {
+		cfg, err := LoadConfig()
+		testutil.FailErr(t, "load config", err)
+		oversized := strings.Repeat("x", cfg.Generation.MaxOutputChars+50)
+		service, store, _ := serviceFixture(t, generationFunc(func(_ context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
+			emit(llm.StreamEvent{Delta: oversized})
+			emit(llm.StreamEvent{Reset: true})
+			emit(llm.StreamEvent{Delta: recordedSummary})
+			return recordedSummary, nil
+		}))
+		target := serviceTarget("clamp.go")
+		started, err := service.Request(t.Context(), target, "manual")
+		testutil.FailErr(t, "request", err)
+		service.jobs.scheduler.Wait(t.Context())
+		got, err := store.Get(t.Context(), target.ProjectID, target.RootID, target.Input.Path, started.TargetKey)
+		testutil.FailErr(t, "get", err)
+		if got.Status != StatusComplete || got.Truncated {
+			t.Fatalf("got status=%q truncated=%v, want complete and not truncated", got.Status, got.Truncated)
+		}
+	})
 }

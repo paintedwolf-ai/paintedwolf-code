@@ -42,12 +42,14 @@ type Registry struct {
 	ByKey  map[string]*VocabType
 }
 
-// Lookup resolves a Go type (unwrapping pointer indirection) to its VocabType.
+// Lookup resolves a Go type (unwrapping type aliases and pointer indirection)
+// to its VocabType.
 func (reg *Registry) Lookup(t types.Type) (*VocabType, bool) {
 	if t == nil {
 		return nil, false
 	}
 	for {
+		t = types.Unalias(t)
 		ptr, ok := t.(*types.Pointer)
 		if !ok {
 			break

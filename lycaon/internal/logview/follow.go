@@ -7,15 +7,40 @@ import (
 	"os"
 )
 
-// DefaultPrimeBytes bounds how much trailing pre-attach capture history is scanned
-// when priming a live follow session.
-const DefaultPrimeBytes int64 = 4 << 20
+const (
+	// DefaultPrimeBytes bounds how much trailing pre-attach capture history is scanned
+	// when priming a live follow session.
+	DefaultPrimeBytes int64 = 4 << 20
+	// MaxJSONLLineBytes bounds one line for ReadJSONL and Tailer alike, so follow
+	// and prompt lookup skip the same oversized lines.
+	MaxJSONLLineBytes = 16 * 1024 * 1024
+	// DefaultFollowChunkBytes bounds unread bytes consumed per PollChunk call.
+	DefaultFollowChunkBytes int64 = 4 * 1024 * 1024
+	// DefaultFollowChunkRecords bounds decoded records returned per PollChunk call.
+	DefaultFollowChunkRecords = 256
+)
+
+// PollChunkStatus reports cursor state from a bounded PollChunk read.
+type PollChunkStatus struct {
+	Reset     bool  // true when observable truncation or file replacement reset offset to 0
+	More      bool  // true when additional bytes remain past the current chunk cap (within endOffset if bounded)
+	Offset    int64 // cursor byte offset after this chunk
+	BytesRead int64 // exact bytes consumed from the file during this chunk (<= maxBytes)
+	FileSize  int64 // observed file size during this poll
+}
 
 // Tailer yields JSONL records appended to a growing capture file across polls. It
-// tracks a byte offset, last observed file size, and file identity, only advancing
-// past complete (newline-terminated) lines, so a half-written trailing line is
-// re-read whole once more bytes arrive rather than being decoded truncated or
-// re-read on idle polls.
+// tracks a byte offset, last observed file size, file identity, and bounded
+// incremental line state so each PollChunk enforces a hard maxBytes ceiling
+// without re-reading prior bytes from offset 0. Valid lines up to MaxLineBytes
+// (excluding '\n') are decoded; lines exceeding MaxLineBytes without '\n' are
+// discarded incrementally until their terminating '\n' (or rotation) without
+// counting as decoded.
+//
+// Observable truncation (size < offset or size < lastSize) and atomic file
+// replacement (!os.SameFile) reset the cursor and incremental line state to 0.
+// Note: an in-place truncate-and-regrow to size >= offset on the same inode
+// between polls cannot be distinguished by stat metadata alone.
 type Tailer[T any] struct {
 	path                string
 	offset              int64
@@ -23,6 +48,9 @@ type Tailer[T any] struct {
 	fileInfo            os.FileInfo
 	unfinishedMidRecord bool
 	bytesRead           int64
+	maxLineBytes        int
+	pendingLine         []byte
+	discardingOversized bool
 }
 
 // NewTailer starts a tailer at the last complete newline boundary within
@@ -32,10 +60,22 @@ type Tailer[T any] struct {
 // first.
 func NewTailer[T any](path string, fromStart bool) *Tailer[T] {
 	if fromStart {
-		return &Tailer[T]{path: path}
+		return &Tailer[T]{path: path, maxLineBytes: MaxJSONLLineBytes}
 	}
 	t, _, _, _ := newBoundedTailer[T](path, DefaultPrimeBytes, false)
 	return t
+}
+
+// SetMaxLineBytes overrides the per-line byte ceiling (primarily for unit tests).
+func (t *Tailer[T]) SetMaxLineBytes(limit int) {
+	if limit > 0 {
+		t.maxLineBytes = limit
+	}
+}
+
+// Offset returns the current committed byte offset.
+func (t *Tailer[T]) Offset() int64 {
+	return t.offset
 }
 
 // NewPrimedTailer opens path once, aligns the tailer to the last complete newline
@@ -50,7 +90,7 @@ func NewPrimedTailer[T any](path string, maxPrimeBytes int64) (*Tailer[T], []T, 
 }
 
 func newBoundedTailer[T any](path string, maxBytes int64, decodePrimed bool) (*Tailer[T], []T, bool, error) {
-	t := &Tailer[T]{path: path}
+	t := &Tailer[T]{path: path, maxLineBytes: MaxJSONLLineBytes}
 	f, err := os.Open(path) // #nosec G304 -- capture file path resolved from the debug session dir
 	if os.IsNotExist(err) {
 		return t, nil, true, nil
@@ -187,6 +227,217 @@ func (t *Tailer[T]) Poll() ([]T, error) {
 	return recs, err
 }
 
+// PollReset behaves like Poll and also reports reset=true when the underlying
+// file was observably truncated or replaced since the previous poll.
+func (t *Tailer[T]) PollReset() ([]T, bool, error) {
+	var all []T
+	anyReset := false
+	for {
+		recs, st, err := t.PollChunk(DefaultFollowChunkBytes, DefaultFollowChunkRecords)
+		if st.Reset {
+			anyReset = true
+			all = nil
+		}
+		if err != nil {
+			return all, anyReset, err
+		}
+		all = append(all, recs...)
+		if !st.More {
+			return all, anyReset, nil
+		}
+	}
+}
+
+// PollChunk reads at most maxBytes of input and decodes at most maxRecords valid
+// records from the single cursor, advancing incremental state without re-reading
+// prior bytes.
+func (t *Tailer[T]) PollChunk(maxBytes int64, maxRecords int) ([]T, PollChunkStatus, error) {
+	return t.PollChunkUpTo(maxBytes, maxRecords, -1)
+}
+
+// PollChunkUpTo behaves like PollChunk and, when endOffset >= 0, never reads
+// bytes at or beyond endOffset. This allows callers to drain a captured initial
+// backlog up to an exact byte boundary before switching to live streaming.
+func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int64) ([]T, PollChunkStatus, error) {
+	if maxBytes <= 0 {
+		maxBytes = DefaultFollowChunkBytes
+	}
+	if maxRecords <= 0 {
+		maxRecords = DefaultFollowChunkRecords
+	}
+	lineCap := t.maxLineBytes
+	if lineCap <= 0 {
+		lineCap = MaxJSONLLineBytes
+	}
+
+	f, err := os.Open(t.path) // #nosec G304 -- capture file path resolved from the debug session dir
+	if os.IsNotExist(err) {
+		return nil, PollChunkStatus{Offset: t.offset}, nil
+	}
+	if err != nil {
+		return nil, PollChunkStatus{Offset: t.offset}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, PollChunkStatus{Offset: t.offset}, err
+	}
+	st := PollChunkStatus{FileSize: info.Size()}
+	if (t.fileInfo != nil && !os.SameFile(t.fileInfo, info)) || info.Size() < t.offset || info.Size() < t.lastSize {
+		t.offset = 0
+		t.lastSize = 0
+		t.pendingLine = nil
+		t.discardingOversized = false
+		t.unfinishedMidRecord = false
+		st.Reset = true
+	}
+	t.fileInfo = info
+	t.lastSize = info.Size()
+
+	targetEnd := info.Size()
+	if endOffset >= 0 && endOffset < targetEnd {
+		targetEnd = endOffset
+	}
+	if t.offset >= targetEnd {
+		st.Offset = t.offset
+		return nil, st, nil
+	}
+
+	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
+		st.Offset = t.offset
+		return nil, st, err
+	}
+
+	budget := maxBytes
+	if rem := targetEnd - t.offset; rem < budget {
+		budget = rem
+	}
+
+	scratchSize := int64(32 * 1024)
+	if budget < scratchSize {
+		scratchSize = budget
+	}
+	scratch := make([]byte, scratchSize)
+
+	var (
+		out      []T
+		consumed int64
+		hitEOF   bool
+	)
+
+	for consumed < budget && len(out) < maxRecords {
+		toRead := budget - consumed
+		if int64(len(scratch)) < toRead {
+			toRead = int64(len(scratch))
+		}
+		n, readErr := f.Read(scratch[:toRead])
+		if n > 0 {
+			chunk := scratch[:n]
+			for len(chunk) > 0 && len(out) < maxRecords {
+				if t.discardingOversized {
+					nl := bytes.IndexByte(chunk, '\n')
+					if nl < 0 {
+						step := int64(len(chunk))
+						t.offset += step
+						consumed += step
+						break
+					}
+					step := int64(nl + 1)
+					t.offset += step
+					consumed += step
+					t.discardingOversized = false
+					chunk = chunk[nl+1:]
+					continue
+				}
+
+				nl := bytes.IndexByte(chunk, '\n')
+				if nl < 0 {
+					step := int64(len(chunk))
+					t.offset += step
+					consumed += step
+					if len(t.pendingLine)+len(chunk) > lineCap+1 ||
+						(len(t.pendingLine)+len(chunk) == lineCap+1 && chunk[len(chunk)-1] != '\r') {
+						t.pendingLine = nil
+						t.discardingOversized = true
+					} else {
+						t.pendingLine = append(t.pendingLine, chunk...)
+					}
+					break
+				}
+
+				part := chunk[:nl]
+				step := int64(nl + 1)
+				t.offset += step
+				consumed += step
+				chunk = chunk[nl+1:]
+
+				out = t.appendCompletedLine(out, part, lineCap)
+			}
+		}
+
+		if readErr == io.EOF {
+			hitEOF = true
+			break
+		}
+		if readErr != nil {
+			t.bytesRead += consumed
+			st.Offset = t.offset
+			st.BytesRead = consumed
+			return out, st, readErr
+		}
+		if n == 0 {
+			hitEOF = true
+			break
+		}
+	}
+
+	t.bytesRead += consumed
+	st.Offset = t.offset
+	st.BytesRead = consumed
+	st.More = !hitEOF && t.offset < targetEnd
+	return out, st, nil
+}
+
+// appendCompletedLine checks the content length before joining the fragments.
+// A CR from a split CRLF can be the last byte of the pending fragment.
+func (t *Tailer[T]) appendCompletedLine(out []T, part []byte, lineCap int) []T {
+	rawLen := len(t.pendingLine) + len(part)
+	hasCR := false
+	if len(part) > 0 {
+		hasCR = part[len(part)-1] == '\r'
+	} else if len(t.pendingLine) > 0 {
+		hasCR = t.pendingLine[len(t.pendingLine)-1] == '\r'
+	}
+	contentLen := rawLen
+	if hasCR {
+		contentLen--
+	}
+	if contentLen > lineCap {
+		t.pendingLine = nil
+		return out
+	}
+
+	var line []byte
+	if len(t.pendingLine) == 0 {
+		line = part
+	} else {
+		t.pendingLine = append(t.pendingLine, part...)
+		line = t.pendingLine
+	}
+	if hasCR && len(line) > 0 {
+		line = line[:len(line)-1]
+	}
+	if len(line) > 0 {
+		var rec T
+		if json.Unmarshal(line, &rec) == nil {
+			out = append(out, rec)
+		}
+	}
+	t.pendingLine = nil
+	return out
+}
+
 // PollWithStatus returns newly appended records and reports whether the underlying
 // file was truncated or replaced (by file identity or size shrink) since the last
 // observation.
@@ -209,12 +460,16 @@ func (t *Tailer[T]) PollWithStatus() ([]T, bool, error) {
 		rotated = true
 		t.offset = 0
 		t.lastSize = 0
+		t.pendingLine = nil
+		t.discardingOversized = false
 		t.unfinishedMidRecord = false
 		t.fileInfo = info
 	} else if info.Size() < t.offset || info.Size() < t.lastSize {
 		rotated = true
 		t.offset = 0 // file was truncated in place
 		t.lastSize = 0
+		t.pendingLine = nil
+		t.discardingOversized = false
 		t.unfinishedMidRecord = false
 		t.fileInfo = info
 	} else if t.fileInfo == nil {

@@ -78,6 +78,14 @@ export function ProjectContextView(props: Props) {
     return untrack(() => createSettingsStore(undefined, device));
   });
 
+  /** The host's change count for the settings a section shows. */
+  const sectionRevision = (section: string) => {
+    const { modelPolicyRevision, approvalsRevision, reviewSettingsRevision } = props.appStore.state;
+    if (section === "providers") return modelPolicyRevision;
+    if (section === "approvals") return approvalsRevision;
+    return section === "edit-review" ? reviewSettingsRevision : undefined;
+  };
+
   const editorProps = () => ({
     alwaysProjectScope: true as const,
     appStore: props.appStore,
@@ -145,7 +153,8 @@ export function ProjectContextView(props: Props) {
                   : undefined;
                 return (
                   <SettingsSectionSurface panel={isProjectContextSection(section) && isSettingsStorePanel(section) ? section : undefined}
-                    client={c} store={settingsStore()} projects={props.projects.state.projects} projectId={props.projectId} projectScope>
+                    client={c} store={settingsStore()} projects={props.projects.state.projects} projectId={props.projectId} projectScope
+                    revision={sectionRevision(section)}>
                   <div
                     role="tabpanel"
                     class="den-settings-section"

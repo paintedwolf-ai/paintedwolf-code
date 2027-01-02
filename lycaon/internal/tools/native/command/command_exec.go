@@ -33,12 +33,13 @@ const commandCancelCleanupTimeout = exec.TerminateGrace + exec.PipelineWaitDelay
 
 // RunOutcome carries an inline completion or a promoted process handle.
 type RunOutcome struct {
-	IsCheck          bool
-	SourceRevision   string
-	SourceRootDigest string
-	Finished         bool
-	Handle           string
-	Snapshot         bgprocess.Snapshot
+	IsCheck           bool
+	SourceRevision    string
+	SourceRootDigest  string
+	VerificationStart tools.VerificationStartSnapshot
+	Finished          bool
+	Handle            string
+	Snapshot          bgprocess.Snapshot
 	// Boundary records the confinement applied to this dispatch.
 	Boundary       confine.Boundary
 	NetworkPosture string
@@ -198,6 +199,7 @@ func runCommandForeground(
 	req.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
+	var verifyStart tools.VerificationStartSnapshot
 	req.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
 		var err error
 		drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
@@ -205,7 +207,12 @@ func runCommandForeground(
 			return hostcmd.SourceIdentity{}, err
 		}
 		source = captureVerificationSource(ctx, tctx)
-		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
+		verifyStart = captureVerificationStart(ctx, tctx)
+		return hostcmd.SourceIdentity{
+			Revision:          source.Revision,
+			RootDigest:        source.Root,
+			VerificationStart: hostcmdVerificationStart(verifyStart),
+		}, nil
 	}
 	index := watchIndex(tctx, confinement)
 	releaseHistory := tctx.Effects.Secrets.HoldLaunchSettlement(ctx)
@@ -250,17 +257,38 @@ func runCommandForeground(
 	out := RunOutcome{
 		IsCheck:        tctx.Execution.VerificationCheck,
 		SourceRevision: source.Revision, SourceRootDigest: source.Root,
-		Finished: finished,
-		Handle:   handle,
-		Snapshot: snap,
-		Boundary: confine.BoundaryOf(confinement),
-		IO:       ioParams,
-		Cwd:      cwdDisplay,
-		Drafts:   drafts,
+		VerificationStart: verifyStart,
+		Finished:          finished,
+		Handle:            handle,
+		Snapshot:          snap,
+		Boundary:          confine.BoundaryOf(confinement),
+		IO:                ioParams,
+		Cwd:               cwdDisplay,
+		Drafts:            drafts,
 	}
 	if confinement != nil {
 		out.NetworkPosture = commandNetworkPosture(tctx, toolName, cmdKey)
 	}
+	if err := settleForegroundCommand(ctx, registry, ft, tctx, bound, networkLife, failureAttempt, handle, finished, snap, &out); err != nil {
+		return RunOutcome{}, err
+	}
+	tools.CaptureExternalAccess(tctx, out.Network, directIPApplied)
+	return out, nil
+}
+
+func settleForegroundCommand(
+	ctx context.Context,
+	registry *bgprocess.Registry,
+	ft *CommandFailureTracker,
+	tctx tools.ToolContext,
+	bound commandForegroundConfine,
+	networkLife *commandNetworkLifecycle,
+	failureAttempt *commandFailureAttempt,
+	handle string,
+	finished bool,
+	snap bgprocess.Snapshot,
+	out *RunOutcome,
+) error {
 	if finished {
 		out.Network = networkLife.complete(ctx)
 		out.Refusals = bound.lease.SettledRefusals(ctx)
@@ -270,17 +298,16 @@ func runCommandForeground(
 		ft.record(failureAttempt, out.Snapshot.ExitCode == 0)
 		out.IndexWatch = registry.Lifecycle.TakeIndexWatch(tctx.Identity.SessionID, handle)
 		registry.Lifecycle.Discard(tctx.Identity.SessionID, handle)
-	} else {
-		// The running result shows these; only later refusals send a notice.
-		out.Refusals = bound.lease.Refusals()
-		registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(out.Refusals.Refusals))
-		// Promoted commands retain egress attribution after the tool call.
-		if err := registry.Output.Promote(ctx, tctx.Identity.SessionID, handle); err != nil {
-			return RunOutcome{}, errors.Join(err, stopAwaitedCommand(ctx, registry, tctx.Identity.SessionID, handle))
-		}
+		return nil
 	}
-	tools.CaptureExternalAccess(tctx, out.Network, directIPApplied)
-	return out, nil
+	// The running result shows these; only later refusals send a notice.
+	out.Refusals = bound.lease.Refusals()
+	registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(out.Refusals.Refusals))
+	// Promoted commands retain egress attribution after the tool call.
+	if err := registry.Output.Promote(ctx, tctx.Identity.SessionID, handle); err != nil {
+		return errors.Join(err, stopAwaitedCommand(ctx, registry, tctx.Identity.SessionID, handle))
+	}
+	return nil
 }
 
 // spillCommandOutput persists the whole screened output when the tail dropped

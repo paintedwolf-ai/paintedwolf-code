@@ -5,6 +5,7 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
 import { DocumentReplica } from "./document-replica.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { relayDocumentOutbox, startDocumentOutboxRelay } from "./document-outbox-relay.ts";
 import type { PendingDocumentUpdate } from "./document-outbox.ts";
 
@@ -157,6 +158,10 @@ describe("document outbox relay ownership and retirement", () => {
     expect(retireSpy).toHaveBeenCalledTimes(1);
     expect((await outbox.read(host.wire.id)).length).toBeGreaterThanOrEqual(2);
 
+    // Immediate retry with the same client respects backoff and does not re-attempt yet.
+    await relayDocumentOutbox(host.wire.project_id, failingClient, () => false, outbox, () => false);
+    expect(retireSpy).toHaveBeenCalledTimes(1);
+
     // After backoff expires (using a new client instance to bypass backoff cleanly), retry runs:
     const retryClient = stubClient({
       createEditorDocumentSnapshot: vi.fn(async () => {
@@ -288,6 +293,48 @@ describe("document replica causal batching and attribution", () => {
       { session: "session-A", textAfter: "A1A2" },
       { session: "session-A", textAfter: "A1A2A3A4" },
     ]);
+    await replica.close();
+  });
+
+  it("replaces the checkpoint atomically when retiring refused updates so a crash cannot resurrect refused text", async () => {
+    const host = new DocumentFixture("base");
+    const outbox = memoryDocumentOutbox();
+    let refuse = false;
+    const client = stubClient({
+      syncEditorDocument: host.sync,
+      submitEditorDocumentUpdate: vi.fn(async (p, id, req) => {
+        if (refuse) throw new LycaonApiError("too large", 413, API_ERROR_CODE.SOURCE_CONTENT_TOO_LARGE);
+        return host.submit(p, id, req);
+      }),
+      createEditorDocumentSnapshot: async () => host.snapshot(),
+    });
+
+    const replica = new DocumentReplica(host.snapshot(), () => client, () => {}, outbox);
+    await replica.initialize();
+    replica.replaceLocal("refused text");
+    await replica.preserve({ checkpoint: true });
+
+    let crashSnapshot: Awaited<ReturnType<typeof outbox.read>> | undefined;
+    const origCommit = outbox.commit.bind(outbox);
+    vi.spyOn(outbox, "commit").mockImplementation(async (entries, remove, retention) => {
+      await origCommit(entries, remove, retention);
+      if (refuse && (remove ?? []).some((r) => r.kind === "update") && !crashSnapshot) {
+        crashSnapshot = await outbox.read(host.wire.id);
+      }
+    });
+
+    refuse = true;
+    await replica.flush();
+    await replica.preserve();
+    expect(crashSnapshot).toBeDefined();
+
+    // Recover a new replica from the exact outbox state immediately after the refusal commit.
+    const crashOutbox = memoryDocumentOutbox();
+    await crashOutbox.commit(crashSnapshot!);
+    const recovered = new DocumentReplica(host.snapshot(), () => client, () => {}, crashOutbox);
+    await recovered.initialize();
+    expect(recovered.currentText).toBe("base");
+    await recovered.close();
     await replica.close();
   });
 });

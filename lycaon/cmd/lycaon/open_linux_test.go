@@ -135,7 +135,7 @@ func (f *fakeDesktop) start(ctx context.Context, timeout time.Duration) (net.Con
 		start, err := startDesktop(f.launch)
 		if start != nil {
 			started = start.(*desktopStart)
-			f.t.Cleanup(started.Stop)
+			f.t.Cleanup(func() { started.Stop() })
 			if f.started != nil {
 				f.started()
 			}
@@ -310,7 +310,7 @@ func TestStoppingKeepsTheExitedLeaderUntilItsStubbornChildIsKilled(t *testing.T)
 	owned, err := startDesktop(fake.launch)
 	testutil.FailErr(t, "start failed", err)
 	started := owned.(*desktopStart)
-	t.Cleanup(started.Stop)
+	t.Cleanup(func() { started.Stop() })
 	testutil.WaitFor(t, "the stubborn descendant is ready", func() bool {
 		_, err := os.Stat(filepath.Join(fake.base, "child.ready"))
 		return err == nil

@@ -137,7 +137,8 @@ func (r *StaticModelRouter) Lite(ctx context.Context) (*ModelSelection, error) {
 	return selectionFromRef(ref, ModelRoleLite, false), nil
 }
 
-// Select picks one model from the agent pool for subagent work.
+// Select assigns one model from the agent pool to a new worker. Only this moves
+// a round robin on.
 func (r *StaticModelRouter) Select(ctx context.Context) (*ModelSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -151,6 +152,7 @@ func (r *StaticModelRouter) Select(ctx context.Context) (*ModelSelection, error)
 }
 
 // ResolveSession returns session override, pool model for worker children, or coordinator default.
+// It reads and assigns nothing, so asking does not change what the next worker gets.
 func (r *StaticModelRouter) ResolveSession(ctx context.Context, sess *api.Session) (*ModelSelection, error) {
 	if sess == nil {
 		return nil, fmt.Errorf("nil session")
@@ -167,7 +169,7 @@ func (r *StaticModelRouter) ResolveSession(ctx context.Context, sess *api.Sessio
 			return nil, err
 		}
 		r.pool.UpdatePolicy(p)
-		return r.pool.SelectOne(ctx)
+		return r.pool.Peek(ctx)
 	}
 	return r.Coordinator(ctx)
 }

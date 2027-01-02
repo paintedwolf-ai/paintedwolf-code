@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 )
@@ -76,8 +78,12 @@ func narrativeContainsObserved(narrative string, cite evidence.ObservedCitation,
 			continue
 		}
 		switch cite.Kind {
-		case leakKindURL, leakKindPathLine:
+		case leakKindURL:
 			if strings.Contains(narrative, variant) {
+				return true
+			}
+		case leakKindPathLine:
+			if narrativeContainsPathLineToken(narrative, variant) {
 				return true
 			}
 		default:
@@ -104,14 +110,59 @@ func narrativeContainsPathToken(narrative, path string) bool {
 	if !observedPathEligibleForProse(path) {
 		return false
 	}
-	idx := strings.Index(narrative, path)
-	if idx < 0 {
+	return narrativeContainsBoundedToken(narrative, path, isPathTokenChar, isPlainPathAfterBoundary)
+}
+
+func narrativeContainsPathLineToken(narrative, token string) bool {
+	if strings.TrimSpace(token) == "" {
 		return false
 	}
-	beforeOK := idx == 0 || !isPathTokenChar(rune(narrative[idx-1]))
-	after := idx + len(path)
-	afterOK := after >= len(narrative) || !isPathTokenChar(rune(narrative[after]))
-	return beforeOK && afterOK
+	return narrativeContainsBoundedToken(narrative, token, isPathTokenChar, isPathLineAfterBoundary)
+}
+
+func narrativeContainsBoundedToken(
+	narrative, token string,
+	isBeforeTokenChar func(rune) bool,
+	isAfterBoundary func(string) bool,
+) bool {
+	offset := 0
+	for offset <= len(narrative)-len(token) {
+		idx := strings.Index(narrative[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(token)
+		beforeOK := start == 0 || !isBeforeTokenChar(rune(narrative[start-1]))
+		afterOK := isAfterBoundary(narrative[end:])
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func isPathLineAfterBoundary(after string) bool {
+	if after == "" {
+		return true
+	}
+	return after[0] < '0' || after[0] > '9'
+}
+
+func isPlainPathAfterBoundary(after string) bool {
+	if after == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(after)
+	if r == '.' {
+		if len(after) == size {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(after[size:])
+		return unicode.IsSpace(next)
+	}
+	return !isPathTokenChar(r)
 }
 
 func isPathTokenChar(c rune) bool {
@@ -172,10 +223,10 @@ func BuildWorkerTypedChannel(
 				continue
 			}
 			rec, ok := evidence.ResolveHandle(ev, handle)
-			if !ok || strings.TrimSpace(rec.Path) == "" {
+			if !ok || rec.PrimaryLedgerPath() == "" {
 				continue
 			}
-			path = filepath.ToSlash(strings.TrimSpace(rec.Path))
+			path = rec.PrimaryLedgerPath()
 		} else if rel := evidence.NormalizeResolvePath(roots, path); rel != "" {
 			path = rel
 		} else {

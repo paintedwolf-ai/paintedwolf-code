@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -417,7 +416,6 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 	}})
 	testutil.FailErr(t, "create project", err)
 	rootA := p.Roots[0]
-	rootB := p.Roots[1]
 
 	st := sessionFixture
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
@@ -486,9 +484,11 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 
 	testutil.FailErr(t, "ForceCancelForRootDetach",
 		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
-	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, []projectroot.RootRef{
-		{ID: rootB.ID, Path: rootB.Path, IsPrimary: true},
-	})
+	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
+	testutil.FailErr(t, "DetachRoot", err)
+	afterRoots := change.After.SourceRoots()
+	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, afterRoots)
+	mgr.ProjectControl.EnqueueRootsChangedKick(ctx, p.ID, change.Before.SourceRoots(), afterRoots)
 
 	for _, h := range []string{handleA, promotedA} {
 		snap, err := bgReg.Snapshot(ctx, sess.ID, h, 0)
@@ -508,6 +508,83 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 	// stopped rootA command must remain queued for the next turn.
 	if kickID, ok := mgr.Runner.Coordinator.Kicks().PeekPendingKickID(sess.ID); !ok || kickID != "coordinator-process-finished" {
 		t.Fatalf("pending kick after root detach = (%q, %v), want coordinator-process-finished", kickID, ok)
+	}
+}
+
+func TestReassignAfterRemovingLastRootLeavesOutsideFolderCommandRunning(t *testing.T) {
+	sessionFixture := storetest.New(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep fixture is unix-oriented")
+	}
+	ctx := t.Context()
+	rootADir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	reg := project.NewSQLRegistry(sessionFixture.DB())
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: rootADir}}})
+	testutil.FailErr(t, "create project", err)
+	rootA := p.Roots[0]
+
+	sess, err := sessionFixture.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "bind session rootA", sessionFixture.Sessions.UpdateSession(ctx, sess.ID, func(s *api.Session) {
+		s.WorkspaceRootID = rootA.ID
+	}))
+
+	mgr := NewHost(sessionFixture, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.SetProjectRegistry(reg)
+	testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+
+	bgReg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = bgReg.Lifecycle.Close(context.Background()) })
+	mgr.SetBackgroundRegistry(bgReg)
+
+	runner := hostcmd.NewRunner()
+	handleUnderRoot, err := bgReg.StartPipeline(ctx, bgprocess.PipelineSpec{
+		SessionID: sess.ID, ProjectID: p.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+		OriginTool: "command",
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("rootA bg"),
+			ProjectDir: rootADir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+		},
+	})
+	testutil.FailErr(t, "start handleUnderRoot", err)
+	handleOutside, err := bgReg.StartPipeline(ctx, bgprocess.PipelineSpec{
+		SessionID: sess.ID, ProjectID: p.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+		OriginTool: "command",
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("outside bg"),
+			ProjectDir: outsideDir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+		},
+	})
+	testutil.FailErr(t, "start handleOutside", err)
+
+	deps, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
+	testutil.FailErr(t, "RootDependents", err)
+	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handleUnderRoot {
+		t.Fatalf("RootDependents = %+v, want only %s", deps.BackgroundProcesses, handleUnderRoot)
+	}
+
+	// Removing the last root in production order (DetachRoot -> ReassignSessionsAfterRootDetach ->
+	// EnqueueRootsChangedKick) must stop only work under the removed root, never an outside-folder
+	// background command that was not shown to the user in RootDependents.
+	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
+	testutil.FailErr(t, "DetachRoot", err)
+	afterRoots := change.After.SourceRoots()
+	mgr.ProjectControl.ReassignSessionsAfterRootDetach(ctx, p.ID, rootA.ID, afterRoots)
+	mgr.ProjectControl.EnqueueRootsChangedKick(ctx, p.ID, change.Before.SourceRoots(), afterRoots)
+
+	snapRoot, err := bgReg.Snapshot(ctx, sess.ID, handleUnderRoot, 0)
+	testutil.FailErr(t, "snapshot handleUnderRoot", err)
+	if !snapRoot.HasExit || snapRoot.TerminationReason != bgprocess.TerminationRootDetached {
+		t.Fatalf("handleUnderRoot = (hasExit=%v, reason=%q), want (true, root_detached)", snapRoot.HasExit, snapRoot.TerminationReason)
+	}
+	snapOutside, err := bgReg.Snapshot(ctx, sess.ID, handleOutside, 0)
+	testutil.FailErr(t, "snapshot handleOutside", err)
+	if snapOutside.HasExit {
+		t.Fatalf("outside-folder command %s was stopped (reason=%q) despite not being shown in RootDependents", handleOutside, snapOutside.TerminationReason)
 	}
 }
 

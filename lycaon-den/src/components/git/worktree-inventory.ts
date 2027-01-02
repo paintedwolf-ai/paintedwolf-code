@@ -6,7 +6,13 @@ import { subscribeSourceInvalidation } from "../../files/source/source-invalidat
 import { SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS } from "../../files/source/source-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../../store/coalesced-async.ts";
-import { chatWorktreePicks, currentChatId, gitWorktreeTargetKey } from "../../store/git-cache-actions.ts";
+import {
+  chatWorktreePicks,
+  currentChatId,
+  currentWorktreeChoiceSeq,
+  gitWorktreeTargetKey,
+  gitWorktreeTargetVersion,
+} from "../../store/git-cache-actions.ts";
 
 type WorktreeInventoryClient = Pick<LycaonClient, "listGitWorktrees">;
 
@@ -20,7 +26,13 @@ type WorktreeInventoryRecord = {
 const EMPTY_RECORD: WorktreeInventoryRecord = { loading: false };
 const records = new Map<string, WorktreeInventoryRecord>();
 const flights = new Map<string, Promise<GitWorktreesView>>();
-const publishListeners = new Set<(projectId: string, chatId: string, repoId: string, view: GitWorktreesView) => void>();
+const publishListeners = new Set<(
+  projectId: string,
+  chatId: string,
+  repoId: string,
+  view: GitWorktreesView,
+  requestedSeq: number,
+) => void>();
 const [revision, setRevision] = createSignal(0);
 
 function patchRecord(key: string, next: Partial<WorktreeInventoryRecord>): void {
@@ -86,11 +98,12 @@ export function loadWorktreeInventory(
   const key = gitWorktreeTargetKey(pid, cid, rid);
   const existing = flights.get(key);
   if (existing) return existing;
+  const requestedSeq = currentWorktreeChoiceSeq();
   patchRecord(key, { loading: true });
   const flight = client.listGitWorktrees(pid, rid, cid || undefined).then(
     (view) => {
       patchRecord(key, { view, error: undefined, loading: false });
-      for (const listener of publishListeners) listener(pid, cid, rid, view);
+      for (const listener of publishListeners) listener(pid, cid, rid, view, requestedSeq);
       return view;
     },
     (error: unknown) => {
@@ -112,10 +125,18 @@ export function resetWorktreeInventoryForTests(): void {
 }
 
 /** Drops a chat's picks that its repository's inventory no longer offers or that equal the default. */
-function reconcilePicks(appStore: AppStore, projectId: string, chatId: string, repoId: string, view: GitWorktreesView): void {
+function reconcilePicks(
+  appStore: AppStore,
+  projectId: string,
+  chatId: string,
+  repoId: string,
+  view: GitWorktreesView,
+  requestedSeq: number,
+): void {
   const key = gitWorktreeTargetKey(projectId, chatId, repoId);
   const pick = appStore.state.gitWorktreeTargets?.[key]?.trim();
   if (!pick) return;
+  if (gitWorktreeTargetVersion(appStore.state, projectId, chatId, repoId) > requestedSeq) return;
   const entry = view.worktrees.find((w) => w.worktree_id === pick);
   if (!entry || !entry.available || pick === defaultRepoWorktreeId(view)) {
     appStore.actions.setGitWorktreeTarget(projectId, chatId, repoId, null);
@@ -189,8 +210,13 @@ export function createWorktreeChoiceScope(options: {
       await Promise.all(repoIds.map((rid) => loadWorktreeInventory(c, pid, chatId, rid).catch(() => undefined)));
     };
 
-    const onPublish = (projectId: string, chatId: string, repoId: string, view: GitWorktreesView) =>
-      reconcilePicks(appStore, projectId, chatId, repoId, view);
+    const onPublish = (
+      projectId: string,
+      chatId: string,
+      repoId: string,
+      view: GitWorktreesView,
+      requestedSeq: number,
+    ) => reconcilePicks(appStore, projectId, chatId, repoId, view, requestedSeq);
     publishListeners.add(onPublish);
     onCleanup(() => publishListeners.delete(onPublish));
 

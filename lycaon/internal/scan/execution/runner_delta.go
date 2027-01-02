@@ -288,8 +288,7 @@ func findingShape(finding api.SecurityFinding) string {
 	return strings.Join([]string{strings.TrimSpace(finding.RuleID), file, strings.TrimSpace(finding.Message)}, "\x00")
 }
 
-// recordFindingHistory records ledger transitions for completed scans.
-func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
+func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, baseDelta *findingDelta) {
 	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
 		return
 	}
@@ -302,10 +301,41 @@ func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
 	}
 	if err := r.findings.RecordFindingEvents(ctx, job, introduced, fixed, time.Now().UTC()); err != nil {
 		slog.WarnContext(ctx, "record finding history", "scan_id", job.ID, "error", err)
+		return
 	}
 	if r.OnDelta != nil && (len(introduced) > 0 || len(fixed) > 0) {
-		r.OnDelta(ctx, *job, introduced, fixed)
+		r.OnDelta(ctx, *job, partitionDeltaAttribution(introduced, fixed, baseDelta))
 	}
+}
+
+func partitionDeltaAttribution(introduced, fixed []api.SecurityFinding, baseDelta *findingDelta) DeltaAttribution {
+	var out DeltaAttribution
+	var confirmedIntroduced, confirmedFixed map[string]struct{}
+	if baseDelta != nil {
+		confirmedIntroduced = make(map[string]struct{}, len(baseDelta.Introduced))
+		for _, finding := range baseDelta.Introduced {
+			confirmedIntroduced[scanbase.FindingIdentity(finding)] = struct{}{}
+		}
+		confirmedFixed = make(map[string]struct{}, len(baseDelta.Fixed))
+		for _, finding := range baseDelta.Fixed {
+			confirmedFixed[scanbase.FindingIdentity(finding)] = struct{}{}
+		}
+	}
+	for _, finding := range introduced {
+		if _, ok := confirmedIntroduced[scanbase.FindingIdentity(finding)]; ok {
+			out.IntroducedByEdits = append(out.IntroducedByEdits, finding)
+		} else {
+			out.NewlyRecorded = append(out.NewlyRecorded, finding)
+		}
+	}
+	for _, finding := range fixed {
+		if _, ok := confirmedFixed[scanbase.FindingIdentity(finding)]; ok {
+			out.FixedByEdits = append(out.FixedByEdits, finding)
+		} else {
+			out.Cleared = append(out.Cleared, finding)
+		}
+	}
+	return out
 }
 
 // Ledger presence determines transitions independently of snapshot reuse.

@@ -28,6 +28,10 @@ const (
 )
 
 func (f *frame) statements(ctx context.Context, list []commandsurface.Statement) (signal, error) {
+	return evalStatements(f, ctx, list)
+}
+
+func evalStatements(f *frame, ctx context.Context, list []commandsurface.Statement) (signal, error) {
 	for i, s := range list {
 		sig, err := f.statement(ctx, s)
 		if f.state.latch.halted(err) {
@@ -38,6 +42,40 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 		}
 	}
 	return signal{}, nil
+}
+
+// statementFrameState captures the per-statement frame fields mutated during
+// statement evaluation so they are always restored on normal exit and panic.
+type statementFrameState struct {
+	start          *statementStart
+	rest           *[]commandsurface.Statement
+	errexitIgnored bool
+	procSubst      *procSubstScope
+	inStatement    bool
+	io             descriptorFrame
+	publish        *eligibility
+}
+
+func saveStatementState(f *frame) statementFrameState {
+	return statementFrameState{
+		start:          f.start,
+		rest:           f.rest,
+		errexitIgnored: f.errexitIgnored,
+		procSubst:      f.procSubst,
+		inStatement:    f.inStatement,
+		io:             f.io,
+		publish:        f.publish,
+	}
+}
+
+func restoreStatementState(f *frame, saved statementFrameState) {
+	f.start = saved.start
+	f.rest = saved.rest
+	f.errexitIgnored = saved.errexitIgnored
+	f.procSubst = saved.procSubst
+	f.inStatement = saved.inStatement
+	f.io = saved.io
+	f.publish = saved.publish
 }
 
 // statement charges the visit before expanding or admitting anything inside it,
@@ -66,7 +104,15 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err != nil {
 		return signal{}, err
 	}
-	savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO := f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io
+	saved := saveStatementState(f)
+	restored := false
+	restore := func() {
+		if !restored {
+			restoreStatementState(f, saved)
+			restored = true
+		}
+	}
+	defer restore()
 	var rest []commandsurface.Statement
 	var restTracked bool
 	switch s.Command.(type) {
@@ -78,8 +124,9 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		f.rest = nil
 	}
 	f.start = start
-	f.errexitIgnored = savedErrexit || s.Negated
-	f.procSubst = nil
+	f.errexitIgnored = saved.errexitIgnored || s.Negated
+	var procSubst procSubstScope
+	f.procSubst = &procSubst
 	f.inStatement = true
 	var descriptors *descriptorScope
 	prevented := false
@@ -111,9 +158,12 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 			if finishErr := descriptors.settle(ctx, eligible, f.pipelineRedirects); finishErr != nil && err == nil {
 				err = finishErr
 			}
+			if saved.publish != nil {
+				saved.publish.markWithReason(eligible, f.publish.ineligibilityReason())
+			}
 		}
 	}
-	f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io = savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO
+	restore()
 	if start != nil {
 		if startErr := start.end(ctx); startErr != nil && err == nil {
 			err = startErr
@@ -163,13 +213,13 @@ func (f *frame) command(ctx context.Context, s commandsurface.Statement) (signal
 	case commandsurface.BinaryCommand:
 		return f.binary(ctx, s, c)
 	case commandsurface.Conditional:
-		return f.conditional(ctx, s, c)
+		return (controlFlow{frame: f}).conditional(ctx, s, c)
 	case commandsurface.WhileLoop:
-		return f.whileLoop(ctx, s, c)
+		return (controlFlow{frame: f}).whileLoop(ctx, s, c)
 	case commandsurface.ForLoop:
-		return f.forLoop(ctx, s, c)
+		return (controlFlow{frame: f}).forLoop(ctx, s, c)
 	case commandsurface.CaseStatement:
-		return f.caseStatement(ctx, s, c)
+		return (controlFlow{frame: f}).caseStatement(ctx, s, c)
 	case commandsurface.FunctionDeclaration:
 		f.state.functions[c.Name] = declaredFunction{decl: c, unit: f.unit, sourceUnit: f.parent.SourceUnitID}
 		return signal{}, f.state.compoundStatus(s.SyntaxLocation, "function", 0)
@@ -214,137 +264,6 @@ func (f *frame) binary(ctx context.Context, s commandsurface.Statement, c comman
 	return f.statement(ctx, c.Right)
 }
 
-// condition evaluates a test list; its ordinary status selects the branch.
-func (f *frame) condition(ctx context.Context, list []commandsurface.Statement) (bool, signal, error) {
-	test := *f
-	test.errexitIgnored = true
-	sig, err := test.statements(ctx, list)
-	if err != nil || sig.kind != signalNext || f.state.control.Exited() {
-		return false, sig, err
-	}
-	return f.state.control.Status() == 0, signal{}, nil
-}
-
-func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c commandsurface.Conditional) (signal, error) {
-	for branch := &c; branch != nil; branch = branch.Else {
-		taken := true
-		if len(branch.Condition) > 0 {
-			ok, sig, err := f.condition(ctx, branch.Condition)
-			if err != nil || sig.kind != signalNext || f.state.control.Exited() {
-				return sig, err
-			}
-			taken = ok
-		}
-		if taken {
-			*f.rest = branch.Then
-			return f.statements(ctx, branch.Then)
-		}
-		*f.rest = (*f.rest)[len(branch.Condition)+len(branch.Then):]
-	}
-	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "if", 0)
-}
-
-// loopBody runs one iteration and resolves break/continue addressed to it.
-// done reports that the loop must stop iterating.
-func (f *frame) loopBody(ctx context.Context, body []commandsurface.Statement) (sig signal, done bool, err error) {
-	f.loops++
-	sig, err = f.statements(ctx, body)
-	f.loops--
-	if err != nil || f.state.control.Exited() {
-		return signal{}, true, err
-	}
-	switch sig.kind {
-	case signalBreak:
-		if sig.levels > 1 {
-			return signal{kind: signalBreak, levels: sig.levels - 1}, true, nil
-		}
-		return signal{}, true, nil
-	case signalContinue:
-		if sig.levels > 1 {
-			return signal{kind: signalContinue, levels: sig.levels - 1}, true, nil
-		}
-	case signalReturn:
-		return sig, true, nil
-	case signalNext:
-	}
-	return signal{}, false, nil
-}
-
-// Loop status is the last body status, or 0 when the body never ran. Each test
-// evaluation and each item is one loop_iterations unit charged before it runs.
-// while runs the body after a zero condition status, until after a nonzero one.
-func (f *frame) whileLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.WhileLoop) (signal, error) {
-	status := 0
-	for {
-		if ctx.Err() != nil {
-			return signal{}, f.interrupt(ctx)
-		}
-		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
-			return signal{}, err
-		}
-		ok, sig, err := f.condition(ctx, c.Condition)
-		if err != nil || sig.kind != signalNext || f.state.control.Exited() {
-			return sig, err
-		}
-		if ok == c.Until {
-			break
-		}
-		sig, done, err := f.loopBody(ctx, c.Body)
-		status = f.state.control.Status()
-		if err != nil || sig.kind != signalNext {
-			return sig, err
-		}
-		if done {
-			break
-		}
-	}
-	return signal{}, f.loopStatus(s, status)
-}
-
-func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.ForLoop) (signal, error) {
-	items := f.positional
-	if !c.Positional {
-		var fields Fields
-		prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
-			var err error
-			fields, err = g.expandWords(ctx, c.Items)
-			return err
-		})
-		if prevented || err != nil {
-			return signal{}, err
-		}
-		items = fields.Values()
-	}
-	status := 0
-	for _, item := range items {
-		if ctx.Err() != nil {
-			return signal{}, f.interrupt(ctx)
-		}
-		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
-			return signal{}, err
-		}
-		if err := f.state.vars.Assign(ctx, c.Variable, item); err != nil {
-			return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, err)
-		}
-		sig, done, err := f.loopBody(ctx, c.Body)
-		status = f.state.control.Status()
-		if err != nil || sig.kind != signalNext {
-			return sig, err
-		}
-		if done {
-			break
-		}
-	}
-	return signal{}, f.loopStatus(s, status)
-}
-
-func (f *frame) loopStatus(s commandsurface.Statement, status int) error {
-	if f.state.control.Exited() {
-		return nil
-	}
-	return f.state.compoundStatus(s.SyntaxLocation, "loop", status)
-}
-
 // isolated runs ( ... ): variables, functions and directory are copied and its
 // exit leaves only the group. Host stops still latch the shared program.
 func (f *frame) isolated(ctx context.Context, s commandsurface.Statement, list []commandsurface.Statement) error {
@@ -363,7 +282,7 @@ func (f *frame) isolated(ctx context.Context, s commandsurface.Statement, list [
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
 		err = trapErr
 	}
-	f.publish.mark(g.publish.eligible())
+	f.publish.markWithReason(g.publish.eligible(), g.publish.ineligibilityReason())
 	return f.settleFrame(ctx, run, g, err)
 }
 
@@ -433,50 +352,6 @@ func (f *frame) stateRefusal(ctx context.Context, loc commandsurface.SyntaxLocat
 		return err
 	}
 	return err
-}
-
-// caseStatement matches the expanded word against each item's glob patterns
-// in order and runs the first matching body; no match is status 0.
-func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c commandsurface.CaseStatement) (signal, error) {
-	var subject string
-	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
-		var err error
-		subject, err = g.state.expander.ExpandScalar(ctx, g.scope(), c.Word)
-		return err
-	})
-	if prevented || err != nil {
-		return signal{}, err
-	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
-		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
-	}
-	patterns := f.predicates().Patterns
-	for _, item := range c.Items {
-		for _, word := range item.Patterns {
-			var value PredicateValue
-			prevented, err := f.expanding(ctx, item.SyntaxLocation, func(g *frame) error {
-				var err error
-				value, err = g.state.expander.ExpandPattern(ctx, g.scope(), word)
-				return err
-			})
-			if prevented || err != nil {
-				return signal{}, err
-			}
-			matched, err := patterns.MatchPredicate(ctx, "glob", subject, value)
-			if err != nil {
-				return signal{}, f.stateRefusal(ctx, item.SyntaxLocation, err)
-			}
-			if matched {
-				*f.rest = item.Body
-				if len(item.Body) == 0 {
-					return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
-				}
-				return f.statements(ctx, item.Body)
-			}
-		}
-		*f.rest = (*f.rest)[len(item.Body):]
-	}
-	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 }
 
 func (s *frameState) setSinglePipeStatus(status int) {

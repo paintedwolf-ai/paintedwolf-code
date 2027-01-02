@@ -36,11 +36,6 @@ func (l *WaitSubscriptions) WatchStore() *watch.Store {
 	return l.watchStore
 }
 
-// BreakSleep clears the runtime sleep projection for a session.
-func (l *Waits) BreakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
-	l.breakSleep(ctx, sessionID, reason, preserveDeadline)
-}
-
 // NotifyWatchLeaseResolved records the settled watch winner and wakes the coordinator turn.
 func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition) {
 	if l == nil {
@@ -52,7 +47,7 @@ func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID
 	}
 	l.rememberWaitDelivery(ctx, sessionID, "", leaseID, winner, activity)
 	if l.Subscriptions != nil {
-		l.Subscriptions.Waits.breakSleep(ctx, sessionID, winner.Kind, false)
+		l.Subscriptions.Waits.BreakSleep(ctx, sessionID, winner.Kind, false)
 	}
 	l.runWaitResumeAsync(ctx, sessionID)
 }
@@ -120,16 +115,22 @@ func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessi
 	if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, sessionID) {
 		return &awaitstore.Condition{Kind: string(WaitTriggerScanDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No security scans are pending or running for this project."}, genGuard, nil
 	}
-	if len(request.ProcessHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, request.ProcessHandles) {
+	if (len(request.ProcessHandles) == 0 || hasUnscopedProcessCondition(request.Conditions)) && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, nil) {
 		return &awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No selected commands are running for this session."}, genGuard, nil
 	}
 	return nil, genGuard, nil
 }
 
-func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToolDeps, args map[string]any, tctx tools.ToolContext, request waitRequest) (string, error) {
+type waitReturnMeta struct {
+	status  string
+	leaseID string
+	handle  string
+}
+
+func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToolDeps, args map[string]any, tctx tools.ToolContext, request waitRequest) (string, waitReturnMeta, error) {
 	watchStore := loop.WatchStore()
 	if watchStore == nil {
-		return "", waitRequestReject(errors.New("watch store is not configured"))
+		return "", waitReturnMeta{}, waitRequestReject(errors.New("watch store is not configured"))
 	}
 	sessionID := tctx.Identity.SessionID
 	triggers := ensureTimerBackstop(request.Triggers)
@@ -144,13 +145,16 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		}
 	}
 
-	loop.interruptParkedProgram(ctx, sessionID, true)
+	if _, err := loop.interruptParkedProgram(ctx, sessionID, true); err != nil {
+		loop.deferParkedProgramSettleRetry(ctx, sessionID, err)
+		return "", waitReturnMeta{}, err
+	}
 	owner := watch.ScopeOwner(tctx.Identity.ProjectID, sessionID, tctx.Identity.WorkerJobID)
 	var selResult watch.SelectResult
 	for attempt := range maxGenerationCommitAttempts {
 		directWinner, genGuard, readErr := evaluateDirectCondition(ctx, loop, sessionID, request, triggers)
 		if readErr != nil {
-			return "", readErr
+			return "", waitReturnMeta{}, readErr
 		}
 		var err error
 		selResult, err = watchStore.SelectOrPark(ctx, watch.SelectRequest{
@@ -176,12 +180,12 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		})
 		if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 			if attempt+1 == maxGenerationCommitAttempts {
-				return "", generationMismatchReadUnknown(sessionID, "parent worker generation changed during watch wait admission")
+				return "", waitReturnMeta{}, generationMismatchReadUnknown(sessionID, "parent worker generation changed during watch wait admission")
 			}
 			continue
 		}
 		if err != nil {
-			return "", mapWatchReject(err)
+			return "", waitReturnMeta{}, mapWatchReject(err)
 		}
 		break
 	}
@@ -189,7 +193,13 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	if !selResult.Parked {
 		status := selResult.Winner.Kind
 		if status == "" {
-			return "", fmt.Errorf("wait settled without a condition kind")
+			return "", waitReturnMeta{}, fmt.Errorf("wait settled without a condition kind")
+		}
+		meta := waitReturnMeta{status: status, leaseID: selResult.Lease.ID}
+		if len(selResult.Winner.Handles) > 0 {
+			meta.handle = selResult.Winner.Handles[0]
+		} else if len(request.WatchHandles) == 1 {
+			meta.handle = request.WatchHandles[0]
 		}
 		if status == string(WaitTriggerProcessDone) {
 			ObserveProcessWait(sessionID, selResult.Winner, loop.loopDeps().ObserveProcess)
@@ -200,14 +210,14 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 			ActiveHandles: selResult.ActiveHandles,
 		})
 		if err != nil {
-			return "", err
+			return "", meta, err
 		}
 		var receiptHandles []string
 		if strings.TrimSpace(selResult.Winner.Kind) == watch.ConditionWatchMatch {
 			receiptHandles = watch.WinnerMatchReceiptHandles(selResult.Winner.Report)
 		}
 		if len(receiptHandles) == 0 {
-			return string(out), nil
+			return string(out), meta, nil
 		}
 		var tagged strings.Builder
 		for _, h := range receiptHandles {
@@ -219,7 +229,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 			tagged.WriteString("]\n")
 		}
 		tagged.Write(out)
-		return tagged.String(), nil
+		return tagged.String(), meta, nil
 	}
 
 	lease := selResult.Lease
@@ -235,7 +245,8 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	}
 	loop.Waits.enterSleep(ctx, sessionID, sleepArm{
 		until: until, untilComplete: request.UntilComplete, reason: request.Reason,
-		triggers: sleepTriggers, processHandles: request.ProcessHandles, workerHandles: request.WorkerHandles,
+		triggers: sleepTriggers, conditions: request.Conditions,
+		processHandles: request.ProcessHandles, workerHandles: request.WorkerHandles,
 		watchHandles:   request.WatchHandles,
 		refusalHandles: loop.watchedCommands(ctx, sessionID, request.WatchHandles),
 		mover:          SleepMoverHost, caller: waitCaller{tool: "wait", toolCallID: tctx.Identity.ToolCallID},
@@ -268,6 +279,10 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	if !resumed {
 		result.TimeoutMS = timeoutMS
 	}
+	meta := waitReturnMeta{status: "parked", leaseID: lease.ID}
+	if len(request.WatchHandles) == 1 {
+		meta.handle = request.WatchHandles[0]
+	}
 	out, err := literaljson.Marshal(result)
-	return string(out), err
+	return string(out), meta, err
 }

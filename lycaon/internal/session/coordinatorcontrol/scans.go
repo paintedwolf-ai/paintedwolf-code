@@ -72,19 +72,34 @@ func scanCategoriesLabel(categories []api.ScanCategory) string {
 	}
 	return strings.Join(parts, ", ")
 }
-func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, introduced, fixed []api.SecurityFinding) {
-	if m == nil || m.Sessions == nil || strings.TrimSpace(scan.CanonicalPath) == "" || (len(introduced) == 0 && len(fixed) == 0) {
+
+type ScanDeltaGroups struct {
+	IntroducedByEdits []api.SecurityFinding
+	NewlyRecorded     []api.SecurityFinding
+	FixedByEdits      []api.SecurityFinding
+	Cleared           []api.SecurityFinding
+}
+
+func (m *Scans) Delta(ctx context.Context, scan api.CodeScan, delta ScanDeltaGroups) {
+	total := len(delta.IntroducedByEdits) + len(delta.NewlyRecorded) + len(delta.FixedByEdits) + len(delta.Cleared)
+	if m == nil || m.Sessions == nil || strings.TrimSpace(scan.CanonicalPath) == "" || total == 0 {
 		return
 	}
 	data := map[string]any{
-		"scan_id":                  scan.ID,
-		"scanner_id":               scan.ScannerID,
-		"introduced_count":         len(introduced),
-		"fixed_count":              len(fixed),
-		"introduced":               scanDeltaNoteRows(introduced),
-		"fixed":                    scanDeltaNoteRows(fixed),
-		"introduced_omitted_count": max(0, len(introduced)-scanDeltaNoteLimit),
-		"fixed_omitted_count":      max(0, len(fixed)-scanDeltaNoteLimit),
+		"scan_id":                           scan.ID,
+		"scanner_id":                        scan.ScannerID,
+		"introduced_by_edits_count":         len(delta.IntroducedByEdits),
+		"introduced_by_edits":               scanDeltaNoteRows(delta.IntroducedByEdits),
+		"introduced_by_edits_omitted_count": max(0, len(delta.IntroducedByEdits)-scanDeltaNoteLimit),
+		"newly_recorded_count":              len(delta.NewlyRecorded),
+		"newly_recorded":                    scanDeltaNoteRows(delta.NewlyRecorded),
+		"newly_recorded_omitted_count":      max(0, len(delta.NewlyRecorded)-scanDeltaNoteLimit),
+		"fixed_by_edits_count":              len(delta.FixedByEdits),
+		"fixed_by_edits":                    scanDeltaNoteRows(delta.FixedByEdits),
+		"fixed_by_edits_omitted_count":      max(0, len(delta.FixedByEdits)-scanDeltaNoteLimit),
+		"cleared_count":                     len(delta.Cleared),
+		"cleared":                           scanDeltaNoteRows(delta.Cleared),
+		"cleared_omitted_count":             max(0, len(delta.Cleared)-scanDeltaNoteLimit),
 	}
 	rt := m.Runtime
 	var after string

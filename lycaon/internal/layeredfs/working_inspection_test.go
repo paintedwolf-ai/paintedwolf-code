@@ -55,10 +55,10 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				}
 				before, err := os.ReadFile(log)
 				testutil.FailErr(t, "read log", err)
-				got, _, err := ReadWorkingChanges(f.backing)
+				got, err := ReadWorkingChanges(f.backing)
 				if damage == "intact" {
 					testutil.FailErr(t, "inspect", err)
-					if diff := cmp.Diff(want, got); diff != "" {
+					if diff := cmp.Diff(want, got.Changes); diff != "" {
 						t.Fatalf("changed after disconnect (-live +stored):\n%s", diff)
 					}
 				} else if err == nil {
@@ -90,8 +90,9 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	testutil.FailErr(t, "drop process descriptor", c.state.handles[fd].file.Close())
 	assertChanges := func(want []ChangeEntry) {
 		t.Helper()
-		got, _, err := ReadWorkingChanges(f.backing)
+		inspected, err := ReadWorkingChanges(f.backing)
 		testutil.FailErr(t, "inspect", err)
+		got := inspected.Changes
 		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
 			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
 		}
@@ -113,14 +114,14 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 	snapshot := filepath.Join(f.backing, "journal", workingSnapshotName)
 	testutil.FailErr(t, "move snapshot", os.Rename(snapshot, snapshot+".saved"))
 	testutil.FailErr(t, "block snapshot", os.Mkdir(snapshot, 0o700))
-	if changes, paths, err := ReadWorkingChanges(f.backing); err == nil || changes != nil || paths != nil {
-		t.Fatalf("unreadable compacted snapshot: changes=%v paths=%v err=%v", changes, paths, err)
+	if got, err := ReadWorkingChanges(f.backing); err == nil || got.Changes != nil || got.Touched != nil {
+		t.Fatalf("unreadable compacted snapshot: %+v err=%v", got, err)
 	}
 	testutil.FailErr(t, "unblock snapshot", os.Remove(snapshot))
 	testutil.FailErr(t, "restore snapshot", os.Rename(snapshot+".saved", snapshot))
 	assertChanges(want)
 	testutil.FailErr(t, "add unknown file", os.WriteFile(filepath.Join(f.backing, "working", "work-99999999"), nil, 0o600))
-	if _, _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
+	if _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
 		t.Fatalf("unknown working file: %v", err)
 	}
 }

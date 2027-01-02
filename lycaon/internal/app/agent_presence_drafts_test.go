@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -47,6 +48,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	f.projects = project.NewSQLRegistry(sqlDB)
 	f.documents = editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, f.projects, documentcore.New)
+	t.Cleanup(func() { _ = f.documents.Close(context.Background()) })
 	for path, content := range primary {
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))
@@ -149,6 +151,47 @@ func TestPresenceDraftsCompareAgainstTheOpenDocument(t *testing.T) {
 	}
 	if got := f.ready(t, draftJobID); !reflect.DeepEqual(got, want) {
 		t.Fatalf("draft files = %s\nwant %s", describeDrafts(got), describeDrafts(want))
+	}
+}
+
+// A chat bound to a linked worktree lands its workers there, so its drafts are
+// compared with the document open in that checkout, not the main one.
+func TestPresenceDraftsUseTheChatsCheckout(t *testing.T) {
+	f := newDraftFixture(t, map[string][]byte{"open.txt": []byte("one\ntwo\n")}, map[string][]byte{"open.txt": []byte("one\ntwo\nthree\n")})
+	linked := t.TempDir()
+	writeFixtureFile(t, linked, "open.txt", "one\ntwo\n")
+	testutil.FailErr(t, "mark repository", os.MkdirAll(filepath.Join(f.primary, ".git"), 0o750))
+	binding := project.Binding{ID: uuid.NewString(), Toplevel: f.primary, WorktreePath: linked}
+	readTask := f.drafts.readTask
+	f.drafts.readTask = func(ctx context.Context, jobID string) (*wire.WorkerTask, bool, error) {
+		task, ok, err := readTask(ctx, jobID)
+		if task != nil {
+			task.ParentSessionID = "bound-chat"
+		}
+		return task, ok, err
+	}
+	f.drafts.binding = func(_ context.Context, sessionID string) (project.Binding, bool, error) {
+		return binding, sessionID == "bound-chat", nil
+	}
+	p, err := f.projects.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "load project", err)
+	opened, err := f.documents.Open(t.Context(), project.WithWorktree(p, binding), "open.txt", f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open document", err)
+	_, err = f.documents.ReplaceSnapshot(t.Context(), opened.ID, f.projectID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+		Content:         "one\ntwo\nthree\n", EOL: "lf",
+	})
+	testutil.FailErr(t, "type in document", err)
+
+	if got := f.ready(t, draftJobID)["open.txt"]; got.Insertions == nil || *got.Insertions != 0 {
+		t.Fatalf("draft = %s, want no change against the linked checkout's document", describeDrafts(map[string]agentpresence.DraftFile{"open.txt": got}))
+	}
+	for chat, want := range map[string]sourcebranch.ID{"bound-chat": sourcebranch.ForWorktree(binding.ID), "main-chat": sourcebranch.Trunk} {
+		branch, err := f.drafts.RootBranch(t.Context(), agentpresence.ChatRef{ProjectID: f.projectID, SessionID: chat}, f.rootID)
+		testutil.FailErr(t, "read checkout of "+chat, err)
+		if branch != string(want) {
+			t.Fatalf("%s drafts name checkout %q, want %q", chat, branch, want)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -135,6 +137,40 @@ func TestRunTimeoutKillsChildProcess(t *testing.T) {
 	}
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("expected timeout error, got %v", err)
+	}
+}
+
+func TestRunAndRunSeparateReturnZeroExitErrors(t *testing.T) {
+	commitErr := errors.New("simulated redirect commit failure")
+	newOpts := func() ExecOpts {
+		dir := t.TempDir()
+		return ExecOpts{
+			Launch:         HostLaunch("exec test"),
+			Timeout:        5 * time.Second,
+			MaxOutputBytes: 1024,
+			Redirect: &RedirectSpec{
+				Stdout: &OutputTarget{Location: fseffect.Location{Root: dir, Rel: "out.txt"}},
+				Commit: func(context.Context, fseffect.Location, io.Reader, bool) error {
+					return commitErr
+				},
+			},
+		}
+	}
+
+	_, code, err := Run(context.Background(), "echo", []string{"ok"}, newOpts())
+	if code != 0 {
+		t.Fatalf("Run exit code = %d, want 0", code)
+	}
+	if !errors.Is(err, ErrRedirectCommit) || !errors.Is(err, commitErr) {
+		t.Fatalf("Run error = %v, want wrapped ErrRedirectCommit and commitErr", err)
+	}
+
+	_, _, sepCode, sepErr := RunSeparate(context.Background(), "echo", []string{"ok"}, newOpts())
+	if sepCode != 0 {
+		t.Fatalf("RunSeparate exit code = %d, want 0", sepCode)
+	}
+	if !errors.Is(sepErr, ErrRedirectCommit) || !errors.Is(sepErr, commitErr) {
+		t.Fatalf("RunSeparate error = %v, want wrapped ErrRedirectCommit and commitErr", sepErr)
 	}
 }
 

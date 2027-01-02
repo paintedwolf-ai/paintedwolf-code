@@ -311,7 +311,9 @@
       "tier": "orchestration",
       "verification": true,
       "scenario": "closeout",
-      "closeout_method": "blocked",
+      "closeout_paths": [
+        "report.py"
+      ],
       "capability": {
         "denied": [
           "direct_ip"

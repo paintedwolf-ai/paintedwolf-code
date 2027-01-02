@@ -146,7 +146,7 @@ func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
 		tc := &types.Config{
 			Importer:         imp,
 			Sizes:            p.TypesSizes,
-			IgnoreFuncBodies: !inBuild,
+			IgnoreFuncBodies: !inBuild && !reported,
 		}
 		if p.Module != nil && p.Module.GoVersion != "" {
 			tc.GoVersion = "go" + p.Module.GoVersion
@@ -158,7 +158,9 @@ func loadProgram(cfg Config, goos string) (*loadedProgram, error) {
 		typed[p.PkgPath] = tpkg
 
 		if inBuild {
-			collectEmbeddedStrings(fset, files, info, out.embedded)
+			if err := collectEmbeddedStrings(fset, files, info, out.embedded); err != nil {
+				return nil, fmt.Errorf("%s: %w", p.PkgPath, err)
+			}
 		}
 		if reported {
 			collectReported(tpkg, files, info, out)

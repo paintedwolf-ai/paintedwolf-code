@@ -72,7 +72,7 @@ def _request(action, **fields):
         code = result.get("code") or ""
         if code:
             raise HostRefusalError(result["error"], host_code=code)
-        raise DatabaseError(_words[result["error"]])
+        raise DatabaseError(result["error"])
     return result
 
 

@@ -67,11 +67,23 @@ func checkpointTurnTx(ctx context.Context, q *db.Queries, turnID, attemptID stri
 }
 
 func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error) {
-	s := t.core
-	rows, err := s.queries.ListPendingModelOutputs(ctx)
+	rows, err := t.core.queries.ListPendingModelOutputs(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return t.hydratePendingModelOutputs(ctx, rows)
+}
+
+func (t *sqlTurns) ListPendingModelOutputProjectionsForSession(ctx context.Context, sessionID string) ([]PendingModelOutputProjection, error) {
+	rows, err := t.core.queries.ListPendingModelOutputsForSession(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	return t.hydratePendingModelOutputs(ctx, rows)
+}
+
+func (t *sqlTurns) hydratePendingModelOutputs(ctx context.Context, rows []db.ModelOutputs) ([]PendingModelOutputProjection, error) {
+	s := t.core
 	var out []PendingModelOutputProjection
 	for _, row := range rows {
 		output, convertErr := modelOutputFromDB(s.dataDir, row)

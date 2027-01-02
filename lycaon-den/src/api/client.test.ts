@@ -226,6 +226,17 @@ describe("LycaonClient", () => {
     expect(new URL(String(at(fetchMock.mock.calls, 1)[0])).searchParams.get("cursor")).toBe(cursor);
   });
 
+  it("requires sessionId in listWorkers query type", () => {
+    const typeCheck = (client: ReturnType<typeof createLycaonClient>) => {
+      // @ts-expect-error listWorkers requires a query with sessionId
+      void client.listWorkers("proj-uuid");
+      // @ts-expect-error listWorkers requires sessionId
+      void client.listWorkers("proj-uuid", {});
+      void client.listWorkers("proj-uuid", { sessionId: "sess-1" });
+    };
+    expect(typeof typeCheck).toBe("function");
+  });
+
   it("passes stream identity and cancellation to fetch", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -417,12 +428,49 @@ describe("LycaonClient", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = createLycaonClient(connection);
-    await client.makeProjectSourceEditable("proj-1", { root_id: "r-1", path: "src/a.ts", base_sha256: "a".repeat(64) }, "sess-1", "wt-9");
+    await client.makeProjectSourceEditable("proj-1", { root_id: "r-1", path: "src/a.ts", base_sha256: "a".repeat(64) }, "sess-1", { worktreeId: "wt-9" });
     await client.resolveProjectSourceDefinition("proj-1", { root_id: "r-1", path: "src/a.ts", symbol: "example", line: 1 }, "sess-1", ["wt-9"]);
 
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
       "http://127.0.0.1:8787/v1/projects/proj-1/source/editable?session_id=sess-1&worktree_id=wt-9",
       "http://127.0.0.1:8787/v1/projects/proj-1/source/definition?session_id=sess-1&worktree_id=wt-9",
     ]);
+  });
+
+  it("routes pauseStandingWatch and resumeStandingWatch to opposite action paths with watch identity and revision", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "watch-pause/a", status: "paused", revision: 4 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "watch-resume/b", status: "active", revision: 8 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createLycaonClient(connection);
+    const paused = await client.pauseStandingWatch("proj-1", "watch-pause/a", { revision: 3 });
+    const resumed = await client.resumeStandingWatch("proj-2", "watch-resume/b", { revision: 7 });
+
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      "http://127.0.0.1:8787/v1/projects/proj-1/watches/watch-pause%2Fa/pause",
+      "http://127.0.0.1:8787/v1/projects/proj-2/watches/watch-resume%2Fb/resume",
+    ]);
+
+    const pauseInit = at(fetchMock.mock.calls, 0)[1] as RequestInit;
+    const resumeInit = at(fetchMock.mock.calls, 1)[1] as RequestInit;
+    expect(pauseInit.method).toBe("POST");
+    expect(resumeInit.method).toBe("POST");
+    expect(JSON.parse(String(pauseInit.body))).toEqual({ revision: 3 });
+    expect(JSON.parse(String(resumeInit.body))).toEqual({ revision: 7 });
+    expect(new Headers(pauseInit.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(new Headers(resumeInit.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(paused).toMatchObject({ id: "watch-pause/a", status: "paused", revision: 4 });
+    expect(resumed).toMatchObject({ id: "watch-resume/b", status: "active", revision: 8 });
   });
 });

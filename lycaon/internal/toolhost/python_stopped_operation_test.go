@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -112,6 +113,44 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "decode managed pytest outcome", json.Unmarshal([]byte(raw), &out))
 			if out.Refusal == nil || out.Refusal.Code != policycode.CommandEffectNotAllowed.String() || out.Refusal.Details["python_http_request"] != probe.http {
 				t.Fatalf("managed pytest misclassified %s stop: %v", probe.name, out.Refusal)
+			}
+		})
+	}
+}
+
+// A program whose files the host could not all save fails at both entries, and
+// its errors name what was saved, what was not and why.
+func TestPythonGuestUnsavedChangesAtEntries(t *testing.T) {
+	svc := bundledPythonService(t)
+	want := pythoncatalog.ChangesNotSaved([]string{"locked/lost.txt"}, []string{"kept.txt"}, "permission denied") + "\n"
+	const code = "def test_write():\n    open('kept.txt', 'w').write('kept')\n    open('locked/lost.txt', 'w').write('lost')\n"
+	for _, entry := range []string{"direct", "managed"} {
+		t.Run(entry, func(t *testing.T) {
+			f := programtest.New(t, programtest.Options{})
+			runner := &portablePythonRunner{service: svc, boundary: f.Boundary}
+			f.Runtime.PortablePython = runner
+			testutil.FailErr(t, "seed script", os.WriteFile(filepath.Join(f.Dir, "test_write.py"), []byte(code), 0o600))
+			locked := filepath.Join(f.Dir, "locked")
+			testutil.FailErr(t, "seed locked folder", os.Mkdir(locked, 0o555))
+			t.Cleanup(func() { testutil.FailErr(t, "unlock folder", os.Chmod(locked, 0o755)) })
+			var exit int
+			var stderr string
+			if entry == "direct" {
+				raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": code + "test_write()\n"}, runner.Run)
+				testutil.FailErr(t, "invoke direct Python", err)
+				var out portablepython.ToolResponse
+				testutil.FailErr(t, "decode direct Python", json.Unmarshal([]byte(raw), &out))
+				exit, stderr = out.ExitCode, out.Stderr
+			} else {
+				raw, err := f.Call(t, t.Context(), "pytest -q test_write.py")
+				testutil.FailErr(t, "invoke managed Python", err)
+				var out command.ProgramOutcome
+				testutil.FailErr(t, "decode managed Python", json.Unmarshal([]byte(raw), &out))
+				exit, stderr = out.Status, out.Stderr
+			}
+			kept, err := os.ReadFile(filepath.Join(f.Dir, "kept.txt"))
+			if err != nil || exit != 1 || stderr != want || string(kept) != "kept" {
+				t.Fatalf("exit=%d stderr=%q kept=%q (%v), want exit 1 and %q", exit, stderr, kept, err, want)
 			}
 		})
 	}

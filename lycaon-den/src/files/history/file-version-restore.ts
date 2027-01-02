@@ -21,6 +21,8 @@ import {
   restoreFileVersion,
 } from "../commands/file-mutations.ts";
 import { fileBasename } from "../review/review-model.ts";
+import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR, type CheckoutWriteTarget } from "../source/files-checkout-scope.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -56,11 +58,15 @@ export function versionRestoreOffered(
 }
 
 export function versionRestoreDisabledReason(args: {
+  projectId: string;
   buffer: FileBuffer;
   history: FileVersionHistory;
   version: FileVersionView;
   restoring: boolean;
 }): string | null {
+  if (isOutsideRoot(args.projectId, args.buffer.rootId)) {
+    return "Outside files cannot be restored from version history.";
+  }
   if (args.restoring) return "Restoring this version…";
   if (args.buffer.dirty) {
     return "Save or discard the current draft before restoring a version.";
@@ -89,6 +95,7 @@ export function versionRestoreDisabledReason(args: {
 
 /** Returns why a listed state cannot be restored. */
 export function listedRestoreDisabledReason(args: {
+  projectId: string;
   buffer: FileBuffer;
   history: FileVersionHistory;
   restoring: boolean;
@@ -96,6 +103,9 @@ export function listedRestoreDisabledReason(args: {
     | { kind: "version"; version: SourceFileVersion }
     | { kind: "commit"; entry: FileHistoryCommit };
 }): string | null {
+  if (isOutsideRoot(args.projectId, args.buffer.rootId)) {
+    return "Outside files cannot be restored from version history.";
+  }
   if (args.restoring) return "Restoring…";
   if (args.buffer.dirty) {
     return "Save or discard the current draft before restoring.";
@@ -149,6 +159,10 @@ export async function restoreRetainedVersion(args: {
       error: "Reload the working file before restoring.",
     };
   }
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   const result = await restoreFileVersion(
     args.client,
     args.projectId,
@@ -158,6 +172,7 @@ export async function restoreRetainedVersion(args: {
       rootId: args.buffer.rootId,
       path: args.buffer.path,
       base,
+      checkout,
     },
     args.sessionId,
   );
@@ -174,8 +189,9 @@ export async function restoreRetainedVersion(args: {
         rootId: response.root_id,
         path: response.path,
         base: restored,
+        checkout,
       }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
+    : restoreUndoWithoutVersion(args.buffer, base, restored, checkout);
   return {
     ok: true,
     undo,
@@ -201,6 +217,10 @@ export async function restoreListedCommit(args: {
       error: "Reload the working file before restoring.",
     };
   }
+  const checkout = resolveBufferWriteTarget(args.projectId, args.buffer);
+  if (!checkout) {
+    return { ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR };
+  }
   const result = await restoreCommitState(
     args.client,
     args.projectId,
@@ -212,6 +232,7 @@ export async function restoreListedCommit(args: {
       sourcePath: args.entry.commit.source_path,
       blobOid,
       base,
+      checkout,
     },
     args.sessionId,
   );
@@ -228,8 +249,9 @@ export async function restoreListedCommit(args: {
         rootId: response.root_id,
         path: response.path,
         base: restored,
+        checkout,
       }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
+    : restoreUndoWithoutVersion(args.buffer, base, restored, checkout);
   return {
     ok: true,
     undo,
@@ -241,9 +263,18 @@ function restoreUndoWithoutVersion(
   buffer: FileBuffer,
   base: SourceTip,
   restored: SourceTip,
+  checkout: CheckoutWriteTarget,
 ): FileUndo | undefined {
   if (base.state === SOURCE_TIP_STATE.ABSENT) {
-    return { kind: "delete", rootId: buffer.rootId, path: buffer.path };
+    const sha = restored.state === SOURCE_TIP_STATE.CONTENT ? restored.sha256?.trim() : "";
+    if (!sha) return undefined;
+    return {
+      kind: "delete",
+      rootId: buffer.rootId,
+      path: buffer.path,
+      baseSha256: sha,
+      checkout,
+    };
   }
   if (!buffer.encoding) {
     return undefined;
@@ -255,6 +286,7 @@ function restoreUndoWithoutVersion(
       path: buffer.path,
       content: filesBufferBase(buffer),
       encoding: buffer.encoding,
+      checkout,
     };
   }
   return {
@@ -264,5 +296,6 @@ function restoreUndoWithoutVersion(
     content: filesBufferBase(buffer),
     encoding: buffer.encoding,
     baseSha256: restored.sha256 ?? "",
+    checkout,
   };
 }

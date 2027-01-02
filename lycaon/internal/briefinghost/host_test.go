@@ -2,9 +2,10 @@ package briefinghost
 
 import (
 	"context"
-	"sync"
+	"encoding/json"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/events"
@@ -13,26 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
-
-type published struct {
-	mu     sync.Mutex
-	events []wire.BriefingEvent
-}
-
-func (p *published) Publish(_ context.Context, topic wire.EventTopic, _ events.PublishKey, data any) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if topic == wire.EventTopicBriefing {
-		p.events = append(p.events, data.(wire.BriefingEvent))
-	}
-	return nil
-}
-
-func (p *published) all() []wire.BriefingEvent {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]wire.BriefingEvent(nil), p.events...)
-}
 
 // gatedText answers once released, so a test can read the pending state.
 type gatedText struct{ release chan struct{} }
@@ -65,15 +46,24 @@ func request(projectID string) briefing.Request {
 func TestHostPublishesSnapshotsAndResetsOnPurge(t *testing.T) {
 	database := testdbfixture.Open(t, "briefing-host.db")
 	project := testdbseed.DefaultProjectID
+	otherProject := uuid.NewString()
 	testdbseed.InsertProjectRoot(t, database, project, t.TempDir())
 	generator := gatedText{release: make(chan struct{})}
 	host := New(context.Background(), database, t.TempDir(), generator)
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
 	testutil.FailErr(t, "register", host.Registry.Register(activityProfile{}))
-	hub := &published{}
+
+	hub := events.NewMemoryHub()
+	streamA, unsubA, err := hub.Subscribe(t.Context(), events.Subscription{Project: project, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe project A", err)
+	defer unsubA()
+	streamB, unsubB, err := hub.Subscribe(t.Context(), events.Subscription{Project: otherProject, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe project B", err)
+	defer unsubB()
+
 	host.Publish(hub, nil)
 
-	_, err := host.Engine.Request(t.Context(), request(project))
+	_, err = host.Engine.Request(t.Context(), request(project))
 	testutil.FailErr(t, "request", err)
 	pending, err := host.Store.Snapshot(t.Context(), snapshotQuery(project))
 	testutil.FailErr(t, "pending snapshot", err)
@@ -82,16 +72,38 @@ func TestHostPublishesSnapshotsAndResetsOnPurge(t *testing.T) {
 	}
 	close(generator.release)
 	host.Scheduler.Wait(t.Context())
-	sent := hub.all()
-	if len(sent) != 1 || sent[0].Kind != "snapshot" || sent[0].Snapshot.Result == nil || sent[0].Snapshot.Result.Summary[0].Text != "Rebuilt from a clean folder." {
-		t.Fatalf("published %+v", sent)
+
+	snapEnv := testutil.Receive(t, "project A snapshot event", streamA)
+	if snapEnv.Topic != wire.EventTopicBriefing || snapEnv.Scope.ProjectID != project {
+		t.Fatalf("snapshot envelope = topic:%q scope:%+v, want briefing for %s", snapEnv.Topic, snapEnv.Scope, project)
+	}
+	var snapEvent wire.BriefingEvent
+	testutil.FailErr(t, "decode snapshot event", json.Unmarshal(snapEnv.Data, &snapEvent))
+	if snapEvent.Kind != "snapshot" || snapEvent.Snapshot == nil || snapEvent.Snapshot.Result == nil || snapEvent.Snapshot.Result.Summary[0].Text != "Rebuilt from a clean folder." {
+		t.Fatalf("published snapshot %+v", snapEvent)
+	}
+	select {
+	case leaked := <-streamB:
+		t.Fatalf("unrelated project B received snapshot event: %+v", leaked)
+	default:
 	}
 
 	testutil.FailErr(t, "purge", host.Purge(t.Context(), hub))
-	sent = hub.all()
-	if reset := sent[len(sent)-1]; reset.Kind != "reset" || reset.CacheEpoch != "2" || len(reset.ProfileIds) != 1 || reset.ProfileIds[0] != "tool_activity" {
-		t.Fatalf("reset %+v", reset)
+	resetEnv := testutil.Receive(t, "project A reset event", streamA)
+	if resetEnv.Topic != wire.EventTopicBriefing || resetEnv.Scope.ProjectID != project {
+		t.Fatalf("reset envelope = topic:%q scope:%+v, want briefing for %s", resetEnv.Topic, resetEnv.Scope, project)
 	}
+	var resetEvent wire.BriefingEvent
+	testutil.FailErr(t, "decode reset event", json.Unmarshal(resetEnv.Data, &resetEvent))
+	if resetEvent.Kind != "reset" || resetEvent.CacheEpoch != "2" || len(resetEvent.ProfileIds) != 1 || resetEvent.ProfileIds[0] != "tool_activity" {
+		t.Fatalf("published reset %+v", resetEvent)
+	}
+	select {
+	case leaked := <-streamB:
+		t.Fatalf("unrelated project B received reset event: %+v", leaked)
+	default:
+	}
+
 	snapshot, err := host.Store.Snapshot(t.Context(), snapshotQuery(project))
 	testutil.FailErr(t, "snapshot after purge", err)
 	if snapshot.Status != "absent" || snapshot.CacheEpoch != "2" {

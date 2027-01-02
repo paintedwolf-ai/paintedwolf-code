@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
-use crate::files::picked_file::{self, GrantMode};
+use crate::files::picked_file::{self, GrantMode, SaveTarget};
 use crate::sidecar::SidecarState;
 
 fn archive_limit() -> u64 {
@@ -52,11 +52,57 @@ impl Drop for ActiveTransfer<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelState {
+    Open,
+    Cancelled,
+    Closed,
+}
+
 struct Operation {
     id: String,
     window_label: String,
     cancel: Notify,
-    cancellable: Mutex<bool>,
+    cancel_state: Mutex<CancelState>,
+}
+
+impl Operation {
+    fn new(id: String, window_label: String) -> Self {
+        Self {
+            id,
+            window_label,
+            cancel: Notify::new(),
+            cancel_state: Mutex::new(CancelState::Open),
+        }
+    }
+
+    fn is_cancellable(&self) -> bool {
+        *self.cancel_state.lock().unwrap() == CancelState::Open
+    }
+
+    fn is_cancelled(&self) -> bool {
+        *self.cancel_state.lock().unwrap() == CancelState::Cancelled
+    }
+
+    fn request_cancel(&self) -> bool {
+        let mut state = self.cancel_state.lock().unwrap();
+        if *state != CancelState::Open {
+            return false;
+        }
+        *state = CancelState::Cancelled;
+        drop(state);
+        self.cancel.notify_one();
+        true
+    }
+
+    fn close_cancel_window(&self) -> bool {
+        let mut state = self.cancel_state.lock().unwrap();
+        if *state != CancelState::Open {
+            return false;
+        }
+        *state = CancelState::Closed;
+        true
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -82,9 +128,13 @@ fn progress(
             phase,
             bytes,
             total,
-            cancellable: *op.cancellable.lock().unwrap(),
+            cancellable: op.is_cancellable(),
         },
     );
+}
+
+fn cancel_operation(op: &Operation) -> bool {
+    op.request_cancel()
 }
 
 #[tauri::command]
@@ -100,11 +150,35 @@ pub fn cancel_backup_transfer(
     else {
         return false;
     };
-    if !*op.cancellable.lock().unwrap() {
-        return false;
+    cancel_operation(op)
+}
+
+async fn run_cancellable<F>(op: &Operation, work: F) -> Result<serde_json::Value, String>
+where
+    F: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        _ = async {
+            loop {
+                let notified = op.cancel.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if op.is_cancelled() {
+                    return;
+                }
+                notified.await;
+            }
+        } => Ok(serde_json::json!({"cancelled": true})),
+        result = &mut work => {
+            if op.is_cancelled() {
+                Ok(serde_json::json!({"cancelled": true}))
+            } else {
+                result
+            }
+        }
     }
-    op.cancel.notify_one();
-    true
 }
 
 #[tauri::command]
@@ -118,12 +192,7 @@ pub async fn transfer_backup(
     if id.len() > 128 || id.is_empty() {
         return Err("Invalid backup operation".into());
     }
-    let op = Arc::new(Operation {
-        id,
-        window_label: window.label().to_string(),
-        cancel: Notify::new(),
-        cancellable: Mutex::new(true),
-    });
+    let op = Arc::new(Operation::new(id, window.label().to_string()));
     {
         let mut active = state.0.lock().unwrap();
         if active.is_some() {
@@ -132,17 +201,7 @@ pub async fn transfer_backup(
         *active = Some(op.clone());
     }
     let _active = ActiveTransfer { state: &state };
-    let work = transfer(&window, &op, grant, restore);
-    tokio::pin!(work);
-    let result = loop {
-        tokio::select! {
-            result = &mut work => break result,
-            _ = op.cancel.notified() => {
-                if *op.cancellable.lock().unwrap() { break Ok(serde_json::json!({"cancelled": true})); }
-            },
-        }
-    };
-    result
+    run_cancellable(&op, transfer(&window, &op, grant, restore)).await
 }
 
 async fn transfer(
@@ -151,7 +210,7 @@ async fn transfer(
     grant: String,
     restore: bool,
 ) -> Result<serde_json::Value, String> {
-    let path = picked_file::redeem(
+    let target = picked_file::redeem(
         &grant,
         if restore {
             GrantMode::Read
@@ -171,10 +230,18 @@ async fn transfer(
         info.port,
         if restore { "/restore" } else { "" }
     );
+    let report = {
+        let window = window.clone();
+        let op = op.clone();
+        move |phase: &'static str, bytes: u64, total: Option<u64>| {
+            progress(&window, &op, phase, bytes, total);
+        }
+    };
     if restore {
-        upload(window, op, &client, &url, &info.api_token, &path).await
+        upload(op, &client, &url, &info.api_token, target.path(), report).await
     } else {
-        download(window, op, &client, &url, &info.api_token, &path).await
+        let config = crate::config_dir::host_config_dir()?;
+        download(op, &client, &url, &info.api_token, &target, &config, report).await
     }
 }
 
@@ -209,12 +276,12 @@ async fn response_json(mut response: reqwest::Response) -> Result<serde_json::Va
 }
 
 async fn upload(
-    window: &tauri::WebviewWindow,
     op: &Arc<Operation>,
     client: &reqwest::Client,
     url: &str,
     token: &str,
     path: &Path,
+    report: impl Fn(&'static str, u64, Option<u64>) + Clone + Send + Sync + 'static,
 ) -> Result<serde_json::Value, String> {
     let file = tokio::fs::File::open(path)
         .await
@@ -224,13 +291,12 @@ async fn upload(
     if !metadata.is_file() || total == 0 || total > archive_limit() {
         return Err(archive_limit_error());
     }
-    progress(window, op, "uploading", 0, Some(total));
-    let window_copy = window.clone();
+    report("uploading", 0, Some(total));
     let op_copy = op.clone();
     let stream = futures_util::stream::try_unfold(
         (file, 0u64, Instant::now()),
         move |(mut file, sent, mut last)| {
-            let window = window_copy.clone();
+            let report = report.clone();
             let op = op_copy.clone();
             async move {
                 if sent == total {
@@ -247,10 +313,15 @@ async fn upload(
                 buffer.truncate(n);
                 let sent = sent + n as u64;
                 if sent == total {
-                    *op.cancellable.lock().unwrap() = false;
-                    progress(&window, &op, "validating", sent, Some(total));
+                    if !op.close_cancel_window() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Backup upload cancelled",
+                        ));
+                    }
+                    report("validating", sent, Some(total));
                 } else if last.elapsed() >= Duration::from_millis(150) {
-                    progress(&window, &op, "uploading", sent, Some(total));
+                    report("uploading", sent, Some(total));
                     last = Instant::now();
                 }
                 Ok(Some((buffer, (file, sent, last))))
@@ -270,28 +341,29 @@ async fn upload(
 }
 
 async fn download(
-    window: &tauri::WebviewWindow,
     op: &Operation,
     client: &reqwest::Client,
     url: &str,
     token: &str,
-    path: &Path,
+    target: &SaveTarget,
+    config: &Path,
+    report: impl Fn(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, String> {
-    progress(window, op, "preparing", 0, None);
-    let config = crate::config_dir::host_config_dir()?;
+    report("preparing", 0, None);
     download_archive_with_policy(
         client,
         url,
         token,
-        path,
-        &config,
+        target,
+        config,
         tokio::time::Instant::now() + BACKUP_DOWNLOAD_TIMEOUT,
         crate::http_transport::retry::RetryPolicy::default(),
         |phase, bytes, total| {
-            if phase == "saving" {
-                *op.cancellable.lock().unwrap() = false;
+            if phase == "saving" && !op.close_cancel_window() {
+                return false;
             }
-            progress(window, op, phase, bytes, total);
+            report(phase, bytes, total);
+            true
         },
     )
     .await
@@ -327,11 +399,11 @@ async fn download_archive_with_policy(
     client: &reqwest::Client,
     url: &str,
     token: &str,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
     deadline: tokio::time::Instant,
     policy: crate::http_transport::retry::RetryPolicy,
-    report: impl FnMut(&'static str, u64, Option<u64>),
+    report: impl FnMut(&'static str, u64, Option<u64>) -> bool,
 ) -> Result<serde_json::Value, String> {
     use crate::http_transport::retry::{
         is_transient_reqwest_error, is_transient_status, parse_retry_after, run_with_retry,
@@ -373,11 +445,11 @@ async fn download_archive_with_policy(
                         AttemptError::permanent(message)
                     });
                 }
-                receive_archive_attempt(response, path, config, |phase, bytes, total| {
+                receive_archive_attempt(response, target, config, |phase, bytes, total| {
                     let mut report = report
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    report(phase, bytes, total);
+                    report(phase, bytes, total)
                 })
                 .await
                 .map_err(|err| match err {
@@ -397,20 +469,23 @@ async fn download_archive_with_policy(
 #[cfg_attr(not(test), allow(dead_code))]
 async fn receive_archive(
     response: reqwest::Response,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
-    report: impl FnMut(&'static str, u64, Option<u64>),
+    mut report: impl FnMut(&'static str, u64, Option<u64>),
 ) -> Result<serde_json::Value, ReceiveArchiveError> {
-    receive_archive_attempt(response, path, config, report)
-        .await
-        .map_err(crate::http_transport::retry::AttemptError::into_inner)
+    receive_archive_attempt(response, target, config, |phase, bytes, total| {
+        report(phase, bytes, total);
+        true
+    })
+    .await
+    .map_err(crate::http_transport::retry::AttemptError::into_inner)
 }
 
 async fn receive_archive_attempt(
     mut response: reqwest::Response,
-    path: &Path,
+    target: &SaveTarget,
     config: &Path,
-    mut report: impl FnMut(&'static str, u64, Option<u64>),
+    mut report: impl FnMut(&'static str, u64, Option<u64>) -> bool,
 ) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<ReceiveArchiveError>> {
     use crate::http_transport::retry::{is_transient_reqwest_error, AttemptError};
 
@@ -428,7 +503,8 @@ async fn receive_archive_attempt(
         .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::MissingDigest))?
         .to_ascii_lowercase();
     let mut digest = Sha256::new();
-    let parent = path
+    let parent = target
+        .path()
         .parent()
         .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::InvalidDestination))?;
     let (temporary, opened) =
@@ -460,7 +536,7 @@ async fn receive_archive_attempt(
             .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
         digest.update(&chunk);
         if last.elapsed() >= Duration::from_millis(150) {
-            report("downloading", received, total);
+            let _ = report("downloading", received, total);
             last = Instant::now();
         }
     }
@@ -479,461 +555,16 @@ async fn receive_archive_attempt(
         .await
         .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     drop(file);
-    report("saving", received, total);
-    crate::atomic_file::replace(temporary.path(), path, true)
+    if !report("saving", received, total) {
+        return Err(AttemptError::permanent(ReceiveArchiveError::Message(
+            "Backup download cancelled".into(),
+        )));
+    }
+    target
+        .publish(temporary.path())
         .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     Ok(serde_json::json!({"saved": true}))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{Read, Write};
-
-    #[tokio::test]
-    async fn reports_the_engine_error_envelope_message() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("error listener");
-        let address = listener.local_addr().expect("error address");
-        let sender = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().expect("error connection");
-            let mut request = [0u8; 4096];
-            socket.read(&mut request).expect("error request");
-            let body = br#"{"code":"backup_incompatible","message":"Archive schema does not match this app."}"#;
-            write!(socket, "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("error headers");
-            socket.write_all(body).expect("error body");
-        });
-        let response = transfer_client()
-            .expect("error client")
-            .get(format!("http://{address}/restore"))
-            .send()
-            .await
-            .expect("error response");
-        assert_eq!(
-            response_json(response).await.expect_err("restore refused"),
-            "Archive schema does not match this app."
-        );
-        sender.join().expect("error sender");
-    }
-
-    #[tokio::test]
-    async fn generated_large_transfer_has_bounded_buffers_and_verified_bytes() {
-        let length = std::env::var("PW_BACKUP_TRANSFER_STRESS_BYTES")
-            .map(|value| value.parse::<u64>().expect("stress byte count"))
-            .unwrap_or(8 << 20);
-        assert!(length > 0 && length <= archive_limit());
-        let dir = crate::test_support::TempDir::new("backup-scale");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("previous backup");
-        let mut block = vec![0u8; BUFFER_BYTES];
-        let mut state = 0xa17d_8f20_d497_730bu64;
-        for byte in &mut block {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            *byte = state as u8;
-        }
-        let mut hash = Sha256::new();
-        let mut remaining = length;
-        while remaining > 0 {
-            let count = remaining.min(block.len() as u64) as usize;
-            hash.update(&block[..count]);
-            remaining -= count as u64;
-        }
-        let expected = hex::encode(hash.finalize());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("scale listener");
-        let address = listener.local_addr().expect("scale address");
-        let digest_header = expected.clone();
-        let sender = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().expect("scale accept");
-            let mut request = [0u8; 4096];
-            socket.read(&mut request).expect("scale request");
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nX-Backup-SHA256: {digest_header}\r\nConnection: close\r\n\r\n").expect("scale headers");
-            let mut remaining = length;
-            while remaining > 0 {
-                let count = remaining.min(block.len() as u64) as usize;
-                socket.write_all(&block[..count]).expect("scale body");
-                remaining -= count as u64;
-            }
-        });
-        let started = Instant::now();
-        let response = transfer_client()
-            .expect("scale client")
-            .get(format!("http://{address}/archive"))
-            .send()
-            .await
-            .expect("scale response");
-        receive_archive(response, &target, &dir, |phase, count, _| {
-            if phase == "saving" {
-                assert_eq!(count, length);
-                assert_eq!(
-                    std::fs::read(&target).expect("old backup before commit"),
-                    b"previous"
-                );
-            }
-        })
-        .await
-        .expect("scale save");
-        sender.join().expect("scale sender");
-        assert_eq!(
-            std::fs::metadata(&target).expect("saved metadata").len(),
-            length
-        );
-        let mut file = std::fs::File::open(&target).expect("saved archive");
-        let mut digest = Sha256::new();
-        let mut buffer = [0u8; BUFFER_BYTES];
-        loop {
-            let count = file.read(&mut buffer).expect("verify bytes");
-            if count == 0 {
-                break;
-            }
-            digest.update(&buffer[..count]);
-        }
-        assert_eq!(hex::encode(digest.finalize()), expected);
-        assert_eq!(
-            std::fs::read_dir(&dir).expect("no temporary files").count(),
-            2
-        );
-        if let Ok(report) = std::env::var("PW_BACKUP_TRANSFER_REPORT") {
-            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-            assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
-            let peak_bytes = if cfg!(target_os = "macos") {
-                usage.ru_maxrss as u64
-            } else {
-                usage.ru_maxrss as u64 * 1024
-            };
-            std::fs::write(report, serde_json::to_vec_pretty(&serde_json::json!({
-                "bytes": length, "seconds_including_readback": started.elapsed().as_secs_f64(),
-                "process_peak_resident_bytes": peak_bytes, "fixture_buffer_bytes": BUFFER_BYTES,
-                "sha256": expected, "integrity_verified": true, "old_destination_preserved_until_commit": true
-            })).expect("serialize report")).expect("write measurement");
-            if length >= 1 << 30 {
-                assert!(
-                    peak_bytes < 512 << 20,
-                    "large transfer used {peak_bytes} resident bytes"
-                );
-            }
-        }
-    }
-
-    /// Serves body after the headers; with a hold, only once the hold is released or dropped.
-    fn server(length: u64, body: Vec<u8>, hold: Option<std::sync::mpsc::Receiver<()>>) -> String {
-        let digest = hex::encode(Sha256::digest(&body));
-        server_with_digest(length, body, hold, digest)
-    }
-
-    fn server_with_digest(
-        length: u64,
-        body: Vec<u8>,
-        hold: Option<std::sync::mpsc::Receiver<()>>,
-        digest: String,
-    ) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fixture");
-        let address = listener.local_addr().expect("fixture address");
-        std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().expect("accept fixture");
-            let mut request = [0u8; 4096];
-            let _ = socket.read(&mut request);
-            let _ = write!(
-                socket,
-                "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nX-Backup-SHA256: {digest}\r\nConnection: close\r\n\r\n"
-            );
-            if let Some(hold) = hold {
-                let _ = hold.recv();
-            }
-            for chunk in body.chunks(BUFFER_BYTES) {
-                if socket.write_all(chunk).is_err() {
-                    break;
-                }
-            }
-        });
-        format!("http://{address}/archive")
-    }
-
-    async fn response(
-        length: u64,
-        body: Vec<u8>,
-        hold: Option<std::sync::mpsc::Receiver<()>>,
-    ) -> reqwest::Response {
-        transfer_client()
-            .expect("fixture client")
-            .get(server(length, body, hold))
-            .send()
-            .await
-            .expect("fixture response")
-    }
-
-    #[tokio::test]
-    async fn streamed_archive_replaces_destination_only_when_complete() {
-        let dir = crate::test_support::TempDir::new("backup-stream");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let body = vec![0x5a; 4 << 20];
-        let response = response(body.len() as u64, body.clone(), None).await;
-        let mut saved = false;
-        receive_archive(response, &target, &dir, |phase, count, total| {
-            if phase == "saving" {
-                assert_eq!(count, body.len() as u64);
-                assert_eq!(total, Some(count));
-                assert_eq!(
-                    std::fs::read(&target).expect("prior still present"),
-                    b"previous"
-                );
-                saved = true;
-            }
-        })
-        .await
-        .expect("save archive");
-        assert!(saved);
-        assert_eq!(std::fs::read(&target).expect("complete archive"), body);
-        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
-    }
-
-    #[tokio::test]
-    async fn interrupted_download_keeps_previous_file() {
-        let dir = crate::test_support::TempDir::new("backup-truncated");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let response = response(1024, vec![0; 17], None).await;
-        receive_archive(response, &target, &dir, |_, _, _| {})
-            .await
-            .expect_err("truncation refused");
-        assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
-        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
-    }
-
-    #[tokio::test]
-    async fn corrupt_complete_download_keeps_previous_file() {
-        let dir = crate::test_support::TempDir::new("backup-integrity");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let response = transfer_client()
-            .expect("integrity client")
-            .get(server_with_digest(
-                17,
-                vec![1; 17],
-                None,
-                "0".repeat(64),
-            ))
-            .send()
-            .await
-            .expect("integrity response");
-        assert!(matches!(
-            receive_archive(response, &target, &dir, |_, _, _| {})
-                .await
-                .expect_err("digest mismatch"),
-            ReceiveArchiveError::IntegrityMismatch
-        ));
-        assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
-        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
-    }
-
-    #[tokio::test]
-    async fn cancelled_download_removes_partial_file() {
-        let dir = crate::test_support::TempDir::new("backup-cancelled");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let (release, hold) = std::sync::mpsc::channel();
-        let response = response(1024, vec![0; 1024], Some(hold)).await;
-        let mut receiving = Box::pin(receive_archive(response, &target, &dir, |_, _, _| {}));
-        // The body is held, so the download is in flight once its partial file exists.
-        let partial = async {
-            while !std::fs::read_dir(&dir).expect("directory").any(|entry| {
-                let name = entry.expect("entry").file_name();
-                let name = name.to_string_lossy();
-                name.starts_with(".backup-") && name.ends_with(".tmp")
-            }) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        tokio::select! {
-            result = &mut receiving => panic!("completed before cancellation: {result:?}"),
-            _ = partial => {},
-        }
-        // Dropping the download is its cancellation.
-        drop(receiving);
-        drop(release);
-        assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
-        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
-    }
-
-    #[tokio::test]
-    async fn oversized_archive_is_rejected_before_creating_a_file() {
-        let dir = crate::test_support::TempDir::new("backup-size");
-        let response = response(archive_limit() + 1, vec![], None).await;
-        receive_archive(response, &dir.join("backup.zip"), &dir, |_, _, _| {})
-            .await
-            .expect_err("size cap");
-        assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 0);
-    }
-
-    fn fast_policy() -> crate::http_transport::retry::RetryPolicy {
-        crate::http_transport::retry::RetryPolicy {
-            max_attempts: 4,
-            base_delay: Duration::from_millis(5),
-            max_delay: Duration::from_millis(20),
-            jitter: false,
-        }
-    }
-
-    #[tokio::test]
-    async fn download_retries_503_and_mid_stream_truncation_preserving_bearer_auth() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let dir = crate::test_support::TempDir::new("backup-retry-recover");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let body = vec![0x3c; 2048];
-        let digest = hex::encode(Sha256::digest(&body));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let hits_server = hits.clone();
-        let body_server = body.clone();
-        let server = tokio::spawn(async move {
-            for attempt in 1..=3 {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                hits_server.fetch_add(1, Ordering::SeqCst);
-                let mut req = [0u8; 2048];
-                let n = socket.read(&mut req).await.unwrap();
-                let request_text = String::from_utf8_lossy(&req[..n]);
-                assert!(
-                    request_text.contains("authorization: Bearer secret-token")
-                        || request_text.contains("Authorization: Bearer secret-token"),
-                    "missing bearer token on attempt {attempt}: {request_text}"
-                );
-                match attempt {
-                    1 => {
-                        let msg = br#"{"message":"Engine busy"}"#;
-                        let header = format!(
-                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            msg.len()
-                        );
-                        let _ = socket.write_all(header.as_bytes()).await;
-                        let _ = socket.write_all(msg).await;
-                    }
-                    2 => {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-Backup-SHA256: {digest}\r\nConnection: close\r\n\r\n",
-                            body_server.len()
-                        );
-                        let _ = socket.write_all(header.as_bytes()).await;
-                        let _ = socket.write_all(&body_server[..128]).await;
-                    }
-                    _ => {
-                        let header = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nX-Backup-SHA256: {digest}\r\nConnection: close\r\n\r\n",
-                            body_server.len()
-                        );
-                        let _ = socket.write_all(header.as_bytes()).await;
-                        let _ = socket.write_all(&body_server).await;
-                    }
-                }
-            }
-        });
-        let client = transfer_client().expect("retry client");
-        let result = download_archive_with_policy(
-            &client,
-            &format!("http://{addr}/v1/backup"),
-            "secret-token",
-            &target,
-            &dir,
-            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
-            fast_policy(),
-            |_, _, _| {},
-        )
-        .await
-        .expect("recovers after 503 and short read");
-        assert_eq!(result, serde_json::json!({"saved": true}));
-        assert_eq!(hits.load(Ordering::SeqCst), 3);
-        assert_eq!(std::fs::read(&target).unwrap(), body);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn download_fails_fast_on_409_and_checksum_mismatch() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        // 409 Conflict fails fast on attempt 1.
-        let dir = crate::test_support::TempDir::new("backup-409");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let hits_server = hits.clone();
-        let server = tokio::spawn(async move {
-            if let Ok((mut socket, _)) = listener.accept().await {
-                hits_server.fetch_add(1, Ordering::SeqCst);
-                let mut req = [0u8; 1024];
-                let _ = socket.read(&mut req).await;
-                let msg = br#"{"message":"Backup locked"}"#;
-                let header = format!(
-                    "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    msg.len()
-                );
-                let _ = socket.write_all(header.as_bytes()).await;
-                let _ = socket.write_all(msg).await;
-            }
-        });
-        let client = transfer_client().expect("409 client");
-        let err = download_archive_with_policy(
-            &client,
-            &format!("http://{addr}/v1/backup"),
-            "secret-token",
-            &target,
-            &dir,
-            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
-            fast_policy(),
-            |_, _, _| {},
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err, "Backup locked");
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
-        server.await.unwrap();
-
-        // Checksum mismatch never retries.
-        let dir = crate::test_support::TempDir::new("backup-bad-digest");
-        let target = dir.join("backup.zip");
-        std::fs::write(&target, b"previous").expect("seed previous");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let hits_server = hits.clone();
-        let server = tokio::spawn(async move {
-            if let Ok((mut socket, _)) = listener.accept().await {
-                hits_server.fetch_add(1, Ordering::SeqCst);
-                let mut req = [0u8; 1024];
-                let _ = socket.read(&mut req).await;
-                let wrong_digest = "0".repeat(64);
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nX-Backup-SHA256: {wrong_digest}\r\nConnection: close\r\n\r\n"
-                );
-                let _ = socket.write_all(header.as_bytes()).await;
-                let _ = socket.write_all(&[1u8; 16]).await;
-            }
-        });
-        let client = transfer_client().expect("digest client");
-        let err = download_archive_with_policy(
-            &client,
-            &format!("http://{addr}/v1/backup"),
-            "secret-token",
-            &target,
-            &dir,
-            tokio::time::Instant::now() + crate::test_support::NO_DEADLINE,
-            fast_policy(),
-            |_, _, _| {},
-        )
-        .await
-        .unwrap_err();
-        assert!(err.contains("integrity"));
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(std::fs::read(&target).unwrap(), b"previous");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
-        server.await.unwrap();
-    }
-}
+mod tests;

@@ -97,13 +97,11 @@ func TestAnalyzeMediumRepoDirsOnly(t *testing.T) {
 	if brief.FileCount <= 50 || brief.FileCount > 500 {
 		t.Fatalf("FileCount = %d want medium tier", brief.FileCount)
 	}
-	for _, name := range brief.Layout.TopLevel {
-		if !stringsHasSuffix(name, "/") {
-			t.Fatalf("medium top-level entry %q is not a dir", name)
-		}
+	if len(brief.Layout.Files) != 0 {
+		t.Fatalf("Layout.Files = %v want empty for medium tier", brief.Layout.Files)
 	}
-	if contains(brief.Layout.TopLevel, "README.md") {
-		t.Fatalf("medium tier promoted root file: %v", brief.Layout.TopLevel)
+	if len(brief.Layout.TopLevel) != 1 || brief.Layout.TopLevel[0] != "pkg/" {
+		t.Fatalf("Layout.TopLevel = %v want [pkg/]", brief.Layout.TopLevel)
 	}
 }
 
@@ -136,10 +134,6 @@ func contains(items []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func stringsHasSuffix(s, suffix string) bool {
-	return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix
 }
 
 func itoa(n int) string {

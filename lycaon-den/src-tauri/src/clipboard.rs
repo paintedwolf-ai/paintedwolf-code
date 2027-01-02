@@ -7,7 +7,7 @@ mod service;
 mod secret;
 #[cfg(target_os = "macos")]
 mod secret_macos;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 mod secret_windows;
 #[cfg(target_os = "linux")]
 mod secret_linux;

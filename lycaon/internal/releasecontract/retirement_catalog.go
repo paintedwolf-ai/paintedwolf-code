@@ -2,9 +2,7 @@ package releasecontract
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"path"
 	"reflect"
 	"regexp"
@@ -69,16 +67,7 @@ func (s *retirementSuccessors) UnmarshalJSON(raw []byte) error {
 }
 
 func decodeStrict(raw []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("retirement catalog must contain one JSON document")
-	}
-	return nil
+	return DecodeStrictUniqueJSON(raw, target)
 }
 
 func parseRetirements(raw []byte) (vocabularyRetirements, error) {

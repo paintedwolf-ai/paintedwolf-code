@@ -103,6 +103,29 @@ def _verify_claimed_resync(
     return None
 
 
+def _can_injectively_match_ops(observed_ops: list[str], logged_ops: list[str]) -> bool:
+    """Return True iff each observed op can match a distinct compatible logged occurrence."""
+    if len(observed_ops) > len(logged_ops):
+        return False
+    adj: list[list[int]] = [
+        [j for j, lop in enumerate(logged_ops) if op in COMPATIBLE_FEED_OPS.get(lop, {lop})]
+        for op in observed_ops
+    ]
+    match_to_obs: dict[int, int] = {}
+
+    def _augment(u: int, visited: set[int]) -> bool:
+        for v in adj[u]:
+            if v in visited:
+                continue
+            visited.add(v)
+            if v not in match_to_obs or _augment(match_to_obs[v], visited):
+                match_to_obs[v] = u
+                return True
+        return False
+
+    return all(_augment(i, set()) for i in range(len(observed_ops)))
+
+
 def check_change_feed(
     write_log: WriteLog,
     answer: ProductFeedAnswer,
@@ -115,6 +138,7 @@ def check_change_feed(
 
     logged_counts: Counter[tuple[str, str]] = Counter()
     logged_ops: dict[tuple[str, str], set[str]] = {}
+    logged_op_lists: dict[tuple[str, str], list[str]] = {}
     logged_first_seq: dict[tuple[str, str], int] = {}
     logged_last_seq: dict[tuple[str, str], int] = {}
 
@@ -125,6 +149,7 @@ def check_change_feed(
         for k in keys:
             logged_counts[k] += 1
             logged_ops.setdefault(k, set()).add(entry.op)
+            logged_op_lists.setdefault(k, []).append(entry.op)
             if k not in logged_first_seq:
                 logged_first_seq[k] = entry.seq
             logged_last_seq[k] = entry.seq
@@ -139,6 +164,18 @@ def check_change_feed(
         for (r, p), c in sorted(observed_counts.items())
         if (r, p) in logged_counts and c > logged_counts[(r, p)]
     ]
+    observed_ops_by_key: dict[tuple[str, str], list[str]] = {}
+    for ev in answer.events:
+        if answer.claims_operation or ev.op:
+            observed_ops_by_key.setdefault((ev.root_id, ev.path), []).append(ev.op)
+    for key, obs_ops in sorted(observed_ops_by_key.items()):
+        if key not in logged_op_lists:
+            continue
+        if not _can_injectively_match_ops(obs_ops, logged_op_lists[key]):
+            r, p = key
+            wrong.append(
+                f"unmatched_op_occurrence:{r}:{p} observed={obs_ops} logged={logged_op_lists[key]}"
+            )
 
     seen_effects: set[str] = set()
     prev_max_seq = 0

@@ -57,7 +57,12 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 	}
 	bindingSessionID := strings.TrimSpace(sess.ID)
 	if sess.IsWorkerChild() {
-		bindingSessionID = sessiontree.RootID(ctx, m.store, bindingSessionID)
+		// A worker the spawn has not created yet has a parent but no ID.
+		rootID, err := sessiontree.ResolveRoot(ctx, m.store, strings.TrimSpace(sess.ParentSessionID))
+		if err != nil {
+			return project.Binding{}, false, err
+		}
+		bindingSessionID = rootID
 	}
 	return m.bindingFor(ctx, bindingSessionID)
 }

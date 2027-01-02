@@ -90,6 +90,7 @@ export type InvariantRunResult = {
   i6Violations: string[];
   i6Observations: number;
   i7Exclusions: Set<I7ExclusionReason>;
+  injectedTransientApplied: boolean;
   leaseObservations: number;
   finalOffset: number;
   finalTail: number;
@@ -578,7 +579,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
         carriedDuringTransient = false;
       }
     }
-    if (opts.injectedTransient && !injectedApplied && frame === opts.injectedTransient.frame) {
+    if (opts.injectedTransient && !injectedApplied && frame >= opts.injectedTransient.frame) {
       injectedApplied = true;
       const target = rows[opts.injectedTransient.rowIndex % rows.length]!;
       injectedRow = target;
@@ -880,6 +881,7 @@ export async function runScrollportSequence(opts: RunOptions): Promise<Invariant
       i6Violations,
       i6Observations,
       i7Exclusions,
+      injectedTransientApplied: injectedApplied,
       leaseObservations,
       finalOffset: viewport.scrollTop,
       finalTail: motion.extent.tailOffsetY(),

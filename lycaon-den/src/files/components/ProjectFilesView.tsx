@@ -8,7 +8,8 @@ import { createFilesWorkspacePresentation } from "./files-workspace-presentation
 import { bindFilesCommands } from "../commands/files-command-bindings.ts";
 import { createFilesTabMeasurements } from "../tabs/files-tab-measurements.ts";
 import { createFilesTabDrag } from "../tabs/files-tab-drag.ts";
-import { createFileRestoration } from "../history/file-restoration-commands.ts";
+import { createFileRestoration, FILE_REVERT_FAILURE, revertFailureMessage } from "../history/file-restoration-commands.ts";
+import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { FilesNavigationPane } from "./FilesNavigationPane.tsx";
 import { Show, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -254,7 +255,13 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 onSelectEntry={setSelectedEntry}
                 agentPresenceForPath={agentPresenceForPath}
                 onOpenFile={openFile}
-                onRevertFile={(rootId, path) => void runFileRevert(rootId, path)}
+                onRevertFile={(rootId, path, origin) => {
+                  void runFileRevert(rootId, path, origin).catch((error: unknown) => {
+                    const message = revertFailureMessage(error);
+                    setSaveError(message);
+                    reportSurfaceFailure(FILE_REVERT_FAILURE, error, props.projectId, message);
+                  });
+                }}
                 createEntry={createEntry}
                 renaming={renaming()}
                 onCommitRename={commitRename}

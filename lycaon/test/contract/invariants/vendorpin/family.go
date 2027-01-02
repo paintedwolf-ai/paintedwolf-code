@@ -31,6 +31,8 @@ var Family = invariants.Family{Name: "vendor-pin", Invariants: []invariants.Inva
 	{Name: "scan-rule-trees-hold-only-regular-files", Claim: "Vendored rule trees contain only directories and regular files without nested Git metadata.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleTreesHoldOnlyRegularFiles},
 	{Name: "scan-rule-files-are-tracked", Claim: "Git tracks every vendored rule file as an ordinary file.", Anchors: []invariants.Anchor{invariants.Dir(rulesDir + "/vendor")}, Check: scanRuleFilesAreTracked},
 	{Name: "zxcvbn-passwords-are-pinned", Claim: "Password dictionary provenance names a pinned HTTPS source, tree digest and included paths.", Anchors: []invariants.Anchor{invariants.Decl("config", "SecretMintProvenance")}, Check: zxcvbnPasswordsArePinned},
+	{Name: "third-party-copies-are-recorded", Claim: "Every folder and patch below third_party has one ledger entry that names its release, and every entry has its folder and patches.", Anchors: []invariants.Anchor{invariants.File(thirdPartyLedger)}, Check: thirdPartyCopiesAreRecorded},
+	{Name: "third-party-copies-are-release-plus-patch", Claim: "Taking our patches back from a folder below third_party leaves exactly the recorded release files; the MLX archives and patches match their own pins.", Anchors: []invariants.Anchor{invariants.File(thirdPartyLedger)}, Check: thirdPartyCopiesAreReleasePlusPatch},
 }}
 
 var (
@@ -70,33 +72,39 @@ func vendors(r *invariants.Run) []vendor {
 }
 
 // pinned reports what a vendoring ledger entry lacks: an immutable commit,
-// the digest of the tree it produced, an https upstream, include paths.
-func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream string, include []string, script string) {
+// the digest of the tree it produced, an https upstream.
+func pinned(r *invariants.Run, site snib.InputSite, commit, tree, upstream, script string) {
 	if !commitSHA.MatchString(commit) {
-		r.ReportInput(site, "%s: commit %q is not a 40-hex SHA; a ref alone is whatever upstream pushed last", site.Key, commit)
+		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: commit %q is not a 40-hex SHA; a ref alone is whatever upstream pushed last", site.Key, commit)
 	}
 	if !treeSHA.MatchString(tree) {
-		r.ReportInput(site, "%s: tree_sha256 %q is not a 64-hex digest; run %s", site.Key, tree, script)
+		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: tree_sha256 %q is not a 64-hex digest; run %s", site.Key, tree, script)
 	}
 	if !strings.HasPrefix(upstream, "https://") {
-		r.ReportInput(site, "%s: upstream %q is not https", site.Key, upstream)
+		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: upstream %q is not https", site.Key, upstream)
 	}
+}
+
+func includesPaths(r *invariants.Run, site snib.InputSite, include []string) {
 	if len(include) == 0 {
-		r.ReportInput(site, "%s: no include paths", site.Key)
+		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s: no include paths", site.Key)
 	}
 }
 
 func scanRuleVendorsArePinned(r *invariants.Run) {
 	for _, v := range vendors(r) {
-		pinned(r, v.site, v.Commit, v.TreeSHA256, v.Upstream, v.Include, "scripts/vendor-scan-rules.sh --only "+v.ID)
+		pinned(r, v.site, v.Commit, v.TreeSHA256, v.Upstream, "scripts/vendor-scan-rules.sh --only "+v.ID)
+		includesPaths(r, v.site, v.Include)
 		if len(v.Paths) == 0 {
-			r.ReportInput(v.site, "%s: no paths entries", v.ID)
+			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation",
+
+				// A catalog with local fixes records the patch set and what ships, so the
+				// vendor check tells a hand-edited rule from a patched one offline.
+				Key: v.site.Key}, "%s: no paths entries", v.ID)
 		}
 	}
 }
 
-// A catalog with local fixes records the patch set and what ships, so the
-// vendor check tells a hand-edited rule from a patched one offline.
 func scanRulePatchesArePinned(r *invariants.Run) {
 	for _, v := range vendors(r) {
 		patches, err := filepath.Glob(r.Path(rulesDir + "/patches/" + v.ID + "/*.patch"))
@@ -104,34 +112,49 @@ func scanRulePatchesArePinned(r *invariants.Run) {
 		patched := len(patches) > 0
 		switch {
 		case !patched && (v.PatchSHA256 != "" || v.VendoredSHA256 != ""):
-			r.ReportInput(v.site, "%s: has no patches but pins patch_sha256 or vendored_sha256; run scripts/vendor-scan-rules.sh --only %s", v.ID, v.ID)
+			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key}, "%s: has no patches but pins patch_sha256 or vendored_sha256; run scripts/vendor-scan-rules.sh --only %s", v.ID, v.ID)
 		case patched && !treeSHA.MatchString(v.PatchSHA256):
-			r.ReportInput(v.site, "%s: carries patches but patch_sha256 %q is not a 64-hex digest", v.ID, v.PatchSHA256)
+			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key}, "%s: carries patches but patch_sha256 %q is not a 64-hex digest", v.ID, v.PatchSHA256)
 		case patched && !treeSHA.MatchString(v.VendoredSHA256):
-			r.ReportInput(v.site, "%s: carries patches but vendored_sha256 %q is not a 64-hex digest", v.ID, v.VendoredSHA256)
+			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key}, "%s: carries patches but vendored_sha256 %q is not a 64-hex digest", v.ID, v.VendoredSHA256)
 		case patched && v.VendoredSHA256 == v.TreeSHA256:
-			r.ReportInput(v.site, "%s: vendored_sha256 equals tree_sha256; its patches change nothing", v.ID)
+			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key}, "%s: vendored_sha256 equals tree_sha256; its patches change nothing", v.ID)
 		}
 	}
 }
 
-// A vendored catalog holds rule YAML, or the gate runs without it.
+// A vendored catalog holds rule YAML with actual rules, or the gate runs without it.
 func scanRuleVendorsCarryRuleFiles(r *invariants.Run) {
 	for _, v := range vendors(r) {
-		// paths entries are relative to rules/, so a catalog lives at
-		// rules/<id> or rules/vendor/<id>.
-		dir := rulesDir + "/" + v.ID
-		if _, err := os.Stat(r.Path(dir)); err != nil {
-			dir = rulesDir + "/vendor/" + v.ID
-		}
-		count := 0
-		for _, e := range r.Entries(dir) {
-			if e.Mode.IsRegular() && (strings.HasSuffix(e.Rel, ".yaml") || strings.HasSuffix(e.Rel, ".yml")) {
-				count++
+		for _, relPath := range v.Paths {
+			target := rulesDir + "/" + strings.TrimPrefix(filepath.ToSlash(relPath), "/")
+			info, err := os.Stat(r.Path(target))
+			if err != nil {
+				r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key + ":" + relPath}, "%s: paths entry %q is missing", v.ID, relPath)
+				continue
 			}
-		}
-		if count == 0 {
-			r.ReportInput(v.site, "%s: the vendored catalog holds no rule YAML", v.ID)
+			var yamlFiles []string
+			if info.IsDir() {
+				for _, e := range r.Entries(target) {
+					if e.Mode.IsRegular() && (strings.HasSuffix(e.Rel, ".yaml") || strings.HasSuffix(e.Rel, ".yml")) {
+						yamlFiles = append(yamlFiles, e.Rel)
+					}
+				}
+			} else if info.Mode().IsRegular() && (strings.HasSuffix(target, ".yaml") || strings.HasSuffix(target, ".yml")) {
+				yamlFiles = append(yamlFiles, target)
+			}
+			ruleCount := 0
+			for _, f := range yamlFiles {
+				var doc struct {
+					Rules []any `yaml:"rules"`
+				}
+				if err := yaml.Unmarshal(r.Bytes(f), &doc); err == nil && len(doc.Rules) > 0 {
+					ruleCount += len(doc.Rules)
+				}
+			}
+			if ruleCount == 0 {
+				r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key + ":" + relPath}, "%s: paths entry %q holds no rule YAML with rules", v.ID, relPath)
+			}
 		}
 	}
 }
@@ -142,11 +165,11 @@ func scanRuleTreesHoldOnlyRegularFiles(r *invariants.Run) {
 	for _, e := range r.Entries(rulesDir + "/vendor") {
 		switch {
 		case strings.HasSuffix(e.Rel, "/.git") || strings.Contains(e.Rel, "/.git/"):
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: "git"}, "%s: a vendored tree holds .git", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: "git"}, invariants.ID{Call: "check", Finding: "violation", Key: "git"}, "%s: a vendored tree holds .git", e.Rel)
 		case e.Mode&fs.ModeSymlink != 0:
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: "symlink"}, "%s: a vendored tree holds a symlink", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: "symlink"}, invariants.ID{Call: "check", Finding: "violation", Key: "symlink"}, "%s: a vendored tree holds a symlink", e.Rel)
 		case !e.Mode.IsDir() && !e.Mode.IsRegular():
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: "mode"}, "%s: a vendored tree holds a non-regular file", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: "mode"}, invariants.ID{Call: "check", Finding: "violation", Key: "mode"}, "%s: a vendored tree holds a non-regular file", e.Rel)
 		}
 	}
 }
@@ -157,14 +180,14 @@ func scanRuleFilesAreTracked(r *invariants.Run) {
 	tracked := map[string]bool{}
 	for _, g := range r.GitFiles(rulesDir + "/vendor") {
 		if g.Mode == "160000" {
-			r.ReportInput(snib.InputSite{File: g.Rel, Key: "submodule"}, "%s is a submodule pointer, not vendored files", g.Rel)
+			r.ReportInput(snib.InputSite{File: g.Rel, Key: "submodule"}, invariants.ID{Call: "check", Finding: "violation", Key: "submodule"}, "%s is a submodule pointer, not vendored files", g.Rel)
 			continue
 		}
 		tracked[g.Rel] = true
 	}
 	for _, e := range r.Entries(rulesDir + "/vendor") {
 		if e.Mode.IsRegular() && !tracked[e.Rel] {
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: "untracked"}, "%s is vendored on disk but not tracked; a clone would miss it", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: "untracked"}, invariants.ID{Call: "check", Finding: "violation", Key: "untracked"}, "%s is vendored on disk but not tracked; a clone would miss it", e.Rel)
 		}
 	}
 }
@@ -186,6 +209,7 @@ func zxcvbnPasswordsArePinned(r *invariants.Run) {
 	rows := vendorSites(r, secretLedger, &file)
 	for i, v := range file.Vendors {
 		site := snib.InputSite{File: secretLedger, Line: rows[i].Line, Key: v.ID}
-		pinned(r, site, v.Commit, v.TreeSHA256, v.Upstream, v.Include, "scripts/vendor-zxcvbn-passwords.sh")
+		pinned(r, site, v.Commit, v.TreeSHA256, v.Upstream, "scripts/vendor-zxcvbn-passwords.sh")
+		includesPaths(r, site, v.Include)
 	}
 }

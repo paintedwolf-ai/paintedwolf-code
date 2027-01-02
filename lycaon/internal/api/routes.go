@@ -273,6 +273,7 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationAssessProjectRemoval, s.Admin.Project.Removal.HandleAssessProjectRemoval)
 	s.registerV1Operation(r, operationCreateProjectRemoval, s.Admin.Project.Removal.HandleCreateProjectRemoval)
 	s.registerV1Operation(r, operationGetProjectRemoval, s.Admin.Project.Removal.HandleGetProjectRemoval)
+	s.registerV1Operation(r, operationCancelProjectRemoval, s.Admin.Project.Removal.HandleCancelProjectRemoval)
 	s.registerV1Operation(r, operationListProjectArtifacts, s.Routes.Artifacts.HandleListProjectArtifacts)
 	s.registerV1Operation(r, operationDeleteProjectArtifact, s.Routes.Artifacts.HandleDeleteProjectArtifact)
 	s.registerV1Operation(r, operationListProjectSecretIgnores, s.Admin.Project.Secrets.HandleListSecretIgnores)
@@ -394,6 +395,7 @@ func (s *Server) registerScanRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationReplaceScannerSlot, s.Admin.Scan.HandleReplaceScannerSlot)
 	s.registerV1Operation(r, operationUpdateScanner, s.Admin.Scan.HandleUpdateScanner)
 	s.registerV1Operation(r, operationUpdateProjectScanner, s.Admin.Scan.HandleUpdateProjectScanner)
+	s.registerV1Operation(r, operationDeleteProjectScanners, s.Admin.Scan.HandleDeleteProjectScanners)
 	s.registerV1Operation(r, operationDeleteScanner, s.Admin.Scan.HandleDeleteScanner)
 }
 
@@ -489,6 +491,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationUpdateLimitsSettings, s.Admin.Settings.HandleUpdateLimits)
 	s.registerV1Operation(r, operationGetReviewSettings, s.Admin.Settings.HandleGetReview)
 	s.registerV1Operation(r, operationUpdateReviewSettings, s.Admin.Settings.HandleUpdateReview)
+	s.registerV1Operation(r, operationSkipReviewPath, s.Admin.Settings.HandleSkipReviewPath)
 	s.registerV1Operation(r, operationGetFileSummariesSettings, s.Admin.Settings.HandleGetFileSummariesSettings)
 	s.registerV1Operation(r, operationUpdateFileSummariesSettings, s.Admin.Settings.HandleUpdateFileSummariesSettings)
 	s.registerV1Operation(r, operationGetPowerSettings, s.Admin.Settings.HandleGetPowerSettings)

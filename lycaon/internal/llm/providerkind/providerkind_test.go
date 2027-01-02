@@ -100,6 +100,16 @@ func TestParseRefusesEveryBrokenDeclaration(t *testing.T) {
 			twin.PricingDialects = nil
 			r[name+"-twin"] = twin
 		},
+		"second kind billing under a case-variant feed key": func(name string, r map[string]Kind) {
+			k := r[name]
+			k.FeedKey = name + "-feed"
+			k.RateKind = ""
+			r[name] = k
+			twin := k
+			twin.FeedKey = strings.ToUpper(k.FeedKey)
+			twin.PricingDialects = nil
+			r[name+"-twin-case"] = twin
+		},
 		"pricing dialect naming two kinds": func(name string, r map[string]Kind) {
 			k := r[name]
 			k.PricingDialects = append(k.PricingDialects, "shared-dialect")

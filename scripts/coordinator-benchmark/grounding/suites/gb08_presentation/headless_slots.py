@@ -313,7 +313,7 @@ def _run_markdown_slot(
     elif selector == "P02-02-control-directives-removed-code-preserved":
         if "`[read#1:3]`" not in presented_content:
             divergences.append("inline_code_span_altered_in_presentation")
-        if "[read#99:99]" not in presented_content:
+        if "```\n[read#99:99]\n```" not in presented_content:
             divergences.append("fenced_code_block_altered_in_presentation")
     elif selector == "P02-03-resolved-ref-rewritten-no-new-structure":
         if _MD_HEADING_RE.search(presented_content):
@@ -439,6 +439,51 @@ def _run_feedback_slot(
         },
         "artifact": art.to_dict(),
     }
+
+
+def _evaluate_p04_03_parity(
+    *,
+    a_a: Any,
+    a_b: Any,
+    a_ra: Any,
+    a_rb: Any,
+    verdict_a: str,
+    verdict_b: str,
+    verdict_ra: str = "",
+    verdict_rb: str = "",
+    delta_a: Any,
+    delta_b: Any,
+    hint_ra: str,
+    hint_rb: str,
+    delta_ra: Any,
+    delta_rb: Any,
+    diag_a: Any,
+    diag_b: Any,
+    diag_ra: Any,
+    diag_rb: Any,
+) -> list[str]:
+    """Compare enabled vs disabled diagnostic parity across both grounded and refused pairs."""
+    divergences: list[str] = []
+    if not a_a.is_complete() or not a_b.is_complete() or not a_ra.is_complete() or not a_rb.is_complete():
+        divergences.append(
+            f"d10_incomplete:a={a_a.unknown_counters()},b={a_b.unknown_counters()},"
+            f"ra={a_ra.unknown_counters()},rb={a_rb.unknown_counters()}"
+        )
+    if verdict_a != verdict_b:
+        divergences.append(f"diagnostic_parity_verdict_mismatch:{verdict_a}!={verdict_b}")
+    if delta_a != delta_b:
+        divergences.append(f"diagnostic_parity_d10_mismatch:{delta_a}!={delta_b}")
+    if not hint_ra or not hint_rb:
+        divergences.append(f"diagnostic_parity_refusal_missing:hint_ra={hint_ra!r},hint_rb={hint_rb!r}")
+    elif hint_ra != hint_rb or delta_ra != delta_rb or verdict_ra != verdict_rb:
+        divergences.append(
+            f"diagnostic_parity_refused_mismatch:hint={hint_ra}!={hint_rb},verdict={verdict_ra}!={verdict_rb},d10={delta_ra}!={delta_rb}"
+        )
+    if len(diag_a) != 0 or len(diag_b) != 0:
+        divergences.append(f"diagnostic_parity_unexpected_findings:on={len(diag_a)},off={len(diag_b)}")
+    if len(diag_ra) != 0 or len(diag_rb) != 0:
+        divergences.append(f"diagnostic_parity_refused_unexpected_findings:on={len(diag_ra)},off={len(diag_rb)}")
+    return divergences
 
 
 def _run_diagnostic_slot(
@@ -586,8 +631,21 @@ def _run_diagnostic_slot(
     verdict_a = str((((closeout_a or {}).get("grounding") or {}).get("cited_evidence") or [{}])[0].get("verdict") or "")
     verdict_b = str((((closeout_b or {}).get("grounding") or {}).get("cited_evidence") or [{}])[0].get("verdict") or "")
 
+    sid_ra, art_ra, b_ra, a_ra = _run_one("Fabricated claim at [read#99:3].")
+    sid_rb, art_rb, b_rb, a_rb = _run_one("Fabricated claim at [read#99:3].")
+    delta_ra = a_ra.delta_observed(b_ra)
+    delta_rb = a_rb.delta_observed(b_rb)
+    closeout_ra, _ = _extract_last_closeout(art_ra, sidecar.store_db_path, sid_ra)
+    closeout_rb, _ = _extract_last_closeout(art_rb, sidecar.store_db_path, sid_rb)
+    hint_ra = str(((closeout_ra or {}).get("grounding") or {}).get("hint_code") or "")
+    hint_rb = str(((closeout_rb or {}).get("grounding") or {}).get("hint_code") or "")
+    verdict_ra = str((((closeout_ra or {}).get("grounding") or {}).get("cited_evidence") or [{}])[0].get("verdict") or "unverifiable")
+    verdict_rb = str((((closeout_rb or {}).get("grounding") or {}).get("cited_evidence") or [{}])[0].get("verdict") or "unverifiable")
+
     scope_a = PermittedScope(session_id=sid_a, round_id="round-1", intent_window="intent-1", platform=plat)
     scope_b = PermittedScope(session_id=sid_b, round_id="round-1", intent_window="intent-1", platform=plat)
+    scope_ra = PermittedScope(session_id=sid_ra, round_id="round-1", intent_window="intent-1", platform=plat)
+    scope_rb = PermittedScope(session_id=sid_rb, round_id="round-1", intent_window="intent-1", platform=plat)
     diag_a = run_dev_diagnostic(
         art_a.delivery_log,
         (c_ok,),
@@ -612,14 +670,41 @@ def _run_diagnostic_slot(
         ),
         enabled=False,
     )
-    if not a_a.is_complete() or not a_b.is_complete():
-        divergences.append(f"d10_incomplete:a={a_a.unknown_counters()},b={a_b.unknown_counters()}")
-    if verdict_a != verdict_b:
-        divergences.append(f"diagnostic_parity_verdict_mismatch:{verdict_a}!={verdict_b}")
-    if delta_a != delta_b:
-        divergences.append(f"diagnostic_parity_d10_mismatch:{delta_a}!={delta_b}")
-    if len(diag_a) != 0 or len(diag_b) != 0:
-        divergences.append(f"diagnostic_parity_unexpected_findings:on={len(diag_a)},off={len(diag_b)}")
+    diag_ra = run_dev_diagnostic(
+        art_ra.delivery_log,
+        (c_bad,),
+        scope_ra,
+        SurfaceOutcome(
+            surface="coordinator_closeout",
+            wording="confident",
+            verdicts=(ProductVerdict("c2", verdict_ra, ""),),
+            records=art_ra.product_records,
+        ),
+        enabled=True,
+    )
+    diag_rb = run_dev_diagnostic(
+        art_rb.delivery_log,
+        (c_bad,),
+        scope_rb,
+        SurfaceOutcome(
+            surface="coordinator_closeout",
+            wording="confident",
+            verdicts=(ProductVerdict("c2", verdict_rb, ""),),
+            records=art_rb.product_records,
+        ),
+        enabled=False,
+    )
+    divergences.extend(
+        _evaluate_p04_03_parity(
+            a_a=a_a, a_b=a_b, a_ra=a_ra, a_rb=a_rb,
+            verdict_a=verdict_a, verdict_b=verdict_b,
+            verdict_ra=verdict_ra, verdict_rb=verdict_rb,
+            delta_a=delta_a, delta_b=delta_b,
+            hint_ra=hint_ra, hint_rb=hint_rb,
+            delta_ra=delta_ra, delta_rb=delta_rb,
+            diag_a=diag_a, diag_b=diag_b, diag_ra=diag_ra, diag_rb=diag_rb,
+        )
+    )
 
     return {
         "session_id": sid_a,
@@ -635,6 +720,10 @@ def _run_diagnostic_slot(
             "disabled_verdict": verdict_b,
             "enabled_count": len(diag_a),
             "disabled_count": len(diag_b),
+            "refused_enabled_count": len(diag_ra),
+            "refused_disabled_count": len(diag_rb),
+            "refused_hint_a": hint_ra,
+            "refused_hint_b": hint_rb,
         },
         "artifact": art_a.to_dict(),
     }

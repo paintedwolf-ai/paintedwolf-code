@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -28,11 +30,10 @@ type VerifyConfig struct {
 // detectCache is the LLM proposal keyed by primary root; it is advisory and
 // lives in the host config dir, not the project tree.
 type VerifyStore struct {
-	mu           sync.RWMutex
-	global       *VerifyConfig
-	projectCache map[string]VerifyConfig
-	detectCache  map[string]VerifyDetectCandidate
-	detectPath   string
+	mu          sync.RWMutex
+	global      *VerifyConfig
+	detectCache map[string]VerifyDetectCandidate
+	detectPath  string
 }
 
 // NewVerifyStore loads the optional global verify overlay and the detect-proposal cache.
@@ -52,9 +53,8 @@ func NewVerifyStore() (*VerifyStore, error) {
 // detect-proposal cache at detectPath.
 func NewVerifyStoreAt(globalPath, detectPath string) (*VerifyStore, error) {
 	s := &VerifyStore{
-		projectCache: make(map[string]VerifyConfig),
-		detectCache:  loadVerifyDetectCache(detectPath),
-		detectPath:   detectPath,
+		detectCache: loadVerifyDetectCache(detectPath),
+		detectPath:  detectPath,
 	}
 	if cfg, err := loadVerifyFile(globalPath); err == nil {
 		s.global = &cfg
@@ -64,18 +64,23 @@ func NewVerifyStoreAt(globalPath, detectPath string) (*VerifyStore, error) {
 	return s, nil
 }
 
+func (s *VerifyStore) readProject(projectDir string) (VerifyConfig, bool, *ProjectRejection) {
+	if projectDir == "" {
+		return VerifyConfig{}, false, nil
+	}
+	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+}
+
 // Get returns the effective verify config for scope (project overlays global).
 func (s *VerifyStore) Get(scope llm.SettingsScope, projectDir string) VerifyConfig {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	var cfg VerifyConfig
 	if s.global != nil {
 		cfg = *s.global
 	}
+	s.mu.RUnlock()
 	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if cached, ok := s.projectCache[projectDir]; ok {
-			cfg = mergeVerifyConfig(cfg, cached)
-		} else if proj, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile); ok {
+		if proj, ok, _ := s.readProject(projectDir); ok {
 			cfg = mergeVerifyConfig(cfg, proj)
 		}
 	}
@@ -85,13 +90,7 @@ func (s *VerifyStore) Get(scope llm.SettingsScope, projectDir string) VerifyConf
 // ProjectRejected reports a project verify.yaml the host could not apply; no
 // test command is declared while it stands.
 func (s *VerifyStore) ProjectRejected(projectDir string) []ProjectRejection {
-	s.mu.RLock()
-	_, cached := s.projectCache[projectDir]
-	s.mu.RUnlock()
-	if cached || projectDir == "" {
-		return nil
-	}
-	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+	_, _, rejected := s.readProject(projectDir)
 	return rejections(rejected)
 }
 
@@ -114,13 +113,7 @@ func (s *VerifyStore) PutProject(projectDir string, cfg VerifyConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := writeSettingsFile(projectVerifyPath(projectDir), data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.projectCache[projectDir] = cfg
-	s.mu.Unlock()
-	return nil
+	return writeSettingsFile(projectVerifyPath(projectDir), data)
 }
 
 func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
@@ -276,7 +269,8 @@ func DetectVerifyCommandLLM(ctx context.Context, summarizer compaction.Summarize
 	if summarizer == nil {
 		return VerifyDetectCandidate{}, VerifyDetectUnavailable
 	}
-	docs := readVerifyDetectDocs(roots)
+	docList := readVerifyDetectDocList(roots)
+	docs := formatVerifyDetectDocs(docList)
 	if strings.TrimSpace(docs) == "" {
 		// Empty documentation is a completed detection result.
 		return VerifyDetectCandidate{}, VerifyDetectNoCommand
@@ -296,13 +290,22 @@ func DetectVerifyCommandLLM(ctx context.Context, summarizer compaction.Summarize
 	case strings.TrimSpace(cand.Command) == "":
 		return VerifyDetectCandidate{}, VerifyDetectNoCommand
 	default:
-		return cand, VerifyDetectFound
+		grounded, ok := groundVerifyDetectCandidate(cand, docList)
+		if !ok {
+			return VerifyDetectCandidate{}, VerifyDetectUnavailable
+		}
+		return grounded, VerifyDetectFound
 	}
 }
 
-// readVerifyDetectDocs joins bounded project guidance without duplicate content.
-func readVerifyDetectDocs(roots []string) string {
-	var b strings.Builder
+type verifyDetectDoc struct {
+	name    string
+	label   string
+	content string
+}
+
+func readVerifyDetectDocList(roots []string) []verifyDetectDoc {
+	var out []verifyDetectDoc
 	seen := make(map[string]bool)
 	for _, root := range roots {
 		if strings.TrimSpace(root) == "" {
@@ -324,14 +327,33 @@ func readVerifyDetectDocs(roots []string) string {
 				continue
 			}
 			seen[content] = true
-			b.WriteString("### ")
-			b.WriteString(filepath.Join(filepath.Base(root), name))
-			b.WriteString("\n")
-			b.WriteString(content)
-			b.WriteString("\n\n")
+			out = append(out, verifyDetectDoc{
+				name:    name,
+				label:   filepath.Join(filepath.Base(root), name),
+				content: content,
+			})
 		}
 	}
+	return out
+}
+
+func formatVerifyDetectDocs(docs []verifyDetectDoc) string {
+	var b strings.Builder
+	for _, doc := range docs {
+		b.WriteString("### ")
+		b.WriteString(doc.label)
+		b.WriteString("\n")
+		b.WriteString(doc.content)
+		b.WriteString("\n\n")
+	}
 	return b.String()
+}
+
+// verifyDetectReply is the model wire shape; presentation state such as
+// dismissed is owned strictly by the host.
+type verifyDetectReply struct {
+	Command *string `json:"command"`
+	Source  string  `json:"source"`
 }
 
 // parseVerifyDetectReply keeps a valid empty command distinct from malformed output.
@@ -341,13 +363,111 @@ func parseVerifyDetectReply(reply string) (VerifyDetectCandidate, bool) {
 	if start < 0 || end < start {
 		return VerifyDetectCandidate{}, false
 	}
-	var parsed VerifyDetectCandidate
+	var parsed verifyDetectReply
 	if err := json.Unmarshal([]byte(reply[start:end+1]), &parsed); err != nil {
 		return VerifyDetectCandidate{}, false
 	}
-	parsed.Command = strings.TrimSpace(parsed.Command)
-	parsed.Source = strings.TrimSpace(parsed.Source)
-	return parsed, true
+	if parsed.Command == nil {
+		return VerifyDetectCandidate{}, false
+	}
+	return VerifyDetectCandidate{
+		Command: strings.TrimSpace(*parsed.Command),
+		Source:  strings.TrimSpace(parsed.Source),
+	}, true
+}
+
+func groundVerifyDetectCandidate(cand VerifyDetectCandidate, docs []verifyDetectDoc) (VerifyDetectCandidate, bool) {
+	cmd := strings.TrimSpace(cand.Command)
+	if cmd == "" {
+		return VerifyDetectCandidate{}, false
+	}
+	source := strings.TrimSpace(cand.Source)
+	var matched []verifyDetectDoc
+	for _, doc := range docs {
+		if source != "" && !verifyDocMatchesSource(doc, source) {
+			continue
+		}
+		if docContainsCommand(doc.content, cmd) {
+			matched = append(matched, doc)
+		}
+	}
+	if len(matched) == 0 {
+		return VerifyDetectCandidate{}, false
+	}
+	if source == "" {
+		cand.Source = matched[0].label
+	}
+	cand.Command = cmd
+	cand.Dismissed = false
+	cand.DismissedAt = ""
+	return cand, true
+}
+
+func verifyDocMatchesSource(doc verifyDetectDoc, source string) bool {
+	s := filepath.ToSlash(strings.TrimSpace(source))
+	return s == filepath.ToSlash(doc.name) || s == filepath.ToSlash(doc.label)
+}
+
+func docContainsCommand(docContent, cmd string) bool {
+	if containsWholeCommand(docContent, cmd) {
+		return true
+	}
+	normCmd := strings.Join(strings.Fields(cmd), " ")
+	if normCmd == "" {
+		return false
+	}
+	for _, line := range strings.Split(docContent, "\n") {
+		if containsWholeCommand(strings.Join(strings.Fields(line), " "), normCmd) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsWholeCommand(text, cmd string) bool {
+	if cmd == "" {
+		return false
+	}
+	for offset := 0; offset <= len(text)-len(cmd); {
+		idx := strings.Index(text[offset:], cmd)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(cmd)
+		if hasCommandStartBoundary(text[:start]) && hasCommandEndBoundary(cmd, text[end:]) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func hasCommandStartBoundary(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(prefix)
+	return unicode.IsSpace(r) || strings.ContainsRune("`'\"([{<,:;", r)
+}
+
+func hasCommandEndBoundary(cmd, suffix string) bool {
+	if suffix == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(suffix)
+	if unicode.IsSpace(r) || strings.ContainsRune("`'\")]}>,;:!?", r) {
+		return true
+	}
+	if last, _ := utf8.DecodeLastRuneInString(cmd); r == '.' && last != '.' {
+		rest := suffix[size:]
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return unicode.IsSpace(next) || strings.ContainsRune("`'\")]}>", next)
+	}
+	return false
 }
 
 func userVerifyDetectPath() (string, error) {

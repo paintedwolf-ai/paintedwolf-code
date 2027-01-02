@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
@@ -72,7 +73,7 @@ func (m batch7StubCheckpointManager) RequestCheckpoint(
 ) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: "batch7-cp-1",
-		Status:       hitl.DecisionStatusPending,
+		Status:       api.CheckpointStatusPending,
 	}, nil
 }
 
@@ -157,7 +158,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execDirectIPNoRuntime.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -179,7 +180,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			continue
 		}
 		exec := newBatch7Executor(t)
-		final := &hitl.CheckpointResponse{Status: hitl.DecisionStatus(status)}
+		final := &hitl.CheckpointResponse{Status: api.CheckpointStatus(status)}
 		if status == api.CheckpointStatusRejected {
 			final.ResolvedBy = authzledger.ResolvedByHuman
 		}
@@ -198,6 +199,20 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses.record(t, string(status), err, code, decision, source)
 	}
 
+	t.Run("direct_ip with networking turned off", func(t *testing.T) {
+		admissiontest.Enable(t)
+		t.Setenv("LYCAON_SANDBOX", "")
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+		exec := newBatch7Executor(t)
+		exec.Approvals.SetCheckpointManager(ctx, batch7StubCheckpointManager{},
+			batch7StubApprovalGate{result: &hitl.ApprovalResult{}})
+		t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
+		_, err := exec.Invoke(ctx, "command", directIPArgs, baseTC)
+		witnesses.record(t, "networking turned off", err, policycode.SandboxDirectIpDenied.String(),
+			"field github.com/lycaon/lycaon/internal/hitl.Contained.Egress",
+			rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: rejectCarrier})
+	})
+
 	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 	if mkErr != nil {
 		t.Fatalf("mktemp socket dir: %v", mkErr)
@@ -214,7 +229,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -236,7 +251,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execPreparedStale.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status: api.CheckpointStatusRejected,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
@@ -265,7 +280,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execCombinedNonHuman.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByPolicy,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
@@ -285,7 +300,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execCombinedHuman.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status:     hitl.DecisionStatusRejected,
+			Status:     api.CheckpointStatusRejected,
 			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},

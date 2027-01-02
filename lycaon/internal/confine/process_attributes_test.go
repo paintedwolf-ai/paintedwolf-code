@@ -3,7 +3,9 @@
 package confine_test
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -53,9 +55,23 @@ func TestHelperAppliesProcessAttributesToTheTarget(t *testing.T) {
 			if !strings.Contains(strings.Join(command.Args, " "), "--resource-limit nofile="+strconv.FormatUint(tc.attributes.Limits[0].Soft, 10)) {
 				t.Fatalf("helper argv lacks the limit: %v", command.Args)
 			}
-			out, _ := command.Output()
+			out, err := command.Output()
 			if string(out) != tc.want {
 				t.Fatalf("target output %q, want %q", out, tc.want)
+			}
+			if tc.attributes.IgnoreHangup {
+				if err != nil {
+					t.Fatalf("ignored hangup exited with error: %v", err)
+				}
+			} else {
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) {
+					t.Fatalf("expected hangup termination error, got %v", err)
+				}
+				ws, ok := exitErr.Sys().(syscall.WaitStatus)
+				if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGHUP {
+					t.Fatalf("expected SIGHUP termination, got exit=%v waitStatus=%v", exitErr, ws)
+				}
 			}
 		})
 	}

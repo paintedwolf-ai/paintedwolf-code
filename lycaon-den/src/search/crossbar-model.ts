@@ -12,6 +12,7 @@ import {
   filterToken,
   queryFilterOccurrences,
 } from "./search-query-model.ts";
+import { scanSearchQuery } from "./search-query-syntax.ts";
 import {
   SEARCH_RESULT_TYPES,
   SEARCH_RESULT_TYPE_BY_ID,
@@ -280,14 +281,12 @@ export function cycleCrossbarMode(
   return CROSSBAR_MODES[next] ?? "everything";
 }
 
-/** Matches only declared query fields. */
-const DSL_FIELD_TOKEN = new RegExp(
-  `(?:^|\\s)(?:${DSL_FIELD_ALLOWLIST.join("|")}):`,
-  "i",
-);
+const CROSSBAR_DSL_FIELDS = new Set<string>(DSL_FIELD_ALLOWLIST);
 
 export function queryLooksLikeDsl(query: string): boolean {
-  return DSL_FIELD_TOKEN.test(query.trim());
+  return scanSearchQuery(query.trim(), CROSSBAR_DSL_FIELDS).some(
+    (token) => token.kind === "filter",
+  );
 }
 
 export function isFileHit(hit: SearchHit): boolean {

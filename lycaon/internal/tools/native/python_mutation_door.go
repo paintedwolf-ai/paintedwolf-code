@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -77,7 +78,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
-		Mode:        newFileMode(req.Mode),
+		Mode:        newEntryMode(req.Mode),
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
@@ -208,11 +209,39 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
-	if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+	from := d.mutationTargetFor(root, req.Source.RelPath)
+	to := d.mutationTargetFor(root, req.Target.RelPath)
+	sameFile := false
+	caseOnlySameFile := false
+	srcInfo, srcErr := os.Lstat(from.Abs)
+	dstInfo, dstErr := os.Lstat(to.Abs)
+	if srcErr == nil && dstErr == nil && os.SameFile(srcInfo, dstInfo) {
+		sameFile = true
+	}
+	if strings.EqualFold(req.Source.RelPath, req.Target.RelPath) && req.Source.RelPath != req.Target.RelPath {
+		if sameFile || os.IsNotExist(dstErr) {
+			caseOnlySameFile = true
+		}
+	}
+	if !caseOnlySameFile {
+		if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
 	}
 
 	if req.HasModifiedBytes {
+		if sameFile || caseOnlySameFile {
+			if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+			return d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
+				Target:       req.Target,
+				BaseRevision: req.SourceBaseRevision,
+				Bytes:        req.Bytes,
+				Mode:         req.Mode,
+				Create:       false,
+			})
+		}
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
 			Target:       req.Target,
 			BaseRevision: req.TargetBaseRevision,
@@ -239,10 +268,18 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	from := d.mutationTargetFor(root, req.Source.RelPath)
-	to := d.mutationTargetFor(root, req.Target.RelPath)
 	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
+	}
+	if req.Mode.IsDir() {
+		return pythondocuments.PublishResult{
+			CommittedRevision: pythondocuments.DocumentRevision{
+				RootID:           req.Target.RootID,
+				Branch:           req.Target.Branch,
+				DocumentRevision: "dir:moved",
+				BackingIdentity:  req.SourceBaseRevision.BackingIdentity,
+			},
+		}, nil
 	}
 	f, err := fseffect.OpenRead(to.Location)
 	if err != nil {
@@ -271,12 +308,8 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	mode := req.Mode
-	if mode == 0 {
-		mode = 0o755
-	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
+	if _, err := mkdirAgentPathWithUmask(ctx, d.tctx, target, newEntryMode(req.Mode)); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
@@ -381,7 +414,28 @@ func checkLocationRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	f, err := fseffect.OpenRead(fseffect.Location{Root: rootDir, Rel: rel})

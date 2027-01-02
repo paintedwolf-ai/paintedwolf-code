@@ -25,13 +25,14 @@ func (s *Reports) blockedRunReport(ctx context.Context, run *wire.WorkflowRun, m
 	if err != nil || repair == nil || repair.State != runstate.ReviewRepairBlocked || repair.Snapshot == nil {
 		return report.ReportInput{}, false, err
 	}
+	projectName, roots := s.reportProject(ctx, run.ProjectID)
 	input := report.ReportInput{
 		ReportHeader: report.ReportHeader{
 			Kind:        report.BlockedReviewSnapshot,
 			Title:       manifest.Name,
 			Headline:    "Review incomplete",
 			RunID:       run.ID,
-			Project:     s.reportProjectLabel(ctx, run.ProjectID),
+			Project:     projectName,
 			StartedAt:   reportStartedAt(run),
 			CompletedAt: repair.UpdatedAt.Format(time.RFC3339),
 			Workflow:    &report.ReportWorkflow{ID: run.WorkflowID, Version: run.WorkflowVersion},
@@ -112,7 +113,7 @@ func (s *Reports) blockedRunReport(ctx context.Context, run *wire.WorkflowRun, m
 		account.coverage = append(account.coverage, report.ReportCoverageItem{Subject: phase.ActivityLabel, Status: status, Detail: "Required reviewers: " + strings.Join(phase.ReviewLoop.RequiredAgents, ", ")})
 	}
 	input.Coverage, input.Gaps, input.Checks, input.Inventory = account.coverage, account.gaps, account.checks, account.inventory
-	input.ScanRows, input.ScanRules, input.Scan, input.HeadSHA = summarizeScans(scans)
+	input.ScanRows, input.ScanRules, input.Scan, input.HeadSHA = summarizeScans(scans, roots)
 	if repair.CoverageFacts != nil {
 		input.CoverageFacts = repair.CoverageFacts
 	}

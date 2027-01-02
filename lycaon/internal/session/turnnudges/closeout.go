@@ -50,6 +50,9 @@ func (m *Service) renderBinding(
 	if stem == "" {
 		return promptloop.HostNudge{}
 	}
+	if requireFullCopy && !reader.Valid() {
+		return promptloop.HostNudge{}
+	}
 	if text, isHint, found := resolved.RenderHint(); isHint {
 		if requireFullCopy && !found {
 			return promptloop.HostNudge{}
@@ -63,9 +66,6 @@ func (m *Service) renderBinding(
 		}
 	}
 	if requireFullCopy {
-		if !reader.Valid() {
-			return promptloop.HostNudge{}
-		}
 		rendered, err := m.renderKick(ctx, reader, stem, data)
 		if err != nil || strings.TrimSpace(rendered) == "" {
 			return promptloop.HostNudge{}

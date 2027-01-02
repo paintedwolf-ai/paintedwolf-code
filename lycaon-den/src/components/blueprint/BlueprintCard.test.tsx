@@ -1,7 +1,7 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
-import type { BlueprintMeta } from "../../api/types.ts";
+import type { BlueprintMeta, BlueprintTask } from "../../api/types.ts";
 import { blueprintCardViewFromMeta } from "../../blueprint/blueprint-card-view.ts";
 import { BlueprintCard } from "./BlueprintCard.tsx";
 
@@ -21,6 +21,10 @@ function meta(overrides: Partial<BlueprintMeta> = {}): BlueprintMeta {
   };
 }
 
+const DEFAULT_TASKS: readonly BlueprintTask[] = [
+  { id: "plan-1", title: "Worker leg", files: ["**/*"], default: true },
+];
+
 function renderCard(
   planMeta: BlueprintMeta = meta(),
   content: string = "## Goal\n\nShip it",
@@ -38,6 +42,7 @@ function renderCard(
       view={blueprintCardViewFromMeta(planMeta)}
       blueprintName={planMeta.blueprint_title}
       content={content}
+      tasks={DEFAULT_TASKS}
       loading={false}
       warning={null}
       choiceTransitions={[
@@ -175,6 +180,32 @@ describe("BlueprintCard", () => {
     screen.getByTestId("blueprint-card-toggle").click();
     flush();
     expect(screen.getByTestId("blueprint-card-body")).toBeTruthy();
+  });
+
+  it("keeps a decided card folded when its text arrives", () => {
+    const [content, setContent] = createSignal<string | null>(null);
+    const view = blueprintCardViewFromMeta(meta({
+      status: "approved", phase: "building", can_approve: false, collapsed: true, show_actions: false,
+    }));
+    render(() => (
+      <BlueprintCard
+        anchorId="m-blueprint"
+        view={view}
+        blueprintName="Plan"
+        content={content()}
+        tasks={DEFAULT_TASKS}
+        loading={content() === null}
+        warning={null}
+        onRevise={vi.fn()}
+        onOpen={vi.fn()}
+      />
+    ));
+    flush(() => setContent("## Goal\n\nBravo"));
+    expect(screen.queryByTestId("blueprint-card-body")).toBeNull();
+    expect(screen.queryByTestId("blueprint-approve")).toBeNull();
+    screen.getByTestId("blueprint-card-toggle").click();
+    flush();
+    expect(screen.getByTestId("blueprint-card-body").textContent).toContain("Bravo");
   });
 
   // A stub carries nothing beyond the title row, so there is nothing to toggle.

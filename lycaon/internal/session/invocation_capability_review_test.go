@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -79,7 +80,7 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 			c.afterApproval()
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusPending}, nil
 }
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
@@ -702,7 +703,7 @@ func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, re
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, req)
 	id := fmt.Sprintf("cp-%d", len(c.requests))
-	resp := &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}
+	resp := &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusPending}
 	c.states[id] = resp
 	return resp, nil
 }
@@ -719,7 +720,7 @@ func (c *controllablePendingCheckpoints) PollCheckpoint(_ context.Context, check
 		cp := *resp
 		return &cp, nil
 	}
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: api.CheckpointStatusRejected}, nil
 }
 
 func (c *controllablePendingCheckpoints) pollCount(checkpointID string) int {
@@ -791,7 +792,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		res := <-done
@@ -834,7 +835,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			t.Fatalf("equivalent Authorize minted duplicate card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
+			Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman,
 		})
 		res := <-done
 		if res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialUserDeclined {
@@ -878,7 +879,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("directory-creation vs write-only checkpoints = %d, want 2 distinct cards", cp.count())
 		}
 		cp.resolve("cp-2", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -920,7 +921,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("ReviewPathRefusals minted duplicate over pending Authorize: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -945,7 +946,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 				}}},
 			},
 		})
-		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: "expired"})
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: "expired"})
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
@@ -963,7 +964,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			t.Fatalf("expired review was not replaced: checkpoints = %d, want 2", cp.count())
 		}
 		cp.resolve("cp-2", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -976,62 +977,69 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 		filePath := filepath.Join(outsideDir, "mod.zip")
-		entered := make(chan struct{}, 1)
-		release := make(chan struct{})
-		cp.onRequest = func(_ hitl.CheckpointRequest) {
+		synctest.Test(t, func(t *testing.T) {
+			entered := make(chan struct{}, 1)
+			release := make(chan struct{})
+			cp.onRequest = func(_ hitl.CheckpointRequest) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			reviewDone := make(chan struct{})
+			go func() {
+				defer close(reviewDone)
+				broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+					SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+						SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
+						ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+					},
+					ActionID: "action-1",
+					Observation: confine.Observation{
+						Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
+						Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
+							Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+							Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
+						}}},
+					},
+				})
+			}()
+			testutil.Receive(t, "first review enters RequestCheckpoint", entered)
+			authDone := make(chan command.SandboxWriteRootResult, 1)
+			go func() {
+				res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
+					ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+					ProposedWriteRoot: filePath,
+				})
+				if err != nil {
+					t.Errorf("Authorize error: %v", err)
+				}
+				authDone <- res
+			}()
+			// Wait until Authorize is durably blocked on the in-flight first review
+			// reservation before releasing the first review.
+			synctest.Wait()
 			select {
-			case entered <- struct{}{}:
+			case res := <-authDone:
+				t.Fatalf("Authorize finished before overlapping ReviewPathRefusals released: %+v", res)
 			default:
 			}
-			<-release
-		}
-		reviewDone := make(chan struct{})
-		go func() {
-			defer close(reviewDone)
-			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
-				SandboxWriteRootAsk: command.SandboxWriteRootAsk{
-					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
-					ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				},
-				ActionID: "action-1",
-				Observation: confine.Observation{
-					Applied: true, TerminationReason: "exited", FailedStages: []string{"download"},
-					Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{{
-						Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
-						Recovery: confine.RecoverWriteRoot, Target: filepath.Join(outsideDir, "mod.zip"), Count: 1,
-					}}},
-				},
-			})
-		}()
-		<-entered
-		authStarted := make(chan struct{})
-		authDone := make(chan command.SandboxWriteRootResult, 1)
-		go func() {
-			close(authStarted)
-			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
-				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
-				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: filePath,
-			})
-			if err != nil {
-				t.Errorf("Authorize error: %v", err)
+			close(release)
+			testutil.AwaitClosed(t, "ReviewPathRefusals completes", reviewDone)
+			testutil.WaitFor(t, "overlapping authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+			if cp.count() != 1 {
+				t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
 			}
-			authDone <- res
-		}()
-		<-authStarted
-		close(release)
-		<-reviewDone
-		testutil.WaitFor(t, "overlapping authorize polls cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
-		if cp.count() != 1 {
-			t.Fatalf("overlapping publication minted %d cards, want 1", cp.count())
-		}
-		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
-			Result: &hitl.DecisionResult{Approved: true},
+			cp.resolve("cp-1", &hitl.CheckpointResponse{
+				Status: api.CheckpointStatusApproved,
+				Result: &hitl.DecisionResult{Approved: true},
+			})
+			if res := testutil.Receive(t, "joined overlapping Authorize completes", authDone); !res.Authorized {
+				t.Fatalf("joined overlapping Authorize = %+v, want Authorized=true", res)
+			}
 		})
-		if res := <-authDone; !res.Authorized {
-			t.Fatalf("joined overlapping Authorize = %+v, want Authorized=true", res)
-		}
 	})
 
 	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
@@ -1071,7 +1079,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			t.Fatalf("transient PollCheckpoint error discarded live card: checkpoints = %d, want 1", cp.count())
 		}
 		cp.resolve("cp-1", &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
+			Status: api.CheckpointStatusApproved,
 			Result: &hitl.DecisionResult{Approved: true},
 		})
 		if res := <-done; !res.Authorized {
@@ -1160,8 +1168,8 @@ func TestPendingPathRefusalReviewSingleUseIsolation(t *testing.T) {
 		if cp.count() != 2 {
 			t.Fatalf("distinct single-use call-2 did not get its own card: checkpoints = %d, want 2", cp.count())
 		}
-		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
-		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
+		cp.resolve("cp-1", &hitl.CheckpointResponse{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}})
+		cp.resolve("cp-2", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected, ResolvedBy: authzledger.ResolvedByHuman})
 		if res1 := <-done1; !res1.Authorized {
 			t.Fatalf("call-1 = %+v, want Authorized=true", res1)
 		}

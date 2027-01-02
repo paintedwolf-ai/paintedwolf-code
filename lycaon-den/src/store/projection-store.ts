@@ -60,6 +60,7 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
   let references = 0;
   let controller: AbortController | undefined;
   let inflight: Promise<T | undefined> | undefined;
+  let settledBefore: LoadState<T> | undefined;
 
   const record: ProjectionRecord<T> = {
     state,
@@ -67,13 +68,17 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
     value: () => valueOf(state()),
     read(acquire) {
       if (disposed) return Promise.resolve(undefined);
-      if (inflight) return inflight;
+      if (inflight && !controller?.signal.aborted) return inflight;
       if (fresh) return Promise.resolve(valueOf(currentState));
-      controller = new AbortController();
-      const signal = controller.signal;
-      const requestController = controller;
+      const requestController = new AbortController();
+      controller = requestController;
+      const signal = requestController.signal;
       const attempt = revision;
-      const before = currentState;
+      const before =
+        currentState.state === "loading" && settledBefore !== undefined
+          ? settledBefore
+          : currentState;
+      settledBefore = before;
       let timedOut = false;
       const timeout = setTimeout(() => {
         timedOut = true;
@@ -93,8 +98,9 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
       });
       const run = Promise.race([request, aborted]).then(
         (value) => {
-          if (disposed || signal.aborted || revision !== attempt) return undefined;
+          if (disposed || signal.aborted || revision !== attempt || controller !== requestController) return undefined;
           fresh = true;
+          settledBefore = undefined;
           // A re-read that returns the same data keeps the displayed identity.
           const retained = valueOf(currentState);
           const next = retained !== undefined && structurallyEqual(retained, value) ? retained : value;
@@ -102,7 +108,8 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
           return next;
         },
         (error: unknown) => {
-          if (disposed || revision !== attempt) return undefined;
+          if (disposed || revision !== attempt || controller !== requestController) return undefined;
+          settledBefore = undefined;
           if (!signal.aborted || timedOut) {
             setCause(() => error);
             publishState(loadFailed(error, currentState));
@@ -132,6 +139,7 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
       if (disposed) return;
       revision++;
       fresh = true;
+      settledBefore = undefined;
       controller?.abort();
       controller = undefined;
       inflight = undefined;
@@ -153,6 +161,7 @@ function createProjectionRecord<T>(): ProjectionRecord<T> {
     dispose() {
       disposed = true;
       revision++;
+      settledBefore = undefined;
       controller?.abort();
       inflight = undefined;
     },

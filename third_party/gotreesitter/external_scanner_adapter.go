@@ -139,6 +139,12 @@ func (a *externalScannerOrderAdapter) Scan(payload any, lexer *ExternalLexer, va
 	a.mapValidSymbols(validSymbols, sourceValid)
 	ok := a.inner.Scan(innerPayload, lexer, sourceValid)
 	if !ok {
+		if lexer != nil && lexer.hasResult {
+			if !a.mapResultSymbol(lexer, sourceValid) {
+				lexer.resultSymbol = 0
+				lexer.hasResult = false
+			}
+		}
 		return false
 	}
 

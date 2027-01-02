@@ -160,7 +160,7 @@ trimming copy; nightly `scripts/ci_policy/budget_*.py` drives post-merge trackin
 Warnings measure concentration without prescribing a split. Review cohesion,
 dependencies, contracts and state lifetimes, then record a JSON decision under
 `lycaon/test/contract/maintainability-reviews/` (validated by
-`lycaon/test/contract/internal/sizebudget/review.go`). Retained warnings record
+`lycaon/test/contract/maintainability/reviews.go`). Retained warnings record
 rationale, measured ceiling, structural shape and contract fingerprints; growth
 past the ceiling or a changed contract renews review. Removed artifacts fail
 validation, renames need explicit decisions, and reviews never relax hard
@@ -186,6 +186,23 @@ field, and production imports of test support. Findings are keyed by symbol and
 compared with the change base, so deleting a function's last caller fails like
 adding a dead function. `den:knip:changes` does the same for unused Den files
 and exports. Policy is in `scripts/arch-lint-policy.json`.
+
+### Invariant evidence reporting
+
+`./task report:invariants` (local equivalent of the CI `invariant-evidence`
+artifact and step summary) reconciles live family and rule registrations across
+both invariant test binaries (`lycaon/test/contract/invariants` and
+`lycaon/test/contract/invariants/promptrender`) and all scheduled shards via
+`scripts/verification_lifecycle/invariant_evidence.py`.
+
+- **Informational only:** structural invariant evidence is reported separately
+  from runtime Go statement coverage and adds no new structural percentage gate.
+  Existing failures for rule violations or missing enrollment remain unchanged.
+- **Granularity and limits:** an unfiltered, passing `snibtest.Run` establishes
+  rule-level fixture enrollment under the verified dependency contract; a
+  filtered run, repository evaluation alone, or fixture file presence does not.
+  Multi-check rules carry no inferred per-check proof. Changed files without
+  explicit invariant scope or direct evidence are labeled `unknown`.
 
 ### The change base
 
@@ -278,7 +295,8 @@ declares the setup each selected target needs.
 Every lane enters through `./task`, captures source, runs offline after
 provisioning, and runs to the end so one round trip reports every failure. A
 cache hit never substitutes for an executed test. Sharded Go lanes place
-measured packages longest-first from the frozen nightly timing map, distribute
+measured packages longest-first from the frozen nightly timing map, counting the
+load each shard already carries from the lane's earlier phases, distribute
 unmeasured packages evenly across shards by count without inventing durations,
 and place unmeasured packages first in planned order within each shard
 (compilation can change actual launch order). Step summaries report

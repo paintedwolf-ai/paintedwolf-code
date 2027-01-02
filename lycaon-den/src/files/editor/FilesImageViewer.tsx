@@ -15,7 +15,7 @@ import {
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { createCopyFeedback } from "../../utils/clipboard.ts";
 import { copyPathMenuItems } from "../../components/copy-path-menu-items.ts";
 import { bindChromeContextMenu } from "../../components/context-menu-open.ts";
 import { BrowseSegmented } from "../../components/browse/BrowseSegmented.tsx";
@@ -31,7 +31,7 @@ import {
 } from "../../components/source/viewer-icons.tsx";
 import { formatSourceBytes } from "../../components/source/editor/source-editor-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { absolutePathForBuffer } from "../components/project-files-model.ts";
+import { copyPathForBuffer } from "./FilesEditorChrome.tsx";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
 import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
@@ -72,7 +72,8 @@ function writeZoomMode(mode: ZoomMode): void {
 
 export function FilesImageViewer(props: Props) {
   const live = useResidentLive();
-  const [copiedPath, setCopiedPath] = createSignal(false);
+  const copyFeedback = createCopyFeedback();
+  const copiedPath = copyFeedback.copied;
   const [toolbarMenu, setToolbarMenu] = createSignal<{
     anchor: ContextMenuAnchor;
   } | null>(null);
@@ -97,17 +98,11 @@ export function FilesImageViewer(props: Props) {
     ({ open, notify }) => { untrack(() => notify(open), false); },
   );
 
-  const root = () => props.roots.find((r) => r.id === props.buffer.rootId);
-  const absolutePath = (): string | undefined => {
-    const r = root();
-    return r ? absolutePathForBuffer(r.path, props.buffer.path) : undefined;
-  };
+  const resolvedCopyPath = (): string | undefined => copyPathForBuffer(props.buffer, props.roots);
 
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   let stopDrag: (() => void) | undefined;
   onCleanup(() => {
     stopDrag?.();
-    if (copiedTimer) clearTimeout(copiedTimer);
     const url = blobUrl();
     if (url) URL.revokeObjectURL(url);
   });
@@ -203,32 +198,27 @@ export function FilesImageViewer(props: Props) {
     };
   });
 
-  const flashCopied = () => {
-    setCopiedPath(true);
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
+  const copyAndFlash = (text: string, label = "path") => {
+    void copyFeedback.copy(text, { label });
   };
 
   const onCopyPath = () => {
-    const abs = absolutePath();
-    if (!abs) return;
-    void copyTextToClipboard(abs);
-    flashCopied();
+    const target = resolvedCopyPath();
+    if (!target) return;
+    copyAndFlash(target);
   };
 
   const onCopyRelativePath = () => {
-    void copyTextToClipboard(props.buffer.path);
-    flashCopied();
+    copyAndFlash(props.buffer.path);
   };
 
   const onCopyFileName = () => {
-    void copyTextToClipboard(props.buffer.name);
-    flashCopied();
+    copyAndFlash(props.buffer.name, "file name");
   };
 
   const copyMenuItems = (): ContextMenuItem[] =>
     copyPathMenuItems({
-      copyAbsolute: absolutePath() ? onCopyPath : null,
+      copyAbsolute: resolvedCopyPath() ? onCopyPath : null,
       copyRelative: onCopyRelativePath,
       copyFileName: onCopyFileName,
       absoluteTestId: "files-image-copy-path",

@@ -18,7 +18,7 @@ it("leaves IME commit and candidate navigation in the symbol filter before ordin
   const [symbolActive, setSymbolActive] = createSignal(0);
   const [rows] = createSignal<SourceSymbol[]>([{ name: "target", kind: "function", line: 7 }]);
   const [open] = createSignal(true);
-  const [status] = createSignal<"ready" | "loading" | "unavailable">("ready");
+  const [status] = createSignal<"ready" | "loading" | "stale" | "unavailable">("ready");
   const symbols = {
     symbolMenuOpen: open, symbolFilter, setSymbolFilter, symbolActive, setSymbolActive,
     symbolListId: "qualified-symbol-list", symbols: rows, symbolsStatus: status,
@@ -104,6 +104,88 @@ it("re-evaluates symbol requests cleanly on late outside-root registration and i
     await waitFor(() => expect(nav.symbolsStatus()).toBe("ready"));
     expect(nav.symbols()).toEqual([]);
     expect(list).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+  }
+});
+
+it("reports stale revision separately from an empty symbol list", async () => {
+  resetSourceSymbolsCacheForTests();
+  const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => ({
+    sha256: "sha-newer-on-disk",
+    symbols: [{ name: "movedFn", kind: "function", line: 1 }],
+    truncated: false,
+  }));
+  const client = stubClient({ listProjectSourceSymbols: list });
+  const buf = {
+    rootId: "r-stale",
+    path: "src/stale.ts",
+    baseSha256: "sha-older-in-buffer",
+    jobId: undefined,
+  } as unknown as FileBuffer;
+
+  let nav!: ReturnType<typeof createEditorSymbolNavigation>;
+  const dispose = createRoot((stop) => {
+    nav = createEditorSymbolNavigation({
+      projectId: () => "p-stale-outline",
+      sessionId: () => "session-1",
+      client: () => client,
+      buffer: () => buf,
+      live: () => true,
+      chromeReady: () => true,
+      currentView: () => undefined,
+      onSymbolJump: vi.fn(),
+    });
+    nav.observeSource();
+    return stop;
+  });
+
+  try {
+    flush();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(nav.symbolsStatus()).toBe("stale"));
+    expect(nav.symbols()).toEqual([]);
+  } finally {
+    dispose();
+  }
+});
+
+it("asks for the outline of the checkout the file was opened from", async () => {
+  resetSourceSymbolsCacheForTests();
+  const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => ({
+    sha256: "sha-linked",
+    symbols: [{ name: "linkedFn", kind: "function", line: 2 }],
+    truncated: false,
+  }));
+  const client = stubClient({ listProjectSourceSymbols: list });
+  const buf = {
+    rootId: "r-linked",
+    path: "src/linked.ts",
+    baseSha256: "sha-linked",
+    branchId: "worktree:wt-linked",
+  } as unknown as FileBuffer;
+
+  let nav!: ReturnType<typeof createEditorSymbolNavigation>;
+  const dispose = createRoot((stop) => {
+    nav = createEditorSymbolNavigation({
+      projectId: () => "p-linked-outline",
+      sessionId: () => "session-1",
+      client: () => client,
+      buffer: () => buf,
+      live: () => true,
+      chromeReady: () => true,
+      currentView: () => undefined,
+      onSymbolJump: vi.fn(),
+    });
+    nav.observeSource();
+    return stop;
+  });
+
+  try {
+    flush();
+    await waitFor(() => expect(nav.symbols()).toEqual([{ name: "linkedFn", kind: "function", line: 2 }]));
+    expect(list).toHaveBeenCalledExactlyOnceWith("p-linked-outline", "src/linked.ts",
+      expect.objectContaining({ rootId: "r-linked", worktreeId: "wt-linked" }));
   } finally {
     dispose();
   }

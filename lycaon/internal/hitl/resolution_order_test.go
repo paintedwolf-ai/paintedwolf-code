@@ -30,7 +30,7 @@ func insertOrderCheckpoint(t *testing.T, store *SQLStore, id string) StoredCheck
 	t.Helper()
 	row := StoredCheckpoint{
 		ID: id, SessionID: "session", ProjectID: testdbseed.DefaultProjectID,
-		Kind: api.CheckpointKindToolApproval, Status: DecisionStatusPending, Type: DecisionTypeApprove,
+		Kind: api.CheckpointKindToolApproval, Status: api.CheckpointStatusPending, Type: DecisionTypeApprove,
 		CreatedAt: time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC),
 	}
 	testutil.FailErr(t, "insert pending checkpoint", store.Insert(t.Context(), row))
@@ -53,7 +53,7 @@ func TestReviewDirectionFollowsResolutionOrderAcrossTimestampTies(t *testing.T) 
 				rows[0], rows[1] = rows[1], rows[0]
 			}
 			for i := range rows {
-				_, err := store.resolveCheckpoint(t.Context(), rows[i], DecisionStatusRejected, &DecisionResult{Comments: rows[i].ID}, nil, rows[i].CreatedAt, ownerAnswer(t, store), nil)
+				_, err := store.resolveCheckpoint(t.Context(), rows[i], api.CheckpointStatusRejected, &DecisionResult{Comments: rows[i].ID}, nil, rows[i].CreatedAt, ownerAnswer(t, store), nil)
 				testutil.FailErr(t, "resolve checkpoint", err)
 			}
 			intent, err := store.queries.CurrentApprovalReviewIntent(t.Context(), "session")
@@ -68,11 +68,11 @@ func TestReviewDirectionFollowsResolutionOrderAcrossTimestampTies(t *testing.T) 
 func TestResolutionOrderRollsBackAndCascadesWithCheckpoint(t *testing.T) {
 	store := resolutionOrderStore(t)
 	first := insertOrderCheckpoint(t, store, "first")
-	_, err := store.resolveCheckpoint(t.Context(), first, DecisionStatusRejected, &DecisionResult{Comments: "First direction"}, nil, first.CreatedAt, ownerAnswer(t, store), nil)
+	_, err := store.resolveCheckpoint(t.Context(), first, api.CheckpointStatusRejected, &DecisionResult{Comments: "First direction"}, nil, first.CreatedAt, ownerAnswer(t, store), nil)
 	testutil.FailErr(t, "resolve first checkpoint", err)
 	second := insertOrderCheckpoint(t, store, "second")
 	sealErr := errors.New("seal failed")
-	_, err = store.resolveCheckpoint(t.Context(), second, DecisionStatusRejected, &DecisionResult{Comments: "Second direction"}, nil, second.CreatedAt, ownerAnswer(t, store),
+	_, err = store.resolveCheckpoint(t.Context(), second, api.CheckpointStatusRejected, &DecisionResult{Comments: "Second direction"}, nil, second.CreatedAt, ownerAnswer(t, store),
 		func(*sql.Tx, StoredCheckpoint) error { return sealErr })
 	if !errors.Is(err, sealErr) {
 		t.Fatalf("resolve rollback = %v, want seal error", err)

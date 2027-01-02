@@ -208,6 +208,15 @@ func (f fakeDrafts) ReadyFiles(_ context.Context, jobID string) ([]DraftFile, er
 	return f[jobID], nil
 }
 
+const chatCheckout = "worktree:chat"
+
+func (fakeDrafts) RootBranch(_ context.Context, chat ChatRef, _ string) (string, error) {
+	if chat.SessionID != "chat" {
+		return "", nil
+	}
+	return chatCheckout, nil
+}
+
 func deliver(t *testing.T, tracker *Tracker, topic api.EventTopic, payload any) {
 	t.Helper()
 	data, err := json.Marshal(payload)
@@ -253,6 +262,9 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 		if len(drafts) != 1 {
 			t.Fatalf("drafts = %+v", drafts)
 		}
+		if drafts[0].BranchID != chatCheckout {
+			t.Fatalf("%s draft names checkout %q, want the chat's", drafts[0].State, drafts[0].BranchID)
+		}
 		return drafts[0].State
 	}
 
@@ -277,7 +289,7 @@ func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus
 		t.Fatalf("ready published %d events, want one", len(published))
 	}
 	rec.mu.Unlock()
-	if len(draft) != 1 || draft[0].State != api.AgentWorkerDraftStateReady || draft[0].Extent != api.AgentPresenceExtentRange || *draft[0].Insertions != 4 || draft[0].DocumentID != "doc-a" {
+	if len(draft) != 1 || draft[0].State != api.AgentWorkerDraftStateReady || draft[0].Extent != api.AgentPresenceExtentRange || *draft[0].Insertions != 4 || draft[0].DocumentID != "doc-a" || draft[0].BranchID != chatCheckout {
 		t.Fatalf("ready draft = %+v", draft)
 	}
 	advance := func(phase api.WorkerMergeStatus) {

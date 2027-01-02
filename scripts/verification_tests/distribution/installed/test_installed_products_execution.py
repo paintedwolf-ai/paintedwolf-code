@@ -28,7 +28,8 @@ class InstalledProductTests(unittest.TestCase):
         return {"schema_version": 1, "status": "passed", "goos": "linux", "goarch": "amd64",
                 "engine_root": binding["install_root"] + "/engine-root", "confined": True,
                 "binary": next(iter(binding["images"])), "binary_sha256": "b" * 64, "binary_bytes": 4096,
-                "cases": [{"file": file, "passed": True, "findings": 0} for file in sorted(products.SCANNER_FILES)]}
+                "cases": [{"file": file, "passed": True, "findings": count}
+                          for file, count in sorted(products.SCANNER_EXPECTED_FINDINGS.items())]}
 
     def test_scanner_requires_actual_confined_native_identity_and_all_product_cases(self):
         binding = self.binding()
@@ -40,9 +41,56 @@ class InstalledProductTests(unittest.TestCase):
             changed = {**report, field: value}
             with self.subTest(field=field), self.assertRaises(ValueError):
                 products.scanner_report(json.dumps(changed).encode(), binding)
+        contradictory = copy.deepcopy(report)
+        for entry in contradictory["cases"]:
+            if entry["file"] == "main.rs":
+                entry["findings"] = 0
+        with self.assertRaises(ValueError):
+            products.scanner_report(json.dumps(contradictory).encode(), binding)
         report["cases"][0]["passed"] = False
         with self.assertRaises(ValueError):
             products.scanner_report(json.dumps(report).encode(), binding)
+
+    def test_scanner_expected_findings_come_from_go_fixture_contract(self):
+        self.assertTrue(
+            hasattr(products, "load_scanner_expected_findings"),
+            "products.py must derive SCANNER_EXPECTED_FINDINGS from lycaon/internal/scan/installed/fixtures.go",
+        )
+        go_fixtures = Path(__file__).resolve().parents[4] / "lycaon/internal/scan/installed/fixtures.go"
+        self.assertEqual(products.SCANNER_EXPECTED_FINDINGS, products.load_scanner_expected_findings(go_fixtures))
+        with tempfile.TemporaryDirectory() as directory:
+            mutated = Path(directory) / "fixtures.go"
+            mutated.write_text(
+                go_fixtures.read_text().replace(
+                    '"opengrep:lycaon.javascript.code-injection", 2',
+                    '"", 0',
+                )
+            )
+            derived = products.load_scanner_expected_findings(mutated)
+            self.assertEqual(derived["app.vue"], 0)
+            self.assertEqual(derived["main.rs"], 1)
+
+            # A row split across two lines must not be silently skipped.
+            multiline = Path(directory) / "multiline.go"
+            multiline.write_text(
+                go_fixtures.read_text().replace(
+                    '{"app.vue", ',
+                    '{\n\t"app.vue", ',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "parse|row|fixture"):
+                products.load_scanner_expected_findings(multiline)
+
+            # A duplicate filename entry in the Go table must be refused.
+            duplicate = Path(directory) / "duplicate.go"
+            duplicate.write_text(
+                go_fixtures.read_text().replace(
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n',
+                    '\t{".semgrepignore", "ignored.vue\\n", "", 0},\n\t{"app.vue", "", "", 0},\n',
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                products.load_scanner_expected_findings(duplicate)
 
     def test_missing_driver_never_invokes_a_command_or_passes(self):
         with patch.object(products, "run") as execute:
@@ -194,3 +242,12 @@ class InstalledProductTests(unittest.TestCase):
                 run(binding, "ocr-observer", ["--list-langs"])
             self.assertEqual(captured_env["TESSDATA_PREFIX"], str(root / "engine-root/ocr/tessdata"))
             self.assertEqual(captured_env["OMP_THREAD_LIMIT"], "1")
+
+    def test_binding_with_recovery_case_input_dispatches_to_interrupted_recovery(self):
+        from scripts.linux_release.installed_cases import desktop_git_recovery, interrupted_recovery
+        binding = {"case_inputs": {"recovery": {"fixture": "ok"}}}
+        sentinel = ({"dispatched": True}, {"stdout.log": b"ok"})
+        with patch.object(interrupted_recovery, "run", return_value=sentinel) as recovery_run:
+            result = desktop_git_recovery._run_interrupted_capture_and_restore(binding)
+        self.assertEqual(result, sentinel)
+        recovery_run.assert_called_once_with(binding)

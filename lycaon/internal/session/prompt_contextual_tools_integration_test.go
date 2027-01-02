@@ -5,6 +5,7 @@ package session_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -247,13 +248,26 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 	})
 	testutil.FailErr(t, "record request receipt", err)
 	// A host restart drops the activation cache while retaining the store.
-	fixture.Mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+	ledger := turnload.NewLedger()
+	fixture.Mgr.Coordinator.Loading.SetLedger(ledger)
 	_, err = fixture.Mgr.Submissions.Prompt(t.Context(), fixture.Sess.ID, "continue after restart")
 	testutil.FailErr(t, "resume persisted session", err)
-	for _, meta := range recorder.LastRequest().Tools {
+	// Command is offered without a request too, so the request itself must survive.
+	restored := slices.ContainsFunc(ledger.Standing(fixture.Sess.ID).Tools, func(load turnload.Load) bool {
+		return load.Tool == "command" && load.Source == turnload.SourceRequested && load.Need == "run the local service"
+	})
+	if !restored {
+		t.Fatalf("restart lost the requested command: %+v", ledger.Standing(fixture.Sess.ID).Tools)
+	}
+	reqs := recorder.AllRequests()
+	if len(reqs) == 0 {
+		t.Fatal("resumed session sent no provider requests")
+	}
+	for _, meta := range reqs[0].Tools {
 		if meta.Name == "command" {
-			if len(meta.ArgsSchema) == 0 {
-				t.Fatal("restored command lacks its current argument schema")
+			props, _ := meta.ArgsSchema["properties"].(map[string]any)
+			if len(meta.ArgsSchema) == 0 || props == nil || props["command"] == nil {
+				t.Fatalf("restored command schema lacks current 'command' argument property: %+v", meta.ArgsSchema)
 			}
 			return
 		}

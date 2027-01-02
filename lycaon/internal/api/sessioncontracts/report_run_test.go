@@ -3,10 +3,12 @@ package sessioncontracts
 import (
 	"bytes"
 	"context"
+	"errors"
 	workflowrunstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/report/reporttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -297,6 +301,71 @@ func TestBlockedReviewServesItsRetainedSnapshot(t *testing.T) {
 	pause("user")
 	if _, ok, err := reports.BuildRunReportInput(t.Context(), run.ID); err != nil || ok {
 		t.Fatalf("an ordinarily paused run offered a report: ok %v err %v", ok, err)
+	}
+}
+
+// The colophon counts the worker legs that ran for this run, from the run's own
+// worker jobs: a retried leg once, a leg no worker started not at all.
+func TestRunReportCountsTheRunsWorkerLegs(t *testing.T) {
+	h := contractfixture.NewReportTestHarness(t)
+	run := h.SeedSecuritySurveyRun(t, "run_report_workforce")
+	setStatus := func(status wire.WorkflowRunStatus, completedAt *time.Time) {
+		t.Helper()
+		current, err := h.RunStore.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "get run", err)
+		current.Status, current.CompletedAt = status, completedAt
+		testutil.FailErr(t, "update run", h.RunStore.State.Update(t.Context(), current))
+	}
+	setStatus(wire.WorkflowRunStatusRunning, nil)
+
+	queue, tasks := workertest.OnDatabase(t, h.SqlDB, 10)
+	jobs := worker.NewSQLStore(h.SqlDB)
+	enqueue := func(id, agent, runID, workID string) {
+		t.Helper()
+		testutil.FailErr(t, "enqueue "+id, jobs.InsertTask(t.Context(), wire.WorkerTask{
+			ID: id, AgentType: agent, Prompt: "Review", Brief: "Review",
+			ProjectID: h.Project.ID, ParentSessionID: run.SessionID, WorkspacePath: h.WorkDir,
+			ExecutionTarget: wire.ExecutionTargetLocal, Status: wire.WorkerStatusPending,
+			WorkflowRunID: runID, WorkflowPhase: "execute", WorkflowWorkID: workID,
+		}))
+	}
+	start := func(id, agent, runID, workID string) *wire.WorkerTask {
+		t.Helper()
+		enqueue(id, agent, runID, workID)
+		claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: h.Project.ID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim "+id, err)
+		if claimed.ID != id {
+			t.Fatalf("claimed %s, want %s", claimed.ID, id)
+		}
+		return claimed
+	}
+	cancel := func(id string) {
+		t.Helper()
+		testutil.FailErr(t, "cancel "+id, queue.Cancel(t.Context(), id, &wire.WorkerResult{Status: "canceled"}))
+	}
+	first := start("leg-1-first", "security-reviewer", run.ID, "leg-1")
+	won, err := queue.Fail(t.Context(), first, errors.New("model stopped"))
+	testutil.FailErr(t, "fail first attempt", err)
+	if !won {
+		t.Fatal("first attempt lost its claim")
+	}
+	start("leg-1-second", "security-reviewer", run.ID, "leg-1")
+	start("leg-2", "security-reviewer", run.ID, "leg-2")
+	enqueue("leg-3-unstarted", "security-reviewer", run.ID, "leg-3")
+	cancel("leg-3-unstarted")
+	start("helper-stopped", "skeptic", run.ID, "")
+	cancel("helper-stopped")
+	start("outside-the-run", "path-explorer", "", "")
+
+	setStatus(wire.WorkflowRunStatusComplete, run.CompletedAt)
+	h.SeedRunReport(t, run)
+	reports := h.Srv.Admin.Workflow.Reports
+	reports.Tasks = tasks
+	input, ok, err := reports.BuildRunReportInput(t.Context(), run.ID)
+	testutil.FailErr(t, "build report", err)
+	want := []report.ReportAgentCount{{Type: "security-reviewer", Legs: 2}, {Type: "skeptic", Legs: 1}}
+	if !ok || input.Workforce == nil || !slices.Equal(input.Workforce.Agents, want) {
+		t.Fatalf("report available %v, workforce = %+v, want agents %+v", ok, input.Workforce, want)
 	}
 }
 

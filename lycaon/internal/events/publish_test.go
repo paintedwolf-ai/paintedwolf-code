@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -242,11 +243,48 @@ func TestPublisherPublishSessionOrdersConcurrentBuildsByCallNotFinish(t *testing
 	close(slow.release)
 	<-done
 
-	envelope := expectTopicAfterFlush(t, hub, ch, api.EventTopicSession)
-	var ev api.SessionEvent
-	testutil.FailErr(t, "unmarshal session event", json.Unmarshal(envelope.Data, &ev))
-	if ev.Status != api.SessionStatusIdle {
-		t.Fatalf("status = %q, want %q (stale busy build must not win)", ev.Status, api.SessionStatusIdle)
+	hub.FlushDebounced()
+	var (
+		drained    int
+		maxRev     uint64
+		maxStatus  api.SessionStatus
+		maxLastMsg string
+		idleRev    uint64
+		busyRev    uint64
+	)
+	for {
+		select {
+		case envelope := <-ch:
+			if envelope.Topic != api.EventTopicSession {
+				t.Fatalf("topic = %q, want %s", envelope.Topic, api.EventTopicSession)
+			}
+			var ev api.SessionEvent
+			testutil.FailErr(t, "unmarshal session event", json.Unmarshal(envelope.Data, &ev))
+			drained++
+			if ev.Status == api.SessionStatusIdle {
+				idleRev = envelope.EntityRevision
+			}
+			if ev.Status == api.SessionStatusBusy {
+				busyRev = envelope.EntityRevision
+			}
+			if envelope.EntityRevision >= maxRev {
+				maxRev = envelope.EntityRevision
+				maxStatus = ev.Status
+				maxLastMsg = ev.LastMessage
+			}
+		default:
+			goto doneDraining
+		}
+	}
+doneDraining:
+	if drained != 2 {
+		t.Fatalf("drained %d session envelopes, want 2 (idle edge followed by late busy edge)", drained)
+	}
+	if maxRev == 0 || maxStatus != api.SessionStatusIdle || maxLastMsg != "done" {
+		t.Fatalf("maximal-revision session state = status %q msg %q rev %d, want idle \"done\"", maxStatus, maxLastMsg, maxRev)
+	}
+	if idleRev <= busyRev {
+		t.Fatalf("idle revision %d must exceed stale busy revision %d", idleRev, busyRev)
 	}
 }
 
@@ -273,38 +311,67 @@ func (s staticBoardSource) BuildView(_ context.Context, _, _, _ string, _ api.Bo
 	return api.BoardView{Summary: s.summary}, nil
 }
 
-// A delayed board build cannot replace a newer published revision.
+// A delayed board build cannot replace a newer published revision, even when
+// the newer snapshot already flushed before the stale build finishes.
 func TestPublisherPublishBoardOrdersConcurrentBuildsByCallNotFinish(t *testing.T) {
 	hub := NewMemoryHub()
 	slow := &blockingBoardSource{release: make(chan struct{}), entered: make(chan struct{})}
 	pub := &Publisher{Hub: hub, Board: slow}
 	ctx := context.Background()
+	const project = "84a676a3-ccd2-5967-97ed-fd384c0b9003"
 
-	ch, unsub, err := hub.Subscribe(ctx, Subscription{Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003", Viewer: testutil.HostOwner()})
+	ch, unsub, err := hub.Subscribe(ctx, Subscription{Project: project, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	defer unsub()
 
-	// The slow build is called first (lower revision) and blocks mid-build.
+	// The slow build is called first (revision 1) and blocks mid-build.
 	done := make(chan struct{})
 	go func() {
-		pub.PublishBoard(ctx, "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1")
+		pub.PublishBoard(ctx, project, "sess-1")
 		close(done)
 	}()
 	<-slow.entered
 
-	// The fast build is called second (higher revision) and finishes first.
+	// The fast build is called second (revision 2) and finishes and flushes first.
 	pub.Board = staticBoardSource{summary: "fresh"}
-	pub.PublishBoard(ctx, "84a676a3-ccd2-5967-97ed-fd384c0b9003", "sess-1")
-
-	// Release the stale build after the fresh revision publishes.
-	close(slow.release)
-	<-done
+	pub.PublishBoard(ctx, project, "sess-1")
 
 	envelope := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
 	var ev api.BoardEvent
-	testutil.FailErr(t, "unmarshal board event", json.Unmarshal(envelope.Data, &ev))
-	if ev.Snapshot.Summary != "fresh" {
-		t.Fatalf("summary = %q, want %q (stale late build must not win)", ev.Snapshot.Summary, "fresh")
+	testutil.FailErr(t, "unmarshal fresh board event", json.Unmarshal(envelope.Data, &ev))
+	if ev.Snapshot.Summary != "fresh" || envelope.EntityRevision != 2 {
+		t.Fatalf("first board event = summary %q rev %d, want fresh rev 2", ev.Snapshot.Summary, envelope.EntityRevision)
+	}
+
+	// Release the stale build after revision 2 already flushed and flush again:
+	// no stale snapshot may be published on the stream.
+	close(slow.release)
+	<-done
+	hub.FlushDebounced()
+
+	select {
+	case stale := <-ch:
+		t.Fatalf("stale board build published after newer snapshot flushed: %+v", stale)
+	default:
+	}
+
+	// Another session facet and a newer revision on sess-1 still publish normally.
+	pub.Board = staticBoardSource{summary: "other-session"}
+	pub.PublishBoard(ctx, project, "sess-2")
+	otherEnv := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
+	var otherEv api.BoardEvent
+	testutil.FailErr(t, "unmarshal other session board event", json.Unmarshal(otherEnv.Data, &otherEv))
+	if otherEv.SessionID != "sess-2" || otherEv.Snapshot.Summary != "other-session" {
+		t.Fatalf("other session board event = %+v", otherEv)
+	}
+
+	pub.Board = staticBoardSource{summary: "newest"}
+	pub.PublishBoard(ctx, project, "sess-1")
+	newestEnv := expectTopicAfterFlush(t, hub, ch, api.EventTopicBoard)
+	var newestEv api.BoardEvent
+	testutil.FailErr(t, "unmarshal newest board event", json.Unmarshal(newestEnv.Data, &newestEv))
+	if newestEv.Snapshot.Summary != "newest" || newestEnv.EntityRevision <= envelope.EntityRevision {
+		t.Fatalf("newest board event = summary %q rev %d, want newest rev > %d", newestEv.Snapshot.Summary, newestEnv.EntityRevision, envelope.EntityRevision)
 	}
 }
 
@@ -507,5 +574,92 @@ func TestContinuationAndNoticeReachTheSessionSubscriber(t *testing.T) {
 	testutil.FailErr(t, "decode notice", json.Unmarshal(got.Data, &notice))
 	if notice != n {
 		t.Fatalf("notice = %+v", notice)
+	}
+}
+
+func TestCloneCommandActivityProgramSharesNothing(t *testing.T) {
+	exitCode := 7
+	httpStatus := 201
+	port := 8080
+	wantDecidedAt := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	decidedAt := wantDecidedAt
+
+	orig := &api.CommandProgramReceipt{
+		ID: "prog-1",
+		Activities: []api.CommandActivity{
+			{
+				ID: "act-1",
+				Action: &api.ActionDescriptor{
+					Label:  "Run",
+					Status: "completed",
+					Facts: []api.ActionFact{
+						{
+							Kind:           api.ActionFactResult,
+							ExitCode:       &exitCode,
+							HTTPStatus:     &httpStatus,
+							Port:           &port,
+							DecidedAt:      &decidedAt,
+							Items:          []string{"a"},
+							Sequence:       []string{"s1"},
+							Hosts:          []string{"example.com"},
+							SourceWindows:  []string{"win-1"},
+							SourceCoverage: []api.CommandFolderCoverage{{Folder: "/repo", Boundaries: []api.SourceWindowBoundary{{}}}},
+						},
+					},
+					Links: []api.ActionLink{
+						{
+							Kind: "receipt",
+							ContentRef: &api.ChatContentReference{
+								Field:       "output",
+								PreviewRows: []api.ChatContentRow{{}},
+							},
+							Receipts: []api.ActionReceiptScope{{ProgramID: "prog-1", ActivityID: "act-1"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	cloned := cloneCommandActivityProgram(orig)
+	if cloned == nil || len(cloned.Activities) != 1 || cloned.Activities[0].Action == nil {
+		t.Fatalf("unexpected clone: %+v", cloned)
+	}
+
+	// Mutate every nested pointer and slice in the original.
+	*orig.Activities[0].Action.Facts[0].ExitCode = 99
+	*orig.Activities[0].Action.Facts[0].HTTPStatus = 500
+	*orig.Activities[0].Action.Facts[0].Port = 9999
+	*orig.Activities[0].Action.Facts[0].DecidedAt = wantDecidedAt.Add(time.Hour)
+	orig.Activities[0].Action.Facts[0].Items[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].Sequence[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].Hosts[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].SourceWindows[0] = "mutated"
+	orig.Activities[0].Action.Facts[0].SourceCoverage[0].Folder = "/mutated"
+	orig.Activities[0].Action.Links[0].Receipts[0].ActivityID = "mutated"
+	orig.Activities[0].Action.Links[0].ContentRef.Field = "mutated"
+
+	fact := cloned.Activities[0].Action.Facts[0]
+	if fact.ExitCode == nil || *fact.ExitCode != 7 {
+		t.Fatalf("cloned ExitCode = %v, want 7", fact.ExitCode)
+	}
+	if fact.HTTPStatus == nil || *fact.HTTPStatus != 201 {
+		t.Fatalf("cloned HTTPStatus = %v, want 201", fact.HTTPStatus)
+	}
+	if fact.Port == nil || *fact.Port != 8080 {
+		t.Fatalf("cloned Port = %v, want 8080", fact.Port)
+	}
+	if fact.DecidedAt == nil || !fact.DecidedAt.Equal(wantDecidedAt) {
+		t.Fatalf("cloned DecidedAt = %v, want %v", fact.DecidedAt, wantDecidedAt)
+	}
+	if fact.Items[0] != "a" || fact.Sequence[0] != "s1" || fact.Hosts[0] != "example.com" || fact.SourceWindows[0] != "win-1" || fact.SourceCoverage[0].Folder != "/repo" {
+		t.Fatalf("cloned fact slices mutated: %+v", fact)
+	}
+	link := cloned.Activities[0].Action.Links[0]
+	if link.Receipts[0].ActivityID != "act-1" {
+		t.Fatalf("cloned link receipts mutated: %+v", link.Receipts)
+	}
+	if link.ContentRef == nil || link.ContentRef.Field != "output" {
+		t.Fatalf("cloned link ContentRef mutated: %+v", link.ContentRef)
 	}
 }

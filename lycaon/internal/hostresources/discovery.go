@@ -193,14 +193,18 @@ func evaluateAny(ctx context.Context, expressions []Expression, env discoveryEnv
 }
 
 func evaluateExecutable(probe ExecutableProbe, env discoveryEnvironment) verdict {
+	var probeFailed bool
 	for _, name := range probe.Names {
 		path, err := env.lookPath(name)
 		if err == nil {
 			return verdict{status: StatusAvailable, captures: capture(probe.Capture, path)}
 		}
 		if !errors.Is(err, osexec.ErrNotFound) {
-			return verdict{status: StatusUnknown, reason: "executable_probe_failed"}
+			probeFailed = true
 		}
+	}
+	if probeFailed {
+		return verdict{status: StatusUnknown, reason: "executable_probe_failed"}
 	}
 	return verdict{status: StatusUnavailable, reason: "executable_not_found"}
 }

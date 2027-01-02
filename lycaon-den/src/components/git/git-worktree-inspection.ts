@@ -3,7 +3,12 @@ import { flush } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
 import type { GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { currentChatId, gitWorktreeTargetKey, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import {
+  currentChatId,
+  gitWorktreeTargetKey,
+  gitWorktreeTargetVersion,
+  resolveGitWorktreeTarget,
+} from "../../store/git-cache-actions.ts";
 import {
   defaultRepoWorktreeId,
   defaultWorktreeKind,
@@ -13,6 +18,7 @@ import {
   worktreeInventoryView,
 } from "./worktree-inventory.ts";
 import { isApiErrorCodeWorktreeMissing } from "../../api/vocab-groups.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type WorktreeRowView = {
   entry: GitWorktreeEntry;
@@ -40,7 +46,7 @@ export type RepoWorktreeChoice = {
 };
 
 function pathSegments(rawPath: string): string[] {
-  return rawPath.replace(/\\/g, "/").split("/").filter(Boolean);
+  return slashPath(rawPath).split("/").filter(Boolean);
 }
 
 function formatCheckoutBranchLabel(entry: {
@@ -234,34 +240,44 @@ export async function dropRefusedPicks(carried: {
   projectId: string;
   worktreeIds: CarriedWorktrees;
   chatId?: string;
-  worktreeEpoch?: number;
+  originVersions?: ReadonlyMap<string, number>;
 }): Promise<ReadonlySet<string> | undefined> {
   const scope = worktreeChoiceScope();
   const ids = carriedList(carried.worktreeIds);
   if (!scope || ids.length === 0) return undefined;
   const pid = carried.projectId.trim();
   const { appStore } = scope;
-  if (carried.worktreeEpoch !== undefined && appStore.state.gitWorktreeEpoch !== carried.worktreeEpoch) {
-    return undefined;
-  }
   const chatId = carried.chatId !== undefined ? carried.chatId.trim() : currentChatId(appStore.state, pid);
   const prefix = gitWorktreeTargetKey(pid, chatId, "");
   const carriedPicks = Object.entries(appStore.state.gitWorktreeTargets ?? {})
     .filter(([key, id]) => key.startsWith(prefix) && ids.includes(id.trim()))
-    .map(([key, id]) => ({ repoId: key.slice(prefix.length), id: id.trim() }));
+    .map(([key, id]) => {
+      const repoId = key.slice(prefix.length);
+      return {
+        repoId,
+        id: id.trim(),
+        version: gitWorktreeTargetVersion(appStore.state, pid, chatId, repoId),
+      };
+    })
+    .filter((pick) =>
+      carried.originVersions === undefined ||
+      carried.originVersions.get(pick.repoId) === pick.version,
+    );
   if (carriedPicks.length === 0) return undefined;
+  const uniqueIds = new Set(ids);
+  const allRequestPicksUnchanged =
+    carriedPicks.length === uniqueIds.size &&
+    (carried.originVersions === undefined || carriedPicks.length === carried.originVersions.size);
   const client = scope.client();
   if (client) {
     await Promise.all(carriedPicks.map(({ repoId }) =>
       loadWorktreeInventory(client, pid, chatId, repoId).catch(() => undefined)));
   }
   flush();
-  const stillPicked = (pick: { repoId: string; id: string }) =>
-    resolveGitWorktreeTarget(appStore.state, pid, pick.repoId, chatId) === pick.id;
-  if (
-    carriedPicks.every(stillPicked) &&
-    (carried.worktreeEpoch === undefined || appStore.state.gitWorktreeEpoch === carried.worktreeEpoch)
-  ) {
+  const stillPicked = (pick: { repoId: string; id: string; version: number }) =>
+    resolveGitWorktreeTarget(appStore.state, pid, pick.repoId, chatId) === pick.id &&
+    gitWorktreeTargetVersion(appStore.state, pid, chatId, pick.repoId) === pick.version;
+  if (allRequestPicksUnchanged && carriedPicks.every(stillPicked)) {
     for (const { repoId } of carriedPicks) clearRepoWorktreePick(appStore, pid, chatId, repoId);
     flush();
   }
@@ -282,7 +298,20 @@ export async function recoverPickRefusal<T, W extends string | readonly string[]
   const originChatId = carried.chatId !== undefined
     ? carried.chatId.trim()
     : (scope ? currentChatId(scope.appStore.state, pid) : undefined);
-  const originWorktreeEpoch = scope?.appStore.state.gitWorktreeEpoch;
+  const originVersions = new Map<string, number>();
+  if (scope && originChatId !== undefined) {
+    const ids = carriedList(carried.worktreeIds);
+    const prefix = gitWorktreeTargetKey(pid, originChatId, "");
+    for (const [key, id] of Object.entries(scope.appStore.state.gitWorktreeTargets ?? {})) {
+      if (key.startsWith(prefix) && ids.includes(id.trim())) {
+        const repoId = key.slice(prefix.length);
+        originVersions.set(
+          repoId,
+          gitWorktreeTargetVersion(scope.appStore.state, pid, originChatId, repoId),
+        );
+      }
+    }
+  }
   try {
     return await run(carried.worktreeIds);
   } catch (error) {
@@ -290,9 +319,9 @@ export async function recoverPickRefusal<T, W extends string | readonly string[]
     const dropped = await dropRefusedPicks({
       ...carried,
       chatId: originChatId,
-      worktreeEpoch: originWorktreeEpoch,
+      originVersions,
     });
-    if (!dropped || kind === "write") throw error;
+    if (!dropped || dropped.size === 0 || kind === "write") throw error;
     const remaining = carriedList(carried.worktreeIds).filter((id) => !dropped.has(id));
     const retryIds = typeof carried.worktreeIds === "string"
       ? remaining[0]

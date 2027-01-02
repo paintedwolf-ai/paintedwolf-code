@@ -43,10 +43,10 @@
       "summary": "Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf.ask_artifact_mime }}."
     },
     "ASK_USER_COMPARE_ARITY": {
-      "branch_instruction": "Branch on Code ASK_USER_COMPARE_ARITY; narrow the comparison without discarding a material alternative",
+      "branch_instruction": "Branch on Code ASK_USER_COMPARE_ARITY; adjust the artifact count to between 2 and the comparison limit",
       "category": "recoverable",
       "emit": "guard:ask_user",
-      "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the current limit is {{ paintedwolf.ask_artifact_limit }}."
+      "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}."
     },
     "ASK_USER_COMPARE_OPTIONS": {
       "branch_instruction": "Branch on Code ASK_USER_COMPARE_OPTIONS; omit options and pass artifacts only",
@@ -122,10 +122,10 @@
       "summary": "The requested response_type {{ paintedwolf.response_type }} is not supported."
     },
     "ASK_USER_REVIEW_OPTIONS": {
-      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; omit options and pass one artifact",
+      "branch_instruction": "Branch on Code ASK_USER_REVIEW_OPTIONS; keep all review artifacts, omit options, and omit response_type or use single_choice or text",
       "category": "recoverable",
       "emit": "guard:ask_user",
-      "summary": "ask_user with 1 artifact synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
+      "summary": "ask_user for artifact review synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
     },
     "ASK_USER_SECRET_ARTIFACTS_FORBIDDEN": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
@@ -551,12 +551,12 @@
     "COMMAND_RECORDS_FILTER_REQUIRED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run."
+      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} {% if paintedwolf.records_wrong_type %}passed the wrong type for {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}an argument{% endif %} of {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% else %}read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %}{% endif %} and did not run."
     },
     "COMMAND_RECORDS_NOT_AVAILABLE": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run."
+      "summary": "{% if paintedwolf.records_command_refused %}{% if paintedwolf.command %}Command `{{ paintedwolf.command }}`{% else %}This command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.records_command_form_refused %}This form of {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}this command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.{% endif %}{% endif %}"
     },
     "COMMAND_RECORDS_READ_ONLY": {
       "category": "recoverable",
@@ -864,11 +864,17 @@
       "emit": "guard:doom_loop",
       "summary": "At least {{ paintedwolf.count }} model responses called {{ tool }} and were rejected with Code: {{ paintedwolf.code }} this session — inspect the original diagnostic before retrying"
     },
+    "DOOM_LOOP_FRUITLESS_RECALL": {
+      "branch_instruction": "Rephrase with broader terms or inspect workspace files directly instead of repeating the same recall query",
+      "category": "expected_behavior",
+      "emit": "guard:doom_loop",
+      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} queries for `{{ paintedwolf.pattern }}` returned no prior excerpts — absence from recalled history does not prove the topic is absent from the workspace"
+    },
     "DOOM_LOOP_FRUITLESS_SEARCH": {
       "branch_instruction": "Record the absence as the finding it is and move on: {% if paintedwolf.worker_leg %}note it in your report and continue the leg, or finish with `leg_status: partial` if it was the leg's last open question.{% else %}state it in your next action and continue.{% endif %} Ask a different question only when you have a reason to believe a different name exists.",
       "category": "expected_behavior",
       "emit": "guard:doom_loop",
-      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched and the pattern was literal, that is the answer: the name is not there"
+      "summary": "{{ paintedwolf.fruitless_search_run }} consecutive {{ tool }} searches for `{{ paintedwolf.pattern }}` returned nothing — if the scope was searched, that is the answer: nothing matched"
     },
     "DOOM_LOOP_REPEAT": {
       "branch_instruction": "{% if paintedwolf.handle %}Wait on handle `{{ paintedwolf.handle }}`; after wake, continue from its terminal envelope or the last returned `next_cursor`. {% else %}{% if paintedwolf.worker_leg %}A partial leg with cited evidence is a result; more calls against this block are not.{% else %}Resume the current next action. {% if paintedwolf.code %}Correct the arguments or complete the named prerequisite before retrying.{% else %}Reuse the completed result. If all work is complete, send the final answer with no tool calls.{% endif %} {% endif %}{% endif %}",
@@ -1578,10 +1584,10 @@
       "summary": "MCP tool {{ tool }} failed with machine code {{ mcp_error_code }}.{% if paintedwolf.detail %} Detail: {{ paintedwolf.detail }}.{% endif %}"
     },
     "MCP_CONSENT_STATE_UNAVAILABLE": {
-      "branch_instruction": "Report the consent-storage failure and preserve the pending action",
+      "branch_instruction": "{% if paintedwolf.mcp_definition_changed %}Report the changed tool definition so the user can resync the provider and retry{% else %}{% if paintedwolf.mcp_tool_removed %}Report that the provider no longer offers this tool so the user can resync it{% else %}Report the consent-storage failure and preserve the pending action{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:mcp",
-      "summary": "The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}."
+      "summary": "{% if paintedwolf.mcp_definition_changed %}The live definition of MCP tool {{ tool }} on provider {{ paintedwolf.provider }} changed since the provider was last synced.{% else %}{% if paintedwolf.mcp_tool_removed %}MCP provider {{ paintedwolf.provider }} no longer offers tool {{ tool }}.{% else %}The accepted tool definition could not be saved for MCP provider {{ paintedwolf.provider }}.{% endif %}{% endif %}"
     },
     "MCP_TOOL_ERROR": {
       "branch_instruction": "Branch on Code; prefer peers that declare a code on IsError results",
@@ -1906,7 +1912,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
+      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
     },
     "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY": {
       "branch_instruction": "Preserve accepted work and resolve the reported validation failure before promotion",
@@ -2080,7 +2086,7 @@
       "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
     },
     "PROGRESS_PENDING_AFTER_OPTIONAL": {
-      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry update_progress{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
+      "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry `update_progress`{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
       "category": "recoverable",
       "emit": "guard:update_progress",
       "summary": "Pending row \"{{ paintedwolf.label }}\" appears after a `state: \"optional\"` row."
@@ -2325,7 +2331,7 @@
       "summary": "{{ tool }} could not find old_string in render handle \"{{ paintedwolf.handle }}\"."
     },
     "REPLACE_LINES_BEYOND_EOF": {
-      "branch_instruction": "Branch on Code; lower the line range or re-read total_lines",
+      "branch_instruction": "Branch on Code; lower the line range within total_lines after a fresh read",
       "category": "recoverable",
       "emit": "guard:replace_lines",
       "summary": "The line-range replacement on {{ paintedwolf.path }} range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} exceeds file length ({{ paintedwolf.total_lines }} lines)."
@@ -2793,10 +2799,10 @@
       "summary": "scan_pack categories {{ paintedwolf.categories }} match no host scanner at {{ paintedwolf.project_dir }}."
     },
     "SCAN_PASS_NOT_FOUND": {
-      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}reuse the pack receipt's pass_id unchanged.{% endif %}",
+      "branch_instruction": "Branch on Code SCAN_PASS_NOT_FOUND; {% if paintedwolf.database_query %}reuse the recorded pass_id unchanged.{% else %}verify recorded scans or reuse a valid receipt pass_id unchanged.{% endif %}",
       "category": "recoverable",
       "emit": "guard:scan_drilldown",
-      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a full pass the host recorded.{% endif %}"
+      "summary": "{% if paintedwolf.database_query %}pass_id does not match a scan pass recorded in this root database.{% else %}pass_id does not match a readable full pass snapshot in the host store.{% endif %}"
     },
     "SCAN_PROJECT_DIR_HOST": {
       "branch_instruction": "Omit project_dir — host binds scan tools to the session folder",
@@ -3069,7 +3075,7 @@
       "summary": "source_history mode {{ paintedwolf.mode }} needs version_id here."
     },
     "SOURCE_VERSION_UNAVAILABLE": {
-      "branch_instruction": "Branch on Code; query metadata instead of content",
+      "branch_instruction": "Branch on Code; check ledger availability before querying metadata",
       "category": "recoverable",
       "emit": "guard:source_history",
       "summary": "Content for source version is unavailable{% if paintedwolf.side %} on the {{ paintedwolf.side }} side ({{ paintedwolf.state }}){% endif %} — {{ paintedwolf.detail }}."
@@ -3704,7 +3710,7 @@
       "summary": "Cannot set repeat=true when every condition alternative is terminal and cannot recur."
     },
     "WATCH_TERMINAL": {
-      "branch_instruction": "Do not call set_delivery on an ended watch",
+      "branch_instruction": "Do not call `watch_control` with `operation=\"set_delivery\"` on an ended watch",
       "category": "recoverable",
       "emit": "guard:watch",
       "summary": "Cannot change delivery on {{ paintedwolf.handle }} because the watch is already in a terminal state."

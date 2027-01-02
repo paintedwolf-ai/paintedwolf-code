@@ -242,7 +242,7 @@ func assembleSourceChangeBrief(in sourceChangeBriefInputs) inject.SourceChangeBr
 				continue
 			}
 			display := projectroot.DisplayPath(in.Roots, in.ActiveRootID, group.newest.RootID, group.newest.Path)
-			if (in.Touched[group.newest.Path] || in.Touched[display]) != workingSet {
+			if in.Touched[display] != workingSet {
 				continue
 			}
 			if len(brief.Files) >= sourceChangeBriefFileCap {

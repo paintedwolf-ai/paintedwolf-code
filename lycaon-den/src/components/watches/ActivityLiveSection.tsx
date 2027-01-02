@@ -7,13 +7,14 @@ import type {
   WatchRun,
 } from "../../api/types.ts";
 import { sessionTitle } from "../../chat/session/session-title.ts";
-import type { ProjectBackgroundChatGroup } from "../../project/project-background-store.ts";
+import type { ProjectBackgroundChatGroup } from "../../project/project-background-view.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
+import { useNow } from "../../time/now.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
 import {
   cancelSessionWatchAction,
 } from "../../watches/watches-actions.ts";
-import { formatWatchRunStatus } from "../../watches/watch-format.ts";
+import { formatFirstPromptLine, formatWatchRunStatus } from "../../watches/watch-format.ts";
 import { createWatchProposal } from "./watch-proposal.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -39,9 +40,9 @@ type Props = {
   onPrefillFromAgentWatch: (watch: AgentWatch) => void;
 };
 
-function formatTimeLabel(iso: string): string {
+function formatTimeLabel(iso: string, now: number): string {
   const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? "—" : formatRelativeTime(ms);
+  return Number.isNaN(ms) ? "—" : formatRelativeTime(ms, now);
 }
 
 function formatPortsLabel(ports: readonly string[]): string {
@@ -87,6 +88,7 @@ export function ActivityLiveSection(props: Props) {
 
   const hasAnyLive = () =>
     sessionIds().length > 0 || ungrouped().length > 0;
+  const nowMs = useNow("minute", hasAnyLive);
 
   const renderAgentWatchRow = (current: () => AgentWatch, nested: boolean) => {
     const w = untrack(current);
@@ -116,6 +118,16 @@ export function ActivityLiveSection(props: Props) {
                 <DenButton type="button" variant="link" onClick={() => proposal?.retry()}>Retry</DenButton>
               </Show>
             </span>
+            <Show when={draft?.prompt?.trim()} keyed>
+              {(prompt) => (
+                <span
+                  class="text-den-caption text-den-text-secondary"
+                  data-testid={`activity-proposal-prompt-${w.handle}`}
+                >
+                  {formatFirstPromptLine(prompt)}
+                </span>
+              )}
+            </Show>
           </div>
 
           <div class="flex flex-wrap items-center gap-den-2">
@@ -231,7 +243,7 @@ export function ActivityLiveSection(props: Props) {
                     </button>
                   </Show>
                   <span class="text-den-caption text-den-text-muted">
-                    Scheduled {formatTimeLabel(run().scheduled_at)}
+                    Scheduled {formatTimeLabel(run().scheduled_at, nowMs())}
                   </span>
                 </li>
               )}
@@ -407,7 +419,7 @@ export function ActivityLiveSection(props: Props) {
                                         )}
                                       >
                                         Started{" "}
-                                        {formatTimeLabel(item().started_at)}
+                                        {formatTimeLabel(item().started_at, nowMs())}
                                       </span>
                                     </div>
 

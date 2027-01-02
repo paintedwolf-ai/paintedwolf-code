@@ -18,7 +18,7 @@ export function gitWorkspaceStatus(overrides: Partial<GitWorkspaceStatus> = {}):
 }
 
 export function gitStatusSummary(status: GitWorkspaceStatus, revision = 1): GitStatusSummary {
-  const { files: _files, ...summary } = status;
+  const { files: _files, provisional: _provisional, ...summary } = status;
   return { ...summary, revision, refreshing: false };
 }
 

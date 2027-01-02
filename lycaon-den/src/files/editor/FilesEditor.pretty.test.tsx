@@ -8,7 +8,7 @@ import {
   insertNewlineAndIndent,
 } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
-import { EditorSelection, Transaction } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, Transaction } from "@codemirror/state";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -28,6 +28,7 @@ import {
   editorDocumentFixtureFor,
   editorProps,
   loadedBuffer,
+  sourceWorkspace,
 } from "../components/project-files-view-test-harness.ts";
 import { type DocumentReplica } from "../documents/document-replica.ts";
 import {
@@ -42,12 +43,13 @@ import {
 } from "../documents/files-buffer-state.ts";
 import { applyFilesBufferEditorDocument } from "../documents/project-files-buffer-io.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
+import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
 import { FilesEditor } from "./FilesEditor.tsx";
 import { getFilesEditorView, getFilesEditorViewDoc } from "./files-editor-host.ts";
 import { applyBufferReveal } from "./files-editor-reveal.ts";
 import { setFilesEditorSecretScreen } from "./files-editor-secret-screen.ts";
 import {
-  copyTextToClipboard,
+  copyToClipboard,
   setupFilesEditorTests,
 } from "./files-editor-test-harness.ts";
 import {
@@ -67,6 +69,7 @@ async function openAndAttachDocumentReplica(
   replica: DocumentReplica;
   fixture: ReturnType<typeof editorDocumentFixtureFor>;
 }> {
+  adoptFilesWorkspaceRoots(PROJECT, sourceWorkspace());
   const fixture = editorDocumentFixtureFor(PROJECT, buf.rootId, buf.path);
   const client = stubClient({
     openEditorDocument: async () => fixture.snapshot(),
@@ -256,6 +259,26 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     expect(view.state.doc.toString()).toBe(rawJson);
     expect(replica.currentText).toBe(rawJson);
 
+    // 1b. An edit that a filter declines leaves both view and replica unchanged.
+    let declining = true;
+    view.dispatch({
+      effects: StateEffect.appendConfig.of(
+        EditorState.transactionFilter.of((transaction) => declining && transaction.docChanged ? [] : transaction),
+      ),
+    });
+    view.dispatch({ changes: { from: 9, to: 10, insert: "999" }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(rawJson);
+    expect(replica.currentText).toBe(rawJson);
+    declining = false;
+
+    // 1c. Admitted edits change exact text and stay synchronized.
+    view.dispatch({ changes: { from: 0, to: 0, insert: "  " } });
+    expect(view.state.doc.toString()).toBe(`  ${rawJson}`);
+    expect(replica.currentText).toBe(`  ${rawJson}`);
+    view.dispatch({ changes: { from: 0, to: 2, insert: "" } });
+    expect(view.state.doc.toString()).toBe(rawJson);
+    expect(replica.currentText).toBe(rawJson);
+
     // 2. Remote CRDT update on the Y.Doc updates `view.state.doc` and recalculates native Pretty decorations:
     const remoteJson = '{"count":2,"status":"synced","extra":{"ok":true}}';
     const peerDoc = new Y.Doc();
@@ -348,7 +371,7 @@ describe("FilesEditor Source-Native Editable Pretty Integration (Decisions 004 &
     );
 
     // 4. Copy contents copies exact raw text without generated decoration whitespace:
-    await copyTextToClipboard(view.state.doc.toString());
+    await copyToClipboard(view.state.doc.toString());
     expect(filesBufferText(buf)).toBe(rawJsonl);
   });
 

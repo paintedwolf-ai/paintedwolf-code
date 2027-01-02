@@ -31,15 +31,15 @@ const syncFirstTimeTipsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncHiddenProposalOverflowsFromSnapshot = vi.hoisted(() => vi.fn());
 const loadTranscriptRowHeightsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncComposerDraftsFromSnapshot = vi.hoisted(() => vi.fn());
+const syncUnfinishedRewindsFromSnapshot = vi.hoisted(() => vi.fn());
+const reconcileUnfinishedRewindsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncFilesHotExitFromSnapshot = vi.hoisted(() => vi.fn());
 const syncSessionFidelityFromSnapshot = vi.hoisted(() => vi.fn());
 const syncFilesTreeViewFromSnapshot = vi.hoisted(() => vi.fn());
 const syncReviewPaneFromSnapshot = vi.hoisted(() => vi.fn());
-const setAppStateSnapshot = vi.hoisted(() => vi.fn());
-const snapshotState = vi.hoisted(() => ({
-  current: { version: 1 } as Record<string, unknown>,
-  unwrittenKeys: new Set<string>(),
-}));
+const setAppStateSnapshotSpy = vi.hoisted(() => vi.fn());
+const patchAppStateMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => _args[1]));
+const loadAppStateMock = vi.hoisted(() => vi.fn(async () => ({ version: 1 as const })));
 const parseAppState = vi.hoisted(() =>
   vi.fn((raw: unknown) => ({
     version: 1,
@@ -116,6 +116,12 @@ vi.mock("../../chat/composer/composer-drafts.ts", () => ({
   syncComposerDraftsFromSnapshot: (...args: unknown[]) =>
     syncComposerDraftsFromSnapshot(...args),
 }));
+vi.mock("../../chat/recovery/session-recovery.ts", () => ({
+  syncUnfinishedRewindsFromSnapshot: (...args: unknown[]) =>
+    syncUnfinishedRewindsFromSnapshot(...args),
+  reconcileUnfinishedRewindsFromSnapshot: (...args: unknown[]) =>
+    reconcileUnfinishedRewindsFromSnapshot(...args),
+}));
 vi.mock("../../files/documents/files-hot-exit.ts", () => ({
   syncFilesHotExitFromSnapshot: (...args: unknown[]) =>
     syncFilesHotExitFromSnapshot(...args),
@@ -132,16 +138,32 @@ vi.mock("../../files/review/review-pane.ts", () => ({
   syncReviewPaneFromSnapshot: (...args: unknown[]) =>
     syncReviewPaneFromSnapshot(...args),
 }));
-vi.mock("../../store/app-state-snapshot.ts", () => ({
-  appStateUnwritten: (key: string) => snapshotState.unwrittenKeys.has(key),
-  setAppStateSnapshot: (...args: unknown[]) => setAppStateSnapshot(...args),
-  getAppStateSnapshot: () => snapshotState.current,
+vi.mock("./app-state.ts", () => ({
+  loadAppState: () => loadAppStateMock(),
+  patchAppState: (...args: unknown[]) => patchAppStateMock(...args),
 }));
+
+vi.mock("../../store/app-state-snapshot.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../store/app-state-snapshot.ts")>();
+  return {
+    ...actual,
+    setAppStateSnapshot: (...args: Parameters<typeof actual.setAppStateSnapshot>) => {
+      setAppStateSnapshotSpy(...args);
+      return actual.setAppStateSnapshot(...args);
+    },
+  };
+});
 
 vi.mock("./app-state-parse.ts", () => ({
   parseAppState: (raw: unknown) => parseAppState(raw),
 }));
 
+import {
+  getAppStateSnapshot,
+  patchUnfinishedRewinds,
+  persistAppState,
+  resetAppStateSnapshotForTests,
+} from "../../store/app-state-snapshot.ts";
 import {
   applyBootAppStateSnapshot,
   applyDevicePrefsFromSnapshot,
@@ -163,13 +185,16 @@ function clearSyncMocks(): void {
   syncHiddenProposalOverflowsFromSnapshot.mockClear();
   loadTranscriptRowHeightsFromSnapshot.mockClear();
   syncComposerDraftsFromSnapshot.mockClear();
+  syncUnfinishedRewindsFromSnapshot.mockClear();
+  reconcileUnfinishedRewindsFromSnapshot.mockClear();
   syncFilesHotExitFromSnapshot.mockClear();
   syncSessionFidelityFromSnapshot.mockClear();
   syncFilesTreeViewFromSnapshot.mockClear();
   syncReviewPaneFromSnapshot.mockClear();
-  setAppStateSnapshot.mockClear();
-  snapshotState.current = { version: 1 };
-  snapshotState.unwrittenKeys.clear();
+  setAppStateSnapshotSpy.mockClear();
+  patchAppStateMock.mockClear();
+  loadAppStateMock.mockClear();
+  resetAppStateSnapshotForTests();
   parseAppState.mockClear();
   listenMock.mockClear();
   unlistenMock.mockClear();
@@ -183,6 +208,7 @@ describe("app-state-sync", () => {
   });
 
   afterEach(() => {
+    resetAppStateSnapshotForTests();
     vi.useRealTimers();
   });
 
@@ -231,7 +257,7 @@ describe("app-state-sync", () => {
         patch: { display: { diffWordWrap: true } },
       },
     });
-    expect(setAppStateSnapshot).not.toHaveBeenCalled();
+    expect(setAppStateSnapshotSpy).not.toHaveBeenCalled();
     expect(syncLayoutFromSnapshot).not.toHaveBeenCalled();
     expect(loadTranscriptRowHeightsFromSnapshot).not.toHaveBeenCalled();
     stop();
@@ -248,8 +274,8 @@ describe("app-state-sync", () => {
         patch: { display: { diffWordWrap: true } },
       },
     });
-    expect(setAppStateSnapshot).toHaveBeenCalledOnce();
-    expect(setAppStateSnapshot.mock.calls[0]![0]).toMatchObject({
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledOnce();
+    expect(setAppStateSnapshotSpy.mock.calls[0]![0]).toMatchObject({
       display: { diffWordWrap: true },
     });
     // Unchanged slices remain in the local snapshot.
@@ -258,6 +284,34 @@ describe("app-state-sync", () => {
     );
     expect(syncLayoutFromSnapshot).toHaveBeenCalledOnce();
     expect(syncDisplayPrefsFromSnapshot).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("preserves unwritten local display edits while adopting peer display fields through mergePeerDisplayPatch", async () => {
+    runtime.tauri = true;
+    resetAppStateSnapshotForTests({
+      version: 1,
+      recents: [],
+      display: { diffWordWrap: true, diffCollapsed: true },
+    });
+    void persistAppState({ display: { diffWordWrap: false } });
+    const stop = subscribeAppStateBroadcast();
+    await vi.waitFor(() => expect(listenMock).toHaveBeenCalledOnce());
+
+    listenHandler!({
+      payload: {
+        originLabel: "other-window",
+        patch: {
+          display: { diffWordWrap: true, diffCollapsed: false },
+        },
+      },
+    });
+
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledOnce();
+    expect(getAppStateSnapshot().display).toMatchObject({
+      diffWordWrap: false,
+      diffCollapsed: false,
+    });
     stop();
   });
 
@@ -283,10 +337,11 @@ describe("app-state-sync", () => {
 
   it("unrelated peer broadcast preserves local hiddenProposalOverflows", async () => {
     runtime.tauri = true;
-    snapshotState.current = {
+    resetAppStateSnapshotForTests({
       version: 1,
+      recents: [],
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
-    };
+    });
     const stop = subscribeAppStateBroadcast();
     await vi.waitFor(() => expect(listenMock).toHaveBeenCalledOnce());
     listenHandler!({
@@ -295,8 +350,8 @@ describe("app-state-sync", () => {
         patch: { display: { diffWordWrap: true } },
       },
     });
-    expect(setAppStateSnapshot).toHaveBeenCalledOnce();
-    expect(setAppStateSnapshot.mock.calls[0]![0]).toMatchObject({
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledOnce();
+    expect(setAppStateSnapshotSpy.mock.calls[0]![0]).toMatchObject({
       display: { diffWordWrap: true },
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
     });
@@ -306,11 +361,9 @@ describe("app-state-sync", () => {
 
   it("older peer hiddenProposalOverflows slice cannot roll back an unwritten local hide", async () => {
     runtime.tauri = true;
-    snapshotState.current = {
-      version: 1,
+    void persistAppState({
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
-    };
-    snapshotState.unwrittenKeys.add("hiddenProposalOverflows");
+    });
     const stop = subscribeAppStateBroadcast();
     await vi.waitFor(() => expect(listenMock).toHaveBeenCalledOnce());
 
@@ -320,8 +373,8 @@ describe("app-state-sync", () => {
         patch: { hiddenProposalOverflows: { "sess-peer": "watch-3:watch-4" } },
       },
     });
-    expect(setAppStateSnapshot).toHaveBeenCalledTimes(1);
-    expect(setAppStateSnapshot.mock.calls[0]![0]).toMatchObject({
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(setAppStateSnapshotSpy.mock.calls[0]![0]).toMatchObject({
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
     });
 
@@ -331,8 +384,8 @@ describe("app-state-sync", () => {
         patch: { hiddenProposalOverflows: null },
       },
     });
-    expect(setAppStateSnapshot).toHaveBeenCalledTimes(2);
-    expect(setAppStateSnapshot.mock.calls[1]![0]).toMatchObject({
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledTimes(2);
+    expect(setAppStateSnapshotSpy.mock.calls[1]![0]).toMatchObject({
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
     });
     expect(syncHiddenProposalOverflowsFromSnapshot).not.toHaveBeenCalled();
@@ -346,8 +399,62 @@ describe("app-state-sync", () => {
     listenHandler!({
       payload: { originLabel: "other" },
     });
-    expect(setAppStateSnapshot).not.toHaveBeenCalled();
+    expect(setAppStateSnapshotSpy).not.toHaveBeenCalled();
     expect(syncLayoutFromSnapshot).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("reconciles unfinishedRewinds when a peer window updates or clears them", async () => {
+    runtime.tauri = true;
+    const localEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-local",
+      action: "rewind" as const,
+      messageId: "m-local",
+      operationId: "op-local",
+      planDigest: "dg-local",
+      savedAt: 1_800_000_000_100,
+    };
+    const peerEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-peer",
+      action: "rewind" as const,
+      messageId: "m-1",
+      operationId: "op-1",
+      planDigest: "dg-1",
+      savedAt: 1_800_000_000_000,
+    };
+    void patchUnfinishedRewinds({ "sess-local": localEntry });
+    const stop = subscribeAppStateBroadcast();
+    await vi.waitFor(() => expect(listenMock).toHaveBeenCalledOnce());
+
+    listenHandler!({
+      payload: {
+        originLabel: "other-window",
+        patch: { unfinishedRewinds: { "sess-peer": peerEntry } },
+      },
+    });
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledTimes(1);
+    expect(setAppStateSnapshotSpy.mock.calls[0]![0]).toMatchObject({
+      unfinishedRewinds: { "sess-local": localEntry, "sess-peer": peerEntry },
+    });
+    expect(reconcileUnfinishedRewindsFromSnapshot).toHaveBeenCalledTimes(1);
+
+    // Clear the pending local patch before verifying a peer null clears unfinishedRewinds.
+    resetAppStateSnapshotForTests({
+      version: 1,
+      recents: [],
+      unfinishedRewinds: { "sess-peer": peerEntry },
+    });
+    listenHandler!({
+      payload: {
+        originLabel: "other-window",
+        patch: { unfinishedRewinds: null },
+      },
+    });
+    expect(setAppStateSnapshotSpy).toHaveBeenCalledTimes(2);
+    expect(setAppStateSnapshotSpy.mock.calls[1]![0]).not.toHaveProperty("unfinishedRewinds");
+    expect(reconcileUnfinishedRewindsFromSnapshot).toHaveBeenCalledTimes(2);
     stop();
   });
 });

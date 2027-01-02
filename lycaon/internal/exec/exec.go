@@ -108,6 +108,9 @@ func Run(ctx context.Context, name string, args []string, opts ExecOpts) ([]byte
 		if exitCode < 0 {
 			return res.Output, -1, err
 		}
+		if exitCode == 0 {
+			return res.Output, 0, err
+		}
 	}
 	if errors.Is(err, ErrOutputTruncated) {
 		return res.Output, exitCode, err
@@ -127,8 +130,13 @@ func RunSeparate(ctx context.Context, name string, args []string, opts ExecOpts)
 	if res.TimedOut {
 		return res.Output, res.Stderr, -1, runErr
 	}
-	if runErr != nil && !errors.Is(runErr, ErrOutputTruncated) && exitCode < 0 {
-		return res.Output, res.Stderr, -1, runErr
+	if runErr != nil && !errors.Is(runErr, ErrOutputTruncated) {
+		if exitCode < 0 {
+			return res.Output, res.Stderr, -1, runErr
+		}
+		if exitCode == 0 {
+			return res.Output, res.Stderr, 0, runErr
+		}
 	}
 	if errors.Is(runErr, ErrOutputTruncated) {
 		return res.Output, res.Stderr, exitCode, runErr

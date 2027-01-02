@@ -92,6 +92,8 @@ class PortableCommandDiagnosticsTests(unittest.TestCase):
             loaded = load_jsonl(log)
             self.assertEqual(len(loaded), 1)
             self.assertEqual(validate_redaction(loaded, forbidden_substrings=['sk-secret-canary']), [])
+            leaked = [{**loaded[0], 'summary': 'leaked sk-secret-canary in summary'}]
+            self.assertTrue(validate_redaction(leaked, forbidden_substrings=['sk-secret-canary']))
 
 
 if __name__ == '__main__':

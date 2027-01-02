@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -154,17 +155,34 @@ func TestReviewedOwnerStartCommitsOneAtomicBoundary(t *testing.T) {
 
 func TestReturnedModelCallCannotStartAnotherProgram(t *testing.T) {
 	f := newProgramReceiptFixture(t)
-	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_receipts SET status='completed',invoked=1 WHERE id=?`, f.parent)
-	testutil.FailErr(t, "return model call", err)
-	start := f.sourceStart
-	start.Version.ProgramID = uuid.NewString()
-	start.Version.RootExecutionID = uuid.NewString()
-	if err := f.recorder.BeginProgram(t.Context(), start); err == nil {
-		t.Fatal("returned model call admitted a new program")
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command contract missing")
 	}
-	var count int
-	testutil.FailErr(t, "count retained programs", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_programs WHERE parent_receipt_id=?`, f.parent).Scan(&count))
-	if count != 1 {
-		t.Fatalf("program count=%d, want original program only", count)
+	// Each call has no program yet, so only its own state can refuse one.
+	for call, returned := range map[string]bool{"running-call": false, "returned-call": true} {
+		parent, err := f.recorder.Begin(t.Context(), invocation.Start{ProjectID: testdbseed.DefaultProjectID, SessionID: f.session, ToolCallID: call, ToolName: "command", Args: map[string]any{"command": "${op} arg"}, Contract: contract})
+		testutil.FailErr(t, "begin model call", err)
+		want := 1
+		if returned {
+			want = 0
+			_, err = f.database.ExecContext(t.Context(), `UPDATE invocation_receipts SET status='completed',invoked=1 WHERE id=?`, parent.ID)
+			testutil.FailErr(t, "return model call", err)
+		}
+		start := f.sourceStart
+		start.Version.ParentReceiptID = parent.ID
+		start.Version.ProgramID = uuid.NewString()
+		start.Version.RootExecutionID = uuid.NewString()
+		err = f.recorder.BeginProgram(t.Context(), start)
+		if !returned {
+			testutil.FailErr(t, "begin program of a running call", err)
+		} else if err == nil || !strings.Contains(err.Error(), "program parent is not running") {
+			t.Fatalf("program of a returned call = %v, want refusal of its parent", err)
+		}
+		var count int
+		testutil.FailErr(t, "count programs", f.database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_programs WHERE parent_receipt_id=?`, parent.ID).Scan(&count))
+		if count != want {
+			t.Fatalf("%s has %d programs, want %d", call, count, want)
+		}
 	}
 }

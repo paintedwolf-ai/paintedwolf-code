@@ -53,13 +53,16 @@ def storage(root, case, statements):
 class WW04ReceiptTests(unittest.TestCase):
     def test_c07_forwards_the_condition_and_checks_the_resumed_message(self):
         case = suite_ww04.WW04_SLOTS[0]
-        for resumed in ("Completion for watch-17", "A different completion"):
+        for resumed in ("Wait ended: watch_match (satisfied)\n\nwatch-17 exited", "A different completion"):
             with self.subTest(resumed=resumed), sidecar_fixture() as fixture:
                 root, app, driver, collector, parked = fixture
                 reply = watch_reply("watch-17", "id-17")
                 driver.call_command.return_value = ("command", {"outcome": "running"}, "program-9")
-                driver.call_watch.side_effect = (reply, ("invalid", {"outcome": "rejected"}, {}))
-                driver.call_wait.return_value = ("wait", {"outcome": "returned"}, {"status": "parked"})
+                driver.call_watch.side_effect = (
+                    reply,
+                    ("invalid", {"outcome": "rejected", "codes": ["WATCH_CONDITION_INVALID"]}, {}),
+                )
+                driver.call_wait.return_value = ("wait", {"outcome": "completed"}, {"status": "parked"})
                 driver.await_pending.return_value = {"messages": [{"content": resumed}]}
                 with patch.object(suite_ww04, "ProcessBarrier") as barrier:
                     bundle = suite_ww04.run_slot_c07(root, engine_bin=None, seed=5, timeout_s=1)
@@ -71,7 +74,7 @@ class WW04ReceiptTests(unittest.TestCase):
                 parked.assert_called_once()
                 barrier.return_value.release.assert_called_once()
                 self.assertTrue(bundle["checks"]["actionable_recovery_on_invalid_arg"])
-                self.assertEqual(bundle["verdict"], "pass" if resumed.endswith("watch-17") else "fail")
+                self.assertEqual(bundle["verdict"], "pass" if "watch-17" in resumed else "fail")
                 self.assertEqual(json.loads((root / case / "evidence-bundle.json").read_text()), bundle)
                 app.close.assert_called_once_with(cleanup=False)
                 collector.return_value.close.assert_called_once()
@@ -94,11 +97,11 @@ class WW04ReceiptTests(unittest.TestCase):
 
     def test_c08_checks_the_other_match_while_parked_and_requires_one_selected_delivery(self):
         case = suite_ww04.WW04_SLOTS[1]
-        for extra in ("", "unselected", "duplicate"):
+        for extra in ("", "unselected", "prefix-other", "other-active-handle", "duplicate"):
             with self.subTest(extra=extra), sidecar_fixture() as fixture:
                 root, _, driver, _, parked = fixture
                 selected = watch_reply("watch-selected", "selected")
-                unselected = watch_reply("watch-other", "other")
+                unselected = watch_reply("watch-17", "other")
                 driver.call_command.side_effect = (
                     ("sel", {"outcome": "running"}, "program-selected"),
                     ("other", {"outcome": "running"}, "program-other"),
@@ -121,7 +124,11 @@ class WW04ReceiptTests(unittest.TestCase):
                     """
                     if extra == "unselected":
                         statements += """
-                            INSERT INTO watch_deliveries VALUES ('session', 'lease', 'watch-other', '["other"]');
+                            INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"watch_handle":"watch-17"}', '["other"]');
+                        """
+                    elif extra == "prefix-other":
+                        statements += """
+                            INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"watch_handle":"watch-170"}', '["other-170"]');
                         """
                     storage(root, case, statements)
                     selected_barrier.release.assert_not_called()
@@ -129,8 +136,12 @@ class WW04ReceiptTests(unittest.TestCase):
                 def release_selected():
                     other_barrier.wait_child_exited.assert_called_once()
                     statement = """
-                        INSERT INTO watch_deliveries VALUES ('session', 'lease', 'watch-selected', '["selected"]');
+                        INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"watch_handle":"watch-selected"}', '["selected"]');
                     """
+                    if extra == "other-active-handle":
+                        statement += """
+                            INSERT INTO watch_deliveries VALUES ('session', 'lease', '{"active_handles":["watch-selected","watch-17"]}', '["other"]');
+                        """
                     if extra == "duplicate":
                         statement += statement
                     storage(root, case, statement)
@@ -150,7 +161,7 @@ class WW04ReceiptTests(unittest.TestCase):
                     "unselected_stays_pending": extra != "unselected",
                     "single_durable_admission": extra != "duplicate",
                 })
-                self.assertEqual(bundle["verdict"], "fail" if extra else "pass")
+                self.assertEqual(bundle["verdict"], "fail" if extra in ("unselected", "duplicate") else "pass")
 
     def test_c10_requires_capacity_specific_rejection_and_durable_release_on_restart(self):
         case = suite_ww04.WW04_SLOTS[2]

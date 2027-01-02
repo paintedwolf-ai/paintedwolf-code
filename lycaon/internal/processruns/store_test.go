@@ -91,6 +91,9 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 			if (got.endedAt != "") != observed || got.refusals.Valid != counted {
 				t.Fatalf("%s: %+v, want its end known: %t, its refusals: %t", label, got, observed, counted)
 			}
+			if got.subState == string(processruns.SubStateLost) && got.reason != string(processruns.ReasonEndUnknown) {
+				t.Fatalf("%s: lost run reason = %q, want %q", label, got.reason, processruns.ReasonEndUnknown)
+			}
 		}
 		if len(order) == 3 {
 			return
@@ -164,5 +167,81 @@ func TestARefusedEndIsStillOwed(t *testing.T) {
 				t.Fatalf("unrecorded ends after the write = %+v", owed)
 			}
 		})
+	}
+}
+
+func TestRestartBeforeRetryRecoversRefusedEndAsUnknownAndPreservesCommitted(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	exitCode := 7
+	refusedEnd := processruns.Exited(false)
+	refusedEnd.ExitCode, refusedEnd.At = &exitCode, at.Add(time.Second)
+
+	committedCode := 0
+	committedEnd := processruns.Exited(true)
+	committedEnd.ExitCode, committedEnd.At = &committedCode, at.Add(2*time.Second)
+
+	database := testdbfixture.Open(t, "process-runs.db")
+	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+
+	boot1 := processruns.New(database, "boot-1", plainCommand)
+	refusedRun, err := boot1.Start(t.Context(), processruns.Start{
+		Handle: "refused", SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
+	})
+	testutil.FailErr(t, "start refused run", err)
+	committedRun, err := boot1.Start(t.Context(), processruns.Start{
+		Handle: "committed", SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
+	})
+	testutil.FailErr(t, "start committed run", err)
+
+	_, err = database.ExecContext(t.Context(), `
+		CREATE TRIGGER refuse_end BEFORE UPDATE ON process_runs WHEN OLD.handle = 'refused'
+		BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "install refuse trigger", err)
+
+	// Refused End fails against SQLite but stays visible in live boot1 Unrecorded fallback.
+	if wrote, err := boot1.End(t.Context(), refusedRun, refusedEnd); err == nil || wrote {
+		t.Fatalf("refused End = (wrote=%v, err=%v), want (false, non-nil)", wrote, err)
+	}
+	if owed := boot1.Unrecorded("session"); len(owed) != 1 || !owed["refused"].At.Equal(refusedEnd.At) {
+		t.Fatalf("live unrecorded fallback = %+v, want refused end", owed)
+	}
+
+	// Committed End beside it persists durably.
+	wrote, err := boot1.End(t.Context(), committedRun, committedEnd)
+	testutil.FailErr(t, "record committed end", err)
+	if !wrote {
+		t.Fatal("expected committed end to write 1 row")
+	}
+	beforeCommitted := readTerminal(t, database, "committed")
+
+	// Simulate host restart BEFORE any retry succeeds: drop trigger and open a fresh Store
+	// with a new incarnation against the same persisted DB.
+	_, err = database.ExecContext(t.Context(), `DROP TRIGGER refuse_end`)
+	testutil.FailErr(t, "drop refuse trigger", err)
+	boot2 := processruns.New(database, "boot-2", plainCommand)
+	if owed := boot2.Unrecorded("session"); len(owed) != 0 {
+		t.Fatalf("fresh boot must not hold prior boot's in-memory owed ends: %+v", owed)
+	}
+	testutil.FailErr(t, "recover lost on restart", boot2.RecoverLost(t.Context()))
+
+	// Refused run was never durably committed and must surface uncertainty as lost/end_unknown.
+	gotRefused := readTerminal(t, database, "refused")
+	if gotRefused.outcome != string(processruns.OutcomeLost) ||
+		gotRefused.subState != string(processruns.SubStateLost) ||
+		gotRefused.reason != string(processruns.ReasonEndUnknown) ||
+		gotRefused.exitCode.Valid ||
+		gotRefused.endedAt != "" {
+		t.Fatalf("recovered refused row = %+v, want lost/lost/end_unknown with no exit code and empty ended_at", gotRefused)
+	}
+
+	// Committed run must remain intact across restart and recovery.
+	gotCommitted := readTerminal(t, database, "committed")
+	if gotCommitted.outcome != string(processruns.OutcomeSucceeded) ||
+		gotCommitted.subState != string(processruns.SubStateExited) ||
+		!gotCommitted.exitCode.Valid ||
+		gotCommitted.exitCode.Int64 != 0 ||
+		gotCommitted.endedAt != timelayout.Format(committedEnd.At) ||
+		gotCommitted != beforeCommitted {
+		t.Fatalf("committed row altered by recovery: got=%+v before=%+v", gotCommitted, beforeCommitted)
 	}
 }

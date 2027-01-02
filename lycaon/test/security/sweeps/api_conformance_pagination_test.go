@@ -172,8 +172,29 @@ func (s *conformanceSweep) walkPages(ctx context.Context) {
 			continue
 		}
 		for _, array := range slices.Sorted(maps.Keys(members)) {
+			want := map[string]bool{}
+			for _, row := range members[array] {
+				want[memberIdentity(row)] = true
+			}
 			if len(seen[array]) != len(members[array]) {
 				s.findings.add(rulePagination, op.ID, "walk", "visited %d rows%s; one page at the maximum holds %d", len(seen[array]), streamName(array), len(members[array]))
+				continue
+			}
+			if !maps.Equal(seen[array], want) {
+				var missing, extra []string
+				for id := range want {
+					if !seen[array][id] {
+						missing = append(missing, id)
+					}
+				}
+				for id := range seen[array] {
+					if !want[id] {
+						extra = append(extra, id)
+					}
+				}
+				slices.Sort(missing)
+				slices.Sort(extra)
+				s.findings.add(rulePagination, op.ID, "walk", "visited row identities differ%s (missing %v, unexpected %v)", streamName(array), missing, extra)
 			}
 		}
 	}

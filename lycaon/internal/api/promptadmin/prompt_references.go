@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/project"
@@ -23,6 +25,27 @@ import (
 )
 
 func (s *References) ReferenceDeps(ctx context.Context, sess *wire.Session) promptattach.ReferenceDeps {
+	// Resolve only on the first path lookup and keep that checkout for the turn.
+	resolve := sync.OnceValues(func() (*project.Project, error) {
+		if sess == nil || sess.ID == "" || s.SessionQueries == nil {
+			return nil, fmt.Errorf("chat checkout unavailable")
+		}
+		p, err := s.Projects.Get(ctx, strings.TrimSpace(sess.ProjectID))
+		if err != nil || p == nil {
+			return nil, fmt.Errorf("project not found")
+		}
+		scope, err := requestscope.ResolveSessionProject(s.SessionQueries, ctx, p, sess.ID)
+		return scope.Project, err
+	})
+	return s.referenceDeps(ctx, sess, resolve)
+}
+
+// ReferenceDepsForProject uses the same checkout that authorized the editor selection.
+func (s *References) ReferenceDepsForProject(ctx context.Context, sess *wire.Session, p *project.Project) promptattach.ReferenceDeps {
+	return s.referenceDeps(ctx, sess, func() (*project.Project, error) { return p, nil })
+}
+
+func (s *References) referenceDeps(ctx context.Context, sess *wire.Session, resolve func() (*project.Project, error)) promptattach.ReferenceDeps {
 	sessionID := ""
 	projectID := ""
 	workspaceRootID := ""
@@ -31,12 +54,26 @@ func (s *References) ReferenceDeps(ctx context.Context, sess *wire.Session) prom
 		projectID = strings.TrimSpace(sess.ProjectID)
 		workspaceRootID = sess.WorkspaceRootID
 	}
+	lookup := func(id string) (*project.Project, error) {
+		p, err := resolve()
+		if err != nil {
+			return nil, err
+		}
+		if p == nil || p.ID != projectID || p.ID != strings.TrimSpace(id) {
+			return nil, fmt.Errorf("project not found")
+		}
+		return p, nil
+	}
 	return promptattach.ReferenceDeps{
 		SessionProjectID: projectID,
 		WorkspaceRootID:  workspaceRootID,
 		MaxImageBytes:    s.Caps.Transport.MaxImage.Int64(),
 		ResolvePath: func(refProjectID, rootID, path string) (string, wire.NavigationTarget, error) {
-			return s.resolveReferencePath(ctx, refProjectID, rootID, path, workspaceRootID)
+			p, err := lookup(refProjectID)
+			if err != nil {
+				return "", wire.NavigationTarget{}, err
+			}
+			return resolveReferencePath(p, rootID, path, workspaceRootID)
 		},
 		LookupArtifact: func(artifactID string) (string, error) {
 			return s.lookupReferenceArtifact(ctx, sessionID, artifactID)
@@ -45,19 +82,23 @@ func (s *References) ReferenceDeps(ctx context.Context, sess *wire.Session) prom
 			return s.lookupReferenceEvidence(ctx, refProjectID, sourceRef, hitKind, hitSessionID)
 		},
 		ReadLines: func(refProjectID, rootID, path string, startLine, endLine int) (string, error) {
-			return s.readReferenceLines(ctx, refProjectID, rootID, path, startLine, endLine)
+			p, err := lookup(refProjectID)
+			if err != nil {
+				return "", err
+			}
+			return s.readReferenceLines(ctx, p, rootID, path, startLine, endLine)
 		},
 		ReadImage: func(refProjectID, rootID, path string) ([]byte, string, error) {
-			return s.readReferenceImage(ctx, refProjectID, rootID, path)
+			p, err := lookup(refProjectID)
+			if err != nil {
+				return nil, "", err
+			}
+			return s.readReferenceImage(p, rootID, path)
 		},
 	}
 }
 
-func (s *References) readReferenceImage(ctx context.Context, projectID, rootID, path string) ([]byte, string, error) {
-	p, err := s.Projects.Get(ctx, strings.TrimSpace(projectID))
-	if err != nil || p == nil {
-		return nil, "", fmt.Errorf("project not found")
-	}
+func (s *References) readReferenceImage(p *project.Project, rootID, path string) ([]byte, string, error) {
 	abs, _, err := projectroot.ResolveAbs(p.SourceRoots(), rootID, path)
 	if err != nil {
 		return nil, "", err
@@ -107,11 +148,7 @@ func (s *References) readReferenceImage(ctx context.Context, projectID, rootID, 
 }
 
 // readReferenceLines prefers the open document containing the selection.
-func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, path string, startLine, endLine int) (string, error) {
-	p, err := s.Projects.Get(ctx, strings.TrimSpace(projectID))
-	if err != nil || p == nil {
-		return "", fmt.Errorf("project not found")
-	}
+func (s *References) readReferenceLines(ctx context.Context, p *project.Project, rootID, path string, startLine, endLine int) (string, error) {
 	abs, root, err := projectroot.ResolveAbs(p.SourceRoots(), rootID, path)
 	if err != nil {
 		return "", err
@@ -126,8 +163,11 @@ func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, 
 	}
 	rel = filepath.ToSlash(rel)
 	if s.sourceEditor != nil && s.sourceEditor.EditorDocuments != nil {
-		document, open, draftErr := s.sourceEditor.EditorDocuments.OpenText(ctx, p.ID, p.SourceBranch, root.ID, rel)
-		if draftErr == nil && open {
+		document, open, draftErr := s.sourceEditor.EditorDocuments.OpenProjectText(ctx, p, root.ID, rel)
+		if draftErr != nil {
+			return "", draftErr
+		}
+		if open {
 			return promptattach.SliceLines(document.Draft, startLine, endLine)
 		}
 	}
@@ -143,11 +183,7 @@ func (s *References) readReferenceLines(ctx context.Context, projectID, rootID, 
 
 // resolveReferencePath jails a reference and names the root it landed in, so
 // the stored part carries identity a client can resolve without guessing.
-func (s *References) resolveReferencePath(ctx context.Context, projectID, rootID, path, workspaceRootID string) (string, wire.NavigationTarget, error) {
-	p, err := s.Projects.Get(ctx, strings.TrimSpace(projectID))
-	if err != nil || p == nil {
-		return "", wire.NavigationTarget{}, fmt.Errorf("project not found")
-	}
+func resolveReferencePath(p *project.Project, rootID, path, workspaceRootID string) (string, wire.NavigationTarget, error) {
 	all := p.SourceRoots()
 	if len(all) == 0 {
 		return "", wire.NavigationTarget{}, fmt.Errorf("project has no attached folders")
@@ -157,6 +193,7 @@ func (s *References) resolveReferencePath(ctx context.Context, projectID, rootID
 		return "", wire.NavigationTarget{}, err
 	}
 	target := wire.NavigationTarget{ProjectID: p.ID, RootID: root.ID, Path: projectroot.ScopeRel(root, abs)}
+	target.WorktreeID, _ = p.BranchForRoot(root.ID).WorktreeID()
 	admitted := project.RootRefsFrom(p)
 	if _, ok := projectroot.RootRefByID(admitted, root.ID); !ok {
 		// Use the absolute path when the attachment is outside standing tool scope.

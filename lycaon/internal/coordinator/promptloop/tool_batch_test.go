@@ -344,21 +344,28 @@ func TestLoopDropsEmptyArgPhantomTaskBeforeExecution(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)
+	var validAssistantCalls, validToolResults int
 	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleTool {
-			continue
+		if msg.Role == api.MessageRoleTool {
+			if strings.Contains(msg.Content, "TOOL_ARGS_INVALID") {
+				t.Fatalf("unexpected reject in tool history: %s", msg.Content)
+			}
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "tc_phantom" {
+				t.Fatalf("phantom tool result persisted: %+v", msg)
+			}
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "tc_valid" {
+				validToolResults++
+			}
 		}
-		if strings.Contains(msg.Content, "TOOL_ARGS_INVALID") {
-			t.Fatalf("unexpected reject in tool history: %s", msg.Content)
+		if msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
+			if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "tc_valid" {
+				t.Fatalf("assistant tool_calls = %+v, want exactly [tc_valid]", msg.ToolCalls)
+			}
+			validAssistantCalls++
 		}
 	}
-	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleAssistant || len(msg.ToolCalls) == 0 {
-			continue
-		}
-		if len(msg.ToolCalls) != 1 {
-			t.Fatalf("assistant tool_calls = %d want 1 sanitized call", len(msg.ToolCalls))
-		}
+	if validAssistantCalls != 1 || validToolResults != 1 {
+		t.Fatalf("persisted tc_valid assistant=%d tool_results=%d, want 1 and 1", validAssistantCalls, validToolResults)
 	}
 }
 

@@ -1,7 +1,6 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
-import { isOutsideRoot } from "../source/outside-namespace.ts";
-import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { editorDocumentAddress } from "../source/outside-namespace.ts";
+import { linkedCheckoutWorktreeId, openByCheckout } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 import { applyFilesBufferDocumentStatus, projectFilesState, registerFilesBufferReplicaReader, suspendFilesBufferContent, type FileBuffer, type LoadedDocumentText } from "./files-buffer-state.ts";
@@ -228,7 +227,7 @@ export async function resolveEditorDocument(projectId: string, buffer: EditorDra
   }
   const connection = connectionFor(projectId);
   const activeWorkspaceId = connection?.workspaceId?.() ?? "";
-  const linkedCheckout = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
+  const linkedCheckout = Boolean(linkedCheckoutWorktreeId(buffer) || buffer.checkoutUnavailable);
   const workspaceId = linkedCheckout ? (buffer.workspaceId || activeWorkspaceId) : activeWorkspaceId;
   const key = [projectId, workspaceId, buffer.branchId ?? "", buffer.rootId, buffer.path, buffer.fileId, buffer.encoding].join("\0");
   const suppliedId = suppliedDocuments.get(key);
@@ -258,15 +257,13 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   const sessionId = connection?.sessionId();
   await prepareClientIdentity();
   const decodeAs = buffer.encoding === SOURCE_ENCODING.UTF_16LE || buffer.encoding === SOURCE_ENCODING.UTF_16BE ? buffer.encoding : undefined;
-  const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const address = editorDocumentAddress(projectId, buffer);
   const openByAddress = () => {
     const req = {
-      path: buffer.path, root_id: buffer.rootId,
-      ...(buffer.fileId && isOutsideRoot(projectId, buffer.rootId) ? { file_id: buffer.fileId } : {}),
+      ...address,
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
-    return recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-      ids ? client.openEditorDocument(projectId, req, sessionId, ids) : client.openEditorDocument(projectId, req, sessionId));
+    return openByCheckout(projectId, buffer, address.file_id, target => client.openEditorDocument(projectId, req, sessionId, target));
   };
   let document: EditorDocument;
   if (buffer.documentId) {
@@ -285,7 +282,7 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
   if (workspaceId && !document.workspace_id) {
     throw new Error("The backend did not identify this file's workspace. Update and restart the backend, then retry editing.");
   }
-  const linkedCheckout = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
+  const linkedCheckout = Boolean(linkedCheckoutWorktreeId(buffer) || buffer.checkoutUnavailable);
   if (!linkedCheckout && workspaceId && document.workspace_id !== workspaceId) {
     throw new SourceWorkspaceMismatchError(workspaceId, document.workspace_id);
   }
@@ -580,13 +577,31 @@ export async function flushEditorDocumentOperations(): Promise<void> {
   if (failure?.status === "rejected") throw failure.reason;
 }
 
-export function editorDocumentRevisionFor(projectId: string, rootId: string, path: string): number | null {
+export function editorDocumentRevisionFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  documentId?: string | null,
+): number | null {
+  if (documentId) {
+    const doc = documents.read(documentId);
+    return doc && doc.pending === 0 ? doc.revision : null;
+  }
   return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path && d.pending === 0)?.revision ?? null;
 }
 
 /** Live participant client identities for a file's document; reactive. */
-export function editorDocumentParticipantsFor(projectId: string, rootId: string, path: string): readonly string[] {
-  return documents.values().find((d) => d.projectId === projectId && d.rootId === rootId && d.path === path)?.participantIds ?? [];
+export function editorDocumentParticipantsFor(
+  projectId: string,
+  rootId: string,
+  path: string,
+  branchId?: string,
+): readonly string[] {
+  return documents.values().find((d) => {
+    if (d.projectId !== projectId || d.rootId !== rootId || d.path !== path) return false;
+    if (branchId === undefined) return true;
+    return (d.branchId ?? "") === branchId;
+  })?.participantIds ?? [];
 }
 
 export function subscribeEditorDocuments(listener: EditorDocumentListener): () => void {

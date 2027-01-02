@@ -98,8 +98,14 @@ class AcceptanceTests(unittest.TestCase):
             'import unittest\nclass Regression(unittest.TestCase):\n'
             '    def test_nothing(self): self.assertTrue(True)\n')
         outcomes.regression_coverage(8)
-        self.assertTrue(outcomes.checks[0]['passed'])
-        self.assertTrue(all(not c['passed'] for c in outcomes.checks[1:]))
+        self.assertEqual(
+            {c['id']: c['passed'] for c in outcomes.checks},
+            {
+                'new-regressions-pass': True,
+                'regression-detects-ascending': False,
+                'regression-detects-reversed-ties': False,
+            },
+        )
 
     def test_alternative_correct_implementation_is_accepted(self):
         self.fixed()

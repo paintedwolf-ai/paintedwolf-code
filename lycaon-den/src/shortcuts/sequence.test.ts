@@ -146,6 +146,31 @@ describe("sequence binding parse/normalize", () => {
     ).toBe("?");
   });
 
+  it("eventToBareKey rejects shifted named and function keys while accepting plain ones", () => {
+    for (const key of ["Enter", "Tab", "ArrowDown", "Backspace", "F1"]) {
+      expect(
+        eventToBareKey({
+          key,
+          code: key,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+        }),
+      ).toBe(key);
+      expect(
+        eventToBareKey({
+          key,
+          code: key,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: true,
+        }),
+      ).toBeNull();
+    }
+  });
+
   it("displayBinding shows two ordered steps", () => {
     expect(displayBinding("Mod+; C", "macos")).toBe("⌘; then C");
     expect(displayBinding("Mod+; C", "linux")).toBe("Ctrl+; then C");
@@ -392,6 +417,60 @@ describe("pending prefix lifecycle", () => {
     expect(pendingLeaderChord()).toBeNull();
   });
 
+  it("does not match a plain named-key sequence when Shift is held on the second key", () => {
+    const onOpen = vi.fn();
+    registerCommandHandler("search.open", onOpen);
+    setShortcutOverrides({
+      [NAV_LEADER_ID]: "Mod+;",
+      [SEARCH_OPEN_BINDING]: "Mod+; Enter",
+    });
+
+    // Arm leader, then send Shift+Enter: must clear pending leader without invoking handler.
+    const armed = dispatchKeyboardEvent({
+      key: ";",
+      code: "Semicolon",
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    });
+    expect(armed.handled).toBe(true);
+    expect(pendingLeaderChord()).toBe("Mod+;");
+
+    const shifted = dispatchKeyboardEvent({
+      key: "Enter",
+      code: "Enter",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: true,
+    });
+    expect(shifted.handled).toBe(true);
+    expect(shifted.commandId).toBeNull();
+    expect(pendingLeaderChord()).toBeNull();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // Positive control: Mod+; followed by plain Enter invokes the bound command.
+    dispatchKeyboardEvent({
+      key: ";",
+      code: "Semicolon",
+      metaKey: true,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    });
+    const plain = dispatchKeyboardEvent({
+      key: "Enter",
+      code: "Enter",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    });
+    expect(plain.handled).toBe(true);
+    expect(plain.commandId).toBe(SEARCH_OPEN);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("parseBinding", () => {

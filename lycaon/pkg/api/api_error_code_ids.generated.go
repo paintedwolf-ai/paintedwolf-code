@@ -88,6 +88,9 @@ const (
 	// ApiErrorCodeSessionNotIdle rewind refused while a turn or worker is still
 	// running
 	ApiErrorCodeSessionNotIdle ApiErrorCode = "session_not_idle"
+	// ApiErrorCodeSessionBackgroundChanged session deletion refused because live
+	// background processes differ from the confirmed set
+	ApiErrorCodeSessionBackgroundChanged ApiErrorCode = "session_background_changed"
 	// ApiErrorCodePromptRecoveryStale a Keep going or Retry recovery no longer
 	// matches the chat (turn running, newer messages, or nothing interrupted).
 	// details.reason is one of turn_running, prompt_pending, turn_completed,
@@ -1021,6 +1024,12 @@ const (
 	ApiErrorCodeExtensionSuggestionNotFound ApiErrorCode = "extension_suggestion_not_found"
 	// ApiErrorCodeProjectRemovalNotFound project removal operation not found
 	ApiErrorCodeProjectRemovalNotFound ApiErrorCode = "project_removal_not_found"
+	// ApiErrorCodeProjectRemovalFailed project removal did not complete and the
+	// project was retained
+	ApiErrorCodeProjectRemovalFailed ApiErrorCode = "project_removal_failed"
+	// ApiErrorCodeProjectRemovalCanceled project removal was canceled before
+	// deletion committed
+	ApiErrorCodeProjectRemovalCanceled ApiErrorCode = "project_removal_canceled"
 	// ApiErrorCodeChatContentNotFound chat content reference not found
 	ApiErrorCodeChatContentNotFound ApiErrorCode = "chat_content_not_found"
 	// ApiErrorCodeManualLlmRequestNotFound harness manual LLM request id is not
@@ -1093,6 +1102,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeCheckpointNotFound,
 	ApiErrorCodeApprovalGrantNotFound,
 	ApiErrorCodeSessionNotIdle,
+	ApiErrorCodeSessionBackgroundChanged,
 	ApiErrorCodePromptRecoveryStale,
 	ApiErrorCodeRewindAnchorNotFound,
 	ApiErrorCodeRewindAnchorIneligible,
@@ -1432,6 +1442,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeExtensionProfileNotFound,
 	ApiErrorCodeExtensionSuggestionNotFound,
 	ApiErrorCodeProjectRemovalNotFound,
+	ApiErrorCodeProjectRemovalFailed,
+	ApiErrorCodeProjectRemovalCanceled,
 	ApiErrorCodeChatContentNotFound,
 	ApiErrorCodeManualLlmRequestNotFound,
 	ApiErrorCodePreparationReceiptNotFound,
@@ -1646,7 +1658,7 @@ func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
 // any write.
 func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 	switch v {
-	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
 		return true
 	}
 	return false
@@ -1654,7 +1666,7 @@ func (v ApiErrorCode) IsRefusedBeforeWrite() bool {
 
 // ApiErrorCodeRefusedBeforeWriteValues returns the refused_before_write group in vocab order.
 func ApiErrorCodeRefusedBeforeWriteValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeMethodNotAllowed, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeProjectSettingsNeedRepair, ApiErrorCodeProjectLimitsDeviceOnly, ApiErrorCodeProjectSpendLooser, ApiErrorCodeProjectSpendCeilingRequired, ApiErrorCodeProjectFieldsForbidden, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
 // IsSearchQueryLint reports whether the value is in the search_query_lint
@@ -2079,6 +2091,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeBackupIncomplete,
 		ApiErrorCodeBackupIncompatible,
 		ApiErrorCodeSessionNotIdle,
+		ApiErrorCodeSessionBackgroundChanged,
 		ApiErrorCodePromptRecoveryStale,
 		ApiErrorCodeRewindBlocked,
 		ApiErrorCodeRewindPlanChanged,
@@ -2199,6 +2212,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeHistoryPreviewChanged,
 		ApiErrorCodePricingSourceDisabled,
 		ApiErrorCodeAskUserRejected,
+		ApiErrorCodeProjectRemovalCanceled,
 		ApiErrorCodeWatchRevisionConflict,
 		ApiErrorCodeWatchRunActive,
 		ApiErrorCodeWatchDailyCapReached,
@@ -2269,7 +2283,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeHostFault,
 		ApiErrorCodeWorkerExecuteFailed,
 		ApiErrorCodeWorkerOwnerUnsettled,
-		ApiErrorCodeSessionPreparationFailed:
+		ApiErrorCodeSessionPreparationFailed,
+		ApiErrorCodeProjectRemovalFailed:
 		return 500
 	case ApiErrorCodeCloneFailed,
 		ApiErrorCodeChoiceSourceFailed,

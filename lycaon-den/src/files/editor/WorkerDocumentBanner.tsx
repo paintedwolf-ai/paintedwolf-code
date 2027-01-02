@@ -1,10 +1,10 @@
-import { Show, createSignal } from "solid-js";
+import { Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot } from "../../api/types.ts";
 import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { createCopyFeedback } from "../../utils/clipboard.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import {
   markFilesBufferLoading,
@@ -36,7 +36,8 @@ export type WorkerDocumentBannerProps = {
 
 /** Read-only document chrome for files in a worker's own copy of the project. */
 export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
-  const [copiedPath, setCopiedPath] = createSignal(false);
+  const copyFeedback = createCopyFeedback();
+  const copiedPath = copyFeedback.copied;
 
   const wsKey = () => props.buffer?.workspaceKey?.trim() ?? "";
   const restore = () => workerRestoreState(props.projectId, wsKey());
@@ -78,9 +79,10 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
   };
 
   const handleCopyPath = () => {
-    void copyTextToClipboard(formatWorkerCopyPath(workerLabel(), displayPrefix(), props.buffer.path));
-    setCopiedPath(true);
-    setTimeout(() => setCopiedPath(false), 1400);
+    void copyFeedback.copy(
+      formatWorkerCopyPath(workerLabel(), displayPrefix(), props.buffer.path),
+      { label: "path" },
+    );
   };
 
   const handleAddProjectFile = () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 from vocab_catalog import require_live_policy_codes
+from grounding.sidecar_results import select_validated_values
 from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB07_SLOTS, GB07_FAMILY_IDS, GB07SlotSpec
 
@@ -323,8 +324,9 @@ def validate_gb07_execution_map() -> dict[str, int]:
         "in_process_slots": len(inproc_catalog),
         "base_slots": len(ALL_GB07_SLOTS),
         "sidecar_d5_runs": len(sidecar_catalog) * len(WORDING_VARIANTS),
-        "in_process_d5_runs": len(inproc_catalog) * len(WORDING_VARIANTS),
-        "d5_runs_total": len(ALL_GB07_SLOTS) * len(WORDING_VARIANTS),
+        "in_process_d5_runs": 0,
+        "in_process_state_checks": len(inproc_catalog),
+        "d5_runs_total": len(sidecar_catalog) * len(WORDING_VARIANTS),
         "worker_slots": sum(1 for s in GB07_EXECUTION_SPECS if s.is_worker_slot),
     }
 
@@ -342,15 +344,12 @@ def select_gb07_runs(
     if shard < 0 or shard >= shards:
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
-    selected_families = tuple(families) if families else GB07_FAMILY_IDS
-    unknown_fams = [f for f in selected_families if f not in GB07_FAMILY_IDS]
-    if unknown_fams:
-        raise ValueError(f"Unknown GB07 families: {unknown_fams}")
-
-    selected_wordings = tuple(wordings) if wordings else WORDING_VARIANTS
-    unknown_wordings = [w for w in selected_wordings if w not in WORDING_VARIANTS]
-    if unknown_wordings:
-        raise ValueError(f"Unknown D5 wordings: {unknown_wordings}")
+    selected_families = select_validated_values(
+        families, allowed=GB07_FAMILY_IDS, label="GB07 families"
+    )
+    selected_wordings = select_validated_values(
+        wordings, allowed=WORDING_VARIANTS, label="D5 wordings"
+    )
 
     fam_set = set(selected_families)
     sidecar_slots = [s for s in ALL_GB07_SLOTS if s.lane == "sidecar"]

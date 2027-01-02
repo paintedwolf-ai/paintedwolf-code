@@ -28,12 +28,14 @@ func (r *recordingTB) Fatal(...any) {
 }
 
 // gate runs SkipIfNoEngine on its own goroutine and reports how it ended.
-func gate(t *testing.T) *recordingTB {
+func gate(t *testing.T) *recordingTB { return record(t, SkipIfNoEngine) }
+
+func record(t *testing.T, check func(testing.TB)) *recordingTB {
 	tb := &recordingTB{TB: t}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		SkipIfNoEngine(tb)
+		check(tb)
 	}()
 	<-done
 	return tb
@@ -61,6 +63,18 @@ func TestSkipIfNoEngineFailsWhenTheEngineIsRequired(t *testing.T) {
 	tb := gate(t)
 	if !tb.failed || tb.skipped {
 		t.Fatalf("skipped=%t failed=%t, want a failure", tb.skipped, tb.failed)
+	}
+}
+
+func TestSkipIfNoEngineReturnsWhenEngineResolves(t *testing.T) {
+	for _, required := range []string{"", "1"} {
+		t.Run("required="+required, func(t *testing.T) {
+			t.Setenv(ocrengine.EnvRequired, required)
+			tb := record(t, func(tb testing.TB) { requireEngine(tb, nil) })
+			if tb.skipped || tb.failed {
+				t.Fatalf("required=%q: skipped=%t failed=%t, want neither when engine resolves", required, tb.skipped, tb.failed)
+			}
+		})
 	}
 }
 

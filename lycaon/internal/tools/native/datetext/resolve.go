@@ -1,6 +1,9 @@
 package datetext
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // items is what one date string set. Each absolute item may appear once.
 type items struct {
@@ -73,12 +76,24 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 		zone = time.FixedZone("", int(it.offset))
 	}
 	base := now.In(zone)
+	if !it.date.set && !it.clock.set && !it.weekday.set && it.rels &&
+		it.rel.years == 0 && it.rel.months == 0 && it.rel.days == 0 {
+		t, err := addElapsedSeconds(base, it.rel.seconds)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return t.In(loc), nil
+	}
 	year, month, day := base.Date()
 	hour, minute, sec := base.Clock()
 	nanos := base.Nanosecond()
 	if d := it.date; d.set {
 		if d.yearDigits > 0 {
-			year = int(fullYear(d.year, d.yearDigits))
+			fy := fullYear(d.year, d.yearDigits)
+			if err := checkCalendarYear(fy); err != nil {
+				return time.Time{}, err
+			}
+			year = int(fy)
 		}
 		if d.month < 1 || d.month > 12 || d.day < 1 || d.day > int64(daysIn(time.Month(d.month), year)) {
 			return time.Time{}, ErrInvalid
@@ -99,8 +114,85 @@ func (it items) resolve(now time.Time, loc *time.Location) (time.Time, error) {
 	if w := it.weekday; w.set && !it.date.set {
 		day += weekdayShift(time.Date(year, month, day, 12, 0, 0, 0, zone).Weekday(), w)
 	}
-	t := time.Date(year+int(it.rel.years), month+time.Month(it.rel.months), day+int(it.rel.days), hour, minute, sec, nanos, zone)
-	return t.Add(time.Duration(it.rel.seconds) * time.Second).In(loc), nil
+	t, err := applyRelative(year, month, day, hour, minute, sec, nanos, zone, it.rel, false)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.In(loc), nil
+}
+
+const (
+	minCalendarYear = -999_999
+	maxCalendarYear = 999_999
+	maxRelYears     = maxCalendarYear - minCalendarYear
+	maxRelMonths    = 12 * maxRelYears
+	maxRelDays      = 366 * maxRelYears
+)
+
+func checkCalendarYear(year int64) error {
+	if year < minCalendarYear || year > maxCalendarYear {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// applyRelative applies calendar and second offsets to a base date/time,
+// rejecting offsets that would overflow time.Date or land outside the
+// supported year range. When clampDay is true (used by date -v month moves),
+// the day is clamped to the target month's length instead of overflowing.
+func applyRelative(year int, month time.Month, day, hour, minute, sec, nanos int, zone *time.Location, rel relative, clampDay bool) (time.Time, error) {
+	if err := checkRelativeRange(year, rel); err != nil {
+		return time.Time{}, err
+	}
+	var t time.Time
+	if clampDay {
+		first := time.Date(year+int(rel.years), month+time.Month(rel.months), 1, hour, minute, sec, nanos, zone)
+		t = time.Date(first.Year(), first.Month(), min(day, daysIn(first.Month(), first.Year())), hour, minute, sec, nanos, zone)
+	} else {
+		t = time.Date(year+int(rel.years), month+time.Month(rel.months), day+int(rel.days), hour, minute, sec, nanos, zone)
+	}
+	t, err := addElapsedSeconds(t, rel.seconds)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t, nil
+}
+
+func addElapsedSeconds(t time.Time, seconds int64) (time.Time, error) {
+	t, err := addSeconds(t, seconds)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := checkCalendarYear(int64(t.Year())); err != nil {
+		return time.Time{}, err
+	}
+	return t, nil
+}
+
+// checkRelativeRange rejects calendar offsets whose result would overflow
+// time.Date's day/second arithmetic before computing the exact date.
+func checkRelativeRange(_ int, rel relative) error {
+	if rel.years < -maxRelYears || rel.years > maxRelYears {
+		return ErrInvalid
+	}
+	if rel.months < -maxRelMonths || rel.months > maxRelMonths {
+		return ErrInvalid
+	}
+	if rel.days < -maxRelDays || rel.days > maxRelDays {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func addSeconds(t time.Time, seconds int64) (time.Time, error) {
+	if seconds == 0 {
+		return t, nil
+	}
+	base := t.Unix()
+	if (seconds > 0 && base > math.MaxInt64-seconds) || (seconds < 0 && base < math.MinInt64-seconds) {
+		return time.Time{}, ErrInvalid
+	}
+	return time.Unix(base+seconds, int64(t.Nanosecond())).In(t.Location()), nil
 }
 
 // fullYear reads a two-digit year as 1969-2068.

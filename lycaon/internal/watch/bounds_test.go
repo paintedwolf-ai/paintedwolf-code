@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -188,5 +189,79 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 	var termErr *TerminalError
 	if !errors.As(err, &termErr) {
 		t.Fatalf("expected TerminalError on completed one-shot, got %v", err)
+	}
+}
+
+func TestBoundInlineEvidencePreservesReasonAndShortensAddress(t *testing.T) {
+	makeInput := func(pathLen int) MatchInput {
+		return MatchInput{
+			SourceKind:   "http_ready",
+			OccurrenceID: "http_ready:0:egress_private_ip",
+			Outcome:      awaitstore.OutcomeDenied,
+			Evidence: map[string]any{
+				"kind":   "http_ready",
+				"method": "GET",
+				"reason": "egress_private_ip",
+				"url":    "http://127.0.0.1:8080/" + strings.Repeat("a", pathLen),
+			},
+		}
+	}
+
+	baseBytes, err := json.Marshal(makeInput(0).Evidence)
+	testutil.FailErr(t, "marshal base evidence", err)
+	exactPad := MaxInlineMatchBytes - len(baseBytes)
+
+	// Just at/below MaxInlineMatchBytes: preserved intact without truncation.
+	belowBytes, belowRef, err := boundInlineEvidence(makeInput(exactPad))
+	testutil.FailErr(t, "bound evidence at cap", err)
+	if len(belowBytes) != MaxInlineMatchBytes || belowRef != "" {
+		t.Fatalf("at-cap evidence len=%d ref=%q, want len=%d ref=\"\"", len(belowBytes), belowRef, MaxInlineMatchBytes)
+	}
+	var below map[string]any
+	testutil.FailErr(t, "unmarshal at-cap evidence", json.Unmarshal(belowBytes, &below))
+	if _, truncated := below["truncated"]; truncated {
+		t.Fatalf("at-cap evidence should not be truncated: %+v", below)
+	}
+	if below["reason"] != "egress_private_ip" {
+		t.Fatalf("at-cap reason = %v, want egress_private_ip", below["reason"])
+	}
+
+	// Just above MaxInlineMatchBytes: truncated, address shortened, reason code kept.
+	overInput := makeInput(exactPad + 1)
+	overBytes, overRef, err := boundInlineEvidence(overInput)
+	testutil.FailErr(t, "bound evidence over cap", err)
+	if len(overBytes) > MaxInlineMatchBytes || overRef == "" {
+		t.Fatalf("over-cap evidence not bounded: len=%d ref=%q", len(overBytes), overRef)
+	}
+	var over map[string]any
+	testutil.FailErr(t, "unmarshal over-cap evidence", json.Unmarshal(overBytes, &over))
+	if over["truncated"] != true {
+		t.Fatalf("over-cap evidence missing truncated=true: %+v", over)
+	}
+	if over["reason"] != "egress_private_ip" {
+		t.Fatalf("over-cap evidence dropped reason: %+v", over)
+	}
+	shortURL, _ := over["url"].(string)
+	fullURL := overInput.Evidence["url"].(string)
+	if shortURL == "" || len(shortURL) >= len(fullURL) || !strings.HasPrefix(shortURL, "http://127.0.0.1:8080/") {
+		t.Fatalf("over-cap url was not shortened cleanly: got %q (full len %d)", shortURL, len(fullURL))
+	}
+}
+
+func TestBoundInlineEvidenceHonorsEncodedCapWithHTMLEscaping(t *testing.T) {
+	// '<' encodes as \u003c (6 bytes) in encoding/json; finished JSON must stay <= MaxInlineMatchBytes.
+	input := MatchInput{
+		OccurrenceID: "occ-html-escape",
+		SourceKind:   "command",
+		Outcome:      "matched",
+		Evidence: map[string]any{
+			"report": strings.Repeat("<", 1500),
+			"reason": strings.Repeat("<", 300),
+		},
+	}
+	encoded, _, err := boundInlineEvidence(input)
+	testutil.FailErr(t, "boundInlineEvidence", err)
+	if len(encoded) > MaxInlineMatchBytes {
+		t.Fatalf("encoded inline evidence len=%d exceeds MaxInlineMatchBytes=%d", len(encoded), MaxInlineMatchBytes)
 	}
 }

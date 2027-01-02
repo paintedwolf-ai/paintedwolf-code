@@ -3,6 +3,7 @@ package toolcontext
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -46,9 +47,11 @@ func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, pro
 		tctx.Source.ActiveRootID = sess.WorkspaceRootID
 		// Context rebuilds read the same turn ordinal the ledger records.
 		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			if turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0); err == nil {
-				tctx.Identity.UserTurn = turnSource.Number
+			turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0)
+			if err != nil {
+				return tools.ToolContext{}, fmt.Errorf("read the turn that owns this context's changes: %w", err)
 			}
+			tctx.Identity.UserTurn = turnSource.Number
 		}
 	}
 	if m != nil && m.loopbackProv != nil {

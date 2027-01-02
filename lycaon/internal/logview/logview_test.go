@@ -403,12 +403,24 @@ func TestTailerYieldsAppendedRecords(t *testing.T) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	testutil.FailErr(t, "open append", err)
 	_, _ = f.WriteString(`{"method":"POST","path":"/b","status":500}` + "\n")
-	_, _ = f.WriteString(`{"method":"GET","path":"/c","status":` + "\n") // partial line
+	_, _ = f.WriteString(`{"method":"GET","path":"/c","status":`) // incomplete line without trailing newline
 	testutil.FailErr(t, "close", f.Close())
 
 	recs, err := tl.Poll()
 	testutil.FailErr(t, "poll", err)
 	if len(recs) != 1 || recs[0].Path != "/b" {
 		t.Fatalf("expected only the complete /b row, got %+v", recs)
+	}
+
+	// Completing the held partial line on a later write must yield /c.
+	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	testutil.FailErr(t, "open append completion", err)
+	_, _ = f.WriteString(`201}` + "\n")
+	testutil.FailErr(t, "close completion", f.Close())
+
+	recs, err = tl.Poll()
+	testutil.FailErr(t, "poll completed line", err)
+	if len(recs) != 1 || recs[0].Path != "/c" || recs[0].Status != 201 {
+		t.Fatalf("expected completed /c row with status 201, got %+v", recs)
 	}
 }

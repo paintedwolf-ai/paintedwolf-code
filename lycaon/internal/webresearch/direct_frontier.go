@@ -28,11 +28,13 @@ func frontierProbeBudget(maxResults int) int {
 // frontier ranks live crawl candidates as memory, seeds, and anchors arrive.
 type frontier struct {
 	// mu guards candidate updates from seed workers and the search loop.
-	mu         sync.Mutex
-	byURL      map[string]int
-	candidates []indexCandidate
-	probed     map[string]struct{}
-	hits       []WebHit
+	mu            sync.Mutex
+	byURL         map[string]int
+	candidates    []indexCandidate
+	probed        map[string]struct{}
+	robotsBlocked map[string]struct{}
+	lateFallbacks []indexCandidate
+	hits          []WebHit
 	// Thin hits retain their crawl score for final ordering.
 	rankAt     map[string]float64
 	spent      int
@@ -45,13 +47,33 @@ type frontier struct {
 
 func newFrontier(maxResults, perHostCap int) *frontier {
 	return &frontier{
-		byURL:      make(map[string]int),
-		probed:     make(map[string]struct{}),
-		rankAt:     make(map[string]float64),
-		budget:     frontierProbeBudget(maxResults),
-		maxResults: maxResults,
-		perHostCap: perHostCap,
+		byURL:         make(map[string]int),
+		probed:        make(map[string]struct{}),
+		robotsBlocked: make(map[string]struct{}),
+		rankAt:        make(map[string]float64),
+		budget:        frontierProbeBudget(maxResults),
+		maxResults:    maxResults,
+		perHostCap:    perHostCap,
 	}
+}
+
+func (f *frontier) flushLateFallbacks(scorer *queryScorer) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.flushLateFallbacksLocked(scorer)
+}
+
+func (f *frontier) flushLateFallbacksLocked(scorer *queryScorer) bool {
+	if len(f.lateFallbacks) == 0 {
+		return false
+	}
+	fallbacks := make([]WebHit, 0, len(f.lateFallbacks))
+	for _, c := range f.lateFallbacks {
+		fallbacks = append(fallbacks, apiSnippetFallbackHit(c, scorer))
+	}
+	f.lateFallbacks = nil
+	f.hits = mergeHits(f.hits, fallbacks, f.maxResults*2, f.perHostCap)
+	return true
 }
 
 func (f *frontier) admit(cs ...indexCandidate) {
@@ -88,6 +110,10 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 	for _, c := range cs {
 		key := canonicalURL(c.URL)
 		if _, done := f.probed[key]; done {
+			if _, blocked := f.robotsBlocked[key]; blocked && apiSnippetFallbackEligible(c) {
+				delete(f.robotsBlocked, key)
+				f.lateFallbacks = append(f.lateFallbacks, c)
+			}
 			continue
 		}
 		if i, ok := f.byURL[key]; ok {
@@ -95,6 +121,17 @@ func (f *frontier) admitLocked(cs ...indexCandidate) {
 			f.candidates[i].Notes = mergeAnchorNotes(f.candidates[i].Notes, c.Title)
 			if f.candidates[i].Title == "" {
 				f.candidates[i].Title = c.Title
+			}
+			if c.Source == sourceProviderSeed {
+				if f.candidates[i].Source.traits().remembered {
+					f.candidates[i].Source = c.Source
+				}
+				if f.candidates[i].APISnippet == "" && c.APISnippet != "" {
+					f.candidates[i].APISnippet = c.APISnippet
+					f.candidates[i].APIProviderID = c.APIProviderID
+				} else if f.candidates[i].APISnippet == "" && f.candidates[i].APIProviderID == "" && c.APIProviderID != "" {
+					f.candidates[i].APIProviderID = c.APIProviderID
+				}
 			}
 			continue
 		}
@@ -158,9 +195,10 @@ func (f *frontier) finalHits() []WebHit {
 func (f *frontier) round(ctx context.Context, d *directDiscoverer, scorer *queryScorer, admitAnchors bool) bool {
 	// Ranking shares candidate state with seed workers; network probes run unlocked.
 	f.mu.Lock()
+	flushed := f.flushLateFallbacksLocked(scorer)
 	if len(f.candidates) == 0 || f.filledStrong() || ctx.Err() != nil {
 		f.mu.Unlock()
-		return false
+		return flushed
 	}
 	need := f.maxResults - f.strongHits()
 	scorer.weighTerms(f.candidates)
@@ -168,7 +206,7 @@ func (f *frontier) round(ctx context.Context, d *directDiscoverer, scorer *query
 	batchCap := min(f.budget-f.spent, need+verifyOverfetch)
 	if batchCap <= 0 || len(ranked) == 0 {
 		f.mu.Unlock()
-		return false
+		return flushed
 	}
 	if batchCap > len(ranked) {
 		batchCap = len(ranked)
@@ -178,11 +216,18 @@ func (f *frontier) round(ctx context.Context, d *directDiscoverer, scorer *query
 	perHostCap := f.perHostCap
 	f.mu.Unlock()
 
-	newHits, expand, dead := d.discovery.crawler.verifyHits(ctx, batch, scorer, need, perHostCap)
+	newHits, expand, dead, robotsBlocked := d.discovery.crawler.verifyHitsWithDetails(ctx, batch, scorer, need, perHostCap)
 
 	f.mu.Lock()
 	f.spent += len(batch)
 	f.rounds++
+	for _, key := range robotsBlocked {
+		if idx, ok := f.byURL[key]; ok && apiSnippetFallbackEligible(f.candidates[idx]) {
+			newHits = append(newHits, apiSnippetFallbackHit(f.candidates[idx], scorer))
+			continue
+		}
+		f.robotsBlocked[key] = struct{}{}
+	}
 	for _, c := range batch {
 		key := canonicalURL(c.URL)
 		f.probed[key] = struct{}{}
@@ -201,6 +246,7 @@ func (f *frontier) round(ctx context.Context, d *directDiscoverer, scorer *query
 
 	// Extra capacity lets later strong hits replace thin placeholders.
 	f.hits = mergeHits(f.hits, newHits, f.maxResults*2, f.perHostCap)
+	f.flushLateFallbacksLocked(scorer)
 	if admitAnchors {
 		f.admitLocked(expand...)
 	}
@@ -286,6 +332,10 @@ func (f *frontier) hasProbeableMemory(keys map[string]struct{}, scorer *querySco
 			continue
 		}
 		if _, done := f.probed[key]; done {
+			if _, blocked := f.robotsBlocked[key]; blocked && apiSnippetFallbackEligible(c) {
+				delete(f.robotsBlocked, key)
+				f.lateFallbacks = append(f.lateFallbacks, c)
+			}
 			continue
 		}
 		mem = append(mem, c)
@@ -419,14 +469,8 @@ func (h *hostCrawler) launch(base string, phrases []string) {
 	go func() {
 		defer h.crawls.Done()
 		h.ensureSlot()
-		local, ok := h.discovery.crawler.indexes.get(base)
-		if !ok {
-			local = h.discovery.crawler.discoverSiteIndexes(h.ctx, base, phrases)
-			// Empty crawls remain uncached because transient failures also return no candidates.
-			if h.ctx.Err() == nil && len(local) > 0 {
-				h.discovery.crawler.indexes.put(base, local)
-			}
-		}
+		discovered := h.discovery.crawler.discoverSiteIndexes(h.ctx, base, phrases)
+		local := rankIndexCandidates(discovered, phrases, maxSitemapFetch)
 		h.mu.Lock()
 		h.results[key] = local
 		h.completed[key] = struct{}{}

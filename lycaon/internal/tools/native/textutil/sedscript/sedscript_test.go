@@ -170,7 +170,7 @@ func TestFilesExitCodesAndSeparateStreams(t *testing.T) {
 	}
 	files := map[string][]byte{"ins": []byte("X\n"), "lines": []byte("1\n2")}
 	got, _, _, err = fixture{script: "1r ins\nR lines\n$r missing", files: files, inputs: []string{"a\nb\nc\n"}}.run(t, false)
-	if err != nil || got != "a\nX\n1\nb\n2\nc\n" {
+	if err != nil || got != "a\nX\n1\nb\n2c\n" {
 		t.Fatalf("r and R: %q %v", got, err)
 	}
 	got, _, _, err = fixture{script: "$!d;F", inputs: []string{"a\nb\n", "c\n"}}.run(t, true)
@@ -228,4 +228,80 @@ func (f *fixtureFile) Next() (Record, error) {
 		text = text[:len(text)-1]
 	}
 	return Record{Text: text, Terminated: terminated}, nil
+}
+
+func TestSedNulDelimiterRestoresNulNotNewline(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+		quiet  bool
+		inputs []string
+		files  map[string][]byte
+		want   string
+	}{
+		{"unterminated pending", "p; p", true, []string{"a"}, nil, "a\x00a"},
+		{"a ends with newline", "1a added", false, []string{"x\x00"}, nil, "x\x00added\n"},
+		{"a restores pending nul then newline", "1a added", false, []string{"a"}, nil, "a\x00added\n"},
+		{"i ends with nul", "1i inserted", false, []string{"x\x00"}, nil, "inserted\x00x\x00"},
+		{"c ends with nul", "1c changed", false, []string{"x\x00"}, nil, "changed\x00"},
+		{"= ends with nul", "=", false, []string{"x\x00"}, nil, "1\x00x\x00"},
+		{"F ends with nul", "F", false, []string{"x\x00"}, nil, "-\x00x\x00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, status, err := (fixture{
+				script: tc.script,
+				quiet:  tc.quiet,
+				nul:    true,
+				inputs: tc.inputs,
+				files:  tc.files,
+			}).run(t, false)
+			testutil.FailErr(t, "sed -z "+tc.name, err)
+			if status != 0 || out != tc.want {
+				t.Fatalf("sed -z %s = %q status=%d, want %q", tc.name, out, status, tc.want)
+			}
+		})
+	}
+}
+
+type countingSedInput struct {
+	records []Record
+	reads   int
+}
+
+func (c *countingSedInput) Next() (Record, error) {
+	if c.reads >= len(c.records) {
+		return Record{}, io.EOF
+	}
+	rec := c.records[c.reads]
+	c.reads++
+	return rec, nil
+}
+
+func TestSedQuitDoesNotReadSecondRecord(t *testing.T) {
+	posix, err := textsearch.NewPOSIXEngine()
+	testutil.FailErr(t, "posix engine", err)
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "program memory", err)
+	program, err := Parse(t.Context(), memory, "1q", false, engine{posix})
+	testutil.FailErr(t, "parse 1q", err)
+	defer program.Close()
+	var stdout bytes.Buffer
+	m, err := NewMachine(t.Context(), program, Config{Delimiter: '\n', Stdout: &stdout})
+	testutil.FailErr(t, "new machine", err)
+	input := &countingSedInput{records: []Record{
+		{Text: []byte("first"), Terminated: true},
+		{Text: []byte("second"), Terminated: true},
+		{Text: []byte("third"), Terminated: true},
+	}}
+	quit, err := m.Stream(input, nil)
+	testutil.FailErr(t, "stream 1q", err)
+	if !quit || stdout.String() != "first\n" {
+		t.Fatalf("1q quit=%v stdout=%q", quit, stdout.String())
+	}
+	if input.reads != 1 {
+		t.Fatalf("1q read %d records before stopping, want 1", input.reads)
+	}
 }

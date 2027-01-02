@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -54,11 +55,15 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 		}
 		r.Connections.closeProviderSessions(merged.ID)
 	}
+	sort.Slice(enabled, func(i, j int) bool {
+		return enabled[i].ID < enabled[j].ID
+	})
 
 	discoveries := r.discoverAll(ctx, enabled)
 
 	definitions := make([]tools.Definition, 0)
 	declarations := make([]evidence.MCPToolDeclaration, 0)
+	acceptedKindShapes := map[string]string{}
 	toolRefs := map[string]registeredTool{}
 	toolDefs := map[string][]sanitizedToolDefinition{}
 	syncErrors := map[string]string{}
@@ -73,6 +78,7 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 		}
 		providerDefinitions := make([]tools.Definition, 0, len(d.tools))
 		providerDeclarations := make([]evidence.MCPToolDeclaration, 0, len(d.tools))
+		providerKindShapes := map[string]string{}
 		providerRefs := map[string]registeredTool{}
 		providerDefs := make([]sanitizedToolDefinition, 0, len(d.tools))
 		registered := true
@@ -94,6 +100,31 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 				registered = false
 				break
 			}
+			if prev, duplicate := toolRefs[def.Meta.Name]; duplicate {
+				err := fmt.Errorf("duplicate tool definition %q (conflicts with provider %q)", def.Meta.Name, prev.ProviderID)
+				logSyncFailure(d.entry.ID, "register_tool", err)
+				syncErrors[d.entry.ID] = SyncFailureCode(err)
+				registered = false
+				break
+			}
+			if declaration != nil {
+				finalKind := evidence.NamespaceMCPServerKind(declaration.Kind)
+				if prevShape, ok := providerKindShapes[finalKind]; ok && prevShape != declaration.Shape {
+					err := fmt.Errorf("conflicting shapes for mcp evidence kind %q: %q vs %q", finalKind, prevShape, declaration.Shape)
+					logSyncFailure(d.entry.ID, "register_tool", err)
+					syncErrors[d.entry.ID] = SyncFailureCode(err)
+					registered = false
+					break
+				}
+				if prevShape, ok := acceptedKindShapes[finalKind]; ok && prevShape != declaration.Shape {
+					err := fmt.Errorf("conflicting shapes for mcp evidence kind %q: %q vs %q", finalKind, prevShape, declaration.Shape)
+					logSyncFailure(d.entry.ID, "register_tool", err)
+					syncErrors[d.entry.ID] = SyncFailureCode(err)
+					registered = false
+					break
+				}
+				providerKindShapes[finalKind] = declaration.Shape
+			}
 			providerDefinitions = append(providerDefinitions, def)
 			providerRefs[def.Meta.Name] = registeredTool{ProviderID: d.entry.ID, ToolName: sanitized.Name}
 			providerDefs = append(providerDefs, sanitized)
@@ -112,6 +143,9 @@ func (r *ToolDiscovery) syncToolsLocked(ctx context.Context) error {
 		if registered {
 			definitions = append(definitions, providerDefinitions...)
 			declarations = append(declarations, providerDeclarations...)
+			for kind, shape := range providerKindShapes {
+				acceptedKindShapes[kind] = shape
+			}
 			for name, ref := range providerRefs {
 				toolRefs[name] = ref
 			}

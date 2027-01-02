@@ -16,7 +16,7 @@ These carry a rule beyond "we use it":
 | [sqlc](https://sqlc.dev) | Codegen CLI, not a runtime dependency. Typed queries from `schema.sql` plus hand-written `.sql`; no ORM |
 | [`github.com/flosch/pongo2/v6`](https://github.com/flosch/pongo2) | The one template engine. `internal/pongoplain` defines the bounded dialect; `internal/prompts` composes includes and layers |
 | [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) · [`github.com/keybase/go-keychain`](https://github.com/keybase/go-keychain) | Age-encrypted credential vaults in `internal/credentialstore`. The macOS keychain and the Linux `pw-vault-identity` service hold only the device-local vault identity |
-| [`@tanstack/solid-virtual`](https://tanstack.com/virtual/latest/docs/framework/solid/solid-virtual) | Transcript windowing with measured variable rows. The transcript motion controller owns tail anchoring |
+| [`@tanstack/virtual-core`](https://tanstack.com/virtual/latest) | Transcript windowing with measured variable rows, pinned in [`lycaon-den/package.json`](../lycaon-den/package.json) and adapted directly in [`element-virtualizer.ts`](../lycaon-den/src/layout/element-virtualizer.ts). The transcript motion controller owns tail anchoring |
 
 ## Review checklist (new dependency)
 

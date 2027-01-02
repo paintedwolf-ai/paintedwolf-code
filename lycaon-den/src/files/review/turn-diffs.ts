@@ -75,6 +75,15 @@ type Entry = {
   pending?: Promise<TurnDiffs>;
 };
 const entries: Entry[] = [];
+const invalidationListeners = new Set<(projectId: string | undefined) => void>();
+
+/** Observes turn inventory invalidations so open turn pages reload their file list. */
+export function subscribeTurnDiffsInvalidation(
+  fn: (projectId: string | undefined) => void,
+): () => void {
+  invalidationListeners.add(fn);
+  return () => invalidationListeners.delete(fn);
+}
 
 /** Source changes drop cached turn inventories. */
 export function invalidateTurnDiffs(projectId?: string): void {
@@ -86,6 +95,7 @@ export function invalidateTurnDiffs(projectId?: string): void {
     entry.bytes = 0;
     entry.pending = undefined;
   }
+  for (const fn of invalidationListeners) fn(id);
 }
 
 function touch(entry: Entry): void {

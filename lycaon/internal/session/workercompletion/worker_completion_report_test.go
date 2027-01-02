@@ -250,6 +250,28 @@ func TestEnrichWorkerCompletionReportPreservesWorkerFilesModified(t *testing.T) 
 	}
 }
 
+func TestWorkerCompletionReportPreservesWhitespaceInReportedFilenames(t *testing.T) {
+	report := workercompletion.WorkerCompletionReport{
+		LegStatus:     "complete",
+		FilesModified: []string{"src/notes", "src/notes ", "   "},
+		Findings: []workercompletion.WorkerFinding{
+			{Path: "src/notes ", Note: "trailing space"},
+		},
+		Brief: "ok",
+	}
+	report.Normalize()
+	if len(report.FilesModified) != 2 || report.FilesModified[0] != "src/notes" || report.FilesModified[1] != "src/notes " {
+		t.Fatalf("Normalized FilesModified = %q, want [\"src/notes\" \"src/notes \"]", report.FilesModified)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Path != "src/notes " {
+		t.Fatalf("Normalized Findings = %+v, want Path=\"src/notes \"", report.Findings)
+	}
+	bounded, omitted := workercompletion.BoundReportFilesModified([]string{"src/notes", "src/notes "}, 0)
+	if omitted != 0 || len(bounded) != 2 || bounded[0] != "src/notes" || bounded[1] != "src/notes " {
+		t.Fatalf("BoundReportFilesModified = %q (omitted=%d), want [\"src/notes\" \"src/notes \"]", bounded, omitted)
+	}
+}
+
 func TestEnrichWorkerCompletionReportProjectsWorkerState(t *testing.T) {
 	for state, want := range map[string]string{
 		"complete":       "complete",

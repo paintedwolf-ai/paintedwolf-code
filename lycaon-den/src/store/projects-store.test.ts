@@ -1,6 +1,9 @@
+import { deferred } from "../chat/session/session-lifecycle-test-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
+import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLycaonClient } from "../api/client-impl.ts";
 import { errorOf, isLoaded, isResolved } from "./load-state.ts";
 import { createProjectsStore, type SseBus } from "./projects-store.ts";
 import { wireProject } from "../api/mocks/project-fixture.ts";
@@ -446,25 +449,151 @@ describe("project request ordering", () => {
     expect(getProject).toHaveBeenCalledTimes(2);
   });
 
-  it("re-reads a single project when an unrelated project event arrives while getProject waits", async () => {
+  it("completes refreshProject(A) without retrying when unrelated project B changes during every read", async () => {
     const { bus, emit } = createBus();
     const p1 = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
     const { leftover_draft_path: _, ...p1Cleaned } = p1;
     const p2 = wireProject("/b", "p2");
     let answer!: (project: Project) => void;
     const getProject = vi.fn()
-      .mockImplementationOnce(() => new Promise<Project>((resolve) => { answer = resolve; }))
-      .mockResolvedValueOnce(p1Cleaned);
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { answer = resolve; }));
     const client = stubClient({ getProject });
     const store = createProjectsStore(() => client, bus);
     store.load([p1, p2]);
     const reading = store.refreshProject("p1");
-    emit({ id: "p2", action: "updated", project: { ...p2, name: "Renamed" } });
+    emit({ id: "p2", action: "updated", project: { ...p2, name: "Renamed-1" } });
+    emit({ id: "p2", action: "updated", project: { ...p2, name: "Renamed-2" } });
     answer(p1Cleaned);
     await reading;
     expect(store.byId("p1")?.leftover_draft_path).toBeUndefined();
-    expect(store.byId("p2")?.name).toBe("Renamed");
+    expect(store.byId("p2")?.name).toBe("Renamed-2");
+    expect(getProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops superseded concurrent same-target refreshProject reads and cleans up read tokens", async () => {
+    const { bus } = createBus();
+    const initial = wireProject("/a", "p1");
+    const stale = { ...initial, name: "Stale-1" };
+    const fresh = { ...initial, name: "Fresh-2" };
+    const next = { ...initial, name: "Next-3" };
+    let resolveFirst!: (project: Project) => void;
+    let resolveSecond!: (project: Project) => void;
+    const getProject = vi.fn()
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { resolveSecond = resolve; }))
+      .mockResolvedValueOnce(next);
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const first = store.refreshProject("p1");
+    const second = store.refreshProject("p1");
+    resolveSecond(fresh);
+    await second;
+    expect(store.byId("p1")?.name).toBe("Fresh-2");
+
+    // First read resolves after second; must be dropped without overwriting or retrying.
+    resolveFirst(stale);
+    await first;
+    expect(store.byId("p1")?.name).toBe("Fresh-2");
     expect(getProject).toHaveBeenCalledTimes(2);
+
+    // Token cleanup allows subsequent refreshes to proceed cleanly.
+    await store.refreshProject("p1");
+    expect(store.byId("p1")?.name).toBe("Next-3");
+    expect(getProject).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops stale refreshProject results and errors across A -> B -> A client swaps with zero intervening registry reads", async () => {
+    const { bus } = createBus();
+    const initial = wireProject("/a", "p1");
+    const staleFromFirstA = { ...initial, name: "Stale-A1" };
+    let generation = 1;
+    const clientA = stubClient({
+      getProject: vi.fn().mockImplementationOnce(() => new Promise<Project>((resolve) => { resolveSuccess = resolve; }))
+        .mockImplementationOnce(() => new Promise<Project>((_resolve, reject) => { rejectStale = reject; })),
+    });
+    let resolveSuccess!: (project: Project) => void;
+    let rejectStale!: (err: Error) => void;
+    let currentClient: LycaonClient | null = clientA;
+    const store = createProjectsStore(
+      () => currentClient,
+      bus,
+      {
+        captureClientGuard(captured) {
+          const gen = generation;
+          return () => generation === gen && currentClient === captured;
+        },
+      },
+    );
+    store.load([initial]);
+
+    // 1. Stale success after A -> B -> A with no intervening refresh().
+    const reading1 = store.refreshProject("p1");
+    currentClient = stubClient();
+    generation++;
+    currentClient = clientA;
+    generation++;
+    resolveSuccess(staleFromFirstA);
+    await reading1;
+    expect(store.byId("p1")?.name).toBe(initial.name);
+
+    // 2. Stale error after A -> B -> A must not reject caller.
+    const reading2 = store.refreshProject("p1");
+    currentClient = stubClient();
+    generation++;
+    currentClient = clientA;
+    generation++;
+    rejectStale(new Error("stale disconnect error"));
+    await expect(reading2).resolves.toBeDefined();
+    expect(store.byId("p1")?.name).toBe(initial.name);
+  });
+
+  it("drops pre-removal refreshProject results even if the same project id is re-added while in flight", async () => {
+    const { bus, emit } = createBus();
+    const original = { ...wireProject("/a", "p1"), name: "Original" };
+    const readded = { ...wireProject("/a", "p1"), name: "Readded" };
+    let resolveOld!: (project: Project) => void;
+    const getProject = vi.fn().mockImplementationOnce(() => new Promise<Project>((resolve) => { resolveOld = resolve; }));
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([original]);
+
+    const reading = store.refreshProject("p1");
+    emit({ id: "p1", action: "deleted" });
+    emit({ id: "p1", action: "updated", project: readded });
+    resolveOld({ ...original, name: "Stale-Pre-Delete" });
+    await reading;
+    expect(store.byId("p1")?.name).toBe("Readded");
+    expect(getProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads and preserves active same-target holds when applyPatch starts during refreshProject", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial", starred: false };
+    const prePatchHost = { ...initial, name: "Pre-Patch-Host", starred: false };
+    const postPatchHost = { ...initial, name: "Post-Patch-Host", starred: false };
+    let resolveFirst!: (project: Project) => void;
+    let resolvePatch!: (project: Project) => void;
+    const getProject = vi.fn()
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(postPatchHost);
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const reading = store.refreshProject("p1");
+    const patching = store.applyPatch("p1", { starred: true }, () => new Promise<Project>((resolve) => { resolvePatch = resolve; }));
+    resolveFirst(prePatchHost);
+    await reading;
+    // Re-read ran because applyPatch bumped p1's version; active hold keeps starred: true over postPatchHost.
+    expect(getProject).toHaveBeenCalledTimes(2);
+    expect(store.byId("p1")?.name).toBe("Post-Patch-Host");
+    expect(store.byId("p1")?.starred).toBe(true);
+
+    resolvePatch({ ...postPatchHost, starred: true });
+    await patching;
+    expect(store.byId("p1")?.starred).toBe(true);
   });
 
   it("skips refreshProject when disconnected or when the project is unknown", async () => {
@@ -483,7 +612,7 @@ describe("project request ordering", () => {
     expect(getProject).not.toHaveBeenCalled();
   });
 
-  it("drops a stale single-project read when the backend client changes mid-flight", async () => {
+  it("drops a stale single-project read on client switch alone before a healthy refresh", async () => {
     const { bus } = createBus();
     const initial = { ...wireProject("/a", "p1"), name: "Initial" };
     const stale = { ...initial, name: "StaleOldConnection" };
@@ -491,20 +620,307 @@ describe("project request ordering", () => {
     let answerOld!: (project: Project) => void;
     const oldGetProject = vi.fn(() => new Promise<Project>((resolve) => { answerOld = resolve; }));
     const newGetProject = vi.fn().mockResolvedValue(current);
-    let client = stubClient({ getProject: oldGetProject });
+    let client: ReturnType<typeof stubClient> = stubClient({ getProject: oldGetProject });
     const store = createProjectsStore(() => client, bus);
     store.load([initial]);
 
     const pending = store.refreshProject("p1");
     client = stubClient({ getProject: newGetProject });
-    const refreshed = await store.refreshProject("p1");
-    expect(refreshed?.name).toBe("NewConnection");
 
     answerOld(stale);
     const settled = await pending;
-    expect(settled?.name).toBe("NewConnection");
-    expect(store.byId("p1")?.name).toBe("NewConnection");
+    expect(settled).toEqual(initial);
+    expect(store.byId("p1")).toEqual(initial);
     expect(oldGetProject).toHaveBeenCalledTimes(1);
+    expect(newGetProject).not.toHaveBeenCalled();
+
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("NewConnection");
+    expect(store.byId("p1")?.name).toBe("NewConnection");
     expect(newGetProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a stale single-project read on disconnect alone before a healthy refresh", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const stale = { ...initial, name: "StaleDisconnectedRead" };
+    const reconnected = { ...initial, name: "Reconnected" };
+    let answerOld!: (project: Project) => void;
+    const oldGetProject = vi.fn(() => new Promise<Project>((resolve) => { answerOld = resolve; }));
+    const newGetProject = vi.fn().mockResolvedValue(reconnected);
+    let client: ReturnType<typeof stubClient> | null = stubClient({ getProject: oldGetProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const pending = store.refreshProject("p1");
+    client = null;
+
+    answerOld(stale);
+    const settled = await pending;
+    expect(settled).toEqual(initial);
+    expect(store.byId("p1")).toEqual(initial);
+    expect(oldGetProject).toHaveBeenCalledTimes(1);
+
+    client = stubClient({ getProject: newGetProject });
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("Reconnected");
+    expect(store.byId("p1")?.name).toBe("Reconnected");
+    expect(newGetProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears a previous client's optimistic hold and pending edit on refreshProject after switch", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const fresh = { ...initial, name: "FreshFromNewClient" };
+    let answerOldEdit!: (project: Project) => void;
+    const newGetProject = vi.fn().mockResolvedValue(fresh);
+    let client = stubClient({});
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const pendingEdit = store.applyPatch(
+      "p1",
+      { name: "OldPendingEdit" },
+      () => new Promise<Project>((resolve) => { answerOldEdit = resolve; }),
+    );
+    expect(store.byId("p1")?.name).toBe("OldPendingEdit");
+
+    client = stubClient({ getProject: newGetProject });
+    const refreshed = await store.refreshProject("p1");
+    expect(refreshed?.name).toBe("FreshFromNewClient");
+    expect(store.byId("p1")?.name).toBe("FreshFromNewClient");
+
+    answerOldEdit({ ...initial, name: "StaleOldEditAnswer" });
+    await pendingEdit;
+    expect(store.byId("p1")?.name).toBe("FreshFromNewClient");
+  });
+});
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("projects-store shared-read freshness", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("bypasses a held shared read when refreshProject replaces an in-flight read and installs the newer answer", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const stale = { ...initial, name: "Stale" };
+    const fresh = { ...initial, name: "Fresh" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const first = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse(stale));
+    await first;
+    expect(store.byId("p1")?.name).toBe("Initial");
+
+    resolveSecond(jsonResponse(fresh));
+    await second;
+    expect(store.byId("p1")?.name).toBe("Fresh");
+  });
+
+  it("bypasses a held shared read when refreshProject follows a project event", async () => {
+    const { bus, emit } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const eventRow = { ...initial, name: "FromEvent" };
+    const stale = { ...initial, name: "StalePreEvent" };
+    const fresh = { ...initial, name: "FreshPostEvent" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const prior = client.getProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    emit({ id: "p1", action: "updated", project: eventRow });
+    const refreshed = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse(stale));
+    await prior;
+    expect(store.byId("p1")?.name).toBe("FromEvent");
+
+    resolveSecond(jsonResponse(fresh));
+    await refreshed;
+    expect(store.byId("p1")?.name).toBe("FreshPostEvent");
+  });
+
+  it("bypasses a held shared read when refresh replaces an in-flight registry read", async () => {
+    const { bus } = createBus();
+    const stale = { ...wireProject("/a", "p1"), name: "StaleList" };
+    const fresh = { ...wireProject("/a", "p1"), name: "FreshList" };
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+
+    const first = store.refresh(client);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const second = store.refresh(client);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(jsonResponse({ projects: [stale] }));
+    await first;
+    expect(store.byId("p1")).toBeUndefined();
+
+    resolveSecond(jsonResponse({ projects: [fresh] }));
+    await second;
+    expect(store.byId("p1")?.name).toBe("FreshList");
+  });
+
+  it("shares one in-flight request across two reads without an event", async () => {
+    const { bus } = createBus();
+    const initial = { ...wireProject("/a", "p1"), name: "Initial" };
+    const shared = { ...initial, name: "SharedAnswer" };
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+
+    const external = client.getProject("p1");
+    const refreshed = store.refreshProject("p1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveFetch(jsonResponse(shared));
+    const [externalResult, storeResult] = await Promise.all([external, refreshed]);
+    expect(externalResult.name).toBe("SharedAnswer");
+    expect(storeResult?.name).toBe("SharedAnswer");
+    expect(store.byId("p1")?.name).toBe("SharedAnswer");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(["project", "registry"])("%s reads across project changes", (target) => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function fixture() {
+    const { bus, emit } = createBus();
+    const initial = wireProject("/a", "p1", "Initial");
+    const latest = { ...initial, name: "Latest" };
+    const response = (row: Project) => jsonResponse(target === "project" ? row : { projects: [row] });
+    const fetchMock = vi.fn(async () => response(latest));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+    const refresh = () => target === "project" ? store.refreshProject(initial.id) : store.refresh(client);
+    function holdExternalRead() {
+      const held = deferred<Response>();
+      fetchMock.mockReturnValueOnce(held.promise);
+      const external = target === "project" ? client.getProject(initial.id) : client.listProjects();
+      return (row: Project) => {
+        held.resolve(response(row));
+        return external;
+      };
+    }
+    return { store, emit, initial, latest, fetchMock, refresh, holdExternalRead, response };
+  }
+
+  it("does not restore an older row from a shared read started before upsert", async () => {
+    const { store, initial, latest, refresh, holdExternalRead } = fixture();
+    const finish = holdExternalRead();
+    store.upsert({ ...initial, name: "Local" });
+    const reading = refresh();
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+  });
+
+  it("requires a new answer when a patch settles after an interim refresh", async () => {
+    const { store, initial, latest, refresh, holdExternalRead, fetchMock, response } = fixture();
+    fetchMock.mockResolvedValueOnce(response(initial));
+    const update = deferred<Project>();
+    const editing = store.applyPatch(initial.id, { name: "Editing" }, () => update.promise);
+    await refresh();
+    expect(store.byId(initial.id)?.name).toBe("Editing");
+    const finish = holdExternalRead();
+    update.resolve({ ...initial, name: "Committed" });
+    await editing;
+    expect(store.byId(initial.id)?.name).toBe("Committed");
+    const reading = refresh();
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a pending read after an update event without a row", async () => {
+    const { store, initial, latest, emit, refresh, holdExternalRead, fetchMock } = fixture();
+    const finish = holdExternalRead();
+    const reading = refresh();
+    emit({ action: "updated", id: initial.id });
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("still shares the next external read after a refresh without changes", async () => {
+    const { store, initial, latest, refresh, holdExternalRead, fetchMock, response } = fixture();
+    fetchMock.mockResolvedValueOnce(response(initial));
+    await refresh();
+    const finish = holdExternalRead();
+    const reading = refresh();
+    const next = { ...latest, starred: true };
+    await finish(next);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(next);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("registry removal", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not resurrect a dropped row from an external list already in flight", async () => {
+    const { bus } = createBus();
+    const before = wireProject("/a", "p1");
+    const remaining = wireProject("/b", "p2");
+    const held = deferred<Response>();
+    const fetchMock = vi.fn(async () => jsonResponse({ projects: [remaining] }))
+      .mockReturnValueOnce(held.promise);
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([before, remaining]);
+    const prior = client.listProjects();
+    store.drop(before.id);
+    const reading = store.refresh(client);
+    held.resolve(jsonResponse({ projects: [before, remaining] }));
+    expect(await prior).toEqual([before, remaining]);
+    expect(await reading).toEqual([remaining]);
+    expect(store.state.projects).toEqual([remaining]);
   });
 });

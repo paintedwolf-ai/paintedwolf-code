@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -451,4 +453,72 @@ func TestRerankExactAbstentionReasonsAndHeadIsolation(t *testing.T) {
 	if len(obs) != 1 || obs[0].Unit != nil {
 		t.Fatalf("expected single abstained observation for unloaded head, got %+v", obs)
 	}
+}
+
+type ignoreCtxFake struct {
+	decidetest.Fake
+	calls atomic.Int32
+}
+
+func (f *ignoreCtxFake) Rank(_ context.Context, _ decide.Head, _ string, candidates []string) ([]float64, decide.Engine, error) {
+	f.calls.Add(1)
+	out := make([]float64, len(candidates))
+	for i := range out {
+		out[i] = 4
+	}
+	return out, decide.Engine{Name: "ignore-ctx"}, nil
+}
+
+func TestRerankAlreadyCanceledDoesNotStartEngine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("canceled", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			lexical := []float64{2, 1}
+			orig := slices.Clone(lexical)
+
+			canceledCtx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			fake := &ignoreCtxFake{}
+			rr := decide.Reranker{Decider: fake, Policies: enabled(2, 2, 1)}
+			got, out := rr.Rerank(canceledCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+			synctest.Wait()
+			if calls := fake.calls.Load(); calls != 0 {
+				t.Fatalf("engine called %d times for already-canceled context, want 0", calls)
+			}
+			if !out.Abstained || out.Reason != decide.AbstainCanceled {
+				t.Fatalf("canceled outcome = %+v, want abstained canceled", out)
+			}
+			if !slices.Equal(got, orig) {
+				t.Fatalf("scores changed on canceled context: got %v want %v", got, orig)
+			}
+		})
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			lexical := []float64{2, 1}
+			orig := slices.Clone(lexical)
+
+			expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancelExpired()
+
+			fake := &ignoreCtxFake{}
+			rr := decide.Reranker{Decider: fake, Policies: enabled(2, 2, 1)}
+			got, out := rr.Rerank(expiredCtx, decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
+			synctest.Wait()
+			if calls := fake.calls.Load(); calls != 0 {
+				t.Fatalf("engine called %d times for already-expired context, want 0", calls)
+			}
+			if !out.Abstained || out.Reason != decide.AbstainDeadline {
+				t.Fatalf("expired outcome = %+v, want abstained deadline", out)
+			}
+			if !slices.Equal(got, orig) {
+				t.Fatalf("scores changed on expired context: got %v want %v", got, orig)
+			}
+		})
+	})
 }

@@ -13,6 +13,8 @@ import (
 type Drafts interface {
 	// ReadyFiles returns each changed file with its changed lines in the current primary text.
 	ReadyFiles(ctx context.Context, jobID string) ([]DraftFile, error)
+	// RootBranch names the checkout of a root that the chat's workers land in.
+	RootBranch(ctx context.Context, chat ChatRef, rootID string) (string, error)
 }
 
 // SetDrafts installs the worker draft reader once workers exist.
@@ -56,7 +58,10 @@ func (t *Tracker) WorkerReleased(ctx context.Context, sessionID string, targets 
 				if d.WorkerID != ref.JobID || d.State != api.AgentWorkerDraftStateReserved {
 					return false
 				}
-				return len(targets) == 0 || slices.Contains(targets, Target{RootID: d.RootID, Path: d.Path})
+				// A reservation names no checkout: the draft's was filled in when it was recorded.
+				return len(targets) == 0 || slices.ContainsFunc(targets, func(target Target) bool {
+					return target.RootID == d.RootID && target.Path == d.Path
+				})
 			})
 			return len(c.drafts) != before
 		})
@@ -174,7 +179,7 @@ func (t *Tracker) completeDrafts(ctx context.Context, chat, job string) {
 		for i, draft := range c.drafts {
 			if draft.WorkerID == job {
 				c.drafts[i] = api.AgentWorkerDraft{
-					WorkerID: job, RootID: draft.RootID, Path: draft.Path,
+					WorkerID: job, RootID: draft.RootID, Path: draft.Path, BranchID: draft.BranchID,
 					State: api.AgentWorkerDraftStateReady, Extent: api.AgentPresenceExtentWholeFile,
 					Ranges:     []api.AgentTextRange{},
 					DocumentID: "", Epoch: 0, Insertions: nil, Deletions: nil,

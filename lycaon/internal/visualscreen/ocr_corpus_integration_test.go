@@ -69,8 +69,9 @@ func assertEngineOCRConfusionSecretCorpus(t *testing.T, engine OCREngine) {
 				PointSize: pt,
 			})
 			spans := recognize(t, engine, raw)
+			used := make([]bool, len(spans))
 			for i, secret := range batch {
-				span, ok := matchSpanByVerticalCenter(spans, drawnLines[i+1])
+				span, ok := matchSpanByVerticalCenter(spans, drawnLines[i+1], used)
 				if !ok {
 					t.Logf("[%.0fpt MISS] no span for line %d (%s)", pt, i+1, secret)
 					continue
@@ -120,11 +121,14 @@ func assertEngineOCRConfusionSecretCorpus(t *testing.T, engine OCREngine) {
 	}
 }
 
-func matchSpanByVerticalCenter(spans []TextSpan, want ocrfixture.Line) (TextSpan, bool) {
+func matchSpanByVerticalCenter(spans []TextSpan, want ocrfixture.Line, used []bool) (TextSpan, bool) {
 	wantY := want.BoundingBox[1] + want.BoundingBox[3]/2
 	bestIdx := -1
 	bestDist := 1.0
 	for i, s := range spans {
+		if i < len(used) && used[i] {
+			continue
+		}
 		gotY := s.BoundingBox[1] + s.BoundingBox[3]/2
 		dist := gotY - wantY
 		if dist < 0 {
@@ -137,6 +141,9 @@ func matchSpanByVerticalCenter(spans []TextSpan, want ocrfixture.Line) (TextSpan
 	}
 	if bestIdx < 0 {
 		return TextSpan{}, false
+	}
+	if bestIdx < len(used) {
+		used[bestIdx] = true
 	}
 	return spans[bestIdx], true
 }

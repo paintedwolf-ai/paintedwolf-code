@@ -2,6 +2,23 @@ import { loadFailed, loaded } from "./load-state.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
+let worktreeChoiceSeq = 0;
+
+/** Monotonic sequence of the most recent worktree choice mutation in this window. */
+export function currentWorktreeChoiceSeq(): number {
+  return worktreeChoiceSeq;
+}
+
+/** Sequence at which this repository's pick last changed, or 0 if untouched. */
+export function gitWorktreeTargetVersion(
+  state: Pick<AppState, "gitWorktreeTargetVersions">,
+  projectId: string,
+  chatId: string,
+  repoId: string,
+): number {
+  return state.gitWorktreeTargetVersions?.[gitWorktreeTargetKey(projectId, chatId, repoId)] ?? 0;
+}
+
 // All worktree picks use this key and the window's chat for the project.
 export function gitWorktreeTargetKey(projectId: string, chatId: string, repoId: string): string {
   return `${projectId.trim()}\u0000${chatId.trim()}\u0000${repoId.trim()}`;
@@ -86,6 +103,7 @@ export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<App
       const next = worktreeId?.trim() ?? "";
       setState((s) => {
         if (!s.gitWorktreeTargets) s.gitWorktreeTargets = {};
+        if (!s.gitWorktreeTargetVersions) s.gitWorktreeTargetVersions = {};
         const prev = s.gitWorktreeTargets[key] ?? "";
         if (prev === next) return;
         if (next) {
@@ -93,6 +111,8 @@ export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<App
         } else {
           delete s.gitWorktreeTargets[key];
         }
+        worktreeChoiceSeq += 1;
+        s.gitWorktreeTargetVersions[key] = worktreeChoiceSeq;
         s.gitWorktreeEpoch = (s.gitWorktreeEpoch ?? 0) + 1;
       });
     },
@@ -100,10 +120,13 @@ export function createGitCacheActions(setState: StoreSetter<AppState>): Pick<App
       const prefix = projectChatPrefix(projectId, chatId);
       setState((s) => {
         if (!s.gitWorktreeTargets) return;
+        if (!s.gitWorktreeTargetVersions) s.gitWorktreeTargetVersions = {};
         let changed = false;
         for (const key of Object.keys(s.gitWorktreeTargets)) {
           if (key.startsWith(prefix)) {
             delete s.gitWorktreeTargets[key];
+            worktreeChoiceSeq += 1;
+            s.gitWorktreeTargetVersions[key] = worktreeChoiceSeq;
             changed = true;
           }
         }

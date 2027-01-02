@@ -57,8 +57,9 @@ const SETUP_EXPR: &str = r#"(async () => {
   };
 })()"#;
 
-const FOCUS_EXPR: &str = r#"(async () => {
+const FOCUS_BEFORE_EXPR: &str = r#"(async () => {
   const el = document.activeElement;
+  window.__weaProbeFocusBefore = el;
   const tagName = el ? (el.tagName || "") : "";
   const testId = el && el.getAttribute ? (el.getAttribute("data-testid") || "") : "";
   const role = el && el.getAttribute ? (el.getAttribute("role") || "") : "";
@@ -68,11 +69,90 @@ const FOCUS_EXPR: &str = r#"(async () => {
     testId,
     role,
     ariaLabel,
+    hasElement: Boolean(el),
     key: `${tagName}|${testId}|${role}|${ariaLabel}`,
   };
 })()"#;
 
+const FOCUS_AFTER_EXPR: &str = r#"(async () => {
+  const el = document.activeElement;
+  const before = window.__weaProbeFocusBefore;
+  const tagName = el ? (el.tagName || "") : "";
+  const testId = el && el.getAttribute ? (el.getAttribute("data-testid") || "") : "";
+  const role = el && el.getAttribute ? (el.getAttribute("role") || "") : "";
+  const ariaLabel = el && el.getAttribute ? (el.getAttribute("aria-label") || "") : "";
+  return {
+    tagName,
+    testId,
+    role,
+    ariaLabel,
+    hasElement: Boolean(el),
+    hadBefore: Boolean(before),
+    elementChanged: Boolean(el && before && el !== before),
+    key: `${tagName}|${testId}|${role}|${ariaLabel}`,
+  };
+})()"#;
+
+const FOCUS_CLEANUP_EXPR: &str = "(delete window.__weaProbeFocusBefore, true)";
+
+const MUTATE_ACTIVE_LABEL_EXPR: &str = r#"(async () => {
+  const el = document.activeElement;
+  if (!el || !el.setAttribute) {
+    return false;
+  }
+  const prev = el.getAttribute("aria-label") || "";
+  el.setAttribute("aria-label", `${prev} [probe-label-changed]`);
+  return true;
+})()"#;
+
+fn focus_moved(focus_after: &Value) -> bool {
+    focus_after
+        .get("elementChanged")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn state_after_matches_session(setup_val: &Value, state_after: &Value) -> bool {
+    let expected_session = setup_val
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if expected_session.is_empty() {
+        return false;
+    }
+    let connected = state_after
+        .get("connected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let actual_session = state_after
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    connected && actual_session == expected_session
+}
+
+fn probe_passed(
+    setup_val: &Value,
+    focus_after: &Value,
+    state_after: &Value,
+    screenshot_bytes: usize,
+) -> bool {
+    focus_moved(focus_after)
+        && state_after_matches_session(setup_val, state_after)
+        && screenshot_bytes > 0
+}
+
 pub fn run(url: &str, screenshot_path: &str) -> i32 {
+    run_with_mode(url, screenshot_path, false)
+}
+
+pub fn run_same_element_label_control(url: &str, screenshot_path: &str) -> i32 {
+    run_with_mode(url, screenshot_path, true)
+}
+
+fn run_with_mode(url: &str, screenshot_path: &str, same_element_label_control: bool) -> i32 {
     let mtm = MainThreadMarker::new().expect("wea-native-probe runs on the main thread");
     let driver = Driver::open(mtm, WINDOW, Some(RETURNING_PERSON));
     let owned_window_number = driver.window.windowNumber();
@@ -112,32 +192,42 @@ pub fn run(url: &str, screenshot_path: &str) -> i32 {
     }
 
     let focus_before_raw = driver
-        .eval_async(FOCUS_EXPR, Duration::from_secs(5))
+        .eval_async(FOCUS_BEFORE_EXPR, Duration::from_secs(5))
         .unwrap_or_else(|_| "{}".into());
     let focus_before: Value = serde_json::from_str(&focus_before_raw).unwrap_or_else(|_| json!({}));
 
-    // Dispatch a real native Tab NSEvent (macOS virtual keyCode 48) through NSApplication::sendEvent:.
-    driver.send_key(48, "\t");
-    driver.spin(Duration::from_millis(300));
-
-    let mut focus_after_raw = driver
-        .eval_async(FOCUS_EXPR, Duration::from_secs(5))
-        .unwrap_or_else(|_| "{}".into());
-    let mut focus_after: Value = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
-
-    let before_key = focus_before.get("key").and_then(Value::as_str).unwrap_or("");
-    let mut after_key = focus_after.get("key").and_then(Value::as_str).unwrap_or("");
-    if after_key == before_key {
+    let focus_after = if same_element_label_control {
+        // Control: keep focus on the same DOM element and mutate only its aria-label.
+        let _ = driver.eval_async(MUTATE_ACTIVE_LABEL_EXPR, Duration::from_secs(5));
+        driver.spin(Duration::from_millis(150));
+        let focus_after_raw = driver
+            .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
+            .unwrap_or_else(|_| "{}".into());
+        serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}))
+    } else {
+        // Dispatch a real native Tab NSEvent (macOS virtual keyCode 48) through NSApplication::sendEvent:.
         driver.send_key(48, "\t");
         driver.spin(Duration::from_millis(300));
-        focus_after_raw = driver
-            .eval_async(FOCUS_EXPR, Duration::from_secs(5))
-            .unwrap_or_else(|_| "{}".into());
-        focus_after = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
-        after_key = focus_after.get("key").and_then(Value::as_str).unwrap_or("");
-    }
 
-    let focus_changed = !before_key.is_empty() && !after_key.is_empty() && after_key != before_key;
+        let mut focus_after_raw = driver
+            .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
+            .unwrap_or_else(|_| "{}".into());
+        let mut focus_after: Value =
+            serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
+
+        if !focus_moved(&focus_after) {
+            driver.send_key(48, "\t");
+            driver.spin(Duration::from_millis(300));
+            focus_after_raw = driver
+                .eval_async(FOCUS_AFTER_EXPR, Duration::from_secs(5))
+                .unwrap_or_else(|_| "{}".into());
+            focus_after = serde_json::from_str(&focus_after_raw).unwrap_or_else(|_| json!({}));
+        }
+        focus_after
+    };
+    let _ = driver.eval_async(FOCUS_CLEANUP_EXPR, Duration::from_secs(2));
+
+    let focus_changed = focus_moved(&focus_after);
 
     let state_after_raw = driver
         .eval_async("window.__harness ? window.__harness.state() : null", Duration::from_secs(5))
@@ -150,7 +240,7 @@ pub fn run(url: &str, screenshot_path: &str) -> i32 {
         Err(err) => (0, Value::String(err)),
     };
 
-    let passed = focus_changed && screenshot_bytes > 0;
+    let passed = probe_passed(&setup_val, &focus_after, &state_after, screenshot_bytes);
     let receipt = json!({
         "schema": "wea-native-den-macos-wkwebview-v1",
         "tier": "native-den-wkwebview",
@@ -168,4 +258,59 @@ pub fn run(url: &str, screenshot_path: &str) -> i32 {
     });
     println!("{receipt}");
     if passed { 0 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passes_when_element_moves_and_session_stays_connected() {
+        let setup = json!({ "ok": true, "sessionId": "sess-1" });
+        let focus_after = json!({
+            "tagName": "BUTTON",
+            "elementChanged": true,
+            "key": "BUTTON|send|button|Send",
+        });
+        let state_after = json!({ "connected": true, "sessionId": "sess-1" });
+        assert!(probe_passed(&setup, &focus_after, &state_after, 1024));
+    }
+
+    #[test]
+    fn rejects_same_element_even_when_aria_label_changes() {
+        let setup = json!({ "ok": true, "sessionId": "sess-1" });
+        let focus_after = json!({
+            "tagName": "TEXTAREA",
+            "ariaLabel": "Updated label",
+            "elementChanged": false,
+            "key": "TEXTAREA|composer||Updated label",
+        });
+        let state_after = json!({ "connected": true, "sessionId": "sess-1" });
+        assert!(!probe_passed(&setup, &focus_after, &state_after, 1024));
+    }
+
+    #[test]
+    fn rejects_disconnected_missing_or_mismatched_state_after() {
+        let setup = json!({ "ok": true, "sessionId": "sess-1" });
+        let focus_after = json!({ "elementChanged": true });
+        assert!(!probe_passed(&setup, &focus_after, &Value::Null, 1024));
+        assert!(!probe_passed(
+            &setup,
+            &focus_after,
+            &json!({ "connected": false, "sessionId": "sess-1" }),
+            1024,
+        ));
+        assert!(!probe_passed(
+            &setup,
+            &focus_after,
+            &json!({ "connected": true, "sessionId": "sess-2" }),
+            1024,
+        ));
+        assert!(!probe_passed(
+            &json!({ "ok": true, "sessionId": "" }),
+            &focus_after,
+            &json!({ "connected": true, "sessionId": "" }),
+            1024,
+        ));
+    }
 }

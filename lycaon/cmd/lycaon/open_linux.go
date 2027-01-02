@@ -160,7 +160,9 @@ func (d *desktopStart) wait() {
 func (d *desktopStart) Exited() <-chan error { return d.exited }
 
 // Stop retains the unreaped leader until its final group signal has completed.
-func (d *desktopStart) Stop() {
+// It reports whether this command actually stopped an instance it started.
+func (d *desktopStart) Stop() bool {
+	stopped := false
 	d.stop.Do(func() {
 		d.mu.Lock()
 		if d.reaped {
@@ -168,6 +170,7 @@ func (d *desktopStart) Stop() {
 			<-d.done
 			return
 		}
+		stopped = true
 		d.stopping = true
 		_ = d.signalGroup(d.leader, syscall.SIGTERM)
 		d.mu.Unlock()
@@ -183,4 +186,5 @@ func (d *desktopStart) Stop() {
 		d.mu.Unlock()
 		<-d.done
 	})
+	return stopped
 }

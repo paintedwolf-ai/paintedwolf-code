@@ -1,6 +1,8 @@
 package checkpointcontrol
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,5 +86,66 @@ func TestRewindRecoveryFinishesWithoutReplacingLaterHumanBytes(t *testing.T) {
 	testutil.FailErr(t, "read later human edit", err)
 	if string(raw) != "human after rewind" {
 		t.Fatalf("file=%q", raw)
+	}
+}
+
+type failNthGetMessagesTranscript struct {
+	Transcript
+	failAt int
+	calls  int
+	err    error
+}
+
+func (f *failNthGetMessagesTranscript) GetMessages(ctx context.Context, sessionID string) ([]api.Message, error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return nil, f.err
+	}
+	return f.Transcript.GetMessages(ctx, sessionID)
+}
+
+func TestExecuteRewindCleansUpJournalWhenSecondMessageReadFails(t *testing.T) {
+	mgr, repository, ledger, id, root := newRewindControlFixture(t)
+	owner, err := repository.People.HostOwner(t.Context())
+	testutil.FailErr(t, "host owner", err)
+	ctx := people.WithCaller(t.Context(), owner)
+	anchor := uuid.NewString()
+	testutil.FailErr(t, "append anchor", repository.Transcript.AppendMessages(ctx, id, api.Message{
+		ID: anchor, Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted, Content: "change file",
+	}))
+	path := filepath.Join(root, "file.txt")
+	testutil.FailErr(t, "write turn result", os.WriteFile(path, []byte("after"), 0o640))
+	p, err := mgr.rewindProject(ctx, id)
+	testutil.FailErr(t, "resolve project", err)
+	turnSource, err := repository.Transcript.ReadSourceTurn(ctx, id, 0)
+	testutil.FailErr(t, "resolve turn", err)
+	testutil.FailErr(t, "record source effect", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: p.Roots[0].ID, Path: "file.txt"},
+		ProjectID:      p.ID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
+		SessionID: id, Turn: turnSource.Number, Before: []byte("before"), After: []byte("after"),
+	}))
+
+	preview, err := mgr.PreviewRewind(ctx, id, anchor)
+	testutil.FailErr(t, "preview rewind", err)
+
+	injected := errors.New("injected second message read failure")
+	mgr.transcriptStore = &failNthGetMessagesTranscript{
+		Transcript: mgr.transcriptStore,
+		failAt:     2,
+		err:        injected,
+	}
+
+	opID := uuid.NewString()
+	_, err = mgr.RewindToPrompt(ctx, opID, id, anchor, preview.PlanDigest)
+	if !errors.Is(err, injected) {
+		t.Fatalf("RewindToPrompt error = %v, want %v", err, injected)
+	}
+
+	relPath, err := sessioncheckpoint.JournalRelPath(root, opID)
+	testutil.FailErr(t, "journal rel path", err)
+	journalPath := filepath.Join(mgr.captures.dataDir, relPath)
+	if _, statErr := os.Stat(journalPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("journal file %s was left on disk after second message read failure (stat err=%v)", journalPath, statErr)
 	}
 }

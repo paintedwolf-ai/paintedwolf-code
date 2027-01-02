@@ -412,6 +412,47 @@ class HostedExecutionTests(unittest.TestCase):
         self.assertEqual([call.kwargs["env"]["PW_TEST_WATCHDOG_DEADLINE"] for call in run.call_args_list],
                          [str(seconds), str(seconds)])
 
+    def test_phases_of_one_lane_share_their_load_and_run_every_package_once(self):
+        contracts = {f"module/test/contract/{name}": seconds
+                     for name, seconds in [("render", 2000), ("a", 300), ("b", 300), ("c", 200)]}
+        edited = {f"module/internal/{name}": seconds
+                  for name, seconds in [("host", 1000), ("worker", 600), ("session", 500), ("git", 400), ("db", 300)]}
+        # The second phase finds nothing to run; the third holds a package nightly has not measured.
+        selections = {"test:contract": [*contracts], "test:short": [], "test:integration": [*edited, "module/internal/new"]}
+        weights = {**contracts, **edited}
+        count = hosted_plan.lanes()[ADMISSION_TESTS]["shards"]
+        ran = {target: [] for target in selections}
+        loads = []
+
+        def phase(command, cwd, env):
+            target = command[1]
+            if selections[target]:
+                records = "".join(json.dumps({"ImportPath": name}) for name in selections[target])
+                listing = type("Result", (), {"stdout": records})()
+                stage, = verification_plan.expand([target])
+                with patch.dict(execution.os.environ, env), \
+                        patch.object(execution.subprocess, "run", return_value=listing):
+                    share = execution.direct_packages(stage)
+                    # A phase that selects again, as a second batch would, gets the same share.
+                    self.assertEqual(execution.direct_packages(stage), share)
+                ran[target] += share
+                loads[-1] += sum(weights.get(package, 0) for package in share)
+            return 0
+
+        for index in range(1, count + 1):
+            loads.append(0)
+            with tempfile.TemporaryDirectory() as directory, \
+                    patch.object(ci, "artifact_root", return_value=Path(directory)), \
+                    patch.object(ci.ready_scope, "test_phases",
+                                 return_value=([["./task", target] for target in selections], [])), \
+                    patch.dict(ci.os.environ, {"PW_CI_PACKAGE_TIMINGS": json.dumps(weights)}), \
+                    patch.object(ci.subprocess, "call", side_effect=phase):
+                self.assertEqual(ci.run_lane(ADMISSION_TESTS, f"{index}/{count}"), 0)
+        for target, packages in selections.items():
+            self.assertEqual(sorted(ran[target]), sorted(packages))
+        # The shard that ran the longest contract package takes no measured package of the later phase.
+        self.assertEqual(max(loads), contracts["module/test/contract/render"])
+
     def test_interrupted_invocation_leaves_an_unfinished_record(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

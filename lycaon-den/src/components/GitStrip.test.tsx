@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
+import { createAppStore } from "../store/app-state.ts";
 import { GitStrip } from "./GitStrip.tsx";
 import { ResidentPresenceProvider } from "../ui/resident-presence-context.tsx";
 import { applySourceChangesEvent, requestSourceProjectionResync } from "../files/source/source-events.ts";
@@ -415,6 +416,110 @@ describe("GitStrip", () => {
         (screen.getByTestId("git-message") as HTMLInputElement).value,
       ).toBe("fix(ui): prevent double submit"),
     );
+  });
+
+  it("preserves manually typed text when a delayed AI draft resolves", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded(dirty)}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    inputEvent(input, { target: { value: "handwritten commit message" } });
+    resolveDraft("ai: stale suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("handwritten commit message");
+  });
+
+  it("discards a delayed AI draft when the checkout head changes", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    const [repoState, setRepoState] = createSignal({ ...dirty, head_sha: "aaa111" });
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded(repoState())}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    setRepoState({ ...dirty, head_sha: "bbb222" });
+    resolveDraft("ai: old head suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("");
+  });
+
+  it("discards a delayed AI draft when the chosen repository changes before status refreshes", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    const [activeRepoId, setActiveRepoId] = createSignal("repo-a");
+    render(() => (
+      <GitStrip
+        {...base}
+        status={loaded({ ...dirty, repo_id: "repo-a" })}
+        activeRepoId={activeRepoId()}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    // User switches repository before the new repo's status has loaded.
+    setActiveRepoId("repo-b");
+    flush();
+    resolveDraft("ai: repo-a suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("");
+  });
+
+  it("discards a delayed AI draft when the chosen worktree changes before status refreshes", async () => {
+    let resolveDraft!: (msg: string) => void;
+    const onDraftMessage = vi.fn(
+      () => new Promise<string>((resolve) => { resolveDraft = resolve; }),
+    );
+    const appStore = createAppStore();
+    appStore.actions.setGitWorktreeTarget("proj-1", "", "repo-a", "wt-1");
+    render(() => (
+      <GitStrip
+        {...base}
+        appStore={appStore}
+        projectId="proj-1"
+        activeRepoId="repo-a"
+        status={loaded({ ...dirty, repo_id: "repo-a", worktree_id: "wt-1" })}
+        onDraftMessage={onDraftMessage}
+      />
+    ));
+    const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+    const aiBtn = screen.getByTestId("git-ai") as HTMLButtonElement;
+    click(aiBtn);
+    expect(aiBtn.disabled).toBe(true);
+
+    // User picks another worktree before status updates to wt-2.
+    appStore.actions.setGitWorktreeTarget("proj-1", "", "repo-a", "wt-2");
+    flush();
+    resolveDraft("ai: wt-1 suggestion");
+    await waitFor(() => expect(aiBtn.disabled).toBe(false));
+    expect(input.value).toBe("");
   });
 
   it("asks the agent to commit in logical groups", () => {

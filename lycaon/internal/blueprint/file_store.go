@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,20 +90,15 @@ func (s *FileStore) Create(ctx context.Context, bp *api.Blueprint) error {
 	content = EnsureIDFrontmatter(content, bp.ID)
 	content = SetUpdatedAtFrontmatter(content, time.Now())
 	// A destination created during planning belongs to another writer.
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(path)},
 		Source:   strings.NewReader(content),
 		Mode:     FileMode,
 		DirMode:  DirMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			if _, statErr := target.Lstat(); statErr == nil {
-				return ErrPathTaken
-			} else if !os.IsNotExist(statErr) {
-				return statErr
-			}
-			return nil
-		},
 	}); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return ErrPathTaken
+		}
 		return err
 	}
 	bp.Path = path
@@ -241,7 +237,30 @@ func (s *FileStore) Rename(ctx context.Context, projectID, from, to string) erro
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return fseffect.Rename(root, filepath.FromSlash(from), filepath.FromSlash(to))
+	fromRel, toRel := filepath.FromSlash(from), filepath.FromSlash(to)
+	identity, err := fspath.EntryIdentity(filepath.Join(root, fromRel))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := fseffect.RenameGuarded(root, fromRel, toRel, identity); err != nil {
+		var published *fseffect.PublicationError
+		if errors.As(err, &published) && published.Publication.Committed() {
+			// The new name may not survive a power loss, so the file takes its old
+			// name again and the rename is refused as a whole.
+			return errors.Join(err, fseffect.RenameGuarded(root, toRel, fromRel, identity))
+		}
+		if errors.Is(err, os.ErrExist) {
+			return ErrPathTaken
+		}
+		if os.IsNotExist(err) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return nil
 }
 
 // requireDigest refuses the commit unless the destination still holds want.
@@ -309,7 +328,7 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 	if err != nil {
 		return err
 	}
-	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	_, err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(path)},
 		BeforeCommit: func(target fseffect.Target) error {
 			info, statErr := target.Lstat()
@@ -331,7 +350,8 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 	return nil
 }
 
-// List walks the convention tree, newest first.
+// List walks the convention tree, newest first. A folder it cannot read does not
+// end the walk: its siblings are returned together with ErrFolderUnread.
 func (s *FileStore) List(ctx context.Context, projectID string) ([]api.BlueprintSummary, error) {
 	root, err := s.root(ctx, projectID)
 	if err != nil {
@@ -347,12 +367,20 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 	defer func() { _ = readRoot.Close() }()
 	base := filepath.Join(root, filepath.FromSlash(BlueprintsDir()))
 	var entries []api.BlueprintSummary
-	_ = filepath.WalkDir(base, func(abs string, d fs.DirEntry, err error) error {
+	var unread error
+	walkErr := filepath.WalkDir(base, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
 			}
-			return err
+			unread = errors.Join(unread, fmt.Errorf("%w: %w", ErrFolderUnread, err))
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		if d.IsDir() {
 			return nil
@@ -390,6 +418,9 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 		})
 		return nil
 	})
+	if walkErr != nil {
+		return nil, walkErr
+	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if !entries[i].UpdatedAt.Equal(entries[j].UpdatedAt) {
 			return entries[i].UpdatedAt.After(entries[j].UpdatedAt)
@@ -399,7 +430,7 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 	if entries == nil {
 		entries = []api.BlueprintSummary{}
 	}
-	return entries, nil
+	return entries, unread
 }
 
 var _ Store = (*FileStore)(nil)

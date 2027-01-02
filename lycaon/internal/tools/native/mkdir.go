@@ -57,7 +57,7 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 		} else if !os.IsNotExist(err) {
 			return result, fmt.Errorf("mkdir %s: %w", relPath, err)
 		}
-		count, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), mode)
+		count, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), newEntryMode(mode))
 		result.Effects += count
 		if err == nil && info == nil && count > 0 {
 			result.Created = append(result.Created, relSlash)
@@ -70,9 +70,10 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 	return result, nil
 }
 
+// mkdirMode reads a named mode; zero stands for none.
 func mkdirMode(spec string) (os.FileMode, error) {
 	if spec == "" {
-		return 0o755, nil
+		return 0, nil
 	}
 	mode, err := parseOctalPermissionMode(spec)
 	var denial *permissionModeDenial

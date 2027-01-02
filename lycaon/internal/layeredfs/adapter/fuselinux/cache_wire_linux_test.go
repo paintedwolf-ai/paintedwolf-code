@@ -36,7 +36,9 @@ func (w *wireServer) readdirplusAll(dir uint64, size uint32) (map[string]uint64,
 	r := w.call(fuseOpOpendir, dir, make([]byte, 8))
 	w.wantErrno("opendir", r, 0)
 	fh := binary.LittleEndian.Uint64(r.payload[0:8])
-	defer w.wantErrno("releasedir", w.call(fuseOpReleasedir, dir, append(u64(fh), make([]byte, 16)...)), 0)
+	defer func() {
+		w.wantErrno("releasedir", w.call(fuseOpReleasedir, dir, append(u64(fh), make([]byte, 16)...)), 0)
+	}()
 	nodes := map[string]uint64{}
 	requests := 0
 	for offset := uint64(0); ; {
@@ -53,7 +55,11 @@ func (w *wireServer) readdirplusAll(dir uint64, size uint32) (map[string]uint64,
 		for p := listing.payload; len(p) > 0; {
 			dirent := p[128:]
 			nameLen := int(binary.LittleEndian.Uint32(dirent[16:20]))
-			nodes[string(dirent[24:24+nameLen])] = binary.LittleEndian.Uint64(p[0:8])
+			name := string(dirent[24 : 24+nameLen])
+			if _, dup := nodes[name]; dup {
+				w.t.Fatalf("readdirplus returned duplicate entry %q", name)
+			}
+			nodes[name] = binary.LittleEndian.Uint64(p[0:8])
 			offset = binary.LittleEndian.Uint64(dirent[8:16])
 			p = p[128+((24+nameLen+7)&^7):]
 		}

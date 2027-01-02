@@ -76,12 +76,25 @@ export function createNotificationService(deps: NotificationServiceDeps) {
       }
       const key = `${cls}:${row.session_id}:${discriminator}`;
       if (seen.has(key)) return;
-      seen.add(key);
-      while (seen.size > DEDUPE_CAP) seen.delete(seen.values().next().value!);
-      const permission = await deps.ensurePermission();
+      const remember = () => {
+        seen.add(key);
+        while (seen.size > DEDUPE_CAP) seen.delete(seen.values().next().value!);
+      };
+      let permission: Awaited<ReturnType<NotificationServiceDeps["ensurePermission"]>>;
+      try {
+        permission = await deps.ensurePermission();
+      } catch (err) {
+        if (stillCurrent(row, signal) && deps.connection() === connection) remember();
+        throw err;
+      }
       if (!stillCurrent(row, signal) || deps.connection() !== connection) return;
       deps.onPermissionResult(permission);
-      if (permission !== "granted" || !allowed()) return;
+      if (permission !== "granted") {
+        remember();
+        return;
+      }
+      if (!allowed() || seen.has(key)) return;
+      remember();
       const title = current.get(row.session_id)?.title?.trim() || "session";
       await deps.send({ title: NOTIFICATION_PRODUCT_TITLE, body: `${CLASS_BODY_LABEL[cls]} — ${title}`, sessionId: row.session_id });
     } finally {

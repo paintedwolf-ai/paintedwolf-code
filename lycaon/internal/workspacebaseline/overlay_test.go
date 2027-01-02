@@ -324,6 +324,64 @@ func TestOverlayCaptureParallelCorrectness(t *testing.T) {
 	}
 }
 
+func TestOverlayCaptureDetectsSameSizeEditWithRestoredMtime(t *testing.T) {
+	root := t.TempDir()
+	branch := filepath.Join(t.TempDir(), "branch")
+	blobs := sourceblob.New(filepath.Join(root, "source-content"))
+	store := workspacebaseline.New(nil, blobs, filepath.Join(root, "manifests"))
+
+	target := filepath.Join(branch, "same.txt")
+	writeFile(t, target, []byte("aaaa\n"), 0o644)
+	beforeInfo, err := os.Stat(target)
+	testutil.FailErr(t, "stat before", err)
+
+	baseline, err := store.Capture(t.Context(), "job", workspacebaseline.Branch(singleRoots(), branch))
+	testutil.FailErr(t, "capture baseline", err)
+
+	writeFile(t, target, []byte("bbbb\n"), 0o644)
+	testutil.FailErr(t, "restore mtime", os.Chtimes(target, beforeInfo.ModTime(), beforeInfo.ModTime()))
+
+	captured, err := store.CaptureOverlay(t.Context(), "job", baseline, singleRoots(), branch)
+	testutil.FailErr(t, "capture overlay", err)
+	if captured.Changed != 1 || captured.Deleted != 0 {
+		t.Fatalf("overlay after same-size mtime-restored edit = %+v, want 1 changed", captured)
+	}
+	overlayReader, err := workspacebaseline.Open(t.Context(), captured.Path, blobs)
+	testutil.FailErr(t, "open overlay", err)
+	defer func() { _ = overlayReader.Close() }()
+	got, exists, err := overlayReader.Content(t.Context(), "same.txt")
+	testutil.FailErr(t, "read same.txt", err)
+	if !exists || got != "bbbb\n" {
+		t.Fatalf("overlay same.txt = %q (exists=%v), want %q", got, exists, "bbbb\n")
+	}
+}
+
+func TestVerifyDisposalAllowsFileReplacedByEmptyFolder(t *testing.T) {
+	root := t.TempDir()
+	branch := filepath.Join(t.TempDir(), "branch")
+	blobs := sourceblob.New(filepath.Join(root, "source-content"))
+	store := workspacebaseline.New(nil, blobs, filepath.Join(root, "manifests"))
+
+	writeFile(t, filepath.Join(branch, "entry"), []byte("was-file\n"), 0o644)
+	writeFile(t, filepath.Join(branch, "keep.txt"), []byte("keep\n"), 0o644)
+
+	roots := singleRoots()
+	baseline, err := store.Capture(t.Context(), "job", workspacebaseline.Branch(roots, branch))
+	testutil.FailErr(t, "capture baseline", err)
+
+	testutil.FailErr(t, "remove file", os.Remove(filepath.Join(branch, "entry")))
+	testutil.FailErr(t, "replace with empty folder", os.Mkdir(filepath.Join(branch, "entry"), 0o755))
+
+	captured, err := store.CaptureOverlay(t.Context(), "job", baseline, roots, branch)
+	testutil.FailErr(t, "capture overlay", err)
+
+	_, err = workspacebaseline.VerifyDisposal(t.Context(), roots, branch, workspacebaseline.DisposalProof{
+		Baseline: baseline,
+		Overlay:  captured.Path,
+	})
+	testutil.FailErr(t, "VerifyDisposal after replacing file with empty folder", err)
+}
+
 func TestBranchBaselineSkipsGitlinkFiles(t *testing.T) {
 	root := t.TempDir()
 	blobs := sourceblob.New(filepath.Join(root, "source-content"))

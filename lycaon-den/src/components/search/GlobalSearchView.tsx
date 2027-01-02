@@ -30,6 +30,7 @@ import { bindFindableView } from "../../find/use-findable-view.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { SEARCH_REPLACE_PREVIEW_STATE } from "../../api/vocab.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 type Props = {
   originProjectId: string | null;
@@ -102,7 +103,8 @@ export function GlobalSearchView(props: Props) {
     replaceMode() && replacePreview()?.state !== SEARCH_REPLACE_PREVIEW_STATE.PREPARING && reviewedRequest()?.key === previewRequestKey();
 
   const { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
-    loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,
+    loading, refining, loadingPage, pageLoadFailed, searchFailed, symbolRefreshStopped,
+    continueSymbolSearch, apiLint, setApiLint,
     selectedHit, setSelectedHit, selectedHitKey, setSelectedHitKey, runSearch,
     showPage, loadNextPage, searchRequestChanged, coldSearchPending, retainingResults,
     showRetainedWait, setResultsViewport, resultsViewport,
@@ -129,6 +131,46 @@ export function GlobalSearchView(props: Props) {
 
   observePreviewChanges();
 
+
+  const rootLabels = createMemo<Record<string, string>>(() => {
+    const entries: Array<{ id: string; segments: string[]; depth: number; label: string }> = [];
+    const seenIds = new Set<string>();
+    for (const project of props.projects) {
+      for (const root of project.roots ?? []) {
+        if (seenIds.has(root.id)) continue;
+        seenIds.add(root.id);
+        const segments = slashPath(root.path).split("/").filter((part) => part.length > 0);
+        const depth = segments.length > 0 ? 1 : 0;
+        const label = segments[segments.length - 1] ?? root.id;
+        entries.push({ id: root.id, segments, depth, label });
+      }
+    }
+    for (;;) {
+      const groups = new Map<string, typeof entries>();
+      for (const entry of entries) {
+        const group = groups.get(entry.label);
+        if (group) group.push(entry);
+        else groups.set(entry.label, [entry]);
+      }
+      let expanded = false;
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        for (const entry of group) {
+          if (entry.depth < entry.segments.length) {
+            entry.depth += 1;
+            entry.label = entry.segments.slice(-entry.depth).join("/");
+            expanded = true;
+          }
+        }
+      }
+      if (!expanded) break;
+    }
+    const labels: Record<string, string> = {};
+    for (const entry of entries) {
+      labels[entry.id] = entry.label;
+    }
+    return labels;
+  });
 
   const applyReplace = async () => {
     const sel = replaceSelection();
@@ -161,7 +203,10 @@ export function GlobalSearchView(props: Props) {
     loadNextPage, resultsRoot, resultsViewport, query, setQuery, onNavigate: props.onNavigate,
   });
 
-  const issueNote = () => searchCoverageNote(response()) || undefined;
+  const issueNote = () =>
+    searchCoverageNote(response(), [], {
+      symbolRefreshStopped: symbolRefreshStopped(),
+    }) || undefined;
 
   const { exportTruncated, runExport, exportDisabled } = createSearchExport({ query,
     originProjectId: () => props.originProjectId, matchOptions, apiLint, setApiLint,
@@ -275,6 +320,7 @@ export function GlobalSearchView(props: Props) {
             <SearchReplacePreview
               preview={replacePreview()}
               selection={replaceSelection()}
+              rootLabels={rootLabels()}
               onSelectionChange={setReplaceSelection}
               applying={replaceApplying()}
               previewCurrent={previewCurrent()}
@@ -343,6 +389,9 @@ export function GlobalSearchView(props: Props) {
               highlightTerms={highlightTerms}
               codeCaseSensitive={codeCaseSensitive}
               issueNote={issueNote}
+              onContinueSymbolSearch={() =>
+                symbolRefreshStopped() ? continueSymbolSearch : undefined
+              }
               setQuery={setQuery}
               fitted={fitted}
               setResultsRoot={setResultsRoot}

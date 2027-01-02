@@ -7,6 +7,8 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  onCleanup,
+  untrack,
 } from "solid-js";
 import {
   COMMAND_SCOPE_LABEL,
@@ -48,6 +50,7 @@ import { Keycaps } from "../../shortcuts/Keycaps.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { isImeComposition } from "../../../platform/interaction/ime-composition.ts";
+import { useResidentInteractive } from "../../../ui/resident-presence-context.tsx";
 
 const SCOPE_HINT: Record<CommandScope, string> = {
   global: "Available throughout the app",
@@ -196,14 +199,49 @@ export function KeyboardSettingsPanel() {
     (next) => { if (next) setTab(next); },
   );
 
+  const interactive = useResidentInteractive();
+  let disposed = false;
+
   /** Releases capture after the current event. */
   const releaseCaptureGate = () => {
     queueMicrotask(() => {
-      if (recordingId() === null) setShortcutCaptureActive(false);
+      if (disposed || !untrack(interactive) || untrack(recordingId) === null) {
+        setShortcutCaptureActive(false);
+      }
     });
   };
 
+  const cancelRecording = () => {
+    setRefuseReason(null);
+    setPendingLeader(null);
+    setRecordingId(null);
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    setShortcutCaptureActive(false);
+  });
+
+  createEffect(interactive, (active) => {
+    if (!active && untrack(recordingId) !== null) {
+      cancelRecording();
+      setShortcutCaptureActive(false);
+    }
+  });
+
+  createEffect(
+    tab,
+    () => {
+      if (untrack(recordingId) !== null) {
+        cancelRecording();
+        setShortcutCaptureActive(false);
+      }
+    },
+    { defer: true },
+  );
+
   const startRecording = (id: string) => {
+    if (!interactive()) return;
     setRefuseReason(null);
     setPendingLeader(null);
     setRecordingId((cur) => {
@@ -221,7 +259,15 @@ export function KeyboardSettingsPanel() {
     }
   };
 
-  createEffect(recordingId, (id) => {
+  const resetEntry = (entryId: string) => {
+    setRefuseReason(null);
+    void (async () => {
+      const result = await clearShortcutOverride(entryId);
+      if (!result.ok) setRefuseReason(result.reason);
+    })();
+  };
+
+  createEffect(() => (interactive() ? recordingId() : null), (id) => {
     if (!id) return;
 
     const swallow = (event: Event) => {
@@ -451,7 +497,7 @@ export function KeyboardSettingsPanel() {
                     data-testid={`keyboard-reset-${NAV_LEADER_ID}`}
                     disabled={!initialized() || !hasOverride(NAV_LEADER_ID)}
                     aria-label="Reset leader key"
-                    onClick={() => void clearShortcutOverride(NAV_LEADER_ID)}
+                    onClick={() => resetEntry(NAV_LEADER_ID)}
                   >
                     Reset
                   </DenButton>
@@ -567,7 +613,7 @@ export function KeyboardSettingsPanel() {
                             data-testid={`keyboard-reset-${entry.id}`}
                             disabled={!initialized() || !custom()}
                             aria-label={`Reset ${entry.title} to default`}
-                            onClick={() => void clearShortcutOverride(entry.id)}
+                            onClick={() => resetEntry(entry.id)}
                           >
                             Reset
                           </DenButton>

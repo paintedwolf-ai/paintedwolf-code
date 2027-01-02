@@ -109,10 +109,15 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 		if sumW.Code != http.StatusOK {
 			t.Fatalf("GET summary status = %d", sumW.Code)
 		}
-		if err := json.Unmarshal(sumW.Body.Bytes(), &summary); err != nil {
+		var next wire.CodeScan
+		if err := json.Unmarshal(sumW.Body.Bytes(), &next); err != nil {
 			testutil.FailErr(t, "unmarshal JSON document", err)
 		}
-		return summary.Status == wire.CodeScanStatusComplete && len(summary.Guidance) > 0
+		if next.Status == wire.CodeScanStatusComplete && len(next.Guidance) > 0 {
+			summary = next
+			return true
+		}
+		return false
 	})
 
 	if summary.Guidance[0].Code != "SCAN_SQL_INJECTION" {
@@ -124,8 +129,8 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 	if summary.FindingsByLevel == nil || summary.FindingsByLevel["high"] == 0 {
 		t.Fatalf("findings_by_level = %#v", summary.FindingsByLevel)
 	}
-	if summary.FindingsStored == 0 {
-		t.Fatalf("findings_stored = %d", summary.FindingsStored)
+	if summary.FindingsStored == nil || *summary.FindingsStored == 0 {
+		t.Fatalf("findings_stored = %v", summary.FindingsStored)
 	}
 	if summary.AgentBudget == nil || summary.ScanScope == "" {
 		t.Fatalf("agent_budget=%#v scan_scope=%q", summary.AgentBudget, summary.ScanScope)
@@ -138,12 +143,15 @@ func TestScanSummaryHTTPIntegration(t *testing.T) {
 	fullReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	fullW := httptest.NewRecorder()
 	srv.ServeHTTP(fullW, fullReq)
+	if fullW.Code != http.StatusOK {
+		t.Fatalf("full view status = %d body = %s", fullW.Code, fullW.Body.String())
+	}
 	var full wire.CodeScan
 	if err := json.Unmarshal(fullW.Body.Bytes(), &full); err != nil {
 		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
-	if len(full.Findings) == 0 {
-		t.Fatal("expected complete findings in full view")
+	if len(full.Findings) != *summary.FindingsStored {
+		t.Fatalf("full view findings = %d, want all %d retained findings", len(full.Findings), *summary.FindingsStored)
 	}
 
 	badViewReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, scanURL+"?view=invalid_view", nil)

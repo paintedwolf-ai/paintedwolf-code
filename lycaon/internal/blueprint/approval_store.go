@@ -79,6 +79,29 @@ func (s *ApprovalStore) Revoke(ctx context.Context, projectID, path string) erro
 	return s.endGrant(ctx, projectID, path, grantEndBlueprintDeleted)
 }
 
+// HasHistory reports whether any approval row already exists for projectID and path.
+func (s *ApprovalStore) HasHistory(ctx context.Context, projectID, path string) (bool, error) {
+	if s == nil || s.db == nil {
+		return false, nil
+	}
+	projectID = strings.TrimSpace(projectID)
+	path = strings.TrimSpace(path)
+	if projectID == "" || path == "" {
+		return false, nil
+	}
+	var marker int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT 1 FROM blueprint_approvals WHERE project_id = ? AND path = ? LIMIT 1`,
+		projectID, path).Scan(&marker)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Relocate moves an approval row onto the new convention path.
 func (s *ApprovalStore) Relocate(ctx context.Context, projectID, from, to string) error {
 	if s == nil || s.db == nil {

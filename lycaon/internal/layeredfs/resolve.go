@@ -20,17 +20,51 @@ type resolvedLayerEntry struct {
 	lowerEntry  *LowerEntry
 }
 
+func snapshotWatchEpoch(c *Core, rootID string) (string, uint64, bool) {
+	if c.cfg.ObservationSink == nil {
+		return "", 0, false
+	}
+	snap, ok := c.cfg.ObservationSink.(WatchEpochSnapshotting)
+	if !ok {
+		return "", 0, false
+	}
+	boot, val := snap.WatchEpochForRoot(rootID)
+	return boot, val, true
+}
+
+// olderWatchEpoch picks the earlier of an open-time epoch and a read-time epoch.
+func olderWatchEpoch(openBoot string, openVal uint64, hasOpen bool, readBoot string, readVal uint64, hasRead bool) (string, uint64, bool) {
+	if !hasOpen {
+		return readBoot, readVal, hasRead
+	}
+	if !hasRead {
+		return openBoot, openVal, true
+	}
+	// An uninitialized (zero) epoch precedes every established watch opening.
+	if openBoot == "" || openVal == 0 {
+		return openBoot, openVal, true
+	}
+	if readBoot == "" || readVal == 0 {
+		return readBoot, readVal, true
+	}
+	if openBoot == readBoot && readVal < openVal {
+		return readBoot, readVal, true
+	}
+	return openBoot, openVal, true
+}
+
 // Stat resolves a path following symlinks within the root boundary and returns its attributes.
 func (c *Core) Stat(qpath QualifiedPath) (EntryAttr, error) {
 	if err := c.barrier.enterOp(); err != nil {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolvePath(c, qpath, true, false)
 	if err != nil {
 		return EntryAttr{}, err
 	}
-	emitObservation(c, ObservationEvent{
+	ev := ObservationEvent{
 		Path:       res.qpath,
 		Layer:      res.layer,
 		NodeID:     res.attr.NodeID,
@@ -38,7 +72,13 @@ func (c *Core) Stat(qpath QualifiedPath) (EntryAttr, error) {
 		Kind:       ObserveStat,
 		Size:       res.attr.Size,
 		ModTimeNS:  res.attr.ModTime.UnixNano(),
-	})
+	}
+	if res.layer == LayerTrunk {
+		ev.WatchEpochBootID = startEpochBoot
+		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
+	}
+	emitObservation(c, ev)
 	return res.attr, nil
 }
 
@@ -48,11 +88,12 @@ func (c *Core) Lstat(qpath QualifiedPath) (EntryAttr, error) {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolvePath(c, qpath, false, false)
 	if err != nil {
 		return EntryAttr{}, err
 	}
-	emitObservation(c, ObservationEvent{
+	ev := ObservationEvent{
 		Path:       res.qpath,
 		Layer:      res.layer,
 		NodeID:     res.attr.NodeID,
@@ -60,7 +101,13 @@ func (c *Core) Lstat(qpath QualifiedPath) (EntryAttr, error) {
 		Kind:       ObserveLookup,
 		Size:       res.attr.Size,
 		ModTimeNS:  res.attr.ModTime.UnixNano(),
-	})
+	}
+	if res.layer == LayerTrunk {
+		ev.WatchEpochBootID = startEpochBoot
+		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
+	}
+	emitObservation(c, ev)
 	return res.attr, nil
 }
 
@@ -71,11 +118,12 @@ func (c *Core) LstatAttrs(qpath QualifiedPath) (EntryAttr, error) {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolveWith(c, qpath, false, false, false)
 	if err != nil {
 		return EntryAttr{}, err
 	}
-	emitObservation(c, ObservationEvent{
+	ev := ObservationEvent{
 		Path:       res.qpath,
 		Layer:      res.layer,
 		NodeID:     res.attr.NodeID,
@@ -83,7 +131,13 @@ func (c *Core) LstatAttrs(qpath QualifiedPath) (EntryAttr, error) {
 		Kind:       ObserveLookup,
 		Size:       res.attr.Size,
 		ModTimeNS:  res.attr.ModTime.UnixNano(),
-	})
+	}
+	if res.layer == LayerTrunk {
+		ev.WatchEpochBootID = startEpochBoot
+		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
+	}
+	emitObservation(c, ev)
 	return res.attr, nil
 }
 
@@ -93,6 +147,7 @@ func (c *Core) Readlink(qpath QualifiedPath) (string, error) {
 		return "", err
 	}
 	defer c.barrier.leaveOp()
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolveWith(c, qpath, false, false, false)
 	if err != nil {
 		return "", err
@@ -100,13 +155,19 @@ func (c *Core) Readlink(qpath QualifiedPath) (string, error) {
 	if res.attr.Kind != EntrySymlink {
 		return "", syscall.EINVAL
 	}
-	emitObservation(c, ObservationEvent{
+	ev := ObservationEvent{
 		Path:       res.qpath,
 		Layer:      res.layer,
 		NodeID:     res.attr.NodeID,
 		Generation: res.attr.Generation,
 		Kind:       ObserveReadlink,
-	})
+	}
+	if res.layer == LayerTrunk {
+		ev.WatchEpochBootID = startEpochBoot
+		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
+	}
+	emitObservation(c, ev)
 	return res.attr.LinkTarget, nil
 }
 
@@ -353,42 +414,29 @@ func lookupComponent(c *Core, qpath QualifiedPath, walk *osLowerWalk, wantXattrs
 	provider := c.roots.providers[qpath.RootID]
 	c.mu.RUnlock()
 
-	var syntheticParent *ParentEntry
-	for _, pl := range parentLayers {
-		pe, ok, err := pl.Lookup(qpath)
-		if err != nil {
-			return resolvedLayerEntry{}, err
-		}
-		if !ok {
-			continue
-		}
+	pe, _, inParents, err := LookupParents(parentLayers, qpath)
+	if err != nil {
+		return resolvedLayerEntry{}, err
+	}
+	var fromParent resolvedLayerEntry
+	if inParents {
 		if pe.Kind == EntryAbsent {
 			return resolvedLayerEntry{}, fs.ErrNotExist
 		}
-		if pe.Synthetic {
-			if syntheticParent == nil {
-				cp := pe
-				syntheticParent = &cp
-			}
-			continue
-		}
-		cp := pe
-		return resolvedLayerEntry{
+		fromParent = resolvedLayerEntry{
 			qpath:       qpath,
 			layer:       LayerParent,
 			attr:        parentEntryToAttr(qpath, pe),
-			parentEntry: &cp,
-		}, nil
+			parentEntry: &pe,
+		}
+		if !pe.Synthetic {
+			return fromParent, nil
+		}
 	}
 
 	if provider == nil {
-		if syntheticParent != nil {
-			return resolvedLayerEntry{
-				qpath:       qpath,
-				layer:       LayerParent,
-				attr:        parentEntryToAttr(qpath, *syntheticParent),
-				parentEntry: syntheticParent,
-			}, nil
+		if inParents {
+			return fromParent, nil
 		}
 		if qpath.Rel == "." {
 			return resolvedLayerEntry{
@@ -409,31 +457,20 @@ func lookupComponent(c *Core, qpath QualifiedPath, walk *osLowerWalk, wantXattrs
 
 	c.counters.lowerLookups.Add(1)
 	var le LowerEntry
-	var err error
 	if walk != nil {
 		le, err = walk.lstat(qpath.Rel)
 	} else {
 		le, err = provider.Lstat(qpath.Rel)
 	}
 	if err != nil {
-		if syntheticParent != nil && errors.Is(err, fs.ErrNotExist) {
-			return resolvedLayerEntry{
-				qpath:       qpath,
-				layer:       LayerParent,
-				attr:        parentEntryToAttr(qpath, *syntheticParent),
-				parentEntry: syntheticParent,
-			}, nil
+		if inParents && errors.Is(err, fs.ErrNotExist) {
+			return fromParent, nil
 		}
 		return resolvedLayerEntry{}, err
 	}
 	if le.Kind == EntryAbsent {
-		if syntheticParent != nil {
-			return resolvedLayerEntry{
-				qpath:       qpath,
-				layer:       LayerParent,
-				attr:        parentEntryToAttr(qpath, *syntheticParent),
-				parentEntry: syntheticParent,
-			}, nil
+		if inParents {
+			return fromParent, nil
 		}
 		return resolvedLayerEntry{}, fs.ErrNotExist
 	}

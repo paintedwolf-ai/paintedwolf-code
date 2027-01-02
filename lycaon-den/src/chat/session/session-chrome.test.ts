@@ -7,7 +7,7 @@ import { bindAppConnection } from "../../platform/connection/app-connection.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import {
   applySessionBootstrapAuxiliaryChrome,
-  installSessionBootstrapChrome,
+  applySessionBootstrapWithReplay,
   ensureSessionChrome,
   resetSessionChromeHydrationForTests,
   SESSION_CHROME_HYDRATION_CAP,
@@ -104,10 +104,26 @@ describe("ensureSessionChrome", () => {
 
   it("retries after a partial hydration failure", async () => {
     const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "session-1",
+      id: "session-1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "project-1",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
     const getSessionProgress = vi
       .fn()
       .mockRejectedValueOnce(new Error("not ready"))
-      .mockResolvedValue({ revision: 1, steps: [] });
+      .mockResolvedValue({
+        revision: 2,
+        steps: [{ id: "step-1", label: "Recovered step", status: "in_progress" as const }],
+      });
     const client = stubClient({
       getSessionProgress,
       getSessionFindings: vi.fn().mockResolvedValue({ revision: 1, findings: [] }),
@@ -118,9 +134,14 @@ describe("ensureSessionChrome", () => {
     });
 
     await ensureSessionChrome(store, client, "session-1");
+    expect(store.state.progress?.steps ?? []).toEqual([]);
     await ensureSessionChrome(store, client, "session-1");
 
     expect(getSessionProgress).toHaveBeenCalledTimes(2);
+    expect(store.state.progress).toMatchObject({
+      revision: 2,
+      steps: [{ id: "step-1", label: "Recovered step", status: "in_progress" }],
+    });
   });
 
   it("treats bootstrap projections as hydrated", async () => {
@@ -164,7 +185,7 @@ describe("ensureSessionChrome", () => {
         },
       ],
     };
-    installSessionBootstrapChrome(store, bootstrap, bootstrap.session);
+    await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
     applySessionBootstrapAuxiliaryChrome(store, bootstrap, bootstrap.session);
     const getSessionProgress = vi.fn();
 
@@ -237,8 +258,8 @@ describe("ensureSessionChrome", () => {
         },
       });
 
+      await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
       expect(() => {
-        installSessionBootstrapChrome(store, bootstrap, bootstrap.session);
         applySessionBootstrapAuxiliaryChrome(store, bootstrap, bootstrap.session);
       }).not.toThrow();
       expect(store.state.currentSession?.id).toBe("session-aux-err");

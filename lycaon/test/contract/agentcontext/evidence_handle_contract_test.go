@@ -33,6 +33,7 @@ func TestInstructionUnitsNameOnlyReachableToolsAndHandles(t *testing.T) {
 	contractcheck.FailErr(t, "unit catalog", err)
 	base := mergeCoordinatorSurfaceVars(t, "implement_synthesis")
 	mergeFixtureWorkspaceRoot(t, base, "")
+	visited := map[string]bool{}
 	for _, state := range toolFactStates(t, binding, units) {
 		allTools := map[string]bool{}
 		for _, tool := range slices.Concat(state.offered, state.requestable) {
@@ -62,6 +63,7 @@ func TestInstructionUnitsNameOnlyReachableToolsAndHandles(t *testing.T) {
 			WebSearch: true,
 		}, prompts.TurnProjection{
 			ProfileID: profileID,
+			SurfaceID: state.surfaceID,
 			Plan:      readerLoadedPlan(toolsurface.Compile(state.offered, state.requestable), offered),
 			Offered:   readerLoadedOffer(toolsurface.Compile(state.offered, state.requestable), slices.Concat(state.offered, state.requestable), offered),
 		})
@@ -75,6 +77,7 @@ func TestInstructionUnitsNameOnlyReachableToolsAndHandles(t *testing.T) {
 				if !unit.Stock {
 					continue
 				}
+				visited[unit.ID] = true
 				rendered, err := engine.RenderUnit(t.Context(), unit.Ref, maps.Clone(vars))
 				contractcheck.FailErr(t, "render unit "+unit.ID+" for "+state.name, err)
 				if names := toolvocab.UnreachableNames(catalog, rendered, held); len(names) > 0 {
@@ -83,12 +86,18 @@ func TestInstructionUnitsNameOnlyReachableToolsAndHandles(t *testing.T) {
 			}
 		}
 	}
+	for _, unit := range units.Units() {
+		if unit.Stock && len(unit.Modes) > 0 && !visited[unit.ID] {
+			t.Errorf("mode-limited stock unit %s (modes %v) was never visited during render checks", unit.ID, unit.Modes)
+		}
+	}
 }
 
 type toolFactState struct {
 	name                 string
 	host                 promptunit.Host
 	mode                 string
+	surfaceID            string
 	offered, requestable []string
 }
 
@@ -118,9 +127,19 @@ func toolFactStates(t *testing.T, binding *evidence.Binding, units promptunit.Ca
 	}
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "compile coordinator surfaces", err)
+	modeSurface := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
-		states = append(states, toolFactState{name: "surface " + id, host: promptunit.HostCoordinator, mode: surfacecatalog.ExecutionMode(id),
+		m := surfacecatalog.ExecutionMode(id)
+		if m != "" && modeSurface[m] == "" {
+			modeSurface[m] = id
+		}
+		states = append(states, toolFactState{name: "surface " + id, host: promptunit.HostCoordinator, mode: m, surfaceID: id,
 			offered: plans[id].ImmediateNames(), requestable: plans[id].DeferredNames()})
+	}
+	for i := range states {
+		if states[i].surfaceID == "" && states[i].host == promptunit.HostCoordinator && states[i].mode != "" {
+			states[i].surfaceID = modeSurface[states[i].mode]
+		}
 	}
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load tool profiles", err)

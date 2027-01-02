@@ -191,7 +191,10 @@ func TestSupervisedPTYInterruptReachesOnlyTheProgram(t *testing.T) {
 	testutil.FailErr(t, "interpreter exit after the interrupt", terminal.Wait())
 }
 
-func TestSupervisedCommandSeesOnlyItsIntendedDescriptors(t *testing.T) {
+// retainRunnerDescriptors keeps the test runner's leases, which it passes to the
+// test binary under changing numbers, from the programs the test starts.
+func retainRunnerDescriptors(t *testing.T) {
+	t.Helper()
 	for fd := 3; fd < 64; fd++ {
 		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 		if err != nil || flags&unix.FD_CLOEXEC != 0 {
@@ -202,6 +205,10 @@ func TestSupervisedCommandSeesOnlyItsIntendedDescriptors(t *testing.T) {
 			_, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFD, flags)
 		})
 	}
+}
+
+func TestSupervisedCommandSeesOnlyItsIntendedDescriptors(t *testing.T) {
+	retainRunnerDescriptors(t)
 	python, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate descriptor fixture runtime", err)
 	// fstat probes descriptors without opening one, unlike listing /proc/self/fd.

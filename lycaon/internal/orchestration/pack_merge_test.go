@@ -57,6 +57,37 @@ func TestMergeConsensusNoAgreementErrors(t *testing.T) {
 	}
 }
 
+func TestMergeConsensusPicksPluralityAndDeterministicTieBreak(t *testing.T) {
+	plurality := []packLegResult{
+		{Index: 0, Output: "Answer A"},
+		{Index: 1, Output: "answer a"},
+		{Index: 2, Output: "Answer B"},
+		{Index: 3, Output: "answer b"},
+		{Index: 4, Output: "ANSWER B"},
+	}
+	for i := range 25 {
+		out, err := mergeConsensus(plurality)
+		testutil.FailErr(t, "mergeConsensus plurality", err)
+		if out != "Answer B" {
+			t.Fatalf("iteration %d: output = %q, want %q", i, out, "Answer B")
+		}
+	}
+
+	tied := []packLegResult{
+		{Index: 0, Output: "First Choice"},
+		{Index: 1, Output: "Second Choice"},
+		{Index: 2, Output: "first choice"},
+		{Index: 3, Output: "second choice"},
+	}
+	for i := range 25 {
+		out, err := mergeConsensus(tied)
+		testutil.FailErr(t, "mergeConsensus tie-break", err)
+		if out != "First Choice" {
+			t.Fatalf("iteration %d: tie output = %q, want %q", i, out, "First Choice")
+		}
+	}
+}
+
 func TestMergeUnionConcatenates(t *testing.T) {
 	results := []packLegResult{
 		{Index: 0, Output: "line one"},

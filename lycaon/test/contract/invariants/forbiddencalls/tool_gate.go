@@ -106,7 +106,23 @@ func checkToolGate(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) {
 				}
 				value, status := r.StringValue(f, side[1], invariants.AcceptUse("comparing runtime identifiers does not hardcode a tool"))
 				if status == invariants.StringConstant {
-					r.ReportAt(node.Pos(), f.Site(node.Pos()), "gates capability preflight on the tool name %q", value)
+					r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(node.Pos())}, "gates capability preflight on the tool name %q", value)
+				}
+			}
+		case *ast.SwitchStmt:
+			if node.Tag == nil || !isTool(node.Tag) || node.Body == nil {
+				return true
+			}
+			for _, stmt := range node.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					value, status := r.StringValue(f, expr, invariants.AcceptUse("comparing runtime identifiers does not hardcode a tool"))
+					if status == invariants.StringConstant {
+						r.ReportAt(expr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(expr.Pos())}, "gates capability preflight on the tool name %q", value)
+					}
 				}
 			}
 		}

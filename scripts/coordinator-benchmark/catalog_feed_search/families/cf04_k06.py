@@ -93,7 +93,12 @@ def _verify_k06_scenario(
         if isinstance(r, dict) and r.get("id") and r.get("path"):
             root_ids_by_path[str(Path(str(r["path"])).resolve())] = str(r["id"])
 
-    initial_ids: list[str] = [root_ids_by_path[str(first_path.resolve())]]
+    initial_ids: list[str] = []
+    first_rid = root_ids_by_path.get(str(first_path.resolve()))
+    if first_rid:
+        initial_ids.append(first_rid)
+    else:
+        defects.append({"code": "missing_root_id", "path": str(first_path.resolve())})
     for label, rpath, _ in root_dirs[1:]:
         resp = client.attach_root(project_id, rpath, label=label)
         if resp.status not in (200, 201) or not isinstance(resp.json_body, dict):
@@ -122,18 +127,23 @@ def _verify_k06_scenario(
         rid = root_ids_by_path.get(str(rpath.resolve()))
         if rid:
             initial_ids.append(rid)
+        else:
+            defects.append({"code": "missing_root_id", "path": str(rpath.resolve())})
 
     # Check distinct root IDs for distinct root paths
     if len(set(initial_ids)) != len(initial_ids):
         defects.append({"code": "duplicate_root_ids", "root_ids": initial_ids})
 
     # Optional label rename & primary root swap — root IDs must remain identical
+    expected_renamed: tuple[str, str] | None = None
     if rename_root_idx is not None and rename_root_idx < len(initial_ids):
         target_rid = initial_ids[rename_root_idx]
-        upd = client.update_root(project_id, target_rid, label=f"renamed-{name}-{rename_root_idx}")
+        new_label = f"renamed-{name}-{rename_root_idx}"
+        upd = client.update_root(project_id, target_rid, label=new_label)
         if upd.status != 200 or not isinstance(upd.json_body, dict):
             defects.append({"code": "root_rename_failed", "status": upd.status, "body": upd.body_text[:200]})
         else:
+            expected_renamed = (target_rid, new_label)
             after_map = {
                 str(Path(str(r["path"])).resolve()): str(r["id"])
                 for r in (upd.json_body.get("roots") or [])
@@ -150,12 +160,14 @@ def _verify_k06_scenario(
                         }
                     )
 
+    expected_primary_rid: str | None = None
     if swap_primary_idx is not None and 0 < swap_primary_idx < len(initial_ids):
         target_rid = initial_ids[swap_primary_idx]
         upd = client.update_root(project_id, target_rid, is_primary=True)
         if upd.status != 200 or not isinstance(upd.json_body, dict):
             defects.append({"code": "root_primary_swap_failed", "status": upd.status, "body": upd.body_text[:200]})
         else:
+            expected_primary_rid = target_rid
             after_map = {
                 str(Path(str(r["path"])).resolve()): str(r["id"])
                 for r in (upd.json_body.get("roots") or [])
@@ -176,7 +188,7 @@ def _verify_k06_scenario(
     for rid in initial_ids:
         wait_catalog_settled(client.driver, project_id, rid, max_wait_s=10.0, poll_interval_s=0.05)
 
-    # 1. Verify root IDs in /source/workspace
+    # 1. Verify root IDs on a fresh /source/workspace read, and renamed label / primary root on a fresh project read
     ws_resp = client.get_source_workspace(project_id)
     ws_root_ids: set[str] = set()
     if ws_resp.status == 200 and isinstance(ws_resp.json_body, dict):
@@ -191,6 +203,35 @@ def _verify_k06_scenario(
                 "actual": sorted(ws_root_ids),
             }
         )
+    if expected_renamed is not None or expected_primary_rid is not None:
+        proj_after = client.get_project(project_id)
+        proj_roots_by_id: dict[str, dict[str, object]] = {
+            str(r["id"]): r
+            for r in (proj_after.get("roots") or [])
+            if isinstance(r, dict) and r.get("id")
+        }
+        if expected_renamed is not None:
+            ren_rid, want_label = expected_renamed
+            got_label = proj_roots_by_id.get(ren_rid, {}).get("label")
+            if got_label != want_label:
+                defects.append(
+                    {
+                        "code": "root_label_not_persisted",
+                        "root_id": ren_rid,
+                        "expected": want_label,
+                        "actual": got_label,
+                    }
+                )
+        if expected_primary_rid is not None:
+            primary_ids = [rid for rid, row in proj_roots_by_id.items() if row.get("is_primary") is True]
+            if primary_ids != [expected_primary_rid]:
+                defects.append(
+                    {
+                        "code": "root_primary_not_persisted",
+                        "expected": expected_primary_rid,
+                        "actual": primary_ids,
+                    }
+                )
 
     # 2. Verify root IDs in search hits & export
     search_http = client.raw_call(
@@ -565,6 +606,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rg-bin", default="rg")
     parser.add_argument("--repo-root", default="")
     args = parser.parse_args(argv)
+    if args.instances <= 0:
+        parser.error("--instances must be positive")
 
     report = run_k06_suite(
         engine_bin=Path(args.engine_bin),

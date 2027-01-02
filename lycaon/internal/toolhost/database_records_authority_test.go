@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -81,8 +82,17 @@ func TestDatabaseBrokerRequiresProfileAndPreservesConcreteType(t *testing.T) {
 	}
 }
 
+// useStockRefusals renders refusals from the shipped policy copy.
+func useStockRefusals(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load refusal copy", err)
+	f.Runtime.Executor.Rejections.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
+}
+
 func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	useStockRefusals(t, f)
 	// Genuine host-bound installed skill directory (not named "skills", bound in Files.ReadRoots).
 	installedSkillDir := filepath.Join(t.TempDir(), "host-installed-guide")
 	testutil.FailErr(t, "mkdir installed skill", os.MkdirAll(installedSkillDir, 0o700))
@@ -111,6 +121,11 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
+		tc.Host.RootRecordReaders = func(string, string) *recordrelations.Readers {
+			return &recordrelations.Readers{ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
+				return nil, nil, nil
+			}}
+		}
 		tc.Files.ReadRoots = []string{installedSkillDir}
 		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "fake-skills-root", Label: "skills", Variable: "skills", Path: fakeSkillsDir})
 	}
@@ -133,8 +148,8 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 			t.Fatalf("allowed records-scope %q: status=%d stdout=%q stderr=%q refusal=%+v", tc.script, got.Status, got.Stdout, got.Stderr, got.Refusal)
 		}
 	}
-	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Refusal != nil && got.Refusal.Code == policycode.CommandRecordsNotAvailable.String() {
-		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
+	if got := callComposedProgram(t, f, `sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM scan_runs'`); got.Status != 0 || got.Refusal != nil || strings.TrimSpace(got.Stdout) != "0" {
+		t.Fatalf("allowed root_relations scan_runs query failed: status=%d stdout=%q stderr=%q refusal=%+v", got.Status, got.Stdout, got.Stderr, got.Refusal)
 	}
 
 	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
@@ -152,6 +167,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		`cat < outside.txt`,
 		`cat "` + installedSkillFile + `" > out.txt`,
 		`ls .`,
+		`sqlite3 outside.db 'SELECT 1'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
 		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
 	} {
@@ -162,6 +178,20 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
 		}
+		switch script {
+		case `ls .`:
+			if !strings.Contains(got.Refusal.Feedback, "Command `ls` is not available in a records-only session") {
+				t.Fatalf("ls refusal feedback = %q, want command refusal naming ls", got.Refusal.Feedback)
+			}
+		case `sqlite3 outside.db 'SELECT 1'`:
+			if !strings.Contains(got.Refusal.Feedback, "This form of `sqlite3` is not available in a records-only session") || strings.Contains(got.Refusal.Feedback, "instead of `sqlite3`") {
+				t.Fatalf("sqlite3 form refusal feedback = %q, want form refusal without self-contradictory advice", got.Refusal.Feedback)
+			}
+		case `sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`:
+			if !strings.Contains(got.Refusal.Feedback, "definitions") || strings.Contains(got.Refusal.Feedback, "Command `sqlite3` is not available") || strings.Contains(got.Refusal.Feedback, "instead of `sqlite3`") {
+				t.Fatalf("withheld relation refusal feedback = %q, want statement refusal naming definitions without claiming sqlite3 is unavailable", got.Refusal.Feedback)
+			}
+		}
 	}
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandDatabaseStopped.String() || got.Refusal.Details["database_reason"] != string(shell.ReadOnly) {
 		t.Fatalf("root write under records-scope: status=%d effects=%d refusal=%+v", got.Status, got.CompletedEffects, got.Refusal)
@@ -170,6 +200,7 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 
 func TestProfileWithholdsRecordsFromCommandAndGuest(t *testing.T) {
 	f, _, _, _ := recordsFixture(t, []string{"root"})
+	useStockRefusals(t, f)
 	profile := sandbox.ToolProfile{
 		ID:             "fixture",
 		Tools:          map[string]bool{"command": true, "python": true},
@@ -193,6 +224,8 @@ func TestProfileWithholdsRecordsFromCommandAndGuest(t *testing.T) {
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
 	if got := callComposedProgram(t, f, query); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("withheld observations: %+v", got)
+	} else if !strings.Contains(got.Refusal.Feedback, "observations") || strings.Contains(got.Refusal.Feedback, "Command `sqlite3` is not available") {
+		t.Fatalf("withheld observations feedback = %q, want statement refusal naming observations without claiming sqlite3 is unavailable", got.Refusal.Feedback)
 	}
 	t.Run("python guest", func(t *testing.T) { checkGuestRecords(t, f) })
 	profile.Records = nil

@@ -78,7 +78,7 @@ func (m *pythonPauseHITL) RequestCheckpoint(_ context.Context, _ hitl.Checkpoint
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "chk-py-pause",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       wire.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
@@ -86,7 +86,7 @@ func (m *pythonPauseHITL) RequestCheckpoint(_ context.Context, _ hitl.Checkpoint
 func (m *pythonPauseHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       wire.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }

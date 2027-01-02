@@ -10,6 +10,8 @@ import shutil
 import tempfile
 import uuid
 
+from scripts.release_assembly.refusal import RefusalError
+
 from . import records
 from .adapter import path_info, verify
 from .admission import OBJECT_HEADERS, UNCACHED, closure_projection, inventory, validate_request, nar_sha256
@@ -143,7 +145,7 @@ def _publish_objects(cache: Path, checked: dict, backend, operation: str | None)
     with backend.serialized(operation):
         name = record_name(request)
         if backend.read(name + ".withdrawn") is not None:
-            raise ValueError("withdrawn cache release cannot be published again")
+            raise RefusalError("withdrawn-release-republish", "withdrawn cache release cannot be published again")
         receipt = availability(checked)
         previous = backend.read(name)
         if previous is not None and previous != encoded(receipt):

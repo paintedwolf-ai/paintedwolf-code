@@ -348,6 +348,7 @@ func TestCodeExecutorFlaglessByteIdenticalSnapshot(t *testing.T) {
 
 func TestCodeExecutorIncludeGlob(t *testing.T) {
 	root := codeFixtureRoot(t)
+	testutil.FailErr(t, "write non-go matching file", os.WriteFile(filepath.Join(root, "notes.md"), []byte("toolbar note\n"), 0o644))
 	hits := runCodeLeg(t, &CodePlanLeg{
 		Query:     TextExpr{Text: "toolbar"},
 		PathRoots: []CodeRoot{{ProjectID: "p1", RootID: "root", Path: root}},
@@ -355,10 +356,21 @@ func TestCodeExecutorIncludeGlob(t *testing.T) {
 		Cap:       SearchExecutorProbeHits,
 		Flags:     MatchFlags{Include: []string{"**/*.go"}},
 	})
-	for _, path := range hitPathsOfKind(hits, HitKindCode) {
+	paths := hitPathsOfKind(hits, HitKindCode)
+	if len(paths) == 0 {
+		t.Fatal("include glob **/*.go returned no Go hits")
+	}
+	foundToolbar := false
+	for _, path := range paths {
 		if filepath.Ext(path) != ".go" {
 			t.Fatalf("include leaked %q", path)
 		}
+		if strings.HasSuffix(path, "toolbar.go") {
+			foundToolbar = true
+		}
+	}
+	if !foundToolbar {
+		t.Fatalf("include glob **/*.go missed toolbar.go: %v", paths)
 	}
 }
 

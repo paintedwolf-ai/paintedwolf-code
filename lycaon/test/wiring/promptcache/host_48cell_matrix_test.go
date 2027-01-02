@@ -1061,11 +1061,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			}
 		}
 		logHost48TokenBounds(t, cellID, observed)
-		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedCmds
 		inv.RecallEvidence = recallEv
-		ledger.check(t, cellID)
+		applyHostLedgerOutcome(&inv, ledger.check(t, cellID))
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:            observedCmds,
 			WriteVerified:        isImpl,
@@ -1566,11 +1565,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			t.Fatalf("%s reconciliation failed: %v", cellID, rep.Violations)
 		}
 		logHost48TokenBounds(t, cellID, observed)
-		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = durableWorkerReads
 		inv.ReachedWork.WorkerJobsCompleted = completedJobs
-		ledger.check(t, cellID)
+		applyHostLedgerOutcome(&inv, ledger.check(t, cellID))
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:              durableWorkerReads,
 			WorkerJobsCompleted:    completedJobs,
@@ -1788,12 +1786,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			expectedPaths = append(expectedPaths, fmt.Sprintf("pkg/mod%03d.go", i))
 		}
 		observedReads := verifyCompletedCommandReadSequence(t, cellID, msgs, expectedPaths)
-		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedReads
 		inv.ReachedWork.RestartBootsComplete = bootsCompleted
 		inv.RecallEvidence = recallEv
-		ledger.check(t, cellID)
+		applyHostLedgerOutcome(&inv, ledger.check(t, cellID))
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:             observedReads,
 			RestartBootsCompleted: bootsCompleted,
@@ -1910,4 +1907,81 @@ func checkHostInventory(t *testing.T, matrix hostMatrix, inventories []HostWorkl
 			t.Fatalf("host matrix counts = (positive=%d failed=%d), want (%d, 0)", summary.PassedPositive, summary.Failed, cells)
 		}
 	}
+}
+
+func applyHostLedgerOutcome(inv *HostWorkloadCellInventory, ledgerErr error) {
+	if ledgerErr != nil {
+		inv.Outcome = HostCellOutcomeFailed
+		return
+	}
+	inv.Outcome = HostCellOutcomePassedPositive
+}
+
+func TestHostCellExportReflectsLedgerOutcome(t *testing.T) {
+	exportWithLedger := func(t *testing.T, sends []hostSend) (HostWorkloadCellInventory, PairedCaptureSummary) {
+		t.Helper()
+		outDir := t.TempDir()
+		guard := installCandidateLoopbackGuard(t)
+		rec := newCandidatePairedRecorderWithGuard(
+			outDir,
+			guard,
+			"fixture/32k_auto/direct_claude",
+			"fixture",
+			host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: "auto"},
+			"direct_claude",
+			"anthropic-primary",
+			"claude-sonnet-4-6",
+		)
+		ledger := newHostSendLedger(t, t.Name())
+		ledger.sends = sends
+		inv := HostWorkloadCellInventory{
+			CellID:  "fixture/32k_auto/direct_claude",
+			Outcome: HostCellOutcomeFailed,
+		}
+		applyHostLedgerOutcome(&inv, ledger.validate(inv.CellID))
+		outPath := rec.Export(t, inv, PairedCompletionEvidence{})
+		raw, err := os.ReadFile(outPath)
+		testutil.FailErr(t, "read exported paired capture", err)
+		var recLine struct {
+			RecordType string               `json:"record_type"`
+			Summary    PairedCaptureSummary `json:"summary"`
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			testutil.FailErr(t, "unmarshal exported record", json.Unmarshal([]byte(line), &recLine))
+			if recLine.RecordType == "summary" {
+				return inv, recLine.Summary
+			}
+		}
+		t.Fatalf("exported capture %s missing summary record", outPath)
+		return inv, PairedCaptureSummary{}
+	}
+
+	t.Run("backward generation exports failed outcome", func(t *testing.T) {
+		inv, sum := exportWithLedger(t, []hostSend{
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 2}},
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 1}},
+		})
+		if inv.Outcome != HostCellOutcomeFailed {
+			t.Fatalf("outcome = %q, want %q", inv.Outcome, HostCellOutcomeFailed)
+		}
+		if sum.Outcome == "complete" {
+			t.Fatalf("failed ledger exported as complete: %+v", sum)
+		}
+		if sum.Outcome != "incomparable" {
+			t.Fatalf("exported summary outcome = %q, want incomparable", sum.Outcome)
+		}
+	})
+
+	t.Run("valid generation exports passed outcome", func(t *testing.T) {
+		inv, sum := exportWithLedger(t, []hostSend{
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 1}},
+			{boot: 1, session: "s1", layout: sentLayout{Generation: 2}},
+		})
+		if inv.Outcome != HostCellOutcomePassedPositive {
+			t.Fatalf("outcome = %q, want %q", inv.Outcome, HostCellOutcomePassedPositive)
+		}
+		if sum.Outcome != "complete" {
+			t.Fatalf("exported summary outcome = %q, want complete", sum.Outcome)
+		}
+	})
 }

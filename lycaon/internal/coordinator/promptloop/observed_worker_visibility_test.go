@@ -288,10 +288,10 @@ func openWaitResumeTurn(ctx context.Context, turns *actionoutcome.History[action
 	return ctx
 }
 
-// A wait resume binds its lease before the executor opens the turn. Each
-// output that turn settles presents every claimed result once on the lease
-// route; a turn or independent work without that lease presents none.
-func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
+// A wait resume binds its lease before the executor opens the turn. Its output
+// presents each claimed result once on the lease route. Every other result
+// whose summary stood in the request is presented once by that summary.
+func TestTurnPresentsEveryResultItsRequestShowed(t *testing.T) {
 	const observed = 4
 	openings := []struct {
 		name   string
@@ -324,7 +324,9 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
 				}
 				history := []api.Message{{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "fan out"}}
 				claims := await.BatchClaims{}
-				want := map[string]bool{}
+				type route struct{ notice, lease string }
+				want := map[string]route{}
+				lease := uuid.NewString()
 				for i := range observed {
 					job := uuid.NewString()
 					attempt := uuid.NewString()
@@ -334,13 +336,17 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
  VALUES(?,?,1,?,'succeeded',CURRENT_TIMESTAMP)`, attempt, job, uuid.NewString())
 					exec(`INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at)
  VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, "result-"+job, job, attempt)
-					history = append(history, completeSummaryMessage(uuid.NewString(), job, string(api.WorkerSummaryStatusComplete), "complete"))
+					summary := completeSummaryMessage(uuid.NewString(), job, string(api.WorkerSummaryStatusComplete), "complete")
+					history = append(history, summary)
+					want["result-"+job] = route{notice: summary.ID}
 					if i < claimed {
 						claims[await.WorkerClaim{JobID: job, Attempt: 1}] = struct{}{}
-						want["result-"+job] = true
+						if opening.leased {
+							want["result-"+job] = route{lease: lease}
+						}
 					}
 				}
-				lease := uuid.NewString()
+				testutil.FailErr(t, "store history", repos.Transcript.AppendMessages(ctx, sess.ID, history...))
 				winner, err := json.Marshal(await.Condition{Kind: await.AllWorkersIdle})
 				testutil.FailErr(t, "encode winner", err)
 				exec(`INSERT INTO wait_leases(id,session_id,project_id,tool_call_id,profile_id,status,until_complete,conditions_json,winner_json,created_at,updated_at,resume_delivered_at)
@@ -387,21 +393,15 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
 				rows, err := database.QueryContext(ctx, "SELECT result_id, notice_id, lease_id FROM worker_result_presentations")
 				testutil.FailErr(t, "read presentations", err)
 				defer rows.Close()
-				presented := map[string]bool{}
+				presented := map[string]route{}
 				for rows.Next() {
 					var result, notice, leaseID string
 					testutil.FailErr(t, "scan presentation", rows.Scan(&result, &notice, &leaseID))
-					if notice != "" || leaseID != lease || presented[result] {
-						t.Fatalf("presentation %s: notice=%q lease=%q repeated=%v, want one lease route on %s", result, notice, leaseID, presented[result], lease)
-					}
-					presented[result] = true
+					presented[result] = route{notice: notice, lease: leaseID}
 				}
 				testutil.FailErr(t, "iterate presentations", rows.Err())
-				if !opening.leased {
-					want = map[string]bool{}
-				}
 				if !maps.Equal(presented, want) {
-					t.Fatalf("presented %v, want %v", slices.Sorted(maps.Keys(presented)), slices.Sorted(maps.Keys(want)))
+					t.Fatalf("presented %v, want %v", presented, want)
 				}
 				if opening.leased != (len(snapshots) > 0) || slices.ContainsFunc(snapshots, func(id string) bool { return id != lease }) {
 					t.Fatalf("batch snapshots taken for %v; leased=%v", snapshots, opening.leased)

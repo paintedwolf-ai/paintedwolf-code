@@ -364,7 +364,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	if isDir {
-		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, 0o755); err != nil {
+		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, nil); err != nil {
 			return fmt.Errorf("mkdir %s: %w", rel, err)
 		}
 		budget.addEntry(rel, 0)
@@ -376,7 +376,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 			return nil
 		}
 	}
-	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), 0o755); err != nil {
+	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), nil); err != nil {
 		return fmt.Errorf("mkdir parent %s: %w", rel, err)
 	}
 	rc, err := open()
@@ -386,6 +386,10 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	n, err := writeExtractFile(s, target, rc, budget)
 	_ = rc.Close()
 	if err != nil {
+		if !s.overwrite && (errors.Is(err, os.ErrExist) || errors.Is(err, errMutationSnapshotMoved)) {
+			budget.skipped = append(budget.skipped, rel)
+			return nil
+		}
 		return err
 	}
 	budget.addEntry(rel, n)
@@ -395,7 +399,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budget *extractBudget) (int64, error) {
 	remaining := budget.byteLimit() - budget.bytes
 	result, err := applyAgentStream(sink.ctx, sink.tctx, agentStreamRequest{
-		Target: target, Source: io.LimitReader(r, remaining+1),
+		Target: target, Source: io.LimitReader(r, remaining+1), KnownAbsent: !sink.overwrite,
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= remaining {
 				return nil

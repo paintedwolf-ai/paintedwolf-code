@@ -92,6 +92,8 @@ type Props = {
   hasMoreBefore?: boolean;
   /** The worker layout's rounds, joined to its rows by job ID. */
   workerRounds?: WorkerRoundJoin;
+  /** Loads older worker pages when revealing an anchor outside the loaded window. */
+  ensureWorkerAnchorLoaded?: (anchor: import("../../chat/transcript/presentation/transcript-reveal-target.ts").TranscriptRevealAnchor) => Promise<void>;
 };
 
 export type TranscriptTailSlot = SlotContent & {
@@ -332,6 +334,7 @@ export function SessionTranscript(props: Props) {
       if (last) store.actions.resetOlderTranscriptPages();
       else await loadTranscriptPage(client, store, sessionId, "newer");
     },
+    navigationSequence: () => viewport?.revealSequence() ?? 0,
     reportError: (error) =>
       reportSurfaceFailure(
         {
@@ -382,7 +385,7 @@ export function SessionTranscript(props: Props) {
       return [{ key: "span-0", rowKeys: virtualRowKeys() }];
     }
     const groups = spans.map((span, index) => ({
-      key: index === 0 ? "span-0" : span.runId || `span-${index}`,
+      key: index === 0 || !span.firstMessageId ? `span-${index}` : `message-${span.firstMessageId}`,
       span,
       index,
       rowKeys: [] as string[],
@@ -558,6 +561,7 @@ export function SessionTranscript(props: Props) {
               visibleTurnActive={props.visibleTurnActive ?? false}
               recovery={props.recovery}
               workerRounds={props.workerRounds}
+              ensureAnchorLoaded={props.ensureWorkerAnchorLoaded}
             />
           }
         >
@@ -593,7 +597,6 @@ export function SessionTranscript(props: Props) {
                     const block = span();
                     return block ? isCatalogSpan(block) : false;
                   };
-                  // Span groups isolate workflow run identity.
                   return (
                     <section
                       class="den-transcript-span-rows"

@@ -61,7 +61,7 @@ export function presenceAvailable(): boolean {
 
 async function invokeWithPresence<T>(
   command: string,
-  args: Record<string, string>,
+  args: Record<string, unknown>,
   fallbackMessage: string,
 ): Promise<T> {
   if (!presenceAvailable()) {
@@ -117,10 +117,16 @@ export function resolveCheckpointWithPresence(
   sessionId: string,
   checkpointId: string,
   optionId: string,
+  pathRungs?: readonly number[],
 ): Promise<CheckpointResponse> {
   return invokeWithPresence<CheckpointResponse>(
     "resolve_checkpoint_with_presence",
-    { sessionId, checkpointId, optionId },
+    {
+      sessionId,
+      checkpointId,
+      optionId,
+      ...(pathRungs?.length ? { pathRungs: [...pathRungs] } : {}),
+    },
     "This approval could not be confirmed.",
   );
 }

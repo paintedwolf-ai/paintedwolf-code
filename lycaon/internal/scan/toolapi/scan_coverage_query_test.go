@@ -21,7 +21,11 @@ func TestNativeCoverageQuerySummarizesFullScopeAndPagesLocations(t *testing.T) {
 		for i := range 25 {
 			warnings = append(warnings, api.ScanWarning{Kind: "file_partial_semantics", File: fmt.Sprintf("service/src/f%02d.go", i), StartLine: i + 1, Construct: "indirect", Message: strings.Repeat("large diagnostic ", 100)})
 		}
-		warnings = append(warnings, api.ScanWarning{Kind: "file_partial_semantics", File: "service-extra/outside.go", Construct: "other"})
+		warnings = append(warnings,
+			api.ScanWarning{Kind: "file_partial_semantics", File: "service-extra/outside.go", Construct: "indirect"},
+			api.ScanWarning{Kind: "file_partial_semantics", File: "service/src/other_construct.go", Construct: "other"},
+			api.ScanWarning{Kind: "other_warning_kind", File: "service/src/other_kind.go", Construct: "indirect"},
+		)
 		testutil.FailErr(t, "save warnings", store.Findings.SaveIngest(t.Context(), id, evidence.Record{Artifacts: map[string]any{"warnings": warnings}}))
 	}
 	args := map[string]any{"scan_ids": []string{"scan-b", "scan-a"}, "view": "coverage", "path": "service", "warning_kind": "file_partial_semantics", "construct": "indirect", "limit": 7}
@@ -70,13 +74,25 @@ func TestNativeCoverageQuerySummarizesFullScopeAndPagesLocations(t *testing.T) {
 	if len(seen) != 50 {
 		t.Fatalf("paged %d warnings", len(seen))
 	}
-	args["view"] = "findings"
-	if _, err := reg.Run(t.Context(), "scan_query", args, scanToolContext("session", dir)); err == nil {
-		t.Fatal("finding query silently ignored coverage filters")
+	if _, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids":     []string{"scan-b", "scan-a"},
+		"view":         "findings",
+		"warning_kind": "file_partial_semantics",
+	}, scanToolContext("session", dir)); err == nil {
+		t.Fatal("finding query silently ignored warning_kind coverage filter")
 	}
-	args["view"] = "coverage"
-	args["kind"] = "sast"
-	if _, err := reg.Run(t.Context(), "scan_query", args, scanToolContext("session", dir)); err == nil {
+	if _, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids":  []string{"scan-b", "scan-a"},
+		"view":      "findings",
+		"construct": "indirect",
+	}, scanToolContext("session", dir)); err == nil {
+		t.Fatal("finding query silently ignored construct coverage filter")
+	}
+	if _, err := reg.Run(t.Context(), "scan_query", map[string]any{
+		"scan_ids": []string{"scan-b", "scan-a"},
+		"view":     "coverage",
+		"kind":     "sast",
+	}, scanToolContext("session", dir)); err == nil {
 		t.Fatal("coverage query silently ignored finding filters")
 	}
 }

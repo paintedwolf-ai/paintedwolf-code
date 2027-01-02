@@ -177,7 +177,16 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
                     if family == "deb":
                         remove = ["sudo", "-n", "dpkg", "--purge", PACKAGE]
                     code, _ = run("rollback", remove)
-                    observations["restored_absence"] = code == 0 and absent(entries, "absence-after-rollback") and not os.path.lexists(profile) and not os.path.lexists(webview_profile)
+                    package_absent = absent(entries, "absence-after-rollback")
+                    profile_absent = not os.path.lexists(profile)
+                    webview_profile_absent = not os.path.lexists(webview_profile)
+                    observations["rollback_exit_code"] = code
+                    observations["package_absent_after_rollback"] = package_absent
+                    observations["profile_absent_after_rollback"] = profile_absent
+                    observations["webview_profile_absent_after_rollback"] = webview_profile_absent
+                    observations["restored_absence"] = (
+                        code == 0 and package_absent and profile_absent and webview_profile_absent
+                    )
                     observations["recovery_required"] = not observations["restored_absence"]
                 except (OSError, ValueError) as error:
                     observations["recovery_required"] = True

@@ -1,12 +1,17 @@
 """Hosted CI structure: required aggregates, draft admission, certification, caches and pinned actions."""
+from functools import cache
 import json
 from pathlib import Path
+import runpy
 import unittest
 
 import yaml
 
+from ci_policy import hosted_plan
+from verification_lifecycle.worktree_inputs import required_worktree_inputs
+import verification_plan
 from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, load, render,
-                                             taskfile, truthy, workflow, workflows)
+                                             scalar, taskfile, truthy, workflow, workflows)
 
 
 def event(name, **values):
@@ -61,14 +66,17 @@ class RequiredAggregateLaws(unittest.TestCase):
         self.assertEqual(len(matrix), 1)
         execution = matrix[0]
         self.assertTrue(execution.needs)
-        self.assertEqual(set(jobs), {execution.name, *execution.needs})
+        downstream = {name for name, spec in jobs.items()
+                      if execution.name in spec.needs and not spec.continues}
+        self.assertEqual(set(jobs), {execution.name, *execution.needs, *downstream})
         self.assertFalse(any(job.continues for job in jobs.values()))
         # Only an empty selection skips execution; anything selected runs.
         outputs = lambda matrix: {"needs": {plan: {"outputs": {"matrix": matrix}} for plan in execution.needs}}
         self.assertFalse(truthy(evaluate(execution.condition or "true", outputs('{"include":[]}'))))
         self.assertTrue(truthy(evaluate(execution.condition or "true", outputs('{"include":[{"lane":"x"}]}'))))
         self.assertIs(execution.raw["strategy"]["fail-fast"], False)
-        self.assertFalse(any(step.continues for job in jobs.values() for step in job.steps))
+        self.assertFalse(any(step.continues for name in (execution.name, *execution.needs)
+                             for step in jobs[name].steps))
 
 
 class DraftAdmissionLaws(unittest.TestCase):
@@ -152,7 +160,27 @@ class CertificationLaws(unittest.TestCase):
 
 class CacheAndActionLaws(unittest.TestCase):
     def test_cache_writes_happen_only_on_trusted_main(self):
-        branch = event("pull_request", **{"github.ref": "refs/heads/feature"})
+        base_inputs = {
+            "save": "true",
+            "save-caches": "true",
+            "lookup-only": "false",
+            "tools": "all",
+            "nix": "true",
+            "playwright": "true",
+            "go": "true",
+            "cargo": "true",
+            "rust": "true",
+            "bun": "true",
+        }
+        # Set every save/enable input to true and cache-hit to false so github.ref alone decides saving.
+        steps_ctx = {
+            step.raw["id"]: {"outputs": {"cache-hit": "false"}}
+            for name in actions()
+            for step in action(name)
+            if step.raw.get("id")
+        }
+        branch = {**event("pull_request", **{"github.ref": "refs/heads/feature"}), "inputs": base_inputs, "steps": steps_ctx}
+        main_ref = {**event("push", **{"github.ref": "refs/heads/main"}), "inputs": base_inputs, "steps": steps_ctx}
         writes = 0
         for name in actions():
             for step in action(name):
@@ -163,7 +191,15 @@ class CacheAndActionLaws(unittest.TestCase):
                     guard = step.inputs.get("save-if", "true")
                 if guard is not None:
                     writes += 1
-                    self.assertFalse(truthy(evaluate(guard, branch)), f"{name}: {step.uses}")
+                    for os_name in ("Linux", "macOS"):
+                        self.assertFalse(
+                            truthy(evaluate(guard, {**branch, "runner": {"os": os_name}})),
+                            f"{name}: {step.uses} allowed save on feature branch ({os_name})",
+                        )
+                    self.assertTrue(
+                        any(truthy(evaluate(guard, {**main_ref, "runner": {"os": os_name}})) for os_name in ("Linux", "macOS")),
+                        f"{name}: {step.uses} never permitted save on refs/heads/main",
+                    )
         self.assertTrue(writes)
 
     def test_release_and_qualification_consumers_disable_setup_caches_and_prefix_fallback(self):
@@ -338,6 +374,247 @@ class RehearsalConcurrencyLaws(unittest.TestCase):
         arm64 = render(concurrency["group"], event("workflow_dispatch", **{"inputs.architecture": "arm64"}))
         self.assertNotEqual(amd64, arm64)
         self.assertNotIn("maintenance", {amd64, arm64})
+
+
+@cache
+def _action_defaults(name):
+    inputs = load(f".github/actions/{name}/action.yml").get("inputs", {})
+    return {key: scalar(spec.get("default")) for key, spec in inputs.items()}
+
+
+def _commands(step, context):
+    """Expand local actions in execution order, including their own consumers."""
+    if step.action().startswith("./.github/actions/"):
+        name = step.action().removeprefix("./.github/actions/")
+        supplied = {key: scalar(render(value, context)) for key, value in step.inputs.items()}
+        nested = {**context, "inputs": {**_action_defaults(name), **supplied}}
+        for child in action(name):
+            if truthy(evaluate(child.condition or "true", nested)):
+                yield from _commands(child, nested)
+    else:
+        for argv in step.commands():
+            yield step, argv
+
+
+_SUDO_VALUE_FLAGS = frozenset({"-u", "-g", "-C", "-h", "-p", "-r", "-t", "--user", "--group", "--host", "--prompt", "--role", "--type"})
+_ENV_VALUE_FLAGS = frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"})
+_TIMEOUT_VALUE_FLAGS = frozenset({"-k", "-s", "--kill-after", "--signal"})
+_EXEC_VALUE_FLAGS = frozenset({"-a"})
+
+
+def _task_arguments(argv):
+    """Return arguments passed to `./task` or `task` at command position.
+
+    `echo` and `printf` never launch a task. Known wrappers (`env`, `sudo`, `timeout`, `exec`,
+    and leading `VAR=val` assignments) are peeled before checking for `./task` / `task`. If
+    `./task` appears after an unrecognized wrapper, raise ValueError naming the command line.
+    """
+    if not argv or argv[0] in {"echo", "printf"}:
+        return None
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if "=" in token and not token.startswith(("-", "./", "/")):
+            index += 1
+            continue
+        if token == "env":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _ENV_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-") or ("=" in cur and not cur.startswith(("./", "/"))):
+                    index += 1
+                    continue
+                break
+            continue
+        if token == "sudo":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _SUDO_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-") or ("=" in cur and not cur.startswith(("./", "/"))):
+                    index += 1
+                    continue
+                break
+            continue
+        if token == "timeout":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _TIMEOUT_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-"):
+                    index += 1
+                    continue
+                break
+            # Skip mandatory duration positional argument.
+            if index < len(argv):
+                index += 1
+            continue
+        if token == "exec":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _EXEC_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-"):
+                    index += 1
+                    continue
+                break
+            continue
+        if token in {"sh", "/bin/sh", "bash", "/bin/bash"} and index + 3 < len(argv) \
+                and argv[index + 1] == "-c" and argv[index + 3] == "--" \
+                and argv[index + 2].rstrip().endswith('exec "$@"'):
+            index += 4
+            continue
+        break
+    if index < len(argv) and argv[index] in {"./task", "task"}:
+        return argv[index + 1:]
+    if "./task" in argv:
+        raise ValueError(f"unrecognized wrapper before ./task: {' '.join(argv)}")
+    return None
+
+
+_NON_EXECUTING_TASK_FLAGS = frozenset({"--dry", "-n", "--list", "-l", "--list-all", "-a", "--summary", "--help", "-h", "--version"})
+
+
+class WorktreeInputLaws(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = verification_plan.catalog()
+        cls.task_names = staticmethod(runpy.run_path(str(ROOT / "scripts/test-execution.py"))["task_names"])
+
+    def missing_inputs(self, job, label, context, runs=()):
+        """Return list of (tasks, missing_item) pairs for any task missing a staged worktree input."""
+        provided = {}
+        dispatched = False
+        missing = []
+        for step in job.steps:
+            if step.action() == "actions/checkout" and not step.inputs.get("path"):
+                provided.clear()
+            # Ordinary jobs may have runtime guards. A conditional provider
+            # is sufficient only under the same guard. Matrix rows are concrete.
+            guard = step.condition.removeprefix("${{").removesuffix("}}").strip()
+            if runs:
+                if not truthy(evaluate(guard or "true", context)):
+                    continue
+                guard = ""
+            for source, argv in _commands(step, context):
+                if argv[:2] == ["bun", "install"] and source.raw.get("working-directory") == "lycaon-den":
+                    provided.setdefault("node_modules", set()).add(guard)
+                    continue
+                if runs and invocation(argv)[0] in {"ci_policy.offline", "scripts/ci_verification.py"}:
+                    dispatched = True
+                    for names, cli in runs:
+                        missing.extend(self._check_needed(provided, guard, names, cli))
+                    continue
+                args = _task_arguments(argv)
+                if args is None:
+                    continue
+                head = args[:args.index("--")] if "--" in args else args
+                if any(flag.split("=", 1)[0] in _NON_EXECUTING_TASK_FLAGS for flag in head):
+                    continue
+                names = self.task_names(args)
+                if not names:
+                    continue
+                cli = args[args.index("--") + 1:] if "--" in args else []
+                missing.extend(self._check_needed(provided, guard, names, cli))
+                if "gitengine:fetch" in names:
+                    provided.setdefault("gitengine", set()).add(guard)
+                if "setup-dev" in names:
+                    if "--frontend" in cli:
+                        provided.setdefault("node_modules", set()).add(guard)
+                    if "--shell-resources" in cli:
+                        provided.setdefault("shell_resources", set()).add(guard)
+        if runs:
+            self.assertTrue(dispatched, label)
+        return missing
+
+    def _check_needed(self, provided, guard, names, cli):
+        needed, _ = required_worktree_inputs(names, cli, data=self.plan)
+        return [
+            (names, item)
+            for item in needed
+            if not {"", guard}.intersection(provided.get(item, ()))
+        ]
+
+    def check_inputs(self, job, label, context, runs=()):
+        for names, item in self.missing_inputs(job, label, context, runs):
+            with self.subTest(job=label, tasks=names, missing=item):
+                self.fail(f"{label}: ./task {' '.join(names)} missing earlier {item}")
+
+    def test_every_workflow_job_stages_declared_worktree_inputs_before_calling_task(self):
+        for spec in workflows():
+            for name, job in spec.jobs.items():
+                if spec.path == ".github/workflows/verification.yml" and name == "verify":
+                    continue  # Expanded per matrix row below.
+                matrix = job.raw.get("strategy", {}).get("matrix", {})
+                runners = matrix.get("runner") if isinstance(matrix, dict) else None
+                for runner in runners or [job.raw.get("runs-on")]:
+                    system = "macOS" if "macos" in str(runner).lower() else "Linux"
+                    self.check_inputs(job, f"{spec.path}::{name}", {"runner": {"os": system}})
+
+    def test_hosted_verification_lanes_provision_declared_worktree_inputs(self):
+        job = workflow("verification").jobs["verify"]
+        lanes = hosted_plan.lanes()
+        for profile in sorted(hosted_plan.PROFILES):
+            for row in hosted_plan.matrix(profile)["include"]:
+                lane = lanes[row["lane"]]
+                system = "macOS" if row["runner"].startswith("macos") else "Linux"
+                context = {"matrix": row, "inputs": {"profile": profile}, "runner": {"os": system}}
+                runs = [([call[0]], lane.get("arguments") or call[2:])
+                        for call in hosted_plan.profile_invocations(lane, profile)]
+                runs.extend(([call[0]], call[2:]) for call in hosted_plan.admission_runs(lane, None))
+                self.check_inputs(job, f"verification.yml::{row['lane']} ({profile})", context, runs)
+
+    def test_non_executing_and_echoed_task_commands_do_not_credit_staging(self):
+        from types import SimpleNamespace
+
+        # Known sudo -u wrapper is recognized as a real task launch.
+        self.assertEqual(
+            _task_arguments(["sudo", "-H", "--preserve-env=PATH", "-u", "pw-repository",
+                             "./task", "release:rehearse:pacman-repositories-r2"]),
+            ["release:rehearse:pacman-repositories-r2"],
+        )
+        self.assertEqual(_task_arguments(["env", "-u", "FOO", "./task", "test:short"]), ["test:short"])
+        self.assertEqual(_task_arguments(["timeout", "30m", "./task", "test:short"]), ["test:short"])
+        self.assertEqual(_task_arguments(["exec", "./task", "test:short"]), ["test:short"])
+
+        # An unrecognized wrapper before ./task fails naming the command line.
+        with self.assertRaisesRegex(ValueError, "unknown-wrapper ./task test:short"):
+            _task_arguments(["unknown-wrapper", "./task", "test:short"])
+
+        # echo and --dry never earn staging credit for gitengine.
+        for fake_cmd in (["echo", "./task", "gitengine:fetch"], ["./task", "--dry", "gitengine:fetch"]):
+            with self.subTest(cmd=fake_cmd):
+                fake_step = SimpleNamespace(
+                    action=lambda: "",
+                    inputs={},
+                    condition="",
+                    raw={},
+                    commands=lambda cmd=fake_cmd: [cmd, ["./task", "test:short"]],
+                )
+                fake_job = SimpleNamespace(steps=[fake_step])
+                missing = self.missing_inputs(fake_job, "synthetic::job", {"runner": {"os": "Linux"}})
+                self.assertTrue(any(item == "gitengine" for _, item in missing), missing)
 
 
 if __name__ == "__main__":

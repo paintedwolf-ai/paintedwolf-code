@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -21,7 +23,18 @@ func TestProjectRemovalCascadeAndSSE(t *testing.T) {
 	dir := t.TempDir()
 	projectRow := CreateTestProjectHTTP(t, srv, dir)
 
-	_ = CreateSessionForProjectHTTP(t, srv, projectRow.ID, wire.SessionPostureBuild)
+	sess := CreateSessionForProjectHTTP(t, srv, projectRow.ID, wire.SessionPostureBuild)
+
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("in-memory event hub missing")
+	}
+	evCh, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
+		Project: projectRow.ID,
+		Viewer:  testutil.HostOwner(),
+	})
+	testutil.FailErr(t, "subscribe before project removal", err)
+	defer unsubscribe()
 
 	assessReq := AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectRow.ID+"/removal-assessment", nil)
 	assessW := httptest.NewRecorder()
@@ -66,6 +79,37 @@ func TestProjectRemovalCascadeAndSSE(t *testing.T) {
 	srv.ServeHTTP(getW, getReq)
 	if getW.Code != http.StatusNotFound {
 		t.Fatalf("get after removal status = %d want 404", getW.Code)
+	}
+
+	sessReq := AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID, nil)
+	sessW := httptest.NewRecorder()
+	srv.ServeHTTP(sessW, sessReq)
+	if sessW.Code != http.StatusNotFound {
+		t.Fatalf("get session after project removal status = %d want 404 (body=%s)", sessW.Code, sessW.Body.String())
+	}
+
+	hub.FlushDebounced()
+	var actions []wire.ProjectEventAction
+	for {
+		select {
+		case env, ok := <-evCh:
+			if !ok {
+				t.Fatal("event subscription closed unexpectedly")
+			}
+			if env.Topic != wire.EventTopicProject {
+				continue
+			}
+			var event wire.ProjectEvent
+			testutil.FailErr(t, "decode project event", json.Unmarshal(env.Data, &event))
+			if event.ID == projectRow.ID {
+				actions = append(actions, event.Action)
+			}
+		default:
+			if !slices.Contains(actions, wire.ProjectEventDeleted) {
+				t.Fatalf("project %s SSE actions = %v, want a deletion", projectRow.ID, actions)
+			}
+			return
+		}
 	}
 }
 

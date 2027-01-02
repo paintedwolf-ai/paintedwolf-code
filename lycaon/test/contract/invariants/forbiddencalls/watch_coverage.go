@@ -28,7 +28,7 @@ var watchCoverage = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, fn := range epochFuncs(r) {
 			if fn.trusts.IsValid() && !fn.covered {
-				r.ReportAt(fn.trusts, fn.key, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
+				r.ReportAt(fn.trusts, invariants.ID{Call: "check", Finding: "violation", Key: fn.key}, "%s trusts epoch equality without repochange.Coverage or DirWatched", fn.key)
 			}
 		}
 	},
@@ -39,6 +39,7 @@ var watchCoverage = []invariants.Invariant{{
 type epochFunc struct {
 	key     string
 	id      invariants.Identity
+	unbuilt bool
 	trusts  token.Pos
 	covered bool
 	calls   []invariants.Identity
@@ -91,19 +92,47 @@ func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
 func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, flow *epochFlow) *epochFunc {
 	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
 	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqualityCall(info)) {
-			if flow.compares(r, info, file, pair) {
-				out.trusts = n.Pos()
-			}
+	// Do not credit coverage checks inside deferred/spawned goroutines or stored
+	// function literals to the enclosing caller, while still flagging epoch trust.
+	var walk func(node ast.Node, inClosure bool)
+	walk = func(node ast.Node, inClosure bool) {
+		if node == nil {
+			return
 		}
-		if node, ok := n.(*ast.CallExpr); ok {
-			if res := r.ResolveCall(file, node); res.IsResolved() {
-				out.visitCall(res.Object, node.Pos())
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
 			}
-		}
-		return true
-	})
+			if n != node {
+				switch inner := n.(type) {
+				case *ast.FuncLit:
+					walk(inner.Body, true)
+					return false
+				case *ast.GoStmt:
+					walk(inner.Call, true)
+					return false
+				}
+			}
+			for _, pair := range equalityPairs(n, isEqualityCall(info)) {
+				if flow.compares(r, info, file, pair) {
+					out.trusts = n.Pos()
+				}
+			}
+			if call, ok := n.(*ast.CallExpr); ok {
+				if res := r.ResolveCall(file, call); res.IsResolved() {
+					if inClosure {
+						if res.Object.Pkg == repochangePath && res.Object.Recv == "" && res.Object.Name == "EpochCurrent" {
+							out.trusts = call.Pos()
+						}
+					} else {
+						out.visitCall(res.Object, call.Pos())
+					}
+				}
+			}
+			return true
+		})
+	}
+	walk(fn.Body, false)
 	return out
 }
 
@@ -113,8 +142,9 @@ func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFi
 func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) *epochFunc {
 	recv := invariants.ReceiverType(fn)
 	out := &epochFunc{
-		key: f.Rel + ":" + invariants.FuncName(fn),
-		id:  invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fn.Name.Name},
+		key:     f.Rel + ":" + invariants.FuncName(fn),
+		id:      invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fn.Name.Name},
+		unbuilt: true,
 	}
 	recvName := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
@@ -128,26 +158,57 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 		pkg, ok := qualifier(r, f, sel)
 		return ok && equalityCalls[pkg+"."+sel.Sel.Name]
 	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqual) {
-			if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
-				out.trusts = n.Pos()
-			}
+	var walk func(node ast.Node, inClosure bool)
+	walk = func(node ast.Node, inClosure bool) {
+		if node == nil {
+			return
 		}
-		if node, ok := n.(*ast.CallExpr); ok {
-			switch fun := ast.Unparen(node.Fun).(type) {
-			case *ast.Ident:
-				out.visitCall(invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, node.Pos())
-			case *ast.SelectorExpr:
-				if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
-					out.visitCall(invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, node.Pos())
-				} else if pkg, ok := qualifier(r, f, fun); ok {
-					out.visitCall(invariants.Identity{Pkg: pkg, Name: fun.Sel.Name}, node.Pos())
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
+			}
+			if n != node {
+				switch inner := n.(type) {
+				case *ast.FuncLit:
+					walk(inner.Body, true)
+					return false
+				case *ast.GoStmt:
+					walk(inner.Call, true)
+					return false
 				}
 			}
-		}
-		return true
-	})
+			for _, pair := range equalityPairs(n, isEqual) {
+				if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
+					out.trusts = n.Pos()
+				}
+			}
+			if call, ok := n.(*ast.CallExpr); ok {
+				var callee invariants.Identity
+				var resolved bool
+				switch fun := ast.Unparen(call.Fun).(type) {
+				case *ast.Ident:
+					callee, resolved = invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, true
+				case *ast.SelectorExpr:
+					if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
+						callee, resolved = invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, true
+					} else if pkg, ok := qualifier(r, f, fun); ok {
+						callee, resolved = invariants.Identity{Pkg: pkg, Name: fun.Sel.Name}, true
+					}
+				}
+				if resolved {
+					if inClosure {
+						if callee.Pkg == repochangePath && callee.Recv == "" && callee.Name == "EpochCurrent" {
+							out.trusts = call.Pos()
+						}
+					} else {
+						out.visitCall(callee, call.Pos())
+					}
+				}
+			}
+			return true
+		})
+	}
+	walk(fn.Body, false)
 	return out
 }
 
@@ -194,22 +255,36 @@ func pointee(t types.Type) types.Type {
 }
 
 // Follow declared call edges backwards. Receiver identity matters even when
-// two methods in the same package have the same name and signature.
+// two methods in the same package have the same name and signature, and
+// platform-specific variants (built vs unbuilt files) do not share coverage.
 func propagateWatchCoverage(funcs []*epochFunc) {
-	callers := map[invariants.Identity][]*epochFunc{}
+	type variantKey struct {
+		id      invariants.Identity
+		unbuilt bool
+	}
+	declared := map[variantKey]bool{}
+	for _, fn := range funcs {
+		declared[variantKey{id: fn.id, unbuilt: fn.unbuilt}] = true
+	}
+	callers := map[variantKey][]*epochFunc{}
 	var queue []*epochFunc
 	for _, fn := range funcs {
 		if fn.covered {
 			queue = append(queue, fn)
 		}
 		for _, target := range fn.calls {
-			callers[target] = append(callers[target], fn)
+			// A file of another platform also calls what every platform builds.
+			key := variantKey{id: target, unbuilt: fn.unbuilt}
+			if !declared[key] {
+				key.unbuilt = false
+			}
+			callers[key] = append(callers[key], fn)
 		}
 	}
 	for len(queue) > 0 {
 		next := queue[0]
 		queue = queue[1:]
-		for _, caller := range callers[next.id] {
+		for _, caller := range callers[variantKey{id: next.id, unbuilt: next.unbuilt}] {
 			if !caller.covered {
 				caller.covered = true
 				queue = append(queue, caller)
@@ -220,20 +295,21 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 
 // epochTrustExemptions document checks whose callers own watch freshness.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
-	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
-	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.recordEnumerateCoverage", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/declindex/invalidation.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},
-	{Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
-	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
-	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
-	{Key: "internal/sourcecatalog/structural_directory_workspace.go:structuralDirectoryWorkspace.Set", Reason: "skips writing a directory record identical to the stored one; it reuses no listing"},
-	{Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.rebase", Reason: "detects a directory that another reader listed during a bulk scan so the scan does not overwrite it; every such directory stays marked for repair"},
-	{Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.foregroundEdgeRetired", Reason: "detects a parent that another reader listed during a bulk scan and looks the child up in that listing; an equal observation retires nothing"},
-	{Key: "internal/sourcecatalog/structural_publication_diff.go:diffDirectoryItems", Reason: "lists the directory records that differ between two generations; it does not decide whether either is current"},
-	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/observation/types.go:WatchEpoch.Before", Reason: "orders an observation or binding epoch against an opening resync fail-closed; non-opening truncations invalidate via RecordWatcherOverflow"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/opening_provenance.go:Event.PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.recordEnumerateCoverage", Reason: "records coverage only if the proof did not change during the scan; Catalog builds that proof after repochange.Coverage and hands it over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/enumerate.go:Manager.revalidateCoverage", Reason: "asks for a new proof and compares it with the one the answer used; Catalog builds both after repochange.Coverage and hands them over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/declindex/invalidation.go:Store.matchesCoverage", Reason: "requires a valid proof before it compares; Catalog makes a watch proof valid only after repochange.Coverage and hands it over through Query.WatchState"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/refresh.go:sameCatalogMaterial", Reason: "compares a catalog with the one just rebuilt to keep its revision number; the entries must be equal too, and the new catalog is used either way"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_directory_workspace.go:structuralDirectoryWorkspace.Set", Reason: "skips writing a directory record identical to the stored one; it reuses no listing"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.rebase", Reason: "detects a directory that another reader listed during a bulk scan so the scan does not overwrite it; every such directory stays marked for repair"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication.go:structuralBuilder.foregroundEdgeRetired", Reason: "detects a parent that another reader listed during a bulk scan and looks the child up in that listing; an equal observation retires nothing"},
+	{Call: "check", Finding: "violation", Key: "internal/sourcecatalog/structural_publication_diff.go:diffDirectoryItems", Reason: "lists the directory records that differ between two generations; it does not decide whether either is current"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }

@@ -132,7 +132,10 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 		if len(scan.Findings) > 0 {
 			return len(scan.Findings), true
 		}
-		return scan.FindingsStored, true
+		if scan.FindingsStored == nil {
+			return 0, false
+		}
+		return *scan.FindingsStored, true
 	}
 	if scan.Status != api.CodeScanStatusComplete {
 		return 0, false
@@ -140,10 +143,10 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 	if len(scan.Findings) > 0 {
 		return len(scan.Findings), true
 	}
-	if scan.FindingsStored > 0 {
-		return scan.FindingsStored, true
+	if scan.FindingsStored != nil {
+		return *scan.FindingsStored, true
 	}
-	return scan.FindingsCount, true
+	return 0, false
 }
 
 // ViewScan is the single scope answer for one scan: it returns the scan
@@ -154,6 +157,9 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 func (s InventoryScope) ViewScan(scan api.CodeScan) (api.CodeScan, ScanCounts) {
 	total, hasSet := storedFindingTotal(scan)
 	if !hasSet {
+		if scan.Status == api.CodeScanStatusComplete || scan.FindingSetID != "" {
+			return scan, ScanCounts{Unchecked: true, MergedWithheld: s.Limited()}
+		}
 		return scan, ScanCounts{}
 	}
 	pruned := scan.DetailPrunedAt != ""
@@ -199,7 +205,7 @@ func (s InventoryScope) ViewScan(scan api.CodeScan) (api.CodeScan, ScanCounts) {
 		if dropped {
 			scoped.Findings = kept
 			scoped.FindingsCount = len(kept)
-			scoped.FindingsStored = len(kept)
+			scoped.FindingsStored = new(len(kept))
 			scoped.FindingsByLevel = byLevel
 		}
 		if !s.Limited() && !dropped {

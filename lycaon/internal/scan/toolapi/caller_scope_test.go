@@ -13,14 +13,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	scanhints "github.com/lycaon/lycaon/internal/scan/hints"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -46,7 +50,7 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		TargetPaths:    []string{"pkg/a.go", "secret/b.go"},
 		DeletedPaths:   []string{"pkg/old.go", "secret/old.go"},
 		FindingsCount:  2,
-		FindingsStored: 2,
+		FindingsStored: new(2),
 		Findings: []api.SecurityFinding{
 			{RuleID: "r.vis", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
 			{RuleID: "r.hid", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "secret/b.go", StartLine: 2}}},
@@ -88,7 +92,7 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		CoverageStatus: api.ScanCoverageComplete,
 		DetailPrunedAt: "2026-04-02T00:00:00Z",
 		FindingsCount:  2,
-		FindingsStored: 2,
+		FindingsStored: new(2),
 		Result:         json.RawMessage(`{"raw":true}`),
 	}
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
@@ -182,13 +186,25 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
 		Locations:    []api.SecurityFindingLocation{{URI: "secret/x.go", StartLine: 2}},
 	}
+	visNew := api.SecurityFinding{
+		RuleID: "r.vis.new", Level: api.FindingLevelHigh, Message: "visible new",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-vis-new"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 3}},
+	}
+	hidNew := api.SecurityFinding{
+		RuleID: "r.hid.new", Level: api.FindingLevelHigh, Message: "hidden new",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-hid-new"},
+		Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+		Locations:    []api.SecurityFindingLocation{{URI: "secret/y.go", StartLine: 4}},
+	}
 	warns := []api.ScanWarning{
 		{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok"},
 		{File: "secret/x.go", Kind: api.ScanWarningFilePartialParse, Message: "secret"},
 	}
 	seedScan("scan-scope-0001", "a1", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0)
 	seedScan("scan-scope-0002", "a2", "gitleaks", []api.SecurityFinding{vis, hid}, warns, t0.Add(time.Second))
-	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid}, nil, t0.Add(2*time.Second))
+	seedScan("scan-scope-0003", "a3", "opengrep", []api.SecurityFinding{vis, hid, visNew, hidNew}, nil, t0.Add(2*time.Second))
 
 	views := ResultViews{
 		Reads:      sqlStore.Reads,
@@ -218,12 +234,22 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(listOut, "secret/x.go") {
 		t.Fatalf("runScanList leaked hidden path: %s", listOut)
 	}
+	for _, wantID := range []string{"scan-scope-0001", "scan-scope-0002", "scan-scope-0003"} {
+		if !strings.Contains(listOut, wantID) {
+			t.Fatalf("runScanList omitted allowed scan %s: %s", wantID, listOut)
+		}
+	}
+
+	assertScopedListStaysCompact(t, sqlStore, views, tctx, coord, canonA, []api.SecurityFinding{vis, hid}, t0.Add(3*time.Second))
 
 	// scan_query coverage view
 	covOut, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0002"}, "view": "coverage"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanQuery coverage", err)
 	if strings.Contains(covOut, "secret/x.go") {
 		t.Fatalf("coverage query leaked hidden warning: %s", covOut)
+	}
+	if !strings.Contains(covOut, "pkg/a.go") {
+		t.Fatalf("coverage query omitted allowed warning: %s", covOut)
 	}
 
 	// scan_query groups view
@@ -232,6 +258,9 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(grpOut, "r.hid") {
 		t.Fatalf("groups query leaked hidden rule: %s", grpOut)
 	}
+	if !strings.Contains(grpOut, "r.vis") {
+		t.Fatalf("groups query omitted allowed rule: %s", grpOut)
+	}
 
 	// multi-scan scan_query and multi-scan scan_summary
 	multiQ, err := views.runScanQuery(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}}, tctx, coord, nil)
@@ -239,17 +268,83 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 	if strings.Contains(multiQ, "secret/x.go") {
 		t.Fatalf("multi-scan query leaked hidden finding: %s", multiQ)
 	}
+	if !strings.Contains(multiQ, "pkg/a.go") || !strings.Contains(multiQ, "r.vis") {
+		t.Fatalf("multi-scan query omitted allowed finding: %s", multiQ)
+	}
 	multiSum, err := views.runScanSummary(ctx, map[string]any{"scan_ids": []string{"scan-scope-0001", "scan-scope-0002"}, "view": "full"}, tctx, coord, nil)
 	testutil.FailErr(t, "multi-scan summary", err)
 	if strings.Contains(multiSum, "secret/x.go") || !strings.Contains(multiSum, `"withheld":true`) {
 		t.Fatalf("multi-scan summary unexpected: %s", multiSum)
 	}
+	if !strings.Contains(multiSum, "scan-scope-0001") || !strings.Contains(multiSum, "scan-scope-0002") {
+		t.Fatalf("multi-scan summary omitted allowed scans: %s", multiSum)
+	}
 
 	// scan_compare
 	cmpOut, err := views.runScanCompare(ctx, map[string]any{"old_scan_id": "scan-scope-0001", "new_scan_id": "scan-scope-0003"}, tctx, coord, nil)
 	testutil.FailErr(t, "runScanCompare", err)
-	if strings.Contains(cmpOut, "secret/x.go") {
+	if strings.Contains(cmpOut, "secret/x.go") || strings.Contains(cmpOut, "secret/y.go") {
 		t.Fatalf("runScanCompare leaked hidden finding: %s", cmpOut)
+	}
+	if !strings.Contains(cmpOut, "pkg/b.go") || !strings.Contains(cmpOut, "r.vis.new") {
+		t.Fatalf("runScanCompare omitted allowed new finding: %s", cmpOut)
+	}
+}
+
+// assertScopedListStaysCompact lists a scan whose one readable finding carries
+// guidance and target paths; the list shows none of them.
+func assertScopedListStaysCompact(t *testing.T, sqlStore *scanbase.SQLStore, views ResultViews, tctx tools.ToolContext, coord *scanbase.CoordinatorImpl, root string, findings []api.SecurityFinding, at time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	testutil.FailErr(t, "insert compact scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
+		ID:            "scan-scope-compact",
+		AssessmentID:  "a-compact",
+		CanonicalPath: root,
+		ScannerID:     "opengrep",
+		Categories:    []api.ScanCategory{api.ScanCategorySAST},
+		Status:        api.CodeScanStatusComplete,
+		TargetKind:    api.ScanTargetPaths,
+		TargetPaths:   []string{"pkg/a.go"},
+		DeletedPaths:  []string{"pkg/old.go"},
+		FindingsCount: 2,
+		CreatedAt:     at,
+	}, nil, ""))
+	testutil.FailErr(t, "save compact ingest", sqlStore.Findings.SaveIngest(ctx, "scan-scope-compact", evidence.Record{
+		GateVerdict: string(evidence.GateVerdictPassed),
+		Artifacts: map[string]any{
+			"findings":        findings,
+			"findings_count":  2,
+			"findings_stored": 2,
+			"findings_merged": 0,
+			"guidance": []api.ScanGuidanceSummary{
+				{Code: "SCAN_VIS", RuleID: "r.vis", Message: "readable guidance that must not bloat scan_list"},
+				{Code: "SCAN_HID", RuleID: "r.hid", Message: "hidden guidance that must never appear"},
+			},
+		},
+	}))
+	compactOut, err := views.runScanList(ctx, map[string]any{"limit": 10}, tctx, coord)
+	testutil.FailErr(t, "runScanList compact", err)
+	if strings.Contains(compactOut, "readable guidance that must not bloat scan_list") || strings.Contains(compactOut, "hidden guidance that must never appear") {
+		t.Fatalf("scoped scan_list leaked guidance detail: %s", compactOut)
+	}
+	var compactResp ListScansResponse
+	testutil.FailErr(t, "unmarshal compact scan_list", json.Unmarshal([]byte(compactOut), &compactResp))
+	var compactScan *api.CodeScan
+	for i := range compactResp.Scans {
+		if compactResp.Scans[i].ID == "scan-scope-compact" {
+			compactScan = &compactResp.Scans[i]
+			break
+		}
+	}
+	if compactScan == nil {
+		t.Fatalf("scoped scan_list omitted scan-scope-compact: %+v", compactResp.Scans)
+	}
+	if compactScan.FindingsCount != 1 {
+		t.Fatalf("scan-scope-compact FindingsCount = %d, want 1", compactScan.FindingsCount)
+	}
+	if len(compactScan.Guidance) != 0 || len(compactScan.TargetPaths) != 0 || len(compactScan.DeletedPaths) != 0 || len(compactScan.Findings) != 0 || compactScan.Result != nil {
+		t.Fatalf("scoped scan_list did not project compact fields: guidance=%d target_paths=%v deleted_paths=%v findings=%d result=%v",
+			len(compactScan.Guidance), compactScan.TargetPaths, compactScan.DeletedPaths, len(compactScan.Findings), compactScan.Result != nil)
 	}
 }
 
@@ -513,7 +608,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					FindingsCount: 1, FindingsStored: 1, Findings: []api.SecurityFinding{sharedFinding},
+					FindingsCount: 1, FindingsStored: new(1), Findings: []api.SecurityFinding{sharedFinding},
 				},
 			},
 			{
@@ -521,7 +616,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: 1,
+					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: new(1),
 				},
 			},
 		},
@@ -557,8 +652,10 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 	// 3. Disappeared pass in fullPassReceiptFromSnapshot returns ScanPassNotFound
 	// directly without falling through to stale fallback pass data.
 	missingPass := scanbase.FullPass{ID: "pass-disappeared", CanonicalPath: canonA, RequestedAt: t0}
-	if _, err := views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil); err == nil {
-		t.Fatal("fullPassReceiptFromSnapshot succeeded for disappeared pass, want ScanPassNotFound")
+	_, err = views.fullPassReceiptFromSnapshot(ctx, missingPass, ReceiptOptions{scope: unrestrictedScope}, nil)
+	rej := toolrejection.AsToolReject(err)
+	if rej == nil || rej.Code != policycode.ScanPassNotFound {
+		t.Fatalf("fullPassReceiptFromSnapshot for disappeared pass = %v, want tool rejection %s", err, policycode.ScanPassNotFound)
 	}
 }
 
@@ -698,5 +795,378 @@ func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
 					tc.name, label, got.FindingsCount, got.FindingsStored, got.DetailsUnavailable, got.Withheld, got.Message, got.PerScan)
 			}
 		}
+	}
+}
+
+func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
+	resolver := scanbase.NewScanHintResolver(&scanhints.Config{
+		DefaultHint: "SCAN_GENERAL_FINDING",
+		RuleHints: map[string]string{
+			"rule.r":  "SCAN_HINT_R",
+			"rule.r1": "SCAN_HINT_SHARED",
+			"rule.r2": "SCAN_HINT_SHARED",
+		},
+		Hints: map[string]scanhints.HintEntry{
+			"SCAN_HINT_R":          {Message: "fix R", Severity: "error"},
+			"SCAN_HINT_SHARED":     {Message: "fix shared", Severity: "warning"},
+			"SCAN_GENERAL_FINDING": {Message: "default advice", Severity: "warning"},
+		},
+	})
+
+	findingAt := func(rule, file string, line int, msg string) api.SecurityFinding {
+		return api.SecurityFinding{
+			RuleID:  rule,
+			Message: msg,
+			Locations: []api.SecurityFindingLocation{
+				{URI: file, StartLine: line},
+			},
+		}
+	}
+
+	queryBoth := func(t *testing.T, id string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req scanbase.QueryRequest) (scoped, normal *api.ScanQueryResponse) {
+		t.Helper()
+		var err error
+		scopedReq := req
+		scopedReq.Scope = &scanfindings.InventoryScope{}
+		scoped, err = scanbase.QuerySecurityFindings(id, findings, guidance, scopedReq)
+		testutil.FailErr(t, "QuerySecurityFindings(scoped)", err)
+		normal, err = scanbase.QuerySecurityFindings(id, findings, guidance, req)
+		testutil.FailErr(t, "QuerySecurityFindings", err)
+		return scoped, normal
+	}
+
+	t.Run("case1_second_line_in_second_file_gets_its_own_file_row", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "a10"),
+			findingAt("rule.r", "b.go", 5, "b5"),
+			findingAt("rule.r", "b.go", 20, "b20"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case1", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case1", Offset: 2, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].Locations[0].URI != "b.go" || resp.Findings[0].Locations[0].StartLine != 20 {
+				t.Fatalf("%s page findings = %+v, want b.go:20", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].File != "b.go" || resp.Guidance[0].Code != "SCAN_HINT_R" {
+				t.Fatalf("%s page guidance = %+v, want single row for b.go", name, resp.Guidance)
+			}
+		}
+
+		// Pack result across two folders: folder-b page with b.go:20 gets folder-b's b.go row only.
+		folders := []folderMergedFindings{
+			{RootID: "folder-a", Findings: stamped[:1], Guidance: guidance[:1]},
+			{RootID: "folder-b", Findings: stamped[1:], Guidance: guidance},
+		}
+		packGuidance := guidanceForTaggedFindings(folders, []ScanPackFinding{
+			{SecurityFinding: stamped[2], RootID: "folder-b"},
+		})
+		if len(packGuidance) != 1 || packGuidance[0].RootID != "folder-b" || packGuidance[0].File != "b.go" {
+			t.Fatalf("pack case 1 guidance = %+v, want single folder-b row for b.go", packGuidance)
+		}
+	})
+
+	t.Run("case2_two_rules_sharing_hint_code_in_one_file", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r1", "a.go", 10, "r1"),
+			findingAt("rule.r2", "a.go", 20, "r2"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case2", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case2", Offset: 1, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].RuleID != "rule.r2" {
+				t.Fatalf("%s page findings = %+v, want rule.r2", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].Code != "SCAN_HINT_SHARED" || resp.Guidance[0].File != "a.go" {
+				t.Fatalf("%s page guidance = %+v, want shared row for a.go", name, resp.Guidance)
+			}
+		}
+	})
+
+	t.Run("case3_two_findings_of_one_cluster_return_row_once", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "first"),
+			findingAt("rule.r", "a.go", 20, "second"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		scoped, normal := queryBoth(t, "s-case3", stamped, guidance, scanbase.QueryRequest{ScanID: "s-case3", Offset: 0, Limit: 10})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 2 {
+				t.Fatalf("%s page findings = %d, want 2", name, len(resp.Findings))
+			}
+			if len(resp.Guidance) != 1 || resp.Guidance[0].File != "a.go" {
+				t.Fatalf("%s page guidance = %+v, want single deduplicated row for a.go", name, resp.Guidance)
+			}
+		}
+	})
+
+	t.Run("case4_ruleless_finding_on_other_file_does_not_leak_while_true_general_stays", func(t *testing.T) {
+		raw := []api.SecurityFinding{
+			findingAt("rule.r", "a.go", 10, "in a"),
+			findingAt("", "b.go", 15, "ruleless in b"),
+		}
+		guidance, stamped := resolver.ResolveWithHintCodes(raw)
+		guidanceWithGeneral := append(append([]api.ScanGuidanceSummary(nil), guidance...), api.ScanGuidanceSummary{
+			Code: "SCAN_BANNER", Message: "true general note",
+		})
+		scoped, normal := queryBoth(t, "s-case4", stamped, guidanceWithGeneral, scanbase.QueryRequest{ScanID: "s-case4", Offset: 0, Limit: 1})
+		for name, resp := range map[string]*api.ScanQueryResponse{"scoped": scoped, "normal": normal} {
+			if len(resp.Findings) != 1 || resp.Findings[0].Locations[0].URI != "a.go" {
+				t.Fatalf("%s page findings = %+v, want a.go", name, resp.Findings)
+			}
+			if len(resp.Guidance) != 2 || resp.Guidance[0].File != "a.go" || resp.Guidance[1].Code != "SCAN_BANNER" {
+				t.Fatalf("%s page guidance = %+v, want [a.go, SCAN_BANNER] without b.go leak", name, resp.Guidance)
+			}
+		}
+
+		// Pack result across two folders: ruleless finding on b.go must not leak onto a.go page.
+		folders := []folderMergedFindings{
+			{RootID: "folder-a", Findings: stamped, Guidance: guidance},
+			{RootID: "folder-b", Findings: stamped[1:], Guidance: guidance[1:]},
+		}
+		packGuidance := guidanceForTaggedFindings(folders, []ScanPackFinding{
+			{SecurityFinding: stamped[0], RootID: "folder-a"},
+		})
+		if len(packGuidance) != 1 || packGuidance[0].RootID != "folder-a" || packGuidance[0].File != "a.go" {
+			t.Fatalf("pack case 4 guidance = %+v, want only folder-a row for a.go", packGuidance)
+		}
+	})
+
+	t.Run("merge_by_advisory_preserves_hint_code_when_rule_changes", testGuidanceMergeByAdvisoryPreservesHintCode)
+}
+
+func testGuidanceMergeByAdvisoryPreservesHintCode(t *testing.T) {
+	adv := func(id, alias string) *api.AdvisoryRef {
+		return &api.AdvisoryRef{
+			OSVID:   id,
+			Aliases: []string{alias},
+			Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
+		}
+	}
+	first := api.SecurityFinding{
+		RuleID:    "TRIVY-1",
+		Tool:      api.ToolDescriptor{DriverID: "trivy"},
+		Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("GHSA-1111", "CVE-2021-1")},
+		},
+	}
+	second := api.SecurityFinding{
+		RuleID:    "OSV-1",
+		Tool:      api.ToolDescriptor{DriverID: "osv"},
+		Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("CVE-2021-1", "GHSA-1111")},
+		},
+	}
+	second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")
+	merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{first, second})
+	if len(merged) != 1 {
+		t.Fatalf("merged len = %d, want 1", len(merged))
+	}
+	if merged[0].Properties == nil || merged[0].Properties.Lycaon == nil || merged[0].Properties.Lycaon.HintCode != "SCAN_HINT_SHARED" {
+		t.Fatalf("merged HintCode = %+v, want SCAN_HINT_SHARED", merged[0].Properties)
+	}
+}
+
+func TestScopedScanListFindsOlderVisibleScansAndOmitsFindings(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "toolapi-scoped-list.db")
+	store := scanbase.NewSQLStore(sqlDB)
+	coord := scanbase.NewCoordinator(store, nil, nil)
+	dir := t.TempDir()
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical dir", err)
+
+	seedScan := func(passID, incarnation, scanID string, order int64, createdAt time.Time, findings ...api.SecurityFinding) {
+		t.Helper()
+		rec := api.CodeScan{
+			ID:                   scanID,
+			CanonicalPath:        canonical,
+			Categories:           []api.ScanCategory{api.ScanCategorySAST},
+			ScannerID:            "lycaon-sast",
+			AssessmentID:         passID,
+			TargetKind:           api.ScanTargetFull,
+			SourceSnapshotID:     "snap-" + scanID,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  "scope",
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			ExecutionFingerprint: "test-exec",
+			Status:               api.CodeScanStatusPending,
+			CreatedAt:            createdAt,
+			Trigger:              api.ScanTriggerManual,
+		}
+		testutil.FailErr(t, "insert "+scanID, store.Runs.Insert(t.Context(), rec, nil, ""))
+		claimed, err := store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim "+scanID, err)
+		_, err = store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{
+			FindingsCount: len(findings),
+			Findings:      findings,
+		})
+		testutil.FailErr(t, "complete "+scanID, err)
+		testutil.FailErr(t, "ingest "+scanID, store.Findings.SaveIngest(t.Context(), scanID, evidence.Record{
+			GateVerdict: string(evidence.GateVerdictPassed),
+			Artifacts: map[string]any{
+				"findings":        findings,
+				"guidance":        []api.ScanGuidanceSummary{},
+				"findings_count":  len(findings),
+				"findings_stored": len(findings),
+			},
+		}))
+		testutil.FailErr(t, "pass "+passID, store.FullPasses.InsertFullPass(t.Context(), scanbase.FullPassDraft{
+			ID:            passID,
+			CanonicalPath: canonical,
+			Scanners:      []string{"lycaon-sast"},
+			Trigger:       api.ScanTriggerManual,
+			RequestedAt:   createdAt,
+			StartOrder:    order,
+			RequiredRoots: []scanbase.RequiredRoot{{
+				ProjectID:     "proj-1",
+				RootID:        "r1",
+				Incarnation:   incarnation,
+				CanonicalPath: canonical,
+				Scanners:      []string{"lycaon-sast"},
+			}},
+		}))
+		ts := createdAt.UTC().Format(time.RFC3339)
+		_, err = sqlDB.ExecContext(t.Context(), `
+			INSERT OR IGNORE INTO security_assessments (
+				id, canonical_path, source_snapshot_id, required_scanners_json, is_complete,
+				target_kind, target_paths_json, deleted_paths_json, trigger, created_at
+			) VALUES (?, ?, ?, '["lycaon-sast"]', 1, 'full', '[]', '[]', 'manual', ?)`, passID, canonical, "snap-"+scanID, ts)
+		testutil.FailErr(t, "assessment "+passID, err)
+		_, err = sqlDB.ExecContext(t.Context(),
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)`, passID, scanID, ts)
+		testutil.FailErr(t, "bind "+scanID, err)
+	}
+
+	base := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	seedScan("pass-old-vis", "inc-1", "scan-old-vis", 1, base, findingstest.Finding("rule-vis", api.FindingLevelHigh, "", "pkg/a.go", 1))
+	seedScan("pass-mid-hid", "inc-2", "scan-mid-hid", 2, base.Add(time.Minute))
+	seedScan("pass-new-hid", "inc-2", "scan-new-hid", 3, base.Add(2*time.Minute))
+
+	views := ResultViews{
+		Reads:      store.Reads,
+		FullPasses: store.FullPasses,
+		ResolveScope: func(_ context.Context, _ tools.ToolContext) (CallerScope, error) {
+			return CallerScope{
+				Enforced:  true,
+				ProjectID: "proj-1",
+				Folders: []AuthorizedFolder{{
+					RootID:        "r1",
+					Incarnation:   "inc-1",
+					CanonicalPath: canonical,
+					Inventory: scanfindings.InventoryScope{
+						RootPath:   canonical,
+						Restricted: true,
+						Readable:   func(rel string) bool { return strings.HasPrefix(rel, "pkg/") },
+					},
+				}},
+			}, nil
+		},
+	}
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+	}
+
+	raw, err := views.runScanList(t.Context(), map[string]any{"limit": 1}, tctx, coord)
+	testutil.FailErr(t, "runScanList scoped limit=1", err)
+	var resp struct {
+		Scans []api.CodeScan `json:"scans"`
+	}
+	testutil.FailErr(t, "unmarshal list response", json.Unmarshal([]byte(raw), &resp))
+	if len(resp.Scans) != 1 || resp.Scans[0].ID != "scan-old-vis" {
+		t.Fatalf("scoped scan_list(limit=1) = %+v, want [scan-old-vis]", resp.Scans)
+	}
+	if len(resp.Scans[0].Findings) != 0 {
+		t.Fatalf("scoped scan_list returned %d full findings, want summary without findings", len(resp.Scans[0].Findings))
+	}
+}
+
+func TestScanPackUnknownStoredCountIsNotZero(t *testing.T) {
+	dir := t.TempDir()
+	unknownScan := &api.CodeScan{
+		ID:             "scan-unknown-stored",
+		CanonicalPath:  dir,
+		ScannerID:      "lycaon-sast",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		FindingSetID:   "fs-unknown",
+		FindingsCount:  0,
+		FindingsStored: nil,
+	}
+	zeroScan := &api.CodeScan{
+		ID:             "scan-known-zero",
+		CanonicalPath:  dir,
+		ScannerID:      "lycaon-sast",
+		Status:         api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete,
+		FindingSetID:   "fs-zero",
+		FindingsCount:  0,
+		FindingsStored: new(0),
+	}
+
+	for _, mode := range []struct {
+		name  string
+		scope CallerScope
+	}{
+		{name: "unscoped"},
+		{
+			name: "scoped_unrestricted",
+			scope: CallerScope{
+				Enforced:  true,
+				ProjectID: "proj-1",
+				Folders: []AuthorizedFolder{{
+					RootID:        "r1",
+					CanonicalPath: dir,
+					Inventory:     scanfindings.InventoryScope{RootPath: dir},
+				}},
+			},
+		},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			views := ResultViews{}
+			unknownPass := scanbase.FullPass{
+				ID:            "pass-unknown",
+				CanonicalPath: dir,
+				Members: []scanbase.FullPassMember{{
+					CanonicalPath: dir,
+					ScannerID:     "lycaon-sast",
+					Phase:         api.FullPassMemberStarted,
+					Scan:          unknownScan,
+				}},
+			}
+			rawUnknown, err := views.FullPassReceipt(t.Context(), unknownPass, ReceiptOptions{
+				scope:     mode.scope,
+				scanPaths: map[string][]string{unknownScan.ID: nil},
+			})
+			testutil.FailErr(t, "FullPassReceipt unknown", err)
+			var gotUnknown ScanPackToolResult
+			testutil.FailErr(t, "unmarshal unknown", json.Unmarshal([]byte(rawUnknown), &gotUnknown))
+			if !gotUnknown.DetailsUnavailable || gotUnknown.Message != "" {
+				t.Fatalf("unknown stored count receipt = DetailsUnavailable:%v Message:%q, want DetailsUnavailable=true Message=\"\"", gotUnknown.DetailsUnavailable, gotUnknown.Message)
+			}
+
+			zeroPass := scanbase.FullPass{
+				ID:            "pass-zero",
+				CanonicalPath: dir,
+				Members: []scanbase.FullPassMember{{
+					CanonicalPath: dir,
+					ScannerID:     "lycaon-sast",
+					Phase:         api.FullPassMemberStarted,
+					Scan:          zeroScan,
+				}},
+			}
+			rawZero, err := views.FullPassReceipt(t.Context(), zeroPass, ReceiptOptions{
+				scope:     mode.scope,
+				scanPaths: map[string][]string{zeroScan.ID: nil},
+			})
+			testutil.FailErr(t, "FullPassReceipt zero", err)
+			var gotZero ScanPackToolResult
+			testutil.FailErr(t, "unmarshal zero", json.Unmarshal([]byte(rawZero), &gotZero))
+			if gotZero.DetailsUnavailable || gotZero.Message != "scan complete with zero findings" {
+				t.Fatalf("known zero receipt = DetailsUnavailable:%v Message:%q, want DetailsUnavailable=false zero message", gotZero.DetailsUnavailable, gotZero.Message)
+			}
+		})
 	}
 }

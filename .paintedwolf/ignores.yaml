@@ -42,13 +42,29 @@ findings:
     kind: secret
     reason: vendor scanner rule examples contain documentation sample tokens, not real credentials
   - id: repo-fixture-internal-test-secrets
-    path: lycaon/internal/
+    path: lycaon/internal/**/*_test.go
     kind: secret
     reason: planted fake credentials in Go unit-test files (secretmatch, scan, api, llm, session, mcp, tools, httpaction, diagnostics, app, coordinator test corpora)
-  - id: repo-fixture-den-test-secrets
-    path: lycaon-den/src/
+  - id: repo-fixture-internal-scan-testdata-secrets
+    path: lycaon/internal/scan/testdata/
     kind: secret
-    reason: fake credentials in Den frontend test fixtures (secret span model, editor secret actions)
+    reason: planted fake credentials in Go scan package testdata fixtures
+  - id: repo-fixture-internal-contractfixture-secrets
+    path: lycaon/internal/api/contractfixture/editor_secrets_fixtures.go
+    kind: secret
+    reason: planted fake credential in the API editor secrets contract fixture
+  - id: repo-fixture-den-test-secrets
+    path: lycaon-den/src/**/*.test.ts
+    kind: secret
+    reason: fake credentials in Den frontend TypeScript test files (secret span model, editor secret actions, composer marks, provider actions)
+  - id: repo-fixture-den-tsx-test-secrets
+    path: lycaon-den/src/**/*.test.tsx
+    kind: secret
+    reason: fake credentials in Den frontend TSX test files (FilesEditor secret display tests)
+  - id: repo-fixture-den-api-testdata-secrets
+    path: lycaon-den/src/api/testdata/host-corpus.json
+    kind: secret
+    reason: fake credential in Den API host-corpus testdata fixture
   - id: repo-fixture-detection-pack-fixtures
     path: lycaon/config/packs/painted-wolf/security/host/detection-packs/
     kind: secret

@@ -1,8 +1,28 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - action
+    - completed_step
+    - status
+    - conflicts
 title: Worktree unavailable
-message: That Git worktree is missing, removed, or no longer accessible on disk.
-suggested_action: Select another checkout or return to the project folder.
+message: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Git applied the stashed changes, then the worktree was no longer accessible on disk, so the stash entry was not removed.
+  {%- else -%}
+  That Git worktree is missing, removed, or no longer accessible on disk.
+  {%- endif %}
+suggested_action: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Restore access to the worktree, then review the changes before you use the stash entry again.
+  {%- else -%}
+  Select another checkout or return to the project folder.
+  {%- endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: pop_applied
+    vars:
+      action: pop
+      completed_step: apply

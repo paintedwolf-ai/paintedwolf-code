@@ -112,14 +112,30 @@ func TestBoundedTrackedPathClientFlushSkipsUntouchedUnreadableAndFIFOEntries(t *
 	}
 	_ = rel1()
 	files1, dirs1 := adp.LastFlushStatsForView(viewID)
-	syncMu.Lock()
-	for _, p := range syncedPaths {
-		if strings.Contains(p, "unreadable-000") || strings.Contains(p, "untouched.fifo") || strings.Contains(p, "/untouched/") {
-			syncMu.Unlock()
-			t.Fatalf("bounded flush unexpectedly synced untouched path %s", p)
+	checkSynced := func(round string) {
+		t.Helper()
+		syncMu.Lock()
+		got := append([]string(nil), syncedPaths...)
+		syncedPaths = nil
+		syncMu.Unlock()
+		required := map[string]bool{"edited.txt": false, "shell.txt": false, "mapped.txt": false}
+		for _, p := range got {
+			if strings.Contains(p, "unreadable-000") || strings.Contains(p, "untouched.fifo") || strings.Contains(p, "/untouched/") {
+				t.Fatalf("%s: bounded flush unexpectedly synced untouched path %s", round, p)
+			}
+			for name := range required {
+				if filepath.Base(p) == name {
+					required[name] = true
+				}
+			}
+		}
+		for name, ok := range required {
+			if !ok {
+				t.Fatalf("%s: bounded flush missed changed file %s (synced=%v)", round, name, got)
+			}
 		}
 	}
-	syncMu.Unlock()
+	checkSynced("round 1")
 
 	for i := 10; i < 210; i++ {
 		_ = os.WriteFile(filepath.Join(untouchedDir, fmt.Sprintf("file-%03d.txt", i)), []byte("extra\n"), 0o644)
@@ -129,6 +145,7 @@ func TestBoundedTrackedPathClientFlushSkipsUntouchedUnreadableAndFIFOEntries(t *
 		t.Fatalf("CheckpointBarrier 2 failed: rec=%+v err=%v", rec2, err)
 	}
 	_ = rel2()
+	checkSynced("round 2")
 	if files2, dirs2 := adp.LastFlushStatsForView(viewID); files2 != files1 || dirs2 != dirs1 {
 		t.Fatalf("expected bounded flush counts to stay constant (10->210): first=(%d,%d) second=(%d,%d)", files1, dirs1, files2, dirs2)
 	}
@@ -317,11 +334,23 @@ func verifyPublishedCP1AndFailedCP2(
 	if srv.IsBarrierActive() {
 		t.Fatalf("expected Server.IsBarrierActive()==false after failed Publish cp-2")
 	}
-	if _, err := cpStore.LoadManifest("cp-2"); err == nil {
-		t.Fatalf("expected cp-2 manifest not to be published on flush failure")
+	if _, err := cpStore.LoadManifest("cp-2"); !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+		t.Fatalf("expected cp-2 manifest to be absent (ErrCheckpointNotFound) on flush failure, got %v", err)
 	}
-	if m1, err := cpStore.LoadManifest("cp-1"); err != nil || m1.CheckpointID != "cp-1" {
+	ids, err := cpStore.CheckpointIDs()
+	if err != nil || len(ids) != 1 || ids[0] != "cp-1" {
+		t.Fatalf("expected only cp-1 in checkpoint store after cp-2 failure, got %v err=%v", ids, err)
+	}
+	if latest, err := cpStore.LatestCheckpointID(); err != nil || latest != "cp-1" {
+		t.Fatalf("expected latest checkpoint cp-1 after cp-2 failure, got %q err=%v", latest, err)
+	}
+	m1, err := cpStore.LoadManifest("cp-1")
+	if err != nil || m1.CheckpointID != "cp-1" {
 		t.Fatalf("expected cp-1 manifest intact after cp-2 failure, got %+v err=%v", m1, err)
+	}
+	afterBlob, err := os.ReadFile(cpStore.BlobPath(mappedSHA))
+	if err != nil || !bytes.Equal(afterBlob, wantCP1) {
+		t.Fatalf("expected cp-1 blob intact after cp-2 failure: got %q err=%v", string(afterBlob), err)
 	}
 }
 

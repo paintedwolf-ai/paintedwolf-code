@@ -96,6 +96,7 @@ type entry struct {
 type memoryStore struct {
 	mu       sync.Mutex
 	handles  map[string]map[string]*entry
+	highRev  map[string]map[string]int
 	clock    uint64
 	maxCount int
 	maxBytes int
@@ -109,6 +110,7 @@ func NewStore() Store {
 func newStore(maxCount, maxBytes int) *memoryStore {
 	return &memoryStore{
 		handles:  make(map[string]map[string]*entry),
+		highRev:  make(map[string]map[string]int),
 		maxCount: maxCount,
 		maxBytes: maxBytes,
 	}
@@ -156,6 +158,11 @@ func (s *memoryStore) Put(sessionID string, h *RenderHandle, base int) (*RenderH
 		bySession = make(map[string]*entry)
 		s.handles[sessionID] = bySession
 	}
+	revs := s.highRev[sessionID]
+	if revs == nil {
+		revs = make(map[string]int)
+		s.highRev[sessionID] = revs
+	}
 	now := time.Now().UTC()
 	stored := h.Clone()
 	stored.SessionID = sessionID
@@ -169,12 +176,13 @@ func (s *memoryStore) Put(sessionID string, h *RenderHandle, base int) (*RenderH
 	case !exists && base > 0:
 		return nil, ErrHandleConflict
 	case exists:
-		stored.Revision = existing.handle.Revision + 1
+		stored.Revision = max(existing.handle.Revision, revs[handleID]) + 1
 		stored.CreatedAt = existing.handle.CreatedAt
 	default:
-		stored.Revision = 1
+		stored.Revision = revs[handleID] + 1
 		stored.CreatedAt = now
 	}
+	revs[handleID] = stored.Revision
 	e := &entry{handle: stored}
 	s.touch(e)
 	bySession[handleID] = e
@@ -262,5 +270,6 @@ func (s *memoryStore) Release(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	s.mu.Lock()
 	delete(s.handles, sessionID)
+	delete(s.highRev, sessionID)
 	s.mu.Unlock()
 }

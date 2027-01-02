@@ -33,7 +33,7 @@ type ProviderAttempt struct {
 func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
 	nowFn := a.Policy.now
 	budget := RequestDeliveryBudget(ctx, nowFn)
-	var lastBody []byte
+	var lastCapBody []byte
 	retries := 0
 	for {
 		if err := ctx.Err(); err != nil {
@@ -48,7 +48,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			if !hadCapFault {
 				return nil, ExhaustedHTTPError(a.ProviderID, a.Model, http.StatusServiceUnavailable, budget.Attempts(), ErrCapacityWindowExpired)
 			}
-			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
+			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastCapBody, budget.Attempts(), lastCapRetryAfter)
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
 		var wroteThisAttempt atomic.Bool
@@ -85,17 +85,18 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			}
 			return resp, nil
 		}
+		var attemptBody []byte
 		if resp != nil {
-			lastBody, _ = io.ReadAll(io.LimitReader(resp.Body, providerErrorBodyLimit))
+			attemptBody, _ = io.ReadAll(io.LimitReader(resp.Body, providerErrorBodyLimit))
 			_ = resp.Body.Close()
-			fault = a.refineFault(fault, lastBody)
+			fault = a.refineFault(fault, attemptBody)
 		}
 		if fault.Kind == FaultCanceled {
 			return nil, fault.Err
 		}
 		// A pair-specific refusal is not retryable.
 		if fault.Kind == FaultModelRefused {
-			return nil, a.refused(fault, lastBody)
+			return nil, a.refused(fault, attemptBody)
 		}
 		if fault.Kind == FaultRateLimited && admission != nil {
 			if err := admission.Limited(ctx, fault.Header, a.Policy); err != nil {
@@ -108,20 +109,21 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		if fault.Kind == FaultCapacity && !a.Policy.waitsForAvailability(fault) {
 			delay, wakeAt, allowed, retryAfter := a.Policy.planCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault)
 			budget.NoteCapacityFault(fault, retryAfter)
+			lastCapBody = attemptBody
 			if !allowed {
-				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+				return nil, a.exhaustedWithRetryAfter(fault, attemptBody, budget.Attempts(), retryAfter)
 			}
 			expired, waitErr := a.Policy.WaitCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault, delay, wakeAt)
 			if waitErr != nil {
 				return nil, waitErr
 			}
 			if expired {
-				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+				return nil, a.exhaustedWithRetryAfter(fault, attemptBody, budget.Attempts(), retryAfter)
 			}
 			continue
 		}
 		if !ShouldRetryFault(a.Policy, retries, fault) {
-			return nil, a.exhausted(fault, lastBody, budget.Attempts())
+			return nil, a.exhausted(fault, attemptBody, budget.Attempts())
 		}
 		delay := WaitForFault(a.Policy, retries, fault)
 		if a.Policy.waitsForAvailability(fault) && admission != nil {
@@ -131,7 +133,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		}
 		if waitErr := a.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
 			if errors.Is(waitErr, ErrCapacityWindowExpired) {
-				return nil, a.exhausted(fault, lastBody, budget.Attempts())
+				return nil, a.exhausted(fault, attemptBody, budget.Attempts())
 			}
 			return nil, waitErr
 		}

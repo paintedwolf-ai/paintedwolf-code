@@ -2,6 +2,7 @@ package usernotice
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,17 @@ func TestRenderNoticeCopyDefaults(t *testing.T) {
 	copy := RenderNoticeCopy(NoticeCopy{Title: "Title", Message: "Message"}, nil)
 	if copy.Title != "Title" || copy.Message != "Message" {
 		t.Fatalf("copy = %#v", copy)
+	}
+}
+
+func TestRenderNoticeCopyTrimsAllActions(t *testing.T) {
+	copy := RenderNoticeCopy(NoticeCopy{
+		Title:   "Title",
+		Message: "Message",
+		Actions: []string{"  retry  ", "\t {{ action }} \n", "   "},
+	}, map[string]any{"action": "  open settings  "})
+	if len(copy.Actions) != 2 || copy.Actions[0] != "retry" || copy.Actions[1] != "open settings" {
+		t.Fatalf("actions = %#v, want [retry, open settings]", copy.Actions)
 	}
 }
 
@@ -83,16 +95,33 @@ func (f hostFaultFixture) NoticeHostFault() (string, bool) { return f.tool, f.ca
 // when the call ran; it never offers the failure detail or a plain resend.
 func TestHostFaultNoticeStatesWhetherTheCallRan(t *testing.T) {
 	catalog := loadTestCatalog(t)
-	for _, callRan := range []bool{false, true} {
+	render := func(callRan bool) NoticeCopy {
+		t.Helper()
 		ctx := ContextFromPromptError(hostFaultFixture{tool: "write", callRan: callRan})
 		ctx[ContextTurnProgress] = TurnProgressMade
 		copy, ok := catalog.Render(string(wire.NoticeCodeHostFault), ctx)
 		if !ok {
-			t.Fatal("host-fault notice did not render")
+			t.Fatalf("host-fault notice did not render (call ran=%v)", callRan)
 		}
 		if !strings.Contains(copy.Message, "a write call") || strings.Contains(copy.Message, "fixture host fault") {
 			t.Fatalf("host-fault message (call ran=%v): %s", callRan, copy.Message)
 		}
+		if slices.Contains(copy.Actions, "prompt_retry") {
+			t.Fatalf("host-fault offered plain resend after progress (call ran=%v): %v", callRan, copy.Actions)
+		}
+		return copy
+	}
+
+	notRan := render(false)
+	ran := render(true)
+	if ran.Message == notRan.Message {
+		t.Fatalf("host-fault message did not distinguish whether the call ran: %s", ran.Message)
+	}
+	if !strings.Contains(ran.Message, "changes may be in place") {
+		t.Fatalf("call-ran message missing changes-in-place warning: %s", ran.Message)
+	}
+	if strings.Contains(notRan.Message, "changes may be in place") || strings.Contains(notRan.Message, "already run") {
+		t.Fatalf("call-not-run message falsely warned that changes may stand: %s", notRan.Message)
 	}
 }
 
@@ -114,8 +143,18 @@ func TestSpendCeilingNoticeCoverage(t *testing.T) {
 			if !ok {
 				t.Fatal("spend notice did not render")
 			}
+			wantLowerBound := tc.unpriced > 0 || tc.unknown > 0
+			if !strings.Contains(copy.Message, "$5.12") || !strings.Contains(copy.Message, "$5.00") {
+				t.Fatalf("missing spend amounts: %s", copy.Message)
+			}
+			if strings.Contains(copy.Message, "at least") != wantLowerBound {
+				t.Fatalf("lower-bound wording mismatch (want=%v): %s", wantLowerBound, copy.Message)
+			}
+			if strings.Contains(copy.Message, "no price") != (tc.unpriced > 0) {
+				t.Fatalf("unpriced-tokens wording mismatch (want=%v): %s", tc.unpriced > 0, copy.Message)
+			}
 			if strings.Contains(copy.Message, "unreported") != (tc.unknown > 0) {
-				t.Fatalf("incorrect coverage: %s", copy.Message)
+				t.Fatalf("unreported-usage wording mismatch (want=%v): %s", tc.unknown > 0, copy.Message)
 			}
 		})
 	}

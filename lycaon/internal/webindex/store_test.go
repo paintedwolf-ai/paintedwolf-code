@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -288,5 +289,132 @@ func TestSearchTimingCarriedInStats(t *testing.T) {
 	testutil.FailErr(t, "stats after store", err)
 	if st.LastSearchMs != 7 || st.MaxSearchMs != 9 {
 		t.Fatalf("stats = %+v want stored search timings carried", st)
+	}
+}
+
+func TestSyncWriteReserveCancelNoDataRace(t *testing.T) {
+	s := openTest(t)
+	now := time.Now().UTC()
+
+	for i := 0; i < 16; i++ {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		s.enqueue(func(*sql.DB) error {
+			close(started)
+			<-release
+			return nil
+		})
+		<-started
+
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = s.ReserveSeedWarm(ctx1, now, time.Hour, 100)
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = s.ReserveProviderQuota(ctx2, "mwmbl", "2026-07-04", 100)
+		}()
+
+		// Wait until both reserve calls have enqueued onto s.ops and are
+		// waiting on their done channels before canceling and unblocking.
+		deadline := time.Now().Add(time.Second)
+		for len(s.ops) < 2 && time.Now().Before(deadline) {
+			runtime.Gosched()
+		}
+		cancel1()
+		cancel2()
+		close(release)
+		wg.Wait()
+		s.Flush()
+	}
+}
+
+func TestClearEmptiesEverySchemaTable(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+
+	// Discover every non-internal table declared by schema.sql.
+	rows, err := s.readDB.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'docs_fts_%' ORDER BY name`)
+	testutil.FailErr(t, "list schema tables", err)
+	defer rows.Close()
+	var schemaTables []string
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "scan table name", rows.Scan(&name))
+		schemaTables = append(schemaTables, name)
+	}
+	testutil.FailErr(t, "iterate table names", rows.Err())
+
+	seeders := map[string]func(){
+		"anchors": func() {
+			s.QueueAnchors(ctx, "https://a.example/p", []string{"widget guide"}, OriginEarned)
+		},
+		"docs": func() {
+			s.QueuePage(ctx, Page{URL: "https://a.example/p", Title: "widget", Description: "guide", Verified: true})
+		},
+		"docs_fts": func() {
+			// Populated alongside docs by QueuePage.
+		},
+		"provider_quota": func() {
+			ok, rerr := s.ReserveProviderQuota(ctx, "mwmbl", "2026-07-04", 10)
+			testutil.FailErr(t, "reserve provider quota", rerr)
+			if !ok {
+				t.Fatal("expected provider quota reservation")
+			}
+		},
+		"search_outcomes": func() {
+			s.QueueSearchOutcome(ctx, "widget", "proj-1", "/tmp/proj", 1, 5)
+		},
+		"seed_warm_reservations": func() {
+			ok, rerr := s.ReserveSeedWarm(ctx, time.Now(), time.Hour, 10)
+			testutil.FailErr(t, "reserve seed warm", rerr)
+			if !ok {
+				t.Fatal("expected seed warm reservation")
+			}
+		},
+		"stats": func() {
+			testutil.FailErr(t, "seed stats", s.syncWrite(ctx, func(db *sql.DB) error {
+				_, e := db.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES ('warm_hits', 1)`)
+				return e
+			}))
+		},
+		"warm_activity": func() {
+			s.QueueActivity(ctx, WarmActivity{At: time.Now(), Trigger: "test", Tier: "seed"})
+		},
+		"warm_state": func() {
+			s.SetWarmState(ctx, "bootstrap", "done")
+		},
+	}
+
+	for _, table := range schemaTables {
+		seed, ok := seeders[table]
+		if !ok {
+			t.Fatalf("schema table %q is not covered by TestClearEmptiesEverySchemaTable; update clearAllTables and this test", table)
+		}
+		seed()
+	}
+	s.Flush()
+
+	// Confirm every table is non-empty before Clear.
+	for _, table := range schemaTables {
+		var count int
+		testutil.FailErr(t, "count before clear "+table, s.readDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count))
+		if count == 0 {
+			t.Fatalf("table %q was empty before Clear", table)
+		}
+	}
+
+	testutil.FailErr(t, "clear web index", s.Clear(ctx))
+
+	for _, table := range schemaTables {
+		var count int
+		testutil.FailErr(t, "count after clear "+table, s.readDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count))
+		if count != 0 {
+			t.Fatalf("table %q retained %d rows after Clear", table, count)
+		}
 	}
 }

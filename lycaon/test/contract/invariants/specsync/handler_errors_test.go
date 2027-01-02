@@ -231,6 +231,9 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
 	var handlers []*handlerErrors
 	var details detailEmissions
+	for _, root := range []string{"lycaon/cmd", "lycaon/config", "lycaon/pkg", "lycaon/test"} {
+		contractcheck.FailErr(t, "mkdir "+root, os.MkdirAll(filepath.Join(dir, root), 0o755))
+	}
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
@@ -299,8 +302,17 @@ type ErrorResponse struct {
 `,
 		"lycaon/internal/helper2/leaf.go": `package helper2
 
+type labels struct{}
+
+func (labels) add(details map[string]any) { details["extra_key"] = 2 }
+
 func LeafDetails() map[string]any {
-	return map[string]any{"leaf_key": 1, "extra_key": 2}
+	details := map[string]any{"leaf_key": 1}
+	labels{}.add(details)
+	if len(details) == 0 {
+		delete(details, "leaf_key")
+	}
+	return details
 }
 `,
 		"lycaon/internal/helper1/wrap.go": `package helper1
@@ -349,6 +361,9 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
 	var handlers []*handlerErrors
 	var details detailEmissions
+	for _, root := range []string{"lycaon/cmd", "lycaon/config", "lycaon/pkg", "lycaon/test"} {
+		contractcheck.FailErr(t, "mkdir "+root, os.MkdirAll(filepath.Join(dir, root), 0o755))
+	}
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Each handler error maps to a declared response so clients can interpret it.",
@@ -668,6 +683,9 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 	statuses := map[string]int{"internal_error": 500, "confinement_unavailable": 503}
 	var handlers []*handlerErrors
 	var guardedCodes map[string]bool
+	for _, root := range []string{"lycaon/cmd", "lycaon/config", "lycaon/pkg", "lycaon/test"} {
+		contractcheck.FailErr(t, "mkdir "+root, os.MkdirAll(filepath.Join(dir, root), 0o755))
+	}
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
 		Claim:   "Guarded fallbacks declare the codes they return.",
@@ -678,7 +696,7 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 			var problems []handlerIssue
 			handlers, problems = prog.scan()
 			for _, p := range problems {
-				r.ReportAt(p.pos, p.key, "%s", p.message)
+				r.ReportAt(p.pos, invariants.ID{Call: "check", Finding: "violation", Key: p.key}, "%s", p.message)
 			}
 			guardedCodes = prog.sentinels.guardedCodes
 		},

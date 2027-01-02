@@ -90,12 +90,13 @@ export function slotCandidates(
   known: readonly ScannerCatalogEntry[],
 ): SlotCandidate[] {
   const out: SlotCandidate[] = [];
-  const seen = new Set<string>();
+  const allConfiguredIds = new Set(scanners.map((scanner) => scanner.id));
 
   for (const scanner of scanners) {
     if (primaryCategory(scanner.categories) !== slot) continue;
-    seen.add(scanner.id);
-    const entry = known.find((k) => k.id === scanner.id);
+    const entry = known.find(
+      (k) => k.id === scanner.id && primaryCategory(k.categories) === slot,
+    );
     out.push({
       id: scanner.id,
       label: scanner.label?.trim() || scanner.id,
@@ -109,7 +110,7 @@ export function slotCandidates(
   }
 
   for (const entry of known) {
-    if (seen.has(entry.id)) continue;
+    if (allConfiguredIds.has(entry.id)) continue;
     if (primaryCategory(entry.categories) !== slot) continue;
     out.push({
       id: entry.id,

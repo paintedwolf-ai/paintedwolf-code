@@ -211,7 +211,7 @@ func tsStringLiteral(node *gotreesitter.Node, lang *gotreesitter.Language, src [
 		}
 		text := node.Text(src)
 		if len(text) >= 2 && text[0] == '`' && text[len(text)-1] == '`' {
-			return text[1 : len(text)-1], true
+			return unescapeJSString(text[1 : len(text)-1]), true
 		}
 	}
 	return "", false
@@ -225,15 +225,73 @@ func unquoteJSString(raw string) (string, bool) {
 	if (q != '"' && q != '\'') || raw[len(raw)-1] != q {
 		return "", false
 	}
-	if q == '"' {
-		if s, err := strconv.Unquote(raw); err == nil {
-			return s, true
+	return unescapeJSString(raw[1 : len(raw)-1]), true
+}
+
+func unescapeJSString(inner string) string {
+	if !strings.ContainsRune(inner, '\\') {
+		return inner
+	}
+	var b strings.Builder
+	b.Grow(len(inner))
+	for i := 0; i < len(inner); i++ {
+		if inner[i] != '\\' || i+1 >= len(inner) {
+			b.WriteByte(inner[i])
+			continue
+		}
+		i++
+		switch inner[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
+		case 'v':
+			b.WriteByte('\v')
+		case '0':
+			b.WriteByte(0)
+		case '\n':
+			// Line continuation.
+		case '\r':
+			if i+1 < len(inner) && inner[i+1] == '\n' {
+				i++
+			}
+		case 'x':
+			if i+2 < len(inner) {
+				if v, err := strconv.ParseUint(inner[i+1:i+3], 16, 8); err == nil {
+					b.WriteRune(rune(v))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte('x')
+		case 'u':
+			if i+1 < len(inner) && inner[i+1] == '{' {
+				if end := strings.IndexByte(inner[i+2:], '}'); end > 0 {
+					if v, err := strconv.ParseUint(inner[i+2:i+2+end], 16, 32); err == nil && v <= 0x10FFFF {
+						b.WriteRune(rune(v))
+						i += 2 + end
+						continue
+					}
+				}
+			} else if i+4 < len(inner) {
+				if v, err := strconv.ParseUint(inner[i+1:i+5], 16, 16); err == nil {
+					b.WriteRune(rune(v))
+					i += 4
+					continue
+				}
+			}
+			b.WriteByte('u')
+		default:
+			b.WriteByte(inner[i])
 		}
 	}
-	inner := raw[1 : len(raw)-1]
-	inner = strings.ReplaceAll(inner, `\'`, `'`)
-	inner = strings.ReplaceAll(inner, `\\`, `\`)
-	return inner, true
+	return b.String()
 }
 
 func tsCollectionBinding(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {

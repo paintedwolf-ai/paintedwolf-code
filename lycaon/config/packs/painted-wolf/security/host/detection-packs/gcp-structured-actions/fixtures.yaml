@@ -58,6 +58,12 @@ fixtures:
         args:
           action: "cloudsql.instances.update"
           authorized_networks: "0.0.0.0/0"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "cloudsql.users.update"
+          password: "fixture-password"
     negative:
       - tool: mcp_gcp_call
         approval_category: mcp
@@ -83,6 +89,11 @@ fixtures:
         approval_subject: gcp.call
         args:
           action: "cloudsql.instances.update"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "cloudsql.users.update"
   - rule: iam-grant
     positive:
       - tool: mcp_gcp_call
@@ -166,6 +177,12 @@ fixtures:
         args:
           action: "storage.buckets.setIamPolicy"
           member: "allUsers"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "compute.firewalls.create"
+          source_ranges: "0.0.0.0/0"
     negative:
       - tool: mcp_gcp_call
         approval_category: mcp
@@ -191,6 +208,11 @@ fixtures:
         approval_subject: gcp.call
         args:
           action: "storage.buckets.setIamPolicy"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "compute.firewalls.create"
   - rule: remote-execution
     positive:
       - tool: mcp_gcp_call
@@ -281,6 +303,12 @@ fixtures:
         approval_subject: gcp.call
         args:
           action: "compute.instances.stop"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "container.clusters.update"
+          node_count: "0"
     negative:
       - tool: mcp_gcp_call
         approval_category: mcp
@@ -299,6 +327,11 @@ fixtures:
         args:
           action: "compute.instances.stop"
           endpoint_url: "http://127.0.0.1:4566"
+      - tool: mcp_gcp_call
+        approval_category: mcp
+        approval_subject: gcp.call
+        args:
+          action: "container.clusters.update"
   - rule: session-credentials
     positive:
       - tool: mcp_gcp_call

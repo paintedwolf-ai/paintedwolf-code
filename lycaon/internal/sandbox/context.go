@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"path/filepath"
+	"strings"
 )
 
 type scopeTokensKey struct{}
@@ -70,7 +71,7 @@ type TurnWritePin struct {
 
 // Allows reports whether a write to relPath under projectDir is inside the pin.
 func (p TurnWritePin) Allows(projectDir, relPath string) bool {
-	if p.RootPath == "" || len(p.Globs) == 0 {
+	if p.RootPath == "" || len(p.Globs) == 0 || relPath == "" || strings.TrimSpace(relPath) != relPath {
 		return false
 	}
 	if filepath.Clean(projectDir) != filepath.Clean(p.RootPath) {

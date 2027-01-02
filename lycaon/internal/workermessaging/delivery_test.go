@@ -216,3 +216,97 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", p))
 	}
 }
+
+func TestOversizedExceptionAllowedOncePerCoordinatorRequest(t *testing.T) {
+	for _, workerCount := range []int{2, 3} {
+		t.Run(fmt.Sprintf("%d_workers", workerCount), func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			now := timelayout.Format(time.Now().UTC())
+			type workerHandle struct {
+				name  string
+				id    string
+				actor workerrecords.Actor
+			}
+			workers := []workerHandle{{name: "parser", id: f.workerID, actor: f.child}}
+			for i := 1; i < workerCount; i++ {
+				name := fmt.Sprintf("worker-%d", i+1)
+				childID := fmt.Sprintf("child-%d", i+1)
+				jobID := fmt.Sprintf("job-%d", i+1)
+				_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
+					VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', ?, ?, ?, 'coord', NULL)`, childID, testdbseed.DefaultProjectID, now, now, now)
+				testutil.FailErr(t, "insert child "+childID, err)
+				w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-" + name}, workerrecords.WorkerSpec{
+					Name: name, AgentType: "implementer", ScopeMode: "write", ChildSessionID: childID,
+				})
+				testutil.FailErr(t, "create "+name, err)
+				_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES (?, ?, 'coord', ?, 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, childID, now)
+				testutil.FailErr(t, "insert job "+jobID, err)
+				_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+				testutil.FailErr(t, "admit "+jobID, err)
+				workers = append(workers, workerHandle{
+					name: name, id: w.WorkerID,
+					actor: workerrecords.Actor{SessionID: childID, Role: workerrecords.RoleWorker, PrincipalID: childID},
+				})
+			}
+
+			// Each worker sends two 9,000-byte messages (exceeding the per-worker share and summing > 16,384 across two workers).
+			const msgSize = 9000
+			wantPerWorker := map[string][]string{}
+			for wi, w := range workers {
+				for mi := range 2 {
+					prefix := fmt.Sprintf("%s-m%d:", w.name, mi+1)
+					body := prefix + strings.Repeat(strconv.Itoa(wi), msgSize-len(prefix))
+					_, err := f.records.AppendMessage(t.Context(), w.actor, workerrecords.Op{ID: fmt.Sprintf("op-%d-%d", wi, mi)}, w.id, workerrecords.MessageSpec{Body: body})
+					testutil.FailErr(t, "append "+prefix, err)
+					wantPerWorker[w.name] = append(wantPerWorker[w.name], body)
+				}
+			}
+
+			gotPerWorker := map[string][]string{}
+			totalExpected := workerCount * 2
+			delivered := 0
+			for req := 0; delivered < totalExpected; req++ {
+				if req > totalExpected+2 {
+					t.Fatalf("delivery did not converge after %d requests (got %d/%d)", req, delivered, totalExpected)
+				}
+				page, err := f.delivery.PrepareMessages(t.Context(), coordSession)
+				testutil.FailErr(t, "prepare", err)
+				if len(page.Lines) == 0 {
+					t.Fatalf("request %d returned empty page with %d/%d delivered", req, delivered, totalExpected)
+				}
+				totalBytes := 0
+				for _, l := range page.Lines {
+					totalBytes += len(l.Body) + len(l.ArtifactRef)
+					gotPerWorker[l.Worker] = append(gotPerWorker[l.Worker], l.Body)
+				}
+				if totalBytes > workerrecords.MaxHistoryPageBytes {
+					t.Fatalf("request %d exceeded byte cap: %d > %d (%d lines)", req, totalBytes, workerrecords.MaxHistoryPageBytes, len(page.Lines))
+				}
+				if len(page.Lines) != 1 || len(page.Pages) != 1 {
+					t.Fatalf("request %d delivered %d lines / %d pages, want 1 oversized message alone", req, len(page.Lines), len(page.Pages))
+				}
+				delivered += len(page.Lines)
+				if delivered < totalExpected && !page.More {
+					t.Fatalf("request %d left %d unread messages without setting More", req, totalExpected-delivered)
+				}
+				if delivered == totalExpected && page.More {
+					t.Fatalf("final request %d still set More", req)
+				}
+				testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", page))
+			}
+
+			for name, want := range wantPerWorker {
+				got := gotPerWorker[name]
+				if len(got) != len(want) {
+					t.Fatalf("worker %s delivered %d messages, want %d", name, len(got), len(want))
+				}
+				for i := range want {
+					if got[i] != want[i] {
+						t.Fatalf("worker %s message %d mismatch", name, i)
+					}
+				}
+			}
+		})
+	}
+}

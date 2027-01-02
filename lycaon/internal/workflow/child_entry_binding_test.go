@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -188,11 +190,12 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 		},
 	}
 	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"), simpleChildManifest("child-y"))
-	f.mgr.Children.Starts = &failNthStartChild{
+	failStarts := &failNthStartChild{
 		StartsRepository: f.mgr.Children.Starts,
 		failOn:           2,
 		err:              errors.New("child-y start failed"),
 	}
+	f.mgr.Children.Starts = failStarts
 
 	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "parent-ab-onenter", WorkflowVersion: "1.0.0", Request: "ab onenter",
@@ -201,8 +204,14 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 
 	childA, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
 	testutil.FailErr(t, "get child A", err)
-	// Completing child A advances parent into phase_b, where StartChild for child-y fails.
-	_, _ = f.mgr.Phases.Advance(ctx, childA.ID)
+	// Completing child A advances parent into phase_b, where StartChild for child-y must be attempted and fail.
+	_, advErr := f.mgr.Phases.Advance(ctx, childA.ID)
+	if !errors.Is(advErr, failStarts.err) {
+		t.Fatalf("Advance child A err = %v, want %v", advErr, failStarts.err)
+	}
+	if failStarts.calls != 2 {
+		t.Fatalf("StartChild calls = %d, want 2 (second child must be attempted)", failStarts.calls)
+	}
 
 	got, err := f.wfStore.Runs.Get(ctx, parent.ID)
 	testutil.FailErr(t, "reload parent in phase_b", err)
@@ -489,5 +498,98 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 	).Scan(&childCount))
 	if childCount != 1 {
 		t.Fatalf("children of legacy-parent-1 = %d, want 1 (no duplicate child after hold+resume)", childCount)
+	}
+}
+
+func TestChildOwnBlueprintClearsPendingPathForNextStart(t *testing.T) {
+	ctx := t.Context()
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-own-child",
+		Version:  "1.0.0",
+		Name:     "Parent Own Child",
+		Phases:   []string{"invoke", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "invoke",
+				ActivityLabel: "Invoke",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-own", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintOwn,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	childManifest := workflowdef.Manifest{
+		ID:        "child-own",
+		Version:   "1.0.0",
+		Name:      "Child Own Blueprint",
+		Blueprint: &workflowdef.BlueprintDef{},
+		Phases:    []string{"done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	normalManifest := workflowdef.Manifest{
+		ID:        "normal-plan",
+		Version:   "1.0.0",
+		Name:      "Normal Plan",
+		Blueprint: &workflowdef.BlueprintDef{},
+		Phases:    []string{"work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+
+	f := newChildBindingFixture(t, parentManifest, childManifest, normalManifest)
+	bpMgr := blueprint.NewManager(blueprint.NewFileStore(func(context.Context, string) (string, error) { return f.dir, nil }))
+	f.mgr.Blueprints.Getter = bpMgr
+	f.mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: bpMgr}
+	f.mgr.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(f.db)
+
+	seed, err := bpMgr.Create(ctx, testdbseed.DefaultProjectID, "Pending Child Plan", "", "child-own", "# Pending Child Plan\n")
+	testutil.FailErr(t, "create pending blueprint seed", err)
+	testutil.FailErr(t, "set pending blueprint launch path", f.mgr.Blueprints.Scaffold.SetPendingBlueprintLaunchPath(ctx, f.sess.ID, seed.Path))
+
+	parentRun, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: parentManifest.ID, WorkflowVersion: parentManifest.Version,
+	})
+	testutil.FailErr(t, "start parent workflow", err)
+
+	childRun, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parentRun.ID)
+	testutil.FailErr(t, "read child run", err)
+	if childRun == nil || childRun.BlueprintPath != seed.Path {
+		t.Fatalf("child run = %+v, want blueprint path %q", childRun, seed.Path)
+	}
+	if remaining := f.mgr.Blueprints.Scaffold.PendingBlueprintLaunchPath(ctx, f.sess.ID); remaining != "" {
+		t.Fatalf("pending blueprint launch path after child start = %q, want cleared", remaining)
+	}
+
+	// Mark the seed non-draft (simulating a plan already in use) and verify both:
+	// (1) a normal start in the same chat succeeds with a fresh plan after child cleared pending, and
+	// (2) even if pending still pointed at the already-owned plan, the next start passes over it.
+	approved := string(api.BlueprintStatusApproved)
+	_, err = bpMgr.Update(ctx, testdbseed.DefaultProjectID, seed.Path, nil, &approved)
+	testutil.FailErr(t, "mark child blueprint approved", err)
+
+	nextRun, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: normalManifest.ID, WorkflowVersion: normalManifest.Version, Request: "fresh normal run",
+	})
+	testutil.FailErr(t, "normal start after child start", err)
+	if nextRun.BlueprintPath == "" || nextRun.BlueprintPath == seed.Path {
+		t.Fatalf("normal start blueprint path = %q, want fresh path distinct from %q", nextRun.BlueprintPath, seed.Path)
+	}
+
+	// Re-arm stale pending path belonging to childRun and confirm ResolvePlanForStart passes over it.
+	testutil.FailErr(t, "re-arm stale pending path", f.mgr.Blueprints.Scaffold.SetPendingBlueprintLaunchPath(ctx, f.sess.ID, seed.Path))
+	resolved, err := f.mgr.Blueprints.ResolvePlanForStart(ctx, api.StartWorkflowRunRequest{Request: "pass over owned"}, testdbseed.DefaultProjectID, "", normalManifest.ID, f.sess.ID, "")
+	testutil.FailErr(t, "ResolvePlanForStart over owned pending path", err)
+	if resolved == "" || resolved == seed.Path {
+		t.Fatalf("ResolvePlanForStart = %q, want fresh path skipping owned %q", resolved, seed.Path)
 	}
 }

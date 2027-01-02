@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -42,10 +44,34 @@ func TestPendingAuditKeepsWritesCheckpointsAndRestartAvailable(t *testing.T) {
 	assertAuditPending(t, store, true)
 	completed := make(chan error, 1)
 	go func() { completed <- store.WaitForIntegrityAudit(t.Context()) }()
+	waitForAuditWaiterRegistered(t, store, completed)
 	testutil.FailErr(t, "complete exhaustive background verification", AuditIntegrity(t.Context(), store))
 	testutil.FailErr(t, "release cleanup after audit", <-completed)
 	assertAuditPending(t, store, false)
 	testutil.FailErr(t, "healthy cleanup does not wait", store.WaitForIntegrityAudit(t.Context()))
+}
+
+func waitForAuditWaiterRegistered(t *testing.T, store *Store, done <-chan error) {
+	t.Helper()
+	for {
+		store.audit.mu.Lock()
+		registered := store.audit.completed != nil
+		store.audit.mu.Unlock()
+		if registered {
+			select {
+			case err := <-done:
+				t.Fatalf("WaitForIntegrityAudit returned before audit transition: %v", err)
+			default:
+				return
+			}
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("WaitForIntegrityAudit returned before registering pending waiter: %v", err)
+		default:
+			runtime.Gosched()
+		}
+	}
 }
 
 func TestSilentSecondaryIndexOmissionNeverAuthorizesCleanup(t *testing.T) {
@@ -61,6 +87,7 @@ func TestSilentSecondaryIndexOmissionNeverAuthorizesCleanup(t *testing.T) {
 	assertAuditPending(t, store, true)
 	cleanup := make(chan error, 1)
 	go func() { cleanup <- store.WaitForIntegrityAudit(t.Context()) }()
+	waitForAuditWaiterRegistered(t, store, cleanup)
 	err := AuditIntegrity(t.Context(), store)
 	var damage *StoreIncompatibleError
 	if !errors.As(err, &damage) || damage.Reason != RecoveryReasonIntegrityFailed {
@@ -137,5 +164,20 @@ func assertAuditPending(t *testing.T, store *Store, want bool) {
 	testutil.FailErr(t, "inspect durable cleanup obligation", err)
 	if got != want {
 		t.Fatalf("audit pending=%v, want %v", got, want)
+	}
+}
+
+func TestReadVersionForIncompatibleReportsReadError(t *testing.T) {
+	t.Parallel()
+	sqlDB, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "closed.db"))
+	testutil.FailErr(t, "sql.Open", err)
+	testutil.FailErr(t, "sqlDB.Close", sqlDB.Close())
+
+	ver, detail := readVersionForIncompatible(t.Context(), sqlDB, "integrity failed")
+	if ver != 0 {
+		t.Fatalf("version = %d, want 0 when unreadable", ver)
+	}
+	if !strings.Contains(detail, "schema version unreadable") {
+		t.Fatalf("detail = %q, want schema version unreadable note", detail)
 	}
 }

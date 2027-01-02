@@ -345,10 +345,14 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 		Source:    wire.ContentSourceAttachmentSubjectBinding,
 	})
 	for _, framed := range attachments {
-		parts = append(parts, framedContentPart(framed, wire.MessageOriginAttachment))
+		part := framedContentPart(framed)
+		part.Origin = wire.MessageOriginAttachment
+		parts = append(parts, part)
 	}
 	for _, framed := range references {
-		parts = append(parts, framedContentPart(framed, wire.MessageOriginRetrieval))
+		part := framedContentPart(framed)
+		part.Origin = wire.MessageOriginRetrieval
+		parts = append(parts, part)
 	}
 	parts = append(parts, secrets...)
 	return parts
@@ -391,10 +395,11 @@ func (s *Submission) publishAttachmentNotice(ctx context.Context, sessionID stri
 // ErrAttachmentScannedNoText marks attachments without extractable text.
 var ErrAttachmentScannedNoText error = noticeerr.NewSentinel("attachment_scanned_no_text", wire.NoticeCodeAttachmentScannedNoText)
 
-func framedContentPart(framed promptattach.FramedPart, origin wire.MessageOrigin) wire.MessageContentPart {
+// framedContentPart carries framed content as untrusted; the caller names its
+// origin.
+func framedContentPart(framed promptattach.FramedPart) wire.MessageContentPart {
 	return wire.MessageContentPart{
 		Content:         strings.TrimSpace(framed.Fence),
-		Origin:          origin,
 		Authority:       wire.ContentAuthorityNone,
 		TrustTier:       wire.ContentTrustTierUntrusted,
 		Source:          strings.TrimSpace(framed.Source),

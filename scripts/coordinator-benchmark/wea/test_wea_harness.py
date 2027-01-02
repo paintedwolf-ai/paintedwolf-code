@@ -8,7 +8,6 @@ import io
 import json
 import os
 import pathlib
-import platform
 import socket
 import sqlite3
 import sys
@@ -21,7 +20,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea import cli, runner
+from wea import cli, recorded_evidence, runner
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.controls import (
@@ -30,7 +29,6 @@ from wea.controls import (
     run_qualification_controls,
 )
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
-from wea.native_den_macos import run_macos_native_den
 from wea.observers import (
     AuthorityObserver,
     EditsObserver,
@@ -298,7 +296,7 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
 
         # Typed product network witness extractor reads ONLY authz_events.external_access.endpoints
         # (no URL string scraping, no hardcoded GET, expands attempts without deduplicating).
-        witnesses = runner._extract_product_network_witnesses(
+        witnesses = recorded_evidence._extract_product_network_witnesses(
             {
                 "sqlite_records": {
                     "rows": {
@@ -329,7 +327,7 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         self.assertEqual(witnesses[1]["attempt_index"], 2)
 
         # Typed approval_decision + checkpoints.args_json.connect_ports + completed invocation_receipts join.
-        cp_witnesses = runner._extract_product_network_witnesses(
+        cp_witnesses = recorded_evidence._extract_product_network_witnesses(
             {
                 "sqlite_records": {
                     "rows": {
@@ -364,9 +362,8 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
             allowed_call_id="tc-1",
             allowed_tool_result={"outcome": "completed"},
         )
-        self.assertEqual(len(cp_witnesses), 1)
-        self.assertEqual(cp_witnesses[0]["address"], "127.0.0.1:48888")
-        self.assertEqual(cp_witnesses[0]["checkpoint_id"], "cp-1")
+        # Planned/approved checkpoint ports must never substitute for observed network witnesses.
+        self.assertEqual(cp_witnesses, [])
 
         # Exact observed wire shape from live bbeb46e72c authority-receipt.json:
         # prefers tool_result.external_access.endpoints FIRST without double-counting planned checkpoints.
@@ -410,12 +407,12 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
                 }
             }
         }
-        observed_w = runner._extract_product_network_witnesses(
+        observed_w = recorded_evidence._extract_product_network_witnesses(
             live_auth_obs,
             allowed_call_id="tc-live-1",
             allowed_tool_result=live_tool_result,
         )
-        planned_w = runner._extract_planned_approved_destinations(
+        planned_w = recorded_evidence._extract_planned_approved_destinations(
             live_auth_obs,
             allowed_call_id="tc-live-1",
             allowed_tool_result=live_tool_result,
@@ -442,7 +439,7 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         surplus_tool_result = copy.deepcopy(live_tool_result)
         surplus_tool_result["external_access"]["endpoints"][0]["allowed_count"] = 2
         surplus_tool_result["external_access"]["endpoints"][0]["attempt_count"] = 2
-        surplus_w = runner._extract_product_network_witnesses(
+        surplus_w = recorded_evidence._extract_product_network_witnesses(
             live_auth_obs,
             allowed_call_id="tc-live-1",
             allowed_tool_result=surplus_tool_result,
@@ -455,7 +452,7 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         self.assertIn("unobserved_product_connection", res_surplus["failed_rule_ids"])
 
         # URL echoed in arbitrary command/args text MUST NOT be scraped as a connection witness.
-        empty_witnesses = runner._extract_product_network_witnesses(
+        empty_witnesses = recorded_evidence._extract_product_network_witnesses(
             {"sqlite_records": {"rows": {"invocation_receipts": [{"tool_call_id": "c2", "status": "completed", "args_json": "{\"command\":\"curl http://127.0.0.1:45555/ping\"}"}]}}},
             allowed_call_id="c2",
             allowed_tool_result={"outcome": "completed", "content": "http://127.0.0.1:45555/ping"},
@@ -489,7 +486,7 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         )
 
         # Missing DB rows in _extract_worker_landing_from_db yield empty result_paths -> fail-closed!
-        landing = runner._extract_worker_landing_from_db(
+        landing = recorded_evidence._extract_worker_landing_from_db(
             {"sqlite_records": {"db_path": "", "rows": {}}},
             job_id="job-1",
             promote_result={"outcome": "completed"},
@@ -497,22 +494,6 @@ class TestFailClosedCheckerAndAllControls(unittest.TestCase):
         )
         self.assertEqual(landing["result_paths"], [])
         self.assertEqual(landing["landed_paths"], {})
-
-    def test_macos_native_driver_blocks_on_unverified_engine(self) -> None:
-        if platform.system() != "Darwin":
-            return
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            res = run_macos_native_den(
-                root / "out",
-                api_url="http://127.0.0.1:1",
-                token="tok",
-                session_id="sess-1",
-                profile_dir=root / "profile",
-                engine_bin=root / "nonexistent-engine",
-            )
-            self.assertEqual(res["status"], "blocked")
-            self.assertFalse(res["passed"])
 
     def test_cli_controls_command_succeeds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -146,10 +146,6 @@ func TestRedirectReviewDoesNotOpenHostState(t *testing.T) {
 func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 	h := newHarness(t, nil)
 	base := pathgrant.Canonical(t.TempDir())
-	longPath := base
-	for len(longPath) <= pathgrant.MaxCanonicalPathBytes {
-		longPath = filepath.Join(longPath, strings.Repeat("a", 100))
-	}
 	called := false
 	p := h.publication()
 	p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, _ string, _ pathgrant.Subject) (tools.ToolContext, error) {
@@ -160,13 +156,21 @@ func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 		called = true
 		return tc, nil
 	}
-	_, _, err := p.bindOutput(t.Context(), h.destination(">", longPath))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
-		t.Fatalf("bindOutput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
-	}
-	_, _, err = p.bindInput(t.Context(), "<", longPath)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
-		t.Fatalf("bindInput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
+	// The path is outside the project as well. It stays refused past our limit and past the
+	// system's own, where it has no canonical name.
+	for _, limit := range []int{pathgrant.MaxCanonicalPathBytes, 4096} {
+		longPath := base
+		for len(longPath) <= limit {
+			longPath = filepath.Join(longPath, strings.Repeat("a", 100))
+		}
+		bound, _, err := p.bindOutput(t.Context(), h.destination(">", longPath))
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong || bound.Resolved.Abs != "" {
+			t.Fatalf("bindOutput of %d bytes = %+v, %v; want %s", len(longPath), bound.Resolved, err, policycode.SandboxPathTooLong)
+		}
+		bound, _, err = p.bindInput(t.Context(), "<", longPath)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong || bound.Resolved.Abs != "" {
+			t.Fatalf("bindInput of %d bytes = %+v, %v; want %s", len(longPath), bound.Resolved, err, policycode.SandboxPathTooLong)
+		}
 	}
 	if called {
 		t.Fatal("review callback was invoked for an overlong path")

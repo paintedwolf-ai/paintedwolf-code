@@ -1,5 +1,5 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
-use super::manifest::{Executable, Manifest};
+use super::manifest::{Executable, Manifest, MANIFEST_LIMIT};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -9,7 +9,6 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 static ENGINE: OnceLock<Result<CapturedEngine, AdmissionError>> = OnceLock::new();
-const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdmissionError {

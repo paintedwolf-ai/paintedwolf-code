@@ -29,6 +29,7 @@ import { TAB_PANEL_TRANSITION_MS } from "../../components/chatview/tabs.ts";
 import { createTranscriptPaging } from "../transcript/layout/transcript-load-more.ts";
 import type { TranscriptReadingPosition } from "../transcript/layout/transcript-virtualizer.ts";
 import {
+  onTranscriptViewportRetired,
   persistTranscriptViewportSnapshot,
   transcriptViewportOpenKeys,
   transcriptViewportSnapshot,
@@ -86,10 +87,13 @@ export function transcriptViewportForSession(
 /** Following pins the live tail; reading preserves a row and its virtual offset. */
 export function createTranscriptViewportController(opts: {
   sessionId: Accessor<string>;
+  projectId?: Accessor<string | undefined>;
+  followTail?: boolean;
 }): TranscriptViewportController {
+  const allowTailFollow = opts.followTail !== false;
   const owner = getOwner();
   let stream: HTMLElement | null = null;
-  let followsTail = true;
+  let followsTail = allowTailFollow;
   const [publishedFollowing, publishFollowing] = createSignal(followsTail);
   const following = () => {
     void publishedFollowing();
@@ -107,7 +111,9 @@ export function createTranscriptViewportController(opts: {
   let restoreLoading = false;
   let runtimeBound = false;
   let activeSessionId = "";
+  let retiredSessionId: string | null = null;
   let sessionGeneration = 0;
+  let readerMoves = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let savePendingAfterMotion = false;
   let glideGeneration = 0;
@@ -137,6 +143,9 @@ export function createTranscriptViewportController(opts: {
   /** Drops older pages cut off by a gap so the live tail is presented again. */
   let closeHistoryGap = () => {};
   const scheduleSave = () => {
+    if (!allowTailFollow) return;
+    const id = (activeSessionId || opts.sessionId()).trim();
+    if (retiredSessionId && retiredSessionId === id) return;
     if (disclosureMotion) {
       savePendingAfterMotion = true;
       clearTimeout(saveTimer);
@@ -157,7 +166,7 @@ export function createTranscriptViewportController(opts: {
   };
   // Jump motion and active search suspend the tail pin.
   const tailPinned = () =>
-    followsTail && !gliding && !untrack(findSearchesChat, false) &&
+    allowTailFollow && followsTail && !gliding && !untrack(findSearchesChat, false) &&
     stream !== null && canPresentProse(stream);
 
   const disclosures = createTranscriptDisclosureStore(scheduleSave);
@@ -186,9 +195,10 @@ export function createTranscriptViewportController(opts: {
   };
 
   const setFollowing = (next: boolean) => {
-    if (following() === next) return;
-    setFollowingSignal(next);
-    if (next) {
+    const effective = allowTailFollow && next;
+    if (following() === effective) return;
+    setFollowingSignal(effective);
+    if (effective) {
       position = null;
       positionUnread = false;
     } else {
@@ -206,6 +216,7 @@ export function createTranscriptViewportController(opts: {
 
   /** The reader's intent applies at once; an unreadable layout only defers sampling the place. */
   const holdPlace = () => {
+    pendingRestore = null;
     if (disclosureMotion) disclosureMotion.userScrolledAway = true;
     clearDisclosureMotion();
     openTailDisclosures.clear();
@@ -215,10 +226,13 @@ export function createTranscriptViewportController(opts: {
   };
 
   const followLatest = () => {
+    if (!allowTailFollow) return;
+    navigation.invalidate();
     closeHistoryGap();
     clearDisclosureMotion();
     openTailDisclosures.clear();
     pendingRestore = null;
+    navigation.invalidate();
     proseDelivery.cancel();
     setFollowing(true);
   };
@@ -248,14 +262,22 @@ export function createTranscriptViewportController(opts: {
     if (!runtimeBound || restoreLoading) return;
     restoreLoading = true;
     const generation = sessionGeneration;
+    let loadFailed = false;
     void view
       .ensureRowLoaded(wanted.rowKey)
-      .catch(() => undefined)
+      .catch(() => {
+        loadFailed = true;
+      })
       .then(() => {
         // Session changes invalidate pending loads.
         if (generation !== sessionGeneration) return;
         restoreLoading = false;
-        if (pendingRestore !== wanted) return;
+        if (pendingRestore !== wanted) {
+          // The chat was opened again during this load; its newer place still needs one.
+          applyPendingRestore();
+          return;
+        }
+        if (loadFailed) return;
         if (view.offsetForPosition(wanted) !== null) {
           applyPendingRestore();
           return;
@@ -286,11 +308,11 @@ export function createTranscriptViewportController(opts: {
       navigation.invalidate();
       proseDelivery.cancel();
       cancelGlide();
-      if (stream) setStreamTailPin(stream, null);
+      if (stream && allowTailFollow) setStreamTailPin(stream, null);
       stream = next;
       setStreamVersion((version) => version + 1);
       if (!next) return;
-      setStreamTailPin(next, tailPinned);
+      if (allowTailFollow) setStreamTailPin(next, tailPinned);
       applyPendingRestore();
     },
     activateSession: (sessionId, previousSessionId, preserveCurrent = false) => {
@@ -308,6 +330,7 @@ export function createTranscriptViewportController(opts: {
         restoreLoading = false;
       }
       activeSessionId = next;
+      if (retiredSessionId !== next) retiredSessionId = null;
       controller.clearNavigationDisclosures();
       if (preserveCurrent) {
         controller.saveSession(next);
@@ -332,8 +355,11 @@ export function createTranscriptViewportController(opts: {
       if (!id) return;
       clearTimeout(saveTimer);
       saveTimer = undefined;
+      if (retiredSessionId === id) return;
       const saved = following() ? null : (pendingRestore ?? position);
+      const projectId = opts.projectId?.()?.trim() || undefined;
       persistTranscriptViewportSnapshot(id, {
+        ...(projectId ? { projectId } : {}),
         ...(saved ? { position: saved } : {}),
         openKeys: disclosures.userOpenKeys(),
       });
@@ -408,6 +434,7 @@ export function createTranscriptViewportController(opts: {
             if (presentsLiveTail()) followLatest();
           },
           onReaderInput: (direction) => {
+            readerMoves += 1;
             if (direction) paging.readerInput(direction);
             if (disclosureMotion) disclosureMotion.userScrolledAway = true;
             clearDisclosureMotion();
@@ -448,6 +475,18 @@ export function createTranscriptViewportController(opts: {
         }),
         subscribeStreamScroll(target, onScroll),
         onShellLayoutSettled(settleLayout),
+        onTranscriptViewportRetired((retired) => {
+          const currentSession = (activeSessionId || opts.sessionId()).trim();
+          const currentProject = opts.projectId?.()?.trim() || "";
+          if (
+            (retired.sessionId && retired.sessionId === currentSession) ||
+            (retired.projectId && retired.projectId === currentProject)
+          ) {
+            retiredSessionId = currentSession || null;
+            clearTimeout(saveTimer);
+            saveTimer = undefined;
+          }
+        }),
         stopPresentationWatch,
       ];
       applyPendingRestore();
@@ -469,7 +508,10 @@ export function createTranscriptViewportController(opts: {
       view.measureOrigin();
       applyPendingRestore();
       return () => {
-        if (virtualWindow === view) virtualWindow = null;
+        if (virtualWindow === view) {
+          navigation.invalidate();
+          virtualWindow = null;
+        }
       };
     },
     rowsChanged: () => {
@@ -486,11 +528,9 @@ export function createTranscriptViewportController(opts: {
       if (!target) return 0;
       return shiftStreamContent(target, deltaY, fromOffset);
     },
-    stopFollowing: () => {
-      pendingRestore = null;
-      holdPlace();
-    },
+    stopFollowing: holdPlace,
     beginDisclosureMotion: (key, direction) => {
+      if (!allowTailFollow) return () => {};
       const target = stream;
       if (!target) return () => {};
       if (saveTimer !== undefined) {
@@ -569,6 +609,16 @@ export function createTranscriptViewportController(opts: {
       followLatest();
       if (stream && !gliding) commitStreamTail(stream, "jump");
     },
+    followWhenSettled: () => {
+      const generation = sessionGeneration;
+      const sequence = navigation.revealSequence();
+      const moves = readerMoves;
+      const followed = following();
+      return () => {
+        const readerMoved = sequence !== navigation.revealSequence() || moves !== readerMoves || (followed && !following());
+        if (generation === sessionGeneration && !readerMoved) controller.resumeFollowing();
+      };
+    },
     jumpToTail: (smooth = true) => {
       // The active tail pin settles layout changes before paint.
       const pinned = following() && !gliding;
@@ -635,6 +685,7 @@ export function createTranscriptViewportController(opts: {
       scheduleSyncStreamScrollFade(target);
     },
     revealAnchor: navigation.revealAnchor,
+    revealSequence: navigation.revealSequence,
     setNavigationDisclosures: navigation.setNavigationDisclosures,
     clearNavigationDisclosures: navigation.clearNavigationDisclosures,
     ensureVisible: navigation.ensureVisible,

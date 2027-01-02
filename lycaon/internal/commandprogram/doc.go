@@ -39,6 +39,8 @@
 //   - A substitution that fails or is refused prevents the launch containing
 //     it. Expanded values are data: metacharacters, substitution syntax and
 //     secret reference tokens in a value never become syntax.
+//   - An input process substitution whose reader has finished is canceled when
+//     its statement ends rather than left running in the background.
 //
 // Stages exchange exact bytes through metered pipes. Screening happens where
 // output is delivered or retained, never between stages, and a preview,

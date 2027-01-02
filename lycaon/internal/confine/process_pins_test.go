@@ -241,7 +241,50 @@ func TestLaunchInputAndHandoffValidationRefusals(t *testing.T) {
 		t.Fatal("invalid endpoint resolved for owned loopback")
 	}
 	ep := egressproxy.Endpoint{Host: "127.0.0.1", Port: 8080}
+	// Unregistered token is a safe no-op.
 	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), "test-lineage-refusal", ep)
+	egressBroker.mu.Lock()
+	unregLen := len(egressBroker.egress["test-lineage-refusal"])
+	egressBroker.mu.Unlock()
+	if unregLen != 0 {
+		t.Fatalf("unregistered token recorded %d observations, want 0", unregLen)
+	}
+
+	// Registered isolated token retains its prior allowed observation alongside
+	// repeated attributed refusals.
+	const tok = "test-lineage-refusal-registered"
+	egressBroker.mu.Lock()
+	egressBroker.tokens[tok] = EgressCommand{SessionID: "sess-refusal", ToolCallID: "tc-refusal"}
+	egressBroker.mu.Unlock()
+	t.Cleanup(func() {
+		egressBroker.mu.Lock()
+		delete(egressBroker.tokens, tok)
+		delete(egressBroker.egress, tok)
+		delete(egressBroker.egressOmitted, tok)
+		egressBroker.mu.Unlock()
+	})
+	egressBroker.observeEndpoint(tok, ep, true, nil)
+	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), tok, ep)
+	egressBroker.reportLoopbackOwnershipRefusal(t.Context(), tok, ep)
+	egressBroker.mu.Lock()
+	obs := append([]EgressHost(nil), egressBroker.egress[tok]...)
+	omitted := egressBroker.egressOmitted[tok]
+	egressBroker.mu.Unlock()
+	if omitted != 0 || len(obs) != 2 {
+		t.Fatalf("registered token observations = %+v (omitted=%d), want 2 distinct entries", obs, omitted)
+	}
+	var sawAllowed, sawRefused bool
+	for _, entry := range obs {
+		if entry.Allowed && entry.Attempts == 1 {
+			sawAllowed = true
+		}
+		if !entry.Allowed && entry.Attempts == 2 && entry.Outcome == "authority_refused" {
+			sawRefused = true
+		}
+	}
+	if !sawAllowed || !sawRefused {
+		t.Fatalf("registered token observations missing allowed or attributed refusal: %+v", obs)
+	}
 }
 
 type recordedDelivery struct{ outcome string }
@@ -298,7 +341,10 @@ func TestHelperReportDecidesTheLaunch(t *testing.T) {
 			testutil.FailErr(t, "report as the helper", err)
 
 			delivery := &recordedDelivery{outcome: "not prepared"}
-			err = ConfirmProcessLaunchWithDelivery(t.Context(), cmd, func(context.Context) (ProcessDelivery, error) {
+			err = ConfirmProcessLaunchWithDelivery(t.Context(), cmd, func(ctx context.Context) (ProcessDelivery, error) {
+				if _, limited := ctx.Deadline(); limited {
+					t.Error("the launch has a time limit its caller did not set")
+				}
 				delivery.outcome = ""
 				return delivery, nil
 			})

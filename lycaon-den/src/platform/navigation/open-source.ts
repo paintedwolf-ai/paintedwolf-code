@@ -51,6 +51,8 @@ export type OpenSourceLocationArgs = {
   repoId?: string;
   /** Verified registered checkout containing the path. */
   worktreeId?: string;
+  /** Durable branch identity for a linked checkout ("worktree:<uuid>"). */
+  branchId?: string;
   /** Selects the target checkout in window inspection state before opening. */
   selectCheckout?: boolean;
   /** Buffer lifetime for internal opens. */
@@ -74,6 +76,7 @@ export type OpenSourceRequest = {
   expectedIncarnation?: string;
   repoId?: string;
   worktreeId?: string;
+  branchId?: string;
   selectCheckout?: boolean;
   intent: OpenSourceBufferIntent;
   /** Keyboard attention moves to the opened editor. */
@@ -106,6 +109,7 @@ let projectLookup: OpenSourceProjectLookup | null = null;
 export type OpenSourceOptions = {
   lookup?: OpenSourceProjectLookup;
   client?: Pick<LycaonClient, "browseProjectSource" | "getProjectSource"> | null;
+  intent?: ReturnType<typeof beginSourceNavigation>;
 };
 
 export function registerOpenSourceSink(sink: OpenSourceSink): () => void {
@@ -150,7 +154,7 @@ export function resolveProjectPath(
     }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" } {
   const projectId = args.projectId.trim();
-  const path = (args.path ?? "").trim();
+  const path = args.path ?? "";
   if (!path) return { status: "noop", reason: "no_path" };
   if (!projectId) return { status: "noop", reason: "no_project" };
   const project = (lookup ?? projectLookup)?.(projectId);
@@ -205,7 +209,7 @@ export function resolveSourceRequest(
   if (resolved.status === "noop") {
     const projectId = args.projectId.trim();
     const rootId = args.rootId?.trim();
-    const path = (args.path ?? "").trim();
+    const path = args.path ?? "";
     if (!workspaceKey || !projectId || !rootId || !path) return resolved;
     target = { projectId, rootId, path, absolutePath: path };
   } else {
@@ -226,6 +230,7 @@ export function resolveSourceRequest(
       ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),
+      ...(args.branchId !== undefined ? { branchId: args.branchId } : {}),
       ...(args.selectCheckout ? { selectCheckout: true } : {}),
       ...(args.focus ? { focus: true } : {}),
     },
@@ -322,7 +327,8 @@ export async function openSourceLocation(
   args: OpenSourceLocationArgs,
   options?: OpenSourceOptions,
 ): Promise<OpenSourceLocationResult> {
-  const navigation = beginSourceNavigation();
+  const navigation = options?.intent ?? beginSourceNavigation();
+  if (!navigation.current()) return { status: "superseded" };
   const resolved = resolveSourceRequest(args, options?.lookup);
   if (resolved.status === "noop") {
     return { status: "noop", reason: resolved.reason };

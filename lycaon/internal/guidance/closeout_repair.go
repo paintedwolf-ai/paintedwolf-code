@@ -85,7 +85,7 @@ func citedFileOperand(roots evidence.CitationRoots, ev evidence.Ledger, citation
 	path := citation.Path
 	if path == "" {
 		if rec, ok := evidence.ResolveHandle(ev, citation.Handle); ok {
-			path = rec.Path
+			path = rec.PrimaryLedgerPath()
 		}
 	}
 	path, candidates := resolveWrittenPath(roots, ev, path)
@@ -117,7 +117,7 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 		hasUnavailable := false
 		hasHealthy := false
 		for handle, rec := range ev.Handles {
-			if strings.TrimSpace(rec.Path) != p || rec.IsGate() {
+			if rec.PrimaryLedgerPath() != p || rec.IsGate() {
 				continue
 			}
 			if ev.BodyUnavailable(handle) {
@@ -258,7 +258,7 @@ func citationRepairObservations(roots evidence.CitationRoots, ev evidence.Ledger
 			return
 		}
 		seen[rec.Handle] = true
-		choice := citationRepairObservation{Evidence: rec.Handle, Tool: rec.SourceTool, Path: rec.Path, SupersededBy: rec.SupersededBy}
+		choice := citationRepairObservation{Evidence: rec.Handle, Tool: rec.SourceTool, Path: rec.PrimaryLedgerPath(), SupersededBy: rec.SupersededBy}
 		if !rec.Survey && !rec.IsGate() && rec.ShowedLineNumbers() {
 			choice.Lines = observedLineRanges(rec)
 		}
@@ -279,7 +279,7 @@ func citationRepairObservations(roots evidence.CitationRoots, ev evidence.Ledger
 			if rec.SupersededBy != "" {
 				continue
 			}
-			if (kind != "" && (rec.Kind == kind || rec.SourceTool == kind)) || (path != "" && rec.Path == path) {
+			if (kind != "" && (rec.Kind == kind || rec.SourceTool == kind)) || (path != "" && rec.PrimaryLedgerPath() == path) {
 				add(rec)
 			}
 		}
@@ -336,7 +336,7 @@ func workerCitationRepairObservation(res evidence.Resolution, ev evidence.Ledger
 			for _, r := range rec.LineRanges {
 				ranges = append(ranges, fmt.Sprintf("%d-%d", r.Start, r.End))
 			}
-			observation = fmt.Sprintf("%s %s lines %s", res.Handle, rec.Path, strings.Join(ranges, ","))
+			observation = fmt.Sprintf("%s %s lines %s", res.Handle, rec.PrimaryLedgerPath(), strings.Join(ranges, ","))
 		} else {
 			observation = fmt.Sprintf("%s shape %s", res.Handle, evidence.RecordShape(rec))
 		}

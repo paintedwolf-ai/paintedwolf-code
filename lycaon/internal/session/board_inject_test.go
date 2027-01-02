@@ -170,8 +170,12 @@ func TestInjectOmitsWorkflowWhenRunContext(t *testing.T) {
 	if _, err := mgr2.Submissions.Prompt(ctx, sess.ID, "go"); err != nil {
 		testutil.FailErr(t, "mgr2.Prompt failed", err)
 	}
-	for _, msg := range rec2.LastRequest().Messages {
-		if boardInjectMarker(msg.Content) && strings.Contains(msg.Content, "\nWorkflow:") {
+	boardMsgs := packBoardMessages(rec2.LastRequest().Messages)
+	if len(boardMsgs) == 0 {
+		t.Fatal("expected pack board inject to be emitted on implement phase")
+	}
+	for _, msg := range boardMsgs {
+		if strings.Contains(msg.Content, "\nWorkflow:") {
 			t.Fatalf("inject should omit the workflow line when run context is present: %q", msg.Content)
 		}
 	}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +26,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,14 +78,33 @@ func newScanPassApp(t *testing.T, shared repochange.SettleStatus) *scanPassApp {
 	}}
 	f.cadence.Registry = registry
 	f.obligation.Triggers.Registry = registry
-	f.obligation.Params = func(context.Context, string, string, string) (map[string]any, error) {
-		return fullPassParams(), nil
-	}
+	registerScanPassManifest(app)
 
 	f.createProjects(t, shared)
 	f.requestPasses(t, store)
 	f.finishProjectOneScans(t, shared)
 	return f
+}
+
+func registerScanPassManifest(app *ServeApp) {
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:       "test-workflow",
+		Version:  "1.0.0",
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "verify",
+				OnEnter: workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{
+					Kind: scanbase.WorkflowObligationKind, Params: fullPassParams(),
+				}}},
+				Next: "done",
+			},
+			{ID: "done", Terminal: true},
+		},
+	})
+	app.Workflows.Manager.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"test-workflow@1.0.0": manifest,
+	})
 }
 
 func fullPassParams() map[string]any {
@@ -144,6 +164,14 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 	}
 	for _, run := range runs {
 		testdbseed.InsertWorkflowRun(t, store, run.ID, run.SessionID, run.ProjectID)
+		_, err := store.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = 'verify' WHERE id = ?`, run.ID)
+		testutil.FailErr(t, "set verify phase "+run.ID, err)
+		run.CurrentPhase = "verify"
+		run.Revision = 1
+		vars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+			EntryID: 1, Kind: runstate.PhaseWakeEntry, Phase: "verify",
+		})
+		testutil.FailErr(t, "stamp entry 1 "+run.ID, f.app.Workflows.Store.State.UpdateVars(t.Context(), run, f.dirShared, vars))
 	}
 	for _, run := range runs {
 		testutil.FailErr(t, "OnPhaseEnter "+run.ID, f.obligation.OnPhaseEnter(t.Context(), run, 1, f.dirShared, fullPassParams()))
@@ -217,6 +245,111 @@ func (f *scanPassApp) proofs(t *testing.T) []scanbase.PassRootProof {
 	stored, err := f.scans.FullPasses.ListPassRootProofs(t.Context(), f.pass1)
 	testutil.FailErr(t, "ListPassRootProofs proj1", err)
 	return stored
+}
+
+// TestBuildWiresWorkflowRunEntryIDIntoScanObligation verifies that the real
+// build_workflows.go wiring connects WorkflowRunEntryID so scan status checks
+// see the workflow run's current phase visit identity and distinguish revisits.
+func TestBuildWiresWorkflowRunEntryIDIntoScanObligation(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+	app, err := Build(t.Context(), testBuildConfig(t, configlayout.FindModuleRoot()))
+	testutil.FailErr(t, "build app", err)
+	t.Cleanup(func() { _ = app.Close() })
+
+	store, ok := app.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("app.DB = %T, want *db.Store", app.DB)
+	}
+	projects, ok := app.projects.(*project.SQLRegistry)
+	if !ok {
+		t.Fatalf("app.projects = %T, want *project.SQLRegistry", app.projects)
+	}
+	obligation, ok := app.Workflows.Manager.Obligations.Kinds[scanbase.WorkflowObligationKind].(*scanbase.WorkflowObligation)
+	if !ok {
+		t.Fatal("application registered no scan obligation")
+	}
+	if obligation.EntryID == nil {
+		t.Fatal("build_workflows did not wire WorkflowObligation.EntryID")
+	}
+	cadence, ok := obligation.Full.(*scancadence.Service)
+	if !ok {
+		t.Fatalf("obligation.Full = %T, want *cadence.Service", obligation.Full)
+	}
+	registry := &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{
+		&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+	}}
+	cadence.Registry = registry
+	obligation.Triggers.Registry = registry
+	registerScanPassManifest(app)
+
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
+	repochangetest.ControlStream(t, dir, repochange.SettleQuiet)
+	repochangetest.Watch(t, dir)
+	proj, err := projects.Create(t.Context(), project.CreateParams{
+		Name:  "entry-id-wiring",
+		Roots: []project.AttachRootParams{{Path: dir, Label: "root"}},
+	})
+	testutil.FailErr(t, "create project", err)
+	sess, err := sessionstore.NewSQL(app.DB).Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
+	testutil.FailErr(t, "create session", err)
+
+	const runID = "wf-entry-id-wiring"
+	const phase = "verify"
+	testdbseed.InsertWorkflowRun(t, store, runID, sess.ID, proj.ID)
+	_, err = store.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = ?, revision = 7 WHERE id = ?`, phase, runID)
+	testutil.FailErr(t, "set workflow run phase and revision", err)
+	run := &wire.WorkflowRun{ID: runID, SessionID: sess.ID, ProjectID: proj.ID, CurrentPhase: phase, Revision: 7}
+	varsEntry7 := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: 7, Kind: runstate.PhaseWakeEntry, Phase: phase,
+	})
+	testutil.FailErr(t, "stamp entry 7", app.Workflows.Store.State.UpdateVars(t.Context(), run, dir, varsEntry7))
+
+	gotEntry, legacy, err := obligation.EntryID(t.Context(), runID, phase)
+	testutil.FailErr(t, "EntryID for visit 7", err)
+	if legacy || gotEntry != 7 {
+		t.Fatalf("wired EntryID(visit 7) = (%d, legacy=%t), want (7, legacy=false)", gotEntry, legacy)
+	}
+
+	testutil.FailErr(t, "OnPhaseEnter visit 7", obligation.OnPhaseEnter(t.Context(), run, gotEntry, dir, fullPassParams()))
+	scans := scanbase.NewSQLStore(store)
+	claimed, err := scans.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "ClaimNext visit 7", err)
+	won, err := scans.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
+	testutil.FailErr(t, "MarkComplete visit 7", err)
+	if !won {
+		t.Fatal("MarkComplete visit 7 lost")
+	}
+	done, err := scans.Reads.Get(t.Context(), claimed.ID)
+	testutil.FailErr(t, "Get completed scan", err)
+	cadence.OnTerminal(t.Context(), *done)
+
+	st7, err := obligation.Status(t.Context(), runID, phase)
+	testutil.FailErr(t, "Status visit 7", err)
+	if st7.Status != "complete" {
+		t.Fatalf("status on visit 7 = %q (err=%q), want complete", st7.Status, st7.Error)
+	}
+
+	// Advancing to a second visit of the same phase must invalidate visit 7's scan.
+	_, err = store.ExecContext(t.Context(), `UPDATE workflow_runs SET revision = 8 WHERE id = ?`, runID)
+	testutil.FailErr(t, "advance workflow run revision to 8", err)
+	run8 := &wire.WorkflowRun{ID: runID, SessionID: sess.ID, ProjectID: proj.ID, CurrentPhase: phase, Revision: 8}
+	varsEntry8 := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		EntryID: 8, Kind: runstate.PhaseWakeEntry, Phase: phase,
+	})
+	testutil.FailErr(t, "stamp entry 8", app.Workflows.Store.State.UpdateVars(t.Context(), run8, dir, varsEntry8))
+
+	gotEntry8, legacy8, err := obligation.EntryID(t.Context(), runID, phase)
+	testutil.FailErr(t, "EntryID for visit 8", err)
+	if legacy8 || gotEntry8 != 8 {
+		t.Fatalf("wired EntryID(visit 8) = (%d, legacy=%t), want (8, legacy=false)", gotEntry8, legacy8)
+	}
+	st8, err := obligation.Status(t.Context(), runID, phase)
+	testutil.FailErr(t, "Status visit 8", err)
+	if st8.Status == "complete" {
+		t.Fatalf("status on visit 8 reused visit 7's scan pass: %+v", st8)
+	}
 }
 
 // coordinatorContext builds sessA's tool context and binds its record readers.

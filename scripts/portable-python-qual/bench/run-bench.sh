@@ -65,6 +65,20 @@ GO_VER="$(go version)"
 CC_VER="$(cc --version 2>/dev/null | head -n 1 || echo none)"
 TOOLCHAIN="${GO_VER}; ${CC_VER}"
 REVISION="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if GIT_STATUS_OUT="$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)"; then
+    if [[ -n "${GIT_STATUS_OUT}" ]]; then
+      GIT_DIRTY="true"
+    else
+      GIT_DIRTY="false"
+    fi
+  else
+    GIT_DIRTY="true"
+  fi
+else
+  GIT_DIRTY="true"
+fi
+HOST_ID="$(python3 -c 'import hashlib, platform; print(hashlib.sha256(platform.node().encode("utf-8")).hexdigest()[:16])')"
 
 BIN_PATH="${OUT_DIR}/${CONFIG_LABEL}.test"
 LOG_PATH="${OUT_DIR}/${CONFIG_LABEL}.log"
@@ -110,6 +124,8 @@ export PW_PERF_SCRIPT_PATH="${SCRIPT_DIR}/fixtures/workbook.py"
 export PW_PERF_YAML_PATH="${SCRIPT_DIR}/fixtures/repos.yaml"
 export PW_PERF_OUT_JSON="${JSON_PATH}"
 export PW_PERF_REVISION="${REVISION}"
+export PW_PERF_GIT_DIRTY="${GIT_DIRTY}"
+export PW_PERF_HOST_ID="${HOST_ID}"
 export PW_PERF_TOOLCHAIN="${TOOLCHAIN}"
 export PW_PERF_SIGNING_FLAGS="${SIGNING_FLAGS}"
 export PW_PERF_HOST_LOAD="${HOST_LOAD_BEFORE}"

@@ -14,16 +14,16 @@ type pathBucket struct {
 	count int
 }
 
-func emitWithRollup(label string, priority int, records []evidence.Record, emitCap int, sampled bool) (tagged []taggedRecord, emitted, folded int) {
+func emitWithRollup(label string, priority int, records []evidence.Record, emitCap int, sampled bool) (tagged []taggedRecord, emitted, folded int, rolled bool) {
 	if len(records) == 0 {
-		return nil, 0, 0
+		return nil, 0, 0, false
 	}
 	if emitCap <= 0 || len(records) <= emitCap {
 		out := make([]taggedRecord, 0, len(records))
 		for _, rec := range records {
 			out = append(out, taggedRecord{Priority: priority, Label: label, Record: rec})
 		}
-		return out, len(out), 0
+		return out, len(out), 0, false
 	}
 
 	byPath := map[string]*pathBucket{}
@@ -64,7 +64,7 @@ func emitWithRollup(label string, priority int, records []evidence.Record, emitC
 		rec := rollupRecord(label, b, sampled)
 		out = append(out, taggedRecord{Priority: priority, Label: label, Record: rec})
 	}
-	return out, len(out), len(records) - keptHits
+	return out, len(out), len(records) - keptHits, true
 }
 
 func rollupRecord(label string, b pathBucket, sampled bool) evidence.Record {

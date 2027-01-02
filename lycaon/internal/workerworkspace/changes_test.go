@@ -49,6 +49,33 @@ func TestBuildChangeMarksHandlesAddedChangedRenamedDeletedAndAncestors(t *testin
 	}
 }
 
+func TestBuildChangeMarksKeepsLeadingDoubleDotFilenamesAndRejectsParentTraversal(t *testing.T) {
+	marks := BuildChangeMarks(workspace.WorkerTreeChangeSet{
+		Files: []workspace.WorkerFileChange{
+			{RootID: "r1", Path: "..notes", Kind: workspace.WorkerChangeAdded},
+			{RootID: "r1", Path: "docs/..guide.md", Kind: workspace.WorkerChangeChanged},
+			{RootID: "r1", Path: "..", Kind: workspace.WorkerChangeChanged},
+			{RootID: "r1", Path: "../escape.txt", Kind: workspace.WorkerChangeChanged},
+		},
+	})
+
+	if _, ok := marks.Files[RootPath{RootID: "r1", Path: "..notes"}]; !ok {
+		t.Fatalf("expected ..notes to be kept in change marks, got %+v", marks.Files)
+	}
+	if _, ok := marks.Files[RootPath{RootID: "r1", Path: "docs/..guide.md"}]; !ok {
+		t.Fatalf("expected docs/..guide.md to be kept in change marks, got %+v", marks.Files)
+	}
+	if _, ok := marks.Files[RootPath{RootID: "r1", Path: ".."}]; ok {
+		t.Fatalf("expected .. to be rejected")
+	}
+	if _, ok := marks.Files[RootPath{RootID: "r1", Path: "../escape.txt"}]; ok {
+		t.Fatalf("expected ../escape.txt to be rejected")
+	}
+	if marks.Summary.Changed != 2 {
+		t.Fatalf("summary.Changed = %d, want 2", marks.Summary.Changed)
+	}
+}
+
 func TestChangeCoalescerBurstOf20YieldsAtMostTwoComputations(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

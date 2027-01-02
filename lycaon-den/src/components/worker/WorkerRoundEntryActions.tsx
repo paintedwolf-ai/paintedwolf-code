@@ -13,7 +13,7 @@ import type { ChatDestination } from "../../chat/composer/shared-composer-docume
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
 import { workerRoundReviewedHandle } from "../../chat/worker/worker-evidence-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "../../chat/worker/worker-identity.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
@@ -161,7 +161,7 @@ export function WorkerRoundEntryActions(props: Props) {
               type="button"
               class="den-worker-history-action"
               data-testid="worker-detail-copy-job-id"
-              onClick={() => void copyTextToClipboard(id())}
+              onClick={() => void copyToClipboard(id())}
             >
               Copy job ID
             </button>

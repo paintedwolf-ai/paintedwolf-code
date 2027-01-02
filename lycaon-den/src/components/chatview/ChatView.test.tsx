@@ -5,6 +5,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { pressComposerKey, sendDraft, typeDraft } from "../../test/composer-view-fixture.tsx";
 import { ChatView } from "./ChatView.tsx";
+import { transcriptViewportForSession } from "../../chat/stream/transcript-viewport.tsx";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
 import { chatTabRailBindings, chatTabRailSessionId } from "../../chat/composer/chat-tab-rail-bindings.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
@@ -18,12 +19,46 @@ import { setLycaonClientForTest } from "../../platform/connection/app-connection
 import { stubClient, type ClientStubs } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
-import { noticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
+import { resolvedNoticeActions, resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
 import { applyTurnOutcome, resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
+import { resetUnfinishedRewinds } from "../../test/unfinished-rewind-fixture.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
-import type { Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
+import {
+  pendingAttachmentsForSession,
+} from "../../chat/composer/composer-attachment-store.ts";
+import {
+  removeComposerDocumentAttachment,
+  stageComposerMutation,
+} from "../../chat/composer/composer-document-store.ts";
+import { composerDraftForSession } from "../../chat/composer/composer-drafts.ts";
+import type { ResolveCheckpointRequest, Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
-const runRewind = vi.hoisted(() => vi.fn(async () => ({})));
+import { setComposerDraft } from "../../chat/composer/composer-drafts.ts";
+import { clearPendingAttachments } from "../../chat/composer/composer-attachment-store.ts";
+
+const runRewind = vi.hoisted(() =>
+  vi.fn(async (_deps?: unknown, target?: { text?: string }) => {
+    const restoredPrompt = target?.text ?? "";
+    setComposerDraft(SESSION, restoredPrompt);
+    clearPendingAttachments(SESSION);
+    return {
+      response: { restored_prompt: restoredPrompt },
+      destination: { projectId: PROJECT, sessionId: SESSION },
+      restoredPrompt,
+      fallbackText: restoredPrompt,
+      preRewindDraft: "",
+      preRewindAttachmentIds: [],
+      pending: [],
+      rebuilt: true,
+      droppedCount: 0,
+      staging: { ok: true as const },
+      transcriptRefreshed: true,
+      draftRestored: true,
+      attachmentsCleared: true,
+      userEditedDuringRestore: false,
+    };
+  }),
+);
 vi.mock("../../chat/recovery/session-recovery.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../chat/recovery/session-recovery.ts")>()),
   runRewind,
@@ -100,7 +135,7 @@ function mountChat(options: { client?: ClientStubs; session?: Partial<Session>; 
   });
   // Session data publishes before mounting its composer.
   flush();
-  const onSend = vi.fn(async () => true);
+  const onSend = vi.fn(async (_payload: import("./Composer.tsx").ComposerSendPayload) => true);
   const [surfaceActive, setSurfaceActive] = createSignal(true);
   const [destination, setDestination] = createSignal({session: SESSION, project: PROJECT});
   const mounted = render(() => (
@@ -151,10 +186,12 @@ beforeEach(() => {
   runRewind.mockClear();
   alignRevealTarget.mockClear();
   resetTurnOutcomesForTests();
+  resetUnfinishedRewinds();
   resetNoticeActionSinksForTest();
 });
 
 afterEach(() => {
+  resetUnfinishedRewinds();
   setLycaonClientForTest(null);
 });
 
@@ -297,6 +334,31 @@ describe("ChatView composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("keeps typed composer text when rejecting the pending tool approval fails", async () => {
+    const resolveCheckpoint = vi.fn(async () => {
+      throw new Error("checkpoint resolve failed");
+    });
+    const { appStore, onSend, composer } = mountChat({ client: { resolveCheckpoint } });
+    appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+      checkpointId: "cp-fail",
+      sessionId: SESSION,
+      kind: "tool_approval",
+      status: "pending",
+      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+    }]);
+    typeDraft(composer(), "Keep this guidance on failure");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() =>
+      expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, "cp-fail", expect.objectContaining({
+        action: "reject",
+        guidance: "Keep this guidance on failure",
+      })),
+    );
+    await Promise.resolve();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(composer().value).toBe("Keep this guidance on failure");
+  });
+
   it("returns focus to the composer when the approval card it resolved leaves", async () => {
     if (!("inert" in HTMLElement.prototype)) {
       // Browsers reflect Solid's `inert` property to the attribute; jsdom does not.
@@ -319,6 +381,49 @@ describe("ChatView composer", () => {
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalled());
     setPending([]);
     await waitFor(() => expect(document.activeElement).toBe(composer()));
+  });
+
+  it.each(["approval", "question"] as const)("follows the chat after answering a pending %s unless the reader moved meanwhile", async (kind) => {
+    const settle: Array<() => void> = [];
+    const answer = vi.fn(() => new Promise<never>((resolve) => { settle.push(resolve as () => void); }));
+    const { appStore, composer, setWorkflows } = mountChat({
+      client: kind === "approval" ? { resolveCheckpoint: answer } : { resolveWorkflowFeedback: answer },
+    });
+    seedTranscript(appStore);
+    const viewport = transcriptViewportForSession(SESSION)!;
+    const ask = (round: number) => {
+      if (kind === "question") {
+        setWorkflows({ active: workflowRun({ phase_id: `ask-${round}`, prompt: "Which branch?", response_type: "text" }) });
+        return screen.findByTestId("workflow-feedback-prompt");
+      }
+      appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+        checkpointId: `cp-${round}`, sessionId: SESSION, kind: "tool_approval", status: "pending",
+        tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+      }]);
+      return screen.findByTestId("approval-no");
+    };
+    const send = async (text: string, round: number) => {
+      typeDraft(composer(), text);
+      pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(answer).toHaveBeenCalledTimes(round));
+    };
+
+    await ask(1);
+    viewport.stopFollowing();
+    flush();
+    await send("first answer", 1);
+    settle[0]!();
+    await waitFor(() => expect(viewport.following()).toBe(true));
+    await waitFor(() => expect(composer().value).toBe(""));
+
+    await ask(2);
+    await send("second answer", 2);
+    // The reader leaves for an earlier place while the answer is on its way.
+    viewport.stopFollowing();
+    flush();
+    settle[1]!();
+    await waitFor(() => expect(composer().value).toBe(""));
+    expect(viewport.following()).toBe(false);
   });
 
   it("answers a pending workflow question from the composer", async () => {
@@ -443,8 +548,8 @@ describe("ChatView recovery", () => {
   it("serves prompt notice actions for this chat", async () => {
     const { appStore, onSend } = mountChat();
     seedTranscript(appStore);
-    const [retry] = noticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
-    retry?.run();
+    const [retry] = resolvedNoticeActions({ actions: ["prompt_retry"], scope: SESSION_SCOPE });
+    retry?.run?.();
     await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({
       text: "Summarize the release notes",
       recovery: { action: "retry", after_message_id: "reply-1" },
@@ -457,8 +562,8 @@ describe("ChatView recovery", () => {
       .mockResolvedValue({ plan_digest: "digest-1", files: [], issues: [], truncated_message_count: 1 });
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    const [rewind] = noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
-    rewind?.run();
+    const [rewind] = resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE });
+    rewind?.run?.();
 
     expect(await screen.findByTestId("session-recover-dialog")).toBeTruthy();
     const confirm = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
@@ -480,7 +585,7 @@ describe("ChatView recovery", () => {
     runRewind.mockRejectedValueOnce(new Error("The session moved on."));
     const { appStore } = mountChat({ client: { previewSessionRewind } });
     seedTranscript(appStore);
-    noticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run();
+    resolvedNoticeActions({ actions: ["prompt_rewind_and_retry"], scope: SESSION_SCOPE })[0]?.run?.();
 
     const confirm = await screen.findByTestId("session-recover-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
@@ -619,4 +724,319 @@ it("keeps filmstrip and still requests with the owning chat during a delayed des
   await waitFor(()=>expect(getSessionArtifact).toHaveBeenCalledWith("next","new-still"));
   expect(getSessionArtifact).toHaveBeenCalledWith(SESSION,"old-strip");
   expect(getSessionArtifact.mock.calls.every(call=>call[0]===(String(call[1]).startsWith("old-")?SESSION:"next"))).toBe(true);
+});
+
+describe("attachment-free workflow answer and approval redirect preservation", () => {
+  const stagedFile = {
+    kind: "path-file" as const,
+    id: "att-file-1",
+    name: "notes.md",
+    projectId: PROJECT,
+    rootId: "root-1",
+    path: "docs/notes.md",
+  };
+  const stagedPastedText = {
+    kind: "text" as const,
+    id: "att-paste-1",
+    name: "pasted-1.txt",
+    blobId: "b".repeat(64),
+    mime: "text/plain",
+    byteLength: 120_000,
+    pastedLargeText: true,
+  };
+
+  const destination = { projectId: PROJECT, sessionId: SESSION };
+  const clearStaged = async () => {
+    for (const att of [...pendingAttachmentsForSession(SESSION)]) {
+      await removeComposerDocumentAttachment(destination, att.id);
+    }
+    flush();
+  };
+
+  it("sends tool_approval redirect guidance while keeping staged files and pasted text intact for the next prompt", async () => {
+    const resolveCheckpoint = vi.fn(async () => undefined);
+    const { appStore, onSend, composer, unmount } = mountChat({
+      client: { resolveCheckpoint },
+    });
+    const setPending = (checkpoints: PendingCheckpoint[]) =>
+      appStore.actions.setPendingCheckpoints(
+        SESSION,
+        appStore.state.sessionViewEpoch,
+        appStore.state.checkpointEventEpoch,
+        checkpoints,
+      );
+
+    const toolCp: PendingCheckpoint = {
+      checkpointId: "cp-tool-1",
+      sessionId: SESSION,
+      kind: "tool_approval",
+      status: "pending",
+      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+    };
+    setPending([toolCp]);
+    expect((await stageComposerMutation(destination, [stagedFile, stagedPastedText])).ok).toBe(true);
+    flush();
+
+    await sendDraft(composer(), "use a different command");
+    await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
+    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, toolCp.checkpointId, {
+      kind: "tool_approval",
+      action: "reject",
+      guidance: "use a different command",
+    } satisfies ResolveCheckpointRequest);
+    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(composerDraftForSession(SESSION)).toBe(""));
+    expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual([
+      "att-file-1",
+      "att-paste-1",
+    ]);
+
+    setPending([]);
+    await sendDraft(composer(), "normal prompt with attachments");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]?.[0]?.references?.length).toBe(1);
+    expect(onSend.mock.calls[0]?.[0]?.attachments?.length).toBe(1);
+
+    unmount();
+  });
+
+  it("sends content_apply redirect guidance while keeping staged pasted text intact for the next prompt", async () => {
+    const resolveCheckpoint = vi.fn(async () => undefined);
+    const { appStore, onSend, composer, unmount } = mountChat({
+      client: { resolveCheckpoint },
+    });
+    const setPending = (checkpoints: PendingCheckpoint[]) =>
+      appStore.actions.setPendingCheckpoints(
+        SESSION,
+        appStore.state.sessionViewEpoch,
+        appStore.state.checkpointEventEpoch,
+        checkpoints,
+      );
+
+    const contentCp: PendingCheckpoint = {
+      checkpointId: "cp-content-1",
+      sessionId: SESSION,
+      kind: "content_apply",
+      status: "pending",
+      content_apply: {
+        tool: "edit_file",
+        path: "src/app.ts",
+        after: "updated",
+        hunks: [],
+      },
+    };
+    setPending([contentCp]);
+    expect((await stageComposerMutation(destination, [stagedPastedText])).ok).toBe(true);
+    flush();
+
+    await sendDraft(composer(), "revise the diff");
+    await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
+    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, contentCp.checkpointId, {
+      kind: "content_apply",
+      decision: "reject",
+      guidance: "revise the diff",
+    } satisfies ResolveCheckpointRequest);
+    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(composerDraftForSession(SESSION)).toBe(""));
+    expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-paste-1"]);
+
+    setPending([]);
+    await sendDraft(composer(), "normal prompt with pasted text");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]?.[0]?.attachments?.length).toBe(1);
+
+    unmount();
+  });
+
+  it("blocks pending workflow ask sends with staged files before API calls and allows send after removal", async () => {
+    const resolveWorkflowFeedback = vi.fn().mockResolvedValue({});
+    const { onSend, composer, setWorkflows, unmount } = mountChat({
+      client: { resolveWorkflowFeedback },
+    });
+    const attemptBlockedSend = async (text: string) => {
+      typeDraft(composer(), text);
+      pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+      await Promise.resolve();
+      flush();
+    };
+
+    setWorkflows({
+      active: workflowRun({
+        phase_id: "ask-scope",
+        prompt: "Clarify scope",
+        response_type: "text",
+      }),
+    });
+    await waitFor(() => expect(screen.getByTestId("ask-user-dock")).toBeTruthy());
+    expect((await stageComposerMutation(destination, [stagedFile])).ok).toBe(true);
+    flush();
+    await attemptBlockedSend("focus on parser");
+
+    expect(resolveWorkflowFeedback).not.toHaveBeenCalled();
+    expect(composerDraftForSession(SESSION)).toBe("focus on parser");
+    expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-file-1"]);
+
+    await clearStaged();
+    await sendDraft(composer(), "focus on parser");
+    await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(1));
+    setWorkflows({});
+
+    expect((await stageComposerMutation(destination, [stagedFile, stagedPastedText])).ok).toBe(true);
+    flush();
+    await sendDraft(composer(), "normal prompt with attachments");
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]?.[0]?.references?.length).toBe(1);
+    expect(onSend.mock.calls[0]?.[0]?.attachments?.length).toBe(1);
+
+    unmount();
+  });
+
+  it("answers the active run instead of an earlier run with the same phase before and after the new message arrives", async () => {
+    const resolveWorkflowDecision = vi.fn().mockResolvedValue({});
+    const { appStore, composer, unmount } = mountChat({
+      client: { resolveWorkflowDecision },
+    });
+
+    const oldRun: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "Old run question",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      }),
+      id: "run-1",
+      revision: 2,
+      status: "failed",
+    };
+    const newRun: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "New run question",
+        response_type: "single_choice",
+        options: ["new-x", "new-y"],
+      }),
+      id: "run-2",
+      revision: 5,
+      status: "running",
+    };
+
+    // Earlier run left an unanswered workflow_feedback message for the same phase, plus a message without a run id.
+    appStore.actions.upsertMessage({
+      id: "msg-run-1",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "Old run question",
+      workflow_run_id: "run-1",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Old run question",
+        response_type: "single_choice",
+        options: ["old-a", "old-b"],
+      },
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    appStore.actions.upsertMessage({
+      id: "msg-no-run",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "Orphan question",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Orphan question",
+        response_type: "single_choice",
+        options: ["orphan-a", "orphan-b"],
+      },
+      created_at: "2026-01-01T00:00:30Z",
+    });
+
+    // 1. Before run-2's transcript message arrives: dock shows run-2's options and submits to run-2.
+    appStore.actions.setWorkflowState(SESSION, appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: newRun,
+      workflowRuns: [oldRun, newRun],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+    flush();
+    await waitFor(() => expect(screen.getByTestId("ask-user-dock")).toBeTruthy());
+    expect(screen.queryByLabelText("old-a")).toBeNull();
+    expect(screen.queryByLabelText("orphan-a")).toBeNull();
+    fireEvent.click(screen.getByLabelText("new-x"));
+    flush();
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(1));
+    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-2", "intake", {
+      expected_revision: 5,
+      choices: ["new-x"],
+      secrets: undefined,
+    });
+
+    // 2. Switching to a new run in the same phase without response_type drops the old dock
+    // and blocks submit until the new run's message arrives.
+    const thirdRunNoType: WorkflowRun = {
+      ...workflowRun({
+        phase_id: "intake",
+        prompt: "Third run question",
+      }),
+      id: "run-3",
+      revision: 9,
+      status: "running",
+    };
+    appStore.actions.setWorkflowState(SESSION, appStore.state.sessionViewEpoch, {
+      activeWorkflowRun: thirdRunNoType,
+      workflowRuns: [oldRun, newRun, thirdRunNoType],
+      workflowCatalog: [],
+      blueprints: [],
+    });
+    flush();
+
+    expect(screen.queryByTestId("ask-user-dock")).toBeNull();
+    expect(screen.queryByLabelText("new-x")).toBeNull();
+    expect(screen.queryByLabelText("old-a")).toBeNull();
+    expect((screen.getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(true);
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await Promise.resolve();
+    flush();
+    expect(resolveWorkflowDecision).toHaveBeenCalledTimes(1);
+
+    // 3. Once run-3's transcript message arrives, its choices appear and submitting answers run-3.
+    appStore.actions.upsertMessage({
+      id: "msg-run-3",
+      role: "system",
+      origin: "host",
+      authority: "system",
+      trust_tier: "trusted",
+      kind: "workflow_feedback",
+      content: "Third run card question",
+      workflow_run_id: "run-3",
+      workflow_feedback: {
+        phase_id: "intake",
+        prompt: "Third run card question",
+        response_type: "single_choice",
+        options: ["card-x", "card-y"],
+      },
+      created_at: "2026-01-01T00:01:00Z",
+    });
+    flush();
+    await waitFor(() => expect(screen.getByLabelText("card-y")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("card-y"));
+    flush();
+    await waitFor(() =>
+      expect((screen.getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(false),
+    );
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowDecision).toHaveBeenCalledTimes(2));
+    expect(resolveWorkflowDecision).toHaveBeenLastCalledWith("run-3", "intake", {
+      expected_revision: 9,
+      choices: ["card-y"],
+      secrets: undefined,
+    });
+
+    unmount();
+  });
 });

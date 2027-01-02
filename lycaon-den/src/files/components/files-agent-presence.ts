@@ -15,6 +15,7 @@ import {
   type AgentFileState,
 } from "./agent-presence.ts";
 import { agentPresenceFor } from "./agent-presence-store.ts";
+import { workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 
 /** The file's highest-priority activity and its chat. */
 export type FilesAgentChip = {
@@ -35,10 +36,18 @@ export type FilesAgentPresence = {
 };
 
 type ChipFact = { state: AgentFileState; chat: AgentChat; description: string };
-type NameFact = { chat: AgentChat; labels: readonly string[]; lingers: boolean };
+type NameFact = {
+  chat: AgentChat;
+  labels: readonly string[];
+  lingering: { chat: AgentChat; labels: readonly string[] } | null;
+};
 
 function sameChat(a: AgentChat, b: AgentChat): boolean {
   return a.sessionId === b.sessionId && a.slot === b.slot && a.title === b.title;
+}
+
+function sameLabels(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((label, index) => label === b[index]);
 }
 
 function sameChip(a: ChipFact, b: ChipFact): boolean {
@@ -46,8 +55,11 @@ function sameChip(a: ChipFact, b: ChipFact): boolean {
 }
 
 function sameName(a: NameFact, b: NameFact): boolean {
-  return sameChat(a.chat, b.chat) && a.lingers === b.lingers
-    && a.labels.length === b.labels.length && a.labels.every((label, index) => label === b.labels[index]);
+  const sameLingering = a.lingering === null && b.lingering === null
+    || (a.lingering !== null && b.lingering !== null
+      && sameChat(a.lingering.chat, b.lingering.chat)
+      && sameLabels(a.lingering.labels, b.lingering.labels));
+  return sameChat(a.chat, b.chat) && sameLabels(a.labels, b.labels) && sameLingering;
 }
 
 function chipFacts(files: ReadonlyMap<string, AgentFilePresence>): Map<string, ChipFact> {
@@ -62,7 +74,11 @@ function chipFacts(files: ReadonlyMap<string, AgentFilePresence>): Map<string, C
 function nameFacts(files: ReadonlyMap<string, AgentFilePresence>): Map<string, NameFact> {
   const out = new Map<string, NameFact>();
   for (const [key, file] of files) {
-    if (file.highlight) out.set(key, { chat: file.highlight, labels: file.labels, lingers: file.lingers });
+    if (!file.highlight) continue;
+    const lingering = file.lingers && file.lingeringHighlight
+      ? { chat: file.lingeringHighlight, labels: file.lingeringLabels }
+      : null;
+    out.set(key, { chat: file.highlight, labels: file.labels, lingering });
   }
   return out;
 }
@@ -72,7 +88,8 @@ function shownChip({ value, phase }: Lingered<ChipFact>): FilesAgentChip {
 }
 
 function shownName({ value, phase }: Lingered<NameFact>): FilesAgentName {
-  return { chat: value.chat, phase, labels: value.labels };
+  const shown = phase === "past" && value.lingering ? value.lingering : value;
+  return { chat: shown.chat, phase, labels: shown.labels };
 }
 
 function sameKinds(a: AgentActivityKinds, b: AgentActivityKinds): boolean {
@@ -106,7 +123,7 @@ export function agentNameStyle(chat: AgentChat): Record<string, string> {
 export function createFilesAgentPresence(options: {
   projectId: () => string;
   openSessionId: () => string | undefined;
-}): (rootId: string, path: string) => FilesAgentPresence | null {
+}): (rootId: string, path: string, branchId?: string) => FilesAgentPresence | null {
   const [shownChips, setShownChips] = createSignal<ReadonlyMap<string, FilesAgentChip>>(new Map());
   const [shownNames, setShownNames] = createSignal<ReadonlyMap<string, FilesAgentName>>(new Map());
   const chips = new Linger<ChipFact>(
@@ -115,7 +132,7 @@ export function createFilesAgentPresence(options: {
   );
   const names = new Linger<NameFact>(
     (shown) => setShownNames(new Map([...shown].map(([key, entry]) => [key, shownName(entry)]))),
-    { lingerMs: AGENT_LINGER_MS, same: sameName, lingers: (fact) => fact.lingers },
+    { lingerMs: AGENT_LINGER_MS, same: sameName, lingers: (fact) => fact.lingering !== null },
   );
   createEffect(() => true, watchAgentPalette);
   onCleanup(() => {
@@ -142,8 +159,9 @@ export function createFilesAgentPresence(options: {
     chips.update(chipFacts(files));
     names.update(nameFacts(files));
   });
-  return (rootId, path) => {
-    const key = agentFileKey(rootId, path);
+  return (rootId, path, branchId) => {
+    const resolvedBranch = branchId ?? workspaceRootCheckout(options.projectId(), rootId)?.branchId ?? "";
+    const key = agentFileKey(rootId, path, resolvedBranch);
     const chip = shownChips().get(key) ?? null;
     const name = shownNames().get(key) ?? null;
     if (!chip && !name) return null;

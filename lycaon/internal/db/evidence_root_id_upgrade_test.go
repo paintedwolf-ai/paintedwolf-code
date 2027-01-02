@@ -110,3 +110,37 @@ func TestEvidenceRootIDBackfillKeysRecordsByRoot(t *testing.T) {
 		t.Fatalf("project_roots rows = %d, want 2", count)
 	}
 }
+
+func TestEvidenceRootIDBackfillPrefersNestedRootForNestedRootPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	source := releasedRevision4Store(t, path)
+	base := t.TempDir()
+	parentRoot := filepath.Join(base, "repo")
+	nestedRoot := filepath.Join(parentRoot, "x")
+	testutil.FailErr(t, "create nested root directory", os.MkdirAll(nestedRoot, 0o755))
+
+	seed := func(query string, args ...any) {
+		testutil.FailErr(t, "seed nested root fixture", func() error {
+			_, err := source.ExecContext(t.Context(), query, args...)
+			return err
+		}())
+	}
+	// root-a sorts before root-b so the parent is visited first.
+	seed(`INSERT INTO project_roots(id,project_id,path,label,is_primary,added_at) VALUES('root-a','fixture-project',?,'parent',1,'2026-01-01T00:00:00Z')`, parentRoot)
+	seed(`INSERT INTO project_roots(id,project_id,path,label,is_primary,added_at) VALUES('root-b','fixture-project',?,'nested',0,'2026-01-01T00:00:01Z')`, nestedRoot)
+	seed(`INSERT INTO sessions(id,project_id,owner_person_id,posture,created_at,activity_at,updated_at) VALUES('sess-nested','fixture-project',(SELECT id FROM people WHERE role='owner'),'build','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	seed(`INSERT INTO evidence_records(session_id,project_id,handle,ordinal,kind,path) VALUES('sess-nested','fixture-project','read#1',1,'file_read',?)`, nestedRoot)
+	testutil.FailErr(t, "close released source", source.Close())
+
+	testutil.FailErr(t, "upgrade released source", UpgradeStaged(t.Context(), path))
+	upgraded, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer func() { _ = upgraded.Close() }()
+
+	var rootID, stored string
+	testutil.FailErr(t, "read backfilled nested root record",
+		upgraded.QueryRow(`SELECT root_id, path FROM evidence_records WHERE session_id='sess-nested' AND handle='read#1'`).Scan(&rootID, &stored))
+	if rootID != "root-b" || stored != "." {
+		t.Fatalf("nested root path backfilled to (%q, %q), want (%q, %q)", rootID, stored, "root-b", ".")
+	}
+}

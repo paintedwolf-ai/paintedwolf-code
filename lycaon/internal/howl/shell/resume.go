@@ -210,7 +210,7 @@ func (s *session) resume(ctx context.Context) Resume {
 // stopped describes the failure of a script. A failure of its first statement
 // needs no place to continue from.
 func (s *session) stopped(ctx context.Context, err error) *StatementError {
-	stop := &StatementError{Index: max(1, s.statements), At: s.progress.at, Err: err}
+	stop := &StatementError{Index: max(1, s.statements), At: s.progress.at, Err: nameLimit(err, hardening.MaxValue)}
 	if resume := s.resume(context.WithoutCancel(ctx)); s.statements > 1 || resume.Saved {
 		stop.Resume = &resume
 	}

@@ -74,9 +74,8 @@ func AssembleLedgerWithUnavailable(records []Record, unavailable map[string]stru
 			continue
 		}
 		for _, path := range IndexedPathsForRecord(rec) {
-			relPath := NormalizeLedgerPath(recordDisplayKey(rec, path))
-			if relPath != "" {
-				ev.byPathOrder[relPath] = append(ev.byPathOrder[relPath], rec.Handle)
+			for _, key := range recordDisplayKeys(rec, path) {
+				ev.byPathOrder[key] = append(ev.byPathOrder[key], rec.Handle)
 			}
 		}
 	}

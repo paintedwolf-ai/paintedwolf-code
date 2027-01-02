@@ -385,7 +385,8 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				result.replaceContent(result.content)
 			}
 			if run.runErr == nil && result.facts.Succeeded() {
-				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, run.advancesRepetitionContext())
+				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
+				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
 			}
 		}
 		observability.LogToolInvocation(observability.ToolInvocationCapture{

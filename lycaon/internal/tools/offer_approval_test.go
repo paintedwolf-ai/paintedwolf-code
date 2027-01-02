@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/pkg/api"
 	"sync/atomic"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestMCPApprovalKeepsOfferedGenerationUntilOwnerReturns(t *testing.T) {
 	published := make(chan error, 1)
 	var requests atomic.Int32
 	mgr := &reviewingSecretHITL{
-		secretScreenHITL: secretScreenHITL{status: hitl.DecisionStatusApproved, result: &hitl.DecisionResult{Approved: true}},
+		secretScreenHITL: secretScreenHITL{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true}},
 		inspect: func(hitl.CheckpointRequest) {
 			if requests.Add(1) != 1 {
 				t.Error("unexpected approval")

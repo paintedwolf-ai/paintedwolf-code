@@ -7,6 +7,7 @@ import type {
 import { SOURCE_CHANGE_OP, SOURCE_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 import { runCooldownMs } from "../../store/coalesced-async.ts";
 import { SourceWorkspaceMismatchError } from "../source/source-workspace-identity.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type SourceTreeBrowse = (
   rootId: string,
@@ -112,8 +113,7 @@ function normalizeDir(dir: string): string {
 }
 
 function normalizePath(raw: string | undefined): string | null {
-  const parts = (raw ?? "")
-    .replaceAll("\\", "/")
+  const parts = slashPath(raw ?? "")
     .split("/")
     .filter((part) => part !== "" && part !== ".");
   if (parts.length === 0 || parts.some((part) => part === "..")) return null;
@@ -148,7 +148,6 @@ function createWorkspace(projectId: string, workspaceId: string): WorkspaceState
     lastUsed: Date.now(),
   };
   workspaces.set(workspaceId, state);
-  evictWorkspaces();
   return state;
 }
 
@@ -490,6 +489,7 @@ function evictSubtree(state: WorkspaceState, rootId: string, path: string): bool
     const flight = state.flights.get(key);
     if (flight) {
       flight.status.abandoned = true;
+      state.flights.delete(key);
       state.lastDivergenceAt = Date.now();
     }
   }
@@ -728,6 +728,7 @@ export function connectSourceTreeWorkspace(input: {
     active: false,
   };
   state.connections.set(token, connection);
+  evictWorkspaces();
   let connected = true;
   return {
     workspaceId,

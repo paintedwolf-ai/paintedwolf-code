@@ -109,6 +109,23 @@ describe("band model", () => {
       STAGE_COL_MIN - 1,
     ]);
   });
+
+  it("leaves no dead zone between adjacent max and min stops at fractional widths", () => {
+    for (const width of [900, 900.01, 900.5, 900.99]) {
+      expect(bandTokens(LAYOUT_BAND_SCALES.stageHost, width, 16)).toBe("max-900");
+    }
+    expect(bandTokens(LAYOUT_BAND_SCALES.stageHost, 901, 16)).toBe("min-901");
+
+    const customPair: BandScale = {
+      attribute: "data-pair",
+      stops: [
+        { token: "max-639", edge: "max", px: 639 },
+        { token: "min-640", edge: "min", px: 640 },
+      ],
+    };
+    expect(bandTokens(customPair, 639.5, 16)).toBe("max-639");
+    expect(bandTokens(customPair, 640, 16)).toBe("min-640");
+  });
 });
 
 describe("band publication", () => {

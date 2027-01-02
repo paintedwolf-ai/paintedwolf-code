@@ -1,6 +1,7 @@
 package history
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -45,27 +46,63 @@ func workerCoordinatorTranscript(typed bool) []api.Message {
 // facts: the worker's model request through load, assembly, fitting, and
 // provider serialization is byte-identical with and without them.
 func TestTypedCoordinatorRowsLeaveTheWorkerRequestUnchanged(t *testing.T) {
-	render := func(t *testing.T, typed bool) []string {
+	assertIdenticalWire := func(t *testing.T, workerChild bool) {
 		t.Helper()
-		cfg := compaction.DefaultCompactionConfig()
-		svc, sqlStore, sess := stableTurnSession(t, cfg)
-		testutil.FailErr(t, "append worker rows", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, workerCoordinatorTranscript(typed)...))
-		request := wireRequest{svc: svc, sess: sess, frame: "Standing instructions.", budgets: fixedBudgets{window: cfg.ModelContextWindow},
-			provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
-		_, wire := request.render(t)
-		return wire
-	}
-	untyped, typed := render(t, false), render(t, true)
-	// Every transcript row reaches the request alongside the standing frame.
-	if len(untyped) <= len(workerCoordinatorTranscript(false)) {
-		t.Fatalf("untyped request has %d messages", len(untyped))
-	}
-	if len(typed) != len(untyped) {
-		t.Fatalf("typed rows changed the worker request from %d to %d messages", len(untyped), len(typed))
-	}
-	for i := range typed {
-		if typed[i] != untyped[i] {
-			t.Fatalf("typed rows changed request message %d:\ntyped   %s\nuntyped %s", i, typed[i], untyped[i])
+		render := func(t *testing.T, typed bool) []string {
+			t.Helper()
+			cfg := compaction.DefaultCompactionConfig()
+			svc, sqlStore, sess := stableTurnSession(t, cfg)
+			if workerChild {
+				child, err := sqlStore.Sessions.CreateChild(t.Context(), sess, api.SpawnChildRequest{
+					AgentType: "implementer",
+				})
+				testutil.FailErr(t, "create worker child session", err)
+				if !child.IsWorkerChild() {
+					t.Fatalf("expected worker child session, got parent=%q", child.ParentSessionID)
+				}
+				sess = child
+			}
+			testutil.FailErr(t, "append worker rows", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, workerCoordinatorTranscript(typed)...))
+			if typed {
+				persisted, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
+				testutil.FailErr(t, "read persisted worker rows", err)
+				if len(persisted) != 7 {
+					t.Fatalf("persisted rows = %d, want 7", len(persisted))
+				}
+				if persisted[0].Kind != api.MessageKindWorkerAssignment || persisted[5].Kind != api.MessageKindWorkerAssignment {
+					t.Fatalf("persisted assignment kinds = (%q, %q), want %q", persisted[0].Kind, persisted[5].Kind, api.MessageKindWorkerAssignment)
+				}
+				if persisted[3].Kind != api.MessageKindWorkerDecisionAnswer || persisted[3].WorkflowFeedback == nil ||
+					persisted[3].WorkflowFeedback.Answer != "strict" || persisted[3].WorkflowFeedback.ResolvedBy != "coordinator" {
+					t.Fatalf("persisted decision answer metadata lost: kind=%q feedback=%+v", persisted[3].Kind, persisted[3].WorkflowFeedback)
+				}
+			}
+			request := wireRequest{svc: svc, sess: sess, frame: "Standing instructions.", budgets: fixedBudgets{window: cfg.ModelContextWindow},
+				provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
+			_, wire := request.render(t)
+			return wire
+		}
+		untyped, typed := render(t, false), render(t, true)
+		// Every transcript row reaches the request alongside the standing frame.
+		if len(untyped) <= len(workerCoordinatorTranscript(false)) {
+			t.Fatalf("untyped request has %d messages", len(untyped))
+		}
+		if len(typed) != len(untyped) {
+			t.Fatalf("typed rows changed the worker request from %d to %d messages", len(untyped), len(typed))
+		}
+		for i := range typed {
+			if typed[i] != untyped[i] {
+				t.Fatalf("typed rows changed request message %d:\ntyped   %s\nuntyped %s", i, typed[i], untyped[i])
+			}
+		}
+		joined := strings.Join(typed, "\n")
+		for _, want := range []string{"Goal: tidy the parser", "Coordinator decision: strict", "Also cover the lexer"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("rendered worker wire request dropped retained content %q:\n%s", want, joined)
+			}
 		}
 	}
+
+	t.Run("worker_child_session", func(t *testing.T) { assertIdenticalWire(t, true) })
+	t.Run("root_session_control", func(t *testing.T) { assertIdenticalWire(t, false) })
 }

@@ -272,7 +272,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 // the destination must still hold the captured bytes (or still be absent),
 // and admitSources rechecks the inputs the bytes came from.
 func landPinnedBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, mode os.FileMode, final []byte, admitSources func() error) (landing, error) {
-	result, err := applyAgentStream(ctx, tctx, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: bytes.NewReader(final), Mode: newFileMode(mode),
+	result, err := applyAgentStream(ctx, tctx, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: bytes.NewReader(final), Mode: newEntryMode(mode),
 		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyRawBase(current, resolved.DisplayPath, pin.DiskSHA256); err != nil {
 				return err

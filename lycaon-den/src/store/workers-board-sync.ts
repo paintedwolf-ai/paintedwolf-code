@@ -60,12 +60,15 @@ export function boardWorkerForTask(
 function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
   const isLatestRound =
     !bw.latest_job_id?.trim() || bw.latest_job_id.trim() === row.id;
+  // A board read before the row's round began describes the round before it.
+  const boardIsBehind =
+    bw.round !== undefined && row.round !== undefined && bw.round < row.round;
   const next: WorkerTask = {
     ...row,
     worker_record_id: bw.worker_id?.trim() || row.worker_record_id,
     worker_name: bw.name?.trim() || row.worker_name,
     child_session_id: bw.child_session_id?.trim() || row.child_session_id,
-    ...(isLatestRound
+    ...(isLatestRound && !boardIsBehind
       ? {
           round: bw.round ?? row.round,
           result_handle: bw.result_handle?.trim() || row.result_handle,

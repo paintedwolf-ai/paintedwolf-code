@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -24,6 +25,24 @@ type stagedRedirect struct {
 func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if !publish {
 		err := o.output.Abandon(ctx)
+		if o.target != "" && !isNullRedirectTarget(o.target) {
+			if _, isProcSubst := o.output.(*procSubstStagedOutput); !isProcSubst {
+				errStream := o.frame.e.ports.Streams.Error
+				if errStream == nil {
+					errStream = o.errorStream
+				}
+				if errStream != nil {
+					_, stopped := o.frame.state.latch.Stop()
+					reason := o.frame.publish.ineligibilityReason()
+					if !stopped || reason != "" {
+						if reason == "" {
+							reason = "the command did not finish"
+						}
+						_, _ = fmt.Fprintf(errStream, "%s was not written because %s\n", visibleDiagnosticText(o.target), reason)
+					}
+				}
+			}
+		}
 		o.run.settle(ctx, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		return err
 	}

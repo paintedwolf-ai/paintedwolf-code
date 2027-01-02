@@ -74,7 +74,7 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
     let basis = Basis {
         build: build_id(),
         checkpoint: prepared.label().to_string(),
-        qualify_ms: opts.qualify.map(millis),
+        qualify_ms: opts.qualify.map(|d| d.as_secs_f64() * 1000.0),
         hardware: candidates.iter().map(|c| c.hardware_key()).collect(),
     };
     let dir = opts.cache_dir.as_deref();
@@ -87,7 +87,7 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
         match verdict.chosen.as_deref().map(str::parse::<DeviceChoice>) {
             None => return Err(no_capable_device(&verdict.measured)),
             Some(Ok(choice)) => {
-                if let Some(engine) = load_chosen(prepared, choice, opts, None) {
+                if let Some(engine) = load_chosen(prepared, choice, opts, None)? {
                     return Ok(engine);
                 }
                 eprintln!("bialy: {choice} no longer meets the requirement; measuring again");
@@ -108,7 +108,7 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
         Some((device, probe_ms)) => {
             let choice: DeviceChoice = device.parse()?;
             let recorded = probe_ms.map(|ms| Duration::from_secs_f64(ms / 1000.0));
-            match load_chosen(prepared, choice, opts, recorded) {
+            match load_chosen(prepared, choice, opts, recorded)? {
                 Some(engine) => Some(engine),
                 None => {
                     if let Some(m) = measured.iter_mut().find(|m| m.device == device) {
@@ -140,32 +140,40 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
 }
 
 /// Load `choice` in this process under the loading marker. Without a `measured` time the
-/// device is probed again and must still qualify.
+/// device is probed again and must still qualify. Head file failures propagate as `Err`
+/// instead of being recorded as device failures.
 fn load_chosen(
     prepared: &Prepared,
     choice: DeviceChoice,
     opts: &EngineOptions,
     measured: Option<Duration>,
-) -> Option<Engine> {
+) -> Result<Option<Engine>> {
     let marker = opts.cache_dir.as_deref().map(|d| d.join(LOADING_FILE));
     if let Some(marker) = &marker
         && let Err(e) = write_atomically(marker, choice.to_string().as_bytes())
     {
         eprintln!("bialy: loading marker not written: {e}");
     }
-    let engine = (|| {
-        let mut engine = Engine::on(prepared, choice, opts).ok()?;
+    let result = (|| -> Result<Option<Engine>> {
+        let base_opts = EngineOptions { heads: Vec::new(), ..opts.clone() };
+        let Ok(mut engine) = Engine::on(prepared, choice, &base_opts) else {
+            return Ok(None);
+        };
+        engine.load_heads(prepared, &opts.heads)?;
         let elapsed = match measured {
             Some(elapsed) => elapsed,
-            None => engine.probe().ok().filter(|t| qualifies(*t, opts.qualify))?,
+            None => match engine.probe().ok().filter(|t| qualifies(*t, opts.qualify)) {
+                Some(t) => t,
+                None => return Ok(None),
+            },
         };
         engine.record_probe(elapsed);
-        Some(engine)
+        Ok(Some(engine))
     })();
     if let Some(marker) = &marker {
         let _ = std::fs::remove_file(marker);
     }
-    engine
+    result
 }
 
 /// Measure every candidate but `excluded`, each stopping once it is slower than the requirement
@@ -197,9 +205,12 @@ fn measure(
         let started = Instant::now();
         let result = match &opts.probe_exe {
             Some(exe) => probe_in_child(exe, choice, opts, ceiling),
-            None => Engine::on(prepared, choice, opts)
-                .and_then(|e| e.probe_within(ceiling))
-                .map_err(|e| (MeasureFailureKind::DeviceUnavailable, e)),
+            None => {
+                let probe_opts = EngineOptions { heads: Vec::new(), ..opts.clone() };
+                Engine::on(prepared, choice, &probe_opts)
+                    .and_then(|e| e.probe_within(ceiling))
+                    .map_err(|e| (MeasureFailureKind::DeviceUnavailable, e))
+            }
         };
         match result {
             Ok(elapsed) => {
@@ -213,7 +224,7 @@ fn measure(
                 }
                 measured.push(Measured {
                     device,
-                    probe_ms: Some(millis(elapsed)),
+                    probe_ms: Some(elapsed.as_secs_f64() * 1000.0),
                     failure_kind: None,
                     error: None,
                 });
@@ -250,7 +261,9 @@ fn probe_in_child(
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
     if let Some(limit) = ceiling {
-        command.arg("--qualify-ms").arg(limit.as_millis().max(1).to_string());
+        command
+            .arg("--qualify-ms")
+            .arg(format!("{}", limit.as_secs_f64() * 1000.0));
     }
     if !opts.dtype.is_empty() {
         command.arg("--dtype").arg(&opts.dtype);
@@ -307,7 +320,7 @@ fn qualifies(elapsed: Duration, requirement: Option<Duration>) -> bool {
 }
 
 fn qualifies_ms(ms: f64, requirement: Option<Duration>) -> bool {
-    requirement.is_none_or(|limit| ms <= millis(limit))
+    requirement.is_none_or(|limit| ms <= limit.as_secs_f64() * 1000.0)
 }
 
 fn no_capable_device(measured: &[Measured]) -> Error {
@@ -432,10 +445,96 @@ mod tests {
         let verdict = read(&cache.join(VERDICT_FILE)).unwrap();
         assert!(verdict.chosen.is_none());
 
-        // The remembered refusal holds until something it was measured against changes.
-        assert!(matches!(auto(&opts).unwrap_err(), Error::NoCapableDevice { .. }));
-        let relaxed = EngineOptions { qualify: Some(Duration::from_millis(10)), ..opts };
+        // The remembered refusal holds until something it was measured against changes,
+        // even if the probe executable would now report a fast time.
+        let same_basis_fast = EngineOptions {
+            probe_exe: Some(fake_probe(&dir, r#"echo '{"probe_ms": 0.5}'"#)),
+            ..opts.clone()
+        };
+        assert!(matches!(auto(&same_basis_fast).unwrap_err(), Error::NoCapableDevice { .. }));
+
+        // Changing the requirement invalidates the cached refusal and succeeds.
+        let relaxed = EngineOptions { qualify: Some(Duration::from_secs(10)), ..same_basis_fast };
         assert!(auto(&relaxed).is_ok());
+
+        // Cached success is reused without invoking the child probe again.
+        let cached_ok = EngineOptions {
+            probe_exe: Some(fake_probe(&dir, "exit 99")),
+            ..relaxed
+        };
+        assert!(auto(&cached_ok).is_ok());
+    }
+
+    #[test]
+    fn missing_head_is_not_saved_as_device_failure() {
+        let dir = scratch_dir("select-head-err");
+        write_tiny_checkpoint(&dir);
+        let cache = dir.join("cache");
+        let missing_head = dir.join("missing.safetensors");
+        let mut opts = options(&dir, &cache, Some(Duration::from_secs(60)));
+        opts.heads = vec![("turn-load".into(), missing_head)];
+        let err = auto(&opts).unwrap_err();
+        assert!(
+            !matches!(err, Error::NoCapableDevice { .. }),
+            "head failure must not become NoCapableDevice: {err}"
+        );
+        assert!(
+            !cache.join(VERDICT_FILE).exists(),
+            "head failure must not write a device verdict"
+        );
+
+        // With the head fixed (no missing head), the same cache starts cleanly.
+        opts.heads.clear();
+        assert!(auto(&opts).is_ok());
+    }
+
+    #[test]
+    fn probe_in_child_passes_exact_fractional_ceiling() {
+        let dir = scratch_dir("select-frac-ceiling");
+        write_tiny_checkpoint(&dir);
+        let captured = dir.join("captured-limit.txt");
+        let script = format!(
+            r#"prev=""
+for a in "$@"; do
+  if [ "$prev" = "--qualify-ms" ]; then echo "$a" > "{}"; fi
+  prev="$a"
+done
+echo '{{"probe_ms": 5.4}}'"#,
+            captured.display()
+        );
+        let opts = options(&dir, &dir.join("cache"), Some(Duration::from_secs(10)));
+        let exe = fake_probe(&dir, &script);
+        let got = probe_in_child(&exe, DeviceChoice::Cpu, &opts, Some(Duration::from_micros(5800)))
+            .unwrap();
+        assert!((got.as_secs_f64() * 1000.0 - 5.4).abs() < 1e-3);
+        let arg = std::fs::read_to_string(&captured).unwrap();
+        assert_eq!(arg.trim(), "5.8", "child must receive exact fractional limit 5.8");
+    }
+
+    #[test]
+    fn fastest_eligible_candidate_wins_in_both_orders() {
+        let dir = scratch_dir("select-fastest-order");
+        write_tiny_checkpoint(&dir);
+        let prepared = Prepared::read(&dir).unwrap();
+        for (first, second) in [(9.0_f64, 5.0_f64), (5.0_f64, 9.0_f64)] {
+            let counter = dir.join(format!("call-{first}-{second}.txt"));
+            let script = format!(
+                r#"if [ ! -f "{0}" ]; then
+  echo 1 > "{0}"
+  echo '{{"probe_ms": {1}}}'
+else
+  echo '{{"probe_ms": {2}}}'
+fi"#,
+                counter.display(),
+                first,
+                second
+            );
+            let mut opts = options(&dir, &dir.join(format!("c-{first}-{second}")), None);
+            opts.probe_exe = Some(fake_probe(&dir, &script));
+            let engine =
+                choose_from(&prepared, &opts, &[DeviceChoice::Cpu, DeviceChoice::Cpu]).unwrap();
+            assert_eq!(engine.identity().probe_ms, Some(5.0));
+        }
     }
 
     #[test]
@@ -501,6 +600,21 @@ mod tests {
         assert_ne!(verdict.chosen.as_deref(), Some(device.as_str()));
         assert_eq!(next.is_ok(), verdict.chosen.is_some());
         assert!(!cache.join(LOADING_FILE).exists());
+    }
+
+    #[test]
+    fn sub_tenth_over_limit_is_refused_without_rounding() {
+        let dir = scratch_dir("select-exact-limit");
+        write_tiny_checkpoint(&dir);
+        let cache = dir.join("cache");
+        let mut opts = options(&dir, &cache, Some(Duration::from_millis(5)));
+        opts.probe_exe = Some(fake_probe(&dir, r#"echo '{"probe_ms": 5.04}'"#));
+        let err = auto(&opts).unwrap_err();
+        assert!(matches!(err, Error::NoCapableDevice { .. }), "{err}");
+
+        opts.cache_dir = Some(dir.join("cache-at-limit"));
+        opts.probe_exe = Some(fake_probe(&dir, r#"echo '{"probe_ms": 5.0}'"#));
+        assert!(auto(&opts).is_ok());
     }
 
     #[test]

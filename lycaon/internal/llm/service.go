@@ -144,10 +144,45 @@ func (s *Service) ResetPlanes() {
 	providerwire.ClearCommittedHistoryBoundaries()
 }
 
+// ErrProviderNotFound reports that a provider instance does not exist.
+var ErrProviderNotFound = errors.New("provider not found")
+
 // PutProvider replaces one provider atomically.
 func (s *Service) PutProvider(ctx context.Context, entry ProviderEntry) error {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
+	return s.putProviderLocked(ctx, entry)
+}
+
+// UpdateProvider reads the current catalog and stored local entry under the
+// service mutation lock, applies mutate, and persists the result atomically.
+func (s *Service) UpdateProvider(
+	ctx context.Context,
+	id string,
+	mutate func(existing CatalogEntry, stored *ProviderEntry) (ProviderEntry, error),
+) error {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	existing, ok := s.Catalog.Get(id)
+	if !ok {
+		return ErrProviderNotFound
+	}
+	stored, hasStored, err := s.Catalog.StoredEntry(id)
+	if err != nil {
+		return err
+	}
+	var storedPtr *ProviderEntry
+	if hasStored {
+		storedPtr = &stored
+	}
+	entry, err := mutate(existing, storedPtr)
+	if err != nil {
+		return err
+	}
+	return s.putProviderLocked(ctx, entry)
+}
+
+func (s *Service) putProviderLocked(ctx context.Context, entry ProviderEntry) error {
 	previous, existed := s.Catalog.Get(entry.ID)
 	if err := s.Catalog.Put(entry); err != nil {
 		return err
@@ -170,7 +205,7 @@ func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, desti
 	if err != nil || existing == nil || existing.SecretScreenTrust == destination {
 		return false, err
 	}
-	entry := providerEntryOf(*existing)
+	entry := ProviderEntryOf(*existing)
 	entry.SecretScreenTrust = destination
 	entry.SecretScreenTrustOperation = strings.TrimSpace(operationID)
 	if err := s.PutProvider(ctx, entry); err != nil {
@@ -190,7 +225,7 @@ func (s *Service) WithdrawProviderSecretTrust(ctx context.Context, providerID, d
 	if operationID = strings.TrimSpace(operationID); operationID != "" && existing.SecretScreenTrustOperation != operationID {
 		return false, nil
 	}
-	entry := providerEntryOf(*existing)
+	entry := ProviderEntryOf(*existing)
 	entry.SecretScreenTrust = ""
 	entry.SecretScreenTrustOperation = ""
 	if err := s.PutProvider(ctx, entry); err != nil {
@@ -217,17 +252,26 @@ func (s *Service) providerForTrust(providerID, destination string) (*CatalogEntr
 	return &existing, nil
 }
 
-// providerEntryOf projects a resolved catalog entry back onto the local
+// ProviderEntryOf projects a resolved catalog entry back onto the local
 // instance shape PutProvider stores.
-func providerEntryOf(e CatalogEntry) ProviderEntry {
+func ProviderEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
-		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
-		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
-		Models: append([]modelinfo.Entry(nil), e.Models...), LocalFree: e.LocalFree, MaxConcurrentRequests: e.MaxConcurrentRequests,
-		SecretScreenTrust: e.SecretScreenTrust, SecretScreenTrustOperation: e.SecretScreenTrustOperation,
-		Platforms:                   append([]string(nil), e.Platforms...),
+		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.LocalEndpointStyle,
+		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.LocalAmbientAuth,
+		Models: modelinfo.CloneEntries(e.Models), LocalFree: e.LocalFreeSet,
+		MaxConcurrentRequests:       cloneIntPtr(e.MaxConcurrentRequests),
+		SecretScreenTrust:           e.SecretScreenTrust,
+		SecretScreenTrustOperation:  e.SecretScreenTrustOperation,
+		Platforms:                   append([]string(nil), e.LocalPlatforms...),
+		HTTPRetryProfile:            e.HTTPRetryProfile,
 		RejectionReasons:            e.LocalRejectionReasons(),
 		AdaptiveOrchestrationEffort: e.LocalAdaptiveOrchestrationEffort,
+		PromptCacheProfile:          e.PromptCacheProfile,
+		ToolCallRejectionProfile:    e.ToolCallRejectionProfile,
+		ModelIDNamespaceOverride:    e.ModelIDNamespaceOverride,
+	}
+	if e.ReasoningWireOverride {
+		entry.ReasoningWire = e.ReasoningWire
 	}
 	if e.HTTPRetryOverride {
 		retry := e.HTTPRetry.Clone()
@@ -317,21 +361,7 @@ func (s *Service) restoreProvider(id string, entry CatalogEntry, existed bool) e
 		_, err := s.Catalog.Remove(id)
 		return err
 	}
-	requires := entry.RequiresAPIKey
-	var httpRetryOverride *providerretry.ProviderHTTPRetry
-	if entry.HTTPRetryOverride {
-		cloned := entry.HTTPRetry.Clone()
-		httpRetryOverride = &cloned
-	}
-	return s.Catalog.Put(ProviderEntry{
-		ID: entry.ID, Kind: entry.Kind, Label: entry.Label, BaseURL: entry.BaseURL,
-		EndpointStyle: entry.EndpointStyle, APIKeyEnv: entry.APIKeyEnv,
-		RequiresAPIKey: &requires, AmbientAuth: entry.AmbientAuth,
-		Models: entry.Models, LocalFree: entry.LocalFree, MaxConcurrentRequests: entry.MaxConcurrentRequests,
-		Platforms: entry.Platforms, HTTPRetryOverride: httpRetryOverride,
-		RejectionReasons:            entry.LocalRejectionReasons(),
-		AdaptiveOrchestrationEffort: entry.LocalAdaptiveOrchestrationEffort,
-	})
+	return s.Catalog.Put(ProviderEntryOf(entry))
 }
 
 func mutationRollbackError(action string, cause, rollback error) error {

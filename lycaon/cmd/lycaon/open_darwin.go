@@ -26,4 +26,4 @@ func startApp(ctx context.Context) (appStart, error) {
 type unownedStart struct{}
 
 func (unownedStart) Exited() <-chan error { return nil }
-func (unownedStart) Stop()                {}
+func (unownedStart) Stop() bool           { return false }

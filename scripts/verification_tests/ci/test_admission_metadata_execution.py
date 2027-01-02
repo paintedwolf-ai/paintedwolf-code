@@ -72,8 +72,15 @@ class NixBunIdentityTests(unittest.TestCase):
         self.root = Path(temporary.name)
         for directory in ('packaging/nix', 'lycaon-den'):
             (self.root / directory).mkdir(parents=True)
-        self.lock = b'locked packages\n'
-        self.expression = b'generated packages\n'
+        self.lock = (b'{\n  "lockfileVersion": 1,\n  "packages": {\n'
+                     b'    "scoped": ["@scope/scoped@1.0.0", "", { "bin": { "s": "s.js", }, }, "sha512-one=="],\n'
+                     b'    "plain": ["plain@2.0.0", "", {}, "sha512-two=="],\n'
+                     b'    "scoped/plain": ["plain@2.0.0", "", {}, "sha512-two=="],\n  }\n}\n')
+        self.expression = (b'{\n  fetchurl,\n  ...\n}:\n{\n'
+                           b'  "@scope/scoped@1.0.0" = fetchurl {\n    url = "https://registry.example/scoped.tgz";\n'
+                           b'    hash = "sha512-one==";\n  };\n'
+                           b'  "plain@2.0.0" = fetchurl {\n    url = "https://registry.example/plain.tgz";\n'
+                           b'    hash = "sha512-two==";\n  };\n}\n')
         self.revision = 'a' * 40
         (self.root / 'lycaon-den/bun.lock').write_bytes(self.lock)
         (self.root / 'packaging/nix/bun.nix').write_bytes(self.expression)
@@ -103,6 +110,18 @@ class NixBunIdentityTests(unittest.TestCase):
                     admission_metadata.require_nix_bun(self.root)
                 self.identity[field] = saved
                 self.publish()
+
+    def test_a_fresh_hash_does_not_hide_an_expression_for_other_packages(self):
+        for old, new, named in ((b'plain@2.0.0', b'plain@2.1.0', 'plain@2.1.0'),
+                                (b'sha512-one==', b'sha512-new==', '@scope/scoped@1.0.0')):
+            with self.subTest(named):
+                lock = self.lock.replace(old, new)
+                (self.root / 'lycaon-den/bun.lock').write_bytes(lock)
+                self.identity['source_sha256'] = hashlib.sha256(lock).hexdigest()
+                self.publish()
+                with self.assertRaisesRegex(ValueError, named) as refused:
+                    admission_metadata.require_nix_bun(self.root)
+                self.assertIn('codegen:dependency-inventory -- --nix-bun', str(refused.exception))
 
     def test_planner_refuses_stale_inputs_before_matrix_selection(self):
         self.identity['source_sha256'] = 'outdated'

@@ -260,4 +260,29 @@ describe("searchHitDisplay", () => {
     expect(searchHitToNavTarget(unknownWithSession).sessionId).toBe("s1");
     expect(searchHitToNavTarget(unknownWithoutSession).sessionId).toBeUndefined();
   });
+
+  it("labels chat-kind hits without a session as Open when they open a file or link", () => {
+    const fileBacked = searchHitDisplay({
+      hit_id: "msg-file",
+      hit_kind: "message",
+      source: "message",
+      project_id: "p1",
+      path: "src/main.ts",
+      line: 14,
+      title: "Referenced file",
+    });
+    expect(fileBacked.openIntent).toBe("open");
+    expect(fileBacked.openLabel).toBe("Open");
+
+    const linkBacked = searchHitDisplay({
+      hit_id: "tool-url",
+      hit_kind: "tool",
+      source: "tool",
+      project_id: "p1",
+      url: "https://example.com/docs",
+      title: "Docs link",
+    });
+    expect(linkBacked.openIntent).toBe("open");
+    expect(linkBacked.openLabel).toBe("Open");
+  });
 });

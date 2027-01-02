@@ -1,6 +1,9 @@
 package prompts
 
 import (
+	"errors"
+	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,60 +15,87 @@ import (
 	"github.com/lycaon/lycaon/internal/promptunit"
 )
 
-// sandboxConfinementPartial is the partial an agent's own system prompt
-// template includes when it carries sandbox-confinement guidance.
-const sandboxConfinementPartial = "partials/sandbox-confinement.md"
-
-// CommandGuidanceFactKeys lists every structured fact branched on by the
-// command schema and prompt guidance templates.
-func CommandGuidanceFactKeys() []string {
-	return []string{
-		"command_external_hidden",
-		"command_external_shown",
-		"command_on_floor",
-		"is_coordinator",
-		"platform_os",
-		"private_tmp_programs",
-		"profile_command_external_exec",
-		"profile_command_mutation",
-		"profile_command_network_egress",
-		"profile_has_capture_page",
-		"profile_has_command",
-		"profile_has_command_output",
-		"profile_has_command_stop",
-		"profile_has_python",
-		"profile_has_terminal_open",
-		"profile_has_terminal_send",
-		"profile_has_verify",
-		"profile_has_wait",
-		"profile_can_park_command",
-		"profile_mutation_capable",
-		"project_dir",
-		"reviews_confined_writes",
-		"root_count",
-		"runner_direct_ip_tools",
-		"runner_inline_wait_seconds",
-		"runner_local_listen_tools",
-		"runner_loopback_connect_tools",
-		"runner_park_seconds",
-		"runner_socket_tools",
-		"runner_write_root_tools",
-		"session_scratch_dir",
-		"tool_profile",
-		"workspace_roots",
-	}
+// commandGuidancePartials are the partials that carry command guidance. The
+// snapshot lists those that the prompt's own templates include.
+var commandGuidancePartials = []string{
+	"partials/command-surface.md",
+	"partials/temporary-storage.md",
+	"partials/sandbox-confinement.md",
+	"partials/capability-request-grammar.md",
 }
 
-// ExtractCommandGuidanceFacts returns a map containing the structured facts
-// from vars that command guidance templates branch on.
-func ExtractCommandGuidanceFacts(vars map[string]any) map[string]any {
-	out := make(map[string]any, len(CommandGuidanceFactKeys()))
-	for _, k := range CommandGuidanceFactKeys() {
-		if v, ok := vars[k]; ok {
-			out[k] = v
+// commandRoutes are the reach marks by which a prompt unit attaches to
+// running commands.
+var commandRoutes = map[string]bool{
+	"command": true, "command_mutation": true, "verify": true, "terminal_open": true,
+}
+
+// commandGuidanceContextFacts are recorded for the reader of a snapshot, whether
+// or not a template refers to them.
+var commandGuidanceContextFacts = []string{
+	"command_external_shown",
+	"command_on_floor",
+	"is_coordinator",
+	"platform_os",
+	"profile_has_python",
+	"profile_mutation_capable",
+	"project_dir",
+	"tool_profile",
+	"workspace_roots",
+}
+
+// CommandGuidanceFactKeys lists the facts a snapshot records: the context
+// facts, and every fact that the command guidance partials and the units
+// attached to a command route refer to, in any branch and through any include.
+// A member of a nested family is named by its selector, such as can_run.git.
+// The command schema is not a template and refers to none. An error names a
+// template that could not be read; the list then holds the facts of the rest.
+func CommandGuidanceFactKeys() ([]string, error) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		return commandGuidanceContextFacts, err
+	}
+	catalog, err := UnitCatalogFor(eff)
+	errs := []error{err}
+	// A partial that the catalog does not hold is an error only for a template
+	// that includes it.
+	refs := slices.DeleteFunc(slices.Clone(commandGuidancePartials), func(ref string) bool {
+		_, held := TemplateUnitID(eff, ref)
+		return !held
+	})
+	for _, unit := range catalog.Units() {
+		if unit.AttachedTo(commandRoutes) {
+			refs = append(refs, unit.Ref+".md")
 		}
 	}
-	return out
+	keys := map[string]bool{}
+	for _, key := range commandGuidanceContextFacts {
+		keys[key] = true
+	}
+	for _, ref := range refs {
+		read, err := readGuidanceTemplate(eff, ref)
+		maps.Copy(keys, read.facts)
+		errs = append(errs, err)
+	}
+	return slices.Sorted(maps.Keys(keys)), errors.Join(errs...)
+}
+
+// ExtractCommandGuidanceFacts returns the facts of CommandGuidanceFactKeys that
+// vars holds, with the error of that list.
+func ExtractCommandGuidanceFacts(vars map[string]any) (map[string]any, error) {
+	keys, err := CommandGuidanceFactKeys()
+	out := make(map[string]any, len(keys))
+	for _, key := range keys {
+		if v, ok := vars[key]; ok {
+			out[key] = v
+			continue
+		}
+		family, member, nested := strings.Cut(key, ".")
+		if members, ok := vars[family].(map[string]bool); nested && ok {
+			out[key] = members[member]
+		}
+	}
+	return out, err
 }
 
 // CommandGuidanceSnapshotInput carries the request facts command-guidance
@@ -80,13 +110,14 @@ type CommandGuidanceSnapshotInput struct {
 
 // BuildCommandGuidanceSnapshot computes the rendered command-guidance
 // template/partial/unit list and structured fact map for a request's Reader.
-func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput) ([]string, map[string]any) {
+// The units are those the prompt itself selects, and the partials those its
+// agent template and units include. An error names a template that could not
+// be read; the list then holds what could.
+func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput) ([]string, map[string]any, error) {
 	if !reader.Valid() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	offered := reader.Offered()
-	deferred := reader.Requestable()
-	isCoordinator := reader.Selection().Host == promptunit.HostCoordinator
 	vars := AgentPromptSurfaceTemplateVars(AgentPromptSurface{
 		SessionScratchDir:     strings.TrimSpace(in.SessionScratchDir),
 		Posture:               in.Posture,
@@ -97,74 +128,103 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	if merged, mergeErr := Vars(reader, vars); mergeErr == nil {
 		vars = merged
 	}
-
-	hasCommandOffered := slices.Contains(offered, "command")
-	hasCommandAny := hasCommandOffered || slices.Contains(deferred, "command")
-	cmdMutation, _ := vars["profile_command_mutation"].(bool)
-	hasVerify, _ := vars["profile_has_verify"].(bool)
-	hasTerminal, _ := vars["profile_has_terminal_open"].(bool)
+	facts, factsErr := ExtractCommandGuidanceFacts(vars)
 
 	var templates []string
-	if hasCommandOffered {
+	hasCommand := slices.Contains(offered, "command")
+	if hasCommand {
 		templates = append(templates, "tools/schemas/command.yaml")
 	}
-	if hasCommandAny {
-		if !isCoordinator {
-			templates = append(templates, "partials/command-surface.md")
-		}
-		templates = append(templates, "partials/temporary-storage.md")
-	}
-	if agentTemplateIncludes(in.AgentType, sandboxConfinementPartial) {
-		templates = append(templates, sandboxConfinementPartial)
-	}
-	if isCoordinator && (cmdMutation || hasVerify || hasTerminal) {
-		templates = append(templates, "units/coordinator-host-runner.md")
-	}
-	if (cmdMutation || hasTerminal) && (hasCommandOffered || hasTerminal) {
-		templates = append(templates, "units/secure-by-default-run.md")
-	}
-	if (cmdMutation || hasVerify || hasTerminal) && (hasCommandOffered || hasVerify || hasTerminal) {
-		templates = append(templates, "units/runner-operating-procedure.md", "partials/capability-request-grammar.md")
-	}
-	return templates, ExtractCommandGuidanceFacts(vars)
-}
+	hasCommand = hasCommand || slices.Contains(reader.Requestable(), "command")
 
-// agentTemplateIncludes reports whether agentType's system prompt template
-// includes ref in any branch. An agent the catalog does not know, or one with
-// no template, includes nothing.
-func agentTemplateIncludes(agentType, ref string) bool {
-	profile, ok := agentdef.ProfileFor(strings.TrimSpace(agentType))
-	if !ok || strings.TrimSpace(profile.SystemPromptTemplate) == "" {
-		return false
-	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		return false
+		return templates, facts, errors.Join(factsErr, err)
 	}
-	_, unit, ok := ResolveCatalogTemplateUnit(eff, profile.SystemPromptTemplate)
-	if !ok {
-		return false
-	}
-	tree, err := pongoplain.ParseTemplateTree(string(unit.Content))
+	catalog, err := UnitCatalogFor(eff)
 	if err != nil {
-		return false
+		return templates, facts, errors.Join(factsErr, err)
 	}
-	return templateNodesInclude(tree.Nodes, ref)
-}
-
-func templateNodesInclude(nodes []*pongoplain.TemplateNode, ref string) bool {
-	for _, n := range nodes {
-		if n.Kind == pongoplain.NodeInclude && n.IncludeRef == ref {
-			return true
+	var roots []string
+	agent := strings.TrimSpace(in.AgentType)
+	if agent == "" && reader.Selection().Host == promptunit.HostCoordinator {
+		agent = CoordinatorProfileID
+	}
+	if profile, ok := agentdef.ProfileFor(agent); ok {
+		if ref := strings.TrimSpace(profile.SystemPromptTemplate); ref != "" {
+			roots = append(roots, ref)
 		}
-		for _, br := range n.Branches {
-			if templateNodesInclude(br.Body, ref) {
-				return true
+	}
+	rendered := catalog.Rendered(reader.Selection())
+	var units []string
+	for _, slot := range promptunit.Slots() {
+		for _, unit := range rendered[slot] {
+			if unit.AttachedTo(commandRoutes) {
+				units = append(units, unit.Ref+".md")
 			}
 		}
-		if templateNodesInclude(n.Body, ref) || templateNodesInclude(n.EmptyBody, ref) {
-			return true
+	}
+	included := map[string]bool{}
+	errs := []error{factsErr}
+	for _, ref := range append(roots, units...) {
+		read, err := readGuidanceTemplate(eff, ref)
+		maps.Copy(included, read.includes)
+		errs = append(errs, err)
+	}
+	for _, partial := range commandGuidancePartials {
+		commandOnly := partial == "partials/command-surface.md" || partial == "partials/temporary-storage.md"
+		if included[partial] && (hasCommand || !commandOnly) {
+			templates = append(templates, partial)
 		}
 	}
-	return false
+	return append(templates, units...), facts, errors.Join(errs...)
+}
+
+// guidanceTemplate is what a template reads, in any branch and at any depth of
+// include.
+type guidanceTemplate struct {
+	includes map[string]bool
+	facts    map[string]bool
+}
+
+// guidanceTemplates keeps the reads of a template per catalog revision, since a
+// snapshot is taken for every request.
+var guidanceTemplates pathCache[guidanceTemplate]
+
+func readGuidanceTemplate(eff *extpacks.EffectiveCatalog, ref string) (guidanceTemplate, error) {
+	return guidanceTemplates.get(eff.Revision+"\x00"+ref, func(string) (guidanceTemplate, error) {
+		read := guidanceTemplate{includes: map[string]bool{}, facts: map[string]bool{}}
+		return read, read.collect(eff, ref)
+	})
+}
+
+func (g guidanceTemplate) collect(eff *extpacks.EffectiveCatalog, ref string) error {
+	source, err := PromptLayers{Catalog: eff}.readBundled(ref)
+	if err != nil {
+		return fmt.Errorf("command guidance template %q: %w", ref, err)
+	}
+	tree, err := pongoplain.ParseTemplateTree(string(source))
+	if err != nil {
+		return fmt.Errorf("command guidance template %q: %w", ref, err)
+	}
+	for _, fact := range pongoplain.VariableReferences(string(source)) {
+		g.facts[fact] = true
+	}
+	var errs []error
+	var walk func([]*pongoplain.TemplateNode)
+	walk = func(nodes []*pongoplain.TemplateNode) {
+		for _, n := range nodes {
+			if n.Kind == pongoplain.NodeInclude && !g.includes[n.IncludeRef] {
+				g.includes[n.IncludeRef] = true
+				errs = append(errs, g.collect(eff, n.IncludeRef))
+			}
+			for _, br := range n.Branches {
+				walk(br.Body)
+			}
+			walk(n.Body)
+			walk(n.EmptyBody)
+		}
+	}
+	walk(tree.Nodes)
+	return errors.Join(errs...)
 }

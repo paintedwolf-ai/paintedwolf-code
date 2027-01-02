@@ -228,8 +228,8 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	if checker, ok := invocations.(invocationTerminalChecker); ok && checker != nil {
 		mgr.SetInvocationTerminalCheck(checker.AllToolCallsEnded)
 	}
-	mgr.Authority.SetToolApprovalTerminalHook(func(chatSessionID, grantKey string, _ hitl.DecisionStatus) {
-		toolApprovalRT.ClearPending(chatSessionID, grantKey)
+	mgr.Authority.SetToolApprovalTerminalHook(func(chatSessionID, grantKey, checkpointID string, _ api.CheckpointStatus) {
+		toolApprovalRT.ClearPending(chatSessionID, grantKey, checkpointID)
 	})
 	mgr.Authority.SetToolApprovalRestoreHook(func(row hitl.StoredCheckpoint) {
 		chat, _ := row.Payload["coalesce_chat"].(string)

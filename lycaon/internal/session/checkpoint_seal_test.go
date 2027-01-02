@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -139,6 +138,15 @@ func TestPrimaryMutationCapturesPreTurnBytesIntoTheOpenAnchor(t *testing.T) {
 func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
 	ctx := context.Background()
+	sess, err := repositories.Sessions.Get(ctx, sessionID)
+	testutil.FailErr(t, "load session", err)
+	roots, err := mgr.Workspace.Roots(ctx, sess)
+	testutil.FailErr(t, "list attached project roots", err)
+	if len(roots) == 0 || strings.TrimSpace(roots[0].ID) == "" {
+		t.Fatalf("expected attached project root for session %q, got %+v", sessionID, roots)
+	}
+	attachedRootID := roots[0].ID
+
 	testutil.FailErr(t, "seed files", func() error {
 		if err := os.WriteFile(filepath.Join(dir, "foo.go"), []byte("before"), 0o644); err != nil {
 			return err
@@ -146,21 +154,52 @@ func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 		return os.WriteFile(filepath.Join(dir, "notes.md"), []byte("notes"), 0o644)
 	}())
 
-	_, err := mgr.Submissions.Prompt(ctx, sessionID, "hello")
+	_, err = mgr.Submissions.Prompt(ctx, sessionID, "hello")
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-alpha", "foo.go")
+	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, attachedRootID, "foo.go")
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "notes.md")
 
 	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
-	if entry := man.Paths["foo.go"]; entry.RootID != "root-alpha" {
-		t.Fatalf("foo.go root id = %q, want root-alpha", entry.RootID)
+	if man.Truncated {
+		t.Fatal("attached project root mutation must not mark the checkpoint incomplete")
 	}
-	if entry := man.Paths["notes.md"]; entry.RootID != "" {
-		t.Fatalf("notes.md root id = %q, want empty for a session artifact", entry.RootID)
+	entry, ok := man.Paths[attachedRootID+"\x00foo.go"]
+	if !ok {
+		t.Fatalf("checkpoint missing foo.go under root %q; paths = %v", attachedRootID, man.Paths)
+	}
+	if entry.RootID != attachedRootID {
+		t.Fatalf("foo.go root id = %q, want %q", entry.RootID, attachedRootID)
+	}
+	if entry, ok := man.Paths["notes.md"]; !ok || entry.RootID != "" {
+		t.Fatalf("notes.md entry = (%+v, %v), want present with empty root for a session artifact", entry, ok)
+	}
+}
+
+// An unattached project root ID cannot be resolved safely and marks the
+// checkpoint incomplete instead of recording a bogus root identity.
+func TestPrimaryMutationWithUnknownRootMarksCheckpointIncomplete(t *testing.T) {
+	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
+	ctx := context.Background()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "foo.go"), []byte("before"), 0o644))
+
+	_, err := mgr.Submissions.Prompt(ctx, sessionID, "hello")
+	testutil.FailErr(t, "prompt", err)
+	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
+
+	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-unattached", "foo.go")
+
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
+	man, err := store.Load(t.Context(), sessionID, anchor)
+	testutil.FailErr(t, "load checkpoint", err)
+	if !man.Truncated {
+		t.Fatal("unknown project root must mark the checkpoint incomplete")
+	}
+	if len(man.Paths) != 0 {
+		t.Fatalf("unknown project root must not record any paths; paths = %v", man.Paths)
 	}
 }
 
@@ -345,7 +384,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 		t.Fatal("a terminal plan with all other gates satisfied must reach the synthesis surface")
 	}
 
-	assertUniverseCoversRuntimeImplementSurfaces(t)
+	proseFinishSurfaces := loadDeclaredProseFinishSurfaces(t)
 
 	var fired []string
 	for _, surfaceID := range implementSurfaceUniverse {
@@ -357,15 +396,27 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 
 		_, block := rejectCloseout(t, mgr, sess, surfaceID)
 
-		reachableWhileOpen := guard.SurfaceFinishesWithUserProse(surfaceID) &&
+		reachableWhileOpen := proseFinishSurfaces[surfaceID] &&
 			surfaceID != spawn.SurfaceImplementSynthesis
 		if block != reachableWhileOpen {
-			t.Fatalf("surface %q: closeout push fired=%v, want %v (prose-closeout=%v, synthesis-excluded=%v)",
+			t.Fatalf("surface %q (open plan): closeout push fired=%v, want %v (declared prose_finish=%v, synthesis-excluded=%v)",
 				surfaceID, block, reachableWhileOpen,
-				guard.SurfaceFinishesWithUserProse(surfaceID), surfaceID == spawn.SurfaceImplementSynthesis)
+				proseFinishSurfaces[surfaceID], surfaceID == spawn.SurfaceImplementSynthesis)
 		}
 		if block {
 			fired = append(fired, surfaceID)
+		}
+
+		// With all progress rows terminal, the open-plan closeout push must not fire.
+		mgrDone, sessDone, _ := newSynthesisDelayManager(t)
+		seeded := progresstest.SeedRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
+			progress.RowSpec{Label: "survey", State: "done"},
+			progress.RowSpec{Label: "review"},
+		)
+		progresstest.UpdateRows(t, mgrDone.RewindRuntime.Progress, sessDone.ID,
+			progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+		if _, terminalBlock := rejectCloseout(t, mgrDone, sessDone, surfaceID); terminalBlock {
+			t.Fatalf("surface %q (terminal plan): closeout push fired unexpectedly", surfaceID)
 		}
 	}
 
@@ -374,26 +425,33 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	}
 }
 
-// assertUniverseCoversRuntimeImplementSurfaces keeps the fixture aligned with runtime surfaces.
-func assertUniverseCoversRuntimeImplementSurfaces(t *testing.T) {
+// loadDeclaredProseFinishSurfaces keeps the fixture aligned with runtime surfaces
+// and returns the declared prose_finish flag for each implement surface directly
+// from coordinator-surfaces.yaml without reusing the production guard helper.
+func loadDeclaredProseFinishSurfaces(t *testing.T) map[string]bool {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "host", "coordinator-surfaces.yaml"))
 	testutil.FailErr(t, "read coordinator-surfaces.yaml", err)
-	var doc map[string]any
+	var doc map[string]struct {
+		ProseFinish bool `yaml:"prose_finish"`
+	}
 	testutil.FailErr(t, "parse coordinator-surfaces.yaml", yaml.Unmarshal(data, &doc))
 
 	known := make(map[string]struct{}, len(implementSurfaceUniverse))
 	for _, s := range implementSurfaceUniverse {
 		known[s] = struct{}{}
 	}
-	for key := range doc {
+	proseFinish := make(map[string]bool, len(implementSurfaceUniverse))
+	for key, spec := range doc {
 		if !strings.HasPrefix(key, "implement_") {
 			continue
 		}
 		if _, ok := known[key]; !ok {
 			t.Fatalf("coordinator-surfaces.yaml defines implement surface %q not in implementSurfaceUniverse — add it so the closeout-push contract covers it", key)
 		}
+		proseFinish[key] = spec.ProseFinish
 	}
+	return proseFinish
 }
 
 type cancelableCompactionSummary struct{ started chan struct{} }

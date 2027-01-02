@@ -262,3 +262,7 @@ diagnostics:
     pip subcommand {{ requested }} is unsupported in the read-only Portable Python image; supported read-only forms are: list, list --format=json, show NAME, freeze, help.
   database_limit: >-
     The statement reached its limit of {% if seconds %}{{ seconds }} seconds{% else %}{{ instructions }} SQLite instructions{% endif %}. Each statement has its own limit{% if seconds %}, and its time runs until its last row is read{% endif %}.
+  changes_not_saved: >-
+    The program ended, but {% if saved %}not all{% else %}none{% endif %} of its file changes were saved{% if reason %}: {{ reason }}{% else %}, because its access to the session databases had ended or could not be closed{% endif %}.{% if unsaved %} Not saved: {{ unsaved }}.{% endif %}{% if saved %} Saved: {{ saved }}.{% endif %}
+  database_reply_limit: >-
+    {% if run %}With this answer the program would read more than {{ mebibytes }} MiB from session databases, the most one run may read.{% else %}This answer is larger than {{ mebibytes }} MiB, the most a session database may return at once.{% endif %} A query can select fewer rows or columns.

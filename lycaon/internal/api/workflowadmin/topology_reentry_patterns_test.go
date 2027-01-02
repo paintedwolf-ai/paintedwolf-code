@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
@@ -125,24 +127,37 @@ func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID 
 }
 
 type hookRecordTopology struct {
-	inner        *workflowphases.Service
-	beforeRecord func(ctx context.Context, runID string)
+	inner           *workflowphases.Service
+	beforeRecord    func(ctx context.Context, runID string)
+	afterRecord     func(ctx context.Context, runID string)
+	mu              sync.Mutex
+	advanceEntryIDs []int64
 }
 
 func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
 	if h.beforeRecord != nil {
 		h.beforeRecord(ctx, runID)
 	}
-	return h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
+	err := h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
+	if err == nil && h.afterRecord != nil {
+		h.afterRecord(ctx, runID)
+	}
+	return err
 }
 
 func (h *hookRecordTopology) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
-	return h.inner.TryAutoAdvanceWithEntry(ctx, runID)
+	run, entryID, err := h.inner.TryAutoAdvanceWithEntry(ctx, runID)
+	if err == nil && entryID != 0 {
+		h.mu.Lock()
+		h.advanceEntryIDs = append(h.advanceEntryIDs, entryID)
+		h.mu.Unlock()
+	}
+	return run, entryID, err
 }
 
 func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
 	for _, tc := range allFourReentryPatterns {
-		for _, timing := range []string{"while_running", "before_recording"} {
+		for _, timing := range []string{"while_running", "before_recording", "after_recording"} {
 			t.Run(tc.name+"/"+timing, func(t *testing.T) {
 				runReentryPatternCase(t, tc, timing)
 			})
@@ -294,6 +309,11 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 			triggerReentry()
 		}
 	}
+	if timing == "after_recording" {
+		topoHook.afterRecord = func(_ context.Context, _ string) {
+			triggerReentry()
+		}
+	}
 
 	agentReg := orchestration.NewMemoryAgentRegistry()
 	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
@@ -308,8 +328,16 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
+	assertReviewHoldsVisit2Result(t, wfMgr, topoHook, run.ID, tc, timing, &reentered)
+	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
+}
+
+// assertReviewHoldsVisit2Result waits for review and checks the output and wake of the second visit.
+func assertReviewHoldsVisit2Result(t *testing.T, wfMgr *workflow.RunManager, topoHook *hookRecordTopology, runID string, tc reentryPatternCase, timing string, reentered *atomic.Bool) {
+	t.Helper()
+	ctx := t.Context()
 	testutil.WaitFor(t, "reentered "+tc.name+" advances to review with visit-2 result", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, runID)
 		if getErr != nil || cur == nil {
 			return false
 		}
@@ -319,12 +347,23 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 		return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && reentered.Load()
 	})
 
-	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, runID)
 	testutil.FailErr(t, "get final vars", err)
 	if out := runstate.TopologyStageOutput(vars, tc.stage); !strings.Contains(out, "visit-2:") {
 		t.Fatalf("final stage output = %q, want visit-2 result", out)
 	}
-	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
+	curRun, err := wfMgr.Store.Runs.Get(ctx, runID)
+	testutil.FailErr(t, "get final run", err)
+	finalWake := runstate.PhaseWakeFromVars(vars, curRun)
+	if finalWake.EntryID <= 0 {
+		t.Fatalf("expected stamped phase_wake entry ID on final review phase, got %+v", finalWake)
+	}
+	// The database shows the phase before the advance has returned its entry ID.
+	testutil.WaitFor(t, "advance returns the entry ID of the final review", func() bool {
+		topoHook.mu.Lock()
+		defer topoHook.mu.Unlock()
+		return slices.Contains(topoHook.advanceEntryIDs, finalWake.EntryID)
+	})
 }
 
 func assertVisit2WorkersDispatchedOnce(t *testing.T, records *workerrecords.Store, runID string, want int, mu *sync.Mutex, dispatchCount map[string]int) {
@@ -596,21 +635,28 @@ controls:
 						"workflow_run_id": run.ID, "workflow_id": run.WorkflowID, "workflow_version": run.WorkflowVersion,
 					},
 				}
-				_, _ = orch1.Run(ctx, req)
+				if _, run1Err := orch1.Run(ctx, req); run1Err == nil {
+					t.Fatal("expected first orch1.Run to stop before dispatch")
+				}
 
+				storedBefore, listErr := records.ByWorkflowRun(ctx, run.ID)
+				testutil.FailErr(t, "list stored workers before restart", listErr)
+				if len(storedBefore) == 0 {
+					t.Fatal("expected at least one worker created before restart")
+				}
+				storedIDs := make(map[string]bool, len(storedBefore))
+				for _, rec := range storedBefore {
+					storedIDs[rec.ID] = true
+				}
 				if dropOne {
-					stored, listErr := records.ByWorkflowRun(ctx, run.ID)
-					testutil.FailErr(t, "list stored workers", listErr)
-					if len(stored) == 0 {
-						t.Fatal("expected at least one worker created before restart")
-					}
-					_, delErr := sqlDB.ExecContext(ctx, `DELETE FROM workers WHERE id = ?`, stored[len(stored)-1].ID)
+					_, delErr := sqlDB.ExecContext(ctx, `DELETE FROM workers WHERE id = ?`, storedBefore[len(storedBefore)-1].ID)
 					testutil.FailErr(t, "delete one worker to simulate partial creation", delErr)
 				}
 
 				// New runtime after restart with empty in-memory batches map and real queue.
 				freshRT := workertopology.New(records, queue, tasks)
 				var checkedPaths []string
+				var dispatchedWorkerIDs []string
 				var mu sync.Mutex
 				freshWorkers := &hookTopologyWorkers{
 					TopologyWorkers: freshRT,
@@ -628,6 +674,7 @@ controls:
 							return nil, fmt.Errorf("dispatched job %q missing", u.JobID)
 						}
 						checkedPaths = append(checkedPaths, job.WorkspacePath)
+						dispatchedWorkerIDs = append(dispatchedWorkerIDs, u.WorkerID)
 						return u, nil
 					},
 				}
@@ -648,6 +695,13 @@ controls:
 				for _, p := range checkedPaths {
 					if p != sess.WorkspacePath {
 						t.Fatalf("dispatched job WorkspacePath = %q, want %q", p, sess.WorkspacePath)
+					}
+				}
+				if !dropOne {
+					for _, wid := range dispatchedWorkerIDs {
+						if !storedIDs[wid] {
+							t.Fatalf("restart created new worker %q instead of reusing stored workers %v", wid, storedIDs)
+						}
 					}
 				}
 			})

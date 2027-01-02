@@ -150,7 +150,7 @@ it("updates an established job activity with output reads", () => {
  const launch = entry("launch", [fact("process", { label: "Run process", job_handle: "job-1" })]);
  project([launch]);
  const read = entry("read");
- if (read.kind === "tool") { read.part.tool = "command_output"; read.part.args = { process_id: "job-1" }; }
+ if (read.kind === "tool") { read.part.tool = "command_output"; read.part.args = { handle: "job-1" }; }
  const rows = parts(project([launch, read]));
  expect(rows).toHaveLength(1);
  expect(rows[0]!.id).toBe("launch");
@@ -162,7 +162,7 @@ it("folds output observations when the launch is outside the transcript window",
  const project = createCommandActivityProjection();
  const reads = ["a","b"].map(id => {
   const row = entry(id);
-  if (row.kind === "tool") { row.part.tool = "command_output"; row.part.args = { process_id: "job-1" }; }
+  if (row.kind === "tool") { row.part.tool = "command_output"; row.part.args = { handle: "job-1" }; }
   return row;
  });
  const rows = parts(project(reads));
@@ -173,7 +173,7 @@ it("folds output observations when the launch is outside the transcript window",
 it("does not absorb an already visible output row when launch facts arrive later", () => {
  const project = createCommandActivityProjection();
  const read = entry("read");
- if (read.kind === "tool") { read.part.tool = "command_output"; read.part.args = { process_id: "job-1" }; }
+ if (read.kind === "tool") { read.part.tool = "command_output"; read.part.args = { handle: "job-1" }; }
  const launch = entry("launch");
  if (launch.kind === "tool") launch.part.status = "running";
  expect(parts(project([launch,read])).map(row=>row.id)).toEqual(["read"]);
@@ -336,4 +336,29 @@ describe("receipt scopes", () => {
  it("records nothing for a call without a recorded program", () => {
   expect(parts(createCommandActivityProjection()([entry("plain")])).map(row => row.commandActivity?.receiptScopes)).toEqual([undefined]);
  });
+});
+
+it("attaches command_output by host handle, keeps it attached across argless updates, and ignores unrelated reads without a handle", () => {
+ const project = createCommandActivityProjection();
+ const launch = entry("launch", [fact("job", { label: "Run process", job_handle: "job-1" })]);
+ const withHandle = entry("out-1", undefined, "command_output");
+ if (withHandle.kind === "tool") withHandle.part.args = { handle: "job-1" };
+ const attached = parts(project([launch, withHandle]));
+ expect(attached).toHaveLength(1);
+ expect(attached[0]!.commandActivity?.outputReads).toBe(1);
+
+ // A later event of the same call without args stays attached instead of jumping out of its card.
+ const sameCallWithoutArgs = entry("out-1", undefined, "command_output");
+ if (sameCallWithoutArgs.kind === "tool") sameCallWithoutArgs.part.args = {};
+ const kept = parts(project([launch, sameCallWithoutArgs]));
+ expect(kept).toHaveLength(1);
+ expect(kept[0]!.id).toBe("launch");
+ expect(kept[0]!.commandActivity?.outputReads).toBe(1);
+
+ // A different command_output call with no handle does not attach to the earlier launch.
+ const unrelatedWithoutHandle = entry("out-2", undefined, "command_output");
+ if (unrelatedWithoutHandle.kind === "tool") unrelatedWithoutHandle.part.args = {};
+ const rows = parts(project([launch, sameCallWithoutArgs, unrelatedWithoutHandle]));
+ expect(rows.map((row) => row.id)).toEqual(["launch", "out-2"]);
+ expect(rows[0]!.commandActivity?.outputReads).toBe(1);
 });

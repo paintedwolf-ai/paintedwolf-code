@@ -21,6 +21,10 @@ export default {
     const draftVars = new Set();
     const accessorVars = new Set();
     const keyedOpenings = [];
+    const isSettingsDraftCall = (node) =>
+      node.type === "CallExpression" &&
+      node.callee.type === "Identifier" &&
+      imports.get(node.callee.name)?.endsWith("/settings-draft.ts");
     const isDraftRef = (node) => {
       if (node.type !== "Identifier") return false;
       const variable = resolveVariable(context.sourceCode, node, node.name);
@@ -37,12 +41,7 @@ export default {
       VariableDeclarator(node) {
         if (!node.init) return;
         const value = node.init;
-        if (
-          node.id.type === "Identifier" &&
-          value.type === "CallExpression" &&
-          value.callee.type === "Identifier" &&
-          imports.get(value.callee.name)?.endsWith("/settings-draft.ts")
-        ) {
+        if (node.id.type === "Identifier" && isSettingsDraftCall(value)) {
           for (const v of context.sourceCode.getDeclaredVariables(node)) draftVars.add(v);
           return;
         }
@@ -50,7 +49,7 @@ export default {
           for (const v of context.sourceCode.getDeclaredVariables(node)) accessorVars.add(v);
           return;
         }
-        if (node.id.type === "ObjectPattern" && isDraftRef(value)) {
+        if (node.id.type === "ObjectPattern" && (isDraftRef(value) || isSettingsDraftCall(value))) {
           const declared = context.sourceCode.getDeclaredVariables(node);
           for (const prop of node.id.properties) {
             if (prop.type !== "Property") continue;
@@ -98,6 +97,9 @@ export const cases = [
   { code: "<Show when={state.value()} keyed>{() => <input />}</Show>;", errors: 1 },
   { code: `<Show when={state["value"]()} keyed>{() => <input />}</Show>;`, errors: 1 },
   { code: "function F() { const { value: aliased } = state; return <Show when={aliased()} keyed>{() => <input />}</Show>; }", errors: 1 },
+  { code: "function F() { const { value: v } = createSettingsDraft<{ id: string } | null>(null); return <Show when={v()} keyed>{() => <input />}</Show>; }", errors: 1 },
+  { code: "function F() { const { value } = createSettingsDraft<{ id: string } | null>(null); return <Show when={value()} keyed>{() => <input />}</Show>; }", errors: 1 },
+  { code: "function F() { const { value: v } = createSettingsDraft<{ id: string } | null>(null); return <Show when={v()?.id} keyed>{() => <input />}</Show>; }", errors: 0 },
   { code: "function F() { const draft = () => ({ id: 'local' }); return <Show when={draft()} keyed>{() => <input />}</Show>; }", errors: 0 },
   { code: "<Show when={draft()?.id} keyed>{() => <input />}</Show>;", errors: 0 },
   { code: "<Show when={draft()}>{() => <input />}</Show>;", errors: 0 },

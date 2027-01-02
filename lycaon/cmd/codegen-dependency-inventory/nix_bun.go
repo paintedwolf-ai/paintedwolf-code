@@ -61,6 +61,19 @@ func generateNixBun(ctx context.Context, repo string, run bunCommand) error {
 		return fmt.Errorf("expected one absolute bun2nix output, got %q", output)
 	}
 	target := filepath.Join(root, "packaging/nix/bun.nix")
+	sourceStage, err := os.CreateTemp(filepath.Dir(target), ".bun-lock-*")
+	if err != nil {
+		return err
+	}
+	sourceStageName := sourceStage.Name()
+	defer func() { _ = os.Remove(sourceStageName) }()
+	if _, err := sourceStage.Write(source); err != nil {
+		_ = sourceStage.Close()
+		return err
+	}
+	if err := sourceStage.Close(); err != nil {
+		return err
+	}
 	stage, err := os.CreateTemp(filepath.Dir(target), ".bun-nix-*")
 	if err != nil {
 		return err
@@ -70,7 +83,7 @@ func generateNixBun(ctx context.Context, repo string, run bunCommand) error {
 	if err := stage.Close(); err != nil {
 		return err
 	}
-	_, err = run(ctx, filepath.Join(outputs[0], "bin/bun2nix"), "--lock-file", lockPath, "--output-file", stageName)
+	_, err = run(ctx, filepath.Join(outputs[0], "bin/bun2nix"), "--lock-file", sourceStageName, "--output-file", stageName)
 	if err != nil {
 		return fmt.Errorf("convert Bun lockfile: %w", err)
 	}

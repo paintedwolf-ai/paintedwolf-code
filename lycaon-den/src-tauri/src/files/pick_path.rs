@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::files::picked_file::{self, GrantMode};
+use crate::files::picked_file::{self, GrantMode, SaveTarget};
 mod error;
 pub use error::PathPickError;
 #[cfg(target_os = "linux")]
@@ -54,17 +54,17 @@ pub async fn pick_path(
             #[cfg(target_os = "linux")]
             { super::linux_path_picker::pick(&window, options) }
             #[cfg(not(target_os = "linux"))]
-            { let _ = window; Ok(run_picker(options)) }
+            { let _ = window; Ok(observe_selection(run_picker(options))?) }
         })
     })
     .await
     .map_err(|e| e.to_string())??;
-    let Some((path, mode)) = picked else {
+    let Some((choice, mode)) = picked else {
         return Ok(None);
     };
-    let path_text = picked_path_text(&path)?;
+    let path_text = picked_path_text(choice.path())?;
     let grant = match mode {
-        Some(mode) => Some(picked_file::mint(&path, mode)?),
+        Some(mode) => Some(picked_file::mint(choice, mode)?),
         None => None,
     };
     Ok(Some(PickedPath {
@@ -105,7 +105,7 @@ pub async fn pick_paths(
     let mut out = Vec::with_capacity(picked.len());
     for path in picked {
         let path_text = picked_path_text(&path)?;
-        let grant = picked_file::mint(&path, GrantMode::Read)?;
+        let grant = picked_file::mint(picked_file::observe_choice(&path)?, GrantMode::Read)?;
         out.push(PickedPath {
             path: path_text,
             grant: Some(grant),
@@ -164,19 +164,27 @@ fn run_picker(options: PickOptions) -> Option<PathBuf> {
     }
 }
 
+/// For a panel that returns only a path (the macOS panel and the desktop
+/// portal). It asks before replacing, but does not tell what it asked about. A
+/// file created between its question and this look counts as agreed.
+pub(super) fn observe_selection(path: Option<PathBuf>) -> Result<Option<SaveTarget>, String> {
+    path.as_deref().map(picked_file::observe_choice).transpose()
+}
+
 /// One request and selection contract surrounds either native panel adapter.
+/// The adapter's choice says what the person saw at the path.
 fn select_path(
     options: PickOptions,
-    choose: impl FnOnce(PickOptions) -> Result<Option<PathBuf>, PathPickError>,
-) -> Result<Option<(PathBuf, Option<GrantMode>)>, PathPickError> {
+    choose: impl FnOnce(PickOptions) -> Result<Option<SaveTarget>, PathPickError>,
+) -> Result<Option<(SaveTarget, Option<GrantMode>)>, PathPickError> {
     options.validate()?;
     let mode = options.target.grant_mode();
-    let Some(path) = choose(options)? else { return Ok(None); };
-    if !valid_selection(&path, mode) {
+    let Some(choice) = choose(options)? else { return Ok(None); };
+    if !valid_selection(choice.path(), mode) {
         return Err("The selected location does not match the requested file access".into());
     }
-    picked_path_text(&path)?;
-    Ok(Some((path, mode)))
+    picked_path_text(choice.path())?;
+    Ok(Some((choice, mode)))
 }
 
 fn picked_path_text(path: &Path) -> Result<String, String> {

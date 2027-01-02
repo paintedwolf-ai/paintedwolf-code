@@ -23,6 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -150,6 +152,33 @@ func TestFruitlessSearchBannerFiresOnOARPath(t *testing.T) {
 	}
 	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
 		t.Fatalf("third fruitless rewording carried no banner: %q", out)
+	}
+}
+
+func TestFruitlessRecallBannerFiresWithRecallWordingOnOARPath(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	guard := loopguard.NewMemoryDoomLoopGuard()
+	mgr.SetDoomLoopGuard(guard)
+	sess := &api.Session{ID: "sess-recall"}
+	ctx := context.Background()
+
+	queries := []map[string]any{
+		{"query": "nonexistentQuery", "limit": 5},
+		{"query": "nonexistentQuery", "limit": 10},
+		{"query": "nonexistentQuery", "limit": 20},
+	}
+	var out string
+	for _, args := range queries {
+		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "recall", args, false); err != nil {
+			testutil.FailErr(t, "record fruitless recall", err)
+		}
+		out, _ = mgr.ToolPolicy.AfterTool(ctx, sess, "recall", args, `{"results":[]}`, 1, guidance.ToolResultFacts{})
+	}
+	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_RECALL") {
+		t.Fatalf("third fruitless recall carried no recall banner: %q", out)
+	}
+	if strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
+		t.Fatalf("fruitless recall fired generic search banner: %q", out)
 	}
 }
 
@@ -539,4 +568,78 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
 	}
 	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
+}
+
+func TestReplaceLinesBeyondEOFAdviceWorksForAllFileShapes(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock hints", err)
+	formatter := guidance.NewStaticRejectFormatter(hints)
+
+	cases := []struct {
+		name       string
+		content    string
+		wantLines  int
+		wantResult string
+	}{
+		{
+			name:       "no final line end",
+			content:    "one\ntwo",
+			wantLines:  2,
+			wantResult: "one\nREPLACED",
+		},
+		{
+			name:       "final line end",
+			content:    "one\ntwo\n",
+			wantLines:  2,
+			wantResult: "one\nREPLACED\n",
+		},
+		{
+			name:       "empty file",
+			content:    "",
+			wantLines:  0,
+			wantResult: "REPLACED",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := native.ReplaceLineRange("sample.txt", tc.content, 1, 5, "REPLACED")
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil || reject.Code != policycode.ReplaceLinesBeyondEof {
+				t.Fatalf("expected REPLACE_LINES_BEYOND_EOF, got %v", err)
+			}
+			data := map[string]any{
+				"operation":            "replace_lines",
+				"rejection_code":       reject.Code.String(),
+				"command_wc_reachable": true,
+			}
+			for k, v := range reject.Data {
+				data[k] = v
+			}
+			rendered, fmtErr := formatter.Format(reject.Code.String(), data)
+			testutil.FailErr(t, "format refusal", fmtErr)
+			if strings.Contains(rendered, "wc -l") {
+				t.Fatalf("rendered refusal advice must not recommend wc -l:\n%s", rendered)
+			}
+			totalLines, ok := reject.Data["total_lines"].(int)
+			if !ok || totalLines != tc.wantLines {
+				t.Fatalf("total_lines = %d (ok=%v), want %d", totalLines, ok, tc.wantLines)
+			}
+			if !strings.Contains(rendered, strconv.Itoa(tc.wantLines)) {
+				t.Fatalf("rendered refusal advice did not state line count %d:\n%s", tc.wantLines, rendered)
+			}
+
+			start, end := totalLines, totalLines
+			if totalLines == 0 {
+				start, end = 1, 1
+			}
+
+			got, retryErr := native.ReplaceLineRange("sample.txt", tc.content, start, end, "REPLACED")
+			testutil.FailErr(t, "retry following rendered advice", retryErr)
+			if got != tc.wantResult {
+				t.Fatalf("retry result = %q, want %q (rendered advice:\n%s)", got, tc.wantResult, rendered)
+			}
+		})
+	}
 }

@@ -33,10 +33,10 @@ import (
 type denyAllEgressReview struct{ hitl.CheckpointManager }
 
 func (denyAllEgressReview) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: wire.CheckpointStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 func (denyAllEgressReview) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: wire.CheckpointStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 func (denyAllEgressReview) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return false, nil

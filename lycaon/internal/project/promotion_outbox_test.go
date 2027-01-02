@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
@@ -110,5 +113,114 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 		if event := after.events[len(after.events)-1]; strings.Contains(event, identity) {
 			t.Fatalf("%s announced a folder's identity: %s", write.name, event)
 		}
+	}
+
+	// CancelPromotion is allowed at positions 0 (queued), 1 (staged), and 2
+	// (installed). For each, verify event-store failure leaves state unchanged
+	// and success writes exactly one event while removing the promotion.
+	for _, cancelAt := range []int{0, 1, 2} {
+		fresh, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create fresh draft for cancel", err)
+		_, err = reg.CreatePromotion(ctx, fresh.ID, t.TempDir(), false)
+		testutil.FailErr(t, "create promotion for cancel", err)
+		if cancelAt >= 1 {
+			_, err = reg.AdvancePromotion(ctx, fresh.ID, project.PromotionQueued, project.PromotionStaged, "source", "manifest", project.PromotionRecoveryNone)
+			testutil.FailErr(t, "advance to staged", err)
+		}
+		if cancelAt >= 2 {
+			_, err = reg.AdvancePromotion(ctx, fresh.ID, project.PromotionStaged, project.PromotionInstalled, "source", "manifest", project.PromotionRecoveryNone)
+			testutil.FailErr(t, "advance to installed", err)
+		}
+		readFresh := func() state {
+			t.Helper()
+			current, err := reg.Get(ctx, fresh.ID)
+			testutil.FailErr(t, "read fresh project", err)
+			rows, err := store.QueryContext(ctx, `SELECT data_json FROM event_outbox WHERE project_id = ? AND topic = 'project' ORDER BY id`, fresh.ID)
+			testutil.FailErr(t, "read fresh events", err)
+			defer func() { _ = rows.Close() }()
+			out := state{promotion: current.Promotion}
+			for rows.Next() {
+				var event string
+				testutil.FailErr(t, "scan fresh event", rows.Scan(&event))
+				out.events = append(out.events, event)
+			}
+			testutil.FailErr(t, "read fresh events", rows.Err())
+			return out
+		}
+		beforeFail := readFresh()
+		outbox.fail = errors.New("outbox unavailable")
+		if _, err := reg.CancelPromotion(ctx, fresh.ID); !errors.Is(err, outbox.fail) {
+			t.Fatalf("cancel at position %d error = %v want %v", cancelAt, err, outbox.fail)
+		}
+		if afterFail := readFresh(); !reflect.DeepEqual(beforeFail, afterFail) {
+			t.Fatalf("failed cancel at position %d changed %#v to %#v", cancelAt, beforeFail, afterFail)
+		}
+		outbox.fail = nil
+		beforeCancel := readFresh()
+		canceled, err := reg.CancelPromotion(ctx, fresh.ID)
+		testutil.FailErr(t, "cancel promotion", err)
+		if canceled.Promotion != nil {
+			t.Fatalf("cancel at position %d left promotion %#v", cancelAt, canceled.Promotion)
+		}
+		afterCancel := readFresh()
+		if afterCancel.promotion != nil {
+			t.Fatalf("stored promotion remained after cancel at position %d: %#v", cancelAt, afterCancel.promotion)
+		}
+		if len(afterCancel.events) != len(beforeCancel.events)+1 {
+			t.Fatalf("cancel at position %d wrote %d events want 1", cancelAt, len(afterCancel.events)-len(beforeCancel.events))
+		}
+		if event := afterCancel.events[len(afterCancel.events)-1]; strings.Contains(event, identity) {
+			t.Fatalf("cancel at position %d announced a folder's identity: %s", cancelAt, event)
+		}
+	}
+}
+
+func TestPatchAndSetCoverPreserveLeftoverDraftNotice(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", configDir)
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "leftover-notice.db")
+	reg := project.NewSQLRegistry(store)
+	outbox := &failableProjectOutbox{Outbox: eventoutbox.New(store, events.NewMemoryHub())}
+	reg.SetEventOutbox(outbox)
+
+	workspaceDir := t.TempDir()
+	created, err := reg.Create(ctx, project.CreateParams{
+		Name:  "original",
+		Roots: []project.AttachRootParams{{Path: workspaceDir}},
+	})
+	testutil.FailErr(t, "create project", err)
+
+	// Seed a leftover file in the project's old draft folder so Get/List report LeftoverDraft.
+	draftDir := filepath.Join(configDir, "drafts", created.ID)
+	testutil.FailErr(t, "mkdir leftover draft", os.MkdirAll(draftDir, 0o700))
+	testutil.FailErr(t, "write leftover file", os.WriteFile(filepath.Join(draftDir, "notes.txt"), []byte("left"), 0o600))
+
+	got, err := reg.Get(ctx, created.ID)
+	testutil.FailErr(t, "get project", err)
+	if got.LeftoverDraft == "" {
+		t.Fatal("expected Get to report LeftoverDraft")
+	}
+	wantLeftover := got.LeftoverDraft
+
+	renamed := "renamed"
+	starred := true
+	patched, err := reg.Patch(ctx, created.ID, project.PatchParams{Name: &renamed, Starred: &starred})
+	testutil.FailErr(t, "patch project", err)
+	if patched.LeftoverDraft != wantLeftover {
+		t.Fatalf("Patch LeftoverDraft = %q, want %q", patched.LeftoverDraft, wantLeftover)
+	}
+	var latestEvent string
+	testutil.FailErr(t, "read latest patch event", store.QueryRowContext(ctx,
+		`SELECT data_json FROM event_outbox WHERE project_id = ? AND topic = 'project' ORDER BY id DESC LIMIT 1`,
+		created.ID).Scan(&latestEvent))
+	if !strings.Contains(latestEvent, wantLeftover) {
+		t.Fatalf("Patch event dropped leftover_draft %q: %s", wantLeftover, latestEvent)
+	}
+
+	covered, err := reg.SetCover(ctx, created.ID, "art-1", "sess-root", "capture", time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC))
+	testutil.FailErr(t, "set cover", err)
+	if covered.LeftoverDraft != wantLeftover {
+		t.Fatalf("SetCover LeftoverDraft = %q, want %q", covered.LeftoverDraft, wantLeftover)
 	}
 }

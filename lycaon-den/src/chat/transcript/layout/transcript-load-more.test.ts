@@ -13,6 +13,7 @@ import {
   clearTranscriptEntryMemory,
 } from "../presentation/transcript-entry.ts";
 import { createAppStore } from "../../../store/app-state.ts";
+import { transcriptReaderReach } from "../history/transcript-reader-reach.ts";
 import { bindOverlayScrollbarInput } from "../../../platform/scrolling/overlay-scrollbar-input.ts";
 import {
   bindScrollportMotion,
@@ -397,6 +398,52 @@ describe("createTranscriptPaging", () => {
       }),
     ).resolves.toBe(true);
     expect(listSessionMessages.mock.calls.length).toBeGreaterThan(32);
+  });
+
+  it("continues loading from the advanced cursor when a concurrent jump already applied the same older page", async () => {
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline("s-race", [older(30)], 31, {
+      hasMoreBefore: true,
+      hasMoreAfter: false,
+    });
+    let resolveA!: (page: { messages: ReturnType<typeof older>[]; turn_clocks: Record<string, never>; turn_loads: Record<string, never>; before_cursor?: string }) => void;
+    let resolveB!: typeof resolveA;
+    let callCount = 0;
+    const listSessionMessages = vi.fn().mockImplementation(async (_sid: string, opts?: { beforeMessageId?: string }) => {
+      callCount += 1;
+      if (callCount === 1) return new Promise((resolve) => { resolveA = resolve; });
+      if (callCount === 2) return new Promise((resolve) => { resolveB = resolve; });
+      if (opts?.beforeMessageId === "old-20") {
+        return {
+          messages: [older(10)],
+          turn_clocks: {},
+          turn_loads: {},
+        };
+      }
+      return { messages: [], turn_clocks: {}, turn_loads: {} };
+    });
+    const client = stubClient({ listSessionMessages });
+
+    // Jump A wants old-20 on page 1; jump B wants old-10 on page 2. Both request before old-30.
+    const jumpA = ensureTranscriptRevealAnchorLoaded(client, appStore, "s-race", {
+      chicklet: "message",
+      anchorId: "old-20",
+    });
+    const jumpB = ensureTranscriptRevealAnchorLoaded(client, appStore, "s-race", {
+      chicklet: "message",
+      anchorId: "old-10",
+    });
+    await vi.waitFor(() => expect(listSessionMessages).toHaveBeenCalledTimes(2));
+
+    // A resolves first and advances the cursor from old-30 to old-20.
+    const page1 = { messages: [older(20)], turn_clocks: {}, turn_loads: {}, before_cursor: "older" };
+    resolveA(page1);
+    await expect(jumpA).resolves.toBe(true);
+
+    // B's duplicate page-1 response is rejected as already applied, so B must continue to old-20 -> old-10.
+    resolveB(page1);
+    await expect(jumpB).resolves.toBe(true);
+    expect(appStore.state.messages.some((m) => m.id === "old-10")).toBe(true);
   });
 
   it("stops a reveal walk when the server does not advance the before cursor", async () => {
@@ -1092,6 +1139,10 @@ describe("createTranscriptPaging", () => {
       controller.readerInput("up");
       for (let n = 0; n < 20; n++) await Promise.resolve();
       expect(store.state.messages[0]?.ord).toBe(293);
+      // Admitted older page is protected in reader reach before settlement, even if direction reverses early.
+      expect(transcriptReaderReach(sid)?.firstOrd).toBe(293);
+      controller.readerInput("down");
+      expect(transcriptReaderReach(sid)?.firstOrd).toBe(293);
 
       top = 6635;
       expect(frame).toBeTypeOf("function");
@@ -1101,9 +1152,115 @@ describe("createTranscriptPaging", () => {
       controller.readerInput("up");
       for (let n = 0; n < 10; n++) await Promise.resolve();
       expect(calls).toEqual(["m-324"]);
+
+      // After settlement, reversing direction releases the admitted reach protection.
+      controller.readerInput("down");
+      expect(transcriptReaderReach(sid)?.firstOrd).toBeGreaterThan(293);
     } finally {
       controller.dispose();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("clears prepared landing when a seek load fails or is disposed before landing", async () => {
+    const appStore = createAppStore();
+    const prepareLanding = vi.fn();
+    const clearLanding = vi.fn();
+    const { el } = mockStreamHost({
+      scrollTop: 5_000,
+      clientHeight: 500,
+      scrollHeight: () => 50_000,
+    });
+    appStore.actions.installTranscriptBaseline(
+      "s-seek-fail",
+      Array.from({ length: 100 }, (_, i) => older(400 + i)),
+      500,
+      {
+        hasMoreBefore: true,
+        hasMoreAfter: false,
+        bounds: { firstOrd: 1, lastOrd: 500 },
+      },
+    );
+    const listSessionMessages = vi.fn().mockRejectedValueOnce(new Error("network down"));
+    const client = stubClient({ listSessionMessages });
+
+    const stop = createTranscriptPaging(el, {
+      client: () => client,
+      appStore,
+      sessionId: () => "s-seek-fail",
+      geometry: () => ({
+        residentStartPx: 40_000,
+        residentEndPx: 50_000,
+        residentSpan: { firstOrd: 401, lastOrd: 500 },
+        unloaded: { before: 400, after: 0 },
+        prepareLanding,
+        clearLanding,
+      }),
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(prepareLanding).toHaveBeenCalledWith(5_000);
+        expect(clearLanding).toHaveBeenCalled();
+      });
+    } finally {
+      stop.dispose();
+      el.remove();
+    }
+  });
+
+  it("clears prepared landing once on dispose and does not clear again when a late failure settles", async () => {
+    const appStore = createAppStore();
+    const prepareLanding = vi.fn();
+    const clearLanding = vi.fn();
+    const { el } = mockStreamHost({
+      scrollTop: 5_000,
+      clientHeight: 500,
+      scrollHeight: () => 50_000,
+    });
+    appStore.actions.installTranscriptBaseline(
+      "s-seek-dispose",
+      Array.from({ length: 100 }, (_, i) => older(400 + i)),
+      500,
+      {
+        hasMoreBefore: true,
+        hasMoreAfter: false,
+        bounds: { firstOrd: 1, lastOrd: 500 },
+      },
+    );
+    let rejectLoad!: (err: Error) => void;
+    const listSessionMessages = vi.fn(
+      () => new Promise<never>((_resolve, reject) => { rejectLoad = reject; }),
+    );
+    const client = stubClient({ listSessionMessages });
+
+    const stop = createTranscriptPaging(el, {
+      client: () => client,
+      appStore,
+      sessionId: () => "s-seek-dispose",
+      geometry: () => ({
+        residentStartPx: 40_000,
+        residentEndPx: 50_000,
+        residentSpan: { firstOrd: 401, lastOrd: 500 },
+        unloaded: { before: 400, after: 0 },
+        prepareLanding,
+        clearLanding,
+      }),
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(prepareLanding).toHaveBeenCalledWith(5_000);
+      });
+      expect(clearLanding).not.toHaveBeenCalled();
+
+      stop.dispose();
+      expect(clearLanding).toHaveBeenCalledTimes(1);
+
+      // A late failure arriving after dispose must not clear a subsequent paging's landing.
+      rejectLoad(new Error("late failure"));
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(clearLanding).toHaveBeenCalledTimes(1);
+    } finally {
+      el.remove();
     }
   });
 });

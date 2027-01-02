@@ -98,19 +98,22 @@ func checkClaimBlock(
 	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
 	checkBackticks bool,
 ) []string {
-	var memoKey string
+	// The memo keeps a digest: its keys spell out whole authorities.
+	var memoKey [sha256.Size]byte
+	memoized := false
 	if auth.Digest != "" && followup == nil && nextTurn == nil {
 		sum := sha256.Sum256([]byte(text))
 		rev := ""
 		if s.Catalog != nil {
 			rev = s.Catalog.Revision
 		}
-		memoKey = fmt.Sprintf(
+		memoKey = sha256.Sum256(fmt.Appendf(nil,
 			"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%t|%t",
 			hex.EncodeToString(sum[:]), s.Site, rev, semanticClaimAuthorityKey(auth),
 			labelMemoClass(label), mode, posture, subject.Kind, subject.Modality, subject.AgentID, subject.Writes,
 			checkBackticks, resolveNamed != nil,
-		)
+		))
+		memoized = true
 		if cached, ok := claimEvalMemo.Load(memoKey); ok {
 			res := cached.(memoizedClaimResult)
 			return formatClaimViolations(label, text, res.viols, res.diags)
@@ -136,7 +139,7 @@ func checkClaimBlock(
 	if checkBackticks && s.Vocab != nil && !isAuthoringMetaDoc(label) {
 		diags = s.Vocab.CheckProse(label, text)
 	}
-	if memoKey != "" {
+	if memoized {
 		claimEvalMemo.Store(memoKey, memoizedClaimResult{viols: viols, diags: diags})
 	}
 	return formatClaimViolations(label, text, viols, diags)

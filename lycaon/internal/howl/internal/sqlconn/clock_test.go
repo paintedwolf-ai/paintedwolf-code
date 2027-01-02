@@ -134,6 +134,37 @@ func TestStatementClockOwnWorkLongerThanLimitEndsStatement(t *testing.T) {
 	}
 }
 
+func TestStatementClockReportsWhicheverEndedTheStatementFirst(t *testing.T) {
+	db, c, err := Open(t.Context(), sqlite.NewPrivateDriver(), ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(); _ = db.Close() })
+
+	for _, limitFirst := range []bool{true, false} {
+		clk := newFakeClock()
+		parent, cancel := context.WithCancel(t.Context())
+		err := meterWithClock(parent, c, MaxTicks, 15*time.Second, clk, func(ctx context.Context) error {
+			if limitFirst {
+				clk.advance(16 * time.Second)
+				cancel()
+			} else {
+				cancel()
+				clk.advance(16 * time.Second)
+			}
+			return ctx.Err()
+		})
+		cancel()
+		var lim *hardening.Limit
+		if got := errors.As(err, &lim); got != limitFirst {
+			t.Fatalf("limit first = %v: err = %v, reported limit = %v", limitFirst, err, got)
+		}
+		if got := errors.Is(err, context.Canceled); got == limitFirst {
+			t.Fatalf("limit first = %v: err = %v, reported cancel = %v", limitFirst, err, got)
+		}
+	}
+}
+
 func TestStatementClockCallerErrorsPropagateToDerivedContexts(t *testing.T) {
 	t.Run("caller cancel synchronous in derived context", func(t *testing.T) {
 		clk := newFakeClock()
@@ -243,5 +274,47 @@ func TestStatementClockOwnTimeBeforeAndAfterPreparationAddsUp(t *testing.T) {
 	var lim *hardening.Limit
 	if !errors.As(err, &lim) || lim.Time != 15*time.Second {
 		t.Fatalf("accumulated own-work err = %v, want hardening.Limit{Time: 15s}", err)
+	}
+}
+
+func TestStatementClockPreparationHasOwnLimit(t *testing.T) {
+	db, c, err := Open(t.Context(), sqlite.NewPrivateDriver(), ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(); _ = db.Close() })
+
+	clk := newFakeClock()
+	err = meterWithClock(t.Context(), c, MaxTicks, 15*time.Second, clk, func(ctx context.Context) error {
+		return relation.RunPreparation(ctx, func(prepCtx context.Context) error {
+			clk.advance(10 * time.Minute)
+			return prepCtx.Err()
+		})
+	})
+	var lim *hardening.Limit
+	if !errors.As(err, &lim) || lim.Time <= 0 {
+		t.Fatalf("endless preparation err = %v, want hardening.Limit with positive Time", err)
+	}
+}
+
+func TestStatementClockRunPreparationAfterStopReturnsError(t *testing.T) {
+	clk := newFakeClock()
+	limited, sc := newStatementClock(t.Context(), 15*time.Second, clk)
+	defer sc.stop()
+
+	sc.mu.Lock()
+	sc.stopped = true
+	sc.mu.Unlock()
+
+	ran := false
+	err := sc.runPreparation(limited, func(context.Context) error {
+		ran = true
+		return nil
+	})
+	if ran {
+		t.Fatal("runPreparation executed callback after stop")
+	}
+	if err == nil {
+		t.Fatal("runPreparation after stop returned nil, want non-nil error")
 	}
 }

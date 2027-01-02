@@ -629,6 +629,48 @@ host_facts:
  - name: paintedwolf.database_limit_seconds
    type: int
    diagnostic: true
+ - name: paintedwolf.database_limit_analysis
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_limit_database_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_databases
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_links
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_memory_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_name_bytes
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_objects
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_output_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_rows
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_script_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_session_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statement_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statements
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_value_kib
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
    diagnostic: true
@@ -733,6 +775,12 @@ host_facts:
  - name: paintedwolf.database_write
    type: bool
    diagnostic: true
+ - name: paintedwolf.records_command_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_refused
+   type: bool
+   diagnostic: true
  - name: paintedwolf.records_example
    type: string
    diagnostic: true
@@ -762,6 +810,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_write_target
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_wrong_type
+   type: bool
    diagnostic: true
  - name: paintedwolf.citation_file
    type: string
@@ -1186,6 +1237,12 @@ host_facts:
  - name: paintedwolf.can_page_close
    type: bool
  - name: paintedwolf.mcp_probe_in_flight
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.mcp_definition_changed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.mcp_tool_removed
    type: bool
    diagnostic: true
  - name: paintedwolf.page_live_ids
@@ -2074,6 +2131,9 @@ host_facts:
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
+ - name: paintedwolf.unaccounted_groups_omitted
+   type: int
+   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
@@ -2329,6 +2389,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.state
    type: string
+   diagnostic: true
+ - name: paintedwolf.version_binary
+   type: bool
    diagnostic: true
  - name: paintedwolf.status
    type: string

@@ -30,8 +30,7 @@ func PrepareOutput(fields []contribution.OutputField, raw string) (string, error
 	if len(raw) <= maxArgumentBytes {
 		return raw, nil
 	}
-	budget := maxArgumentBytes - len(runeclamp.TruncatedSuffix)
-	return runeclamp.CutBytes(raw, budget) + runeclamp.TruncatedSuffix, nil
+	return runeclamp.FitBytesWithMarker(raw, maxArgumentBytes, runeclamp.TruncatedSuffix), nil
 }
 
 // ProjectPathResolver resolves a path against attached project roots.
@@ -110,6 +109,9 @@ func ValidateOutput(fields []contribution.OutputField, raw string) error {
 	var value map[string]any
 	if err := decoder.Decode(&value); err != nil {
 		return fmt.Errorf("operation output must be a JSON object: %w", err)
+	}
+	if value == nil {
+		return fmt.Errorf("operation output must be a JSON object")
 	}
 	converted := contribution.InputFieldsForOutput(fields)
 	if _, err := ValidateArguments(converted, value, nil); err != nil {

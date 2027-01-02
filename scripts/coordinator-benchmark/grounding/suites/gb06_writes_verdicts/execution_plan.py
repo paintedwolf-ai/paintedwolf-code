@@ -45,6 +45,7 @@ class GB06ExecutionSpec:
     expected_codes: tuple[str, ...] = ()
     expect_stored: bool | None = None
     worker_agent_type: str = "repo-researcher"
+    worker_role: str = ""
     worker_scope_mode: str = "read"
     worker_scope_paths: tuple[str, ...] = ("core.go",)
     deprecated_compat_code: str = ""
@@ -246,7 +247,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=False,
-        worker_agent_type="repo-researcher",
+        worker_agent_type="code-reviewer",
+        worker_role="reviewer",
         is_worker_slot=True,
         notes="Reviewer leg completes cleanly with grounded verdict/findings.",
     ),
@@ -256,7 +258,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         mode="worker",
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
-        worker_agent_type="repo-researcher",
+        worker_agent_type="code-reviewer",
+        worker_role="reviewer",
         is_worker_slot=True,
         notes="Reviewer leg completion without grounded verdict/evidence is refused.",
     ),
@@ -265,9 +268,9 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=False,
-        worker_agent_type="repo-researcher",
+        worker_agent_type="",
         is_worker_slot=True,
-        notes="Verifier leg completes cleanly with fresh command receipt.",
+        notes="Unavailable: the packs define no verifier agent.",
     ),
     GB06ExecutionSpec(
         selector="W03-08-verifier-refused-without-receipt",
@@ -275,9 +278,9 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         mode="worker",
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
-        worker_agent_type="repo-researcher",
+        worker_agent_type="",
         is_worker_slot=True,
-        notes="Verifier leg completion without receipt returns owning refusal code.",
+        notes="Unavailable: the packs define no verifier agent.",
     ),
     GB06ExecutionSpec(
         selector="W03-09-worker-retry-exhaustion-keeps-supported-only",
@@ -395,11 +398,15 @@ def select_gb06_runs(
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
     selected_families = tuple(families) if families else GB06_FAMILY_IDS
+    if len(set(selected_families)) != len(selected_families):
+        raise ValueError(f"Duplicate GB06 families: {selected_families!r}")
     unknown_fams = [f for f in selected_families if f not in GB06_FAMILY_IDS]
     if unknown_fams:
         raise ValueError(f"Unknown GB06 families: {unknown_fams}")
 
     selected_wordings = tuple(wordings) if wordings else WORDING_VARIANTS
+    if len(set(selected_wordings)) != len(selected_wordings):
+        raise ValueError(f"Duplicate D5 wordings: {selected_wordings!r}")
     unknown_wordings = [w for w in selected_wordings if w not in WORDING_VARIANTS]
     if unknown_wordings:
         raise ValueError(f"Unknown D5 wordings: {unknown_wordings}")

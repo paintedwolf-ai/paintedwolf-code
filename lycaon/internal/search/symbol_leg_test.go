@@ -191,3 +191,26 @@ func TestRouterRunsTheSymbolLegAndReportsItsBudget(t *testing.T) {
 		t.Fatalf("issues = %+v, want an unavailable symbol executor", missing.Issues)
 	}
 }
+
+func TestSymbolDeclarationScopeBypassesOrdinaryIndexForHiddenPaths(t *testing.T) {
+	ordinaryPlan := compileSymbolPlan(t, "kind:symbol ParseConfig", MatchFlags{}, BudgetComplete)
+	ordinaryFilter, err := CompileSymbolFilter(ordinaryPlan.Symbol)
+	testutil.FailErr(t, "compile ordinary symbol filter", err)
+	if got := ordinaryFilter.DeclarationScope(); got.IncludeHidden {
+		t.Fatalf("ordinary query DeclarationScope = %+v, want IncludeHidden=false", got)
+	}
+
+	hiddenPathPlan := compileSymbolPlan(t, "kind:symbol path:.hidden/secret.go ParseConfig", MatchFlags{}, BudgetComplete)
+	hiddenPathFilter, err := CompileSymbolFilter(hiddenPathPlan.Symbol)
+	testutil.FailErr(t, "compile hidden path symbol filter", err)
+	if got := hiddenPathFilter.DeclarationScope(); !got.IncludeHidden {
+		t.Fatalf("explicit hidden path query DeclarationScope = %+v, want IncludeHidden=true", got)
+	}
+
+	hiddenIncludePlan := compileSymbolPlan(t, "kind:symbol ParseConfig", MatchFlags{Include: []string{".hidden/**"}}, BudgetComplete)
+	hiddenIncludeFilter, err := CompileSymbolFilter(hiddenIncludePlan.Symbol)
+	testutil.FailErr(t, "compile hidden include symbol filter", err)
+	if got := hiddenIncludeFilter.DeclarationScope(); !got.IncludeHidden {
+		t.Fatalf("explicit hidden include query DeclarationScope = %+v, want IncludeHidden=true", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect/budget"
 	"github.com/zricethezav/gitleaks/v8/regexp"
+	"github.com/zricethezav/gitleaks/v8/report"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,6 +126,43 @@ func TestBoundedPolicyGuardsAndRequiredRules(t *testing.T) {
 			want := d.DetectContext(context.Background(), fragment)
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("policy changed: %v got=%+v want=%+v", err, got, want)
+			}
+			if mode == "required" {
+				if len(got) != 1 {
+					t.Fatalf("required finding count: got %d (%+v), want 1", len(got), got)
+				}
+				expected := report.Finding{
+					RuleID:      "fixture",
+					StartLine:   0,
+					EndLine:     0,
+					StartColumn: 1,
+					EndColumn:   20,
+					Line:        raw,
+					Match:       "fixture_123456abcdef",
+					Secret:      "fixture_123456abcdef",
+					SecretStart: 0,
+					SecretEnd:   20,
+					File:        "fixture.txt",
+					Entropy:     got[0].Entropy,
+				}
+				expected.AddRequiredFindings([]*report.RequiredFinding{{
+					RuleID:      "auxiliary",
+					StartLine:   0,
+					EndLine:     0,
+					StartColumn: 22,
+					EndColumn:   34,
+					Line:        raw,
+					Match:       "auxiliary_123",
+					Secret:      "auxiliary_123",
+				}})
+				if !reflect.DeepEqual(got[0], expected) {
+					t.Fatalf("required finding mismatch:\ngot:  %+v\nwant: %+v", got[0], expected)
+				}
+				missing := Fragment{Raw: "fixture_123456abcdef", FilePath: "fixture.txt"}
+				gotMissing, err := d.DetectBounded(context.Background(), missing, boundedLimits())
+				if err != nil || len(gotMissing) != 0 {
+					t.Fatalf("missing required rule still reported finding: err=%v got=%+v", err, gotMissing)
+				}
 			}
 		})
 	}

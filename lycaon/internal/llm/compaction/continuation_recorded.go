@@ -48,5 +48,5 @@ func continuationExcerpt(text string) string {
 	if len(text) <= continuationExcerptBytes {
 		return text
 	}
-	return runeclamp.ClampBytes(text, continuationExcerptBytes-len(runeclamp.Marker))
+	return runeclamp.FitBytes(text, continuationExcerptBytes)
 }

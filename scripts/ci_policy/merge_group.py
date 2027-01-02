@@ -27,7 +27,7 @@ def branch_exists(url, ref, token=''):
     return {0: True, 2: False}.get(result.returncode)
 
 
-def watch(ref, url, cancel, exists=branch_exists, sleep=time.sleep, interval=INTERVAL_SECONDS):
+def watch(ref, url, cancel, exists, sleep, interval=INTERVAL_SECONDS):
     """Poll until the branch is gone, then cancel; an unanswered poll never cancels."""
     while True:
         sleep(interval)
@@ -49,7 +49,7 @@ def main():
     token = os.environ.get('GH_TOKEN', '')
     run = os.environ['GITHUB_RUN_ID']
     watch(ref, url, lambda: api(f'{repository()}/actions/runs/{run}/cancel', 'POST'),
-          exists=lambda url, ref: branch_exists(url, ref, token))
+          exists=lambda url, ref: branch_exists(url, ref, token), sleep=time.sleep)
 
 
 if __name__ == '__main__':

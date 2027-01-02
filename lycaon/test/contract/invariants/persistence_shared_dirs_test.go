@@ -71,8 +71,11 @@ func TestSharedDirectoryRemoval(t *testing.T) {
 			t.Parallel()
 			res := invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule)
 			invariantstest.Expect(t, res, tc.want, 1)
-			if name == "seeded value use of os.Remove" || name == "seeded violation releaseStage removes listed dir" {
-				invariantstest.ExpectSite(t, res.Violations, "internal/blobstore/blobstore.go", 10, "internal/blobstore/blobstore.go:releaseStage")
+			switch name {
+			case "seeded value use of os.Remove":
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/blobstore/blobstore.go", 10, 49, invariants.ID{Call: "calls_to", Finding: "value_use", Key: "internal/blobstore/blobstore.go:Store.releaseStage"})
+			case "seeded violation releaseStage removes listed dir":
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/blobstore/blobstore.go", 10, 71, invariants.ID{Call: "check", Finding: "violation", Key: "internal/blobstore/blobstore.go:Store.releaseStage"})
 			}
 		})
 	}
@@ -128,8 +131,8 @@ func ReconcileHostStorage() { bloblifecycle.RemoveTree() }
 `,
 		"lycaon/internal/project/promotion_removal.go": `package project
 import "github.com/lycaon/lycaon/internal/fseffect"
-type Engine struct{}
-func (Engine) remove(plan fseffect.TreeRemoval) { plan.Remove() }
+type PromotionEngine struct{}
+func (*PromotionEngine) remove(plan fseffect.TreeRemoval) { plan.Remove() }
 `,
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 1)
@@ -152,7 +155,7 @@ func wipe() { b.RemoveTree() }`,
 			})
 			res := invariants.Evaluate(invariantstest.Fixture(t, seed), rule)
 			invariantstest.Expect(t, res, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, res.Violations, "internal/project/wipe.go", 3, "internal/project/wipe.go:wipe")
+			invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/project/wipe.go", 3, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/project/wipe.go:wipe"})
 		})
 	}
 }

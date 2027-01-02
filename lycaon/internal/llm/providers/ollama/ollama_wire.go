@@ -188,7 +188,8 @@ func projectMessagesWithOrigins(msgs []api.Message, projection MessageProjection
 
 func toolsToOllama(toolMetas []tools.ToolMeta) []ollamaTool {
 	out := make([]ollamaTool, 0, len(toolMetas))
-	for _, t := range toolMetas {
+	for _, raw := range toolMetas {
+		t := providerwire.ProjectToolMetaForModel(raw)
 		params := any(t.ArgsSchema)
 		if t.ArgsSchema == nil {
 			params = map[string]any{"type": "object"}
@@ -285,7 +286,7 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 						ProviderID: providerID, Model: model, FinishReason: resp.DoneReason,
 						PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, ContextTokens: contextTokens,
 					}
-					modelcall.RecordToolCalls(truncated, terminal.ToolCalls)
+					modelcall.RecordToolCalls(truncated, terminal.ToolCalls, nil)
 					terminal.Err = truncated
 				}
 				modelcall.SendChunk(ctx, ch, terminal)

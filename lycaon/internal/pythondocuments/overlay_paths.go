@@ -10,66 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget, RootSpec, pythonruntime.Errno) {
-	// Preserve exact filename bytes (including leading/trailing whitespace and
-	// literal "@" names).
-	if raw == "" {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
-	}
-	if raw == "/dev/null" {
-		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceNullDevice}, RootSpec{}, pythonruntime.ErrnoSuccess
-	}
-
-	// Host-spelled absolute paths match the most specific mounted RootSpec
-	// (rejecting reserved subtrees, blocked collisions, and shared temp).
-	if strings.HasPrefix(raw, "/") {
-		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, raw); matched {
-			return target, root, errno
-		}
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-	}
-
-	// Relative path against the default root (used by direct OverlayAdapter
-	// callers without a RootAdapter wrapper).
-	cleaned, ok := cleanConfinedRel(raw)
-	if !ok {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-	}
-	if a.defaultRoot.GuestPath != "" {
-		joined := a.defaultRoot.GuestPath
-		if cleaned != "" {
-			if joined == "/" {
-				joined = "/" + cleaned
-			} else {
-				joined = joined + "/" + cleaned
-			}
-		}
-		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, joined); matched {
-			return target, root, errno
-		}
-	}
-	return pythonruntime.CanonicalTarget{
-		Namespace: pythonruntime.NamespaceWorkspace,
-		RootID:    a.defaultRoot.ID,
-		Branch:    a.defaultRoot.Branch,
-		RelPath:   cleaned,
-	}, a.defaultRoot, pythonruntime.ErrnoSuccess
-}
-
-func cleanConfinedRel(rel string) (string, bool) {
-	if rel == "" || rel == "." {
-		return "", true
-	}
-	cleaned := path.Clean(rel)
-	if cleaned == "." {
-		return "", true
-	}
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", false
-	}
-	return strings.TrimPrefix(cleaned, "/"), true
-}
-
 func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target pythonruntime.CanonicalTarget, followFinal bool) (pythonruntime.CanonicalTarget, pythonruntime.Errno) {
 	if target.Namespace != pythonruntime.NamespaceWorkspace && target.Namespace != pythonruntime.NamespaceScratch {
 		return target, pythonruntime.ErrnoSuccess
@@ -109,7 +49,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 					remaining := strings.Join(parts[i+1:], "/")
 					full = path.Join(full, remaining)
 				}
-				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, full)
+				nextTarget, matched, matchErr := a.mounts.matchAbsoluteGuestPath(full)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}
@@ -143,8 +83,8 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 			// Re-run unified mount selection after every followed relative link
 			// so nested read-only outputs, restricted children, blocked paths,
 			// or shared temp directories cannot be bypassed via a parent root.
-			if fullGuest, hasGuest := a.guestPathForTarget(cur); hasGuest {
-				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, fullGuest)
+			if fullGuest, hasGuest := a.mounts.guestPathForTarget(cur); hasGuest {
+				nextTarget, matched, matchErr := a.mounts.matchAbsoluteGuestPath(fullGuest)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}
@@ -164,7 +104,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 }
 
 func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (string, bool, pythonruntime.Errno) {
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		n, ok := a.scratch[k]
 		if !ok || n.kind == nodeTombstone {
@@ -176,7 +116,17 @@ func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target python
 		if n.kind == nodeTombstone {
 			return "", false, pythonruntime.ErrnoENOENT
 		}
+		if n.lazyHostTarget != nil && a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, *n.lazyHostTarget)
+			if errno != pythonruntime.ErrnoSuccess {
+				return "", false, errno
+			}
+			return snap.LinkTarget, snap.IsSymlink, pythonruntime.ErrnoSuccess
+		}
 		return n.linkTarget, n.kind == nodeSymlink, pythonruntime.ErrnoSuccess
+	}
+	if a.hasShadowingAncestorLocked(k) {
+		return "", false, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
 		return "", false, pythonruntime.ErrnoENOENT
@@ -206,6 +156,31 @@ func (a *OverlayAdapter) ensureParentDirLocked(ctx context.Context, target pytho
 		return pythonruntime.ErrnoENOTDIR
 	}
 	return pythonruntime.ErrnoSuccess
+}
+
+func (a *OverlayAdapter) hasShadowingAncestorLocked(k CanonicalKey) bool {
+	if k.Namespace != pythonruntime.NamespaceWorkspace || k.RelPath == "" {
+		return false
+	}
+	cur := path.Dir(k.RelPath)
+	for cur != "." && cur != "" && cur != "/" {
+		pk := k
+		pk.RelPath = cur
+		if n, ok := a.overlay[pk]; ok {
+			if n.kind == nodeTombstone || n.kind != nodeDir {
+				return true
+			}
+			if n.createdInOverlay || n.materialized {
+				return true
+			}
+		}
+		next := path.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return false
 }
 
 func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (pythonruntime.StatInfo, pythonruntime.Errno) {
@@ -262,7 +237,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			if errno != pythonruntime.ErrnoSuccess {
 				return pythonruntime.StatInfo{}, errno
 			}
-			return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, a.canonicalKey(target)), pythonruntime.ErrnoSuccess
+			return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, a.mounts.canonicalKey(target)), pythonruntime.ErrnoSuccess
 		}
 		return pythonruntime.StatInfo{
 			Target:  target,
@@ -273,12 +248,27 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			Inode:   1,
 		}, pythonruntime.ErrnoSuccess
 	}
-	k := a.canonicalKey(target)
+	k := a.mounts.canonicalKey(target)
 	if n, ok := a.overlay[k]; ok {
 		if n.kind == nodeTombstone {
 			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 		}
+		if n.lazyHostTarget != nil && a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, *n.lazyHostTarget)
+			if errno != pythonruntime.ErrnoSuccess {
+				return pythonruntime.StatInfo{}, errno
+			}
+			info := snapshotStatInfo(snap)
+			info.Target = n.target
+			if n.target.RelPath != "" {
+				info.Name = path.Base(n.target.RelPath)
+			}
+			return applyOverlayDirModTime(info, a.dirModTime, k), pythonruntime.ErrnoSuccess
+		}
 		return applyOverlayDirModTime(nodeStatInfo(n), a.dirModTime, k), pythonruntime.ErrnoSuccess
+	}
+	if a.hasShadowingAncestorLocked(k) {
+		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 	}
 	if a.store == nil {
 		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
@@ -307,7 +297,7 @@ func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target python
 		return
 	}
 	parent := parentTarget(target)
-	pk := a.canonicalKey(parent)
+	pk := a.mounts.canonicalKey(parent)
 	effective := a.dirModTime[pk]
 	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
 		n.mu.Lock()

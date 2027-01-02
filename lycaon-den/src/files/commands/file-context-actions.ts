@@ -1,6 +1,6 @@
 import type { createFilesTabCommands } from "../tabs/files-tab-commands.ts";
 import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../chat/status/status-navigation-sink.ts";
-import { refreshChatLocations } from "../source/chat-locations.ts";
+import { outsideFileRow, refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
 import { rootOpenScope } from "../source/files-checkout-scope.ts";
@@ -16,7 +16,7 @@ import type { createFileMutationCommands } from "../commands/file-mutation-comma
 import type { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { EditorView } from "@codemirror/view";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { editorSymbolTarget, type EditorSymbolTarget } from "../editor/editor-symbol-target.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
 import { type FilesTreeSelection } from "../tree/files-tree-context.ts";
@@ -47,14 +47,20 @@ type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "source
   requestCloseFamily: ReturnType<typeof createFilesTabCommands>["requestCloseFamily"];
   openFilesList: () => void;
   onOpenInNewWindow: () => ((key?: string) => void | Promise<void>) | undefined;
-  onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string) => void | Promise<void>) | undefined;
+  onOpenFileInNewWindow: () => ((rootId: string, path: string, title: string, fileId?: string) => void | Promise<void>) | undefined;
   openFile: (selection: FilesTreeSelection, intent: BufferOpenIntent) => void;
-  runFileRevert: (rootId: string, path: string) => Promise<void>;
+  runFileRevert: (rootId: string, path: string, origin: "tree" | "review") => Promise<void>;
   revealInTree: FilesContextMenuActions["revealInTree"];
   treeReveal: Pick<ReturnType<typeof createFilesTreeReveal>, "action">;
   activeInfoActions: () => { copyPath: () => void; copyRelativePath: () => void; addToChat: () => void } | null;
   editorContextActions: ReturnType<typeof createFilesEditorActions>["editorContextActions"];
   setCtxMenu: (menu: { anchor: ContextMenuAnchor; items: ContextMenuItem[] }) => void;
+};
+
+const OPEN_WINDOW_FAILED = {
+  code: "files_open_window_failed",
+  title: "Couldn’t open file in a new window",
+  suggestedAction: "Try again from the file's menu.",
 };
 
 const HIDE_LOCATION_FAILED = {
@@ -127,7 +133,7 @@ export function createFileContextActions(options: FileContextDependencies) {
       const desc = workerWorkspaceDescriptor(pid, workspaceKey);
       const wsRoot = workerWorkspaceRoot(pid, workspaceKey, rootId);
       const label = workerWorkspaceLabel(desc);
-      void copyTextToClipboard(formatWorkerCopyPath(label, wsRoot?.display_prefix, path));
+      void copyToClipboard(formatWorkerCopyPath(label, wsRoot?.display_prefix, path));
     },
     hasProjectRoot: (rootId) => options.filesRoots().some((r) => r.id === rootId),
     isWorkerTab: (bufferKey) => isWorkerFileBuffer(bufferForKey(bufferKey)),
@@ -189,11 +195,14 @@ export function createFileContextActions(options: FileContextDependencies) {
     ...(options.onOpenFileInNewWindow()
       ? {
           openFileInNewWindow: (rootId: string, path: string, title: string) => {
-            void Promise.resolve(
-              options.onOpenFileInNewWindow()?.(rootId, path, title),
-            ).catch((err) =>
-              console.debug("[item-window] open tree file failed", err),
-            );
+            const projectId = options.projectId();
+            const row = outsideFileRow(projectId, outsideRootId(projectId), { rootId, path });
+            const client = options.client();
+            void (async () => {
+              // The host opens a file outside the project by ID.
+              const outside = row && client ? await client.openChatLocationFile(projectId, row.locationId, { path: row.path }) : undefined;
+              await options.onOpenFileInNewWindow()?.(outside?.root_id ?? rootId, outside?.path ?? path, title, outside?.file_id);
+            })().catch((err) => reportSurfaceFailure(OPEN_WINDOW_FAILED, err, projectId));
           },
         }
       : {}),
@@ -216,7 +225,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         const desc = workerWorkspaceDescriptor(pid, buf.workspaceKey);
         const wsRoot = workerWorkspaceRoot(pid, buf.workspaceKey, buf.rootId);
         const label = buf.workerLabel?.trim() || workerWorkspaceLabel(desc);
-        void copyTextToClipboard(formatWorkerCopyPath(label, buf.workerDisplayPrefix ?? wsRoot?.display_prefix, buf.path));
+        void copyToClipboard(formatWorkerCopyPath(label, buf.workerDisplayPrefix ?? wsRoot?.display_prefix, buf.path));
         return;
       }
       options.copyAbsolutePathRef(buf.rootId, buf.path);
@@ -240,9 +249,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         "permanent",
       );
     },
-    revertChangedFile: (rootId, path) => {
-      void options.runFileRevert(rootId, path);
-    },
+    revertChangedFile: (rootId, path, origin = "tree") => void options.runFileRevert(rootId, path, origin),
     addTabToChat: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
       if (buf) void options.addPathToChat(buf.rootId, buf.path, false);
@@ -253,20 +260,20 @@ export function createFileContextActions(options: FileContextDependencies) {
       if (!p) return;
       const root = options.filesRoots().find((r) => r.id === buf?.rootId);
       if (!root) return;
-      void copyTextToClipboard(`${absolutePathForBuffer(root.path, p)}:${line}`);
+      void copyToClipboard(`${absolutePathForBuffer(root.path, p)}:${line}`);
     },
     copyRelativePathLine: (path, line) => {
       const buf = options.activeBuffer();
       const p = path.trim() || buf?.path || "";
       if (!p) return;
-      void copyTextToClipboard(`${p}:${line}`);
+      void copyToClipboard(`${p}:${line}`);
     },
     addPathLineToChat: (path, line) => {
       const buf = options.activeBuffer();
       const p = path.trim() || buf?.path || "";
       const rootId = buf?.rootId ?? "";
       if (!p || !rootId) return;
-      void copyTextToClipboard(`${p}:${line}`);
+      void copyToClipboard(`${p}:${line}`);
       void options.addPathToChat(rootId, p, false);
     },
     revealInTree: options.revealInTree,
@@ -344,16 +351,16 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
 }) {
   const copyAbsolutePathRef = (rootId: string, path: string) => {
     if (isOutsideRoot(options.projectId(), rootId)) {
-      void copyTextToClipboard(outsideHostPath(path));
+      void copyToClipboard(outsideHostPath(path));
       return;
     }
     const root = options.filesRoots().find((r) => r.id === rootId);
     if (!root) return;
-    void copyTextToClipboard(absolutePathForBuffer(root.path, path));
+    void copyToClipboard(absolutePathForBuffer(root.path, path));
   };
 
   const copyRelativePathRef = (_rootId: string, path: string) => {
-    void copyTextToClipboard(path);
+    void copyToClipboard(path);
   };
 
   const reportAddToChatFailure = (failure: unknown, projectId: string) => {
@@ -425,10 +432,10 @@ export function createFilePathIntents(options: Pick<FilesScope, "projectId" | "f
     return {
       copyPath: () => {
         if (abs) {
-          void copyTextToClipboard(abs);
+          void copyToClipboard(abs);
         }
       },
-      copyRelativePath: () => void copyTextToClipboard(buf.path),
+      copyRelativePath: () => void copyToClipboard(buf.path),
       addToChat: () => {
         const rootId = buf.rootId.trim();
         if (!rootId) return;

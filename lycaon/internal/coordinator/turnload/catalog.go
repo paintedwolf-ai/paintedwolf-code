@@ -258,7 +258,7 @@ func (c Catalog) validate() error {
 	if c.Request.DeadlineMS <= 0 {
 		fault("request.deadline_ms must be positive")
 	}
-	if c.Request.LoadAt <= 0 || c.Request.LoadAt > RankScoreCeiling {
+	if !(c.Request.LoadAt > 0 && c.Request.LoadAt <= RankScoreCeiling) {
 		fault("request.load_at must be in (0,%v]", RankScoreCeiling)
 	}
 	if c.Request.MaxLoads <= 0 {
@@ -276,7 +276,7 @@ func (c Catalog) validate() error {
 	if c.Lookup.DeadlineMS <= 0 {
 		fault("lookup.deadline_ms must be positive")
 	}
-	if c.Lookup.ReadAt <= 0 || c.Lookup.ReadAt > RankScoreCeiling {
+	if !(c.Lookup.ReadAt > 0 && c.Lookup.ReadAt <= RankScoreCeiling) {
 		fault("lookup.read_at must be in (0,%v]", RankScoreCeiling)
 	}
 	if !rankMargin(c.Lookup.Margin) {

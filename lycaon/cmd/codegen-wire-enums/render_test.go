@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +36,30 @@ func TestConstNaming(t *testing.T) {
 	n, err = bucket.constName(bucket.Values[1])
 	if err != nil || n != "LocalDataBucketWebIndex" {
 		t.Fatalf("web_index → %q %v", n, err)
+	}
+
+	// Nil prefix defaults to the enum name.
+	nilPrefix := EnumDef{Name: "EventTopic", Values: []EnumValue{
+		{ID: "llm", Go: "LLM"},
+		{ID: "model_policy"},
+	}}
+	if got, err := nilPrefix.constName(nilPrefix.Values[0]); err != nil || got != "EventTopicLLM" {
+		t.Fatalf("nil prefix llm → %q %v", got, err)
+	}
+	if got, err := nilPrefix.constName(nilPrefix.Values[1]); err != nil || got != "EventTopicModelPolicy" {
+		t.Fatalf("nil prefix model_policy → %q %v", got, err)
+	}
+
+	// Explicit empty prefix is honored rather than falling back to the enum name.
+	emptyPrefix := EnumDef{Name: "EventTopic", GoConstPrefix: new(""), Values: []EnumValue{
+		{ID: "llm", Go: "LLM"},
+		{ID: "model_policy"},
+	}}
+	if got, err := emptyPrefix.constName(emptyPrefix.Values[0]); err != nil || got != "LLM" {
+		t.Fatalf("empty prefix llm → %q %v, want LLM", got, err)
+	}
+	if got, err := emptyPrefix.constName(emptyPrefix.Values[1]); err != nil || got != "ModelPolicy" {
+		t.Fatalf("empty prefix model_policy → %q %v, want ModelPolicy", got, err)
 	}
 }
 
@@ -222,39 +248,140 @@ func TestValidateHostTurnOrigins(t *testing.T) {
 	})
 }
 
+func parseRenderedTSTransitions(t *testing.T, ts, constName string) map[string][]string {
+	t.Helper()
+	header := "const " + constName + "_TRANSITIONS = {\n"
+	start := strings.Index(ts, header)
+	if start < 0 {
+		t.Fatalf("missing %s_TRANSITIONS table:\n%s", constName, ts)
+	}
+	body := ts[start+len(header):]
+	end := strings.Index(body, "} as const satisfies")
+	if end < 0 {
+		t.Fatalf("unterminated %s_TRANSITIONS table:\n%s", constName, ts)
+	}
+	got := map[string][]string{}
+	for _, rawLine := range strings.Split(strings.TrimSpace(body[:end]), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			t.Fatalf("malformed transition line %q", line)
+		}
+		rest = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ","))
+		var targets []string
+		testutil.FailErr(t, "decode transition targets "+key, json.Unmarshal([]byte(rest), &targets))
+		got[strings.TrimSpace(key)] = targets
+	}
+	return got
+}
+
 func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
-	e := EnumDef{
-		Name: "SessionStatus",
-		Values: []EnumValue{
-			{ID: "preparing"}, {ID: "idle"}, {ID: "busy"}, {ID: "error"},
+	cases := []struct {
+		name          string
+		enum          EnumDef
+		constName     string
+		wantEnterable map[string]bool
+	}{
+		{
+			name: "SessionStatus",
+			enum: EnumDef{
+				Name: "SessionStatus",
+				Values: []EnumValue{
+					{ID: "preparing"}, {ID: "idle"}, {ID: "busy"}, {ID: "error"},
+				},
+				StateMachine: &StateMachine{
+					Initial: []string{"preparing", "idle"},
+					Transitions: map[string][]string{
+						"preparing": {"idle", "error"},
+						"idle":      {"busy", "error"},
+						"busy":      {"idle", "error"},
+						"error":     {"idle", "busy"},
+					},
+				},
+			},
+			constName: "SESSION_STATUS",
+			// preparing is initial-only (stale snapshot rejected); idle, busy
+			// (reachable via skipped step preparing->idle->busy), and error are enterable.
+			wantEnterable: map[string]bool{
+				"preparing": false,
+				"idle":      true,
+				"busy":      true,
+				"error":     true,
+			},
 		},
-		StateMachine: &StateMachine{
-			Initial: []string{"preparing", "idle"},
-			Transitions: map[string][]string{
-				"preparing": {"idle", "error"},
-				"idle":      {"busy", "error"},
-				"busy":      {"idle", "error"},
-				"error":     {"idle", "busy"},
+		{
+			name: "JobPhase with terminal sinks and skipped steps",
+			enum: EnumDef{
+				Name: "JobPhase",
+				Values: []EnumValue{
+					{ID: "queued"}, {ID: "running"}, {ID: "done"}, {ID: "failed"},
+				},
+				StateMachine: &StateMachine{
+					Initial: []string{"queued"},
+					Transitions: map[string][]string{
+						"queued":  {"running"},
+						"running": {"done", "failed"},
+						"done":    {},
+						"failed":  {},
+					},
+				},
+			},
+			constName: "JOB_PHASE",
+			wantEnterable: map[string]bool{
+				"queued":  false,
+				"running": true,
+				"done":    true,
+				"failed":  true,
 			},
 		},
 	}
-	out := string(renderTSStateMachine(e))
 
-	if !strings.Contains(out, "Object.values(SESSION_STATUS_TRANSITIONS).flat()") {
-		t.Fatalf("enterable set is not derived from the transition table:\n%s", out)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := string(renderTSStateMachine(tc.enum))
+			transitions := parseRenderedTSTransitions(t, out, tc.constName)
+			if len(transitions) != len(tc.enum.Values) {
+				t.Fatalf("emitted %d states, want %d: %+v", len(transitions), len(tc.enum.Values), transitions)
+			}
+			enterable := map[string]bool{}
+			for _, v := range tc.enum.Values {
+				wantTargets := tc.enum.StateMachine.Transitions[v.ID]
+				if wantTargets == nil {
+					wantTargets = []string{}
+				}
+				gotTargets, ok := transitions[v.ID]
+				if !ok || !slices.Equal(gotTargets, wantTargets) {
+					t.Fatalf("transitions[%q] = %v (present=%v), want %v", v.ID, gotTargets, ok, wantTargets)
+				}
+				for _, target := range gotTargets {
+					enterable[target] = true
+				}
+			}
+			for state, want := range tc.wantEnterable {
+				if enterable[state] != want {
+					t.Errorf("isEnterable%s(%q) = %v, want %v (transitions=%+v)", tc.enum.Name, state, enterable[state], want, transitions)
+				}
+			}
 
-	// Clients may skip intermediate states already validated by the store.
-	for _, absent := range []string{"isInitialSessionStatus", "canTransitionSessionStatus"} {
-		if strings.Contains(out, absent) {
-			t.Fatalf("client projection should not carry %s", absent)
-		}
-	}
-	if !strings.Contains(out, "export function isEnterableSessionStatus") {
-		t.Fatalf("client projection missing isEnterableSessionStatus:\n%s", out)
-	}
-	if strings.Count(out, "export ") != 1 {
-		t.Fatalf("client projection should export exactly one symbol:\n%s", out)
+			if !strings.Contains(out, "Object.values("+tc.constName+"_TRANSITIONS).flat()") {
+				t.Fatalf("enterable set is not derived from the transition table:\n%s", out)
+			}
+			// Clients may skip intermediate states already validated by the store.
+			for _, absent := range []string{"isInitial" + tc.enum.Name, "canTransition" + tc.enum.Name} {
+				if strings.Contains(out, absent) {
+					t.Fatalf("client projection should not carry %s", absent)
+				}
+			}
+			if !strings.Contains(out, "export function isEnterable"+tc.enum.Name) {
+				t.Fatalf("client projection missing isEnterable%s:\n%s", tc.enum.Name, out)
+			}
+			if strings.Count(out, "export ") != 1 {
+				t.Fatalf("client projection should export exactly one symbol:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -316,10 +443,20 @@ func TestDottedEventTopicRendering(t *testing.T) {
 
 func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
 	e := EnumDef{Name: "Answer", Values: []EnumValue{{ID: "b"}, {ID: "a"}, {ID: "c"}}}
-	source := "x:\n  enum: [a]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [z]}  # codegen:Answer\n"
+	source := "x:\n" +
+		"  enum: [a]  # codegen:Answer\n" +
+		"  other: [a, b]\n" +
+		"  y: {enum: [z]}  # codegen:Answer\n" +
+		"  before: {required: [foo], enum: [z]}  # codegen:Answer\n" +
+		"  after: {enum: [z], tags: [one, two]}  # codegen:Answer\n"
 	got, err := renderToolSchemaEnum(e, []byte(source))
 	testutil.FailErr(t, "render marked schema", err)
-	want := "x:\n  enum: [b, a, c]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [b, a, c]}  # codegen:Answer\n"
+	want := "x:\n" +
+		"  enum: [b, a, c]  # codegen:Answer\n" +
+		"  other: [a, b]\n" +
+		"  y: {enum: [b, a, c]}  # codegen:Answer\n" +
+		"  before: {required: [foo], enum: [b, a, c]}  # codegen:Answer\n" +
+		"  after: {enum: [b, a, c], tags: [one, two]}  # codegen:Answer\n"
 	if string(got) != want {
 		t.Fatalf("rendered\n%s\nwant\n%s", got, want)
 	}
@@ -328,9 +465,15 @@ func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
 	if string(again) != string(got) {
 		t.Fatal("rendering is not stable")
 	}
-	for _, refused := range []string{"enum: [a]\n", "enum: a  # codegen:Answer\n", "enum: [a]  # codegen:Answers\n"} {
+	for _, refused := range []string{
+		"enum: [a]\n",
+		"enum: a  # codegen:Answer\n",
+		"enum: [a]  # codegen:Answers\n",
+		"ambiguous: {a: [x], b: [y]}  # codegen:Answer\n",
+		"dup: {enum: [x], enum: [y]}  # codegen:Answer\n",
+	} {
 		if _, err := renderToolSchemaEnum(e, []byte(refused)); err == nil {
-			t.Errorf("rendered %q without a marked flow sequence", refused)
+			t.Errorf("rendered %q without an unambiguous marked flow sequence", refused)
 		}
 	}
 }
@@ -341,5 +484,57 @@ func TestValidateRefusesToolSchemaPathsOutsideTheRepository(t *testing.T) {
 		if err := def.validate("Answer.yaml"); err == nil {
 			t.Errorf("tool_schemas %q accepted", path)
 		}
+	}
+}
+
+func TestRenderSQLRegionsHandlesLFAndCRLF(t *testing.T) {
+	enums := map[string]EnumDef{
+		"Answer": {Name: "Answer", Values: []EnumValue{{ID: "yes"}, {ID: "no"}}},
+	}
+	for _, tc := range []struct {
+		name string
+		eol  string
+	}{
+		{"LF", "\n"},
+		{"CRLF", "\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := strings.Join([]string{
+				"SELECT * FROM t WHERE status IN (",
+				"  -- codegen:Answer:start",
+				"  'old'",
+				"  -- codegen:Answer:end",
+				");",
+				"",
+			}, tc.eol)
+			want := strings.Join([]string{
+				"SELECT * FROM t WHERE status IN (",
+				"  -- codegen:Answer:start",
+				"  'yes', 'no'",
+				"  -- codegen:Answer:end",
+				");",
+				"",
+			}, tc.eol)
+			got, regions, err := renderSQLRegions(enums, nil, []byte(stale))
+			testutil.FailErr(t, "render stale "+tc.name, err)
+			if regions != 1 || string(got) != want {
+				t.Fatalf("stale %s: regions=%d got=%q want=%q", tc.name, regions, string(got), want)
+			}
+
+			// Already-current region stays byte-identical.
+			current, regions, err := renderSQLRegions(enums, nil, []byte(want))
+			testutil.FailErr(t, "render current "+tc.name, err)
+			if regions != 1 || string(current) != want {
+				t.Fatalf("current %s: regions=%d got=%q want=%q", tc.name, regions, string(current), want)
+			}
+
+			// Unmarked SQL stays untouched with 0 regions.
+			unmarked := "SELECT 1;" + tc.eol
+			plain, regions, err := renderSQLRegions(enums, nil, []byte(unmarked))
+			testutil.FailErr(t, "render unmarked "+tc.name, err)
+			if regions != 0 || string(plain) != unmarked {
+				t.Fatalf("unmarked %s: regions=%d got=%q want=%q", tc.name, regions, string(plain), unmarked)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package projectremoval
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -63,4 +64,55 @@ func TestRecoverKeepsReceiptPendingWhenProjectReadFails(t *testing.T) {
 	}
 	reg.getError = nil
 	testutil.FailErr(t, "retry recovery", o.Recover(t.Context()))
+}
+
+func TestRecoverContinuesPastUnreadableRemovalAndStopsOnCancel(t *testing.T) {
+	o, reg, firstID := fixture(t)
+	secondID := uuid.NewString()
+	readErr := errors.New("corrupt project row")
+	reg.getErrors = map[string]error{firstID: readErr}
+
+	op1 := "0001-" + uuid.NewString()
+	op2 := "0002-" + uuid.NewString()
+	testutil.FailErr(t, "begin op1", o.Store.begin(t.Context(), record{
+		ProjectID: firstID, Request: "{}",
+		Result: wire.ProjectRemovalResult{OperationID: op1, ProjectID: firstID, ProjectState: "unknown"},
+	}))
+	testutil.FailErr(t, "begin op2", o.Store.begin(t.Context(), record{
+		ProjectID: secondID, Request: "{}",
+		Result: wire.ProjectRemovalResult{OperationID: op2, ProjectID: secondID, ProjectState: "unknown"},
+	}))
+
+	err := o.Recover(t.Context())
+	if !errors.Is(err, readErr) {
+		t.Fatalf("Recover error = %v, want wrapped %v", err, readErr)
+	}
+	row1, _, err := o.Store.read(t.Context(), op1)
+	testutil.FailErr(t, "read op1", err)
+	if row1.Settled {
+		t.Fatal("unreadable removal op1 should remain unsettled")
+	}
+	row2, _, err := o.Store.read(t.Context(), op2)
+	testutil.FailErr(t, "read op2", err)
+	if !row2.Settled || row2.Result.ProjectState != "deleted" {
+		t.Fatalf("later removal op2 should have been recovered despite op1 error: %+v", row2)
+	}
+
+	// Cancellation still stops recovery immediately without settling remaining rows.
+	op3 := "0003-" + uuid.NewString()
+	thirdID := uuid.NewString()
+	testutil.FailErr(t, "begin op3", o.Store.begin(t.Context(), record{
+		ProjectID: thirdID, Request: "{}",
+		Result: wire.ProjectRemovalResult{OperationID: op3, ProjectID: thirdID, ProjectState: "unknown"},
+	}))
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := o.Recover(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Recover(canceled) = %v, want context.Canceled", err)
+	}
+	row3, _, err := o.Store.read(t.Context(), op3)
+	testutil.FailErr(t, "read op3", err)
+	if row3.Settled {
+		t.Fatal("canceled recovery settled op3")
+	}
 }

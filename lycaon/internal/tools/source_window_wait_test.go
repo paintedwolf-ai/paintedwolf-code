@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -40,4 +41,30 @@ func TestAwaitClosingWindows(t *testing.T) {
 			testutil.AwaitClosed(t, name, returned)
 		})
 	}
+
+	t.Run("two closing windows share one budget", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const budget = 10 * time.Second
+			first := make(chan struct{})
+			second := make(chan struct{})
+			go func() {
+				time.Sleep(6 * time.Second)
+				close(first)
+			}()
+			start := time.Now()
+			tools.AwaitClosingWindows(t.Context(), []sourceledger.SessionWindow{
+				{ID: "first", Closing: true, Settled: first},
+				{ID: "second", Closing: true, Settled: second},
+			}, budget)
+			elapsed := time.Since(start)
+			select {
+			case <-first:
+			default:
+				t.Fatal("returned before the first closing window settled")
+			}
+			if elapsed != budget {
+				t.Fatalf("shared budget wait = %v, want %v", elapsed, budget)
+			}
+		})
+	})
 }

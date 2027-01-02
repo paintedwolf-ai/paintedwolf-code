@@ -35,7 +35,9 @@ func TestInventoryIsMaintainedOnSchedule(t *testing.T) {
 	var workflow struct {
 		On   map[string]any `yaml:"on"`
 		Jobs map[string]struct {
+			If    string `yaml:"if"`
 			Steps []struct {
+				If  string `yaml:"if"`
 				Run string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
@@ -44,16 +46,47 @@ func TestInventoryIsMaintainedOnSchedule(t *testing.T) {
 	if _, ok := workflow.On["schedule"]; !ok {
 		t.Error("dependency-inventory.yml must run on a schedule")
 	}
-	var runs []string
-	for _, job := range workflow.Jobs {
-		for _, step := range job.Steps {
-			runs = append(runs, strings.TrimSpace(step.Run))
+	isDisabled := func(cond string) bool {
+		c := strings.TrimSpace(cond)
+		c = strings.TrimPrefix(c, "${{")
+		c = strings.TrimSuffix(c, "}}")
+		return strings.EqualFold(strings.TrimSpace(c), "false")
+	}
+	const (
+		refreshCmd = "./task codegen:dependency-inventory:upstream"
+		publishCmd = "python3 -m ci_policy.maintenance"
+	)
+	ordered := false
+	for name, job := range workflow.Jobs {
+		if isDisabled(job.If) {
+			continue
+		}
+		refreshIdx, publishIdx := -1, -1
+		for i, step := range job.Steps {
+			if isDisabled(step.If) {
+				continue
+			}
+			switch strings.TrimSpace(step.Run) {
+			case refreshCmd:
+				if refreshIdx < 0 {
+					refreshIdx = i
+				}
+			case publishCmd:
+				if publishIdx < 0 {
+					publishIdx = i
+				}
+			}
+		}
+		if refreshIdx >= 0 && publishIdx >= 0 {
+			if refreshIdx >= publishIdx {
+				t.Errorf("job %q runs %q (step %d) before %q (step %d)", name, publishCmd, publishIdx, refreshCmd, refreshIdx)
+			}
+			ordered = true
+			break
 		}
 	}
-	for _, want := range []string{"./task codegen:dependency-inventory:upstream", "python3 -m ci_policy.maintenance"} {
-		if !slices.Contains(runs, want) {
-			t.Errorf("dependency-inventory.yml must run %q; runs %q", want, runs)
-		}
+	if !ordered {
+		t.Errorf("dependency-inventory.yml must have an enabled job where %q precedes %q", refreshCmd, publishCmd)
 	}
 
 	body, err = os.ReadFile(filepath.Join(repo, "scripts/ci_policy/maintenance.py"))

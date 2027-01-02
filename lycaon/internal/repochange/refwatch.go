@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,12 +55,19 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 		// Parent-first registration lets recursive backends share one stream.
 		dirs = append(dirs, repo.CommonDir)
 	}
+	headsDir := filepath.Join(repo.CommonDir, "refs", "heads")
 	dirs = append(dirs,
 		repo.GitDir,
 		filepath.Join(repo.GitDir, "logs"),
-		filepath.Join(repo.CommonDir, "refs", "heads"),
+		headsDir,
 		filepath.Join(repo.CommonDir, "worktrees"),
 	)
+	_ = filepath.WalkDir(headsDir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr == nil && entry != nil && entry.IsDir() && path != headsDir {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
 	if entries, err := os.ReadDir(filepath.Join(repo.CommonDir, "worktrees")); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() {

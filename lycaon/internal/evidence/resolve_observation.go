@@ -12,18 +12,14 @@ func ResolveObservation(roots CitationRoots, ev Ledger, handle string, triple Tr
 		return out
 	}
 	if ev.BodyUnavailable(handle) {
-		out.Path = rec.Path
+		out.Path = rec.PrimaryLedgerPath()
 		out.Reason = VerifyReasonBodyUnavailable
 		return out
 	}
 	out.Reason = ""
-	out.Path = rec.Path
+	out.Path = rec.PrimaryLedgerPath()
 	if strings.TrimSpace(triple.Path) != "" {
-		paths := make(map[string][]string)
-		for _, path := range IndexedPathsForRecord(rec) {
-			paths[path] = []string{handle}
-		}
-		path := LedgerPathKey(roots, triple.Path, paths)
+		path := ObservationPathKey(roots, ev, rec, triple.Path)
 		if path == "" {
 			out.Reason = VerifyReasonSourcePath
 			out.Path = NormalizeResolvePath(roots, triple.Path)

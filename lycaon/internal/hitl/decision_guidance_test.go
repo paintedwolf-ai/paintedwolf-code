@@ -13,10 +13,10 @@ func TestDecisionMetaCarriesGuidanceOnlyOnRejection(t *testing.T) {
 		ID: "cp-1", Kind: api.CheckpointKindToolApproval,
 		Result: &DecisionResult{Comments: "looks fine"},
 	}
-	if got := checkpointDecisionMeta(row, DecisionStatusApproved).Guidance; got != "" {
+	if got := checkpointDecisionMeta(row, api.CheckpointStatusApproved).Guidance; got != "" {
 		t.Fatalf("approved decision carried guidance: %q", got)
 	}
-	if got := checkpointDecisionMeta(row, DecisionStatusRejected).Guidance; got != "looks fine" {
+	if got := checkpointDecisionMeta(row, api.CheckpointStatusRejected).Guidance; got != "looks fine" {
 		t.Fatalf("rejected decision guidance = %q", got)
 	}
 }

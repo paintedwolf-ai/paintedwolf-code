@@ -184,6 +184,8 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     if not pdf_path.is_file():
         raise SystemExit(f"error: missing PDF {pdf_path}")
+    for stale_png in out_dir.glob("pdf-page-*.png"):
+        stale_png.unlink()
 
     prefix = out_dir / "pdf-page"
     system = platform.system()

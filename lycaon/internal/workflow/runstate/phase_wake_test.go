@@ -1,6 +1,7 @@
 package runstate_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -80,5 +81,32 @@ func TestPhaseWakeOwedRoundTripAndMatchingClear(t *testing.T) {
 	}
 	if _, changedAgain := runstate.ClearPhaseWakeOwed(cleared, run, 3, "review"); changedAgain {
 		t.Fatal("second ClearPhaseWakeOwed unexpectedly reported change")
+	}
+
+	// A resumed frame acknowledges delivery and retains its original entry metadata across JSON reload.
+	resumedRun := &api.WorkflowRun{ID: "run-1", Revision: 5, CurrentPhase: "review"}
+	resumedVars := runstate.StampPhaseWake(cleared, runstate.PhaseWakeRecord{
+		EntryID:           5,
+		ObligationEntryID: 3,
+		Kind:              runstate.PhaseWakeResume,
+		Phase:             "review",
+		PreviousPhase:     "plan",
+		WakeOwed:          true,
+	})
+	acked, ackChanged := runstate.ClearPhaseWakeOwed(resumedVars, resumedRun, 5, "review")
+	if !ackChanged {
+		t.Fatal("matching ClearPhaseWakeOwed on resumed frame did not report change")
+	}
+	raw, err := json.Marshal(acked)
+	if err != nil {
+		t.Fatalf("marshal acked vars: %v", err)
+	}
+	var reloaded map[string]any
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatalf("unmarshal reloaded vars: %v", err)
+	}
+	recReloaded, ok := runstate.CommittedPhaseWakeFromVars(reloaded, resumedRun)
+	if !ok || recReloaded.WakeOwed || recReloaded.EntryID != 5 || recReloaded.ObligationEntryID != 3 || recReloaded.Kind != runstate.PhaseWakeResume || recReloaded.PreviousPhase != "plan" {
+		t.Fatalf("reloaded resumed wake = (%+v, %v), want WakeOwed=false EntryID=5 ObligationEntryID=3 Kind=resume PreviousPhase=plan", recReloaded, ok)
 	}
 }

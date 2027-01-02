@@ -25,12 +25,21 @@ it("settles boundary input without a scroll and distinguishes scrollbar intent f
     expect(input).toHaveBeenCalledExactlyOnceWith(false);
     motion.commit(200, "restore_anchor", { measuredMaxOffset: 900 });
     expect(input).toHaveBeenCalledOnce();
+
+    input.mockClear();
     motion.input.beginThumbGesture();
-    expect(input).toHaveBeenLastCalledWith(false);
+    expect(input).toHaveBeenCalledExactlyOnceWith(false);
+
+    input.mockClear();
     motion.input.endThumbGesture();
-    expect(input).toHaveBeenLastCalledWith(false);
+    expect(input).toHaveBeenCalledExactlyOnceWith(false);
+
+    input.mockClear();
+    settled.mockClear();
     host.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
-    expect(input).toHaveBeenLastCalledWith(false);
+    expect(input).toHaveBeenCalledExactlyOnceWith(false);
+    vi.advanceTimersByTime(1000);
+    expect(settled).toHaveBeenCalledOnce();
   } finally {
     stop(); unbindScrollportMotion(host); vi.useRealTimers();
   }

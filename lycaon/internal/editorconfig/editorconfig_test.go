@@ -1,10 +1,14 @@
 package editorconfig
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -192,5 +196,66 @@ func TestKotlinLineLengthFallbackAndToggle(t *testing.T) {
 	bogusNumericToggle := Parse("", "[*.kt]\nktlint_standard_max-line-length = 140\n")
 	if got, _ := resolveContributors("src/Main.kt", []File{bogusNumericToggle}); got.MaxLineLength != 0 {
 		t.Fatalf("rule toggle should ignore numeric value, got %d", got.MaxLineLength)
+	}
+}
+
+func TestMatchPatternBraceNumericRangeBounds(t *testing.T) {
+	matchBounded := func(t *testing.T, pattern, rel string) bool {
+		t.Helper()
+		done := make(chan bool, 1)
+		go func() {
+			done <- MatchPattern(pattern, rel)
+		}()
+		select {
+		case got := <-done:
+			return got
+		case <-time.After(2 * time.Second):
+			t.Fatalf("MatchPattern(%q, %q) timed out", pattern, rel)
+			return false
+		}
+	}
+
+	fullSpanInner := fmt.Sprintf("%d..%d", math.MinInt, math.MaxInt)
+	fullSpan := "{" + fullSpanInner + "}"
+	if matchBounded(t, fullSpan, "0") {
+		t.Fatalf("MatchPattern(%q, \"0\") = true, want false for overflowing range", fullSpan)
+	}
+	if !matchBounded(t, fullSpan, fullSpanInner) {
+		t.Fatalf("MatchPattern(%q, %q) = false, want literal match for unexpanded range", fullSpan, fullSpanInner)
+	}
+
+	highRange := fmt.Sprintf("f{%d..%d}.txt", math.MaxInt-2, math.MaxInt)
+	if !matchBounded(t, highRange, "f"+strconv.Itoa(math.MaxInt)+".txt") {
+		t.Fatalf("MatchPattern(%q) failed to match math.MaxInt", highRange)
+	}
+	if !matchBounded(t, highRange, "f"+strconv.Itoa(math.MaxInt-2)+".txt") {
+		t.Fatalf("MatchPattern(%q) failed to match math.MaxInt-2", highRange)
+	}
+	if matchBounded(t, highRange, "f"+strconv.Itoa(math.MaxInt-3)+".txt") {
+		t.Fatalf("MatchPattern(%q) unexpectedly matched math.MaxInt-3", highRange)
+	}
+
+	lowRange := fmt.Sprintf("f{%d..%d}.txt", math.MinInt, math.MinInt+2)
+	if !matchBounded(t, lowRange, "f"+strconv.Itoa(math.MinInt)+".txt") {
+		t.Fatalf("MatchPattern(%q) failed to match math.MinInt", lowRange)
+	}
+	if !matchBounded(t, lowRange, "f"+strconv.Itoa(math.MinInt+2)+".txt") {
+		t.Fatalf("MatchPattern(%q) failed to match math.MinInt+2", lowRange)
+	}
+
+	overLimitInner := fmt.Sprintf("0..%d", maxBraceRange+1)
+	overLimit := "{" + overLimitInner + "}"
+	if matchBounded(t, overLimit, "5") {
+		t.Fatalf("MatchPattern(%q, \"5\") = true, want false over maxBraceRange", overLimit)
+	}
+	if !matchBounded(t, overLimit, overLimitInner) {
+		t.Fatalf("MatchPattern(%q, %q) = false, want literal match over maxBraceRange", overLimit, overLimitInner)
+	}
+
+	if !matchBounded(t, "file{1..3}.txt", "file2.txt") {
+		t.Fatal("MatchPattern(file{1..3}.txt, file2.txt) = false, want true")
+	}
+	if matchBounded(t, "file{1..3}.txt", "file4.txt") {
+		t.Fatal("MatchPattern(file{1..3}.txt, file4.txt) = true, want false")
 	}
 }

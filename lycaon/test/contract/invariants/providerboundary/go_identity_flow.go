@@ -36,7 +36,7 @@ func buildIdentityFlow(module string, units []funcUnit) *identityFlow {
 			detectPassthroughParam(u.pkg.Info, u.decl, u.obj, flow)
 		}
 	}
-	for range 4 {
+	for {
 		changed := false
 		for _, u := range units {
 			tainted, _ := collectFuncState(u.pkg, u.decl, u.obj, flow)
@@ -95,19 +95,16 @@ func (f *identityFlow) addReturn(fn *types.Func, src string) bool {
 	if fn == nil || src == "" || f.returnSources[fn] != "" {
 		return false
 	}
-	if _, isPassthrough := f.passthroughParam[fn]; isPassthrough {
-		return false
-	}
 	f.returnSources[fn] = src
+	// Once a non-passthrough return path yields a provider identity, any call
+	// site can receive that identity regardless of the argument passed in.
+	delete(f.passthroughParam, fn)
 	return true
 }
 
-// detectPassthroughParam records functions that return one of their own string
-// parameters (such as formatting or default-fallback helpers) so taint flows
-// context-sensitively per call site instead of leaking across unrelated callers.
-func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func, flow *identityFlow) {
-	if fn.Type == nil || fn.Type.Params == nil || fn.Body == nil {
-		return
+func stringParamIndices(info *types.Info, fn *ast.FuncDecl) map[types.Object]int {
+	if fn == nil || fn.Type == nil || fn.Type.Params == nil {
+		return nil
 	}
 	paramIndexByObj := map[types.Object]int{}
 	idx := 0
@@ -123,10 +120,24 @@ func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func,
 			idx++
 		}
 	}
+	return paramIndexByObj
+}
+
+// detectPassthroughParam records functions that return one of their own string
+// parameters (such as formatting or default-fallback helpers) so taint flows
+// context-sensitively per call site instead of leaking across unrelated callers.
+func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func, flow *identityFlow) {
+	if fn.Body == nil {
+		return
+	}
+	paramIndexByObj := stringParamIndices(info, fn)
 	if len(paramIndexByObj) == 0 {
 		return
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
 		ret, ok := n.(*ast.ReturnStmt)
 		if !ok || len(ret.Results) == 0 {
 			return true
@@ -162,44 +173,112 @@ func returnedParamIndex(info *types.Info, expr ast.Expr, params map[types.Object
 
 func propagateUnitFlow(u funcUnit, tainted map[types.Object]string, flow *identityFlow) bool {
 	changed := false
+	paramIndexByObj := stringParamIndices(u.pkg.Info, u.decl)
+	// Track parameters assigned an independent identity source inside this
+	// function so returning that parameter still records the independent source.
+	reassignedParams := map[types.Object]string{}
 	ast.Inspect(u.decl.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.CallExpr:
-			callee, _ := typeutil.Callee(u.pkg.Info, node).(*types.Func)
-			if !isLocalNonAdapterFunc(callee, flow.module) {
-				return true
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, lhs := range assign.Lhs {
+			if i >= len(assign.Rhs) {
+				continue
 			}
-			sig, _ := callee.Type().(*types.Signature)
-			if sig == nil {
-				return true
+			id, ok := ast.Unparen(lhs).(*ast.Ident)
+			if !ok {
+				continue
 			}
-			nParams := sig.Params().Len()
-			for i, arg := range node.Args {
-				src, ok := identityExprLabel(u.pkg, arg, tainted, flow)
-				if !ok {
-					continue
+			pObj := u.pkg.Info.Uses[id]
+			if _, isParam := paramIndexByObj[pObj]; !isParam {
+				continue
+			}
+			if src, ok := identityExprLabel(u.pkg, assign.Rhs[i], tainted, flow); ok {
+				if _, already := reassignedParams[pObj]; !already {
+					reassignedParams[pObj] = src
 				}
-				paramIdx := i
-				if sig.Variadic() && paramIdx >= nParams {
-					paramIdx = nParams - 1
+			}
+		}
+		return true
+	})
+	var walk func(node ast.Node, inClosure bool)
+	walk = func(node ast.Node, inClosure bool) {
+		if node == nil {
+			return
+		}
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
+			}
+			if n != node {
+				if lit, ok := n.(*ast.FuncLit); ok {
+					walk(lit.Body, true)
+					return false
 				}
-				if paramIdx >= 0 && paramIdx < nParams && isStringLike(sig.Params().At(paramIdx).Type()) {
-					if flow.addParam(callee, paramIdx, src) {
-						changed = true
+			}
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				callee, _ := typeutil.Callee(u.pkg.Info, node).(*types.Func)
+				if !isLocalNonAdapterFunc(callee, flow.module) {
+					return true
+				}
+				sig, _ := callee.Type().(*types.Signature)
+				if sig == nil {
+					return true
+				}
+				nParams := sig.Params().Len()
+				for i, arg := range node.Args {
+					src, ok := identityExprLabel(u.pkg, arg, tainted, flow)
+					if !ok {
+						continue
+					}
+					paramIdx := i
+					if sig.Variadic() && paramIdx >= nParams {
+						paramIdx = nParams - 1
+					}
+					if paramIdx >= 0 && paramIdx < nParams && isStringLike(sig.Params().At(paramIdx).Type()) {
+						if flow.addParam(callee, paramIdx, src) {
+							changed = true
+						}
 					}
 				}
-			}
-		case *ast.ReturnStmt:
-			if u.obj != nil && len(node.Results) > 0 {
+			case *ast.ReturnStmt:
+				if inClosure || u.obj == nil || len(node.Results) == 0 {
+					return true
+				}
+				if pIdx, isPassthrough := flow.passthroughParam[u.obj]; isPassthrough {
+					if retIdx, ok := returnedParamIndex(u.pkg.Info, node.Results[0], paramIndexByObj); ok && retIdx == pIdx {
+						// Only treat as pure passthrough when the parameter was not
+						// reassigned an independent identity source inside this function.
+						var reassignedSrc string
+						for pObj, idx := range paramIndexByObj {
+							if idx == pIdx && reassignedParams[pObj] != "" {
+								reassignedSrc = reassignedParams[pObj]
+								break
+							}
+						}
+						if reassignedSrc != "" {
+							if flow.addReturn(u.obj, reassignedSrc) {
+								changed = true
+							}
+						}
+						return true
+					}
+				}
 				if src, ok := identityExprLabel(u.pkg, node.Results[0], tainted, flow); ok {
 					if flow.addReturn(u.obj, src) {
 						changed = true
 					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
+	walk(u.decl.Body, false)
 	return changed
 }
 
@@ -239,7 +318,7 @@ func collectFuncState(pkg *invariants.TypedPackage, fn *ast.FuncDecl, fnObj *typ
 			}
 		}
 	}
-	for range 3 {
+	for {
 		changed := false
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch stmt := n.(type) {

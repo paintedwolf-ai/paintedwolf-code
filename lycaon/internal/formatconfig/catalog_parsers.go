@@ -102,7 +102,7 @@ func decodeElixirFormatter(body []byte) (document, bool) {
 				for i < len(src) && (src[i] >= '0' && src[i] <= '9' || src[i] == '_') {
 					i++
 				}
-				if numStart < i {
+				if numStart < i && src[numStart] >= '0' && src[numStart] <= '9' && src[i-1] >= '0' && src[i-1] <= '9' && isElixirValueEnd(src, i) {
 					clean := strings.ReplaceAll(src[numStart:i], "_", "")
 					if n, err := strconv.Atoi(clean); err == nil {
 						doc["line_length"] = n
@@ -151,4 +151,24 @@ func isWordStart(b byte) bool {
 
 func isWordChar(b byte) bool {
 	return isWordStart(b) || (b >= '0' && b <= '9')
+}
+
+// isElixirValueEnd reports whether only whitespace/comments separate position i
+// from the end of a keyword-list value, rejecting expressions like `80 + 20`.
+func isElixirValueEnd(src string, i int) bool {
+	for i < len(src) {
+		switch src[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		case '#':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case ',', ']', '}', ')':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
 }

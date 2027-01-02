@@ -357,7 +357,10 @@ def visual_roundtrip(binding: dict, verify_redaction: bool) -> tuple[dict, dict]
                             wait_settled(app, turn.session_id)
                             observations['result'] = visual_result(results, verify_redaction)
                         else:
-                            observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': results}
+                            rows = [row for row in results if row.get('tool') == 'view_image']
+                            if len(rows) != 1 or rows[0].get('outcome') != 'completed':
+                                raise ValueError('visual fixture on GUI path did not complete a single view_image call')
+                            observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': rows}
                         if len(provider.images) != 1 or provider.canary_in_text:
                             raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
                         if path.read_bytes() != fixture_bytes:

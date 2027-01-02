@@ -8,8 +8,12 @@ from pathlib import Path
 import sys
 import tarfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "scripts"))
 from release_distribution_contract.platforms import supported_platforms
+from scripts.release_assembly.refusal import RefusalError
 
 LIMITS = Path(__file__).resolve().parents[2] / "packaging/update-limits.json"
 
@@ -35,7 +39,7 @@ def check(artifact: Path, version: str, platform: str, limits_path: Path = LIMIT
     if platform not in supported_platforms():
         raise ValueError("unknown release platform")
     if artifact.stat().st_size > limits["max_download_bytes"]:
-        raise ValueError("updater artifact exceeds the client download limit")
+        raise RefusalError("download-limit-exceeded", "updater artifact exceeds the client download limit")
     if not artifact.name.endswith(".tar.gz"):
         return
     size = 0

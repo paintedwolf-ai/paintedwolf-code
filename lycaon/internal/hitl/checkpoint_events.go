@@ -48,17 +48,17 @@ func (m *Checkpoints) publishEvent(ctx context.Context, row StoredCheckpoint) {
 	m.events.PublishCheckpoint(ctx, row.ProjectID, row.SessionID, StoredCheckpointToEvent(row))
 }
 
-func checkpointDecisionMeta(row StoredCheckpoint, status DecisionStatus) api.CheckpointDecisionMeta {
+func checkpointDecisionMeta(row StoredCheckpoint, status api.CheckpointStatus) api.CheckpointDecisionMeta {
 	decision := api.CheckpointDecisionMeta{
 		CheckpointID:   row.ID,
 		Kind:           row.Kind,
-		Status:         api.CheckpointStatus(status),
+		Status:         status,
 		Tool:           decisionTool(row),
 		Subject:        decisionSubject(row),
 		CausingCommand: decisionCausingCommand(row),
 		Location:       decisionLocation(row),
 	}
-	if status == DecisionStatusRejected {
+	if status == api.CheckpointStatusRejected {
 		decision.Guidance = rejectionGuidance(row)
 	}
 	if row.Result != nil && len(row.Result.GrantIDs) > 0 {
@@ -98,7 +98,7 @@ func checkpointToolCallID(row StoredCheckpoint) string {
 	return ""
 }
 
-func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledger.ApprovalDecisionRecord {
+func approvalRecordInput(row StoredCheckpoint, status api.CheckpointStatus) authzledger.ApprovalDecisionRecord {
 	action := proposedActionFromCheckpoint(row)
 	rec := authzledger.ApprovalDecisionRecord{
 		ToolCallID:       checkpointToolCallID(row),
@@ -144,17 +144,20 @@ func approvalRecordInput(row StoredCheckpoint, status DecisionStatus) authzledge
 		}
 	}
 	switch status {
-	case DecisionStatusApproved:
+	case api.CheckpointStatusApproved:
 		rec.Outcome = authzledger.OutcomeAllowed
+	case api.CheckpointStatusExpired:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalExpired.String()
+	case api.CheckpointStatusCanceled:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalCanceled.String()
+	case api.CheckpointStatusPending, api.CheckpointStatusRejected:
+		rec.Outcome = authzledger.OutcomeDenied
+		rec.RejectCode = policycode.ApprovalDenied.String()
 	default:
 		rec.Outcome = authzledger.OutcomeDenied
 		rec.RejectCode = policycode.ApprovalDenied.String()
-		if status == DecisionStatusExpired {
-			rec.RejectCode = policycode.ApprovalExpired.String()
-		}
-		if status == DecisionStatusCanceled {
-			rec.RejectCode = policycode.ApprovalCanceled.String()
-		}
 	}
 	return rec
 }

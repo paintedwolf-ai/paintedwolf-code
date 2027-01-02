@@ -1,4 +1,4 @@
-import { formatQuery, type JsonRequester, jsonRequest } from "../http.ts";
+import { formatQuery, type JsonRequester, jsonRequest, type ReadFreshnessOptions } from "../http.ts";
 import type {
   ProjectRemovalAssessment,
   ProjectRemovalRequest,
@@ -43,22 +43,23 @@ export interface ProjectsClient {
     projectId: string,
     artifactId: string,
   ): Promise<void>;
-  listProjects(): Promise<Project[]>;
+  listProjects(opts?: ReadFreshnessOptions): Promise<Project[]>;
   createProject(req: CreateProjectRequest): Promise<Project>;
-  getProject(id: string): Promise<Project>;
+  getProject(id: string, opts?: ReadFreshnessOptions): Promise<Project>;
   updateProject(id: string, req: UpdateProjectRequest): Promise<Project>;
   assessProjectRemoval(id: string): Promise<ProjectRemovalAssessment>;
   createProjectRemoval(id: string, request: ProjectRemovalRequest): Promise<ProjectRemovalResult>;
   getProjectRemoval(id: string, operationId: string): Promise<ProjectRemovalResult>;
+  cancelProjectRemoval(id: string, operationId: string): Promise<ProjectRemovalResult>;
   promoteProject(id: string, req: PromoteProjectRequest): Promise<Project>;
   cancelProjectPromotion(id: string): Promise<void>;
   cloneProject(req: CloneProjectRequest): Promise<Project>;
-  detectFolder(path: string): Promise<FolderDetect>;
+  detectFolder(path: string, opts?: ReadFreshnessOptions): Promise<FolderDetect>;
   attachProjectRoot(id: string, req: AttachProjectRootRequest): Promise<Project>;
   detachProjectRoot(
     id: string,
     rootId: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; dependentsDigest?: string },
   ): Promise<void>;
   updateProjectRoot(id: string, rootId: string, req: UpdateProjectRootRequest): Promise<Project>;
   getProjectAgentContext(
@@ -86,7 +87,10 @@ export interface ProjectsClient {
     req?: LaunchBlueprintRequest,
   ): Promise<LaunchBlueprintResponse>;
   getProjectCostReport(projectId: string, query?: { limit?: number; cursor?: string; search?: string; sort?: "cost" | "tokens" | "activity" | "id" }): Promise<ProjectCostReport>;
-  listProjectBackgroundProcesses(projectId: string): Promise<ProjectBackgroundProcessListResponse>;
+  listProjectBackgroundProcesses(
+    projectId: string,
+    opts?: ReadFreshnessOptions,
+  ): Promise<ProjectBackgroundProcessListResponse>;
   stopProjectBackgroundProcess(projectId: string, processId: string): Promise<BackgroundProcessStopResult>;
 }
 
@@ -105,32 +109,49 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       j(`/v1/projects/${projectId}/artifacts/${artifactId}`, {
         method: "DELETE",
       }),
-    listProjects: async () => {
-      const res = await j<ProjectListResponse>("/v1/projects");
+    listProjects: async (opts) => {
+      const res = await j<ProjectListResponse>(
+        "/v1/projects",
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      );
       return res.projects;
     },
     createProject: (req) =>
       j("/v1/projects", jsonRequest("POST", req)),
-    getProject: (id) => j(`/v1/projects/${id}`),
+    getProject: (id, opts) =>
+      j(
+        `/v1/projects/${id}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     updateProject: (id, req) =>
       j(`/v1/projects/${id}`, jsonRequest("PATCH", req)),
     assessProjectRemoval: (id) => j(`/v1/projects/${encodeURIComponent(id)}/removal-assessment`),
     createProjectRemoval: (id, req) => j(`/v1/projects/${encodeURIComponent(id)}/removals`, jsonRequest("POST", req)),
     getProjectRemoval: (id, operationId) => j(`/v1/projects/${encodeURIComponent(id)}/removals/${encodeURIComponent(operationId)}`),
+    cancelProjectRemoval: (id, operationId) => j(`/v1/projects/${encodeURIComponent(id)}/removals/${encodeURIComponent(operationId)}`, { method: "DELETE" }),
     promoteProject: (id, req) =>
       j(`/v1/projects/${id}/promotion`, jsonRequest("POST", req)),
     cancelProjectPromotion: (id) =>
       j(`/v1/projects/${id}/promotion`, { method: "DELETE" }),
     cloneProject: (req) =>
       j("/v1/projects/clone", jsonRequest("POST", req)),
-    detectFolder: (path) =>
-      j(`/v1/projects/detect${formatQuery({ path })}`),
+    detectFolder: (path, opts) =>
+      j(
+        `/v1/projects/detect${formatQuery({ path })}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     attachProjectRoot: (id, req) =>
       j(`/v1/projects/${id}/roots`, jsonRequest("POST", req)),
     detachProjectRoot: (id, rootId, opts) =>
-      j(`/v1/projects/${id}/roots/${rootId}${formatQuery({ force: opts?.force })}`, {
-        method: "DELETE",
-      }),
+      j(
+        `/v1/projects/${id}/roots/${rootId}${formatQuery({
+          force: opts?.force,
+          dependents_digest: opts?.dependentsDigest,
+        })}`,
+        {
+          method: "DELETE",
+        },
+      ),
     updateProjectRoot: (id, rootId, req) =>
       j(`/v1/projects/${id}/roots/${rootId}`, jsonRequest("PATCH", req)),
     listBlueprints: async (projectId, query) => {
@@ -173,8 +194,11 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       if (opts?.sessionId) query.set("session_id", opts.sessionId);
       return j(`/v1/projects/${projectId}/agent-context?${query.toString()}`);
     },
-    listProjectBackgroundProcesses: (projectId) =>
-      j(`/v1/projects/${encodeURIComponent(projectId)}/background`),
+    listProjectBackgroundProcesses: (projectId, opts) =>
+      j(
+        `/v1/projects/${encodeURIComponent(projectId)}/background`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     stopProjectBackgroundProcess: (projectId, processId) =>
       j(
         `/v1/projects/${encodeURIComponent(projectId)}/background/${encodeURIComponent(processId)}/stop`,

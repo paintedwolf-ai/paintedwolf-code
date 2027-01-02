@@ -43,15 +43,24 @@ beforeEach(() => {
   startDragging.mockClear();
 });
 
+/** Wait for any async `import("@tauri-apps/api/window").then(...)` drag dispatch to settle. */
+async function flushDragAdapter(): Promise<void> {
+  await import("@tauri-apps/api/window");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 // Exercises the JS pointer threshold and Tauri startDragging dispatch seam in jsdom (not native OS window dragging).
 describe("StageBackChip", () => {
-  it("navigates on a tap or sub-threshold press without starting a drag", async () => {
+  it.each([
+    ["stationary click", 0],
+    ["sub-threshold press", 4],
+  ])("navigates on a %s without starting a drag", async (_label, dy) => {
     const onBack = vi.fn();
     render(() => <StageBackChip back={{ label: "Back to chat", onBack }} />);
     const button = screen.getByTestId("stage-back");
-    pressAndMove(button, 4);
+    pressAndMove(button, dy);
     fireEvent.click(button);
-    await Promise.resolve();
+    await flushDragAdapter();
     expect(onBack).toHaveBeenCalledOnce();
     expect(startDragging).not.toHaveBeenCalled();
     expect(button.querySelector(".den-stage-back__mark")).toBeNull();
@@ -62,11 +71,22 @@ describe("StageBackChip", () => {
     render(() => <StageBackChip back={{ label: "Back to chat", onBack }} />);
     const button = screen.getByTestId("stage-back");
     pressAndMove(button, 30);
-    fireEvent.click(button);
+    fireEvent.click(button, { detail: 1 });
     await vi.waitFor(() => {
       expect(startDragging).toHaveBeenCalledTimes(1);
     });
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("keeps keyboard activation after a drag without a trailing click", () => {
+    const onBack = vi.fn();
+    render(() => <StageBackChip back={{ label: "Back to chat", onBack }} />);
+    const button = screen.getByTestId("stage-back");
+    pressAndMove(button, 30);
+    fireEvent.click(button, { detail: 0 });
+    expect(onBack).toHaveBeenCalledOnce();
+    fireEvent.click(button, { detail: 1 });
+    expect(onBack).toHaveBeenCalledTimes(2);
   });
 
   it("tears down the drag listener on pointercancel before movement", async () => {
@@ -75,7 +95,7 @@ describe("StageBackChip", () => {
     const button = screen.getByTestId("stage-back");
     pressAndMove(button, 30, { cancel: true });
     fireEvent.click(button);
-    await Promise.resolve();
+    await flushDragAdapter();
     expect(startDragging).not.toHaveBeenCalled();
     expect(onBack).toHaveBeenCalledOnce();
   });

@@ -24,6 +24,10 @@ import type {
   WorkflowRunStatus,
 } from "./types.ts";
 import { parseTSEnumUnions } from "./openapi-sync.ts";
+import {
+  CHECKPOINT_STATUS_GROUPS,
+  isCheckpointStatusTerminal,
+} from "./vocab-groups.generated.ts";
 
 const typesPath = join(dirname(fileURLToPath(import.meta.url)), "types.ts");
 
@@ -63,9 +67,9 @@ export function resolvedCheckpointStatuses(): readonly Exclude<
   CheckpointStatus,
   "pending"
 >[] {
-  return allCheckpointStatuses().filter(
+  return (Object.keys(CHECKPOINT_STATUS_GROUPS) as CheckpointStatus[]).filter(
     (status): status is Exclude<CheckpointStatus, "pending"> =>
-      status !== "pending",
+      isCheckpointStatusTerminal(status),
   );
 }
 

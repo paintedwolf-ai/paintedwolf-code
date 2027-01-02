@@ -10,10 +10,12 @@ import type {
   WatchRun,
 } from "../api/types.ts";
 import {
+  hasProjectWatchesState,
   refreshProjectWatches,
   refreshSessionWatches,
   removeStandingWatchFromStore,
   sessionWatchesFor,
+  standingWatchRemovals,
   upsertAgentWatchInStore,
   upsertStandingWatchInStore,
 } from "./watches-store.ts";
@@ -93,8 +95,11 @@ export async function updateProjectStandingWatchAction(
   watchId: string,
   req: UpdateStandingWatchRequest,
 ): Promise<StandingWatch> {
+  const removals = standingWatchRemovals(projectId, watchId);
   const updated = await client.updateStandingWatch(projectId, watchId, req);
-  upsertStandingWatchInStore(updated);
+  if (standingWatchRemovals(projectId, watchId) === removals) {
+    upsertStandingWatchInStore(updated);
+  }
   return updated;
 }
 
@@ -104,10 +109,13 @@ export async function pauseProjectStandingWatchAction(
   watchId: string,
   revision: number,
 ): Promise<StandingWatch> {
+  const removals = standingWatchRemovals(projectId, watchId);
   const paused = await client.pauseStandingWatch(projectId, watchId, {
     revision,
   });
-  upsertStandingWatchInStore(paused);
+  if (standingWatchRemovals(projectId, watchId) === removals && hasProjectWatchesState(projectId)) {
+    upsertStandingWatchInStore(paused);
+  }
   return paused;
 }
 
@@ -117,10 +125,13 @@ export async function resumeProjectStandingWatchAction(
   watchId: string,
   revision: number,
 ): Promise<StandingWatch> {
+  const removals = standingWatchRemovals(projectId, watchId);
   const resumed = await client.resumeStandingWatch(projectId, watchId, {
     revision,
   });
-  upsertStandingWatchInStore(resumed);
+  if (standingWatchRemovals(projectId, watchId) === removals && hasProjectWatchesState(projectId)) {
+    upsertStandingWatchInStore(resumed);
+  }
   return resumed;
 }
 

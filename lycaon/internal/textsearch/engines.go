@@ -85,6 +85,9 @@ func compileTranslated(ctx context.Context, raw []string, translated []posixPatt
 		marked = marked || t.marked
 	}
 	flags := syntax.PerlX | syntax.OneLine | regexp2.ScalarCollation
+	if marked {
+		flags |= regexp2.HostMarkers
+	}
 	if spec.IgnoreCase {
 		flags |= syntax.FoldCase
 	}

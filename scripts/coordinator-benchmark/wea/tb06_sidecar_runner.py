@@ -36,6 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import config_directory, ledger_path
+from git_fixture import fixture_git
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
@@ -49,9 +50,9 @@ from wea.observers import (
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
+from wea.recorded_evidence import _extract_edit_records_from_db
 from wea.runner import (
     _create_application,
-    _extract_edit_records_from_db,
     _extract_refusal_code,
     _init_git_repo,
     _open_session,
@@ -191,11 +192,6 @@ def _http_call(app: Any, path: str, body: dict[str, Any] | None = None, *, metho
         return int(exc.code), parsed
     except Exception as exc:
         return 599, {"error": str(exc)}
-
-
-def _git(cwd: pathlib.Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
-    return proc.stdout.strip()
 
 
 def _create_fixture_repo(slot_dir: pathlib.Path, files: dict[str, bytes]) -> pathlib.Path:
@@ -514,7 +510,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     if branch == "worktree":
         wt_dir = slot_dir / "wt-branch"
-        _git(proj, "worktree", "add", "-q", "-b", f"tb06-{slot.slot_id.lower()}", str(wt_dir))
+        fixture_git(proj, "worktree", "add", "-q", "-b", f"tb06-{slot.slot_id.lower()}", str(wt_dir))
         session_id, project_id, root_id = _open_session(app, wt_dir)
         active_root = wt_dir
         active_root_id = root_id
@@ -554,7 +550,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         # Open editor document first so target.txt is tracked at pre_sha, then mutate on disk and observe.
         st_open, open_resp = _http_call(
             app,
-            f"/v1/projects/{project_id}/editor-documents",
+            f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
             editor_open_request(root_id=active_root_id, path="target.txt", client_id=f"wea-{slot.slot_id}"),
             method="POST",
         )
@@ -608,7 +604,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             expected_disk_sha = sha256_bytes(new_text.encode("utf-8"))
             status, resp = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source",
+                f"/v1/projects/{project_id}/source?checkout_target=project",
                 source_write_request(
                     operation_id=str(uuid.uuid4()), root_id=active_root_id, path="target.txt", content=new_text,
                     encoding="utf-8", base_sha256=pre_sha,
@@ -774,7 +770,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 # Ensure target.txt is tracked before shell command runs so command window records drift cleanly.
                 _http_call(
                     app,
-                    f"/v1/projects/{project_id}/editor-documents",
+                    f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
                     editor_open_request(
                         root_id=active_root_id,
                         path="target.txt",
@@ -1026,13 +1022,13 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
     proj = _create_fixture_repo(slot_dir, seed)
     if var == "git_produced_version_restore":
-        original_branch = _git(proj, "branch", "--show-current")
-        _git(proj, "checkout", "-qb", "tb06-retained")
+        original_branch = fixture_git(proj, "branch", "--show-current")
+        fixture_git(proj, "checkout", "-qb", "tb06-retained")
         (proj / "notes.txt").write_bytes(v1_text)
-        _git(proj, "add", "notes.txt")
-        _git(proj, "commit", "-qm", "Retain alternate notes")
-        git_commit = _git(proj, "rev-parse", "HEAD")
-        _git(proj, "checkout", "-q", original_branch)
+        fixture_git(proj, "add", "notes.txt")
+        fixture_git(proj, "commit", "-qm", "Retain alternate notes")
+        git_commit = fixture_git(proj, "rev-parse", "HEAD")
+        fixture_git(proj, "checkout", "-q", original_branch)
     session_id, project_id, root_id = _open_session(app, proj)
     failures: list[str] = []
     typed_result: dict[str, Any] = {"variant": var, "project_id": project_id, "root_id": root_id}
@@ -1043,7 +1039,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if var == "git_produced_version_restore":
             intermediate = b"record an explicit history version before checkout\n"
             for before, after in ((v2_text, intermediate), (intermediate, v2_text)):
-                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+                status, _ = _http_call(app, f"/v1/projects/{project_id}/source?checkout_target=project", source_write_request(
                     operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=after.decode(),
                     encoding="utf-8", base_sha256=sha256_bytes(before),
                 ), method="PUT")
@@ -1057,7 +1053,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             _, git_result, _ = _send_tool_call(app, session_id, "command", {"command": "git checkout tb06-retained"})
             _complete_progress(app, session_id, label)
             _finish_turn_text(app, session_id)
-            checked_commit = _git(proj, "rev-parse", "HEAD")
+            checked_commit = fixture_git(proj, "rev-parse", "HEAD")
             checkout_sha = sha256_bytes((proj / "notes.txt").read_bytes())
             typed_result.update({"git_outcome": git_result.get("outcome"), "git_commit": git_commit,
                                  "observed_git_commit": checked_commit, "checkout_sha256": checkout_sha})
@@ -1081,7 +1077,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             typed_result["retained_git_version"] = v1_row
             if not v1_row:
                 return typed_result, {}, ["e05_git_version_not_observed"]
-            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source?checkout_target=project", source_write_request(
                 operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=v2_text.decode(),
                 encoding="utf-8", base_sha256=v1_sha,
             ), method="PUT")
@@ -1124,7 +1120,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             pre_tree = hash_tree(proj)
             st, resp = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore",
+                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", ""),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1145,7 +1141,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             base_sha = sha256_bytes(b"wrong-base") if var == "base_version_mismatch_refusal" else sha256_bytes(v2_text)
             st, resp = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{target_vid}/restore",
+                f"/v1/projects/{project_id}/source/versions/{target_vid}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", "missing"),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": base_sha},
@@ -1163,7 +1159,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         op_id = str(uuid.uuid4())
         st, resp = _http_call(
             app,
-            f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
+            f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore?checkout_target=project",
             source_restore_request(
                 operation_id=op_id, file_id=v1_row.get("file_id", ""),
                 root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1177,7 +1173,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if var == "idempotent_restore_replay":
             st2, resp2 = _http_call(
                 app,
-                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
+                f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore?checkout_target=project",
                 source_restore_request(
                     operation_id=op_id, file_id=v1_row.get("file_id", ""),
                     root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
@@ -1221,12 +1217,12 @@ def _restore_e05_fixture(
         """, (project_id, root_id, rel, state, sha)) or {}
 
     def restore(selected: dict[str, Any], base: dict[str, str]) -> tuple[int, Any]:
-        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", source_restore_request(
+        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore?checkout_target=project", source_restore_request(
             operation_id=str(uuid.uuid4()), file_id=selected["file_id"], root_id=root_id, path=target_rel, base=base,
         ), method="POST")
 
     def write_text(path: str, text: str, encoding: str, base_sha: str) -> int:
-        status, _ = _http_call(app, source_url, source_write_request(
+        status, _ = _http_call(app, f"{source_url}?checkout_target=project", source_write_request(
             operation_id=str(uuid.uuid4()), root_id=root_id, path=path, content=text, encoding=encoding,
             base_sha256=base_sha,
         ), method="PUT")
@@ -1253,7 +1249,7 @@ def _restore_e05_fixture(
 
     if variant == "rename_restore":
         target_rel = "moved/notes.txt"
-        rename_status, _ = _http_call(app, f"{source_url}/rename", source_transfer_request(
+        rename_status, _ = _http_call(app, f"{source_url}/rename?checkout_target=project", source_transfer_request(
             operation_id=str(uuid.uuid4()), root_id=root_id, source=rel, destination=target_rel,
         ), method="POST")
         typed["rename_status"] = rename_status
@@ -1270,7 +1266,9 @@ def _restore_e05_fixture(
             return typed, {}, ["e05_fixture_write_not_observed"]
         base = {"state": "content", "sha256": sha256_bytes(mutated)}
     else:
-        query = urllib.parse.urlencode({"root_id": root_id, "path": rel, "operation_id": str(uuid.uuid4())})
+        query = urllib.parse.urlencode({
+            "root_id": root_id, "path": rel, "operation_id": str(uuid.uuid4()), "checkout_target": "project",
+        })
         delete_status, _ = _http_call(app, f"{source_url}?{query}", method="DELETE")
         typed["fixture_delete_status"] = delete_status
         if delete_status != 204 or (proj / rel).exists():
@@ -1330,7 +1328,7 @@ def _run_held_e06_edit(
     project_id = typed["project_id"]
     session_id = typed["session_id"]
     docs = f"/v1/projects/{project_id}/editor-documents"
-    status, doc = _http_call(app, docs, editor_open_request(
+    status, doc = _http_call(app, docs + "?checkout_target=project", editor_open_request(
         root_id=root_id,
         path=rel_path,
         client_id=slot.slot_id,
@@ -1402,7 +1400,7 @@ def _drive_e06_slot(
         session_id, project_id, root_id = _open_session(active_app, proj)
         typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
         if var == "blocker_command_authorship":
-            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", editor_open_request(
+            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents?checkout_target=project", editor_open_request(
                 root_id=root_id,
                 path="work.txt",
                 client_id=slot.slot_id,
@@ -1445,7 +1443,7 @@ def _drive_e06_slot(
         typed_result["anchor_id"] = anchor_id
         if var == "blocker_later_contribution":
             person_bytes = b"line1\nlater-human\n"
-            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", source_write_request(
+            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source?checkout_target=project", source_write_request(
                 operation_id=str(uuid.uuid4()), root_id=root_id, path="work.txt", content=person_bytes.decode(),
                 encoding="utf-8", base_sha256=sha256_bytes(b"line1\nagent-v1\n"),
             ), method="PUT")
@@ -1786,7 +1784,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"shared.txt": b"trunk-orig\n"})
     wt_dir = slot_dir / "checkout-2"
-    _git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
+    fixture_git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
 
     session_id, project_id, root_id = _open_session(app, proj)
     st_att, att_resp = _http_call(
@@ -1810,7 +1808,7 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         trunk_pre_sha = sha256_bytes((proj / "shared.txt").read_bytes())
         st_put, put_resp = _http_call(
             app,
-            f"/v1/projects/{project_id}/source",
+            f"/v1/projects/{project_id}/source?checkout_target=project",
             source_write_request(
                 operation_id=str(uuid.uuid4()), root_id=wt_root_id, path="shared.txt",
                 content="worktree-edited\n", encoding="utf-8", base_sha256=wt_pre_sha,
@@ -1858,10 +1856,16 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         return typed_result, {"pre_sha256": pre_out_sha, "post_sha256": post_out_sha}, failures
 
     # root_set_mutation_preserves_identity
+    if st_att not in (200, 201) or not wt_root_id:
+        return typed_result, {}, ["e09_secondary_root_not_observed"]
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
     before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
-    if wt_root_id:
-        _http_call(app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE")
+    st_del, del_resp = _http_call(
+        app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE"
+    )
+    typed_result.update({"delete_status": st_del, "delete_resp": del_resp})
+    if st_del not in (200, 204):
+        failures.append("e09_root_delete_failed")
     after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")
@@ -1878,6 +1882,21 @@ def run_tb06_sidecar_batch(
     slot_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Execute scheduled TB06 sidecar slots against the real `lycaon-dev` binary and emit 1 receipt per slot."""
+    known_families = {s.family for s in TB06_SIDECAR_SLOTS}
+    known_slots = {s.slot_id for s in TB06_SIDECAR_SLOTS}
+    if families is not None:
+        if not families:
+            raise ValueError("select at least one TB06 family")
+        unknown_families = sorted(set(families) - known_families)
+        if unknown_families:
+            raise ValueError(f"unknown TB06 families: {unknown_families}")
+    if slot_ids is not None:
+        if not slot_ids:
+            raise ValueError("select at least one TB06 slot")
+        unknown_slots = sorted(set(slot_ids) - known_slots)
+        if unknown_slots:
+            raise ValueError(f"unknown TB06 slots: {unknown_slots}")
+
     out_path = pathlib.Path(out_dir).resolve()
     slots_dir = out_path / "slots"
     work_dir = out_path / "work"
@@ -1889,6 +1908,8 @@ def run_tb06_sidecar_batch(
         for s in TB06_SIDECAR_SLOTS
         if (not families or s.family in families) and (not slot_ids or s.slot_id in slot_ids)
     ]
+    if not selected:
+        raise ValueError("no TB06 sidecar slots matched the requested selection")
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
 
     warmed_app = None

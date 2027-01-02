@@ -17,6 +17,19 @@ const (
 	ChangeShelved  = "shelved"
 )
 
+// ChangeUndone is what a landed change is once a rewind took its files back.
+// The landing itself stays recorded as landed.
+const ChangeUndone = "undone"
+
+// CurrentChange is what a recorded change state means now: a landing counts
+// as landed only until a rewind undoes it.
+func CurrentChange(changeState, undoneAt string) string {
+	if changeState == ChangeLanded && undoneAt != "" {
+		return ChangeUndone
+	}
+	return changeState
+}
+
 // Dispositions a settled result has before its changes reach a change state.
 const (
 	ResultUnaccounted = "unaccounted"
@@ -24,7 +37,7 @@ const (
 	ResultOpen        = "open"
 )
 
-// ResultDisposition names what became of a settled result: its change state,
+// ResultDisposition names what became of a settled result: its current change,
 // else open for a file result, else whether it was accounted for.
 func ResultDisposition(changeState string, fileResult bool, accountedAt string) string {
 	switch {
@@ -55,16 +68,20 @@ type Disposition struct {
 	ChangeState          string             `json:"change_state,omitempty"`
 	ChangeOperationID    string             `json:"change_operation_id,omitempty"`
 	LandedChangeID       string             `json:"landed_change_id,omitempty"`
+	UndoneAt             string             `json:"undone_at,omitempty"`
 	ShelveReason         string             `json:"shelve_reason,omitempty"`
 	ChangedAt            string             `json:"changed_at,omitempty"`
 	CriteriaOutcomes     []CriterionOutcome `json:"criteria_outcomes,omitempty"`
 }
 
-func dispositionFromRow(d db.WorkerResultDispositions) Disposition {
+// Current is what became of the result's changes as of now.
+func (d Disposition) Current() string { return CurrentChange(d.ChangeState, d.UndoneAt) }
+
+func dispositionFromRow(d db.GetWorkerResultDispositionRow) Disposition {
 	return Disposition{
 		ResultID: d.ResultID, WorkerID: d.WorkerID, AccountedOperationID: d.AccountedOperationID,
 		AccountedAt: d.AccountedAt.String, ChangeState: d.ChangeState, ChangeOperationID: d.ChangeOperationID,
-		LandedChangeID: d.LandedChangeID.String, ShelveReason: d.ShelveReason, ChangedAt: d.ChangedAt.String,
+		LandedChangeID: d.LandedChangeID.String, UndoneAt: d.UndoneAt, ShelveReason: d.ShelveReason, ChangedAt: d.ChangedAt.String,
 		CriteriaOutcomes: DecodeCriteriaOutcomes(d.CriteriaOutcomesJson),
 	}
 }
@@ -182,36 +199,47 @@ type Change struct {
 	AccountOperationID string `json:"account_operation_id,omitempty"`
 }
 
-// SetChange records a result's changes as landed, rejected or shelved.
-// Shelved changes may later land or be rejected; landed and rejected are final.
-// A landing names the landed-change receipt of the result's own job.
-func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID string, change Change) (Disposition, error) {
+// ChangeItem pairs one operation, result, and change update for atomic batching.
+type ChangeItem struct {
+	Op       Op
+	ResultID string
+	Change   Change
+}
+
+func validateChange(change *Change) error {
 	change.LandedChangeID = strings.TrimSpace(change.LandedChangeID)
 	change.ShelveReason = strings.TrimSpace(change.ShelveReason)
 	change.AccountOperationID = strings.TrimSpace(change.AccountOperationID)
 	switch change.State {
 	case ChangeLanded:
 		if change.LandedChangeID == "" || change.ShelveReason != "" {
-			return Disposition{}, ErrInvalidDisposition
+			return ErrInvalidDisposition
 		}
 	case ChangeRejected:
 		if change.LandedChangeID != "" || change.ShelveReason != "" {
-			return Disposition{}, ErrInvalidDisposition
+			return ErrInvalidDisposition
 		}
 	case ChangeShelved:
 		if change.LandedChangeID != "" || change.ShelveReason == "" {
-			return Disposition{}, ErrInvalidDisposition
+			return ErrInvalidDisposition
 		}
 	default:
-		return Disposition{}, ErrInvalidDisposition
+		return ErrInvalidDisposition
 	}
-	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, tx *sql.Tx) (Disposition, error) {
-		w, owner, err := resultOwner(ctx, q, actor, resultID)
+	return nil
+}
+
+func setChangeInTx(ctx context.Context, q *db.Queries, tx *sql.Tx, now string, actor Actor, item ChangeItem) (Disposition, error) {
+	if err := validateChange(&item.Change); err != nil {
+		return Disposition{}, err
+	}
+	return runInTx(ctx, q, now, actor, item.Op, "set_change", []any{item.ResultID, item.Change}, tx, func(q *db.Queries, tx *sql.Tx) (Disposition, error) {
+		w, owner, err := resultOwner(ctx, q, actor, item.ResultID)
 		if err != nil {
 			return Disposition{}, err
 		}
-		if change.State == ChangeLanded {
-			jobID, err := q.GetLandedChangeJobID(ctx, change.LandedChangeID)
+		if item.Change.State == ChangeLanded {
+			jobID, err := q.GetLandedChangeJobID(ctx, item.Change.LandedChangeID)
 			if db.IsNoRows(err) || (err == nil && jobID != owner.WorkerJobID) {
 				return Disposition{}, ErrInvalidDisposition
 			}
@@ -219,10 +247,9 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 				return Disposition{}, err
 			}
 		}
-		now := s.stamp()
 		n, err := q.SetWorkerResultChangeState(ctx, db.SetWorkerResultChangeStateParams{
-			ResultID: resultID, WorkerID: w.ID, ChangeState: change.State, OperationID: op.ID,
-			LandedChangeID: nullString(change.LandedChangeID), ShelveReason: change.ShelveReason,
+			ResultID: item.ResultID, WorkerID: w.ID, ChangeState: item.Change.State, OperationID: item.Op.ID,
+			LandedChangeID: nullString(item.Change.LandedChangeID), ShelveReason: item.Change.ShelveReason,
 			ChangedAt: nullString(now),
 		})
 		if err != nil {
@@ -231,14 +258,57 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 		if n == 0 {
 			return Disposition{}, ErrDispositionFinal
 		}
-		if change.AccountOperationID != "" {
-			if _, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: change.AccountOperationID}, resultID); err != nil {
+		if item.Change.AccountOperationID != "" {
+			if _, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: item.Change.AccountOperationID}, item.ResultID); err != nil {
 				return Disposition{}, err
 			}
 		}
-		row, err := q.GetWorkerResultDisposition(ctx, resultID)
+		row, err := q.GetWorkerResultDisposition(ctx, item.ResultID)
 		return dispositionFromRow(row), err
 	})
+}
+
+// SetChange records a result's changes as landed, rejected or shelved.
+// Shelved changes may later land or be rejected; landed and rejected are final.
+// A landing names the landed-change receipt of the result's own job.
+func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID string, change Change) (Disposition, error) {
+	items, err := s.SetChanges(ctx, actor, []ChangeItem{{Op: op, ResultID: resultID, Change: change}})
+	if err != nil {
+		return Disposition{}, err
+	}
+	return items[0], nil
+}
+
+// SetChanges applies multiple result change updates in one transaction so
+// carried changes and their target commit or roll back together.
+func (s *Store) SetChanges(ctx context.Context, actor Actor, items []ChangeItem) ([]Disposition, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	for i := range items {
+		if err := validateChange(&items[i].Change); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	now := s.stamp()
+	out := make([]Disposition, 0, len(items))
+	for _, item := range items {
+		d, err := setChangeInTx(ctx, q, tx, now, actor, item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Dispositions lists the recorded dispositions of a worker's results.
@@ -256,7 +326,7 @@ func (s *Store) Dispositions(ctx context.Context, actor Actor, workerID string) 
 	}
 	out := make([]Disposition, 0, len(rows))
 	for _, d := range rows {
-		out = append(out, dispositionFromRow(d))
+		out = append(out, dispositionFromRow(db.GetWorkerResultDispositionRow(d)))
 	}
 	return out, nil
 }

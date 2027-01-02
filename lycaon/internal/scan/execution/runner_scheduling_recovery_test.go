@@ -24,7 +24,7 @@ func TestRunnerRecoversLeaseAtItsDeadline(t *testing.T) {
 	testutil.FailErr(t, "insert abandoned execution", store.Runs.Insert(t.Context(), api.CodeScan{
 		ID: "abandoned", CanonicalPath: t.TempDir(), ScannerID: "mock",
 		Status: api.CodeScanStatusRunning, Categories: []api.ScanCategory{api.ScanCategorySecurity},
-		SourceSnapshotID: "snapshot", ClaimToken: "lost-host", LeaseExpiresAt: &expiry,
+		SourceSnapshotID: "snapshot", ScanClaim: api.ScanClaim{ClaimToken: "lost-host", LeaseExpiresAt: &expiry},
 	}, nil, ""))
 	runner := NewRunner(scanbase.NewSQLStore(store.DB()), &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
 	terminal := make(chan api.CodeScan, 1)

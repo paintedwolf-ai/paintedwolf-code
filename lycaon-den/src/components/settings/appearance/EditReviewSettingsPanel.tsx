@@ -1,12 +1,21 @@
-import { createSettingsDraft } from "../../../settings/settings-draft.ts";
-import { For, Show, createEffect, createMemo, untrack } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ContentReviewRule } from "../../../api/types.ts";
+import { LycaonApiError } from "../../../api/http.ts";
+import type { ContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
+import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
-import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import { createSettingsDraft, type SettingsSaveOutcome } from "../../../settings/settings-draft.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
-import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
+import {
+  findProjectSettingsScope,
+  resolveEditorSettingsScope,
+  settingNameForScope,
+  settingsScopeKey,
+  storedSettingsScope,
+  type ResolvedSettingsScope,
+} from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -27,49 +36,102 @@ type Props = {
   alwaysProjectScope?: boolean;
 };
 
-function cloneRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
-  return JSON.parse(JSON.stringify(rules)) as ContentReviewRule[];
+const NO_RULES: ContentReviewRule[] = [];
+
+function ownedRulesOf(review: ReviewSettingsResponse): ContentReviewRule[] {
+  return review.owned_review_paths ?? [];
 }
 
 export function EditReviewSettingsPanel(props: Props) {
-  const draftState = createSettingsDraft<ContentReviewRule[]>([]);
-  const rules = draftState.value;
-  const setRules = draftState.set;
-  const rejected = () => props.settingsStore.state.review?.rejected ?? [];
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => props.settingsStore.actions.setError(m),
+  });
 
-  const autoSave = createSettingsAutoSave({
-    isReady: () => props.settingsStore.state.review != null && rejected().length === 0,
-    isDirty: () => {
-      const review = props.settingsStore.state.review;
-      if (!review) return false;
-      return JSON.stringify(review.review_paths) !== JSON.stringify(rules());
-    },
-    save: async () => {
-      const { projectId } = resolveEditorSettingsScope(
-        props.alwaysProjectScope,
-        undefined,
-        props.projects.state.projects,
-        props.projectId,
-      );
-      props.settingsStore.actions.setError(undefined);
-      try {
-        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, projectId);
-        props.settingsStore.actions.setReview(updated);
-      } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
+  const activeScope = (): ResolvedSettingsScope | undefined =>
+    props.alwaysProjectScope && props.projectId !== undefined
+      ? findProjectSettingsScope(props.projectId, props.projects.state.projects)
+      : resolveEditorSettingsScope(
+          props.alwaysProjectScope,
+          undefined,
+          props.projects.state.projects,
+          props.projectId,
         );
-      }
+  const storeHolds = (scope: ResolvedSettingsScope) =>
+    props.settingsStore.state.review !== undefined &&
+    settingsScopeKey(storedSettingsScope(props.settingsStore.state.reviewProjectId)) === settingsScopeKey(scope);
+  /** The stored review of the scope on screen, never the one of the scope before. */
+  const storedReview = () => {
+    const scope = activeScope();
+    return scope && storeHolds(scope) ? props.settingsStore.state.review : undefined;
+  };
+  const rejected = () => storedReview()?.rejected ?? [];
+  const inheritedRules = () => storedReview()?.inherited_review_paths ?? [];
+
+  const draft = createSettingsDraft<ContentReviewRule[]>({
+    scope: activeScope,
+    stored: () => {
+      const scope = activeScope();
+      const review = storedReview();
+      return scope && review
+        ? {
+            scope,
+            value: ownedRulesOf(review),
+            revision: review.revision,
+            read: props.settingsStore.state.reads?.review ?? 0,
+          }
+        : undefined;
+    },
+    save: async ({ scope, value, revision }): Promise<SettingsSaveOutcome<ContentReviewRule[]>> => {
+      let refreshed: ReviewSettingsResponse | undefined;
+      const onScreen = () => writer.isMounted() && draft.isActive(scope);
+      const captured = props.settingsStore.capture();
+      const publish = (review: ReviewSettingsResponse) => {
+        if (draft.isActive(scope) || storeHolds(scope)) {
+          captured.setReview(review, scope.projectId);
+        }
+      };
+      if (onScreen()) props.settingsStore.actions.setError(undefined);
+      const updated = await writer.run({
+        setting: settingNameForScope("Review settings", scope, props.projects.state.projects),
+        isVisible: onScreen,
+        write: async ({ client }) => {
+          try {
+            return await client.updateReviewSettings(
+              { review_paths: value, ...(revision ? { expected_revision: revision } : {}) },
+              scope.projectId,
+            );
+          } catch (err) {
+            if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT) {
+              try {
+                refreshed = await client.getReviewSettings(scope.projectId);
+              } catch {
+                // Keep the conflict error visible even if the reload fails.
+              }
+            }
+            throw err;
+          }
+        },
+        rollback: () => {
+          if (refreshed) publish(refreshed);
+        },
+        onSuccess: publish,
+      });
+      const answer = updated ?? refreshed;
+      if (!answer) return { status: "failed" };
+      return {
+        status: updated ? "saved" : "conflict",
+        value: ownedRulesOf(answer),
+        revision: answer.revision,
+      };
     },
   });
-
-  createEffect(() => props.settingsStore.state.review, (review) => {
-    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
-  });
-  createEffect(
-    () => [rules(), props.settingsStore.state.review] as const,
-    () => untrack(autoSave.schedule),
-  );
+  const rules = () => draft.value() ?? NO_RULES;
+  const editable = () => draft.value() !== undefined && rejected().length === 0;
+  const setRules = (next: (previous: ContentReviewRule[]) => ContentReviewRule[]) => {
+    if (editable()) draft.set(next);
+  };
 
   const indices = createMemo(() => Array.from({ length: rules().length }, (_, index) => index));
 
@@ -99,8 +161,34 @@ export function EditReviewSettingsPanel(props: Props) {
         consequence={PROJECT_SETTINGS_REJECTED_COPY.review}
         testId="edit-review-rejected"
       />
+      <Show when={rejected().length === 0 && draft.changedElsewhere()}>
+        <section class="den-settings-section" role="alert" data-testid="edit-review-changed-elsewhere">
+          <p class="den-settings-hint">
+            These rules were changed elsewhere while you were editing. Your edits are not saved.
+          </p>
+          <DenButton
+            variant="secondary"
+            compact
+            data-testid="edit-review-use-saved"
+            onClick={() => {
+              props.settingsStore.actions.setError(undefined);
+              draft.discard();
+            }}
+          >
+            Discard my edits
+          </DenButton>
+          <DenButton
+            variant="secondary"
+            compact
+            data-testid="edit-review-save-mine"
+            onClick={() => draft.replaceForeign()}
+          >
+            Replace with my rules
+          </DenButton>
+        </section>
+      </Show>
 
-      <SettingsGovernedGroup label="Review these paths" active={rejected().length === 0} inset={false}>
+      <SettingsGovernedGroup label="Review these paths" active={editable()} inset={false}>
       <section class="den-settings-section">
         <h3 class="den-settings-subhead" {...chromeProps()}>Review these paths</h3>
         <p class="den-settings-hint">
@@ -157,13 +245,35 @@ export function EditReviewSettingsPanel(props: Props) {
       </section>
       </SettingsGovernedGroup>
 
-      <Show when={props.settingsStore.state.review?.merged_from}>
+      <Show when={inheritedRules().length > 0}>
+        <section class="den-settings-section" data-testid="edit-review-inherited">
+          <h3 class="den-settings-subhead" {...chromeProps()}>Inherited rules (read-only)</h3>
+          <p class="den-settings-hint">
+            Applied from global or bundled defaults. Edit them in Global settings.
+          </p>
+          <ul class="den-settings-rules den-settings-rules-pairs">
+            <For each={inheritedRules()}>
+              {(rule) => (
+                <li>
+                  <div class="den-settings-rules-row">
+                    <span>{rule.tool || "any"}</span>
+                    <span>{rule.path}</span>
+                    <span />
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+
+      <Show when={storedReview()?.merged_from}>
         {(mergedFrom) => (
           <p class="den-settings-hint">Merged from: {mergedFrom().join(", ")}</p>
         )}
       </Show>
 
-      <Show when={autoSave.saving()}>
+      <Show when={draft.saving()}>
         <p class="den-settings-hint" data-testid="edit-review-saving">
           {SETTINGS_EDITOR_COPY.saving}
         </p>

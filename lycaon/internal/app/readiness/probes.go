@@ -27,6 +27,9 @@ type Probes struct {
 	service *llm.Service
 	decider decide.Decider
 	path    userpath.Snapshot
+
+	conflictMu         sync.Mutex
+	extensionConflicts []string
 }
 
 // runningNix reports the running Nix package generation, if any.
@@ -58,7 +61,37 @@ func (b *Probes) Environment() preflight.Env {
 	env.LiteSlotUnavailable = b.utility
 	env.UserPathSource = b.path.Source()
 	env.UserPathFailure = b.path.Failure()
+	env.ExtensionRecoveryConflicts = b.extensionRecoveryConflicts
 	return env
+}
+
+// RecordExtensionRecoveryConflict records a file path kept during startup
+// recovery so GET /v1/preflight surfaces the user notice for this run.
+func (b *Probes) RecordExtensionRecoveryConflict(path string) {
+	path = strings.TrimSpace(path)
+	if b == nil || path == "" {
+		return
+	}
+	b.conflictMu.Lock()
+	defer b.conflictMu.Unlock()
+	for _, existing := range b.extensionConflicts {
+		if existing == path {
+			return
+		}
+	}
+	b.extensionConflicts = append(b.extensionConflicts, path)
+}
+
+func (b *Probes) extensionRecoveryConflicts() []string {
+	if b == nil {
+		return nil
+	}
+	b.conflictMu.Lock()
+	defer b.conflictMu.Unlock()
+	if len(b.extensionConflicts) == 0 {
+		return nil
+	}
+	return append([]string(nil), b.extensionConflicts...)
 }
 
 // decision reports the engine's own status: the client

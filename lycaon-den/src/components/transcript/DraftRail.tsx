@@ -10,6 +10,7 @@ import { generatingTokensLabel } from "../../chat/transcript/projection/generati
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import { transcriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
+import { DenButton } from "../primitives/DenButton.tsx";
 import { createTablistKeyboard } from "../../platform/interaction/roving-focus.ts";
 
 export function DraftRail(props: {
@@ -26,6 +27,8 @@ export function DraftRail(props: {
   const [expanded, setExpanded] = createSignal(false);
   const [versions, setVersions] = createSignal<DraftVersion[] | null>(null);
   const [loading, setLoading] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  const [attempt, setAttempt] = createSignal(0);
   const [selected, setSelected] = createSignal<number | null>(null);
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({
     sessionId: props.sessionId ?? undefined,
@@ -45,7 +48,7 @@ export function DraftRail(props: {
     const sid = props.sessionId?.trim();
     const slot = props.slotId?.trim();
     const client = props.client;
-    if (sid && slot && client) return { client, sid, slot, count };
+    if (sid && slot && client) return { client, sid, slot, count, attempt: attempt() };
   }, (request) => {
     if (!request) {
       setLoading(false);
@@ -54,6 +57,7 @@ export function DraftRail(props: {
     const { client, sid, slot, count } = request;
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
     void loadDraftVersions(client, sid, slot, count)
       .then((rows) => {
         if (cancelled) return;
@@ -62,7 +66,7 @@ export function DraftRail(props: {
         setSelected((cur) => cur ?? Math.max(0, sorted.length - 1));
       })
       .catch(() => {
-        if (!cancelled) setVersions([]);
+        if (!cancelled) setFailed(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -186,6 +190,14 @@ export function DraftRail(props: {
             <span class="den-draft-rail-loading" data-testid="draft-rail-loading">
               Loading…
             </span>
+          </Show>
+          <Show when={failed()}>
+            <div class="den-draft-rail-loading" role="alert" data-testid="draft-rail-error">
+              Could not load draft versions.{" "}
+              <DenButton variant="secondary" compact onClick={() => setAttempt((n) => n + 1)}>
+                Try again
+              </DenButton>
+            </div>
           </Show>
         </Show>
         <div class="den-draft-rail-body" data-testid="draft-rail-expanded-body">

@@ -77,6 +77,16 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 planning.validate_selection(["den:test:rust"], arguments)
 
+    def test_named_tests_rejects_extra_run_flag_and_repeated_selection(self):
+        ref = "test:digest/release-candidate-corpus"
+        for arguments in (
+            ["--named-tests", ref, "-run=^TestOther$"],
+            ["-run=^TestOther$", "--named-tests", ref],
+            ["--named-tests", ref, "--named-tests", ref],
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                planning.go_selection(arguments, "test:digest")
+
     def test_harness_filters_use_bounded_resources_and_reject_unsupported_flags(self):
         args = ["den:harness:test", "--", "boot.spec.ts", "--grep", "sidecar",
                 "--retries=0"]
@@ -377,18 +387,39 @@ class PlanningTests(unittest.TestCase):
                 (["den:harness:test"], ["no-such-spec"], "no web-project spec")):
             with self.subTest(args=args), self.assertRaisesRegex(ValueError, message):
                 planning.validate_selection(names, args)
-        spec = next((planning.DEN / "e2e").glob("*.spec.ts")).name
         test = next((planning.DEN / "src").rglob("*.test.ts")).relative_to(planning.DEN).as_posix()
         for names, args in ((["test:digest"], ["./internal/api/...", "./..."]),
                             (["den:test:digest"], [test + ":12"]),
                             (["den:test:digest"], [test.upper()]),
-                            (["den:test:digest"], ["src/"]),
-                            (["den:harness:test"], [f"e2e/{spec}:40"]),
-                            (["den:harness:test"], [spec.removesuffix(".spec.ts").upper()]),
-                            (["den:harness:test"], ["/" + spec.replace(".", "\\.") + "/"]),
-                            (["den:harness:test"], ["(unreadable"])):
+                            (["den:test:digest"], ["src/"])):
             with self.subTest(args=args):
                 planning.validate_selection(names, args)
+
+        with tempfile.TemporaryDirectory() as root:
+            den_root = Path(root) / "lycaon-den"
+            e2e = den_root / "e2e"
+            e2e.mkdir(parents=True)
+            web_spec = e2e / "chat-flow.spec.ts"
+            desktop_spec = e2e / "native-shell.desktop.spec.ts"
+            web_spec.write_text("")
+            desktop_spec.write_text("")
+
+            for order_name, discovered in (("desktop-first", (desktop_spec, web_spec)),
+                                           ("web-first", (web_spec, desktop_spec))):
+                with patch.object(planning, "DEN", den_root), \
+                        patch.object(Path, "rglob", side_effect=lambda _pattern, entries=discovered: iter(entries)):
+                    for args in ([f"e2e/{web_spec.name}:40"],
+                                 [web_spec.name.removesuffix(".spec.ts").upper()],
+                                 ["/" + web_spec.name.replace(".", "\\.") + "/"],
+                                 ["(unreadable"]):
+                        with self.subTest(order=order_name, accepted=args):
+                            planning.validate_selection(["den:harness:test"], args)
+                    for args in ([f"e2e/{desktop_spec.name}"],
+                                 [f"e2e/{desktop_spec.name}:40"],
+                                 [desktop_spec.name.removesuffix(".spec.ts").upper()],
+                                 ["/" + desktop_spec.name.replace(".", "\\.") + "/"]):
+                        with self.subTest(order=order_name, rejected=args), self.assertRaises(ValueError):
+                            planning.validate_selection(["den:harness:test"], args)
 
     def test_declared_environment_and_checkout_identity_decide_compatibility(self):
         root = SCRIPT.parent.parent
@@ -530,6 +561,82 @@ class PlanningTests(unittest.TestCase):
         for raw in ("", "[]", '{"Package":[],"Action":"pass"}', '{"Package":"a","Action":[]}'):
             with self.subTest(raw=raw):
                 self.assertFalse(package_results(raw, 0, 0)["completed"])
+
+    def test_missing_required_children_invalidates_only_its_own_package(self):
+        required = {"pkg/a": ("TestParent/child_one", "TestParent/child_two")}
+        mixed_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "pkg/a", "Test": "TestParent/child_one", "Action": "pass"},
+            {"Package": "pkg/a", "Test": "TestParent/child_two", "Action": "skip"},
+            {"Package": "pkg/a", "Test": "TestParent", "Action": "pass"},
+            {"Package": "pkg/a", "Action": "pass"},
+            {"Package": "pkg/b", "Action": "fail"},
+            {"Package": "pkg/c", "Action": "pass"},
+        ])
+        mixed = package_results(mixed_raw, 1, 1, required_by_package=required)
+        self.assertTrue(mixed["completed"])
+        self.assertEqual(mixed["packages"], {"pkg/a": "fail", "pkg/b": "fail", "pkg/c": "pass"})
+        self.assertEqual(mixed["missing_required_children"], {"pkg/a": ["TestParent/child_two"]})
+
+        alone_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "pkg/a", "Test": "TestParent/child_one", "Action": "pass"},
+            {"Package": "pkg/a", "Action": "pass"},
+            {"Package": "pkg/c", "Action": "pass"},
+        ])
+        alone = package_results(alone_raw, 0, 1, required_by_package=required)
+        self.assertTrue(alone["completed"])
+        self.assertEqual(alone["packages"], {"pkg/a": "fail", "pkg/c": "pass"})
+
+        filtered = package_results(alone_raw, 0, 0, required_by_package=required, filtered=True)
+        self.assertTrue(filtered["completed"])
+        self.assertEqual(filtered["packages"], {"pkg/a": "pass", "pkg/c": "pass"})
+        self.assertNotIn("missing_required_children", filtered)
+
+        # Also verify the real manifest-bound package through test-digest.py.
+        digest_script = SCRIPT.parent / "test-digest.py"
+        wea_raw = "\n".join(json.dumps(event) for event in [
+            {"Package": "github.com/lycaon/lycaon/test/wea", "Test": "TestWEATB06E06RewindBlockersAndBoundaries/blocker_working_file_changed", "Action": "skip"},
+            {"Package": "github.com/lycaon/lycaon/test/wea", "Action": "pass"},
+            {"Package": "github.com/lycaon/lycaon/pkg/other", "Action": "pass"},
+        ])
+        proc = subprocess.run(
+            [sys.executable, str(digest_script), "--name", "wea", "--process-rc", "0"],
+            input=wea_raw, text=True, capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("blocker_working_file_changed", proc.stdout)
+        self.assertNotIn("pkg/other", proc.stdout)
+
+        # A narrowed run is judged by the selection its own run manifest recorded.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            raw = work / "raw.json"
+            raw.write_text(wea_raw)
+            for label, selection, code in (("narrowed", ["-run", "^X$"], 0), ("full", [], 1)):
+                with self.subTest(label):
+                    run_manifest = work / f"{label}.json"
+                    (work / "runner.argv").write_bytes(b"run\0")
+                    (work / "go.argv").write_bytes(
+                        b"".join(item.encode() + b"\0" for item in ["-json", "./test/wea", *selection]))
+                    subprocess.run(
+                        [sys.executable, str(SCRIPT.parent / "test-run-manifest.py"), "create",
+                         "--output", str(run_manifest), "--id", label, "--name", "wea",
+                         "--source-commit", "a" * 40, "--source-ref", "refs/heads/main",
+                         "--source-root", str(work), "--runner-argv", str(work / "runner.argv"),
+                         "--go-argv", str(work / "go.argv")],
+                        check=True, capture_output=True, text=True)
+                    digest = subprocess.run(
+                        [sys.executable, str(digest_script), "--name", "wea", "--process-rc", "0",
+                         "--manifest", str(run_manifest)],
+                        input=wea_raw, text=True, capture_output=True)
+                    self.assertEqual(digest.returncode, code, digest.stdout + digest.stderr)
+                    evidence = work / f"{label}-results.json"
+                    subprocess.run(
+                        [sys.executable, str(SCRIPT.parent / "verification_results.py"), str(evidence), str(raw),
+                         "0", str(code), str(run_manifest)],
+                        check=True, capture_output=True, text=True)
+                    recorded = read_json(evidence)
+                    self.assertTrue(recorded["completed"])
+                    self.assertEqual("missing_required_children" in recorded, code == 1)
 
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]

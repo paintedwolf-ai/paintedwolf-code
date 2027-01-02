@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
@@ -128,7 +129,8 @@ func (m modelFilter) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.clearSearch()
 	case "backspace":
 		if m.search != "" {
-			m.search = m.search[:len(m.search)-1]
+			_, size := utf8.DecodeLastRuneInString(m.search)
+			m.search = m.search[:len(m.search)-size]
 		}
 	default:
 		if len(msg.Runes) > 0 {
@@ -259,6 +261,13 @@ func (m modelNav) detailSibling(delta int) {
 	}
 	*idx = next
 	m.list.Select(next)
+	if len(m.stack) > 0 {
+		switch m.stack[len(m.stack)-1].level {
+		case levelAgent, levelRawList, levelLog:
+			m.stack[len(m.stack)-1].cursor = next
+		default: // No other level keeps a row for this detail.
+		}
+	}
 	m.filter().clearSearch()
 	m.render().refreshDetail()
 	m.detail.GotoTop()

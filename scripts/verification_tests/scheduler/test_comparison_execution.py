@@ -22,7 +22,7 @@ class ComparisonExecutionTests(support.BatchFixture):
         super().setUp()
         live_env = json.loads(support.SCRIPT.with_name("verification-plan.json").read_text())["environment"]
         self.catalog["environment"] = {
-            "names": list(live_env["names"]),
+            **live_env,
             "prefixes": [*live_env["prefixes"], "FIXTURE_"],
             "comparable_names": [
                 *live_env["comparable_names"],
@@ -492,7 +492,7 @@ else:
                             "PATH": f"{python.parent}{os.pathsep}{self.env['PATH']}"}
         self.assertNotIn("PW_CHANGE_BASE", isolated_env)
         self.assertNotIn("GITHUB_ACTIONS", isolated_env)
-        run = subprocess.run(
+        run = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:digest", "--", "./good"],
             cwd=self.repo, env=isolated_env, capture_output=True, text=True,
@@ -500,7 +500,7 @@ else:
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         receipt = sorted(self.receipts(), key=lambda r: r.get("finished_at", 0))[-1]
         ref = f"{receipt['batch_id']}/{receipt['request']}"
-        cmp_run = subprocess.run(
+        cmp_run = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
              "test:digest", "--", "./good"],
@@ -509,7 +509,7 @@ else:
         self.assertEqual(cmp_run.returncode, 0, cmp_run.stdout + cmp_run.stderr)
         self.assertEqual(json.loads(cmp_run.stdout)["verdict"], "equivalent")
         # Explicitly passing an unresolvable foreign PW_CHANGE_BASE still reports unverified (2).
-        foreign_cmp = subprocess.run(
+        foreign_cmp = self.run_queued(
             [str(python), str(self.scripts / "test-execution.py"), "task", "--",
              str(self.repo / "task"), str(self.repo), "test:status", "--", "--compare", ref,
              "test:digest", "--", "./good"],
@@ -519,10 +519,9 @@ else:
         )
         self.assertEqual(foreign_cmp.returncode, 2, foreign_cmp.stdout + foreign_cmp.stderr)
         self.assertEqual(json.loads(foreign_cmp.stdout)["verdict"], "unverified")
-        with patch.object(sys, "path", [str(tools), *sys.path]):
-            executed = python_coverage.executed_lines(data, ["scripts/verification_lifecycle/comparison.py"])
-        self.assertTrue(executed["scripts/verification_lifecycle/comparison.py"],
-                        "child comparison execution was not measured by coverage")
+        source = "scripts/verification_lifecycle/comparison.py"
+        measured = python_coverage.read_measurements(self.scripts.parent, data, [source], self.root / "cov-reader", tools)
+        self.assertTrue(measured[source].executed, "child comparison execution was not measured by coverage")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,7 +21,7 @@ func TestTerminalSnapshotAltScreenGrid(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -133,7 +134,7 @@ func TestTerminalScreenReportsObservedExitStatus(t *testing.T) {
 		{"running", "printf ready; IFS= read -r value; exit 7", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bg := newTestBackgroundRegistry(t)
+			bg := nativefixture.BackgroundRegistry(t)
 			reg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
 			dir := t.TempDir()
@@ -146,31 +147,34 @@ func TestTerminalScreenReportsObservedExitStatus(t *testing.T) {
 			}
 			raw, err := reg.Run(t.Context(), terminal.OpenToolName, map[string]any{"command": script}, tctx)
 			testutil.FailErr(t, "open status terminal", err)
-			var result struct {
-				ID    string `json:"id"`
-				State struct {
-					Running  bool `json:"running"`
-					ExitCode *int `json:"exit_code"`
-				} `json:"state"`
+			var handle struct {
+				ID string `json:"id"`
 			}
 			check := func(raw string) {
 				t.Helper()
+				var result struct {
+					ID    string `json:"id"`
+					State struct {
+						Running  bool `json:"running"`
+						ExitCode *int `json:"exit_code"`
+					} `json:"state"`
+				}
 				testutil.FailErr(t, "decode terminal state", json.Unmarshal([]byte(raw), &result))
 				if result.State.Running != tc.running || (tc.running && result.State.ExitCode != nil) || (!tc.running && (result.State.ExitCode == nil || *result.State.ExitCode != tc.code)) {
 					t.Fatalf("terminal state = %+v, want running=%v exit=%d", result.State, tc.running, tc.code)
 				}
 			}
 			// Decode the handle before assertions so even a failing test closes its process.
-			testutil.FailErr(t, "decode terminal handle", json.Unmarshal([]byte(raw), &result))
+			testutil.FailErr(t, "decode terminal handle", json.Unmarshal([]byte(raw), &handle))
 			defer func() {
-				_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": result.ID}, tctx)
+				_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": handle.ID}, tctx)
 			}()
 			check(raw)
-			raw, err = reg.Run(t.Context(), terminal.SnapshotToolName, map[string]any{"id": result.ID}, tctx)
+			raw, err = reg.Run(t.Context(), terminal.SnapshotToolName, map[string]any{"id": handle.ID}, tctx)
 			testutil.FailErr(t, "snapshot status terminal", err)
 			check(raw)
 			if tc.running {
-				raw, err = reg.Run(t.Context(), terminal.SendToolName, map[string]any{"id": result.ID, "input": "done{Enter}"}, tctx)
+				raw, err = reg.Run(t.Context(), terminal.SendToolName, map[string]any{"id": handle.ID, "input": "done{Enter}"}, tctx)
 				testutil.FailErr(t, "finish interactive terminal", err)
 				tc.running, tc.code = false, 7
 				check(raw)

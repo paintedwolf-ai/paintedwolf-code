@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,9 +13,20 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+type worktreeLander interface {
+	LandWorktree(ctx context.Context, req git.WorktreeLandRequest) (int, error)
+}
+
+func (s *Handler) landManager() worktreeLander {
+	if s.landOps != nil {
+		return s.landOps
+	}
+	return s.git
+}
+
 func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(chi.URLParam(r, "id"))
-	mgr := s.git
+	mgr := s.landManager()
 	unlock, ok := s.acquireIdleMutation(w, sessionID)
 	if !ok {
 		return
@@ -43,13 +55,13 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 			case "worktree_dirty":
 				s.responses.Fail(w, wire.ApiErrorCodeWorktreeDirty, "The worktree has uncommitted changes. Commit or discard them first.")
 			default:
-				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, blocked.CurrentBranch, nil)
+				s.writeLandBlocked(w, b.BaseBranch, blocked.Reason, blocked.CurrentBranch, nil, false)
 			}
 			return
 		}
 		var conflict *git.MergeConflictError
 		if errors.As(err, &conflict) {
-			s.writeLandBlocked(w, b.BaseBranch, "conflict", "", conflict.Paths)
+			s.writeLandBlocked(w, b.BaseBranch, "conflict", "", conflict.Paths, conflict.PathsUnavailable)
 			return
 		}
 		s.responses.InternalError(w, r, err)
@@ -84,7 +96,7 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 
 // writeLandBlocked answers a land that did not happen; current names the
 // checked-out branch when it is not the chat's, conflicts the colliding paths.
-func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason, current string, conflicts []string) {
+func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason, current string, conflicts []string, pathsUnavailable bool) {
 	ctx := map[string]any{
 		"reason":      reason,
 		"base_branch": baseBranch,
@@ -94,6 +106,9 @@ func (s *Handler) writeLandBlocked(w http.ResponseWriter, baseBranch, reason, cu
 	}
 	if current != "" {
 		ctx["current"] = current
+	}
+	if pathsUnavailable {
+		ctx["conflicts_unavailable"] = true
 	}
 	s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeLandBlocked, ctx, "worktree land blocked")
 }

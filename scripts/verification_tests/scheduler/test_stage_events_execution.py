@@ -4,17 +4,19 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from ci_policy import resources
 from verification_execute import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
-from verification_lifecycle import backstop, custody
+from verification_lifecycle import backstop, custody, wait_advisory
 
 WRAPPER = Path(__file__).resolve().parents[2] / "go-test-exec.py"
 
@@ -82,13 +84,14 @@ printf '=== RUN   TestFixture\\n'
 # Popen waits for exec. Only the orphan retains the package descriptor.
 if [ "$FIXTURE_MODE" = orphan ] || [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c '
-import os, subprocess
-subprocess.Popen(["/bin/sleep", "300"], close_fds=os.environ["FIXTURE_MODE"] == "daemon",
+import os, subprocess, sys
+subprocess.Popen([sys.executable, "-c", "import threading; threading.Event().wait()"],
+                 close_fds=os.environ["FIXTURE_MODE"] == "daemon",
                  start_new_session=True, stdin=subprocess.DEVNULL,
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 '
 fi
-if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
+if [ "$FIXTURE_MODE" = holder ]; then python3 -c 'import threading; threading.Event().wait()' & fi
 if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
@@ -210,6 +213,17 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
         environment, _ = json.loads(result.stdout)
         self.assertNotIn("PW_TEST_STAGE_STARTED_MONOTONIC", environment)
 
+    def assert_leaked_child_gone(self, stdout):
+        match = re.search(rb"package left child processes: fixture/pkg: [^(\n]+ \(pid (\d+)\)", stdout)
+        self.assertIsNotNone(match, f"missing leaked child pid in stdout: {stdout!r}")
+        pid = int(match.group(1))
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.02)
+
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")
         result, _ = self.run_wrapper()
@@ -219,6 +233,62 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
         self.assertGreater(scaled, ceiling)
         self.assertEqual(resources.budget("fixture/pkg", race=True), scaled)
         self.assertIn(f"GOMEMLIMIT {ceiling * 80 // 100} RACE unset".encode(), result.stdout)
+
+        # Verify go-test-exec.py enforces the scaled limit under PW_TEST_RACE=1 and fails on breach.
+        wrapper = self.load_wrapper()
+        seen_limits = []
+
+        def fake_execute(binary, arguments, env, owner, fork_obs, settle, limit, report_at, cpu=None, on_advisory=None):
+            seen_limits.append(limit)
+            breach = {"measured_bytes": limit + 1, "limit_bytes": limit} if env.get("BREACH_LIMIT") else None
+            return 0, b"PASS\n", False, breach, {}, {}
+
+        base_env = {
+            "PATH": os.environ["PATH"],
+            "PW_TEST_STAGE_EVENTS": str(self.events),
+            "GOMAXPROCS": "1",
+            "GO_TEST_PARALLEL": "1",
+            "PW_TEST_SCRATCH_ROOT": str(self.scratch),
+            "PW_TEST_MODULE_ROOT": str(self.module),
+            "PW_TEST_BATCH_DIRECTORY": str(self.root / "batch-race-limit"),
+            "PW_TEST_STAGE_ID": "stage-001",
+            "PW_TEST_RACE": "1",
+        }
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.package)
+            for breach, want_rc in ((False, 0), (True, 1)):
+                self.events.unlink(missing_ok=True)
+                env = {**base_env, **({"BREACH_LIMIT": "1"} if breach else {})}
+                with patch.object(sys, "argv", [str(WRAPPER), str(self.binary)]), \
+                        patch.dict(os.environ, env, clear=True), \
+                        patch.object(wrapper, "execute", side_effect=fake_execute), \
+                        patch.object(wrapper, "write_all") as written:
+                    rc = wrapper.main()
+                self.assertEqual(rc, want_rc)
+                if breach:
+                    self.assertTrue(
+                        any(b"package resource budget exceeded" in call.args[0] for call in written.call_args_list),
+                        written.call_args_list,
+                    )
+        finally:
+            os.chdir(old_cwd)
+        self.assertEqual(seen_limits, [scaled, scaled])
+
+    def test_advisory_write_failure_does_not_fail_passing_package(self):
+        advisories = Path(wait_advisory.advisory_path(str(self.events)))
+        advisories.mkdir(exist_ok=True)
+        self.binary.write_text(
+            f"#!{sys.executable}\n"
+            "import json\n"
+            "print('wait advisory: ' + json.dumps({'type': 'wait_advisory', 'id': 1, 'test': 'TestFixture', 'step': 'session_idle_publication'}), flush=True)\n"
+            "print('--- PASS: TestFixture (0.00s)\\nPASS', flush=True)\n"
+        )
+        self.binary.chmod(0o755)
+        result, event = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(event["exit_code"], 0)
+        self.assertTrue(advisories.is_dir())
 
     def test_failures_are_reported_as_they_happen_with_their_output(self):
         result, event = self.run_wrapper("fail")
@@ -240,7 +310,7 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
     def test_a_detached_child_fails_the_package(self):
         result, event = self.run_wrapper("orphan")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(b"package left child processes: fixture/pkg: sleep (pid ", result.stdout)
+        self.assert_leaked_child_gone(result.stdout)
         self.assertEqual(event["exit_code"], 1)
         self.assertGreaterEqual(event["child_scan_seconds"], 0)
 
@@ -248,7 +318,7 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
     def test_a_daemon_that_closed_every_descriptor_fails_the_package(self):
         result, event = self.run_wrapper("daemon")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(b"package left child processes: fixture/pkg: sleep (pid ", result.stdout)
+        self.assert_leaked_child_gone(result.stdout)
         self.assertEqual(event["exit_code"], 1)
 
     @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "process custody requires a supported POSIX host")
@@ -256,7 +326,7 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
         result, event = self.run_wrapper("holder")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b"PASS one", result.stdout)
-        self.assertIn(b"package left child processes: fixture/pkg: sleep (pid ", result.stdout)
+        self.assert_leaked_child_gone(result.stdout)
         self.assertEqual(event["exit_code"], 1)
 
     @unittest.skipUnless(sys.platform == "linux", "open proc stat files can outlive a Linux process")

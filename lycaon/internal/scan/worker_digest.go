@@ -103,7 +103,7 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 		s := scans[i]
 		ids = append(ids, strings.TrimSpace(s.ID))
 		if i < rowLimit {
-			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, s.Status == api.CodeScanStatusComplete || s.FindingsStored > 0 || s.FindingsCount > 0, s.FindingsCount))
+			lines = append(lines, fmt.Sprintf("- `%s` · execution_status=%s; coverage_status=%s; result_available=%t; findings_count=%d", s.ID, s.Status, s.CoverageStatus, s.Status == api.CodeScanStatusComplete || (s.FindingsStored != nil && *s.FindingsStored > 0) || s.FindingsCount > 0, s.FindingsCount))
 		}
 		if !StatusTerminal(s.Status) {
 			allTerminal = false
@@ -132,8 +132,8 @@ func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, max)
 	for _, location := range locations {
-		p := strings.TrimSpace(location.URI)
-		if p == "" {
+		p := location.URI
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
 		if _, ok := seen[p]; ok {

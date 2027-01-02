@@ -39,23 +39,24 @@ type Text struct {
 }
 
 // ApplyText applies fragments in order to src. Each hunk searches outward
-// from its stated line (shifted by the offset earlier hunks landed at) and
-// never overlaps text an earlier hunk changed. Exact context is tried at
+// from its stated line (shifted by earlier hunks' line-count delta and offset)
+// and never overlaps text an earlier hunk changed. Exact context is tried at
 // every position before any fuzz is allowed, then one more ignored context
 // line per end at a time, the way GNU patch locates hunks. A hunk that finds
 // no place is reported and skipped; the others still apply.
 func ApplyText(src []byte, fragments []*gitdiff.TextFragment, opts Options) Text {
 	lines := splitLines(src)
 	out := Text{}
-	floor, offset := 0, 0
+	floor, delta, offset := 0, 0, 0
 	for i, frag := range fragments {
 		hunk := Hunk{Number: i + 1, Header: frag.Header()}
 		old, new, lead, trail := sides(frag)
-		expected := int(frag.OldPosition) - 1
+		base := int(frag.OldPosition) - 1
 		if frag.OldLines == 0 {
-			expected = int(frag.OldPosition)
+			base = int(frag.OldPosition)
 		}
-		expected = max(expected, 0) + offset
+		base = max(base, 0)
+		expected := max(base+delta+offset, 0)
 		pos, fuzz := locate(lines, old, lead, trail, expected, floor, opts.Fuzz)
 		if pos < 0 {
 			hunk.Line = expected + 1
@@ -70,8 +71,9 @@ func ApplyText(src []byte, fragments []*gitdiff.TextFragment, opts Options) Text
 		hunk.Applied = true
 		hunk.Line = pos + 1
 		hunk.Fuzz = fuzz
-		hunk.Offset = pos - (expected - offset)
+		hunk.Offset = pos - (base + delta)
 		offset = hunk.Offset
+		delta += len(replacement) - (end - start)
 		floor = start + len(replacement)
 		out.Hunks = append(out.Hunks, hunk)
 	}

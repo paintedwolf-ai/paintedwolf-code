@@ -33,7 +33,7 @@ var closeoutObservations = []invariants.Invariant{{
 							named.Obj().Name() == "CloseoutObservations" {
 							constructions++
 							if !inOwner {
-								r.ReportAt(node.Pos(), pkg.Files[i].Site(node.Pos()), "modelcall.CloseoutObservations constructed outside internal/session/closeoutassembly; propagate the single assembly snapshot instead")
+								r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Files[i].Site(node.Pos())}, "modelcall.CloseoutObservations constructed outside internal/session/closeoutassembly; propagate the single assembly snapshot instead")
 							}
 						}
 					case *ast.CallExpr:
@@ -41,7 +41,7 @@ var closeoutObservations = []invariants.Invariant{{
 						if res.IsResolved() && res.Object.Name == "AssemblyVerificationSummary" {
 							summaryCalls++
 							if !inOwner && !strings.HasPrefix(pkgPath, "github.com/lycaon/lycaon/internal/session/verification") {
-								r.ReportAt(node.Pos(), pkg.Files[i].Site(node.Pos()), "AssemblyVerificationSummary called outside internal/session/closeoutassembly; do not derive a second closeout observation snapshot")
+								r.ReportAt(node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: pkg.Files[i].Site(node.Pos())}, "AssemblyVerificationSummary called outside internal/session/closeoutassembly; do not derive a second closeout observation snapshot")
 							}
 						}
 					}

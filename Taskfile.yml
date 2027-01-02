@@ -392,6 +392,11 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:contract -- {{.CLI_ARGS}}
 
+  report:invariants:
+    desc: Informational summary and JSON artifact of Snib invariant suite evidence (local equivalent of CI report)
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/verification_lifecycle/invariant_evidence.py collect-local {{.CLI_ARGS}}
+
   test:nativegen:macos:
     desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:
@@ -1503,10 +1508,13 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
+      - config/packs/painted-wolf/platform/tools/native-tools.yaml
+      - config/packs/painted-wolf/platform/tools/native-operations.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
       - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
+      - internal/nativemanifest/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
       - internal/toolpresentation/visibility.generated.go
@@ -1700,7 +1708,7 @@ tasks:
         stage="$(mktemp "${output}.XXXXXX")"
         trap 'rm -f "$stage"; snapshot_publish_finish' EXIT
         bun build lycaon-den/src/platform/semantic-driver/inject.ts \
-          --minify --target=browser --outfile="$stage"
+          --minify --target=browser --format=iife --outfile="$stage"
         snapshot_publish_file "$stage" "$output"
         SCRIPT
 
@@ -1819,6 +1827,21 @@ tasks:
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./cmd/codegen-detection-packs --root . --check
+
+  codegen:parser-version:
+    desc: Generate fileoutline parser version digest from third_party/gotreesitter Go sources
+    sources:
+      - third_party/gotreesitter/**/*.go
+      - '{{.SCRIPTS_DIR}}/codegen-parser-version.py'
+    generates:
+      - lycaon/internal/fileoutline/parser_version.generated.go
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/codegen-parser-version.py
+
+  codegen:parser-version:check:
+    desc: Fail if fileoutline parser version digest is stale vs third_party/gotreesitter
+    cmds:
+      - python3 {{.SCRIPTS_DIR}}/codegen-parser-version.py --check
 
   codegen:den-types:
     desc: >-

@@ -3,7 +3,6 @@ import { wireProject } from "../api/mocks/project-fixture.ts";
 import {
   resolveEditorSettingsScope,
   resolveGlobalSettingsScope,
-  resolveProjectSettingsScopeById,
 } from "./settings-scope.ts";
 
 describe("settings scope", () => {
@@ -23,10 +22,6 @@ describe("settings scope", () => {
       wireProject("/tmp/project-a", "project-a"),
       wireProject("/tmp/project-b", "project-b"),
     ];
-    expect(resolveProjectSettingsScopeById("project-b", projects)).toEqual({
-      scope: "project",
-      projectId: "project-b",
-    });
     expect(resolveEditorSettingsScope(true, "/tmp/project-a", projects, "project-b")).toEqual({
       scope: "project",
       projectId: "project-b",
@@ -35,8 +30,6 @@ describe("settings scope", () => {
 
   it("rejects blank or unknown project ids without falling back to another project", () => {
     const projects = [wireProject("/tmp/project-a", "project-a")];
-    expect(() => resolveProjectSettingsScopeById("", projects)).toThrow();
-    expect(() => resolveProjectSettingsScopeById("project-missing", projects)).toThrow();
     expect(() =>
       resolveEditorSettingsScope(true, "/tmp/project-a", projects, ""),
     ).toThrow();

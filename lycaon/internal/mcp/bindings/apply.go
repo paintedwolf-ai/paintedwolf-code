@@ -2,7 +2,9 @@ package bindings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -67,8 +69,13 @@ func parseJSONObject(text string) (map[string]any, bool) {
 	if text == "" || text[0] != '{' {
 		return nil, false
 	}
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
 	var obj map[string]any
-	if err := json.Unmarshal([]byte(text), &obj); err != nil {
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil, false
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, false
 	}
 	return obj, true

@@ -11,6 +11,7 @@ const RESULT_DISPOSITION_CLOSES_OVERLAY = {
   open: false,
   accounted: false,
   landed: true,
+  undone: true,
   rejected: true,
   shelved: true,
 } as const satisfies Record<WorkerResultDisposition, boolean>;
@@ -31,8 +32,9 @@ export function workerOverlayOpen(worker: WorkerTask): boolean {
   return isWriteScoped(worker) && worker.status === WORKER_STATUS.COMPLETE;
 }
 
-/** Parent chat only receives diffs after the overlay has permanently landed. */
+/** Parent chat only receives diffs of a landing that still stands. A rewind leaves merge_status merged. */
 export function workerShowsAcceptedBranchEdits(worker: WorkerTask): boolean {
+  if (worker.result_disposition === WORKER_RESULT_DISPOSITION.UNDONE) return false;
   return (
     worker.merge_status === WORKER_MERGE_STATUS.MERGED ||
     worker.result_disposition === WORKER_RESULT_DISPOSITION.LANDED

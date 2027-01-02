@@ -46,6 +46,7 @@ import {
   emptyFilesState,
   ensureProject,
   focusBuffer,
+  nextBufferOpeningId,
   nextBufferPayloadGeneration,
   projectFilesState,
   projectFilesStateIfPresent,
@@ -56,6 +57,7 @@ import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
 import {
   branchIdForWorktree,
+  linkedCheckoutWorktreeId,
   workspaceRootCheckout,
   worktreeIdFromBranchId,
 } from "../source/files-checkout-scope.ts";
@@ -256,7 +258,7 @@ export function openFilesBuffer(
       ...(workerFacts?.workerChangeKnown ? { workerChangeKnown: true } : {}),
       ...(isWorker && workspaceKey ? { workerFault: null } : {}),
       loading: true, sourcePresent: false, loadError: null,
-      content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
+      content: { state: "unloaded" }, openingId: nextBufferOpeningId(), payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,
       detectedIndent: undefined, indentOverride: undefined, editorConfig: undefined, formatSources: undefined,
       baseSha256: null, sizeBytes: 0, kind: args.kind ?? "text", mime: null, mtime: null,
@@ -442,7 +444,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (scopedWorktree ? buf.worktreeId !== scopedWorktree : Boolean(buf.worktreeId)) continue;
+        if (linkedCheckoutWorktreeId(buf) !== scopedWorktree) continue;
         if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;

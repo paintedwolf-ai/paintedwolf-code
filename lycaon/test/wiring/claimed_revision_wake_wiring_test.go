@@ -534,6 +534,7 @@ type stubObligationKind struct {
 	status       atomic.Value
 	onEnterErr   error
 	onEnterCalls atomic.Int32
+	onEnterHook  func()
 }
 
 func (s *stubObligationKind) Kind() string                          { return s.name }
@@ -541,6 +542,9 @@ func (s *stubObligationKind) ValidateParams(_ map[string]any) error { return nil
 
 func (s *stubObligationKind) OnPhaseEnter(_ context.Context, _ *api.WorkflowRun, _ int64, _ string, _ map[string]any) error {
 	s.onEnterCalls.Add(1)
+	if s.onEnterHook != nil {
+		s.onEnterHook()
+	}
 	return s.onEnterErr
 }
 
@@ -1819,19 +1823,31 @@ func TestAnsweringUnderHostHoldPreservesWakeOwedAndReplayDoesNotCancelAnswer(t *
 		},
 	})
 
-	// Attach a preceding turn before StartHuman: start must cancel ONLY this turn.
+	// Attach a preceding turn before StartHuman, and attach an intervening turn
+	// between capture and parking inside OnPhaseEnter: start must cancel ONLY t1Ctx.
 	t1Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	var t2Ctx context.Context
+	pendingOb.onEnterHook = func() {
+		if t2Ctx == nil {
+			t2Ctx = h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+		}
+	}
 
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "host-hold-start", WorkflowVersion: "1.0.0", Request: "go",
 	})
 	testutil.FailErr(t, "StartHuman", err)
-	if !errors.Is(context.Cause(t1Ctx), lifecycle.ErrHostContinuation) {
-		t.Fatalf("preceding turn cause = %v, want ErrHostContinuation", context.Cause(t1Ctx))
+	if !errors.Is(context.Cause(t1Ctx), context.Canceled) {
+		t.Fatalf("preceding turn cause = %v (err=%v), want context.Canceled", context.Cause(t1Ctx), t1Ctx.Err())
+	}
+	if t2Ctx == nil {
+		t.Fatal("intervening turn was not attached between capture and parking")
+	}
+	if t2Ctx.Err() != nil {
+		t.Fatalf("intervening turn attached between capture and park was canceled: %v (cause=%v)", t2Ctx.Err(), context.Cause(t2Ctx))
 	}
 
-	// Attach a new turn (human answer under host hold) and reconcile: must NOT be canceled.
-	t2Ctx := h.Sessions.Manager.Runner.Execution.Attach(ctx, sess.ID)
+	// Reconcile while parked: must NOT cancel the intervening turn.
 	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, run.ID)
 	testutil.FailErr(t, "ReconcileRun during host hold", err)
 	if t2Ctx.Err() != nil {
@@ -2055,4 +2071,35 @@ func TestOrphanRecoverySparesOwedDeliveryAndHostObligation(t *testing.T) {
 			t.Fatalf("abandoned run status = %s, want interrupted", abandoned.Status)
 		}
 	})
+}
+
+func TestAppWiringHonorsHostTurnBlockerInRecovery(t *testing.T) {
+	h, _, sess, _ := setupClaimedRevisionFlow(t, "host-turn-blocker-wiring")
+	ctx := h.OwnerCtx(t, t.Context())
+
+	if h.Workflows.Manager.Children.HostTurnBlocked == nil {
+		t.Fatal("app wiring did not connect Children.HostTurnBlocked")
+	}
+	blocked, err := h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlocked before failure", err)
+	if blocked {
+		t.Fatal("expected HostTurnBlocked=false before turn failure")
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = h.DB.ExecContext(ctx, `
+		INSERT INTO turns (id, session_id, project_id, origin, status, input_json, created_at, updated_at, progressed_at)
+		VALUES ('turn-failed-blocker', ?, ?, 'user', 'failed', '{}', ?, ?, ?)`,
+		sess.ID, sess.ProjectID, now, now, now)
+	testutil.FailErr(t, "seed failed turn blocker", err)
+	_, err = h.DB.ExecContext(ctx, `
+		INSERT INTO session_turn_heads (session_id, turn_id) VALUES (?, 'turn-failed-blocker')
+		ON CONFLICT (session_id) DO UPDATE SET turn_id = excluded.turn_id`, sess.ID)
+	testutil.FailErr(t, "make the failed turn the session's head", err)
+
+	blocked, err = h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
+	testutil.FailErr(t, "HostTurnBlocked after failed turn", err)
+	if !blocked {
+		t.Fatal("app-wired Children.HostTurnBlocked did not report failed turn blocker")
+	}
 }

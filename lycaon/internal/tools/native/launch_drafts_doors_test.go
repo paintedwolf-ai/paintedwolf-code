@@ -39,7 +39,7 @@ func newLaunchDoorWorld(t *testing.T) *launchDoorWorld {
 	}
 	repochangetest.Acquire(t)
 	f := newNativeWalkFixture(t)
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(registry, bg))
 	w := &launchDoorWorld{t: t, dir: f.dir, registry: registry, tc: f.tc}
@@ -54,7 +54,7 @@ func newLaunchDoorWorld(t *testing.T) *launchDoorWorld {
 	w.write("a.txt", "saved\n")
 	w.write("sub/b.txt", "saved b\n")
 	w.script("copy.sh", "cp a.txt witness.partial\n"+leaveWitness)
-	w.script("copy-on-enter.sh", "IFS= read -r _\ncp a.txt witness.partial\n"+leaveWitness+"IFS= read -r _\n")
+	w.script("copy-on-enter.sh", "IFS= read -r _\nprintf '1\\n' >> pty-writes.log\ncp a.txt witness.partial\n"+leaveWitness+"while IFS= read -r _; do printf '1\\n' >> pty-writes.log; done\n")
 	return w
 }
 
@@ -247,11 +247,19 @@ func TestEveryLaunchDoorStartsNothingWhenTheSaveCannotRun(t *testing.T) {
 			if got, started := w.read("witness.txt"); started {
 				t.Fatalf("a process ran without the save and read %q", got)
 			}
+			if writes, ok := w.read("pty-writes.log"); ok && len(writes) > 0 {
+				t.Fatalf("failed save still wrote to PTY: %q", writes)
+			}
 			w.documents.Err = nil
 			_, err := door.launch(w)
 			testutil.FailErr(t, "launch once the save runs", err)
 			if got := w.witness(); got != "typed by the person\n" {
 				t.Fatalf("the failed call reached its process: it read %q", got)
+			}
+			if door.tool == terminal.SendToolName {
+				if writes, _ := w.read("pty-writes.log"); writes != "1\n" {
+					t.Fatalf("PTY write count after failed+succeeded send = %q, want single write \"1\\n\"", writes)
+				}
 			}
 		})
 	}

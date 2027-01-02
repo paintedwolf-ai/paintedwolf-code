@@ -11,6 +11,7 @@ let
     buildGoModule = buildGoModule.override { go = tools.go; };
   };
   engine = callPackage ./engine.nix { inherit source; };
+  goPackages = map (pkg: "./${pkg}") (import ./engine-packages.nix);
   goInventory = engine.overrideAttrs (old: {
     pname = "painted-wolf-code-go-notices";
     nativeBuildInputs = old.nativeBuildInputs ++ [ goLicenses ];
@@ -23,7 +24,7 @@ let
       while read -r module root; do
         substituteInPlace go.mod vendor/modules.txt --replace-fail "=> $root" "=> ./vendor/$module"
       done < <(sed -n 's|^replace \([^ ]*\) => \(\.\./third_party/[^ ]*\)$|\1 \2|p' go.mod)
-      packages=(./cmd/lycaon ./cmd/pw-logs ./cmd/pw-vault-identity)
+      packages=(${lib.escapeShellArgs goPackages})
       ignored=(--ignore=github.com/lycaon/lycaon --ignore=github.com/deitch/magic
         --ignore=github.com/alecthomas/chroma/v2)
       go-licenses check "''${packages[@]}" "''${ignored[@]}" \

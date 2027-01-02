@@ -15,6 +15,7 @@ context_schema:
     - base_branch
     - current
     - conflicts
+    - conflicts_unavailable
     - landed
     - commits
 title: Cannot land

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -30,8 +32,14 @@ func (s *Conversation) handleWatchPreview(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req wire.PreviewWatchRequest
-	if err := httpio.DecodeJSON(w, r, &req); err != nil {
+	var raw map[string]json.RawMessage
+	if err := httpio.DecodeJSONWithRaw(w, r, &req, &raw); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	rawWatching, hasWatching := raw["watching"]
+	if !hasWatching || bytes.Equal(bytes.TrimSpace(rawWatching), []byte("null")) {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "preview watch watching required")
 		return
 	}
 	if strings.TrimSpace(req.PageID) == "" {

@@ -53,7 +53,7 @@ modelIndependentWebE2e("large Markdown preview retains text and scroll direction
         const send = () => Array.isArray(options)
           ? super.postMessage(message, options)
           : super.postMessage(message, options);
-        // injected latency: block parses land after the preview has scrolled
+        // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- inject parse latency
         if (typeof message === "object" && message !== null && "type" in message && message.type === "block") setTimeout(send, 80);
         else send();
       }

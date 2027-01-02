@@ -7,6 +7,7 @@ import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
 import {
   reconcileReplaceSelection,
+  replaceSearchScopeKey,
   selectionToApplyFiles,
   type ReplaceSelection,
 } from "../../search/search-replace-selection.ts";
@@ -47,6 +48,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
   let applying = false;
   let replaceGeneration = 0;
   let replaceController: AbortController | undefined;
+  let lastSelectionScopeKey: string | null = null;
   const replaceRefresh = createSearchRefresh();
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   const [previewPreparing, setPreviewPreparing] = createSignal(false);
@@ -79,6 +81,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       setPreviewNotice("Enter a search query to prepare replacements.");
       setReplacePreview(null);
       setReplaceSelection(null);
+      lastSelectionScopeKey = null;
       return;
     }
     const client = getLycaonClient();
@@ -103,14 +106,22 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       replaceRefresh.reset();
       setPreviewPreparing(false);
       setPreviewNotice("");
-      // Preserve curated hunks across preview refreshes.
+      // Preserve curated hunks across preview refreshes bound to the same search scope.
+      const scopeKey = replaceSearchScopeKey(request);
+      const priorSelection = replaceSelection();
+      const scopeChanged =
+        priorSelection !== null &&
+        lastSelectionScopeKey !== null &&
+        lastSelectionScopeKey !== scopeKey;
       setReplaceSelection(
         reconcileReplaceSelection(
-          replaceSelection(),
+          priorSelection,
           replacePreview()?.files ?? [],
           result.files ?? [],
+          { scopeChanged },
         ),
       );
+      lastSelectionScopeKey = scopeKey;
       setReplacePreview(result);
       setReviewedRequest({ key, request });
       setReplaceSummary(null);
@@ -124,6 +135,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
         setPreviewLint(lintFromApiError(err));
         setReplacePreview(null);
         setReplaceSelection(null);
+        lastSelectionScopeKey = null;
       } else {
         reportError(err);
       }

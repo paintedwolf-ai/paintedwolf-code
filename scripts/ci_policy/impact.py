@@ -35,7 +35,13 @@ PROSE = {"AGENTS.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "README.md", "REP
 # What the Den suite builds from: its tree, the wire contract it generates types from, the host
 # configuration and shared fixtures its tests read, the changelog it embeds, and its runtime pins.
 FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/", "schemas/fixtures/")
-FRONTEND_FILES = {"CHANGELOG.md", ".bun-version", ".node-version"}
+FRONTEND_FILES = {
+    "CHANGELOG.md",
+    ".bun-version",
+    ".node-version",
+    "docs/openapi.yaml",
+    "lycaon/internal/guidance/testdata/live-link-oracle.json",
+}
 # Den's own suites outside its source: the browser journeys and their fixtures.
 DEN_TESTS = "lycaon-den/e2e/"
 # The race lane's package exclusions: the database's race run takes about 40 minutes, so it stays nightly.
@@ -85,7 +91,12 @@ def change() -> ChangeScope:
 
 
 def prose(path):
-    return path in PROSE or path.startswith("docs/") and path.endswith(".md") and not path.startswith(SHARED)
+    return path in PROSE
+
+
+def docs_markdown(path):
+    """Documentation under docs/ outside shared specs; Go navigation contracts read these files."""
+    return path.startswith("docs/") and path.endswith(".md") and not path.startswith(SHARED)
 
 
 def machinery(directory):
@@ -155,7 +166,7 @@ def broad_scope(paths):
         ordinary = (module_tree(path)
                     or path.startswith("lycaon-den/src/") and path.endswith((".ts", ".tsx", ".css"))
                     or path.startswith(DEN_TESTS) and not matched_areas([path], {"dependencies"})
-                    or prose(path) or native_dependencies(path) is not None)
+                    or prose(path) or docs_markdown(path) or native_dependencies(path) is not None)
         if path.startswith(SHARED) or not ordinary:
             reasons.append(path)
     return bool(reasons), reasons
@@ -195,7 +206,7 @@ def change_areas(scope):
         if not paths:
             return every
         return every - paths_only_areas() | path_areas(paths)
-    paths = [path for path in scope["paths"] if not prose(path) and not tooling(path)]
+    paths = [path for path in scope["paths"] if not prose(path) and not docs_markdown(path) and not tooling(path)]
     native = [native_dependencies(path) for path in paths if native_dependencies(path) is not None]
     ordinary = [path for path in paths if native_dependencies(path) is None]
     # Repository contracts read source outside the package/import graph, so some lanes always run.
@@ -247,8 +258,14 @@ def buildable(packages, tags, goos=None):
                             env={**os.environ, "GOPROXY": "off", **({"GOOS": goos} if goos else {})})
     if result.returncode:
         raise ValueError(f"go list could not resolve the changed packages: {result.stderr.strip()}")
-    found = {"./" + Path(record["Dir"]).relative_to(ROOT / "lycaon").as_posix() for record in json_stream(result.stdout)
-             if record.get("GoFiles") or record.get("TestGoFiles") or record.get("XTestGoFiles")}
+    found = set()
+    for record in json_stream(result.stdout):
+        if record.get("GoFiles") or record.get("TestGoFiles") or record.get("XTestGoFiles"):
+            # A lane names a replaced module's package, whose directory is outside this module, by import path.
+            found.add(record["ImportPath"])
+            directory = Path(record["Dir"])
+            if directory.is_relative_to(ROOT / "lycaon"):
+                found.add("./" + directory.relative_to(ROOT / "lycaon").as_posix())
     return [package for package in packages if package in found]
 
 

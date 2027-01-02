@@ -82,6 +82,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		{"retained-shelved", "retained", "shelved"},
 		{"retained-landed", "retained", "landed"},
 		{"refreshed", "refreshed", "landed"},
+		{"refreshed-undone", "refreshed", "undone"},
 		{"reset", "reset", "rejected"},
 	}
 	labels := make([]string, len(rounds))
@@ -91,6 +92,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	knobs := []casegen.Knob{
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
+		indexKnob("omitted", []string{"instructions_omitted"}, []string{"zero", "two"}),
 		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, labels),
 	}
 	return []guidanceCase{{
@@ -106,6 +108,9 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			}
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
+			}
+			if knobValue[int](knobs, set, "omitted") == 1 {
+				frame.InstructionsOmitted = 2
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return e.unscopedRender(block.Header), nil

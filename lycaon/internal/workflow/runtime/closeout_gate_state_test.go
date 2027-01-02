@@ -69,6 +69,48 @@ func TestActiveCloseoutGateStateReportsOpenLeaves(t *testing.T) {
 	}
 }
 
+func TestSnapshotsProjectIncludesChosenPhaseGates(t *testing.T) {
+	mgr, _, run := newCloseoutGateHarness(t)
+	ctx := context.Background()
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "choice-gates",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:           "start",
+				CompleteWhen: "gates_satisfied",
+				Next:         "done",
+				Transitions:  []workflowdef.PhaseTransitionDef{{ID: "go_chosen", To: "chosen"}},
+			},
+			{
+				ID:           "chosen",
+				CompleteWhen: "gates_satisfied",
+				Gates:        []string{"research_satisfied"},
+				Next:         "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	chosenRun := *run
+	chosenRun.CurrentPhase = "chosen"
+	snap := mgr.Snapshots.Project(ctx, &chosenRun, manifest, map[string]any{})
+	var found bool
+	for _, row := range snap.Phases {
+		if row.ID == "chosen" {
+			found = true
+			if len(row.Gates) != 1 || row.Gates[0].ID != "research_satisfied" {
+				t.Fatalf("chosen phase gates = %+v, want [research_satisfied]", row.Gates)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("chosen phase omitted from snapshot phases: %+v", snap.Phases)
+	}
+	if snap.PhaseExit == nil || len(snap.PhaseExit.OpenGates) != 1 || snap.PhaseExit.OpenGates[0] != "research_satisfied" {
+		t.Fatalf("chosen phase PhaseExit = %+v, want open gate research_satisfied", snap.PhaseExit)
+	}
+}
+
 func TestActiveCloseoutGateStateClearedByPendingUserInput(t *testing.T) {
 	mgr, sess, run := newCloseoutGateHarness(t)
 	ctx := context.Background()

@@ -69,7 +69,7 @@ func TestUntieredRecordCitesAtItsShapeTier(t *testing.T) {
 	}
 	for _, shape := range shapes {
 		rec := Record{Shape: shape, Path: "pkg/a.go", LineRanges: []LineRange{{Start: 1, End: 1}},
-			grepLines: map[string]map[int]string{"pkg/b.go": {2: "x"}}}
+			recordPathIndex: recordPathIndex{grepLines: map[string]map[int]string{"pkg/b.go": {2: "x"}}}}
 		want := FidelityForShape(shape)
 		for _, c := range ObservedCitations(Ledger{Handles: map[string]Record{"h1": rec}}) {
 			if c.Fidelity != want {

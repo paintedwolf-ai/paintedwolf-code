@@ -49,11 +49,13 @@ type diagnosticTexts struct {
 	PipUsage           helpPage       `yaml:"pip_usage"`
 	PipUnsupported     helpPage       `yaml:"pip_unsupported"`
 	DatabaseLimit      helpPage       `yaml:"database_limit"`
+	DatabaseReplyLimit helpPage       `yaml:"database_reply_limit"`
+	ChangesNotSaved    helpPage       `yaml:"changes_not_saved"`
 }
 
 func (d diagnosticTexts) required() []helpPage {
 	pages := []helpPage{
-		d.Format, d.Alternatives, d.EmptyName, d.Omitted, d.PipUsage, d.PipUnsupported, d.DatabaseLimit,
+		d.Format, d.Alternatives, d.EmptyName, d.Omitted, d.PipUsage, d.PipUnsupported, d.DatabaseLimit, d.DatabaseReplyLimit, d.ChangesNotSaved,
 		d.ScriptUnadvertised, d.ScriptUnreadable, d.ScriptRepeated, d.ScriptInvalid, d.ScriptAbsent,
 	}
 	for _, text := range []diagnosticText{d.DistributionName, d.ImportAlias, d.ImportCasing, d.Missing, d.Mutation} {
@@ -132,4 +134,18 @@ func DiagnoseMutation(command string) Diagnostic {
 // time in seconds, or its work in SQLite instructions.
 func DatabaseLimit(seconds, instructions int64) string {
 	return mustHelpText().guidance.Diagnostics.DatabaseLimit.render(map[string]any{"seconds": seconds, "instructions": instructions})
+}
+
+// DatabaseReplyLimit says which limit an answer of a session database did not
+// fit: the size of one answer, or what one run may read in all.
+func DatabaseReplyLimit(bytes int64, run bool) string {
+	return mustHelpText().guidance.Diagnostics.DatabaseReplyLimit.render(map[string]any{"mebibytes": bytes >> 20, "run": run})
+}
+
+// ChangesNotSaved says which file changes of a program that ended did not reach
+// the project, and which did. Without a reason, its database access ended.
+func ChangesNotSaved(unsaved, saved []string, reason string) string {
+	return mustHelpText().guidance.Diagnostics.ChangesNotSaved.render(map[string]any{
+		"unsaved": strings.Join(unsaved, ", "), "saved": strings.Join(saved, ", "), "reason": reason,
+	})
 }

@@ -37,6 +37,6 @@ var create = sourcesnapshot.New
 `
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 2)
-	invariantstest.ExpectSite(t, result.Violations, direct, 3, direct+":Open")
-	invariantstest.ExpectSite(t, result.Violations, indirect, 3, indirect+":<package>")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+direct, 3, 24, invariants.ID{Call: "check", Finding: "violation", Key: direct + ":Open"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+indirect, 3, 29, invariants.ID{Call: "check", Finding: "violation", Key: indirect + ":<package>"})
 }

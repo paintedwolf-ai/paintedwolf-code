@@ -247,3 +247,167 @@ sys.exit(1)
 		}
 	}
 }
+
+func TestRollbackKeepsConnectionRecordWhenExternalMountFailsToDetach(t *testing.T) {
+	tmp := t.TempDir()
+	trunk1, trunk2 := filepath.Join(tmp, "trunk1"), filepath.Join(tmp, "trunk2")
+	ext1, ext2 := filepath.Join(tmp, "ext-first"), filepath.Join(tmp, "ext-second")
+	for _, d := range []string{trunk1, trunk2, ext1, ext2} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	fusermount, err := exec.LookPath("fusermount3")
+	testutil.FailErr(t, "find fusermount3", err)
+	t.Cleanup(func() {
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext1).Run()
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext2).Run()
+	})
+	helper := filepath.Join(tmp, "fusermount-refuse-detach")
+	script := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  case \"$arg\" in\n" +
+		"    -u) exit 1 ;;\n" +
+		"  esac\n" +
+		"done\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"" + ext2 + "\" ]; then\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"exec \"" + fusermount + "\" \"$@\"\n"
+	testutil.FailErr(t, "write helper", os.WriteFile(helper, []byte(script), 0o755))
+
+	runtimeDir := filepath.Join(tmp, "runtime")
+	const viewID = "view-ext-rollback"
+	_, err = fuselinux.New(fuselinux.Config{FusermountBin: helper}).Prepare(t.Context(), adapter.PrepareRequest{
+		ViewID: viewID, BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: runtimeDir,
+		Grants: []adapter.RootGrant{
+			{RootID: "first", Label: "first", SourcePath: trunk1, IsPrimary: true},
+			{RootID: "second", Label: "second", SourcePath: trunk2},
+		},
+		TargetRootDirs: map[string]string{"first": ext1, "second": ext2},
+	})
+	if err == nil {
+		t.Fatal("expected Prepare to fail when second external root fails to mount")
+	}
+	var adpErr *adapter.AdapterError
+	if !errors.As(err, &adpErr) || adpErr.ReasonCode != adapter.ReasonFUSEMountDenied {
+		t.Fatalf("Prepare err = %v, want *adapter.AdapterError with ReasonFUSEMountDenied", err)
+	}
+
+	runtimeViewDir := filepath.Join(runtimeDir, viewID)
+	recorded, loadErr := adapter.LoadRecordedConnections(runtimeViewDir)
+	testutil.FailErr(t, "load retained connection records", loadErr)
+	var firstRec *adapter.RecordedConnection
+	for i := range recorded {
+		if recorded[i].RootID == "first" {
+			firstRec = &recorded[i]
+			break
+		}
+	}
+	if firstRec == nil {
+		t.Fatalf("expected connection record for still-mounted external root 'first' to remain after failed detach, got %+v", recorded)
+	}
+
+	settled, settleErr := fuselinux.New(fuselinux.Config{}).SettleRecordedConnection(t.Context(), *firstRec)
+	testutil.FailErr(t, "settle orphaned external mount", settleErr)
+	if settled.Disposition != adapter.ConnectionDetached {
+		t.Fatalf("expected recovery to detach orphaned external mount %+v, got %+v", *firstRec, settled)
+	}
+	table, err := os.ReadFile("/proc/self/mountinfo")
+	testutil.FailErr(t, "read mountinfo", err)
+	for line := range strings.Lines(string(table)) {
+		if fields := strings.Fields(line); len(fields) > 4 && fields[4] == ext1 {
+			t.Fatalf("external mount still active after recovery: %s", line)
+		}
+	}
+}
+
+func TestRollbackKeepsRuntimeDirWhenLastRootAttachesAndFailsToDetach(t *testing.T) {
+	for _, parent := range []string{"real", "link"} {
+		t.Run(parent, func(t *testing.T) { assertRollbackKeepsAttachedLastRoot(t, parent) })
+	}
+}
+
+// parent is how the request names the folder of both roots: directly, or through a symbolic link
+// the kernel's mount table does not show.
+func assertRollbackKeepsAttachedLastRoot(t *testing.T, parent string) {
+	t.Helper()
+	tmp := t.TempDir()
+	trunk1, trunk2 := filepath.Join(tmp, "trunk1"), filepath.Join(tmp, "trunk2")
+	ext1, ext2 := filepath.Join(tmp, "real", "ext-first"), filepath.Join(tmp, "real", "ext-second")
+	for _, d := range []string{trunk1, trunk2, ext1, ext2} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	testutil.FailErr(t, "link the mount folder", os.Symlink(filepath.Join(tmp, "real"), filepath.Join(tmp, "link")))
+	python, err := exec.LookPath("python3")
+	testutil.FailErr(t, "find python3", err)
+	fusermount, err := exec.LookPath("fusermount3")
+	testutil.FailErr(t, "find fusermount3", err)
+	t.Cleanup(func() {
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext1).Run()
+		_ = exec.Command(fusermount, "-u", "-z", "--", ext2).Run()
+	})
+	attached := filepath.Join(tmp, "ext2-attached")
+	helper := filepath.Join(tmp, "fusermount-last-attaches-refuse-detach")
+	script := "#!" + python + `
+import os, socket, subprocess, sys
+args = sys.argv[1:]
+target = args[-1] if args else ""
+if "-u" in args:
+    if target == "` + ext2 + `":
+        sys.exit(1)
+    sys.exit(subprocess.run(["` + fusermount + `", *args]).returncode)
+if target == "` + ext2 + `":
+    keep, send = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    os.set_inheritable(send.fileno(), True)
+    subprocess.run(["` + fusermount + `", *args], env=dict(os.environ, _FUSE_COMMFD=str(send.fileno())), close_fds=False)
+    if any(line.split()[4] == target for line in open("/proc/self/mountinfo")):
+        open("` + attached + `", "w").close()
+    sys.exit(1)
+os.execv("` + fusermount + `", ["` + fusermount + `", *args])
+`
+	testutil.FailErr(t, "write helper", os.WriteFile(helper, []byte(script), 0o755))
+
+	runtimeDir := filepath.Join(tmp, "runtime")
+	const viewID = "view-last-root-stuck"
+	_, err = fuselinux.New(fuselinux.Config{FusermountBin: helper}).Prepare(t.Context(), adapter.PrepareRequest{
+		ViewID: viewID, BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: runtimeDir,
+		Grants: []adapter.RootGrant{
+			{RootID: "first", Label: "first", SourcePath: trunk1, IsPrimary: true},
+			{RootID: "second", Label: "second", SourcePath: trunk2},
+		},
+		TargetRootDirs: map[string]string{
+			"first": filepath.Join(tmp, parent, "ext-first"), "second": filepath.Join(tmp, parent, "ext-second"),
+		},
+	})
+	var adpErr *adapter.AdapterError
+	if !errors.As(err, &adpErr) || adpErr.ReasonCode != adapter.ReasonFUSEMountDenied {
+		t.Fatalf("Prepare err = %v, want *adapter.AdapterError with ReasonFUSEMountDenied", err)
+	}
+	if _, statErr := os.Stat(attached); statErr != nil {
+		t.Fatalf("expected last root to have attached before failing: %v", statErr)
+	}
+	runtimeViewDir := filepath.Join(runtimeDir, viewID)
+	if _, statErr := os.Stat(runtimeViewDir); statErr != nil {
+		t.Fatalf("expected runtimeViewDir preserved while last root %s remains attached: %v", ext2, statErr)
+	}
+	table, err := os.ReadFile("/proc/self/mountinfo")
+	testutil.FailErr(t, "read mountinfo", err)
+	var firstActive, secondActive bool
+	for line := range strings.Lines(string(table)) {
+		if fields := strings.Fields(line); len(fields) > 4 {
+			switch fields[4] {
+			case ext1:
+				firstActive = true
+			case ext2:
+				secondActive = true
+			}
+		}
+	}
+	if firstActive {
+		t.Fatalf("expected earlier root %s to have detached during rollback", ext1)
+	}
+	if !secondActive {
+		t.Fatalf("expected last root %s to still be attached after helper refused detach", ext2)
+	}
+}

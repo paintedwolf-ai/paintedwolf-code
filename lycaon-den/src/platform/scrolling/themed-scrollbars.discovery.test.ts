@@ -287,7 +287,8 @@ describe("deferred frames attach on approach", () => {
       expect(bar.style.getPropertyValue("--os-viewport-percent")).toBe("0.25");
     });
 
-    it("leaves chrome alone while measurement is held", () => {
+    it("leaves chrome alone while measurement is held", async () => {
+      vi.useFakeTimers();
       const { frame, viewport } = attachedFrame();
       applyGeometry(viewport, { clientHeight: 200, scrollHeight: 800 });
       const bar = giveVerticalBar(frame, viewport);
@@ -295,9 +296,15 @@ describe("deferred frames attach on approach", () => {
 
       viewport.scrollTop = 300;
       viewport.dispatchEvent(new Event("scroll"));
+      await vi.advanceTimersByTimeAsync(20);
 
       expect(bar.style.getPropertyValue("--os-scroll-percent")).toBe("");
       release();
+
+      // The same scroll updates chrome once the hold is released.
+      viewport.dispatchEvent(new Event("scroll"));
+      await vi.advanceTimersByTimeAsync(20);
+      expect(bar.style.getPropertyValue("--os-scroll-percent")).toBe("0.5");
     });
   });
 });

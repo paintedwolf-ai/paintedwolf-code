@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -471,6 +472,7 @@ func TestSharedInputClosesSourceOnlyAfterAllReadsFinish(t *testing.T) {
 		}
 		close(src.releaseRead)
 		testutil.FailErr(t, "closeScope", <-closeDone)
+		<-in.copierDone
 
 		if !src.closed.Load() || src.closeCount.Load() != 1 {
 			t.Fatalf("close state = (%v, %d), want (true, 1)", src.closed.Load(), src.closeCount.Load())
@@ -635,5 +637,144 @@ func TestSharedInputCloseScopeDoesNotHangWithSurvivingDescendant(t *testing.T) {
 	}
 	if src.readDuringOrAfterClose.Load() {
 		t.Fatal("detected read during or after source Close with surviving descendant")
+	}
+}
+
+type silentPlainReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+}
+
+func (r *silentPlainReader) Read(_ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.release
+	return 0, io.EOF
+}
+
+func TestSharedInputCloseScopeDoesNotWaitOnSilentPlainReader(t *testing.T) {
+	src := &silentPlainReader{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(src.release) })
+
+	in := newSharedInput(src, nil)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize silent plain reader", err)
+	<-src.entered
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- in.closeScope() }()
+
+	var closeErr error
+	testutil.WaitFor(t, "closeScope returns without waiting on silent plain reader", func() bool {
+		select {
+		case closeErr = <-closeDone:
+			return true
+		default:
+			return false
+		}
+	})
+	testutil.FailErr(t, "closeScope on silent plain reader", closeErr)
+}
+
+type deadlineWakeReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	woken     chan struct{}
+	wakeOnce  sync.Once
+	closed    atomic.Bool
+}
+
+func (r *deadlineWakeReader) Read(_ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.woken
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (r *deadlineWakeReader) SetReadDeadline(_ time.Time) error {
+	r.wakeOnce.Do(func() { close(r.woken) })
+	return nil
+}
+
+func (r *deadlineWakeReader) Close() error {
+	r.closed.Store(true)
+	return nil
+}
+
+func TestSharedInputCloseScopeWakesDeadlineReader(t *testing.T) {
+	src := &deadlineWakeReader{
+		entered: make(chan struct{}),
+		woken:   make(chan struct{}),
+	}
+	in := newSharedInput(src, src.Close)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize deadline reader", err)
+	<-src.entered
+
+	testutil.FailErr(t, "closeScope on deadline reader", in.closeScope())
+	select {
+	case <-in.copierDone:
+	default:
+		t.Fatal("closeScope returned before waking and joining deadline reader copier")
+	}
+	if !src.closed.Load() {
+		t.Fatal("closeScope did not close deadline reader before returning")
+	}
+}
+
+type stubbornContextReader struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	release   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (r *stubbornContextReader) Read(p []byte) (int, error) {
+	return r.ReadContext(context.Background(), p)
+}
+
+func (r *stubbornContextReader) ReadContext(_ context.Context, _ []byte) (int, error) {
+	r.enterOnce.Do(func() { close(r.entered) })
+	<-r.release
+	return 0, io.EOF
+}
+
+func (r *stubbornContextReader) Close() error {
+	r.closeOnce.Do(func() { close(r.closed) })
+	return nil
+}
+
+func TestSharedInputCloseScopeDoesNotHangOnStubbornReadContext(t *testing.T) {
+	src := &stubbornContextReader{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
+
+	in := newSharedInput(src, src.Close)
+	_, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize stubborn context reader", err)
+	<-src.entered
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- in.closeScope() }()
+
+	select {
+	case err := <-closeDone:
+		testutil.FailErr(t, "closeScope on stubborn context reader", err)
+	case <-time.After(time.Second):
+		close(src.release)
+		t.Fatal("closeScope hung waiting on ReadContext that ignored context")
+	}
+
+	// Once the blocked read eventually returns, the copier closes the source.
+	close(src.release)
+	select {
+	case <-src.closed:
+	case <-time.After(time.Second):
+		t.Fatal("copier did not close stubborn context reader after read returned")
 	}
 }

@@ -4,6 +4,7 @@ import type { LycaonClient } from "../../../api/client.ts";
 import type { SettingsLimitsPatch } from "../../../api/types.ts";
 import { createLimitsDraft } from "../../../settings/budgets/limits-model.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import {
   SPEND_CEILING_WARN_RATIO,
@@ -32,6 +33,11 @@ type Props = {
 };
 
 export function BudgetsEditor(props: Props) {
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => props.settingsStore.actions.setError(m),
+  });
   const draftState = createLimitsDraft(() => props.settingsStore.state.limits);
   const draft = draftState.value;
   const rejected = () => props.settingsStore.state.limits?.rejected ?? [];
@@ -42,18 +48,19 @@ export function BudgetsEditor(props: Props) {
     save: async () => {
       const body = draftState.beginSave();
       props.settingsStore.actions.setError(undefined);
-      try {
-        const updated = await props.client.updateLimitsSettings(body);
-        // Acknowledging alone would briefly render the stale host value.
-        draftState.acknowledge(body);
-        props.settingsStore.actions.setLimits(updated);
-      } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      } finally {
-        draftState.finishSave();
-      }
+      const answer = props.settingsStore.capture();
+      await writer.run({
+        setting: "Spend limits",
+        write: ({ client: c }) => c.updateLimitsSettings(body),
+        onSuccess: (updated) => {
+          // Acknowledging alone would briefly render the stale host value.
+          draftState.acknowledge(body);
+          answer.setLimits(updated);
+        },
+        onFinally: () => {
+          draftState.finishSave();
+        },
+      });
     },
   });
 

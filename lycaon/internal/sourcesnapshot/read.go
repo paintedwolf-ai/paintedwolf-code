@@ -96,7 +96,12 @@ func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error)
 	if out.AdmissionMode == "" {
 		out.AdmissionMode = AdmissionScope
 	}
-	return out, manifests, tx.Commit()
+	if owned {
+		if err := tx.Commit(); err != nil {
+			return Snapshot{}, nil, err
+		}
+	}
+	return out, manifests, nil
 }
 
 // Get loads snapshot metadata; entries are read separately.

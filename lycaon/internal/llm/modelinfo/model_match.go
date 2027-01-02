@@ -97,6 +97,10 @@ func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
 		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
 		own[i].LegacyMatch = slices.Clone(own[i].LegacyMatch)
 		own[i].Controls = own[i].Controls.Clone()
+		if own[i].ReasoningMarkers != nil {
+			cp := *own[i].ReasoningMarkers
+			own[i].ReasoningMarkers = &cp
+		}
 	}
 	return own
 }

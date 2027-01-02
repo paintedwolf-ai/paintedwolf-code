@@ -22,10 +22,15 @@ func (c *Capture) CaptureReviewed(ctx context.Context, store *Store, session str
 			return stale
 		}
 		for _, path := range paths {
-			if NormalizePath(path) != path || path == "" || !filepath.IsLocal(path) || skipCheckpointPath(path) || slices.Contains(m.Skipped, path) {
+			key := entryKey(rootID, path)
+			if NormalizePath(path) != path || path == "" || !filepath.IsLocal(path) || skipCheckpointPath(path) ||
+				slices.Contains(m.Skipped, path) || (key != path && slices.Contains(m.Skipped, key)) {
 				return stale
 			}
-			prior, touched := m.Paths[path]
+			prior, touched := m.Paths[key]
+			if !touched && key != path {
+				prior, touched = m.Paths[path]
+			}
 			if touched && (n != 0 || prior.RootID != "" && prior.RootID != rootID) {
 				return stale
 			}
@@ -46,8 +51,11 @@ func (c *Capture) CaptureReviewed(ctx context.Context, store *Store, session str
 		return stale
 	}
 	for _, path := range paths {
-		if _, ok := m.Paths[path]; !ok {
-			return stale
+		key := entryKey(rootID, path)
+		if _, ok := m.Paths[key]; !ok {
+			if _, legacy := m.Paths[path]; !legacy {
+				return stale
+			}
 		}
 	}
 	return nil

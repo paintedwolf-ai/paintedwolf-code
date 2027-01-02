@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -274,7 +275,61 @@ func importSpecifier(node *gotreesitter.Node, language *gotreesitter.Language, b
 	if len(raw) < 2 {
 		return ""
 	}
-	return raw[1 : len(raw)-1]
+	return decodeJSStringLiteral(raw[1 : len(raw)-1])
+}
+
+func decodeJSStringLiteral(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'u':
+			if i+1 < len(s) && s[i+1] == '{' {
+				if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+					if v, err := strconv.ParseUint(s[i+2:i+2+end], 16, 32); err == nil {
+						b.WriteRune(rune(v))
+						i += 2 + end
+						continue
+					}
+				}
+			} else if i+4 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+5], 16, 32); err == nil {
+					b.WriteRune(rune(v))
+					i += 4
+					continue
+				}
+			}
+			b.WriteByte('u')
+		case 'x':
+			if i+2 < len(s) {
+				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+					b.WriteRune(rune(v))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte('x')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case '\\', '\'', '"', '`':
+			b.WriteByte(s[i])
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 // resolveImport follows TypeScript bundler resolution to a checkout file.
@@ -284,13 +339,17 @@ func resolveImport(tree *workingTree, from, specifier string) (string, error) {
 	if base == ".." || strings.HasPrefix(base, "../") {
 		return "", fmt.Errorf("local import %q escapes repository", specifier)
 	}
+	exts := []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"}
 	var candidates []string
 	if stem, ok := strings.CutSuffix(base, ".js"); ok {
 		candidates = append(candidates, stem+".ts", stem+".tsx")
 	}
 	candidates = append(candidates, base)
-	for _, ext := range []string{".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"} {
-		candidates = append(candidates, base+ext, base+"/index"+ext)
+	for _, ext := range exts {
+		candidates = append(candidates, base+ext)
+	}
+	for _, ext := range exts {
+		candidates = append(candidates, base+"/index"+ext)
 	}
 	for _, candidate := range candidates {
 		if tree.regular(candidate) {

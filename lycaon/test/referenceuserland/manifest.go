@@ -94,6 +94,9 @@ func ParseManifest(data []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("manifest declares userlands %v, want %v", got, IDs)
 	}
 	for id, u := range m.Userlands {
+		if u == nil {
+			return nil, fmt.Errorf("userland %s: null entry", id)
+		}
 		u.ID = id
 		if err := u.validate(); err != nil {
 			return nil, fmt.Errorf("userland %s: %w", id, err)

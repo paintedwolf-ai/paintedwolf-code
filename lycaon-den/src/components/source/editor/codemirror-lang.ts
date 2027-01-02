@@ -51,6 +51,7 @@ import {
   DATA, DATA_RECORDS, DATA_WITH_COMMENTS, FENCED, MARKUP, NO_LAYOUT,
   type PrettyLayout, SCRIPT, SCRIPT_JSX, SEXP, SEXP_DATA, STYLE, STYLE_WITH_LINE_COMMENTS,
 } from "../pretty/pretty-outcome.ts";
+import { slashPath } from "../../../platform/files/reveal-in-file-manager.ts";
 
 const words = (s: string): string[] => s.trim().split(/\s+/);
 
@@ -605,7 +606,7 @@ export function prettyLayoutCatalog(): ReadonlyArray<{ readonly ext: string; rea
 }
 
 function basenameOf(path: string): string {
-  return (path.trim().replace(/\\/g, "/").split("/").pop() ?? "").toLowerCase();
+  return (slashPath(path.trim()).split("/").pop() ?? "").toLowerCase();
 }
 
 function extensionOf(basename: string): string {

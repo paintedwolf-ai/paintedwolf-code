@@ -1,0 +1,47 @@
+{
+  "any_port": {
+    "kind": "local_port",
+    "title": "Local port access",
+    "targets": [
+      {
+        "kind": "local_port",
+        "label": "Any local port · connect",
+        "details": {
+          "any_port": true,
+          "connect": true,
+          "listen": false
+        }
+      }
+    ]
+  },
+  "connect": {
+    "kind": "local_port",
+    "title": "Local port access",
+    "targets": [
+      {
+        "kind": "local_port",
+        "label": "Port 54321 · connect",
+        "details": {
+          "connect": true,
+          "listen": false,
+          "port": 54321
+        }
+      }
+    ]
+  },
+  "listen_only": {
+    "kind": "local_port",
+    "title": "Local port access",
+    "targets": [
+      {
+        "kind": "local_port",
+        "label": "Port 54321 · listen",
+        "details": {
+          "connect": false,
+          "listen": true,
+          "port": 54321
+        }
+      }
+    ]
+  }
+}

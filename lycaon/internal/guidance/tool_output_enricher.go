@@ -79,7 +79,7 @@ func (e *ToolOutputEnricher) ForgetSession(sessionID string) {
 
 func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichResult {
 	if strings.TrimSpace(in.Output) == "" || in.Session == nil {
-		return EnrichResult{Output: in.Output}
+		return EnrichResult{Output: in.Output, Facts: in.Facts}
 	}
 
 	acc := newEnrichAccumulator(in.Output, in.Facts)

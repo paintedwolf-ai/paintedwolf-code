@@ -13,8 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
+// ProtocolEnv enables the structured startup protocol on stdout.
+const ProtocolEnv = "LYCAON_STARTUP_PROTOCOL"
+
 const (
-	environment       = "LYCAON_STARTUP_PROTOCOL"
 	version           = 1
 	heartbeatInterval = time.Second
 )
@@ -121,7 +123,7 @@ type Reporter struct {
 // FromEnvironment creates the reporter requested by the desktop parent.
 // A missing variable keeps ordinary CLI serve stdout unchanged.
 func FromEnvironment(protocol, trace io.Writer) (*Reporter, error) {
-	raw := os.Getenv(environment)
+	raw := os.Getenv(ProtocolEnv)
 	if raw == "" {
 		return nil, nil
 	}
@@ -139,7 +141,7 @@ func newReporter(protocol, trace io.Writer, interval time.Duration) (*Reporter, 
 		return nil, errors.New("startup heartbeat interval must be positive")
 	}
 	r := &Reporter{
-		encoder: json.NewEncoder(protocol), trace: trace, started: time.Now().UTC(),
+		encoder: json.NewEncoder(protocol), trace: trace, started: time.Now(),
 		phase: PhaseLaunch, done: make(chan struct{}), interval: interval,
 	}
 	if err := r.emitLocked(kindPhase, PhaseLaunch, 0, ""); err != nil {

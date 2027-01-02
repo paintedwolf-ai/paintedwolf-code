@@ -44,13 +44,15 @@ func TestInlineText_NoLineExceedsMeasure(t *testing.T) {
 			if len(it.lines) == 0 {
 				t.Fatal("want at least one laid-out line")
 			}
+			var rendered strings.Builder
 			for i, ln := range it.lines {
 				if ln.width > width+0.01 {
 					t.Fatalf("line %d is %.2fmm wide in a %.2fmm column", i, ln.width, width)
 				}
+				rendered.WriteString(lineText(ln))
 			}
-			if got := it.plain(); got != text {
-				t.Fatalf("layout dropped text:\n got %q\nwant %q", got, text)
+			if got, want := rendered.String(), strings.ReplaceAll(text, " ", ""); got != want {
+				t.Fatalf("laid-out line fragments dropped or altered text:\n got %q\nwant %q", got, want)
 			}
 		})
 	}
@@ -193,6 +195,54 @@ func TestTable_ReprintsHeaderOnEachNewPage(t *testing.T) {
 	}
 	if len(doc.GetBytes()) == 0 {
 		t.Fatal("empty document")
+	}
+}
+
+func TestPlanColumns_SinglePromotedColumnKeepsItsHeading(t *testing.T) {
+	ms := testMeasurer(t)
+
+	// Overflow path: one column past gridSize is promoted below the row and keeps its heading.
+	const totalCols = gridSize + 1
+	headers := make([]string, totalCols)
+	cells := make([][]inlineRun, totalCols)
+	for i := range totalCols {
+		headers[i] = "Col" + string(rune('A'+(i%26)))
+		cells[i] = []inlineRun{{Text: "v"}}
+	}
+	headers[gridSize] = "OverflowHeading"
+	cells[gridSize] = []inlineRun{{Text: "overflow-value"}}
+	tbl := newTable(ms, headers, []tableRecord{{cells: cells}}, noChipColumn, nil)
+	if len(tbl.plan.promoted) != 1 || tbl.plan.promoted[0] != gridSize {
+		t.Fatalf("promoted = %v, want [%d]", tbl.plan.promoted, gridSize)
+	}
+	if !tbl.plan.labelPromoted {
+		t.Fatal("single promoted overflow column must keep its heading")
+	}
+	if rendered := joinRowValues(tbl.blocks()); !strings.Contains(rendered, "OverflowHeading") {
+		t.Fatalf("rendered table dropped promoted column heading: %q", rendered)
+	}
+
+	// Prose-only path: two prose columns keep column 0 in-row and promote one column with its heading.
+	prose := strings.Repeat("word ", 20)
+	proseTbl := newTable(ms, []string{"Summary", "RationaleHeading"}, []tableRecord{{
+		cells: [][]inlineRun{{{Text: prose}}, {{Text: prose}}},
+	}}, noChipColumn, nil)
+	if len(proseTbl.plan.promoted) != 1 || proseTbl.plan.promoted[0] != 1 {
+		t.Fatalf("prose promoted = %v, want [1]", proseTbl.plan.promoted)
+	}
+	if !proseTbl.plan.labelPromoted {
+		t.Fatal("single promoted prose column must keep its heading")
+	}
+	if rendered := joinRowValues(proseTbl.blocks()); !strings.Contains(rendered, "RationaleHeading") {
+		t.Fatalf("rendered prose table dropped promoted column heading: %q", rendered)
+	}
+
+	// Valid contrast: a table with no promoted columns does not set labelPromoted.
+	inlineTbl := newTable(ms, []string{"ID", "State"}, []tableRecord{{
+		cells: [][]inlineRun{{{Text: "r1"}}, {{Text: "ok"}}},
+	}}, noChipColumn, nil)
+	if len(inlineTbl.plan.promoted) != 0 || inlineTbl.plan.labelPromoted {
+		t.Fatalf("inline table plan = %+v, want no promoted columns", inlineTbl.plan)
 	}
 }
 

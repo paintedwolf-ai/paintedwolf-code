@@ -41,31 +41,31 @@ func (h *snapshotTestHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	return tx, nil
 }
 
-func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
-	assertConsistent := func(t *testing.T, label string, got api.CodeScan) {
-		t.Helper()
-		switch got.Status {
-		case api.CodeScanStatusRunning:
-			if got.CompletedAt != nil {
-				t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
-			}
-			if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || got.FindingsStored > 0 || len(got.Findings) > 0 {
-				t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%d findings=%d",
-					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
-			}
-		case api.CodeScanStatusComplete:
-			if got.CompletedAt == nil {
-				t.Errorf("%s: complete scan missing CompletedAt", label)
-			}
-			if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored != 2 {
-				t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%d",
-					label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
-			}
-		default:
-			t.Errorf("%s: unexpected status %q", label, got.Status)
+func assertScanSnapshotConsistent(t *testing.T, label string, got api.CodeScan) {
+	t.Helper()
+	switch got.Status {
+	case api.CodeScanStatusRunning:
+		if got.CompletedAt != nil {
+			t.Errorf("%s: running scan has CompletedAt=%v", label, got.CompletedAt)
 		}
+		if got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID != "" || (got.FindingsStored != nil && *got.FindingsStored > 0) || len(got.Findings) > 0 {
+			t.Errorf("%s: mixed running row with complete facts: coverage=%q findingSet=%q stored=%v findings=%d",
+				label, got.CoverageStatus, got.FindingSetID, got.FindingsStored, len(got.Findings))
+		}
+	case api.CodeScanStatusComplete:
+		if got.CompletedAt == nil {
+			t.Errorf("%s: complete scan missing CompletedAt", label)
+		}
+		if !got.CoverageStatus.IsEstablishesAbsence() || got.FindingSetID == "" || got.FindingsStored == nil || *got.FindingsStored != 2 {
+			t.Errorf("%s: incomplete complete row: coverage=%q findingSet=%q stored=%v",
+				label, got.CoverageStatus, got.FindingSetID, got.FindingsStored)
+		}
+	default:
+		t.Errorf("%s: unexpected status %q", label, got.Status)
 	}
+}
 
+func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 	cases := []struct {
 		name string
 		read func(ctx context.Context, s *SQLStore, passID, scanID, canonicalPath string) (api.CodeScan, error)
@@ -171,16 +171,19 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 
 			var once sync.Once
+			var hookFired atomic.Bool
+			var finWon bool
 			var finErr error
 			hook.onBeginRead = func(call int) {
 				if call != 1 {
 					return
 				}
 				once.Do(func() {
+					hookFired.Store(true)
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
-						_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+						finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 					}()
 					<-done
 				})
@@ -189,10 +192,24 @@ func TestScanReadSnapshotNeverMixesRunningAndComplete(t *testing.T) {
 			got, err := tc.read(ctx, sqlStore, passID, scanID, canonicalPath)
 			testutil.FailErr(t, tc.name, err)
 			testutil.FailErr(t, "concurrent finalize", finErr)
+			if !hookFired.Load() {
+				t.Fatalf("%s: snapshot read hook never fired", tc.name)
+			}
+			if !finWon {
+				t.Fatalf("%s: concurrent finalize lost (won=false)", tc.name)
+			}
 			if got.ID != scanID {
 				t.Fatalf("%s did not return %s", tc.name, scanID)
 			}
-			assertConsistent(t, tc.name, got)
+			if got.Status != api.CodeScanStatusRunning {
+				t.Fatalf("%s: pinned snapshot status = %q, want %q", tc.name, got.Status, api.CodeScanStatusRunning)
+			}
+			assertScanSnapshotConsistent(t, tc.name, got)
+			after, err := sqlStore.Reads.Get(ctx, scanID)
+			testutil.FailErr(t, "read finalized scan after snapshot", err)
+			if after == nil || after.Status != api.CodeScanStatusComplete {
+				t.Fatalf("%s: finalized scan status = %+v, want complete", tc.name, after)
+			}
 		})
 	}
 }

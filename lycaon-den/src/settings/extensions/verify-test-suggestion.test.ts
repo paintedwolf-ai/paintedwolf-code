@@ -293,6 +293,7 @@ describe("createVerifyTestSuggestion", () => {
 
   it("reports failure to the current project notice scope once and does not leak stale scope rejections", async () => {
     const noticeStore = createNoticeStore();
+    const publishSpy = vi.spyOn(noticeStore, "publish");
     registerNoticePublisher(noticeStore);
     try {
       let rejectStale!: (err: Error) => void;
@@ -316,9 +317,12 @@ describe("createVerifyTestSuggestion", () => {
 
         // Current-intent failure surfaces one notice in project "a".
         await expect(suggestion.accept()).rejects.toThrow("permission denied");
+        expect(publishSpy).toHaveBeenCalledTimes(1);
         const projectANotices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
         expect(projectANotices).toHaveLength(1);
-        expect(projectANotices[0]?.code).toBe("verify_test_suggestion_failed");
+        expect(projectANotices[0]).toMatchObject({
+          code: "verify_test_suggestion_failed",
+        });
         expect(projectANotices[0]?.message).toContain("permission denied");
 
         // Switch from "a" to "b" while a write for "a" is in flight; when "a" rejects,
@@ -329,8 +333,52 @@ describe("createVerifyTestSuggestion", () => {
         rejectStale(new Error("stale failure"));
         await expect(pendingStale).rejects.toThrow("stale failure");
 
+        expect(publishSpy).toHaveBeenCalledTimes(1);
         expect(noticeStore.index().get(noticeScopeKey(projectScope("b"))) ?? []).toHaveLength(0);
-        expect(noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? []).toHaveLength(1);
+        const noticesAfterStale = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
+        expect(noticesAfterStale).toHaveLength(1);
+        expect(noticesAfterStale[0]).toMatchObject({
+          code: "verify_test_suggestion_failed",
+        });
+        dispose();
+      });
+    } finally {
+      registerNoticePublisher(null);
+    }
+  });
+
+  it("reports a write failure even when an unrelated settings event fires mid-flight", async () => {
+    const noticeStore = createNoticeStore();
+    registerNoticePublisher(noticeStore);
+    try {
+      let rejectWrite!: (err: Error) => void;
+      getVerifySettings.mockResolvedValue(docFor("a"));
+      updateVerifySettings.mockImplementationOnce(
+        () => new Promise<VerifySettingsResponse>((_, reject) => { rejectWrite = reject; }),
+      );
+
+      await createRoot(async (dispose) => {
+        const appStore = createAppStore();
+        const suggestion = createVerifyTestSuggestion({
+          client: () => client,
+          appStore,
+          projectId: () => "a",
+        });
+        await flush();
+        await vi.waitFor(() => expect(suggestion.suggesting()).toBe(true));
+
+        const pending = suggestion.accept();
+        // Unrelated settings event arrives while the write is still in flight.
+        appStore.actions.bumpVerifyDetectRevision();
+        await flush();
+
+        rejectWrite(new Error("write failed"));
+        await expect(pending).rejects.toThrow("write failed");
+
+        const notices = noticeStore.index().get(noticeScopeKey(projectScope("a"))) ?? [];
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.code).toBe("verify_test_suggestion_failed");
+        expect(notices[0]?.message).toContain("write failed");
         dispose();
       });
     } finally {

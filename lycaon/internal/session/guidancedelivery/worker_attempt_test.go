@@ -41,6 +41,9 @@ func (g *workerGeneration) ParentGeneration(context.Context, string) (int64, err
 }
 
 func (*workerGeneration) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (*workerGeneration) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, nil
+}
 
 func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	const session, job = "session", "job"

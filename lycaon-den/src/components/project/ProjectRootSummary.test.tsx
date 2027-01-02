@@ -159,6 +159,8 @@ describe("ProjectRootSummary", () => {
     render(() => <ProjectRootSummary projectId="p1" root={ROOT} roots={[ROOT]} client={client}
       onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />);
     await waitFor(() => expect(screen.getAllByText("Checking…").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Clean")).toBeNull();
+    expect(screen.queryByText("Detached HEAD")).toBeNull();
   });
   beforeEach(() => {
     resetFileInventoryForTests();
@@ -762,5 +764,41 @@ it("retains a published worktree branch until its replacement arrives and then s
   } finally {
     vi.useRealTimers();
     resetProjectFilesForTests();
+  }
+});
+
+it("does not show Copied when writing the path to the clipboard fails", async () => {
+  const originalClipboard = navigator.clipboard;
+  const writeText = vi.fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error("clipboard denied"))
+    .mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    render(() => (
+      <ProjectRootSummary
+        projectId="p1"
+        root={ROOT}
+        roots={[ROOT]}
+        client={summaryClient()}
+        onOpenFile={vi.fn()}
+        onOpenChanges={vi.fn()}
+      />
+    ));
+    const copyButton = await screen.findByRole("button", { name: "Copy path" });
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(copyButton.textContent).toBe("Copy path");
+
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(copyButton.textContent).toBe("Copied"));
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
   }
 });

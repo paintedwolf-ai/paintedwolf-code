@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -54,6 +55,8 @@ func decodeSignatures(raw json.RawMessage) (signatures, error) {
 	return out, nil
 }
 
+const mimeCharsetParam = "; charset="
+
 // identification is file's answer: a description and a MIME type.
 type identification struct{ description, mime, charset string }
 
@@ -80,14 +83,20 @@ func (s signatures) identify(data []byte) identification {
 		return id
 	}
 	for _, entry := range s.Corpus {
-		if entry.Name == "pe" {
+		switch entry.Name {
+		case "pe":
 			if peExecutable(data) {
-				return identification{description: entry.Description, mime: entry.MIME}
+				return corpusIdentification(entry)
+			}
+			continue
+		case "elf":
+			if elfExecutable(data) {
+				return corpusIdentification(entry)
 			}
 			continue
 		}
 		if len(data) >= max(entry.Minimum, len(entry.prefix)) && bytes.HasPrefix(data, entry.prefix) {
-			return identification{description: entry.Description, mime: entry.MIME}
+			return corpusIdentification(entry)
 		}
 	}
 	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
@@ -145,13 +154,35 @@ func tarHeader(data []byte) bool {
 	return sum == recorded
 }
 
-// peExecutable requires MZ, a bounded e_lfanew and the PE signature.
+func corpusIdentification(entry signature) identification {
+	return identification{
+		description: entry.Description,
+		mime:        entry.MIME,
+	}
+}
+
+// elfExecutable requires the ELF magic plus valid e_ident class, data encoding,
+// and version fields.
+func elfExecutable(data []byte) bool {
+	if len(data) < 16 || !bytes.HasPrefix(data, []byte{0x7f, 'E', 'L', 'F'}) {
+		return false
+	}
+	class, encoding, version := data[4], data[5], data[6]
+	return (class == 1 || class == 2) && (encoding == 1 || encoding == 2) && version == 1
+}
+
+// FileHeaderBytes is the maximum prefix read for file signature inspection,
+// including the PE header offset ceiling (e_lfanew + 24 <= FileHeaderBytes).
+const FileHeaderBytes = 64 << 10
+
+// peExecutable requires MZ, a bounded e_lfanew, the PE signature, and a complete
+// 20-byte COFF file header following the signature.
 func peExecutable(data []byte) bool {
 	if len(data) < 88 || data[0] != 'M' || data[1] != 'Z' {
 		return false
 	}
 	offset := int64(binary.LittleEndian.Uint32(data[0x3c:]))
-	return offset >= 0x40 && offset+4 <= int64(len(data)) && bytes.Equal(data[offset:offset+4], []byte("PE\x00\x00"))
+	return offset >= 0x40 && offset+24 <= FileHeaderBytes && offset+24 <= int64(len(data)) && bytes.Equal(data[offset:offset+4], []byte("PE\x00\x00"))
 }
 
 func runFile(inv *invocation) error {
@@ -170,11 +201,15 @@ func runFile(inv *invocation) error {
 		}
 		answer := id.description
 		if mime {
-			charset := id.charset
-			if charset == "" {
-				charset = "binary"
+			if strings.Contains(id.mime, mimeCharsetParam) {
+				answer = id.mime
+			} else {
+				charset := id.charset
+				if charset == "" {
+					charset = "binary"
+				}
+				answer = id.mime + mimeCharsetParam + charset
 			}
-			answer = id.mime + "; charset=" + charset
 		}
 		if !brief {
 			answer = operand.Value + ": " + answer
@@ -214,7 +249,7 @@ func (inv *invocation) identifyOperand(field commandprogram.Field) (identificati
 	if err != nil || in == nil {
 		return identification{}, false, err
 	}
-	const headerBytes = (64 << 10) + utf8.UTFMax
+	const headerBytes = FileHeaderBytes + utf8.UTFMax
 	if memory := inv.owners.Revisions.Memory; memory != nil {
 		release, err := memory.Reserve(inv.ctx, headerBytes+1)
 		if err != nil {

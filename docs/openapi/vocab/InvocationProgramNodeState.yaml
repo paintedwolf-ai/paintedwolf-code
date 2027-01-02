@@ -1,6 +1,7 @@
 # InvocationProgramNodeState: stored in invocation_program_nodes.state.
 name: InvocationProgramNodeState
 go_package: lycaon/internal/db
+openapi: true
 go_const_prefix: InvocationProgramNodeState
 description: Whether a command program came to a statement, including one it was then refused.
 values:

@@ -71,15 +71,16 @@ func (p *Provider) probeShell(ctx context.Context) (string, error) {
 }
 
 // boundedBuffer drains excess bytes without growing the capture.
+// Keep bytes.Buffer in a named field so os/exec cannot bypass Write via ReadFrom.
 type boundedBuffer struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
 
 func (b *boundedBuffer) Write(value []byte) (int, error) {
 	written := len(value)
-	remaining := b.limit - b.Len()
+	remaining := b.limit - b.buf.Len()
 	if remaining <= 0 {
 		b.overflow = b.overflow || written > 0
 		return written, nil
@@ -88,8 +89,12 @@ func (b *boundedBuffer) Write(value []byte) (int, error) {
 		value = value[:remaining]
 		b.overflow = true
 	}
-	_, _ = b.Buffer.Write(value)
+	_, _ = b.buf.Write(value)
 	return written, nil
+}
+
+func (b *boundedBuffer) String() string {
+	return b.buf.String()
 }
 
 // loginShell prefers the account record because GUI processes may not inherit SHELL.

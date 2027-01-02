@@ -34,12 +34,23 @@ func parseClaimStatuses(phaseID string, raw map[string]string) (map[string]Claim
 	if len(raw) == 0 {
 		return nil, nil
 	}
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	out := make(map[string]ClaimClass, len(raw))
-	for word, class := range raw {
-		word = strings.ToLower(strings.TrimSpace(word))
+	seen := make(map[string]string, len(raw))
+	for _, orig := range keys {
+		class := raw[orig]
+		word := strings.ToLower(strings.TrimSpace(orig))
 		if word == "" {
 			return nil, fmt.Errorf("phase %q: review_loop.claim_statuses has an empty status", phaseID)
 		}
+		if prev, dup := seen[word]; dup {
+			return nil, fmt.Errorf("phase %q: review_loop.claim_statuses has duplicate status %q (%q and %q)", phaseID, word, prev, orig)
+		}
+		seen[word] = orig
 		switch c := ClaimClass(strings.TrimSpace(class)); c {
 		case ClaimHeld, ClaimFailed, ClaimOpen:
 			out[word] = c

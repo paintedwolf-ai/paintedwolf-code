@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 // coverage reason: the standard ladder, the chat release on the face, and the
 // redacted send visible but disabled.
 func TestUnscreenedImageCardKeepsLadderAndDisablesRedaction(t *testing.T) {
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	gap := secretmatch.GapOCRUnavailable

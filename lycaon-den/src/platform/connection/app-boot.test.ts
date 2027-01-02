@@ -38,6 +38,7 @@ import { watchWindowExitForAppState } from "../persistence/app-state-window.ts";
 vi.mock("./app-connection.ts", () => ({
   connectAppBackend: vi.fn().mockResolvedValue({}),
   disconnectAppBackend: vi.fn(),
+  captureConnectionAttempt: () => () => true,
   captureConnectionGuard: () => () => true,
   followEngineState: vi.fn().mockResolvedValue(() => {}),
   getLycaonClient: vi.fn().mockReturnValue({}),
@@ -66,6 +67,7 @@ vi.mock("../../chat/session/session-chat-persist.ts", () => ({
   persistedSnapshotMatchesRevision: vi.fn().mockReturnValue(true),
   seedSessionChatCacheFromPersisted: vi.fn().mockReturnValue(null),
   clearPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
+  clearPersistedLastSessionSnapshotForScope: vi.fn().mockResolvedValue(undefined),
   forgetPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
   persistedSessionRetirePatch: vi.fn().mockReturnValue(null),
   toSessionChatSnapshot: vi.fn((snap: unknown) => snap),
@@ -179,6 +181,7 @@ describe("startAppBoot", () => {
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope: resumed, deps }) => {
       expect(clearPersistedLastSessionSnapshot).toHaveBeenCalled();
       deps.openSession(resumed);
+      return true;
     });
     let connected = false;
     vi.mocked(connectAppBackend).mockImplementationOnce(async () => {
@@ -550,6 +553,7 @@ describe("startAppBoot", () => {
     } as never);
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const restoreSessionChatSnapshot = vi.fn();
     const shell = createShellStore("offline");
@@ -599,6 +603,7 @@ describe("startAppBoot", () => {
     vi.mocked(persistedSnapshotMatchesRevision).mockReturnValue(false);
     const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const shell = createShellStore("offline");
 
@@ -730,6 +735,7 @@ describe("startAppBoot", () => {
     const restoreSnapA = vi.fn();
     const resumeA = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
       deps.openSession(scope);
+      return true;
     });
     const shellA = createShellStore("offline");
     await startAppBoot({
@@ -917,6 +923,7 @@ describe("startAppBoot", () => {
     vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(null);
     const resumeSpy = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementationOnce(async ({ scope, onSessionNotFound }) => {
       await onSessionNotFound?.(scope);
+      return false;
     });
     const shellMissing = createShellStore("offline");
     await startAppBoot({

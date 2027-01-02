@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea import tb10_history as history
 from wea.observers import sha256_bytes
 
@@ -50,6 +51,7 @@ class LandedHistoryChecks(unittest.TestCase):
                 return "call", {"outcome": "completed"}, {"id": "promote-request"}
 
             def endpoint(app, path, body=None, *, method=None):
+                path = host_route(method, path)
                 paths.append(path)
                 if path.endswith("/preview") and target.read_text() == history.LATER:
                     return 200, {"issues": [{"root_id": root_id, "path": history.TARGET, "code": "later_change"}]}

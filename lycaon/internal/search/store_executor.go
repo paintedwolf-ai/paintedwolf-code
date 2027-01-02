@@ -37,12 +37,13 @@ func (e *StoreExecutor) Run(ctx context.Context, leg PlanLeg) (ExecutorReport, e
 		cap = SearchExecutorProbeHits
 	}
 	post := leg.Store.Post
+	excludeHit := leg.Store.ExcludeHit
 	sqlText := leg.Store.SQL
 	args := append([]any{}, leg.Store.Args...)
 	// A post-filter drops candidates, so it reads well past the result cap —
 	// bounding candidates at cap would silently search only the newest rows.
 	sqlLimit := cap
-	if post != nil {
+	if post != nil || excludeHit != nil {
 		scanCap := leg.Store.PostScanCap
 		if scanCap <= 0 {
 			scanCap = completeStorePostScanRows
@@ -66,7 +67,11 @@ func (e *StoreExecutor) Run(ctx context.Context, leg PlanLeg) (ExecutorReport, e
 		if post != nil && !post.keep(strings.TrimSpace(row.path.String), row.matchTexts(), row.probeValues()) {
 			continue
 		}
-		hits = append(hits, row.toHit())
+		hit := row.toHit()
+		if excludeHit != nil && excludeHit(hit) {
+			continue
+		}
+		hits = append(hits, hit)
 		if len(hits) >= cap {
 			partial = true
 			break

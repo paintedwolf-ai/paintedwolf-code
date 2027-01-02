@@ -220,7 +220,7 @@ func WorkerJobIDPrefix(id string) string {
 	if id == "" {
 		return "????"
 	}
-	return runeclamp.ClampBytes(id, shortIDBytes)
+	return runeclamp.Clamp(id, shortIDBytes)
 }
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.
@@ -366,12 +366,16 @@ func FormatScansDetailLines(scans *api.BoardScansSlice, gitHeadShort string, now
 	if line == "" {
 		return nil
 	}
+	lines := []string{line}
+	if attempt := FormatScansLine(scans.LatestAttempt, nil, gitHeadShort, now); attempt != "" {
+		lines = append(lines, strings.Replace(attempt, "Scan:", "Latest scan attempt:", 1))
+	}
 	if summary == nil || summary.Status != api.CodeScanStatusComplete {
-		return []string{line}
+		return lines
 	}
 	byKind := summary.FindingsByKind
 	if len(byKind) == 0 {
-		return []string{line}
+		return lines
 	}
 	kinds := []struct {
 		label string
@@ -380,10 +384,6 @@ func FormatScansDetailLines(scans *api.BoardScansSlice, gitHeadShort string, now
 		{"SAST", string(api.FindingKindSAST)},
 		{"SCA", string(api.FindingKindSCA)},
 		{"Secret", string(api.FindingKindSecret)},
-	}
-	lines := []string{line}
-	if attempt := FormatScansLine(scans.LatestAttempt, nil, gitHeadShort, now); attempt != "" {
-		lines = append(lines, strings.Replace(attempt, "Scan:", "Latest scan attempt:", 1))
 	}
 	for i, kind := range kinds {
 		count := byKind[kind.key]

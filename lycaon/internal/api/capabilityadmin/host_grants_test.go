@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/events"
@@ -70,6 +71,8 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	for name, req := range map[string]wire.CreateApprovalGrantRequest{
 		"empty pattern":           {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice},
 		"wildcard only":           {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*."},
+		"narrower than a site":    {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*.api.example.com"},
+		"narrower with a port":    {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*.api.example.com:8443"},
 		"project without project": {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, HostPattern: "example.com"},
 		"chat scope":              {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeChat, HostPattern: "example.com"},
 		"unknown scope":           {Category: wire.ApprovalGrantCategoryHost, Scope: "forever", HostPattern: "example.com"},
@@ -91,7 +94,7 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	}
 
 	rec := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
-		Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, ProjectID: chat.ProjectID, HostPattern: "*.API.Example.com:8443",
+		Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, ProjectID: chat.ProjectID, HostPattern: "*.Example.com:8443",
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("admitted host grant answered %d %s", rec.Code, rec.Body.String())
@@ -100,8 +103,9 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	testutil.FailErr(t, "decode created grant", json.Unmarshal(rec.Body.Bytes(), &created))
 	grants := s.Grants.Settings.Approvals.GlobalGrants()
 	if len(grants) != 1 || grants[0].ID != created.ID || created.Category != wire.ApprovalGrantCategoryHost ||
-		created.Scope != wire.ApprovalGrantScopeProject || grants[0].ProjectID != chat.ProjectID || grants[0].GrantedByPersonID != testutil.HostOwner().ID || grants[0].Pattern != strings.ToLower(grants[0].Pattern) || !strings.Contains(grants[0].Pattern, "example.com") {
-		t.Fatalf("created %+v persisted %+v, want one normalized project lease granted by the caller", created, grants)
+		created.Scope != wire.ApprovalGrantScopeProject || grants[0].ProjectID != chat.ProjectID ||
+		grants[0].GrantedByPersonID != testutil.HostOwner().ID || grants[0].Pattern != "*.example.com:8443" {
+		t.Fatalf("created %+v persisted %+v, want one normalized project lease with port '*.example.com:8443'", created, grants)
 	}
 	got, facets := published.recorded()
 	want := wire.SettingsEvent{Area: wire.SettingsAreaApprovals, Scope: wire.SettingsScopeGlobal, Action: "updated"}
@@ -154,5 +158,142 @@ func TestHostResourceGrantsReportTheirConnectionEffects(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{"grant_local_service", "grant_mixed"}) || summary.Total != 2 {
 		t.Fatalf("elevated records = %v (total %d), want only the grants naming a local service", ids, summary.Total)
+	}
+}
+
+func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
+	s, chat, _ := elevatedTestHandler(t)
+	projectDir := t.TempDir()
+
+	// Create a device-scoped host grant with no project_id, matching RecentAsksStrip.
+	rec := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeDevice,
+		HostPattern: "api.example.com",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create device host grant answered %d %s", rec.Code, rec.Body.String())
+	}
+	var created wire.ApprovalGrant
+	testutil.FailErr(t, "decode created device grant", json.Unmarshal(rec.Body.Bytes(), &created))
+	if created.Reach != wire.ApprovalGrantReachAllProjects {
+		t.Fatalf("device host grant without project_id reach = %q, want %q", created.Reach, wire.ApprovalGrantReachAllProjects)
+	}
+
+	egressAction := func(projectID, host string) hitl.ProposedAction {
+		return hitl.ProposedAction{
+			Scope: hitl.ActionScope{
+				SessionID:  chat.ID,
+				ProjectID:  projectID,
+				ProjectDir: projectDir,
+			},
+			Invocation: hitl.ActionInvocation{
+				Tool: hitl.NetworkEgressTool,
+				Args: map[string]any{"host": host, "port": 443},
+			},
+			Execution: hitl.ActionExecution{
+				Contained: hitl.Contained{
+					FSJailed: true,
+					Egress:   hitl.ContainedEgressProxy,
+					Roots:    []string{projectDir},
+				},
+			},
+		}
+	}
+
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "api.example.com")) {
+		t.Fatalf("device host grant without project_id did not cover egress in project %q", chat.ProjectID)
+	}
+	if !s.Access.Gate.GrantCovers(egressAction("other-project", "api.example.com")) {
+		t.Fatalf("device host grant without project_id did not cover egress in another project")
+	}
+
+	// Control: a device-scoped host grant WITH project_id works in that project and stays bound to it.
+	recBound := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeDevice,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "scoped.example.net",
+	})
+	if recBound.Code != http.StatusCreated {
+		t.Fatalf("create project-bound device host grant answered %d %s", recBound.Code, recBound.Body.String())
+	}
+	var bound wire.ApprovalGrant
+	testutil.FailErr(t, "decode bound device grant", json.Unmarshal(recBound.Body.Bytes(), &bound))
+	if bound.Reach != wire.ApprovalGrantReachProject {
+		t.Fatalf("device host grant with project_id reach = %q, want %q", bound.Reach, wire.ApprovalGrantReachProject)
+	}
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "scoped.example.net")) {
+		t.Fatalf("project-bound device host grant did not cover egress in its own project %q", chat.ProjectID)
+	}
+	if s.Access.Gate.GrantCovers(egressAction("other-project", "scoped.example.net")) {
+		t.Fatalf("project-bound device host grant leaked into other-project")
+	}
+
+	// Project-scoped host grant created in Settings works in its own project and stays bound to it.
+	recProject := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "project-only.example.org",
+	})
+	if recProject.Code != http.StatusCreated {
+		t.Fatalf("create project host grant answered %d %s", recProject.Code, recProject.Body.String())
+	}
+	var projectGrant wire.ApprovalGrant
+	testutil.FailErr(t, "decode project grant", json.Unmarshal(recProject.Body.Bytes(), &projectGrant))
+	if projectGrant.Reach != wire.ApprovalGrantReachProject {
+		t.Fatalf("project host grant reach = %q, want %q", projectGrant.Reach, wire.ApprovalGrantReachProject)
+	}
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "project-only.example.org")) {
+		t.Fatalf("project host grant did not cover egress in its own project %q", chat.ProjectID)
+	}
+	if s.Access.Gate.GrantCovers(egressAction("other-project", "project-only.example.org")) {
+		t.Fatalf("project host grant leaked into other-project")
+	}
+
+	// P3452: a site permission covers only network egress, not other tools with a host argument.
+	otherToolAction := egressAction(chat.ProjectID, "project-only.example.org")
+	otherToolAction.Invocation.Tool = "mcp__remote__connect"
+	if s.Access.Gate.GrantCovers(otherToolAction) {
+		t.Fatalf("host grant matched non-network tool %q with host argument", otherToolAction.Invocation.Tool)
+	}
+}
+
+func TestCreateApprovalGrantRepeatedReturnsInForceExpiry(t *testing.T) {
+	s, chat, _ := elevatedTestHandler(t)
+	firstExpiry := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	secondExpiry := firstExpiry.Add(24 * time.Hour)
+
+	rec1 := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "repeat.example.test",
+		ExpiresAt:   &firstExpiry,
+	})
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("first create answered %d %s", rec1.Code, rec1.Body.String())
+	}
+	var first wire.ApprovalGrant
+	testutil.FailErr(t, "decode first grant", json.Unmarshal(rec1.Body.Bytes(), &first))
+
+	rec2 := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "repeat.example.test",
+		ExpiresAt:   &secondExpiry,
+	})
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("second create answered %d %s", rec2.Code, rec2.Body.String())
+	}
+	var second wire.ApprovalGrant
+	testutil.FailErr(t, "decode second grant", json.Unmarshal(rec2.Body.Bytes(), &second))
+	if second.ID != first.ID {
+		t.Fatalf("repeated create returned id %q, want %q", second.ID, first.ID)
+	}
+	if second.ExpiresAt == nil || !second.ExpiresAt.Equal(firstExpiry) {
+		t.Fatalf("repeated create answered expires_at=%v, want in-force %v", second.ExpiresAt, firstExpiry)
 	}
 }

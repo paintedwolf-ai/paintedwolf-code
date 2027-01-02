@@ -153,7 +153,9 @@ def execute_change_feed_control(
         logged_entries.extend(_retag_write_log(sentinel_log, root_id, seq_offset=len(logged_entries)))
 
         frames, drained = sse_subscription.wait_for_frames(
-            lambda fs: _has_matching_change(fs[before_sentinel_idx:], project_id, root_id, sentinel_path),
+            lambda fs: _has_matching_change(
+                fs[before_sentinel_idx:], project_id, root_id, sentinel_path, allow_resync=False
+            ),
             max_wait_s=drain_wait_s,
         )
     finally:

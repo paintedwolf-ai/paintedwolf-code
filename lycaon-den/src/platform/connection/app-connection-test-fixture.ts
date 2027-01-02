@@ -105,10 +105,14 @@ vi.mock("../../api/client-impl.ts", () => ({
   createLycaonClient: (...args: unknown[]) => withHandshake(createLycaonClient(...args)),
 }));
 
-vi.mock("../../api/events.ts", () => ({
-  subscribeEvents,
-  resetSessionEventRevisions,
-}));
+vi.mock("../../api/events.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../api/events.ts")>();
+  return {
+    ...actual,
+    subscribeEvents,
+    resetSessionEventRevisions,
+  };
+});
 
 type SubscribeOptions = {
   onReconcile?: () => Promise<void>;

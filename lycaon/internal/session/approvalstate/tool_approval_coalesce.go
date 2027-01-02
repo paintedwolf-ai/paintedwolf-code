@@ -18,7 +18,10 @@ const joinedToolCallIDCap = 32
 type ToolApprovalCoalesce struct {
 	mu sync.Mutex
 	// byChat bounds per-session approval state; ForgetSession releases it.
-	byChat scopedstore.LRU[*toolApprovalGuards]
+	byChat          scopedstore.LRU[*toolApprovalGuards]
+	nextReservation uint64
+	now             func() time.Time
+	wait            func(ready chan struct{}, wait time.Duration)
 }
 
 type toolApprovalGuards struct {
@@ -26,9 +29,12 @@ type toolApprovalGuards struct {
 }
 
 type toolApprovalPending struct {
-	checkpointID string
-	joinedCount  int
-	toolCallIDs  []string
+	reservationID uint64
+	checkpointID  string
+	joinedCount   int
+	toolCallIDs   []string
+	// createdAt records when the mint reservation was made for abandonment timeouts.
+	createdAt time.Time
 	// ready closes when card creation resolves. Reserving first coalesces concurrent asks.
 	ready chan struct{}
 }
@@ -65,59 +71,88 @@ func (r *ToolApprovalCoalesce) guards(chat identitykey.Key) *toolApprovalGuards 
 	return g
 }
 
+func (r *ToolApprovalCoalesce) clockNow() time.Time {
+	if r != nil && r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func (r *ToolApprovalCoalesce) waitReservation(ready chan struct{}, wait time.Duration) {
+	if r != nil && r.wait != nil {
+		r.wait(ready, wait)
+		return
+	}
+	waitForMintReservation(ready, wait)
+}
+
 // Begin consults the exact pending action identity. A Mint caller
-// follows RequestCheckpoint with RegisterPending, or AbortMint if the request fails.
-func (r *ToolApprovalCoalesce) Begin(chatSessionID, grantKey string) (ToolApprovalCoalesceBegin, string, error) {
+// receives a monotonic reservation token to pass to RegisterPending or AbortMint
+// so a late answer cannot touch a newer reservation.
+func (r *ToolApprovalCoalesce) Begin(chatSessionID, grantKey string) (ToolApprovalCoalesceBegin, string, uint64, error) {
 	chat, err := identitykey.Of(chatSessionID)
 	if err != nil {
-		return ToolApprovalCoalesceMint, "", ErrNoChatSession
+		return ToolApprovalCoalesceMint, "", 0, ErrNoChatSession
 	}
 	if r == nil {
-		return ToolApprovalCoalesceMint, "", nil
+		return ToolApprovalCoalesceMint, "", 0, nil
 	}
 	grantKey = strings.TrimSpace(grantKey)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	g := r.guards(chat)
 	if grantKey != "" {
-		if entry, pending := g.pending[grantKey]; pending && entry != nil {
+		for {
+			g := r.guards(chat)
+			entry, pending := g.pending[grantKey]
+			if !pending || entry == nil {
+				res := r.newMintReservationLocked(r.clockNow())
+				g.pending[grantKey] = res
+				return ToolApprovalCoalesceMint, "", res.reservationID, nil
+			}
 			if id := strings.TrimSpace(entry.checkpointID); id != "" {
-				return ToolApprovalCoalesceJoin, id, nil
+				return ToolApprovalCoalesceJoin, id, 0, nil
+			}
+			now := r.clockNow()
+			remaining := mintWaitTimeout
+			if !entry.createdAt.IsZero() {
+				remaining = mintWaitTimeout - now.Sub(entry.createdAt)
+			}
+			if remaining <= 0 {
+				// Abandoned reservation timed out — replace it and mint.
+				res := r.newMintReservationLocked(now)
+				g.pending[grantKey] = res
+				return ToolApprovalCoalesceMint, "", res.reservationID, nil
 			}
 			// Wait for the matching card’s ID before reserving another.
 			ready := entry.ready
 			r.mu.Unlock()
-			waitForMintReservation(ready)
+			r.waitReservation(ready, remaining)
 			r.mu.Lock()
-			if cur, ok := r.guards(chat).pending[grantKey]; ok && cur != nil {
-				if id := strings.TrimSpace(cur.checkpointID); id != "" {
-					return ToolApprovalCoalesceJoin, id, nil
-				}
-			}
-			// Mint aborted — this caller takes over and reserves the next mint.
-			r.guards(chat).pending[grantKey] = newMintReservation()
-			return ToolApprovalCoalesceMint, "", nil
 		}
 	}
-	if grantKey != "" {
-		g.pending[grantKey] = newMintReservation()
-	}
-	return ToolApprovalCoalesceMint, "", nil
+	return ToolApprovalCoalesceMint, "", 0, nil
 }
 
 // mintWaitTimeout allows recovery from abandoned card creation.
 const mintWaitTimeout = 10 * time.Second
 
-func newMintReservation() *toolApprovalPending {
-	return &toolApprovalPending{ready: make(chan struct{})}
+func (r *ToolApprovalCoalesce) newMintReservationLocked(createdAt time.Time) *toolApprovalPending {
+	r.nextReservation++
+	res := newMintReservation(createdAt)
+	res.reservationID = r.nextReservation
+	return res
+}
+
+func newMintReservation(createdAt time.Time) *toolApprovalPending {
+	return &toolApprovalPending{createdAt: createdAt, ready: make(chan struct{})}
 }
 
 // Card creation waits outside r.mu so registration can acquire the lock.
-func waitForMintReservation(ready chan struct{}) {
-	if ready == nil {
+func waitForMintReservation(ready chan struct{}, wait time.Duration) {
+	if ready == nil || wait <= 0 {
 		return
 	}
-	timer := time.NewTimer(mintWaitTimeout)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-ready:
@@ -125,36 +160,50 @@ func waitForMintReservation(ready chan struct{}) {
 	}
 }
 
-// RegisterPending records checkpointID for grantKey after a successful mint.
-func (r *ToolApprovalCoalesce) RegisterPending(chatSessionID, grantKey, checkpointID, toolCallID string) {
+// RegisterPending records checkpointID for grantKey only when reservationID
+// matches the current unfilled reservation (or, when reservationID is 0, only
+// when no entry currently exists for grantKey).
+func (r *ToolApprovalCoalesce) RegisterPending(chatSessionID, grantKey string, reservationID uint64, checkpointID, toolCallID string) bool {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
-		return
+		return false
 	}
 	grantKey = strings.TrimSpace(grantKey)
 	checkpointID = strings.TrimSpace(checkpointID)
 	toolCallID = strings.TrimSpace(toolCallID)
 	if grantKey == "" || checkpointID == "" {
-		return
+		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.guards(chat)
+	prev, ok := g.pending[grantKey]
+	if reservationID == 0 {
+		if ok && prev != nil {
+			return false
+		}
+	} else {
+		if !ok || prev == nil || prev.reservationID != reservationID || strings.TrimSpace(prev.checkpointID) != "" {
+			return false
+		}
+	}
 	entry := &toolApprovalPending{
-		checkpointID: checkpointID,
-		joinedCount:  1,
+		reservationID: reservationID,
+		checkpointID:  checkpointID,
+		joinedCount:   1,
 	}
 	if toolCallID != "" {
 		entry.toolCallIDs = []string{toolCallID}
 	}
 	// Carry the reservation's channel so waiters are released by this fill.
-	if prev, ok := g.pending[grantKey]; ok && prev != nil && prev.ready != nil {
+	if ok && prev != nil && prev.ready != nil {
 		entry.ready = prev.ready
 	} else {
 		entry.ready = make(chan struct{})
 	}
 	g.pending[grantKey] = entry
 	closeReady(entry.ready)
+	return true
 }
 
 // RestorePending reconstructs a persisted pending entry after restart.
@@ -204,10 +253,11 @@ func closeReady(ready chan struct{}) {
 	}
 }
 
-// AbortMint clears an unfilled exact-action reservation after Begin returned Mint.
-func (r *ToolApprovalCoalesce) AbortMint(chatSessionID, grantKey string) {
+// AbortMint clears an unfilled exact-action reservation only when its
+// reservation token matches a non-zero reservationID.
+func (r *ToolApprovalCoalesce) AbortMint(chatSessionID, grantKey string, reservationID uint64) {
 	chat, err := identitykey.Of(chatSessionID)
-	if r == nil || err != nil {
+	if r == nil || err != nil || reservationID == 0 {
 		return
 	}
 	grantKey = strings.TrimSpace(grantKey)
@@ -217,32 +267,34 @@ func (r *ToolApprovalCoalesce) AbortMint(chatSessionID, grantKey string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.guards(chat)
-	if entry, ok := g.pending[grantKey]; ok && entry != nil && strings.TrimSpace(entry.checkpointID) == "" {
+	if entry, ok := g.pending[grantKey]; ok && entry != nil && strings.TrimSpace(entry.checkpointID) == "" && entry.reservationID == reservationID {
 		closeReady(entry.ready)
 		delete(g.pending, grantKey)
 	}
 }
 
-// ClearPending drops the pending entry for grantKey after the mint checkpoint resolves.
-func (r *ToolApprovalCoalesce) ClearPending(chatSessionID, grantKey string) {
+// ClearPending drops the pending entry for grantKey only when it still holds checkpointID.
+func (r *ToolApprovalCoalesce) ClearPending(chatSessionID, grantKey, checkpointID string) {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
 		return
 	}
 	grantKey = strings.TrimSpace(grantKey)
-	if grantKey == "" {
+	checkpointID = strings.TrimSpace(checkpointID)
+	if grantKey == "" || checkpointID == "" {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.guards(chat)
-	if entry, ok := g.pending[grantKey]; ok && entry != nil {
+	if entry, ok := g.pending[grantKey]; ok && entry != nil && strings.TrimSpace(entry.checkpointID) == checkpointID {
 		closeReady(entry.ready)
+		delete(g.pending, grantKey)
 	}
-	delete(g.pending, grantKey)
 }
 
-// ForgetSession clears pending actions for the chat.
+// ForgetSession clears pending actions for the chat and wakes any waiters on
+// open reservations.
 func (r *ToolApprovalCoalesce) ForgetSession(chatSessionID string) {
 	chat, err := identitykey.Of(chatSessionID)
 	if r == nil || err != nil {
@@ -250,6 +302,13 @@ func (r *ToolApprovalCoalesce) ForgetSession(chatSessionID string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if g, ok := r.byChat.Load(chat.String()); ok && g != nil {
+		for _, entry := range g.pending {
+			if entry != nil {
+				closeReady(entry.ready)
+			}
+		}
+	}
 	r.byChat.Delete(chat.String())
 }
 

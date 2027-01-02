@@ -1,5 +1,5 @@
 import type { SearchHit } from "../api/types.ts";
-import { searchHitDisplay } from "./search-hit-display.ts";
+import { resolveSearchHitOpenAction } from "./search-hit-display.ts";
 import { openSourceLocation } from "../platform/navigation/open-source.ts";
 import { confirmAndOpenExternalLink } from "../platform/desktop/external-link.ts";
 
@@ -8,27 +8,25 @@ export function openSearchHit(
   hit: SearchHit,
   navigate: (hit: SearchHit) => void,
 ): void {
-  const display = searchHitDisplay(hit);
-  if (display.openIntent === "chat" && hit.session_id?.trim()) {
-    navigate(hit);
-    return;
+  const action = resolveSearchHitOpenAction(hit);
+  switch (action.kind) {
+    case "file":
+      void openSourceLocation({
+        intent: "transient",
+        projectId: action.projectId,
+        rootId: action.rootId,
+        path: action.path,
+        entryKind: "file",
+        line: action.line,
+        focus: true,
+      });
+      return;
+    case "url":
+      void confirmAndOpenExternalLink(action.url);
+      return;
+    case "chat":
+    case "navigate":
+      navigate(hit);
+      return;
   }
-  const projectId = hit.project_id?.trim() ?? "";
-  if (display.openPath && projectId) {
-    void openSourceLocation({
-      intent: "transient",
-      projectId,
-      rootId: hit.root_id?.trim() || undefined,
-      path: display.openPath.path,
-      entryKind: "file",
-      line: display.openPath.line,
-      focus: true,
-    });
-    return;
-  }
-  if (display.openUrl) {
-    void confirmAndOpenExternalLink(display.openUrl);
-    return;
-  }
-  navigate(hit);
 }

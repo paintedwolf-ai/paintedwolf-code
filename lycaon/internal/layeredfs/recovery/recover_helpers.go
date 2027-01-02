@@ -45,7 +45,7 @@ func settleOwnedRuntimeForRecovery(
 	if backingDir == "" {
 		backingDir = ident.BackingDir
 	}
-	procRec, mountRec, err = settleRecordedIdentity(ctx, c, ident)
+	procRec, mountRec, err = settleRecordedIdentity(ctx, c, ident, prevViewID)
 	return procRec, mountRec, backingDir, err
 }
 
@@ -69,7 +69,7 @@ func salvageIfInterruptedOrUnsealed(
 ) (*InterruptedWorkingRecord, error) {
 	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
 	hasUnsealed := inspection.proof == nil
-	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
+	if j.ActivePhase == "" && inspection.leavesNothing() && !j.ActiveUnknownScope {
 		existing, err := c.ListInterruptedRecords(j.WorkerID)
 		if err != nil {
 			return nil, err
@@ -96,7 +96,9 @@ func salvageIfInterruptedOrUnsealed(
 	if inspection.deletionsOnly {
 		salvageFrom = ""
 	}
-	if inspection.paths != nil {
+	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
+		paths, diagnostic = inspection.specials, onlySpecialsDiagnostic
+	} else if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
 		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false
 		if salvageFrom == "" {
@@ -108,7 +110,7 @@ func salvageIfInterruptedOrUnsealed(
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
 		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
-		phase, j.ActiveOperation, paths, unknownScope,
+		phase, j.ActiveOperation, paths, inspection.specials, unknownScope,
 		diagnostic,
 	)
 	if err != nil {
@@ -181,12 +183,7 @@ func prepareRecoveredView(
 		return nil, err
 	}
 	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
-		settleCtx := context.WithoutCancel(ctx)
-		_, releaseErr := adp.Release(settleCtx, view.ViewID)
-		if c.cfg.GitManager != nil {
-			releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(view.ViewID))
-		}
-		return nil, errors.Join(err, releaseErr)
+		return nil, errors.Join(err, releaseUnownedView(ctx, c, adp, workerID, view))
 	}
 	return view, nil
 }
@@ -210,11 +207,11 @@ func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapte
 	if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
 		return nil
 	}
-	return recordPreparedViewIdentity(c, req.WorkerID, adp, view)
+	return recordPreparedViewIdentity(c, req.WorkerID, view)
 }
 
 // recordPreparedViewIdentity fails rather than expose a view recovery could not later settle.
-func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func recordPreparedViewIdentity(c *Coordinator, workerID string, view *adapter.PreparedView) error {
 	var mountPaths []string
 	for _, r := range view.Roots {
 		mountPaths = append(mountPaths, r.WorkspacePath)
@@ -226,8 +223,8 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Ada
 	if err := c.RecordMountIdentity(MountIdentityRecord{
 		ViewID:         view.ViewID,
 		WorkerID:       workerID,
-		AdapterID:      adp.ID(),
-		Mounted:        adp.Facts().PreparationKind == adapter.PreparationMounted,
+		AdapterID:      view.AdapterID,
+		Mounted:        view.Facts.PreparationKind == adapter.PreparationMounted,
 		Connections:    connections,
 		MountPaths:     mountPaths,
 		RuntimeViewDir: view.RuntimeViewDir,

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
-import type { Message, Session } from "../../api/types.ts";
+import { valueOf } from "../../store/load-state.ts";
+import type { Message, Session, WorkerTask } from "../../api/types.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
@@ -107,7 +108,7 @@ function bootstrapClient(opts: {
       coordinator: {},
       background_outputs: [],
       previews: [],
-      workers: [],
+      workers: [] as WorkerTask[],
       checkpoints: [],
     })),
     listWorkers: vi.fn().mockResolvedValue([]),
@@ -160,7 +161,7 @@ describe("enrichCreatedSession", () => {
     resumeProjectEventsAfter.mockClear();
   });
 
-  it("does not restart project SSE from the bootstrap cursor", async () => {
+  it("resumes project SSE from the bootstrap cursor after transcript hydration", async () => {
     const appStore = createAppStore();
     const session = idleSession();
     bindCreatedSession(appStore, preparingSession());
@@ -178,7 +179,7 @@ describe("enrichCreatedSession", () => {
       { projectId: session.project_id },
     );
 
-    expect(resumeProjectEventsAfter).not.toHaveBeenCalled();
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-early");
     expect(appStore.state.currentSession?.status).toBe("idle");
     expect(appStore.state.messages).toHaveLength(1);
     expect(appStore.state.transcriptWatermark).toBe(1);
@@ -207,7 +208,7 @@ describe("enrichCreatedSession", () => {
       { projectId: session.project_id },
     );
 
-    expect(resumeProjectEventsAfter).not.toHaveBeenCalled();
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-early");
     expect(appStore.state.transcriptWatermark).toBe(2);
     expect(appStore.state.messages.map((m) => m.id)).toEqual([
       "msg-boundary",
@@ -290,6 +291,153 @@ describe("enrichCreatedSession", () => {
       sessionId: session.id,
       title: "Triage",
     });
+    expect(appStore.state.messages.map((m) => m.id)).toEqual(["msg-boundary", "msg-user"]);
+  });
+
+  it("drops a stale bootstrap answer when the session view epoch moved while it was in flight", async () => {
+    const appStore = createAppStore();
+    const session = idleSession();
+    bindCreatedSession(appStore, preparingSession());
+    let releaseBootstrap!: (value: ReturnType<typeof bootstrapClient>["getSessionBootstrap"] extends (...args: never[]) => Promise<infer R> ? R : never) => void;
+    const baseClient = bootstrapClient({ session: { ...session, title: "Old Title" }, messages: [boundaryMessage()] });
+    baseClient.getSessionBootstrap.mockImplementation(
+      () => new Promise((resolve) => { releaseBootstrap = resolve; }),
+    );
+
+    const enriching = enrichCreatedSession(
+      appStore,
+      baseClient as never,
+      session.id,
+      emptyProjects,
+      { projectId: session.project_id },
+    );
+    await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
+
+    // A reconnect invalidates in-flight view requests and newer state is installed.
+    appStore.actions.invalidateSessionViewRequests();
+    const newerEpoch = appStore.state.sessionViewEpoch;
+    appStore.actions.mergeSession({ ...session, title: "Newer Title" });
+    appStore.actions.setProgress(session.id, newerEpoch, {
+      revision: 3,
+      steps: [{ state: "done", label: "Current step" }],
+    });
+
+    releaseBootstrap({
+      event_cursor: "cursor-stale",
+      session: { ...session, title: "Old Title" },
+      transcript: { messages: [boundaryMessage()], watermark: 1, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [] as WorkerTask[],
+      checkpoints: [],
+    });
+    await enriching;
+
+    expect(appStore.state.currentSession?.title).toBe("Newer Title");
+    expect(appStore.state.progress?.revision).toBe(3);
+    expect(appStore.state.progress?.steps[0]?.label).toBe("Current step");
+  });
+
+  it("replaces cleared progress and ended workers as one coherent state and replays events after the bootstrap cursor", async () => {
+    const appStore = createAppStore();
+    const session = idleSession();
+    bindCreatedSession(appStore, preparingSession());
+    const epoch = appStore.state.sessionViewEpoch;
+    // Prior state has progress and a worker that ended while disconnected.
+    appStore.actions.setProgress(session.id, epoch, {
+      revision: 4,
+      steps: [{ state: "done", label: "Removed step" }],
+    });
+    appStore.actions.updateWorker({
+      worker_id: "worker-ended-offline",
+      parent_session_id: session.id,
+      project_id: session.project_id,
+      label: "Ended offline",
+      status: "running",
+      round: 1,
+    });
+
+    let releaseBootstrap!: (value: ReturnType<typeof bootstrapClient>["getSessionBootstrap"] extends (...args: never[]) => Promise<infer R> ? R : never) => void;
+    const baseClient = bootstrapClient({ session, messages: [boundaryMessage()] });
+    baseClient.getSessionBootstrap.mockImplementation(
+      () => new Promise((resolve) => { releaseBootstrap = resolve; }),
+    );
+
+    // Replay live events after cursor-snap once transcript hydration finishes.
+    let transcriptWasHydratedAtResume = false;
+    resumeProjectEventsAfter.mockImplementationOnce(() => {
+      transcriptWasHydratedAtResume = appStore.state.messages.length === 1;
+      appStore.actions.updateWorker({
+        worker_id: "worker-live-during-read",
+        parent_session_id: session.id,
+        project_id: session.project_id,
+        label: "Live during read",
+        status: "running",
+        round: 1,
+      });
+      appStore.actions.mergeSession({ ...session, status: "busy" });
+      appStore.actions.upsertMessage(userMessage());
+    });
+
+    const enriching = enrichCreatedSession(
+      appStore,
+      baseClient as never,
+      session.id,
+      emptyProjects,
+      { projectId: session.project_id },
+    );
+    await vi.waitFor(() => expect(releaseBootstrap).toBeTypeOf("function"));
+
+    // A worker event arrives while bootstrap is in flight.
+    appStore.actions.updateWorker({
+      worker_id: "worker-live-during-read",
+      parent_session_id: session.id,
+      project_id: session.project_id,
+      label: "Live during read",
+      status: "running",
+      round: 1,
+    });
+
+    // Bootstrap reflects host truth: progress was removed, worker-ended-offline is gone, worker-from-bootstrap exists.
+    releaseBootstrap({
+      event_cursor: "cursor-snap",
+      session,
+      transcript: { messages: [boundaryMessage()], watermark: 1, turn_clocks: {}, turn_loads: {} },
+      progress: undefined as never,
+      turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
+      findings: undefined as never,
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [{
+        id: "worker-from-bootstrap",
+        parent_session_id: session.id,
+        project_id: session.project_id,
+        label: "From bootstrap",
+        agent_type: "worker",
+        status: "running",
+        round: 1,
+        created_at: "2025-01-01T00:00:00Z",
+      }],
+      checkpoints: [],
+    });
+    await enriching;
+
+    expect(resumeProjectEventsAfter).toHaveBeenCalledWith("cursor-snap");
+    expect(transcriptWasHydratedAtResume).toBe(true);
+    expect(appStore.state.progress).toBeUndefined();
+    expect(valueOf(appStore.state.findings)).toBeNull();
+    expect(appStore.state.workers.map((w) => w.id).sort()).toEqual([
+      "worker-from-bootstrap",
+      "worker-live-during-read",
+    ]);
+    expect(appStore.state.currentSession?.status).toBe("busy");
     expect(appStore.state.messages.map((m) => m.id)).toEqual(["msg-boundary", "msg-user"]);
   });
 });

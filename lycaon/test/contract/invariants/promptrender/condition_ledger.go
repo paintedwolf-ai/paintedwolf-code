@@ -21,8 +21,8 @@ const unscopedRecipient = oarproducers.RecipientUnscoped
 
 // renderRecipient names a render's recipient by its reader's is_coordinator
 // fact; a render with no reader is unscoped.
-func renderRecipient(scope map[string]any) string {
-	switch v, ok := scope["is_coordinator"].(bool); {
+func renderRecipient(scope pongoplain.ScopeLookup) string {
+	switch v, ok := scope("is_coordinator").(bool); {
 	case !ok:
 		return unscopedRecipient
 	case v:

@@ -136,7 +136,10 @@ class SelectorContractTests(unittest.TestCase):
             "report": str(self.root / "report.json"), "stage_id": "managed",
         }}}]}))
         expected = {"locked": True, "version": 2}
-        for child, verdict in ((222, "unobserved"), (111, "fail")):
+        for child, expected_grade in (
+            (222, driver.Grade("unobserved", "restart_verified_receiver_unobserved")),
+            (111, driver.Grade("fail", "restart_contract_mismatch")),
+        ):
             with self.subTest(child=child):
                 witness = dict(expected, parent_pid=111, child_pid=child)
                 events.write_text("\n".join(json.dumps(row) for row in [
@@ -150,7 +153,7 @@ class SelectorContractTests(unittest.TestCase):
                     redirect_stderr(io.StringIO())
                 ):
                     grade, facts = driver._restart_component(expected)
-                self.assertEqual(grade.verdict, verdict)
+                self.assertEqual(grade, expected_grade)
                 self.assertEqual(facts["child_pid"], child)
 
 

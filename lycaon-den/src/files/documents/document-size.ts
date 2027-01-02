@@ -30,6 +30,7 @@ export function encodedByteLength(units: number, utf8: number, lines: number, fo
   switch (format.encoding) {
     case SOURCE_ENCODING.UTF_16LE:
     case SOURCE_ENCODING.UTF_16BE:
+      return 2 * (units + newlines);
     case SOURCE_ENCODING.UTF_16LE_BOM:
     case SOURCE_ENCODING.UTF_16BE_BOM:
       return 2 * (units + newlines) + 2;

@@ -125,30 +125,33 @@ func (e *Approvals) SetToolApprovalCoalesce(rt toolapproval.ToolApprovalCoalesce
 // joinCoalescedCard joins the open card for this chat and grant key when one
 // exists. An ask that names no chat session is refused before any card is
 // minted. joined is false when the caller should mint its own card.
-func (e *Approvals) joinCoalescedCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID string) (*hitl.CheckpointResponse, bool, error) {
+func (e *Approvals) joinCoalescedCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID string) (*hitl.CheckpointResponse, uint64, bool, error) {
 	if e.approvalCoalesce == nil {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	// A card that settled between Begin and the join answered only the
-	// actions it held; the joiner drops the stale entry and reviews its own.
-	for attempt := 0; attempt < 2; attempt++ {
-		begin, existingID, err := e.approvalCoalesce.Begin(chat, grantKey)
+	// actions it held; the joiner drops the stale entry and retries until it
+	// either joins a live card, acquires a mint reservation, or ctx ends.
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, false, err
+		}
+		begin, existingID, token, err := e.approvalCoalesce.Begin(chat, grantKey)
 		if err != nil {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		switch begin {
 		case approvalstate.ToolApprovalCoalesceJoin:
 			final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)
 			if !errors.Is(err, hitl.ErrCheckpointNotPending) {
-				return final, true, err
+				return final, 0, true, err
 			}
-			e.approvalCoalesce.ClearPending(chat, grantKey)
+			e.approvalCoalesce.ClearPending(chat, grantKey, existingID)
 			continue
 		case approvalstate.ToolApprovalCoalesceMint:
+			return nil, token, false, nil
 		}
-		break
 	}
-	return nil, false, nil
 }
 
 // joinOpenCard registers this call on the open card for its subject and waits
@@ -165,15 +168,15 @@ func (e *Approvals) joinOpenCard(ctx context.Context, in toolApprovalRaise, chat
 	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, checkpointID)
 }
 
-func (e *Approvals) abortCoalescedMint(chat, grantKey string) {
+func (e *Approvals) abortCoalescedMint(chat, grantKey string, reservation uint64) {
 	if e.approvalCoalesce != nil {
-		e.approvalCoalesce.AbortMint(chat, grantKey)
+		e.approvalCoalesce.AbortMint(chat, grantKey, reservation)
 	}
 }
 
-func (e *Approvals) registerCoalescedPending(chat, grantKey, checkpointID, toolCallID string) {
+func (e *Approvals) registerCoalescedPending(chat, grantKey string, reservation uint64, checkpointID, toolCallID string) {
 	if e.approvalCoalesce != nil {
-		e.approvalCoalesce.RegisterPending(chat, grantKey, checkpointID, toolCallID)
+		e.approvalCoalesce.RegisterPending(chat, grantKey, reservation, checkpointID, toolCallID)
 	}
 }
 

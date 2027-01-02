@@ -270,17 +270,6 @@ impl Engine {
         let (runtime, base) = Runtime::load(&selected, &spec)?;
         let config = &prepared.config;
 
-        let mut heads = HashMap::new();
-        let mut labels = HashMap::new();
-        let mut tool_encodings = HashMap::new();
-        for (name, path) in &opts.heads {
-            let (label, head) = load_head(&runtime, path, &config.encoder)?;
-            let meta = heads::read_metadata_of(path)?;
-            tool_encodings.insert(name.clone(), meta.tool_encoding.unwrap_or_else(|| "joint".into()));
-            labels.insert(name.clone(), label);
-            heads.insert(name.clone(), head);
-        }
-
         opts.memory.finish()?;
         let model_id =
             if opts.model_id.is_empty() { config.encoder.clone() } else { opts.model_id.clone() };
@@ -289,7 +278,7 @@ impl Engine {
             model: model_id,
             device: crate::device::describe(&selected),
             adapter: crate::device::adapter(&selected),
-            head: head_label(&labels),
+            head: String::new(),
             dtype: runtime.dtype_name().to_string(),
             probe_ms: None,
         };
@@ -298,12 +287,12 @@ impl Engine {
             0 => config.head_max_len,
             n => n.min(config.max_len.saturating_sub(64)),
         };
-        Ok(Self {
+        let mut engine = Self {
             runtime,
             base,
-            heads,
-            labels,
-            tool_encodings,
+            heads: HashMap::new(),
+            labels: HashMap::new(),
+            tool_encodings: HashMap::new(),
             encoder: Encoder::new(
                 prepared.tokenizer.clone(),
                 prepared.special.clone(),
@@ -315,7 +304,27 @@ impl Engine {
             physical_device: selected.physical_device(),
             max_rows: if opts.max_rows == 0 { DEFAULT_MAX_ROWS } else { opts.max_rows },
             memory: opts.memory,
-        })
+        };
+        engine.load_heads(prepared, &opts.heads)?;
+        Ok(engine)
+    }
+
+    pub(crate) fn load_heads(
+        &mut self,
+        prepared: &Prepared,
+        head_paths: &[(String, PathBuf)],
+    ) -> Result<()> {
+        let encoder = &prepared.config.encoder;
+        for (name, path) in head_paths {
+            let (label, head) = load_head(&self.runtime, path, encoder)?;
+            let meta = heads::read_metadata_of(path)?;
+            self.tool_encodings
+                .insert(name.clone(), meta.tool_encoding.unwrap_or_else(|| "joint".into()));
+            self.labels.insert(name.clone(), label);
+            self.heads.insert(name.clone(), head);
+        }
+        self.identity.head = head_label(&self.labels);
+        Ok(())
     }
 
     pub fn identity(&self) -> &Identity {
@@ -613,11 +622,46 @@ mod tests {
         assert!((0.0..=1.0).contains(&yes.noul.unwrap()));
         assert!(yes.confidence >= 0.5);
 
-        // Five candidates over max_rows=2 forward in three chunks and come back in order.
-        let candidates: Vec<String> = (0..5).map(|i| format!("hello world {i}")).collect();
+        // Multi options must decode via independent per-option sigmoid, not softmax.
+        let multi_item = Item {
+            qtype: QType::Multi,
+            labels: vec!["a".into(), "b".into()],
+            ids: vec![],
+            markers: vec![0, 1],
+        };
+        let multi_unit = engine.decode(QType::Multi, &multi_item, &[0.0, 3.0_f32.ln()]);
+        let unit_probs = multi_unit.probabilities.as_ref().unwrap();
+        assert!((unit_probs["a"] - 0.5).abs() < 1e-4, "a = {}", unit_probs["a"]);
+        assert!((unit_probs["b"] - 0.75).abs() < 1e-4, "b = {}", unit_probs["b"]);
+        assert!((multi_unit.confidence - 0.625).abs() < 1e-4, "conf = {}", multi_unit.confidence);
+
+        // Five discriminating vocab candidates over max_rows=2 forward in three chunks
+        // and must match singleton scores at each exact position.
+        let candidates: Vec<String> = vec![
+            "pick".into(),
+            "one".into(),
+            "level".into(),
+            "choice question".into(),
+            "score noul".into(),
+        ];
         let scores = engine.rank(HEAD_CODE_RANK, "pick one", &candidates).unwrap();
         assert_eq!(scores.len(), 5);
         assert!(scores.iter().all(|s| (0.0..=4.0).contains(s)));
+        let singletons: Vec<f32> = candidates
+            .iter()
+            .map(|c| engine.rank(HEAD_CODE_RANK, "pick one", std::slice::from_ref(c)).unwrap()[0])
+            .collect();
+        for (i, (&got, &want)) in scores.iter().zip(&singletons).enumerate() {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "rank position {i} ({:?}): chunked={got} singleton={want} (all={scores:?} vs {singletons:?})",
+                candidates[i]
+            );
+        }
+        assert!(
+            singletons.iter().any(|&s| (s - singletons[0]).abs() > 1e-4),
+            "candidates must produce distinct scores to detect reordering: {singletons:?}"
+        );
         assert!(engine.decide(HEAD_TURN_LOAD, &Value::Null, &IndexMap::new()).unwrap().is_empty());
         assert!(engine.rank(HEAD_CODE_RANK, "x", &[]).unwrap().is_empty());
         let err = engine.rank("bogus", "x", &candidates).unwrap_err();

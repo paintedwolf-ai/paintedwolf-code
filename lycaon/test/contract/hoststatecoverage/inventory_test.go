@@ -1,6 +1,9 @@
 package hoststatecoverage_test
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -45,6 +48,9 @@ func TestHostStateInventoryHasNoUnexplainedGaps(t *testing.T) {
 	sites, err := interactions.DiscoverCatalogInstructionsWithGraph(stock.Catalog, stock.Schemas, names, nil)
 	if err != nil {
 		t.Fatalf("discover instruction sites: %v", err)
+	}
+	if err := requireStockInstructionFamilies(sites); err != nil {
+		t.Fatalf("stock instruction site discovery incomplete: %v", err)
 	}
 	producers, err := joinProducers(sites)
 	if err != nil {
@@ -102,4 +108,49 @@ func joinProducers(sites []interactions.InstructionSite) (interactions.ProducerJ
 		return interactions.ProducerJoin{}, err
 	}
 	return interactions.JoinInstructionProducers(sites, graph)
+}
+
+var stockInstructionFamilies = []string{
+	"agent_prompt",
+	"guidance",
+	"oar_next_step",
+	"prompt_unit",
+	"skill",
+}
+
+func requireStockInstructionFamilies(sites []interactions.InstructionSite) error {
+	if len(sites) == 0 {
+		return fmt.Errorf("discovered 0 instruction sites")
+	}
+	counts := make(map[string]int, len(stockInstructionFamilies))
+	for _, s := range sites {
+		counts[s.Family]++
+	}
+	var missing []string
+	for _, fam := range stockInstructionFamilies {
+		if counts[fam] == 0 {
+			missing = append(missing, fam)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing instruction sites for stock families: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func TestRequireStockInstructionFamiliesRejectsEmptyAndMissing(t *testing.T) {
+	if err := requireStockInstructionFamilies(nil); err == nil {
+		t.Fatal("requireStockInstructionFamilies(nil) = nil, want error")
+	}
+	partial := make([]interactions.InstructionSite, 0, len(stockInstructionFamilies)-1)
+	for _, fam := range stockInstructionFamilies[1:] {
+		partial = append(partial, interactions.InstructionSite{Family: fam})
+	}
+	if err := requireStockInstructionFamilies(partial); err == nil || !strings.Contains(err.Error(), stockInstructionFamilies[0]) {
+		t.Fatalf("requireStockInstructionFamilies(partial) = %v, want error naming %s", err, stockInstructionFamilies[0])
+	}
+	complete := append(slices.Clone(partial), interactions.InstructionSite{Family: stockInstructionFamilies[0]})
+	if err := requireStockInstructionFamilies(complete); err != nil {
+		t.Fatalf("requireStockInstructionFamilies(complete) = %v, want nil", err)
+	}
 }

@@ -19,9 +19,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// chunkSpillDir retains completed chunks for resumption after a restart.
-const chunkSpillDir = "chunks-v2"
-
 // chunkRecord retains private identity fingerprints omitted from public results.
 type chunkRecord struct {
 	Paths            []string                    `json:"paths"`
@@ -91,7 +88,7 @@ func (r *Runner) chunkDir(ctx context.Context, job *api.CodeScan) string {
 	if root == "" {
 		return ""
 	}
-	return filepath.Join(root, scanbase.ScanResultSpillDir, job.ID, chunkSpillDir)
+	return filepath.Join(root, scanbase.ScanResultSpillDir, job.ID, scanbase.ScanChunkSpillDir)
 }
 
 func chunkPaths(paths []string, size int) [][]string {

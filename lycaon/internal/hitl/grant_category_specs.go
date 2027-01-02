@@ -36,6 +36,16 @@ type ApprovalGrantCategorySpec struct {
 	StoredInExternalRuntime bool
 	// DeviceRungAllowed is true when a predicate subject may offer the 30-day device rung.
 	DeviceRungAllowed bool
+	// DeviceCrossProject is true when a device-scoped lease of this category
+	// applies across every project even when it records an originating ProjectID.
+	DeviceCrossProject bool
+	// DeviceAlwaysProjectBound is true when this category never applies across
+	// projects at device scope even if ProjectID is empty (secret release,
+	// package coordinates).
+	DeviceAlwaysProjectBound bool
+	// ChatScopeOnly is true when the category is enforced only at chat scope
+	// and never applies at device scope (agent_policy).
+	ChatScopeOnly bool
 	// ElevatedEffect is the fixed elevated-access descriptor implied by this category.
 	ElevatedEffect api.ElevatedAccessEffect
 }
@@ -58,10 +68,11 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		DeviceRungAllowed: true,
 	},
 	{
-		Category:          ApprovalGrantCategoryPath,
-		WireCategory:      api.ApprovalGrantCategoryPath,
-		Reusable:          true,
-		DeviceRungAllowed: true,
+		Category:           ApprovalGrantCategoryPath,
+		WireCategory:       api.ApprovalGrantCategoryPath,
+		Reusable:           true,
+		DeviceRungAllowed:  true,
+		DeviceCrossProject: true,
 	},
 	{
 		Category:            ApprovalGrantCategoryHostResource,
@@ -69,6 +80,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:            true,
 		TypedOverlayMatcher: true,
 		DeviceRungAllowed:   true,
+		DeviceCrossProject:  true,
 	},
 	{
 		Category:          ApprovalGrantCategoryHost,
@@ -81,6 +93,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		WireCategory:        api.ApprovalGrantCategoryAgentPolicy,
 		Reusable:            true,
 		TypedOverlayMatcher: true,
+		ChatScopeOnly:       true,
 	},
 	{
 		Category:            ApprovalGrantCategoryExecutionCapability,
@@ -94,6 +107,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:            true,
 		TypedOverlayMatcher: true,
 		RuntimeChatBound:    true,
+		DeviceCrossProject:  true,
 		ElevatedEffect:      api.ElevatedAccessEffectLocalService,
 	},
 	{
@@ -103,6 +117,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
 		StoredInExternalRuntime: true,
+		DeviceCrossProject:      true,
 		ElevatedEffect:          api.ElevatedAccessEffectLocalService,
 	},
 	{
@@ -119,16 +134,19 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		WireCategory:        api.ApprovalGrantCategoryLocalPort,
 		Reusable:            true,
 		TypedOverlayMatcher: true,
+		DeviceCrossProject:  true,
 	},
 	{
-		Category:     ApprovalGrantCategorySecret,
-		WireCategory: api.ApprovalGrantCategorySecret,
-		Reusable:     true,
+		Category:                 ApprovalGrantCategorySecret,
+		WireCategory:             api.ApprovalGrantCategorySecret,
+		Reusable:                 true,
+		DeviceAlwaysProjectBound: true,
 	},
 	{
-		Category:     ApprovalGrantCategorySecretRedact,
-		WireCategory: api.ApprovalGrantCategorySecretRedact,
-		Reusable:     true,
+		Category:           ApprovalGrantCategorySecretRedact,
+		WireCategory:       api.ApprovalGrantCategorySecretRedact,
+		Reusable:           true,
+		DeviceCrossProject: true,
 	},
 	{
 		Category:     ApprovalGrantCategoryActionSet,
@@ -136,9 +154,10 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:     true,
 	},
 	{
-		Category:     ApprovalGrantCategoryPackageCoordinate,
-		WireCategory: api.ApprovalGrantCategoryPackageCoordinate,
-		Reusable:     true,
+		Category:                 ApprovalGrantCategoryPackageCoordinate,
+		WireCategory:             api.ApprovalGrantCategoryPackageCoordinate,
+		Reusable:                 true,
+		DeviceAlwaysProjectBound: true,
 	},
 	{
 		Category:     ApprovalGrantCategoryEgressCommand,

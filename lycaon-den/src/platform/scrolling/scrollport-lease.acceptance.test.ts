@@ -242,8 +242,15 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
     it.each([
       ["absolute", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commit(1539, "content_shift")],
       ["relative", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commitShift(-11, 1550, "content_shift")],
-    ])("pending_correction: a lower %s correction keeps its offset when its write's reflow lands the contraction", (_, lower) => {
+    ])("pending_correction: a lower %s correction keeps its offset when its write's reflow lands the contraction, and traces both writes", (_, lower) => {
       stubAnimationFrames();
+      localStorage.setItem("den:scroll-debug", "2");
+      resetStreamScrollDebugForTests();
+      const traced: Array<{ from: number; to: number }> = [];
+      vi.spyOn(console, "info").mockImplementation((line: unknown) => {
+        const commit = /^\[den:scroll\] commit .*\bfrom=(-?\d+) to=(-?\d+)/.exec(String(line));
+        if (commit) traced.push({ from: Number(commit[1]), to: Number(commit[2]) });
+      });
       const fixture = createScrollportFixture({
         clientHeight: 600,
         initialScrollHeight: 2000,
@@ -252,10 +259,15 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       document.body.append(fixture.host);
       // Rows above the anchor measured 11 px shorter; layout applies that during the write's reflow.
       let contraction: number | undefined;
+      let nativeClamp = false;
       Object.defineProperty(fixture.viewport, "offsetHeight", {
         configurable: true,
         get: () => {
-          if (contraction !== undefined) fixture.setNaturalScrollHeight(contraction, { notify: false });
+          if (contraction !== undefined) {
+            nativeClamp = true;
+            fixture.setNaturalScrollHeight(contraction, { notify: false });
+            nativeClamp = false;
+          }
           contraction = undefined;
           return 600;
         },
@@ -264,8 +276,21 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       fixture.motion.commit(1550, "content_shift");
       expect(fixture.viewport.scrollTop).toBe(1550);
 
+      const written: typeof traced = [];
+      let top = fixture.viewport.scrollTop;
+      Object.defineProperty(fixture.viewport, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (to: number) => {
+          if (!nativeClamp) written.push({ from: Math.round(top), to });
+          top = to;
+        },
+      });
+      traced.length = 0;
       contraction = 1989;
       lower(fixture.motion);
+      expect(written).toHaveLength(2);
+      expect(traced).toEqual(written);
       expect(fixture.viewport.scrollTop).toBe(1539);
       expect(fixture.viewport.scrollHeight - 600).toBe(1539);
       unbindScrollportMotion(fixture.host);

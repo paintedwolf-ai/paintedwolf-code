@@ -107,11 +107,13 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	return r, err
 }
 
+const requestTimestampLayout = "2006-01-02T15:04:05.000000000Z"
+
 func completedAtValue(r Request) sql.NullString {
 	if r.CompletedAt == nil {
 		return sql.NullString{}
 	}
-	return sql.NullString{String: r.CompletedAt.Format(time.RFC3339Nano), Valid: true}
+	return sql.NullString{String: r.CompletedAt.UTC().Format(requestTimestampLayout), Valid: true}
 }
 
 func (s *Store) Insert(ctx context.Context, r Request) error {
@@ -127,7 +129,7 @@ func (s *Store) Insert(ctx context.Context, r Request) error {
 	if r.Body == nil {
 		r.Body = []byte{}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO source_file_requests (`+columns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.ID, r.ProjectID, r.PersonID, r.Operation, r.Method, r.URI, r.Body, r.InputDigest, r.RootScope, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.CreatedAt.Format(time.RFC3339Nano), r.UpdatedAt.Format(time.RFC3339Nano), r.SessionID, r.Turn, completedAtValue(r), string(r.FirstAnswerKind))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO source_file_requests (`+columns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, r.ID, r.ProjectID, r.PersonID, r.Operation, r.Method, r.URI, r.Body, r.InputDigest, r.RootScope, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.CreatedAt.UTC().Format(requestTimestampLayout), r.UpdatedAt.UTC().Format(requestTimestampLayout), r.SessionID, r.Turn, completedAtValue(r), string(r.FirstAnswerKind))
 	return err
 }
 
@@ -144,7 +146,7 @@ func (s *Store) Update(ctx context.Context, r Request) error {
 		s.memory[r.ID] = r
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE source_file_requests SET state=?,phase=?,entries_processed=?,bytes_processed=?,cancelable=?,response_status=?,response_body=?,updated_at=?,completed_at=? WHERE id=?`, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.UpdatedAt.Format(time.RFC3339Nano), completedAtValue(r), r.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE source_file_requests SET state=?,phase=?,entries_processed=?,bytes_processed=?,cancelable=?,response_status=?,response_body=?,updated_at=?,completed_at=? WHERE id=?`, r.State, r.Phase, r.EntriesProcessed, r.BytesProcessed, r.Cancelable, r.ResponseStatus, r.ResponseBody, r.UpdatedAt.UTC().Format(requestTimestampLayout), completedAtValue(r), r.ID)
 	return err
 }
 
@@ -260,7 +262,7 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, r := range s.memory {
-			if r.ID > after && r.State.IsRecoverable() {
+			if r.ID > after && db.SourceFileRequestState(r.State).IsRecoverable() {
 				requests = append(requests, r)
 			}
 		}

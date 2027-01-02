@@ -190,7 +190,7 @@ func (r *WorkerCompletionReport) Normalize() {
 func (r *WorkerCompletionReport) normalizeListsAndLeg() {
 	r.LegStatus = NormalizeReportLegStatus(r.LegStatus)
 	r.DeclaredLegStatus = NormalizeReportLegStatus(r.DeclaredLegStatus)
-	r.FilesModified = normalizeReportStringList(r.FilesModified, 0)
+	r.FilesModified = normalizeReportPathList(r.FilesModified, 0)
 	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet, 0)
 	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk, 0)
 	if r.FindingDispositions == nil {
@@ -235,7 +235,9 @@ func normalizeFindings(in []WorkerFinding) ([]WorkerFinding, []api.WorkerFinding
 	var out []WorkerFinding
 	for index, item := range in {
 		row := api.WorkerFindingDisposition{SubmittedRow: index + 1}
-		item.Path = strings.TrimSpace(item.Path)
+		if strings.TrimSpace(item.Path) == "" {
+			item.Path = ""
+		}
 		item.Evidence = strings.TrimSpace(item.Evidence)
 		item.Excerpt = strings.TrimSpace(item.Excerpt)
 		item.Note = strings.TrimSpace(item.Note)
@@ -308,6 +310,29 @@ func NormalizeReportLegStatus(status string) string {
 		}
 	}
 	return ""
+}
+
+func normalizeReportPathList(in []string, max int) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	var out []string
+	for _, item := range in {
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+		if max > 0 && len(out) >= max {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func normalizeReportStringList(in []string, max int) []string {

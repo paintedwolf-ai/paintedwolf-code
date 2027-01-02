@@ -1128,7 +1128,8 @@ func TestWeasyPrintStagedEgressDenialZeroBytesLeave(t *testing.T) {
 	}
 
 	// 1. Generic OS-confinement egress probe: even without any CLI flag, zero bytes reach sink.
-	if curl, err := exec.LookPath("curl"); err == nil {
+	curl, curlErr := exec.LookPath("curl")
+	if curlErr == nil {
 		code, _ := confinedRun(t, self, c, curl, "-sS", "--max-time", "3", sink.URL+"/probe")
 		if code == 0 {
 			t.Fatalf("confined curl unexpectedly succeeded against %s", sink.URL)
@@ -1143,15 +1144,26 @@ func TestWeasyPrintStagedEgressDenialZeroBytesLeave(t *testing.T) {
 	// --allowed-protocols file,data recipe (preserving editable source and local assets).
 	weasyprint, err := exec.LookPath("weasyprint")
 	if err != nil {
-		t.Log("weasyprint not installed on PATH; verified OS NetworkDeny confinement via generic probe")
+		if curlErr != nil {
+			t.Skip("neither curl nor weasyprint is installed on PATH")
+		}
+		t.Log("weasyprint not installed on PATH; verified OS NetworkDeny confinement via curl probe")
 		return
 	}
 
 	outUnrestricted := filepath.Join(workDir, "out-unrestricted.pdf")
-	_, unrestrictedLog := confinedRun(t, self, c, weasyprint, htmlPath, outUnrestricted)
+	unrestrictedCode, unrestrictedLog := confinedRun(t, self, c, weasyprint, htmlPath, outUnrestricted)
+	if unrestrictedCode != 0 {
+		t.Fatalf("weasyprint without --allowed-protocols failed under NetworkDeny: exit=%d log=%s", unrestrictedCode, unrestrictedLog)
+	}
 	if hits.Load() != 0 || bytesReceived.Load() != 0 {
 		t.Fatalf("weasyprint without --allowed-protocols leaked under NetworkDeny: hits=%d bytes=%d log=%s",
 			hits.Load(), bytesReceived.Load(), unrestrictedLog)
+	}
+	unrestrictedPDF, err := os.ReadFile(outUnrestricted)
+	testutil.FailErr(t, "read unrestricted pdf", err)
+	if !bytes.HasPrefix(unrestrictedPDF, []byte("%PDF-")) {
+		t.Fatalf("unrestricted weasyprint output is not a PDF (%d bytes)", len(unrestrictedPDF))
 	}
 
 	outRestricted := filepath.Join(workDir, "out-restricted.pdf")

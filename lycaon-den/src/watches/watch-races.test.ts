@@ -5,6 +5,13 @@ import { LycaonApiError } from "../api/http.ts";
 import { lookupStandingWatch } from "./watch-lookup.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import {
+  deleteProjectStandingWatchAction,
+  pauseProjectStandingWatchAction,
+  resumeProjectStandingWatchAction,
+  updateProjectStandingWatchAction,
+} from "./watches-actions.ts";
+import {
+  allPublishedProjectWatches,
   applyWatchRunUpdatedEvent, projectWatchesFor, refreshProjectWatches, refreshSessionWatches,
   removeStandingWatchFromStore, retainProjectWatchesProject, sessionWatchesFor,
   upsertAgentWatchInStore, upsertStandingWatchInStore,
@@ -180,4 +187,237 @@ it("validates both identities on a direct lookup and keeps unrelated errors retr
   }
   read.mockResolvedValueOnce(item);
   await expect(lookup()).resolves.toEqual(completed);
+});
+
+it("keeps the higher revision when a watch changes during snapshot reload", async () => {
+  // Case 1: local rev 2 changed during the applied reload, snapshot arrives with newer rev 3 -> takes snapshot rev 3.
+  const first = deferred<ProjectWatchSnapshot>();
+  const second = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const client = stubClient({ getProjectWatchSnapshot });
+
+  const loading1 = refreshProjectWatches(client, "project");
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  first.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
+  await first.promise;
+  // Wait for the coalesced second snapshot request to start, then mutate locally during it.
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 2", revision: 2 });
+  second.resolve(list({ ...watch, name: "Snapshot rev 3", revision: 3 }));
+  await loading1;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
+    revision: 3,
+    name: "Snapshot rev 3",
+  });
+
+  // Case 2: local rev 3 changed during the applied reload, snapshot arrives with older rev 2 -> keeps local rev 3.
+  retainProjectWatchesProject(null);
+  const third = deferred<ProjectWatchSnapshot>();
+  const fourth = deferred<ProjectWatchSnapshot>();
+  getProjectWatchSnapshot
+    .mockReturnValueOnce(third.promise)
+    .mockReturnValueOnce(fourth.promise);
+
+  const loading2 = refreshProjectWatches(client, "project");
+  upsertStandingWatchInStore({ ...watch, name: "Initial rev 1", revision: 1 });
+  third.resolve(list({ ...watch, name: "Stale rev 1", revision: 1 }));
+  await third.promise;
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(4);
+  upsertStandingWatchInStore({ ...watch, name: "Local rev 3", revision: 3 });
+  fourth.resolve(list({ ...watch, name: "Snapshot rev 2", revision: 2 }));
+  await loading2;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)).toMatchObject({
+    revision: 3,
+    name: "Local rev 3",
+  });
+});
+
+it("ignores late pause and resume responses after switching away from a dropped project", async () => {
+  upsertStandingWatchInStore(watch);
+  const pauseReply = deferred<StandingWatch>();
+  const resumeReply = deferred<StandingWatch>();
+  const client = stubClient({
+    pauseStandingWatch: vi.fn().mockReturnValue(pauseReply.promise),
+    resumeStandingWatch: vi.fn().mockReturnValue(resumeReply.promise),
+  });
+
+  const pausing = pauseProjectStandingWatchAction(client, "project", watch.watch_id, 1);
+  const resuming = resumeProjectStandingWatchAction(client, "project", watch.watch_id, 2);
+
+  // Switch to another project, dropping "project" from the watches store.
+  retainProjectWatchesProject("other-project");
+  expect(allPublishedProjectWatches().has("project")).toBe(false);
+
+  pauseReply.resolve({ ...watch, state: "paused", revision: 2 });
+  resumeReply.resolve({ ...watch, state: "enabled", revision: 3 });
+  await Promise.all([pausing, resuming]);
+
+  expect(allPublishedProjectWatches().has("project")).toBe(false);
+  expect(projectWatchesFor("project").standingWatches).toEqual([]);
+});
+
+function agentList(...rows: AgentWatch[]): ProjectWatchSnapshot {
+  return {
+    sequence: 0,
+    runs: [],
+    watches: rows.map((agent_watch) => ({
+      watch_id: agent_watch.watch_id,
+      owner_kind: "session",
+      project_id: agent_watch.project_id,
+      session_id: agent_watch.session_id,
+      revision: agent_watch.revision,
+      agent_watch,
+    })),
+    daily_spend_cap_nano_usd: 0,
+    has_unpriced_standing_watch: false,
+    enabled_standing_total: 0,
+  };
+}
+
+const agentWatchBase: AgentWatch = {
+  watch_id: "agent-reload",
+  session_id: "session-reload",
+  handle: "handle-reload",
+  project_id: "project",
+  owner_kind: "session",
+  conditions: watch.conditions,
+  condition_summary: "Initial",
+  delivery: "collect",
+  repeat: true,
+  derived: false,
+  keepable: true,
+  state: "live",
+  revision: 1,
+  created_at: now,
+  updated_at: now,
+  expires_at: now,
+};
+
+it("takes newer snapshot revision 3 when a live agent watch changes locally to revision 2 during reload", async () => {
+  const first = deferred<ProjectWatchSnapshot>();
+  const second = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const client = stubClient({ getProjectWatchSnapshot });
+
+  const loading = refreshProjectWatches(client, "project");
+  upsertAgentWatchInStore({ ...agentWatchBase, condition_summary: "Initial rev 1", revision: 1 });
+  first.resolve(agentList({ ...agentWatchBase, condition_summary: "Stale rev 1", revision: 1 }));
+  await first.promise;
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+
+  upsertAgentWatchInStore({ ...agentWatchBase, condition_summary: "Local rev 2", revision: 2 });
+  second.resolve(agentList({ ...agentWatchBase, condition_summary: "Snapshot rev 3", revision: 3 }));
+  await loading;
+
+  expect(projectWatchesFor("project").liveAgentWatches).toEqual([
+    expect.objectContaining({ revision: 3, condition_summary: "Snapshot rev 3" }),
+  ]);
+});
+
+it("keeps local revision 3 when a live agent watch changes during reload and snapshot carries older revision 2", async () => {
+  const first = deferred<ProjectWatchSnapshot>();
+  const second = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const client = stubClient({ getProjectWatchSnapshot });
+
+  const loading = refreshProjectWatches(client, "project");
+  upsertAgentWatchInStore({ ...agentWatchBase, condition_summary: "Initial rev 1", revision: 1 });
+  first.resolve(agentList({ ...agentWatchBase, condition_summary: "Stale rev 1", revision: 1 }));
+  await first.promise;
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+
+  upsertAgentWatchInStore({ ...agentWatchBase, condition_summary: "Local rev 3", revision: 3 });
+  second.resolve(agentList({ ...agentWatchBase, condition_summary: "Snapshot rev 2", revision: 2 }));
+  await loading;
+
+  expect(projectWatchesFor("project").liveAgentWatches).toEqual([
+    expect.objectContaining({ revision: 3, condition_summary: "Local rev 3" }),
+  ]);
+});
+
+it("keeps an agent watch ended locally at revision 3 even when the reload snapshot still shows it live at revision 2", async () => {
+  const first = deferred<ProjectWatchSnapshot>();
+  const second = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const client = stubClient({ getProjectWatchSnapshot });
+
+  const loading = refreshProjectWatches(client, "project");
+  upsertAgentWatchInStore({ ...agentWatchBase, condition_summary: "Initial rev 1", revision: 1 });
+  first.resolve(agentList({ ...agentWatchBase, condition_summary: "Stale rev 1", revision: 1 }));
+  await first.promise;
+  await Promise.resolve();
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
+
+  upsertAgentWatchInStore({
+    ...agentWatchBase,
+    state: "terminal",
+    terminal_outcome: "canceled",
+    revision: 3,
+  });
+  second.resolve(agentList({ ...agentWatchBase, state: "live", condition_summary: "Snapshot live rev 2", revision: 2 }));
+  await loading;
+
+  expect(projectWatchesFor("project").liveAgentWatches).toEqual([]);
+  expect(sessionWatchesFor("session-reload").byHandle.get("handle-reload")).toMatchObject({
+    state: "terminal",
+    revision: 3,
+    terminal_outcome: "canceled",
+  });
+});
+
+it.each(["own", "event"] as const)(
+  "does not show a removed watch again when an earlier update answers after the project was reopened (%s removal)",
+  async (removal) => {
+    const pendingUpdate = deferred<StandingWatch>();
+    const client = stubClient({
+      updateStandingWatch: vi.fn(() => pendingUpdate.promise),
+      deleteStandingWatch: vi.fn(async () => undefined),
+    });
+    upsertStandingWatchInStore(watch);
+    const updating = updateProjectStandingWatchAction(client, watch.project_id, watch.watch_id, {
+      revision: watch.revision,
+      name: "Renamed before delete",
+    });
+    if (removal === "own") {
+      await deleteProjectStandingWatchAction(client, watch.project_id, watch.watch_id, watch.revision);
+    } else {
+      removeStandingWatchFromStore(watch.project_id, watch.watch_id);
+    }
+    retainProjectWatchesProject(null);
+
+    pendingUpdate.resolve({ ...watch, name: "Renamed before delete", revision: watch.revision + 1 });
+    await updating;
+    expect(projectWatchesFor("project").standingById.has(watch.watch_id)).toBe(false);
+  },
+);
+
+it("keeps an update that answers after a removal was refused", async () => {
+  const pendingUpdate = deferred<StandingWatch>();
+  const client = stubClient({
+    updateStandingWatch: vi.fn(() => pendingUpdate.promise),
+    deleteStandingWatch: vi.fn(async () => { throw new Error("refused"); }),
+  });
+  upsertStandingWatchInStore(watch);
+  const updating = updateProjectStandingWatchAction(client, watch.project_id, watch.watch_id, {
+    revision: watch.revision,
+    name: "Renamed",
+  });
+  await expect(
+    deleteProjectStandingWatchAction(client, watch.project_id, watch.watch_id, watch.revision),
+  ).rejects.toThrow("refused");
+  pendingUpdate.resolve({ ...watch, name: "Renamed", revision: watch.revision + 1 });
+  await updating;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)?.name).toBe("Renamed");
 });

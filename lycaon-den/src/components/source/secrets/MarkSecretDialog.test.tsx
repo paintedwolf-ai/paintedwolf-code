@@ -202,6 +202,11 @@ describe("MarkSecretDialog layout", () => {
       expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("TRIMMED_SHAPE"),
     );
 
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "API_KEY" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Production key" } });
+    flush();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
+
     fireEvent.click(screen.getByTestId("mark-secret-trim-toggle"));
     flush();
     expect(screen.getByTestId("mark-secret-receipt").textContent).not.toContain("TRIMMED_SHAPE");
@@ -220,6 +225,7 @@ describe("MarkSecretDialog layout", () => {
     await waitFor(() =>
       expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("UNTRIMMED_SHAPE"),
     );
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("guards onMarked, onClose, and onError against stale success, failure, and same-target reopen", async () => {
@@ -369,7 +375,11 @@ describe("MarkSecretDialog layout", () => {
       })),
       mark: vi.fn(() => markA),
     };
-    const markB = vi.fn(async () => "KEY_B");
+    let resolveB!: (name: string) => void;
+    const markBPromise = new Promise<string>((resolve) => {
+      resolveB = resolve;
+    });
+    const markB = vi.fn(() => markBPromise);
     const targetB: MarkSecretTarget = {
       path: "b.env",
       line: 2,
@@ -419,7 +429,17 @@ describe("MarkSecretDialog layout", () => {
     expect((screen.getByTestId("mark-secret-name") as HTMLInputElement).value).toBe("");
     expect((screen.getByTestId("mark-secret-purpose") as HTMLInputElement).value).toBe("");
 
-    // Stale A settlement must not disturb B
+    // B is independently usable and submits BEFORE stale A settles
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B" } });
+    flush();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    flush();
+    expect(markB).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(true);
+
+    // Stale A settlement while B is in flight must not disturb B
     if (settlement === "resolve") resolveA("DRAFT_A");
     else rejectA(new Error("stale A failure"));
     await new Promise((r) => setTimeout(r, 0));
@@ -427,15 +447,88 @@ describe("MarkSecretDialog layout", () => {
     expect(onMarked).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
+    expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(true);
 
-    // B is independently usable and submits cleanly
+    // B settles cleanly
+    resolveB("KEY_B");
+    await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("shows chat scope copy for chat-scoped targets and project scope copy for project-scoped targets", async () => {
+    const chatTarget = target({ path: "Message draft", scope: "chat" });
+    const projectTarget = target({ path: ".env", scope: "project" });
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(chatTarget);
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={vi.fn()}
+        onMarked={vi.fn()}
+        onError={vi.fn()}
+      />
+    ));
+
+    const dialog = await screen.findByTestId("mark-secret-dialog");
+    expect(dialog.textContent).not.toContain("every chat in this project");
+    expect(dialog.textContent).toContain("only this chat");
+    expect(dialog.textContent).not.toContain("The file is not modified");
+
+    flush(() => setActiveTarget(projectTarget));
+    await waitFor(() =>
+      expect(screen.getByTestId("mark-secret-dialog").textContent).toContain(
+        "every chat in this project",
+      ),
+    );
+    expect(screen.getByTestId("mark-secret-dialog").textContent).toContain(
+      "The file is not modified",
+    );
+  });
+
+  it("delivers an unresolved cleanup warning after dismissal without resetting a newer dialog", async () => {
+    let rejectFirst!: (err: unknown) => void;
+    const markFirst = vi.fn(() => new Promise<string>((_res, rej) => { rejectFirst = rej; }));
+    const markSecond = vi.fn(async () => "KEY_B");
+    const onError = vi.fn();
+    const onMarked = vi.fn();
+    const targetA = target({ path: "Message draft", scope: "chat", mark: markFirst });
+    const targetB = target({ path: ".env", scope: "project", mark: markSecond });
+    const [activeTarget, setActiveTarget] = createSignal<MarkSecretTarget | null>(targetA);
+
+    render(() => (
+      <MarkSecretDialog
+        target={activeTarget()}
+        onClose={() => setActiveTarget(null)}
+        onMarked={onMarked}
+        onError={onError}
+      />
+    ));
+
+    await screen.findByTestId("mark-secret-dialog");
+    await waitFor(() => expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("36 characters"));
+    fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_A" } });
+    fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose A" } });
+    flush();
+    fireEvent.click(screen.getByTestId("mark-secret-submit"));
+    await waitFor(() => expect(markFirst).toHaveBeenCalledTimes(1));
+
+    // Dismiss A and open B before A settles with an unresolved cleanup failure.
+    flush(() => setActiveTarget(null));
+    flush(() => setActiveTarget(targetB));
+    await screen.findByTestId("mark-secret-dialog");
+    await waitFor(() => expect(screen.getByTestId("mark-secret-receipt").textContent).toContain("36 characters"));
     fireEvent.input(screen.getByTestId("mark-secret-name"), { target: { value: "KEY_B" } });
     fireEvent.input(screen.getByTestId("mark-secret-purpose"), { target: { value: "Purpose B" } });
     flush();
+
+    rejectFirst(new MarkSecretFailure(SECRET_SPAN_COPY.markLeftSecretActive, { unresolvedCleanup: true }));
+    await waitFor(() => expect(onError).toHaveBeenCalledExactlyOnceWith(SECRET_SPAN_COPY.markLeftSecretActive));
+
+    // Dialog B remains intact with its inputs and submits cleanly.
+    expect((screen.getByTestId("mark-secret-name") as HTMLInputElement).value).toBe("KEY_B");
     expect((screen.getByTestId("mark-secret-submit") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId("mark-secret-submit"));
     await waitFor(() => expect(onMarked).toHaveBeenCalledExactlyOnceWith("KEY_B"));
-    expect(markB).toHaveBeenCalledTimes(1);
-    expect(onError).not.toHaveBeenCalled();
   });
 });

@@ -193,12 +193,12 @@ func TestManagedRowPreflight(t *testing.T) {
 			}
 		}
 		for _, n := range []int{511, 512, 513} {
-			var val any
-			var b []byte
+			var val any = "sentinel"
+			b := []byte("keep")
 			err := c.QueryRowContext(t.Context(), "SELECT printf('%0512d',0),zeroblob(?)", n).Scan(&val, &b)
 			if private && n > 512 {
-				if !errors.Is(err, sqlite.ErrRowLimit) || val != nil || b != nil {
-					t.Fatalf("partial row %T %d %v", val, len(b), err)
+				if !errors.Is(err, sqlite.ErrRowLimit) || val != "sentinel" || string(b) != "keep" {
+					t.Fatalf("partial row %#v %q %v", val, b, err)
 				}
 			} else if err != nil || len(b) != n {
 				t.Fatalf("%d bytes %v", n, err)
@@ -256,16 +256,23 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 			<-ctx.Done()
 			return want
 		})
-		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("late deadline = %v, want %v", err, want)
+		var reached *hardening.Limit
+		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &reached) {
+			t.Errorf("late deadline = %v, want %v without limit", err, want)
+		}
+		err = meter(t.Context(), c, 1, func(context.Context) error {
+			return want
+		})
+		if !errors.Is(err, want) || errors.As(err, &reached) {
+			t.Errorf("late work limit = %v, want %v without limit", err, want)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		err = Meter(ctx, c, func(context.Context) error {
 			cancel()
 			return want
 		})
-		if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
-			t.Errorf("late cancellation = %v, want %v", err, want)
+		if !errors.Is(err, want) || errors.Is(err, context.Canceled) || errors.As(err, &reached) {
+			t.Errorf("late cancellation = %v, want %v without limit", err, want)
 		}
 	}
 	checkUnmetered(t, c)
@@ -332,5 +339,62 @@ func TestChangeRunsToItsEnd(t *testing.T) {
 		if err := Change(&aliveOnce{Context: t.Context(), asked: true}, c, "BEGIN"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("statement of an ended context: %v", err)
 		}
+	}
+}
+
+func TestMeterJoinsInstructionLimitAndCallerCancellation(t *testing.T) {
+	c := connection(t, sqlite.NewPrivateDriver())
+	testutil.FailErr(t, "apply limits", Limits(c))
+
+	// Hitting the tick budget joins *hardening.Limit with the expected instruction count.
+	const tickBudget = 2
+	err := meter(t.Context(), c, tickBudget, func(ctx context.Context) error {
+		var n int64
+		return c.QueryRowContext(ctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
+	})
+	var reached *hardening.Limit
+	if !errors.As(err, &reached) || reached.Instructions != int64(tickBudget)*sqlite.ProgressInstructions {
+		t.Fatalf("tick-limited error = %v (limit=%+v), want Instructions=%d", err, reached, int64(tickBudget)*sqlite.ProgressInstructions)
+	}
+
+	// Canceling the caller context before ticks are exhausted joins context.Canceled without a limit.
+	ctx, cancel := context.WithCancel(t.Context())
+	err = Meter(ctx, c, func(mctx context.Context) error {
+		cancel()
+		var n int64
+		return c.QueryRowContext(mctx, `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 10000000) SELECT sum(x) FROM cnt`).Scan(&n)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller-canceled error = %v, want context.Canceled", err)
+	}
+	reached = nil
+	if errors.As(err, &reached) {
+		t.Fatalf("caller-canceled error unexpectedly carried limit: %+v", reached)
+	}
+	checkUnmetered(t, c)
+}
+
+type emptySerializeConnector struct{}
+
+func (emptySerializeConnector) Connect(context.Context) (driver.Conn, error) {
+	return emptySerializeConn{}, nil
+}
+
+func (emptySerializeConnector) Driver() driver.Driver { return nil }
+
+type emptySerializeConn struct{}
+
+func (emptySerializeConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (emptySerializeConn) Close() error                        { return nil }
+func (emptySerializeConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (emptySerializeConn) Serialize() ([]byte, error)          { return nil, nil }
+
+func TestSerializeRejectsEmptyDatabaseContent(t *testing.T) {
+	db := sql.OpenDB(emptySerializeConnector{})
+	defer db.Close()
+
+	content, err := Serialize(t.Context(), db)
+	if err == nil || len(content) != 0 {
+		t.Fatalf("Serialize on empty bytes = (%d bytes, %v), want error", len(content), err)
 	}
 }

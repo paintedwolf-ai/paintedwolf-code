@@ -31,6 +31,9 @@ COMPETING_PATTERNS = [
     r"\bwasm-opt\b",
     r"\bwasm2c\b",
     r"\bmdworker_shared\b",
+    r"\brun-paired\.sh\b",
+    r"\bmonitor_host\.py\b",
+    r"\bTestPY10_PairedBaseline\b",
 ]
 COMPETING_RE = re.compile("|".join(COMPETING_PATTERNS))
 
@@ -122,7 +125,7 @@ def list_descendant_pids(root_pids: set[int]) -> set[int]:
         return set()
     sys_name = platform.system()
     cmd = ["ps", "-eo", "pid,ppid"] if sys_name == "Linux" else ["ps", "-Ao", "pid,ppid"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     children: dict[int, list[int]] = {}
     for line in proc.stdout.splitlines()[1:]:
         parts = line.split()
@@ -143,7 +146,7 @@ def list_descendant_pids(root_pids: set[int]) -> set[int]:
 def scan_competing_processes(ignore_pids: set[int]) -> list[dict]:
     sys_name = platform.system()
     cmd = ["ps", "-eo", "pid,pcpu,user,args"] if sys_name == "Linux" else ["ps", "-Ao", "pid,pcpu,user,args"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     ignored = list_descendant_pids(ignore_pids | {os.getpid(), os.getppid()})
     found = []
     for line in proc.stdout.splitlines()[1:]:
@@ -159,8 +162,6 @@ def scan_competing_processes(ignore_pids: set[int]) -> list[dict]:
             pcpu = 0.0
         user = parts[2]
         args = parts[3]
-        if "monitor_host.py" in args or "run-paired.sh" in args or "TestPY10_PairedBaseline" in args:
-            continue
         # Report any matched build/qual process, or any unknown process burning >= 15% CPU
         matched_pattern = bool(COMPETING_RE.search(args))
         if (matched_pattern and pcpu >= 0.5) or pcpu >= 15.0:
@@ -253,7 +254,11 @@ def cmd_watch(args: argparse.Namespace) -> int:
     competing_events = []
     start_ts = utc_now()
     i = 0
-    while not os.path.exists(args.stop_file):
+    stopped_by_file = False
+    while True:
+        if os.path.exists(args.stop_file):
+            stopped_by_file = True
+            break
         s = sample_cpu_1s()
         samples.append(s)
         if i % 3 == 0:
@@ -262,13 +267,17 @@ def cmd_watch(args: argparse.Namespace) -> int:
                 competing_events.append({"ts_utc": s["ts_utc"], "processes": comp})
         i += 1
         if args.max_seconds > 0 and i >= args.max_seconds:
+            if os.path.exists(args.stop_file):
+                stopped_by_file = True
             break
 
     summary = summarize_samples(samples, 0.0, competing_events)
-    contaminated = len(competing_events) > 0
     reasons = []
     if competing_events:
         reasons.append(f"detected competing processes during series in {len(competing_events)} scan(s)")
+    if not stopped_by_file:
+        reasons.append(f"watch reached max_seconds={args.max_seconds} without stop file")
+    contaminated = len(competing_events) > 0 or not stopped_by_file
 
     payload = {
         "phase": "during",
@@ -277,6 +286,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         "logical_cpus": logical_cpus(),
         "started_at": start_ts,
         "ended_at": utc_now(),
+        "stopped_by_file": stopped_by_file,
         "contaminated": contaminated,
         "contamination_reasons": reasons,
         "summary": summary,
@@ -287,7 +297,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
         fh.write("\n")
-    return 0
+    return 0 if stopped_by_file else 1
 
 
 def main() -> int:

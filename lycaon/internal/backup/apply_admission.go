@@ -50,41 +50,8 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		return nil, err
 	}
 
-	pendingSet := make(map[string]struct{}, len(marker.Files))
-	stagedFiles := make(map[string]string, len(marker.Files))
-	for _, fe := range marker.Files {
-		validKind := fe.Kind == fileKindRegular || fe.Kind == fileKindSymlink
-		validMode := fe.Mode&^uint32(0o777) == 0
-		if !validKind || !validMode || !restorableArchivePath(fe.RelPath, marker.RetainedBranchTrees) {
-			return nil, fmt.Errorf("refusing marker path %q — not a restorable durable file", fe.RelPath)
-		}
-		if _, duplicate := pendingSet[fe.RelPath]; duplicate {
-			return nil, fmt.Errorf("refusing duplicate marker path %q", fe.RelPath)
-		}
-		pendingSet[fe.RelPath] = struct{}{}
-		src, srcErr := validateStagedRestoreFile(stagingDir, fe.RelPath)
-		if srcErr != nil {
-			return nil, fmt.Errorf("validate staged %s: %w", fe.RelPath, srcErr)
-		}
-		sum, size, sumErr := sha256File(src)
-		if sumErr != nil {
-			return nil, fmt.Errorf("hash staged %s: %w", fe.RelPath, sumErr)
-		}
-		if sum != fe.SHA256 || size != fe.Size {
-			return nil, fmt.Errorf("staged file mismatch for %s", fe.RelPath)
-		}
-		if fe.Kind == fileKindSymlink {
-			raw, readErr := readSymlinkTargetBounded(src, fe.RelPath)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if err := validateSymlinkTarget(configDir, marker.liveRelPath(fe.RelPath), raw); err != nil {
-				return nil, err
-			}
-		}
-		stagedFiles[fe.RelPath] = src
-	}
-	if err := validateNoPathPrefixConflicts(pendingSet); err != nil {
+	pendingSet, stagedFiles, err := validateStagedMarkerFiles(configDir, stagingDir, marker)
+	if err != nil {
 		return nil, err
 	}
 
@@ -121,18 +88,17 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		return nil, err
 	}
 
-	applied := append([]string{}, marker.Applied...)
-	appliedSet := make(map[string]struct{}, len(applied))
-	for _, rel := range applied {
+	seenApplied := make(map[string]struct{}, len(marker.Applied))
+	for _, rel := range marker.Applied {
 		if _, installs := pendingSet[rel]; !installs {
 			if _, deletes := deleteSet[rel]; !deletes {
 				return nil, fmt.Errorf("refusing applied path %q — not a pending operation", rel)
 			}
 		}
-		if _, duplicate := appliedSet[rel]; duplicate {
+		if _, duplicate := seenApplied[rel]; duplicate {
 			return nil, fmt.Errorf("refusing duplicate applied path %q", rel)
 		}
-		appliedSet[rel] = struct{}{}
+		seenApplied[rel] = struct{}{}
 	}
 
 	requiredDirs, err := requiredRetainedDirs(marker.RetainedBranchTrees, func(rel string) (string, bool) {
@@ -149,13 +115,85 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		pendingSet:   pendingSet,
 		stagedFiles:  stagedFiles,
 		requiredDirs: requiredDirs,
-		applied:      applied,
-		appliedSet:   appliedSet,
+		applied:      make([]string, 0, len(marker.Applied)),
+		appliedSet:   make(map[string]struct{}, len(marker.Applied)),
+	}
+	if err := reverifyAppliedPaths(restore, marker); err != nil {
+		return nil, err
 	}
 	if err := restore.loadProgress(); err != nil {
 		return nil, err
 	}
 	return restore, nil
+}
+
+func validateStagedMarkerFiles(configDir, stagingDir string, marker PendingMarker) (map[string]struct{}, map[string]string, error) {
+	pendingSet := make(map[string]struct{}, len(marker.Files))
+	stagedFiles := make(map[string]string, len(marker.Files))
+	for _, fe := range marker.Files {
+		validKind := fe.Kind == fileKindRegular || fe.Kind == fileKindSymlink
+		validMode := fe.Mode&^uint32(0o777) == 0
+		if !validKind || !validMode || !restorableArchivePath(fe.RelPath, marker.RetainedBranchTrees) {
+			return nil, nil, fmt.Errorf("refusing marker path %q — not a restorable durable file", fe.RelPath)
+		}
+		if _, duplicate := pendingSet[fe.RelPath]; duplicate {
+			return nil, nil, fmt.Errorf("refusing duplicate marker path %q", fe.RelPath)
+		}
+		pendingSet[fe.RelPath] = struct{}{}
+		src, srcErr := validateStagedRestoreFile(stagingDir, fe.RelPath)
+		if srcErr != nil {
+			return nil, nil, fmt.Errorf("validate staged %s: %w", fe.RelPath, srcErr)
+		}
+		sum, size, sumErr := sha256File(src)
+		if sumErr != nil {
+			return nil, nil, fmt.Errorf("hash staged %s: %w", fe.RelPath, sumErr)
+		}
+		if sum != fe.SHA256 || size != fe.Size {
+			return nil, nil, fmt.Errorf("staged file mismatch for %s", fe.RelPath)
+		}
+		if fe.Kind == fileKindSymlink {
+			raw, readErr := readSymlinkTargetBounded(src, fe.RelPath)
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			if err := validateSymlinkTarget(configDir, marker.liveRelPath(fe.RelPath), raw); err != nil {
+				return nil, nil, err
+			}
+		}
+		stagedFiles[fe.RelPath] = src
+	}
+	if err := validateNoPathPrefixConflicts(pendingSet); err != nil {
+		return nil, nil, err
+	}
+	return pendingSet, stagedFiles, nil
+}
+
+func reverifyAppliedPaths(restore *pendingRestore, marker PendingMarker) error {
+	// Re-verify each recorded applied path against the live filesystem before
+	// skipping it on retry, matching loadProgress validation.
+	filesByRel := make(map[string]PendingFile, len(marker.Files))
+	for _, fe := range marker.Files {
+		filesByRel[fe.RelPath] = fe
+	}
+	for _, rel := range marker.Applied {
+		var (
+			valid bool
+			err   error
+		)
+		if fe, installs := filesByRel[rel]; installs {
+			valid, err = restore.verifyInstalledEntry(fe)
+		} else {
+			valid, err = restore.verifyDeletedPath(rel)
+		}
+		if err != nil {
+			return err
+		}
+		if valid {
+			restore.applied = append(restore.applied, rel)
+			restore.appliedSet[rel] = struct{}{}
+		}
+	}
+	return nil
 }
 
 func validatePendingOperation(marker PendingMarker, pendingSet, deleteSet map[string]struct{}) error {

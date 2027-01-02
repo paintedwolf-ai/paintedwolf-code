@@ -171,6 +171,41 @@ func TestAttributionReadSnapshotConsistentAcrossConcurrentWrite(t *testing.T) {
 	}
 }
 
+func TestVersionAttributionUnknownWhenSavedBytesUnavailable(t *testing.T) {
+	store, ctx := seedSavedTextAttribution(t)
+	v2Head, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+	testutil.FailErr(t, "resolve v2 head", err)
+
+	// Supersede v2 so v2 is no longer head, but its saved text state and blob still exist.
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpWrite,
+		Origin:         api.SourceChangeOriginUser,
+		OperationID:    "op-v3",
+		Before:         []byte("alpha\ngamma\n"),
+		After:          []byte("alpha\ngamma\ndelta\n"),
+	})
+
+	presentRes, presentKnown, err := store.History.VersionAttribution(ctx, "p1", v2Head.VersionID)
+	testutil.FailErr(t, "VersionAttribution with present saved blob", err)
+	if !presentKnown {
+		t.Fatal("VersionAttribution returned known=false while saved version bytes were present")
+	}
+	assertSavedAgentLine(t, presentRes)
+
+	// Remove the superseded version's content blob while keeping its text metadata.
+	object, err := store.queries.GetSourceBlobObject(ctx, v2Head.SHA256)
+	testutil.FailErr(t, "look up v2 blob", err)
+	testutil.FailErr(t, "remove v2 blob", store.Content.Remove(object.StorageRelpath))
+
+	_, missingKnown, err := store.History.VersionAttribution(ctx, "p1", v2Head.VersionID)
+	testutil.FailErr(t, "VersionAttribution with missing saved blob", err)
+	if missingKnown {
+		t.Fatal("VersionAttribution returned known=true after saved version bytes became unavailable")
+	}
+}
+
 func seedSavedTextAttribution(t *testing.T) (*Store, context.Context) {
 	t.Helper()
 	store, ctx := openLedger(t)
@@ -313,6 +348,12 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		},
 	}))
 
+	// Seed a git transition before opening the ReadView.
+	_, err := store.sqlDB.ExecContext(ctx, `INSERT INTO source_git_transitions
+		(id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('tr-before', 'p1', 'r1', 'checkout', 1, '2026-01-01T00:00:00Z')`)
+	testutil.FailErr(t, "seed pre-view git transition", err)
+
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -356,6 +397,12 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		},
 	}))
 
+	// Commit a second git transition while the ReadView is open.
+	_, err = store.sqlDB.ExecContext(ctx, `INSERT INTO source_git_transitions
+		(id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('tr-after', 'p1', 'r1', 'checkout', 2, '2026-01-01T00:01:00Z')`)
+	testutil.FailErr(t, "seed post-view git transition", err)
+
 	// Every read inside the open view must still observe only the pre-write state.
 	for _, rel := range []string{"a.txt", "b.txt"} {
 		attr, err := rv.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
@@ -381,14 +428,19 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	if len(snap.Effects) != 2 {
 		t.Fatalf("QueryRootEffects in ReadView = %d effects, want 2", len(snap.Effects))
 	}
-	if _, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"missing-tr"}); err != nil {
-		t.Fatalf("GitTransitionsByIDs in ReadView: %v", err)
+	gitTrs, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"tr-before", "tr-after"})
+	testutil.FailErr(t, "GitTransitionsByIDs in ReadView", err)
+	if _, ok := gitTrs["tr-before"]; !ok {
+		t.Fatalf("ReadView missing pre-view git transition: %+v", gitTrs)
+	}
+	if _, leaked := gitTrs["tr-after"]; leaked {
+		t.Fatalf("ReadView leaked post-view git transition: %+v", gitTrs)
 	}
 
 	testutil.FailErr(t, "close ReadView", rv.Close())
 	testutil.FailErr(t, "idempotent second Close", rv.Close())
 
-	// A new ReadView sees the updated state for both files.
+	// A new ReadView sees the updated state for both files and both git transitions.
 	rv2, err := store.History.OpenReadView(callCtx)
 	testutil.FailErr(t, "OpenReadView after write", err)
 	defer func() { _ = rv2.Close() }()
@@ -396,5 +448,59 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	testutil.FailErr(t, "QueryRootEffects in second ReadView", err)
 	if len(snap2.Effects) != 4 {
 		t.Fatalf("QueryRootEffects after close = %d effects, want 4", len(snap2.Effects))
+	}
+	gitTrs2, err := rv2.Git.GitTransitionsByIDs(callCtx, []string{"tr-before", "tr-after"})
+	testutil.FailErr(t, "GitTransitionsByIDs in second ReadView", err)
+	if len(gitTrs2) != 2 {
+		t.Fatalf("second ReadView git transitions = %+v, want both tr-before and tr-after", gitTrs2)
+	}
+}
+
+func TestReadViewSupportsQueryFileVersionsAndReviewPathHistory(t *testing.T) {
+	store, ctx := openLedger(t)
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpCreate,
+		Origin:         api.SourceChangeOriginUser,
+		OperationID:    "op-rv-1",
+		ActorLabel:     "user-v1",
+		After:          []byte("v1\n"),
+	})
+	fileID, _ := mustResolve(t, store, ctx, "a.txt")
+
+	rv, err := store.History.OpenReadView(ctx)
+	testutil.FailErr(t, "OpenReadView", err)
+	defer func() { _ = rv.Close() }()
+
+	// SQLite takes the snapshot of a read transaction at its first read.
+	opened, err := rv.History.QueryFileVersions(ctx, "p1", fileID, 0, 10)
+	testutil.FailErr(t, "first QueryFileVersions on ReadView", err)
+	if len(opened.Versions) != 1 {
+		t.Fatalf("versions before the concurrent write = %+v, want only v1", opened.Versions)
+	}
+
+	// Concurrent write after the ReadView took its snapshot.
+	mustRecord(t, store, ctx, RecordInput{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpWrite,
+		Origin:         api.SourceChangeOriginAgent,
+		SessionID:      "sess-concurrent",
+		OperationID:    "op-rv-2",
+		Before:         []byte("v1\n"),
+		After:          []byte("v2\n"),
+	})
+
+	versions, err := rv.History.QueryFileVersions(ctx, "p1", fileID, 0, 10)
+	testutil.FailErr(t, "QueryFileVersions on ReadView", err)
+	if len(versions.Versions) != 1 || versions.Versions[0].ActorLabel != "user-v1" {
+		t.Fatalf("ReadView QueryFileVersions = %+v, want only v1", versions.Versions)
+	}
+
+	review, err := rv.History.ReviewPathHistory(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt", false)
+	testutil.FailErr(t, "ReviewPathHistory on ReadView", err)
+	if review.FileID != fileID || len(review.Effects) != 1 {
+		t.Fatalf("ReadView ReviewPathHistory = %+v, want fileID %s with 1 effect", review, fileID)
 	}
 }

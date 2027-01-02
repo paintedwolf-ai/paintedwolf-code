@@ -310,13 +310,15 @@ fn recovery_requires_the_whole_installed_bundle_to_match_its_receipt() {
 
 #[test]
 fn automatic_handoff_respects_durable_disable_while_preserving_explicit_and_committed() {
+    use super::super::UpdateChannel;
+
     let root = crate::test_support::TempDir::new("update-handoff-durable-pref");
     let dir = root.join("updates");
     fs::create_dir_all(&dir).unwrap();
     // Legitimate first use (absent preferences) permits automatic handoff when enabled in memory.
-    assert!(automatic_handoff_allowed(false, true, Some(&dir)));
-    assert!(!automatic_handoff_allowed(false, false, Some(&dir)));
-    assert!(!automatic_handoff_allowed(false, true, None));
+    assert!(automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, false, UpdateChannel::Stable, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, None));
 
     // Intervening disable in shared profile blocks automatic handoff even with stale in-memory true.
     persistence::write_preferences(
@@ -324,19 +326,325 @@ fn automatic_handoff_respects_durable_disable_while_preserving_explicit_and_comm
         &persistence::Preferences {
             format_version: 2,
             automatic_updates_enabled: false,
-            channel: super::super::UpdateChannel::Stable,
+            channel: UpdateChannel::Stable,
             rollout_bucket: 0,
         },
     )
     .unwrap();
-    assert!(!automatic_handoff_allowed(false, true, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
     // Explicit manual restart is still allowed.
-    assert!(automatic_handoff_allowed(true, false, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, false, UpdateChannel::Stable, Some(&dir)));
+
+    // Channel switch to Stable blocks an automatic Preview handoff while allowing Stable and explicit installs.
+    persistence::write_preferences(
+        &dir,
+        &persistence::Preferences {
+            format_version: 2,
+            automatic_updates_enabled: true,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 0,
+        },
+    )
+    .unwrap();
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Preview, Some(&dir)));
+    assert!(automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, true, UpdateChannel::Preview, Some(&dir)));
 
     // Malformed present preferences fail closed for automatic handoff, not explicit restart or committed recovery.
     fs::write(dir.join("preferences.json"), b"{bad-json").unwrap();
-    assert!(!automatic_handoff_allowed(false, true, Some(&dir)));
-    assert!(automatic_handoff_allowed(true, false, Some(&dir)));
+    assert!(!automatic_handoff_allowed(false, true, UpdateChannel::Stable, Some(&dir)));
+    assert!(automatic_handoff_allowed(true, false, UpdateChannel::Stable, Some(&dir)));
     let committed = fixture(&root);
     committed_reuse(&committed, &committed.target, None).unwrap();
+}
+
+#[tokio::test]
+async fn recheck_withdrawn_after_channel_change_leaves_new_candidate_and_staged_files_intact() {
+    use super::super::UpdateChannel;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    let service = Arc::new(super::super::tests::service_for_test());
+    let mut old_candidate = super::super::tests::candidate("1.1.0");
+    old_candidate.channel = UpdateChannel::Stable;
+    old_candidate.release_id = old_candidate.identity();
+    let mut new_candidate = super::super::tests::candidate("1.2.0-rc.1");
+    new_candidate.channel = UpdateChannel::Preview;
+    new_candidate.release_id = new_candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(old_candidate.clone());
+        inner.state.staged_release_id = Some(old_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Recheck>();
+    let forgotten = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let forgotten_in_task = forgotten.clone();
+    let service_in_task = service.clone();
+    let old_for_task = old_candidate.clone();
+    let task = tokio::spawn(async move {
+        apply_recheck_with(
+            &service_in_task,
+            &old_for_task,
+            generation,
+            Some(100),
+            200,
+            true,
+            async move { rx.await.unwrap() },
+            |_, _| Ok(()),
+            move |id| {
+                forgotten_in_task.lock().unwrap().push(id.to_string());
+                Ok(())
+            },
+            |_| Ok(()),
+            |_| {},
+        )
+        .await
+    });
+
+    // While the old offer's recheck is held, the user switches channel and a new offer is staged.
+    {
+        let mut inner = service.inner.lock().await;
+        service.cancel(&mut inner.state);
+        inner.state.channel = UpdateChannel::Preview;
+        inner.state.candidate = Some(new_candidate.clone());
+        inner.state.staged_release_id = Some(new_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(150);
+    }
+
+    tx.send(Recheck::Withdrawn).unwrap();
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(err.code, Failure::CandidateChanged);
+    assert!(forgotten.lock().unwrap().is_empty());
+
+    let inner = service.inner.lock().await;
+    assert_eq!(
+        inner.state.candidate.as_ref().map(|c| c.release_id.as_str()),
+        Some(new_candidate.release_id.as_str())
+    );
+    assert_eq!(
+        inner.state.staged_release_id.as_deref(),
+        Some(new_candidate.release_id.as_str())
+    );
+    assert_eq!(inner.state.installation, Installation::Staged);
+    assert_eq!(inner.state.offer_confirmed_at, Some(150));
+}
+
+#[tokio::test]
+async fn recheck_confirmed_after_channel_change_does_not_overwrite_new_offer_confirmation() {
+    use super::super::UpdateChannel;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    let service = Arc::new(super::super::tests::service_for_test());
+    let mut old_candidate = super::super::tests::candidate("1.1.0");
+    old_candidate.channel = UpdateChannel::Stable;
+    old_candidate.release_id = old_candidate.identity();
+    let mut new_candidate = super::super::tests::candidate("1.2.0-rc.1");
+    new_candidate.channel = UpdateChannel::Preview;
+    new_candidate.release_id = new_candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(old_candidate.clone());
+        inner.state.staged_release_id = Some(old_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<Recheck>();
+    let confirmed_files = Arc::new(StdMutex::new(Vec::<(String, u64)>::new()));
+    let confirmed_in_task = confirmed_files.clone();
+    let service_in_task = service.clone();
+    let old_for_task = old_candidate.clone();
+    let task = tokio::spawn(async move {
+        apply_recheck_with(
+            &service_in_task,
+            &old_for_task,
+            generation,
+            Some(100),
+            200,
+            true,
+            async move { rx.await.unwrap() },
+            move |id, at| {
+                confirmed_in_task.lock().unwrap().push((id.to_string(), at));
+                Ok(())
+            },
+            |_| Ok(()),
+            |_| Ok(()),
+            |_| {},
+        )
+        .await
+    });
+
+    // While the old offer's recheck is held, the user switches channel and a new offer is staged.
+    {
+        let mut inner = service.inner.lock().await;
+        service.cancel(&mut inner.state);
+        inner.state.channel = UpdateChannel::Preview;
+        inner.state.candidate = Some(new_candidate.clone());
+        inner.state.staged_release_id = Some(new_candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(500);
+    }
+
+    tx.send(Recheck::Confirmed).unwrap();
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(err.code, Failure::CandidateChanged);
+    assert!(confirmed_files.lock().unwrap().is_empty());
+
+    let inner = service.inner.lock().await;
+    assert_eq!(inner.state.offer_confirmed_at, Some(500));
+    assert_eq!(
+        inner.state.candidate.as_ref().map(|c| c.release_id.as_str()),
+        Some(new_candidate.release_id.as_str())
+    );
+}
+
+#[test]
+fn automatic_exit_checks_capability_before_candidate_and_channel() {
+    use super::super::UpdateChannel;
+
+    let root = crate::test_support::TempDir::new("update-exit-capability-order");
+    let dir = root.join("updates");
+    fs::create_dir_all(&dir).unwrap();
+    persistence::write_preferences(
+        &dir,
+        &persistence::Preferences {
+            format_version: 2,
+            automatic_updates_enabled: true,
+            channel: UpdateChannel::Stable,
+            rollout_bucket: 0,
+        },
+    )
+    .unwrap();
+
+    // 1. No offer on automatic quit returns Ok(None) and preserves state and last_error.
+    let mut empty = fresh_state();
+    empty.automatic_updates_enabled = true;
+    empty.last_error = Some(Failure::CheckFailed.into());
+    let before_installation = empty.installation;
+    let before_error = empty.last_error.clone();
+    assert!(select_exit_candidate(&mut empty, false, true, Some(&dir))
+        .unwrap()
+        .is_none());
+    assert_eq!(empty.installation, before_installation);
+    assert_eq!(empty.last_error, before_error);
+
+    // 2. Waiting staged update on matching channel with confirmation still installs automatically.
+    let mut staged = fresh_state();
+    let mut stable = super::super::tests::candidate("1.1.0");
+    stable.channel = UpdateChannel::Stable;
+    stable.release_id = stable.identity();
+    staged.automatic_updates_enabled = true;
+    staged.installation = Installation::Staged;
+    staged.staged_release_id = Some(stable.release_id.clone());
+    staged.candidate = Some(stable.clone());
+    staged.offer_confirmed_at = Some(1_700_000_000);
+    let selected = select_exit_candidate(&mut staged, false, true, Some(&dir))
+        .unwrap()
+        .expect("matching staged candidate should proceed");
+    assert_eq!(selected.release_id, stable.release_id);
+
+    // 3. Staged update on matching channel without confirmation is refused automatically.
+    let mut unconfirmed_staged = fresh_state();
+    unconfirmed_staged.automatic_updates_enabled = true;
+    unconfirmed_staged.installation = Installation::Staged;
+    unconfirmed_staged.staged_release_id = Some(stable.release_id.clone());
+    unconfirmed_staged.candidate = Some(stable);
+    unconfirmed_staged.offer_confirmed_at = None;
+    assert!(
+        select_exit_candidate(&mut unconfirmed_staged, false, true, Some(&dir))
+            .unwrap()
+            .is_none()
+    );
+
+    // 4. Staged update for a changed channel (even when confirmed) is still refused automatically.
+    let mut preview_staged = fresh_state();
+    let mut preview = super::super::tests::candidate("1.2.0-rc.1");
+    preview.channel = UpdateChannel::Preview;
+    preview.release_id = preview.identity();
+    preview_staged.automatic_updates_enabled = true;
+    preview_staged.installation = Installation::Staged;
+    preview_staged.staged_release_id = Some(preview.release_id.clone());
+    preview_staged.candidate = Some(preview);
+    preview_staged.offer_confirmed_at = Some(1_700_000_000);
+    assert!(
+        select_exit_candidate(&mut preview_staged, false, true, Some(&dir))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn feed_rejected_clears_memory_confirmation_even_when_invalidate_write_fails() {
+    use super::super::UpdateChannel;
+    use std::sync::Arc;
+
+    let service = Arc::new(super::super::tests::service_for_test());
+    let mut candidate = super::super::tests::candidate("1.1.0");
+    candidate.channel = UpdateChannel::Stable;
+    candidate.release_id = candidate.identity();
+
+    let generation = {
+        let mut inner = service.inner.lock().await;
+        inner.state.channel = UpdateChannel::Stable;
+        inner.state.candidate = Some(candidate.clone());
+        inner.state.staged_release_id = Some(candidate.release_id.clone());
+        inner.state.installation = Installation::Staged;
+        inner.state.offer_confirmed_at = Some(100);
+        service
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+
+    // First recheck is refused with FeedRejected and invalidation file write fails:
+    // the write error is returned AND in-memory offer_confirmed_at is still cleared.
+    let err = apply_recheck_with(
+        &service,
+        &candidate,
+        generation,
+        Some(100),
+        200,
+        false,
+        async { Recheck::Refused(Failure::FeedRejected.into()) },
+        |_, _| Ok(()),
+        |_| Ok(()),
+        |_| Err(Failure::JournalUnavailable.into()),
+        |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, Failure::JournalUnavailable);
+
+    let confirmed_after = service.inner.lock().await.state.offer_confirmed_at;
+    assert_eq!(confirmed_after, None);
+
+    // Subsequent offline attempt without network must NOT proceed to install.
+    let offline_outcome = apply_recheck_with(
+        &service,
+        &candidate,
+        generation,
+        confirmed_after,
+        250,
+        false,
+        async { Recheck::Unavailable(Failure::CheckFailed.into()) },
+        |_, _| Ok(()),
+        |_| Ok(()),
+        |_| Ok(()),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(offline_outcome, RecheckOutcome::Defer);
 }

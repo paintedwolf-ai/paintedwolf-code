@@ -19,7 +19,13 @@ import json
 import pathlib
 import sys
 from typing import Any, Mapping, Sequence
-from grounding.sidecar_results import failed_run, slot_divergence, wording_divergence, wording_invariance
+from grounding.sidecar_results import (
+    evaluate_run_result,
+    failed_run,
+    slot_divergence,
+    wording_divergence,
+    wording_invariance,
+)
 from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
@@ -109,9 +115,16 @@ def run_gb07_inprocess(
         expected_commit=expected_commit,
         expected_tree=expected_tree,
     )
+    expected_tests = tuple(
+        f"TestGB07InProcessPresentationRepairZeroFriction/{slot}"
+        if slot == "G04-10-inprocess-presentation-repair-zero-friction"
+        else f"TestGB07InProcessCircuitBreakerAndFriction/{slot}"
+        for slot in INPROCESS_SLOTS
+    )
     res = run_inprocess_plan(
         plan, out_dir=out_dir / "managed-inprocess", dry_run=dry_run,
-        expected_count=len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
+        expected_count=len(INPROCESS_SLOTS),
+        expected_tests=expected_tests,
     )
 
     subtests: dict[str, str] = {}
@@ -123,17 +136,18 @@ def run_gb07_inprocess(
         if isinstance(ev, Mapping) and executed_test(ev):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
-    expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
+    expected = set(INPROCESS_SLOTS)
     passed = {name.split("/", 1)[1] for name, action in subtests.items()
-              if name.count("/") == 2 and action == "pass"}
+              if name.count("/") == 1 and action == "pass"}
 
     report = {
         "card": "GB07",
         "lane": "in_process",
+        "state_checks_only": True,
         "dry_run": dry_run,
         "slots": list(INPROCESS_SLOTS),
         "slot_count": len(INPROCESS_SLOTS),
-        "d5_subtest_count": len(INPROCESS_SLOTS) * len(WORDING_VARIANTS),
+        "state_subtest_count": len(INPROCESS_SLOTS),
         "passed": res["returncode"] == 0 and (dry_run or passed == expected),
         "returncode": res["returncode"],
         "verified": res.get("verified"),
@@ -327,6 +341,13 @@ def run_gb07_full_sidecar(
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
     passed_count = sum(1 for r in slot_results if r["passed"])
+    passed, _ = evaluate_run_result(
+        slot_count=len(slot_results),
+        passed_count=passed_count,
+        divergence_count=len(divergences_records),
+        wording_invariance_failures=len(invariance_failures),
+        dry_run=False,
+    )
     summary = {
         "card": "GB07",
         "run_id": run_id,
@@ -343,7 +364,7 @@ def run_gb07_full_sidecar(
         "failed_count": len(slot_results) - passed_count,
         "divergence_count": len(divergences_records),
         "wording_invariance_failures": len(invariance_failures),
-        "passed": passed_count == len(slot_results) and len(invariance_failures) == 0,
+        "passed": passed,
         "decision_045_note": "friction_units and worker_report_refusals are reported side by side and NEVER summed.",
         "run_manifest": manifest_dict,
         "wording_invariance": invariance,
@@ -386,13 +407,20 @@ def parse_and_validate_args(argv: list[str] | None = None) -> argparse.Namespace
         ap.error("--engine-bin is required unless --inprocess-only or --dry-run is set")
     families = [f.strip() for f in args.families.split(",") if f.strip()]
     wordings = [w.strip() for w in args.wordings.split(",") if w.strip()]
+    normalized_families = families if families else list(GB07_FAMILY_IDS)
+    normalized_wordings = wordings if wordings else list(WORDING_VARIANTS)
     # Validate shard/shards/families/wordings up front
     try:
-        select_gb07_runs(families=families, wordings=wordings, shard=args.shard, shards=args.shards)
+        select_gb07_runs(
+            families=normalized_families,
+            wordings=normalized_wordings,
+            shard=args.shard,
+            shards=args.shards,
+        )
     except ValueError as exc:
         ap.error(str(exc))
-    args.parsed_families = families
-    args.parsed_wordings = wordings
+    args.parsed_families = normalized_families
+    args.parsed_wordings = normalized_wordings
     return args
 
 
@@ -425,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
     )
 
-    inprocess_ok = True
+    inproc: dict[str, Any] | None = None
     if not args.sidecar_only and "G04" in args.parsed_families and args.shard == 0:
         inproc = run_gb07_inprocess(
             product_root=args.product_root,
@@ -435,13 +463,23 @@ def main(argv: list[str] | None = None) -> int:
             expected_tree=args.expected_tree,
         )
         summary["inprocess"] = inproc
-        inprocess_ok = bool(inproc["passed"])
+
+    passed, exit_code = evaluate_run_result(
+        slot_count=int(summary.get("run_count", 0)),
+        passed_count=int(summary.get("passed_count", 0)),
+        divergence_count=int(summary.get("divergence_count", 0)),
+        wording_invariance_failures=int(summary.get("wording_invariance_failures", 0)),
+        inprocess=inproc,
+        dry_run=bool(summary.get("dry_run", args.dry_run)),
+    )
+    if inproc is not None:
+        summary["passed"] = passed
         (out_dir / "gb07-sidecar-summary.json").write_text(
             json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
         )
 
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if (summary["passed"] and inprocess_ok) else 1
+    return exit_code
 
 
 if __name__ == "__main__":

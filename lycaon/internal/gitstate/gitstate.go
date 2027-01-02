@@ -65,9 +65,20 @@ func Classify(prev, next State, reflog []RefLogEntry) []Transition {
 		return lifecycle
 	}
 	if prev.HeadCommit == next.HeadCommit {
-		return []Transition{classifyRefOnlyChange(prev, next, reflog)}
+		trimmed, ok := reflogAtNext(next, reflog)
+		if !ok {
+			trimmed = nil
+		}
+		return []Transition{classifyRefOnlyChange(prev, next, trimmed)}
 	}
-	explaining, found := explainingEntries(prev, reflog)
+	trimmed, ok := reflogAtNext(next, reflog)
+	if !ok {
+		return []Transition{{
+			Kind: api.SourceGitChangeUnknown, FromCommit: prev.HeadCommit,
+			ToCommit: next.HeadCommit, FromRef: prev.HeadRef, ToRef: next.HeadRef,
+		}}
+	}
+	explaining, found := explainingEntries(prev, trimmed)
 	if !found || len(explaining) == 0 {
 		return []Transition{{
 			Kind: api.SourceGitChangeUnknown, FromCommit: prev.HeadCommit,
@@ -120,6 +131,21 @@ func classifyRefOnlyChange(prev, next State, reflog []RefLogEntry) Transition {
 		out.Detail = detail
 	}
 	return out
+}
+
+// reflogAtNext drops reflog entries newer than next.HeadCommit so a reflog
+// read after a concurrent commit does not record future moves early. It
+// returns false when next.HeadCommit is non-empty and absent from the log.
+func reflogAtNext(next State, reflog []RefLogEntry) ([]RefLogEntry, bool) {
+	if next.HeadCommit == "" {
+		return reflog, true
+	}
+	for i, entry := range reflog {
+		if entry.Commit == next.HeadCommit {
+			return reflog[i:], true
+		}
+	}
+	return nil, false
 }
 
 // explainingEntries returns the reflog rows newer than prev's position. Each

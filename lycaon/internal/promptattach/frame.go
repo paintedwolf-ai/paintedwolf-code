@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/promptattach/attacherr"
 	"github.com/lycaon/lycaon/internal/promptattach/format"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // TruncationMarker formats the locked trailing truncation line.
@@ -45,11 +46,8 @@ func truncatePrefix(text string, maxBytes int) (prefix string, kept int, truncat
 	if len(text) <= maxBytes {
 		return text, len(text), false
 	}
-	kept = maxBytes
-	for kept > 0 && !utf8.RuneStart(text[kept]) {
-		kept--
-	}
-	return text[:kept], kept, true
+	prefix = runeclamp.CutBytes(text, maxBytes)
+	return prefix, len(prefix), true
 }
 
 // frameTextBlob reads only enough bytes for a UTF-8-safe preview.

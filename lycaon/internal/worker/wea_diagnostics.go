@@ -30,11 +30,8 @@ func observeCommittedPromotionWEA(in promoteFinishInput) bool {
 	sessionID := strings.TrimSpace(in.sessionID)
 
 	// Read settled changed-path proof from the owning worker record ONLY.
-	// Never fall back to in.landed (which would self-confirm).
+	// Never fall back to requested Files or in.landed.
 	rawChanged := task.TouchedPaths
-	if len(rawChanged) == 0 {
-		rawChanged = task.Files
-	}
 	proofIncomplete := len(rawChanged) == 0
 	truncated := len(rawChanged) > weaMaxDiagPaths || len(in.landed) > weaMaxDiagPaths
 

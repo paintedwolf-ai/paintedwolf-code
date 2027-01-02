@@ -17,7 +17,7 @@ from .conversation_gui import (
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
 from .providers.onboarding import first_credential_turn, reconnect_credential_turn
-from .records import CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, require_complete_capture, retain
 from .ui_adapter import add_keyless_provider_via_ui, remove_provider_via_ui
 from .workflow import accepted
 
@@ -230,6 +230,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                     finally:
                         observations_cleanup = remove_provider_via_ui(app, label)
                         observations['provider_ui_cleanup'] = observations_cleanup
+                    if not observations_cleanup:
+                        raise CaseFailed('installed app UI failed to remove temporary keyless provider')
                     keyed = fixtures.enter_context(ProviderFixture.gui(calls))
                     credential = first_credential_turn(app, keyed)
                 else:
@@ -264,8 +266,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                             raise ValueError('installed UI fixture provider cleanup was refused')
         finally:
             app.stop()
-        streams = app.streams()
         if credential is not None:
+            streams = require_complete_capture(app, 'installed onboarding app lost its bounded process capture')
             reconnect, second_streams = reconnect_credential_turn(binding, keyed, credential)
             observations.update({'credential_setup': credential, 'reconnect': reconnect})
             observations['sub_assertions'].update({
@@ -277,4 +279,6 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             status = 'passed'
             streams = {**{'first-' + k: v for k, v in streams.items()},
                        **{'second-' + k: v for k, v in second_streams.items()}}
+        else:
+            streams = app.streams()
     return retain(binding, capability, case, root, status, observations, streams)

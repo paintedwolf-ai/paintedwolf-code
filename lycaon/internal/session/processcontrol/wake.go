@@ -77,6 +77,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
 			UserIntentID: completion.UserIntentID, WorkflowRunID: completion.WorkflowRunID,
+			VerificationStart: toolsVerificationStart(completion.VerificationStart),
 		}, completion.FinishedAt)
 	}
 	digest := CommandCompletionDigest(completion)
@@ -372,10 +373,32 @@ func gitTransportLines(obs confine.Observation) string {
 	return b.String()
 }
 
+func toolsVerificationStart(start hostcmd.VerificationStartSnapshot) tools.VerificationStartSnapshot {
+	var rootGens map[string]uint64
+	if len(start.RootSourceGenerations) > 0 {
+		rootGens = make(map[string]uint64, len(start.RootSourceGenerations))
+		for k, v := range start.RootSourceGenerations {
+			rootGens[k] = v
+		}
+	}
+	var rootEpochs map[string]tools.WatchEpochSnapshot
+	if len(start.RootWatchEpochs) > 0 {
+		rootEpochs = make(map[string]tools.WatchEpochSnapshot, len(start.RootWatchEpochs))
+		for k, ep := range start.RootWatchEpochs {
+			rootEpochs[k] = tools.WatchEpochSnapshot{BootID: ep.BootID, Value: ep.Value}
+		}
+	}
+	return tools.VerificationStartSnapshot{
+		ScopeSourceGeneration: start.ScopeSourceGeneration,
+		RootSourceGenerations: rootGens,
+		RootWatchEpochs:       rootEpochs,
+	}
+}
+
 func truncateUTF8Head(value string, maxBytes int) string {
-	return runeclamp.ClampBytes(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytes(strings.ToValidUTF8(value, "�"), maxBytes)
 }
 
 func truncateUTF8Tail(value string, maxBytes int) string {
-	return runeclamp.ClampBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
+	return runeclamp.FitBytesTail(strings.ToValidUTF8(value, "�"), maxBytes)
 }

@@ -7,6 +7,7 @@ import {
   applyValueSuggestion,
   composeQueryWithProjectScope,
   formatLintMessage,
+  hasExplicitProjectScope,
   lintSearchQuery,
   phraseHintFor,
   insertTextAtFilterBoundary,
@@ -107,6 +108,8 @@ export function SearchQueryBar(props: Props) {
 
   const initialQuery = untrack(() => props.query, false);
   const [scoped, setScoped] = createSignal(projectScopeIsCurrent(initialQuery));
+  // Remember the prior scope when a typed explicit project filter temporarily overrides it.
+  let scopedBeforeExplicitProject: boolean | null = null;
   // Scope state is independent of transient filter text.
   let pendingPublishedQuery: string | undefined;
 
@@ -120,6 +123,7 @@ export function SearchQueryBar(props: Props) {
       pendingPublishedQuery = undefined;
       return;
     }
+    scopedBeforeExplicitProject = null;
     setScoped(projectScopeIsCurrent(published));
     const incoming = stripProjectScopeToken(published);
     // Untracked local text distinguishes external updates.
@@ -159,7 +163,19 @@ export function SearchQueryBar(props: Props) {
 
   const publishEditable = (raw: string, cursor?: number) => {
     setEditableQuery(raw);
-    publishQuery(composeQueryWithProjectScope(raw, scoped()));
+    let nextScoped = scoped();
+    if (hasExplicitProjectScope(raw)) {
+      if (nextScoped) {
+        scopedBeforeExplicitProject = true;
+        setScoped(false);
+        nextScoped = false;
+      }
+    } else if (scopedBeforeExplicitProject !== null) {
+      nextScoped = scopedBeforeExplicitProject;
+      scopedBeforeExplicitProject = null;
+      setScoped(nextScoped);
+    }
+    publishQuery(composeQueryWithProjectScope(raw, nextScoped));
     if (cursor != null) {
       queueMicrotask(() => {
         if (inputEl) {
@@ -193,9 +209,11 @@ export function SearchQueryBar(props: Props) {
   };
 
   const setScope = (next: "current" | "everything") => {
-    const isCurrent = next === "current";
-    setScoped(isCurrent);
-    publishQuery(rewriteProjectScope(props.query, next));
+    scopedBeforeExplicitProject = null;
+    const nextQuery = rewriteProjectScope(props.query, next);
+    setScoped(next === "current");
+    setEditableQuery(stripProjectScopeToken(nextQuery));
+    publishQuery(nextQuery);
     queueMicrotask(() => inputEl?.focus());
   };
 
@@ -206,9 +224,13 @@ export function SearchQueryBar(props: Props) {
     const editable = editableQuery();
 
     if (item.kind === "recent") {
+      scopedBeforeExplicitProject = null;
+      const explicitProject = hasExplicitProjectScope(item.query);
+      const nextScoped = explicitProject ? false : scoped();
       const recentEditable = stripProjectScopeToken(item.query);
+      if (explicitProject) setScoped(false);
       setEditableQuery(recentEditable);
-      publishQuery(composeQueryWithProjectScope(recentEditable, scoped()));
+      publishQuery(composeQueryWithProjectScope(recentEditable, nextScoped));
       setActiveSuggestion(0);
       queueMicrotask(() => inputEl?.focus());
       return;

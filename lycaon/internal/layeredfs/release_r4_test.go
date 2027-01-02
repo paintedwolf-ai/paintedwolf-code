@@ -89,6 +89,7 @@ func TestConcurrentSnapshotJournalAndRelease(t *testing.T) {
 
 	const workers = 8
 	const iterations = 10
+	started := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 	errCh := make(chan error, workers*iterations)
 
@@ -96,21 +97,28 @@ func TestConcurrentSnapshotJournalAndRelease(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			started <- struct{}{}
 			for i := 0; i < iterations; i++ {
-				if _, sErr := c.SnapshotJournal(); sErr != nil {
+				if _, sErr := c.SnapshotJournal(); sErr != nil && !errors.Is(sErr, ErrViewReleased) {
 					errCh <- sErr
 					return
 				}
 			}
 		}()
 	}
+	for w := 0; w < workers; w++ {
+		<-started
+	}
+
+	// Release concurrently with active SnapshotJournal calls so final journal publication
+	// is serialized against in-flight snapshots.
+	testutil.FailErr(t, "ReleaseView concurrent with snapshots", c.ReleaseView())
 	wg.Wait()
 	close(errCh)
 	for sErr := range errCh {
 		testutil.FailErr(t, "concurrent SnapshotJournal", sErr)
 	}
 
-	testutil.FailErr(t, "ReleaseView after concurrent snapshots", c.ReleaseView())
 	assertNoJournalTempFiles(t, filepath.Join(backingDir, "journal"))
 
 	snap := persistedJournal(t, c.cfg.BackingDir)

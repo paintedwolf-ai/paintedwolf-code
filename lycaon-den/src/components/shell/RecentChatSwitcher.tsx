@@ -1,10 +1,14 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { ATTENTION_CLASS_LABEL } from "../../attention/attention-model.ts";
 import {
   initialMruIndex,
   nextMruIndex,
   type MruEntry,
 } from "../../chat/session/mru-switcher-model.ts";
+import {
+  createOverlayScopeFocusTrap,
+  shellChromeInertTargets,
+} from "../../platform/interaction/modal-focus-trap.ts";
 
 export type RecentChatSwitcherProps = {
   /** Most-recently-visited first; index 0 is the chat currently in front. */
@@ -21,17 +25,56 @@ export type RecentChatSwitcherHandle = {
   cancel: () => void;
 };
 
-/** Hold-to-cycle switcher for recent chats. */
+/** Hold-to-cycle switcher for recent chats, falling back to clear-choice mode when no modifier is held. */
 export function RecentChatSwitcher(
   props: RecentChatSwitcherProps & { ref?: (handle: RecentChatSwitcherHandle) => void },
 ) {
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
+  const [holdToCommit, setHoldToCommit] = createSignal(false);
+  const openingModifiers = new Set<string>();
+  let dialogEl: HTMLDivElement | undefined;
+
+  // Track real Control/Meta key-down state regardless of whether opening came
+  // from keyboard dispatch, a native menu accelerator, or a click.
+  const heldModifiers = new Set<string>();
+  const onGlobalKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Control" || e.key === "Meta") {
+      heldModifiers.add(e.key);
+      return;
+    }
+    if (e.ctrlKey) heldModifiers.add("Control");
+    if (e.metaKey) heldModifiers.add("Meta");
+  };
+  const onGlobalKeyUp = (e: KeyboardEvent) => {
+    if (e.key === "Control" || e.key === "Meta") {
+      heldModifiers.delete(e.key);
+    }
+  };
+  const onGlobalBlur = () => {
+    heldModifiers.clear();
+  };
+  window.addEventListener("keydown", onGlobalKeyDown, true);
+  window.addEventListener("keyup", onGlobalKeyUp, true);
+  window.addEventListener("blur", onGlobalBlur);
+  onCleanup(() => {
+    window.removeEventListener("keydown", onGlobalKeyDown, true);
+    window.removeEventListener("keyup", onGlobalKeyUp, true);
+    window.removeEventListener("blur", onGlobalBlur);
+  });
+
+  const clearChoiceMode = () => open() && !holdToCommit();
 
   const close = () => {
     setOpen(false);
     setIndex(0);
+    setHoldToCommit(false);
+    openingModifiers.clear();
   };
+
+  createEffect(() => props.entries.length, (count) => {
+    if (count === 0 && untrack(open)) close();
+  });
 
   const commit = (at: number) => {
     if (!open()) return;
@@ -46,6 +89,9 @@ export function RecentChatSwitcher(
       const count = props.entries.length;
       if (count === 0) return;
       if (!open()) {
+        openingModifiers.clear();
+        for (const mod of heldModifiers) openingModifiers.add(mod);
+        setHoldToCommit(openingModifiers.size > 0);
         setIndex(initialMruIndex(count, direction));
         setOpen(true);
         return;
@@ -56,16 +102,60 @@ export function RecentChatSwitcher(
     cancel: close,
   });
 
+  createOverlayScopeFocusTrap(clearChoiceMode, () => dialogEl, {
+    autoFocus: false,
+    inertTarget: () => shellChromeInertTargets(),
+  });
+
+  createEffect(clearChoiceMode, (modal) => {
+    if (!modal) return;
+    const dialog = dialogEl;
+    queueMicrotask(() => {
+      if (clearChoiceMode() && dialog?.isConnected) dialog.focus();
+    });
+  }, { schedule: true });
+
   createEffect(open, (visible) => {
     if (!visible) return;
-    const onKeyUp = (e: KeyboardEvent) => {
-      // Releasing the opening modifier commits the selection.
-      if (e.key === "Control" || e.key === "Meta") commit(index());
+    const pressedModifiers = new Set<string>();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === "Control" || e.key === "Meta") && !e.repeat) {
+        pressedModifiers.add(e.key);
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        const count = props.entries.length;
+        if (count === 0) return;
+        setIndex((i) => nextMruIndex(i, count, e.key === "ArrowDown" ? 1 : -1));
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        commit(index());
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.key !== "Meta") return;
+      // Ignore modifiers pressed after the switcher opened.
+      if (pressedModifiers.delete(e.key)) return;
+      // Only releasing a modifier that was held when opening commits the selection.
+      if (holdToCommit() && openingModifiers.delete(e.key)) commit(index());
+    };
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     // Blur cancels gestures that cannot receive keyup.
     window.addEventListener("blur", close);
     return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", close);
     };
@@ -90,12 +180,23 @@ export function RecentChatSwitcher(
         {liveSelection()}
       </span>
       <Show when={open() && props.entries.length > 0}>
-        <div class="recent-switcher-backdrop" data-testid="recent-switcher-backdrop">
+        <div
+          class="recent-switcher-backdrop"
+          data-testid="recent-switcher-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) close();
+          }}
+        >
           <div
+            ref={(el) => {
+              dialogEl = el;
+            }}
             class="recent-switcher"
             role="dialog"
+            aria-modal={clearChoiceMode() ? "true" : undefined}
             aria-label="Recent chats"
             data-testid="recent-switcher"
+            tabindex="-1"
           >
             <ul class="recent-switcher__list">
               <For each={props.entries}>
@@ -134,7 +235,9 @@ export function RecentChatSwitcher(
               </For>
             </ul>
             <p class="recent-switcher__hint">
-              Hold and press again · release to open
+              {holdToCommit()
+                ? "Hold and press again · release to open"
+                : "Arrow keys or click · Enter to open · Esc to cancel"}
             </p>
           </div>
         </div>

@@ -3,12 +3,19 @@ package shell
 import (
 	"context"
 	"errors"
+
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 )
 
 const PageBytes = 4096
 const RootBytes = 64 << 20
 
 var ErrQuota = errors.New("workspace storage limit")
+
+// Quota is ErrQuota with the storage limit that was reached.
+func Quota(bound hardening.Bound, most int64) error {
+	return errors.Join(ErrQuota, &hardening.Limit{Bound: bound, Max: most})
+}
 
 // publish performs all page growth checks after recording the receipt. Read-
 // only bootstrap uses a private memory database, never a persistent callback.
@@ -28,7 +35,7 @@ func (s *workspaceStore) publish(ctx context.Context, ids []string, commit func(
 		return err
 	}
 	if page <= 0 || count <= 0 || count > RootBytes/page {
-		return ErrQuota
+		return Quota(hardening.BoundDatabase, RootBytes)
 	}
 	return s.in.Broker.Guard(ctx, ids, func() error { return l.Publish(ctx, page*count, commit) })
 }

@@ -1,8 +1,10 @@
 package surfacecatalog
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
@@ -94,6 +96,60 @@ no_folder_allowlist:
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), "carries only a floor") {
 		t.Fatalf("Load error = %v", err)
+	}
+}
+
+func TestCatalogFollowsASourceThatIsNotEmbedded(t *testing.T) {
+	bundled, err := Load()
+	testutil.FailErr(t, "load coordinator surfaces", err)
+	surface := func(id string) *fstest.MapFile {
+		return &fstest.MapFile{Mode: 0o644, Data: []byte(id + `:
+  mode_ref: test
+  turn_class: orchestration
+  exit: none
+  floor: [recall]
+no_folder_allowlist:
+  floor: [recall]
+`)}
+	}
+	path := config.CoordinatorSurface.String()
+	tree := fstest.MapFS{}
+	restore := config.UseFS(tree)
+	defer restore()
+	for _, id := range []string{"first", "edited_in_place"} {
+		tree[path] = surface(id)
+		staged, loadErr := Load()
+		testutil.FailErr(t, "load staged surfaces", loadErr)
+		if _, rowErr := staged.Surface(id); rowErr != nil {
+			t.Fatalf("staged catalog lacks %s: %v", id, rowErr)
+		}
+	}
+	restore()
+	again, err := Load()
+	testutil.FailErr(t, "reload coordinator surfaces", err)
+	if got, want := again.SurfaceIDs(), bundled.SurfaceIDs(); !slices.Equal(got, want) {
+		t.Fatalf("surfaces after restore = %v, want %v", got, want)
+	}
+}
+
+func TestCatalogRejectsDuplicateTrimmedSurfaceID(t *testing.T) {
+	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
+demo:
+  mode_ref: demo
+  turn_class: orchestration
+  exit: none
+  floor: [recall]
+"demo ":
+  mode_ref: demo
+  turn_class: orchestration
+  exit: none
+  floor: [recall]
+no_folder_allowlist:
+  floor: [recall]
+`})
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("Load error = %v, want duplicate surface id error", err)
 	}
 }
 

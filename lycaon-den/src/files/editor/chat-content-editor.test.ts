@@ -4,6 +4,7 @@ import type { ChatContentReference, ChatContentRow, ChatContentPage } from "../.
 import { createChatContentAccess, clearChatContentCache } from "../../chat/transcript/content/chat-content-reader.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { editorDisplayPrefs } from "../../components/source/editor/editor-display-prefs.ts";
+import { settleGeneration } from "../../components/source/editor/editor-settled-scroll.ts";
 import type { ChatReadingPlace } from "./chat-content-viewport.ts";
 import { ChatContentEditor } from "./chat-content-editor.ts";
 
@@ -38,6 +39,7 @@ describe("chat content navigation", () => {
     const entry = f.editor.reader.document.at(position);
     expect(entry?.slot.index).toBe(100);
     expect(position-entry!.from).toBe(4);
+    expect(f.editor.reader.view.scrollDOM.scrollLeft).toBe(0);
     expect(f.error).not.toHaveBeenCalled();
   });
 
@@ -83,9 +85,13 @@ it("materializes a retained handoff without moving the selection", async () => {
   const f = fixture({ target: { offset: 804, length: 0 }, offset: -1, left: 20 });
   expect(f.getRows.mock.calls[0]?.slice(3, 4)).toEqual([{ locate: 804 }]);
   const { reader } = f.editor;
+  const dispatchSpy = vi.spyOn(reader.view, "dispatch");
+  const beforeGeneration = settleGeneration(reader.view);
   const initial = reader.view.state.selection.main.head;
   f.finish();
   await vi.waitFor(() => expect(reader.document.rowAt("", 100)).toBeDefined());
+  await vi.waitFor(() => expect(settleGeneration(reader.view)).toBeGreaterThan(beforeGeneration));
+  expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ effects: expect.anything() }));
   expect(reader.view.state.selection.main.head).toBe(initial);
   expect(f.error).not.toHaveBeenCalled();
 });

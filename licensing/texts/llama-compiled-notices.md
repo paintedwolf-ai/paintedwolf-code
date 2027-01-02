@@ -1,6 +1,6 @@
 # Compiled generation dependencies
 
-Source: https://github.com/ggml-org/llama.cpp/tree/bc428e407a52bd3e21b5985cabeef57cdff9bc4a
+Source: https://github.com/ggml-org/llama.cpp/tree/{{pin:llama.cpp.revision}}
 
 ## licenses/LICENSE-jsonhpp
 

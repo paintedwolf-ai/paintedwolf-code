@@ -101,11 +101,17 @@ export function regionEntryTarget(
   return null;
 }
 
-export function focusRegionContainsActive(id: FocusRegionId): boolean {
-  const active = document.activeElement;
-  if (!(active instanceof Node)) return false;
+export function focusRegionContainsTarget(
+  id: FocusRegionId,
+  target: EventTarget | null | undefined,
+): boolean {
+  if (!(target instanceof Node)) return false;
   const el = regions[id].get();
-  return el != null && !residentInactive(el) && (active === el || el.contains(active));
+  return el != null && !residentInactive(el) && (target === el || el.contains(target));
+}
+
+export function focusRegionContainsActive(id: FocusRegionId): boolean {
+  return focusRegionContainsTarget(id, document.activeElement);
 }
 
 export function activeElementInFocusRegion(

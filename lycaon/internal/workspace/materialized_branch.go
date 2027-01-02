@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -130,11 +131,6 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		}
 		return nil, nil, err
 	}
-	if len(parents.Manifests) > 0 {
-		if err := services.recovery.OverlayParentChainOnMaterializedView(cv.Prepared, parents.Manifests); err != nil {
-			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
-		}
-	}
 	if err := adapter.BindCopiedGit(ctx, services.privateGit, cv.Prepared, binding.ID, binding.Root); err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
@@ -198,10 +194,11 @@ func newViewPublisher(cv *claim.ClaimedView, store *checkpoint.Store, services *
 // settleMaterializedBranchView releases a materialized view. Nothing else holds its state, so there
 // are no recorded writers or mount to settle first.
 func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) error {
-	if err := view.services.coordinator.ReleaseWorkerView(ctx, view.viewID, view.services.retention); err != nil {
+	receipt, err := view.release(ctx)
+	if err != nil {
 		return err
 	}
-	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
+	return view.services.recovery.ForgetReleasedView(view.workerID, receipt)
 }
 
 func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
@@ -585,6 +582,18 @@ func materializedChanges(ctx context.Context, stateRoot, branchRoot string, use 
 	return changed, true, nil
 }
 
+// holdsOnlySpecials reports a folder that no changed path below it implies. Sockets and pipes do not:
+// nothing of them is kept.
+func holdsOnlySpecials(folder string) (bool, error) {
+	children, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return false, err
+	}
+	return !slices.ContainsFunc(children, func(child os.DirEntry) bool {
+		return !layeredfs.KindFromMode(child.Type()).IsSpecial()
+	}), nil
+}
+
 func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot string) (_ []recovery.ChangedWorkingFile, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, nil)
 	if err != nil {
@@ -595,7 +604,7 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 	}
 	defer view.close(ctx, &err)
 	reader := adapter.NewEagerCopyAdapter()
-	changed, _, err := reader.ChangedPaths(ctx, view.ViewID)
+	changed, stats, err := reader.ChangedPaths(ctx, view.ViewID)
 	if err != nil {
 		return nil, err
 	}
@@ -610,9 +619,12 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 		if err != nil {
 			return nil, err
 		}
-		// A directory has no bytes to keep; its changed children are entries themselves.
 		if info != nil && info.IsDir() {
-			continue
+			if bare, err := holdsOnlySpecials(abs); err != nil {
+				return nil, err
+			} else if !bare {
+				continue
+			}
 		}
 		if info == nil && reader.IsDirectoryBase(view.ViewID, qp) {
 			continue
@@ -622,6 +634,12 @@ func materializedChangedWorkingFiles(ctx context.Context, stateRoot, branchRoot 
 			file.Source = abs
 		}
 		out = append(out, file)
+	}
+	for _, qp := range stats.Specials {
+		// One that replaced a file is in the changed paths already, as a deletion.
+		if !slices.Contains(changed, qp) {
+			out = append(out, recovery.ChangedWorkingFile{Path: qp, Source: filepath.Join(workspaces[qp.RootID], filepath.FromSlash(qp.Rel))})
+		}
 	}
 	return out, nil
 }

@@ -92,6 +92,9 @@ def run_gb03_v02_inprocess(
     total = 0
     passed_count = 0
     divergences: list[dict[str, Any]] = []
+    seen_indices: set[int] = set()
+    duplicate_indices: list[int] = []
+    unexpected_records: list[dict[str, Any]] = []
     if results_path.is_file():
         with results_path.open("r", encoding="utf-8") as f:
             for line in f:
@@ -100,10 +103,30 @@ def run_gb03_v02_inprocess(
                     continue
                 rec = json.loads(line)
                 total += 1
-                if rec.get("passed"):
+                rec_seed = rec.get("base_seed")
+                rec_idx = rec.get("instance_index")
+                valid_identity = (
+                    rec_seed == base_seed
+                    and type(rec_idx) is int
+                    and 0 <= rec_idx < count
+                )
+                if not valid_identity:
+                    unexpected_records.append(rec)
+                elif rec_idx in seen_indices:
+                    duplicate_indices.append(rec_idx)
+                else:
+                    seen_indices.add(rec_idx)
+                if rec.get("passed") is True:
                     passed_count += 1
                 else:
                     divergences.append(rec)
+
+    missing_indices = sorted(set(range(count)) - seen_indices)
+    exact_coverage = (
+        not missing_indices
+        and not duplicate_indices
+        and not unexpected_records
+    )
 
     with divergences_path.open("w", encoding="utf-8") as f:
         for d in divergences:
@@ -123,8 +146,16 @@ def run_gb03_v02_inprocess(
         "executed_instances": total,
         "passed_instances": passed_count,
         "divergence_count": len(divergences),
+        "missing_indices": missing_indices[:10],
+        "duplicate_indices": duplicate_indices[:10],
+        "unexpected_record_count": len(unexpected_records),
         "sample_divergences": divergences[:10],
-        "passed": result["returncode"] == 0 and total == count and len(divergences) == 0,
+        "passed": (
+            result["returncode"] == 0
+            and total == count
+            and exact_coverage
+            and len(divergences) == 0
+        ),
     }
     (out_dir / f"gb03-v02-inprocess-summary-{base_seed}.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
@@ -152,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_tree=args.expected_tree,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["go_test_returncode"] == 0 and summary["executed_instances"] == args.count else 1
+    return 0 if summary["passed"] else 1
 
 
 if __name__ == "__main__":

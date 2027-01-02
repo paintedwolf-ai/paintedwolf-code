@@ -28,6 +28,7 @@ class _StubState:
         self.status_polls = 0
         self.attach_calls = 0
         self.requests: list[tuple[str, str]] = []
+        self.confirmed_digest = ""
 
 
 def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]:
@@ -58,6 +59,16 @@ def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]
                 if state.mode == "post_405":
                     self._send_json(405, {"error": "method_not_allowed"})
                     return
+                if state.mode == "post_drop":
+                    self.connection.close()
+                    return
+                if state.mode == "post_200":
+                    self._send_json(200, {"operation_id": op_id, "project_state": "removing"})
+                    return
+                if state.mode in ("absent", "post_404_lingering"):
+                    self._send_json(404, {"error": "project_not_found"})
+                    return
+                state.confirmed_digest = body.get("dependents_digest", "")
                 self._send_json(202, {"operation_id": op_id, "project_state": "removing"})
                 return
             self._send_json(404, {"error": "not_found"})
@@ -70,8 +81,18 @@ def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]
                 if state.mode == "false_status_404":
                     self._send_json(404, {"error": "operation_not_found"})
                     return
+                if state.mode == "failed":
+                    self._send_json(200, {"operation_id": op_id, "project_state": "failed"})
+                    return
+                if state.mode == "other_operation":
+                    self._send_json(200, {"operation_id": "another", "project_state": "deleted"})
+                    return
                 if state.mode == "never_completes":
                     self._send_json(200, {"operation_id": op_id, "project_state": "removing"})
+                    return
+                if state.mode == "open_document" and state.confirmed_digest != "digest-1":
+                    self._send_json(200, {"operation_id": op_id, "project_state": "retained",
+                                          "failure_code": "root_busy", "dependents_digest": "digest-1"})
                     return
                 if state.status_polls == 1:
                     self._send_json(200, {"operation_id": op_id, "project_state": "removing"})
@@ -89,7 +110,7 @@ def _start_stub_server(mode: str) -> tuple[ThreadingHTTPServer, _StubState, str]
                 if state.mode == "final_get_drop":
                     self.connection.close()
                     return
-                if state.mode == "lingering_200":
+                if state.mode in ("lingering_200", "post_404_lingering"):
                     self._send_json(200, {"id": "proj-1", "state": "active"})
                     return
                 self._send_json(404, {"error": "project_not_found"})
@@ -136,6 +157,31 @@ class TestCF05CleanupGuard(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_unproven_removal_fails_and_blocks_reuse(self) -> None:
+        for mode in ("post_405", "post_drop", "post_200", "post_404_lingering", "failed", "other_operation"):
+            with self.subTest(mode=mode):
+                srv, _, url = _start_stub_server(mode)
+                try:
+                    client = CF05SidecarClient(url, "tok")
+                    with self.assertRaises(ProjectCleanupError):
+                        client.delete_project("proj-1", timeout_s=2.0)
+                    with self.assertRaises(ProjectCleanupError):
+                        client.ensure_clean()
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+
+    def test_project_that_is_already_gone_counts_only_after_a_separate_read(self) -> None:
+        srv, state, url = _start_stub_server("absent")
+        try:
+            client = CF05SidecarClient(url, "tok")
+            self.assertEqual(client.delete_project("proj-1")["cleanup_status"], "already_absent_verified_404")
+            self.assertEqual(state.requests[-1], ("GET", "/v1/projects/proj-1"))
+            client.ensure_clean()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_never_completing_removal_fails_and_blocks_reuse(self) -> None:
         srv, state, url = _start_stub_server("never_completes")
         try:
@@ -146,6 +192,16 @@ class TestCF05CleanupGuard(unittest.TestCase):
             with self.assertRaises(ProjectCleanupError):
                 client.ensure_clean()
             self.assertEqual(state.attach_calls, 0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_project_with_an_open_document_is_removed_after_the_refusal(self) -> None:
+        srv, _, url = _start_stub_server("open_document")
+        try:
+            client = CF05SidecarClient(url, "tok")
+            self.assertEqual(client.delete_project("proj-1")["cleanup_status"], "deleted_verified_404")
+            client.ensure_clean()
         finally:
             srv.shutdown()
             srv.server_close()

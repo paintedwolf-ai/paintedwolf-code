@@ -115,14 +115,22 @@ export function secretSpanAt(
   return best;
 }
 
-/** Other spans in this buffer whose evidence identity matches. */
+/** Other spans in this buffer whose evidence identity or unmarked buffer text matches. */
 export function siblingSecretSpans(
   marks: readonly SecretSpanMark[],
   target: SecretSpanMark,
+  doc: Text,
 ): SecretSpanMark[] {
-  const key = target.reference || `${target.ruleId}\u0000${target.shape}`;
-  return marks.filter((mark) => {
-    if (mark === target) return false;
-    return (mark.reference || `${mark.ruleId}\u0000${mark.shape}`) === key;
-  });
+  if (target.reference) {
+    return marks.filter(
+      (mark) => mark !== target && mark.reference === target.reference,
+    );
+  }
+  const targetText = doc.sliceString(target.from, target.to);
+  return marks.filter(
+    (mark) =>
+      mark !== target &&
+      !mark.reference &&
+      doc.sliceString(mark.from, mark.to) === targetText,
+  );
 }

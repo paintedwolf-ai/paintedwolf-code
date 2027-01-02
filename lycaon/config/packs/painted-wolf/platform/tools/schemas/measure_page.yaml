@@ -27,10 +27,10 @@ schema:
       type: string
       description: >-
         Loopback http(s) URL of a running app (127.0.0.1 / localhost / ::1 only). For
-        agent-started servers, pass process_handle from command background:true. Not file://.
+        agent-started servers, pass process_handle from a background command (trailing `&`). Not file://.
     process_handle:
       type: string
-      description: Optional bgprocess handle from command background:true. When set, the handle must still be running in this session.
+      description: Optional bgprocess handle from a background command (trailing `&`). When set, the handle must still be running in this session.
     selectors:
       type: array
       description: >-

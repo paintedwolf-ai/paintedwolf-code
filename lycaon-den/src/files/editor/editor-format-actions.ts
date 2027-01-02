@@ -47,15 +47,20 @@ export function createEditorFormatActions(options: Pick<FilesEditorScope, "proje
   };
 
   const indentMenuItems = (): ContextMenuItem[] => {
+    const originProjectId = options.projectId();
+    const originBufferKey = options.buffer().key;
+    const isOriginCurrent = () =>
+      options.projectId() === originProjectId && options.buffer().key === originBufferKey;
     const current = effectiveIndent(options.buffer());
     return [
       ...indentChoices().map((choice) => (bindContextAction({
         label: indentChipLabel(choice),
         testId: `files-indent-${choice.style}-${choice.width}`,
         onSelect: () => {
+          if (!isOriginCurrent()) return;
           setFilesBufferIndentOverride(
-            options.projectId(),
-            options.buffer().key,
+            originProjectId,
+            originBufferKey,
             choice,
           );
         },
@@ -65,6 +70,7 @@ export function createEditorFormatActions(options: Pick<FilesEditorScope, "proje
         testId: "files-indent-convert-spaces",
         disabled: !options.editable(),
         onSelect: () => {
+          if (!isOriginCurrent()) return;
           convertBufferIndent({ style: "spaces", width: current.width });
         },
       }),
@@ -72,6 +78,7 @@ export function createEditorFormatActions(options: Pick<FilesEditorScope, "proje
         testId: "files-indent-convert-tabs",
         disabled: !options.editable(),
         onSelect: () => {
+          if (!isOriginCurrent()) return;
           convertBufferIndent({ style: "tabs", width: current.width });
         },
       }),

@@ -16,9 +16,6 @@ func getPointer(doc any, pointer string) (any, error) {
 	if !strings.HasPrefix(pointer, "/") {
 		return nil, fmt.Errorf("JSON Pointer must start with /: %q", pointer)
 	}
-	if pointer == "/" {
-		return doc, nil
-	}
 	cur := doc
 	for _, raw := range strings.Split(pointer[1:], "/") {
 		part := unescapePointerToken(raw)
@@ -87,34 +84,80 @@ func coerceField(spec FieldSpec, raw any) (any, error) {
 }
 
 func rawAsString(raw any) (string, bool) {
-	switch v := raw.(type) {
-	case string:
-		return v, true
-	case json.Number:
-		return v.String(), true
-	default:
-		return "", false
-	}
+	s, ok := raw.(string)
+	return s, ok
 }
 
 func rawAsInt(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case float64:
-		if v != float64(int64(v)) {
-			return 0, false
-		}
-		return int64(v), true
-	case int:
-		return int64(v), true
-	case int64:
-		return v, true
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil {
-			return 0, false
-		}
-		return n, true
-	default:
+	n, ok := raw.(json.Number)
+	if !ok {
 		return 0, false
 	}
+	return parseJSONWholeInt64(n.String())
+}
+
+func parseJSONWholeInt64(raw string) (int64, bool) {
+	if raw == "" {
+		return 0, false
+	}
+	neg := false
+	s := raw
+	if s[0] == '-' {
+		neg = true
+		s = s[1:]
+		if s == "" {
+			return 0, false
+		}
+	}
+	mantissa := s
+	var exp int64
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		expStr := s[idx+1:]
+		parsedExp, err := strconv.ParseInt(expStr, 10, 64)
+		if err != nil {
+			if allJSONZeros(mantissa) {
+				return 0, true
+			}
+			return 0, false
+		}
+		exp = parsedExp
+	}
+	intPart, fracPart, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(intPart+fracPart, "0")
+	if digits == "" {
+		return 0, true
+	}
+	scale := exp - int64(len(fracPart))
+	for len(digits) > 0 && digits[len(digits)-1] == '0' {
+		digits = digits[:len(digits)-1]
+		scale++
+	}
+	if scale < 0 || scale > 19 || int64(len(digits))+scale > 19 {
+		return 0, false
+	}
+	whole := digits + strings.Repeat("0", int(scale))
+	if neg {
+		whole = "-" + whole
+	}
+	n, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func allJSONZeros(mantissa string) bool {
+	hasDigit := false
+	for i := 0; i < len(mantissa); i++ {
+		c := mantissa[i]
+		if c == '.' {
+			continue
+		}
+		if c != '0' {
+			return false
+		}
+		hasDigit = true
+	}
+	return hasDigit
 }

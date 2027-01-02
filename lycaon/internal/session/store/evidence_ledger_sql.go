@@ -26,14 +26,15 @@ type storedLineRangesPayload struct {
 	URLsShown      []string                  `json:"urls_shown,omitempty"`
 	GrepLines      map[string]map[int]string `json:"grep_lines,omitempty"`
 	PathTiers      map[string]string         `json:"path_tiers,omitempty"`
-	// PathRoots maps path keys to attached root IDs; empty values are unrooted.
-	PathRoots        map[string]string `json:"path_roots,omitempty"`
-	Surface          string            `json:"surface,omitempty"`
-	ArtifactID       string            `json:"artifact_id,omitempty"`
-	FrameIndex       int               `json:"frame_index,omitempty"`
-	UntrustedContent bool              `json:"untrusted_content,omitempty"`
-	ExternalCustody  bool              `json:"external_custody,omitempty"`
-	CustodySeq       int               `json:"custody_seq,omitempty"`
+	// PathRoots maps path keys to the attached root IDs they were seen under; an
+	// empty ID is unrooted.
+	PathRoots        map[string][]string `json:"path_roots,omitempty"`
+	Surface          string              `json:"surface,omitempty"`
+	ArtifactID       string              `json:"artifact_id,omitempty"`
+	FrameIndex       int                 `json:"frame_index,omitempty"`
+	UntrustedContent bool                `json:"untrusted_content,omitempty"`
+	ExternalCustody  bool                `json:"external_custody,omitempty"`
+	CustodySeq       int                 `json:"custody_seq,omitempty"`
 }
 
 func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {

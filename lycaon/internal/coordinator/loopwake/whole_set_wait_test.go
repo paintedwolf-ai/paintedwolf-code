@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,7 @@ type wholeSetHarness struct {
 	onRead      func(attempt int)
 	readCount   int
 	resumes     []WaitDelivery
+	admitErrs   []error
 	resumeCh    chan WaitDelivery
 	failureCh   chan RecoveredWaitFailure
 	promptCount atomic.Int32
@@ -86,12 +88,22 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		return h.reading, h.readErr
 	}
 	deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		if delivery.Admitted == nil {
+			err := errors.New("missing Admitted callback on WaitDelivery")
+			h.mu.Lock()
+			h.admitErrs = append(h.admitErrs, err)
+			h.mu.Unlock()
+			return nil, err
+		}
+		if err := delivery.Admitted(); err != nil {
+			h.mu.Lock()
+			h.admitErrs = append(h.admitErrs, err)
+			h.mu.Unlock()
+			return nil, err
+		}
 		h.mu.Lock()
 		h.resumes = append(h.resumes, delivery)
 		h.mu.Unlock()
-		if delivery.Admitted != nil {
-			_ = delivery.Admitted()
-		}
 		h.resumeCh <- delivery
 		return &promptresult.Result{}, nil
 	}
@@ -432,6 +444,50 @@ func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
 	})
 }
 
+// A request can show the last result before its delivery is acknowledged. The
+// acknowledgement still ends a wait for the whole set, and only then.
+func TestShownResultStillEndsWholeSetWait(t *testing.T) {
+	h := newWholeSetHarness(t, "parent-shown-before-delivery")
+	h.deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
+	h.loop.SetDeps(h.deps)
+	first := idleWorkerReading(h.sessionID, "w1", "job-1", "complete")
+	reading := workeroutcomes.ParentReading{
+		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: h.bumpGen(), Known: true,
+		Workers:             []workeroutcomes.WorkerReading{first, parkedWorkerReading(h.sessionID, "w2", "job-2")},
+		PendingDeliveryJobs: []string{"job-1"},
+	}
+	h.setReading(reading, nil)
+	res, err := h.callWait(map[string]any{
+		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+		"timeout_ms": 60000,
+	})
+	testutil.FailErr(t, "arm lease", err)
+	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-1")
+	active, armed, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
+	testutil.FailErr(t, "read wait beside a running worker", err)
+	if !armed || active.ID != res.LeaseID {
+		t.Fatalf("wait ended while job-2 was running: armed=%v lease=%q", armed, active.ID)
+	}
+
+	reading.Generation = h.bumpGen()
+	reading.Workers = []workeroutcomes.WorkerReading{first, idleWorkerReading(h.sessionID, "w2", "job-2", "complete")}
+	reading.PendingDeliveryJobs = []string{"job-2"}
+	h.setReading(reading, nil)
+	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-2")
+	resumed := func() int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.resumes)
+	}
+	testutil.WaitFor(t, "the finished set ends the wait", func() bool { return resumed() > 0 })
+	h.loop.Turns.WaitForAsyncTurns(t.Context())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.resumes) != 1 || h.resumes[0].Condition.Kind != string(WaitTriggerAllWorkersIdle) {
+		t.Fatalf("resumes = %+v, want one for the finished set", h.resumes)
+	}
+}
+
 func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 	t.Run("parked_worker_keeps_recovered_lease_armed", func(t *testing.T) {
 		h := newWholeSetHarness(t, "parent-rec-parked")
@@ -475,13 +531,28 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		testutil.FailErr(t, "Arm", err)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		select {
-		case delivery := <-h.resumeCh:
-			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
-				t.Fatalf("unexpected recovery delivery: %+v", delivery)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for recovered whole-set delivery")
+		delivery := testutil.Receive(t, "recovered whole-set delivery", h.resumeCh)
+		if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+			t.Fatalf("unexpected recovery delivery: %+v", delivery)
+		}
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		admitErrs := append([]error(nil), h.admitErrs...)
+		h.mu.Unlock()
+		if len(admitErrs) != 0 {
+			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
+		}
+		if pending, err := h.awaitDB.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
+			t.Fatalf("acknowledged delivery is still pending: %+v err=%v", pending, err)
+		}
+		// Repeat recovery must not replay an already acknowledged delivery.
+		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 1 {
+			t.Fatalf("resumes after repeat recovery = %d, want 1", gotResumes)
 		}
 	})
 }
@@ -505,22 +576,31 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			}
 		}
 		h.mu.Unlock()
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-		select {
-		case delivery := <-h.resumeCh:
-			if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
-				t.Fatalf("unexpected recovery delivery: %+v", delivery)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for bounded recheck to settle recovered all_workers_idle lease")
+		delivery := testutil.Receive(t, "bounded recheck delivery", h.resumeCh)
+		if delivery.LeaseID != lease.ID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
+			t.Fatalf("unexpected recovery delivery: %+v", delivery)
+		}
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		admitErrs := append([]error(nil), h.admitErrs...)
+		h.mu.Unlock()
+		if len(admitErrs) != 0 {
+			t.Fatalf("delivery admission errors = %v, want none", admitErrs)
+		}
+		if pending, err := h.awaitDB.PendingAgentResumes(t.Context()); err != nil || len(pending) != 0 {
+			t.Fatalf("acknowledged delivery is still pending: %+v err=%v", pending, err)
+		}
+		// Durable acknowledgment must prevent duplicate replay on repeat recovery.
+		testutil.FailErr(t, "repeat RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		h.loop.Turns.WaitForAsyncTurns(t.Context())
+		h.mu.Lock()
+		gotResumes := len(h.resumes)
+		h.mu.Unlock()
+		if gotResumes != 1 {
+			t.Fatalf("resumes after repeat recovery = %d, want 1", gotResumes)
 		}
 	})
 
@@ -529,13 +609,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
 		unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "db busy"}
 		h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		select {
@@ -596,13 +670,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			}
 		}
 		h.mu.Unlock()
-		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
-			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-			Deadline:   time.Now().UTC().Add(10 * time.Minute),
-			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait",
-		})
-		testutil.FailErr(t, "Arm", err)
+		lease := h.armWholeSetWait(t)
 
 		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
 		select {
@@ -640,6 +708,19 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			t.Fatalf("WholeSetWait reads = %d, want 0 for unrelated timer lease", reads)
 		}
 	})
+}
+
+// armWholeSetWait arms a wait for every worker of the session.
+func (h *wholeSetHarness) armWholeSetWait(t *testing.T) awaitstore.Lease {
+	t.Helper()
+	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
+		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		Reason:     "wait",
+	})
+	testutil.FailErr(t, "Arm", err)
+	return lease
 }
 
 func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {

@@ -1,10 +1,17 @@
 package mcp_test
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestQualifiedToolNameFoldsProviderIllegalRunes(t *testing.T) {
@@ -46,10 +53,26 @@ func TestQualifiedToolNameFitsProviderLimit(t *testing.T) {
 }
 
 func TestQualifiedToolNameSharesPrefixWithCatalog(t *testing.T) {
-	name := mcp.QualifiedToolName("my-server", "intel.search")
+	conn := &mcptest.Connector{
+		Tools: map[string][]*sdkmcp.Tool{
+			"my-server": {{Name: "intel.search", Description: "search"}},
+		},
+	}
+	reg := newTestRegistry(t, conn, "my-server")
+	reg.Tools.SetToolRegistry(tools.NewDefaultRegistry())
+	testutil.FailErr(t, "SetProviderEnabled", reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, "my-server", true, ""))
+	testutil.FailErr(t, "SyncTools", reg.Tools.SyncTools(context.Background()))
+
+	registered := reg.Catalog.RegisteredMCPTools()
+	wantName := mcp.QualifiedToolName("my-server", "intel.search")
+	if !slices.Contains(registered, wantName) {
+		t.Fatalf("catalog registered tools = %v, want %q", registered, wantName)
+	}
 	prefix := mcp.ProviderPrefix("my-server")
-	if !strings.HasPrefix(name, prefix) {
-		t.Fatalf("qualified %q must start with catalog prefix %q", name, prefix)
+	for _, toolName := range registered {
+		if !strings.HasPrefix(toolName, prefix) {
+			t.Fatalf("catalog registered tool %q does not start with provider prefix %q", toolName, prefix)
+		}
 	}
 }
 

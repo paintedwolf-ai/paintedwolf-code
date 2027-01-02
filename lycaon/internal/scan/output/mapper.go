@@ -146,7 +146,7 @@ func (p mapJSONParser) mapItem(item any) (api.SecurityFinding, bool) {
 	}
 	loc := api.SecurityFindingLocation{}
 	if p.mapper.Fields.URI != "" {
-		loc.URI = strings.TrimSpace(pointerString(item, p.mapper.Fields.URI))
+		loc.URI = pointerString(item, p.mapper.Fields.URI)
 	}
 	if p.mapper.Fields.StartLine != "" {
 		if line, ok := pointerInt(item, p.mapper.Fields.StartLine); ok && line > 0 {

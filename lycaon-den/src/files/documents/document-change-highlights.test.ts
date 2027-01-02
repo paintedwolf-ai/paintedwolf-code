@@ -92,6 +92,16 @@ describe("landed lines", () => {
     expect(lines.slice(-300)).toEqual(Array.from({ length: 300 }, (_, index) => index + 301));
     expect(lines.filter((line) => line <= 300)).toHaveLength(LANDED_LINES_MAX - 300);
   });
+
+  it("marks only the inserted lines when whole lines are inserted", () => {
+    let state = EditorState.create({ doc: text(5), extensions: documentChangeHighlights });
+    state = remote(state, { from: state.doc.line(3).from, insert: "inserted\n" });
+    expect(tinted(state)).toEqual([3]);
+
+    let multi = EditorState.create({ doc: text(5), extensions: documentChangeHighlights });
+    multi = remote(multi, { from: multi.doc.line(2).from, insert: "first\nsecond\n" });
+    expect(tinted(multi)).toEqual([2, 3]);
+  });
 });
 
 describe("landed line expiry", () => {

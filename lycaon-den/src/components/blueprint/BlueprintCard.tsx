@@ -2,7 +2,10 @@ import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import {
   blueprintIsTitleOnly,
   blueprintPreviewSource,
+  revealInvisibleBlueprintChars,
 } from "../../blueprint/blueprint-workspace-modal.ts";
+import type { BlueprintTask, BlueprintTasksError } from "../../api/types.ts";
+import { BlueprintTasksPanel } from "./BlueprintTasksPanel.tsx";
 import {
   BLUEPRINT_CARD_COPY,
   blueprintCardDecision,
@@ -25,6 +28,10 @@ type Props = {
   view: BlueprintInlineCardView;
   blueprintName: string | null;
   content: string | null;
+  displayContent?: string | null;
+  tasks?: readonly BlueprintTask[] | null;
+  tasksError?: BlueprintTasksError | null;
+  tasksMissing?: boolean;
   loading: boolean;
   warning: string | null;
   choiceTransitions?: readonly BlueprintChoiceTransition[];
@@ -32,6 +39,7 @@ type Props = {
   /** Opens the full-screen blueprint workspace. */
   onOpen: () => void;
   onApprove?: () => void;
+  onRetry?: () => void;
   onReject?: () => void;
   onChoiceTransition?: (transitionId: string) => void;
   projectId?: string;
@@ -54,6 +62,26 @@ export function BlueprintCard(props: Props) {
     setReviseText("");
   });
 
+  // A refresh can replace the text without changing the transcript revision.
+  // Record it only after an expanded render, so folding it later remains safe.
+  const [shownContent, setShownContent] = createSignal<string | null>(null);
+  createEffect(
+    () => ({
+      content: props.view.showActions && !props.loading ? props.content : null,
+      open: expanded(),
+      shown: shownContent(),
+    }),
+    ({ content, open, shown }) => {
+      if (content === null || content === shown) return;
+      if (open) setShownContent(content);
+      else setExpanded(true);
+    },
+  );
+  const canApprove = () =>
+    props.view.canApprove && !props.loading && props.onApprove &&
+    !props.tasksError && !props.tasksMissing &&
+    props.content !== null && props.content === shownContent();
+
   const submitRevision = () => {
     const text = reviseText().trim();
     if (!text) return;
@@ -66,9 +94,16 @@ export function BlueprintCard(props: Props) {
     setExpanded((open) => !open);
   };
 
-  // Title-only blueprints have no expandable body.
+  const previewText = () => props.displayContent ?? props.content ?? "";
+
+  // Title-only blueprints without a task list or server-stripped tasks block have no expandable body.
   const hasBody = () =>
-    props.loading || !blueprintIsTitleOnly(props.content ?? "");
+    props.loading ||
+    !blueprintIsTitleOnly(previewText(), props.blueprintName) ||
+    Boolean(props.tasksError) ||
+    Boolean(props.tasksMissing) ||
+    Boolean(props.tasks?.some((task) => !task.default)) ||
+    (props.displayContent != null && props.content != null && props.displayContent !== props.content);
 
   return (
     <article
@@ -87,7 +122,9 @@ export function BlueprintCard(props: Props) {
     >
       <header class="den-blueprint-inline-card__head">
         <div class="den-blueprint-inline-card__title-row">
-          <h3 class="den-blueprint-inline-card__title">{props.blueprintName ?? "Blueprint"}</h3>
+          <h3 class="den-blueprint-inline-card__title">
+            {revealInvisibleBlueprintChars(props.blueprintName ?? "Blueprint")}
+          </h3>
         </div>
         <Show when={hasBody()}>
           <button
@@ -109,10 +146,18 @@ export function BlueprintCard(props: Props) {
           <Show
             when={props.loading}
             fallback={
-              <MarkdownBody
-                source={blueprintPreviewSource(props.content ?? "")}
-                projectId={props.projectId}
-              />
+              <>
+                <MarkdownBody
+                  source={blueprintPreviewSource(previewText())}
+                  projectId={props.projectId}
+                  literalHtml="all"
+                />
+                <BlueprintTasksPanel
+                  tasks={props.tasks}
+                  tasksError={props.tasksError}
+                  tasksMissing={props.tasksMissing}
+                />
+              </>
             }
           >
             <p class="den-blueprint-inline-card__loading">Loading blueprint…</p>
@@ -120,6 +165,16 @@ export function BlueprintCard(props: Props) {
         </Scrollport>
       </Show>
 
+      <Show when={props.onRetry} keyed>
+        {(retry) => (
+          <p class="den-blueprint-inline-card__warn" role="alert">
+            Could not load the current blueprint.{" "}
+            <DenButton variant="link" data-testid="blueprint-retry" onClick={() => retry()}>
+              Retry
+            </DenButton>
+          </p>
+        )}
+      </Show>
       <Show when={props.warning}>
         {(text) => (
           <p class="den-blueprint-inline-card__warn" role="status" data-testid="blueprint-card-warning">
@@ -208,8 +263,10 @@ export function BlueprintCard(props: Props) {
               <DenButton
                 variant="primary"
                 data-testid="blueprint-approve"
-                disabled={!props.view.canApprove}
-                onClick={() => props.onApprove?.()}
+                disabled={!canApprove()}
+                onClick={() => {
+                  if (canApprove()) props.onApprove?.();
+                }}
               >
                 {BLUEPRINT_CARD_COPY.approve}
               </DenButton>

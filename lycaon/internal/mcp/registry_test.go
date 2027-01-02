@@ -85,6 +85,7 @@ func TestMCPCircuitBreakerOpensOnFailures(t *testing.T) {
 	conn := &mcptest.Connector{
 		Tools:   map[string][]*sdkmcp.Tool{"svca": {{Name: "do", Description: "do"}}},
 		CallErr: map[string]error{"svca": context.Canceled},
+		Calls:   map[string]map[string]int{},
 	}
 	reg := newTestRegistry(t, conn, "svca")
 	if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, "svca", true, ""); err != nil {
@@ -93,9 +94,17 @@ func TestMCPCircuitBreakerOpensOnFailures(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		_, _ = reg.Calls.CallTool(context.Background(), mcp.CallScope{}, "svca", "do", nil)
 	}
+	beforeCalls := conn.Calls["svca"]["do"]
+	if beforeCalls == 0 {
+		t.Fatal("initial failing calls never reached the server")
+	}
 	_, err := reg.Calls.CallTool(context.Background(), mcp.CallScope{}, "svca", "do", nil)
-	if err == nil {
-		t.Fatal("expected breaker open error")
+	tr := toolrejection.AsToolReject(err)
+	if tr == nil || tr.Code != policycode.McpTransportUnavailable {
+		t.Fatalf("post-open err = %v, want ToolReject %s", err, policycode.McpTransportUnavailable)
+	}
+	if afterCalls := conn.Calls["svca"]["do"]; afterCalls != beforeCalls {
+		t.Fatalf("open circuit breaker still dispatched to server: calls %d -> %d", beforeCalls, afterCalls)
 	}
 }
 

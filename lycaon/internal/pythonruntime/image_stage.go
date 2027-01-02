@@ -381,3 +381,77 @@ func replaceDirectoryAtomic(tmpDir, destDir string) error {
 	}
 	return nil
 }
+
+// ReplaceBundlePairAtomic swaps staged image and engine directories (located
+// under a temporary child of <stageRoot>/portable-python) into the live
+// <stageRoot>/portable-python/{image,engine} destinations and rolls back on
+// error if either rename fails.
+func ReplaceBundlePairAtomic(stageRoot, stagedImgRel, stagedEngRel string) error {
+	parent := filepath.Join(stageRoot, "portable-python")
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	const (
+		imgDest   = "image"
+		engDest   = "engine"
+		imgBackup = "image.old-bundle-staging"
+		engBackup = "engine.old-bundle-staging"
+	)
+
+	hadImg, err := backupIfPresent(root, imgDest, imgBackup)
+	if err != nil {
+		return fmt.Errorf("backup existing staged image: %w", err)
+	}
+	if err := root.Rename(stagedImgRel, imgDest); err != nil {
+		if hadImg {
+			_ = root.Rename(imgBackup, imgDest)
+		}
+		return fmt.Errorf("commit staged image: %w", err)
+	}
+
+	hadEng, err := backupIfPresent(root, engDest, engBackup)
+	if err != nil {
+		_ = root.RemoveAll(imgDest)
+		if hadImg {
+			_ = root.Rename(imgBackup, imgDest)
+		}
+		return fmt.Errorf("backup existing staged engine: %w", err)
+	}
+	if err := root.Rename(stagedEngRel, engDest); err != nil {
+		if hadEng {
+			_ = root.Rename(engBackup, engDest)
+		}
+		_ = root.RemoveAll(imgDest)
+		if hadImg {
+			_ = root.Rename(imgBackup, imgDest)
+		}
+		return fmt.Errorf("commit staged engine: %w", err)
+	}
+
+	if hadImg {
+		_ = root.RemoveAll(imgBackup)
+	}
+	if hadEng {
+		_ = root.RemoveAll(engBackup)
+	}
+	return nil
+}
+
+func backupIfPresent(root *os.Root, dest, backup string) (bool, error) {
+	if _, err := root.Lstat(dest); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := root.RemoveAll(backup); err != nil {
+		return false, err
+	}
+	if err := root.Rename(dest, backup); err != nil {
+		return false, err
+	}
+	return true, nil
+}

@@ -83,8 +83,30 @@ function assertV1Path(path: string): void {
   }
 }
 
-/** Builds "?key=val&…" from params, dropping absent and empty values; "" when none remain. */
-/** Builds a query string; an array value repeats its key once per item. */
+export type CheckoutWriteTarget =
+  | { worktreeId: string | readonly string[]; checkoutTarget?: undefined }
+  | { checkoutTarget: "project"; worktreeId?: undefined };
+
+export function checkoutTargetQuery(
+  target: CheckoutWriteTarget,
+): { worktree_id?: string | readonly string[]; checkout_target?: "project" } {
+  return {
+    worktree_id: target.worktreeId,
+    checkout_target: target.checkoutTarget,
+  };
+}
+
+export function optionalCheckoutQuery(
+  target: CheckoutWriteTarget | string | readonly string[] | undefined,
+): { worktree_id?: string | readonly string[]; checkout_target?: "project" } {
+  if (!target) return {};
+  if (typeof target === "string" || Array.isArray(target)) {
+    return { worktree_id: target };
+  }
+  return checkoutTargetQuery(target as CheckoutWriteTarget);
+}
+
+/** Builds "?key=val&…" from params, dropping absent and empty values; an array repeats its key once per item. */
 export function formatQuery(
   entries: Record<string, string | number | boolean | readonly string[] | undefined | null>,
 ): string {
@@ -98,8 +120,15 @@ export function formatQuery(
   return q ? `?${q}` : "";
 }
 
+export type ReadFreshnessOptions = {
+  /** Bypass in-flight GET coalescing so post-invalidation reads observe fresh state. */
+  bypassSharedRead?: boolean;
+};
+
+export type JsonRequestInit = RequestInit & ReadFreshnessOptions;
+
 /** The capability clients' JSON transport: `createLycaonClient` binds it to one connection. */
-export type JsonRequester = <T>(path: string, init?: RequestInit) => Promise<T>;
+export type JsonRequester = <T>(path: string, init?: JsonRequestInit) => Promise<T>;
 
 export function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestInit {
   return { method, body: JSON.stringify(body) };
@@ -111,56 +140,62 @@ export async function lycaonFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   assertV1Path(path);
-  const method = init.method ?? "GET";
+  const method = (init.method ?? "GET").toUpperCase();
+  const isWrite = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   if (import.meta.env.DEV) assertOperationQuery(path, method);
   else assertOperationRequest(path, method);
-  const session = sessionRequest(connection, path, method);
-  if (session && !session.deleting) {
-    init = { ...init, signal: init.signal ? AbortSignal.any([init.signal, session.signal]) : session.signal };
-  }
-  const token = requireToken(connection);
-  const headers = new Headers(init.headers);
-  if (!headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-  if (init.body != null && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  const url = `${connection.baseUrl.replace(/\/$/, "")}${path}`;
-  const probe = (signal: AbortSignal) => probeHealth(connection.baseUrl, signal);
-  const send = async (): Promise<Response> => {
-    try {
-      init.signal?.throwIfAborted();
-      const response = await fetch(url, { ...init, headers });
-      init.signal?.throwIfAborted();
-      return response;
-    } catch (err) {
-      if (init.signal?.aborted) throw init.signal.reason ?? err;
+  if (isWrite) noteConnectionWrite(connection);
+  try {
+    const session = sessionRequest(connection, path, method);
+    if (session && !session.deleting) {
+      init = { ...init, signal: init.signal ? AbortSignal.any([init.signal, session.signal]) : session.signal };
+    }
+    const token = requireToken(connection);
+    const headers = new Headers(init.headers);
+    if (!headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    if (init.body != null && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const url = `${connection.baseUrl.replace(/\/$/, "")}${path}`;
+    const probe = (signal: AbortSignal) => probeHealth(connection.baseUrl, signal);
+    const send = async (): Promise<Response> => {
+      try {
+        init.signal?.throwIfAborted();
+        const response = await fetch(url, { ...init, headers });
+        init.signal?.throwIfAborted();
+        return response;
+      } catch (err) {
+        if (init.signal?.aborted) throw init.signal.reason ?? err;
+        const reachability = await confirmBackendReachability(probe, connection);
+        throw new BackendTransportError(err, reachability);
+      }
+    };
+    let response = await send();
+    // A 429 means the handler never ran, so any method can wait out Retry-After and replay.
+    for (let waited = 0, refusals = 0; response.status === 429 && replayable(init.body); refusals++) {
+      const delay = admissionDelay(parseRetryAfter(response.headers.get("Retry-After")), refusals);
+      if (refusals >= ADMISSION_MAX_REPLAYS || waited + delay > ADMISSION_WAIT_BUDGET_MS) break;
+      void response.body?.cancel().catch(() => undefined);
+      await pause(delay, init.signal);
+      waited += delay;
+      response = await send();
+    }
+    // A gateway response needs a health probe; replaying could duplicate effects.
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
       const reachability = await confirmBackendReachability(probe, connection);
-      throw new BackendTransportError(err, reachability);
+      if (reachability === "unreachable") {
+        throw new BackendTransportError(await apiErrorFromResponse(response), reachability, response.status);
+      }
+    } else {
+      noteBackendReachable(connection);
     }
-  };
-  let response = await send();
-  // A 429 means the handler never ran, so any method can wait out Retry-After and replay.
-  for (let waited = 0, refusals = 0; response.status === 429 && replayable(init.body); refusals++) {
-    const delay = admissionDelay(parseRetryAfter(response.headers.get("Retry-After")), refusals);
-    if (refusals >= ADMISSION_MAX_REPLAYS || waited + delay > ADMISSION_WAIT_BUDGET_MS) break;
-    void response.body?.cancel().catch(() => undefined);
-    await pause(delay, init.signal);
-    waited += delay;
-    response = await send();
+    if (session?.deleting && response.status === 204) confirmDeletedSession(connection, session.id);
+    return response;
+  } finally {
+    if (isWrite) noteConnectionWrite(connection);
   }
-  // A gateway response needs a health probe; replaying could duplicate effects.
-  if (response.status === 502 || response.status === 503 || response.status === 504) {
-    const reachability = await confirmBackendReachability(probe, connection);
-    if (reachability === "unreachable") {
-      throw new BackendTransportError(await apiErrorFromResponse(response), reachability, response.status);
-    }
-  } else {
-    noteBackendReachable(connection);
-  }
-  if (session?.deleting && response.status === 204) confirmDeletedSession(connection, session.id);
-  return response;
 }
 
 /** Budget for one request's admission waits. */
@@ -320,39 +355,94 @@ async function readJson<T>(
 }
 
 const sharedReads = new WeakMap<BackendConnection, Map<string, Promise<unknown>>>();
+const connectionWriteGenerations = new WeakMap<BackendConnection, number>();
+const MAX_SHARED_READ_WRITE_RETRIES = 2;
 
-/** Caller-provided abort signals require independent requests. */
-function jsonShareKey(
-  path: string,
-  init: RequestInit,
-): string | undefined {
-  const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET" || init.signal) return undefined;
-  return path;
+function noteConnectionWrite(connection: BackendConnection): void {
+  connectionWriteGenerations.set(
+    connection,
+    (connectionWriteGenerations.get(connection) ?? 0) + 1,
+  );
+  evictSharedReads(connection);
 }
 
-/** Shares concurrent GET parsing without caching settled responses. */
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
+}
+
+function raceAbort<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    shared.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** Drops all in-flight shared GETs for a connection. */
+export function evictSharedReads(connection: BackendConnection): void {
+  sharedReads.get(connection)?.clear();
+}
+
+async function runRead<T>(
+  connection: BackendConnection,
+  path: string,
+  fetchInit: RequestInit,
+): Promise<T> {
+  for (let retries = 0; ; retries++) {
+    fetchInit.signal?.throwIfAborted();
+    const writeGeneration = connectionWriteGenerations.get(connection) ?? 0;
+    const result = await fetchJson<T>(connection, path, fetchInit);
+    fetchInit.signal?.throwIfAborted();
+    if (
+      retries >= MAX_SHARED_READ_WRITE_RETRIES ||
+      (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration
+    ) {
+      return result;
+    }
+  }
+}
+
+/** Shares concurrent GET parsing per connection without caching settled responses. */
 export async function lycaonJson<T>(
   connection: BackendConnection,
   path: string,
-  init: RequestInit = {},
+  init: JsonRequestInit = {},
 ): Promise<T> {
-  const key = jsonShareKey(path, init);
-  if (key === undefined) return fetchJson<T>(connection, path, init);
+  const { bypassSharedRead, ...fetchInit } = init;
+  const method = (fetchInit.method ?? "GET").toUpperCase();
+  if (method !== "GET") {
+    return fetchJson<T>(connection, path, fetchInit);
+  }
 
   let inFlightJson = sharedReads.get(connection);
+  if (fetchInit.signal && !bypassSharedRead) {
+    // Cancellation affects only this caller, never the shared in-flight read.
+    const pending = inFlightJson?.get(path);
+    if (pending) return structuredClone(await raceAbort(pending, fetchInit.signal)) as T;
+    return runRead<T>(connection, path, fetchInit);
+  }
+
   if (!inFlightJson) {
     inFlightJson = new Map();
     sharedReads.set(connection, inFlightJson);
   }
-  const pending = inFlightJson.get(key);
-  if (pending) return structuredClone(await pending) as T;
+  if (bypassSharedRead) {
+    // Evict superseded pre-boundary flights; a signal-free fresh read enters the table so later readers join it.
+    inFlightJson.delete(path);
+    if (fetchInit.signal) return runRead<T>(connection, path, fetchInit);
+  } else {
+    const pending = inFlightJson.get(path);
+    if (pending) return structuredClone(await pending) as T;
+  }
 
-  const request = fetchJson<unknown>(connection, path, init);
-  inFlightJson.set(key, request);
+  const request = runRead<unknown>(connection, path, fetchInit);
+  inFlightJson.set(path, request);
   try {
-    return (await request) as T;
+    return structuredClone(await request) as T;
   } finally {
-    inFlightJson.delete(key);
+    if (inFlightJson.get(path) === request) inFlightJson.delete(path);
   }
 }

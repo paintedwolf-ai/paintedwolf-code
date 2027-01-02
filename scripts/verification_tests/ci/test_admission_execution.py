@@ -547,11 +547,48 @@ class AdmissionTests(unittest.TestCase):
             (db / 'index').mkdir(parents=True)
             (db / 'index/modules.json').write_text(json.dumps([{'path': 'stdlib'}, {'path': 'toolchain'}]))
             pin = root / 'pin.json'
-            pin.write_text(json.dumps({'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}))
+            pin.write_text(json.dumps({
+                'coverage': 'complete',
+                'covered_modules': 2,
+                'entries': 0,
+                'tree_sha256': module.tree_digest(db),
+            }))
             with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin):
                 self.assertEqual(module.check(), 0)
+                # Byte drift without updating pin fails.
                 (db / 'index/modules.json').write_text('[]')
                 self.assertEqual(module.check(), 1)
+                # Each distribution module is independently required even with a freshly matching tree digest.
+                for surviving in ([{'path': 'stdlib'}], [{'path': 'toolchain'}], []):
+                    (db / 'index/modules.json').write_text(json.dumps(surviving))
+                    pin.write_text(json.dumps({'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}))
+                    self.assertEqual(module.check(), 1, surviving)
+
+    def test_require_nix_bun_checks_lock_expression_and_generator_revision(self):
+        from ci_policy import admission_metadata
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'lycaon-den').mkdir()
+            (root / 'packaging/nix').mkdir(parents=True)
+            lock_bytes = b'{ "packages": {}, }\n'
+            expr_bytes = b'{ fetchurl, ... }: { }\n'
+            (root / 'lycaon-den/bun.lock').write_bytes(lock_bytes)
+            (root / 'packaging/nix/bun.nix').write_bytes(expr_bytes)
+            (root / 'flake.lock').write_text(json.dumps({'nodes': {'bun2nix': {'locked': {'rev': 'rev1'}}}}))
+            import hashlib
+            valid = {
+                'source_sha256': hashlib.sha256(lock_bytes).hexdigest(),
+                'expression_sha256': hashlib.sha256(expr_bytes).hexdigest(),
+                'generator_revision': 'rev1',
+            }
+            (root / 'packaging/nix/bun-lock.json').write_text(json.dumps(valid))
+            admission_metadata.require_nix_bun(root)
+            for field in ('source_sha256', 'expression_sha256', 'generator_revision'):
+                with self.subTest(field=field):
+                    bad = {**valid, field: 'stale'}
+                    (root / 'packaging/nix/bun-lock.json').write_text(json.dumps(bad))
+                    with self.assertRaisesRegex(ValueError, field):
+                        admission_metadata.require_nix_bun(root)
 
     def test_vendor_vulndb_reuses_unchanged_entries_and_refetches_modified(self):
         import importlib.util
@@ -610,6 +647,33 @@ class AdmissionTests(unittest.TestCase):
 
             self.assertIn('ID/GO-2026-0001', fetched)
             self.assertEqual(json.loads(kept.read_text()), unchanged)
+
+            # Mismatched pin counts must fail check() even when tree_sha256 matches.
+            pin_data = json.loads(pin.read_text())
+            for bad_field, bad_val in (('entries', 999), ('covered_modules', 999)):
+                with self.subTest(bad_field=bad_field):
+                    pin.write_text(json.dumps({**pin_data, bad_field: bad_val}))
+                    with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin):
+                        self.assertEqual(module.check(), 1)
+            pin.write_text(json.dumps(pin_data))
+
+            # Mismatched fetched advisory id must raise and preserve existing snapshot and pin.
+            bad_vulns = [
+                {**entry, 'modified': '2026-12-01T00:00:00Z'} if entry['id'] == 'GO-2026-0003' else entry
+                for entry in responses['index/vulns']
+            ]
+            bad_responses = {
+                **responses,
+                'index/vulns': bad_vulns,
+                'ID/GO-2026-0003': {'id': 'GO-9999-9999', 'modified': '2026-12-01T00:00:00Z', 'summary': 'wrong'},
+            }
+            before_pin = pin.read_text()
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(bad_responses[ep]).encode()):
+                with self.assertRaises(ValueError):
+                    module.refresh()
+            self.assertEqual(pin.read_text(), before_pin)
+            self.assertEqual(json.loads((db / 'ID/GO-2026-0003.json').read_text())['id'], 'GO-2026-0003')
 
     def test_vendor_vulndb_persistent_fetch_and_error_paths(self):
         import gzip
@@ -718,3 +782,126 @@ class AdmissionTests(unittest.TestCase):
                     self.assertIsNone(module.cached_entry('GO-2026-BAD', '2026-12-01T00:00:00Z'))
         finally:
             module._close_thread_connection()
+
+    def test_vendor_vulndb_refresh_cleans_stale_backup_rolls_back_rename_and_unlinks_tmp_provenance(self):
+        import importlib.util
+        import os
+
+        spec = importlib.util.spec_from_file_location('vulndb', Path(__file__).resolve().parents[2] / 'vendor-vulndb.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        responses = {
+            'index/modules': [{'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}]},
+                              {'path': 'toolchain', 'vulns': []}],
+            'index/db': {'modified': '2026-12-02T00:00:00Z'},
+            'index/vulns': [{'id': 'GO-2026-0001', 'modified': '2026-12-02T00:00:00Z'}],
+            'ID/GO-2026-0001': {'id': 'GO-2026-0001', 'modified': '2026-12-02T00:00:00Z', 'summary': 'fresh'},
+        }
+
+        def fake_fetch(endpoint: str) -> bytes:
+            return json.dumps(responses[endpoint]).encode()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'db'
+            pin = root / 'pin.json'
+            (db / 'ID').mkdir(parents=True)
+            old_entry = {'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z', 'summary': 'old'}
+            (db / 'ID/GO-2026-0001.json').write_text(json.dumps(old_entry), encoding='utf-8')
+            old_pin = {'source': module.UPSTREAM, 'coverage': 'complete', 'tree_sha256': module.tree_digest(db)}
+            pin.write_text(json.dumps(old_pin), encoding='utf-8')
+
+            # 1. Staging rename failure restores backup to VENDOR and removes staging directory.
+            stale_backup = root / f'.vulndb-backup-{os.getpid()}'
+            stale_backup.mkdir()
+            (stale_backup / 'leftover').write_text('stale', encoding='utf-8')
+
+            real_rename = Path.rename
+
+            def fail_staging_rename(self_path: Path, target: Path) -> Path:
+                if self_path.name.startswith('.vulndb-staging-') and target == db:
+                    raise OSError('simulated staging rename failure')
+                return real_rename(self_path, target)
+
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=fake_fetch), \
+                 patch.object(Path, 'rename', fail_staging_rename):
+                with self.assertRaises(OSError):
+                    module.refresh()
+
+            self.assertEqual(json.loads((db / 'ID/GO-2026-0001.json').read_text())['summary'], 'old')
+            self.assertFalse(stale_backup.exists())
+            self.assertEqual(list(root.glob('.vulndb-staging-*')), [])
+
+            # 2. Provenance replace failure unlinks temporary provenance file and preserves existing pin.
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=fake_fetch), \
+                 patch.object(module.os, 'replace', side_effect=OSError('simulated provenance replace failure')):
+                with self.assertRaises(OSError):
+                    module.refresh()
+
+            self.assertEqual(json.loads(pin.read_text()), old_pin)
+            self.assertEqual(list(root.glob(f'.{pin.name}.tmp-*')), [])
+
+    def test_vendor_vulndb_restores_db_and_provenance_when_pin_replace_fails(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location('vulndb', Path(__file__).resolve().parents[2] / 'vendor-vulndb.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / 'vulndb'
+            pin = root / 'vulndb-provenance.json'
+
+            before_entry = {'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z', 'summary': 'before'}
+            before_responses = {
+                'index/modules': [
+                    {'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}]},
+                    {'path': 'toolchain', 'vulns': []},
+                ],
+                'index/db': {'modified': '2026-11-01T00:00:00Z'},
+                'index/vulns': [{'id': 'GO-2026-0001', 'modified': '2026-11-01T00:00:00Z'}],
+                'ID/GO-2026-0001': before_entry,
+            }
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(before_responses[ep]).encode()):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+
+            original_pin = json.loads(pin.read_text(encoding='utf-8'))
+            original_digest = module.tree_digest(db)
+
+            after_entry = {'id': 'GO-2026-0001', 'modified': '2026-12-01T00:00:00Z', 'summary': 'after'}
+            after_responses = {
+                'index/modules': [
+                    {'path': 'stdlib', 'vulns': [{'id': 'GO-2026-0001'}]},
+                    {'path': 'toolchain', 'vulns': []},
+                ],
+                'index/db': {'modified': '2026-12-01T00:00:00Z'},
+                'index/vulns': [{'id': 'GO-2026-0001', 'modified': '2026-12-01T00:00:00Z'}],
+                'ID/GO-2026-0001': after_entry,
+            }
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(after_responses[ep]).encode()), \
+                 patch.object(module.os, 'replace', side_effect=OSError('simulated pin replace failure')):
+                with self.assertRaises(OSError):
+                    module.refresh()
+                self.assertEqual(json.loads(pin.read_text(encoding='utf-8')), original_pin)
+                self.assertEqual(json.loads((db / 'ID/GO-2026-0001.json').read_text(encoding='utf-8'))['summary'], 'before')
+                self.assertEqual(module.tree_digest(db), original_digest)
+                self.assertEqual(module.check(), 0)
+                leftovers = [p.name for p in root.iterdir() if p.name.startswith('.')]
+                self.assertEqual(leftovers, [])
+
+            # Positive control: refresh succeeds when replacing pin.json succeeds and cleans up backup.
+            with patch.object(module, 'VENDOR', db), patch.object(module, 'PROVENANCE', pin), \
+                 patch.object(module, 'fetch', side_effect=lambda ep: json.dumps(after_responses[ep]).encode()):
+                self.assertEqual(module.refresh(), 0)
+                self.assertEqual(module.check(), 0)
+                self.assertEqual(json.loads((db / 'ID/GO-2026-0001.json').read_text(encoding='utf-8'))['summary'], 'after')
+                self.assertEqual(json.loads(pin.read_text(encoding='utf-8'))['database_modified'], '2026-12-01T00:00:00Z')
+                leftovers = [p.name for p in root.iterdir() if p.name.startswith('.')]
+                self.assertEqual(leftovers, [])

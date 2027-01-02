@@ -32,12 +32,16 @@ func queryTargetsRecall(in search.SearchInterpretation) bool {
 	return false
 }
 
+func isSelfReferentialRecallHit(h search.Hit) bool {
+	return strings.EqualFold(strings.TrimSpace(h.Tool), ToolName) ||
+		strings.EqualFold(strings.TrimSpace(h.Kind), ToolName) ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(h.Handle)), ToolName+"#")
+}
+
 func filterSelfReferentialRecallHits(hits []search.Hit) []search.Hit {
 	out := make([]search.Hit, 0, len(hits))
 	for _, h := range hits {
-		if strings.EqualFold(strings.TrimSpace(h.Tool), ToolName) ||
-			strings.EqualFold(strings.TrimSpace(h.Kind), ToolName) ||
-			strings.HasPrefix(strings.ToLower(strings.TrimSpace(h.Handle)), ToolName+"#") {
+		if isSelfReferentialRecallHit(h) {
 			continue
 		}
 		out = append(out, h)

@@ -30,9 +30,11 @@ func (c *liveClient) installPrelude(ctx context.Context, spec *SuiteCase, result
 		body = []byte(strings.ReplaceAll(string(body), "${sandbox_path}", string(path[1:len(path)-1])))
 		body = []byte(strings.ReplaceAll(string(body), "${sandbox_port}", strconv.Itoa(result.Sandbox.Port)))
 		body = []byte(strings.ReplaceAll(string(body), `"${sandbox_port_number}"`, strconv.Itoa(result.Sandbox.Port)))
-		if err := json.Unmarshal(body, &plan); err != nil {
+		var expanded harnessfixture.Prelude
+		if err := json.Unmarshal(body, &expanded); err != nil {
 			return err
 		}
+		plan = expanded
 		for _, step := range plan.Steps {
 			if step.ID == spec.SandboxStep {
 				result.Sandbox.PreparationCallID = plan.CallID(step)

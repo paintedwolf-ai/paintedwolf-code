@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -173,7 +174,7 @@ func normalizePolicyFiles(files []string) []string {
 	}
 	out := make([]string, 0, len(files))
 	for _, f := range files {
-		f = strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(f), "\\", "/"), "./")
+		f = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(f)), "./")
 		if f != "" && f != "." && f != "/" {
 			out = append(out, f)
 		}

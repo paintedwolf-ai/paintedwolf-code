@@ -445,7 +445,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		testutil.FailErr(t, tc.name+" pushed", pErr)
 		unpushedOut, uErr := runSQL(ctx, readers, false, tc.unpushed)
 		testutil.FailErr(t, tc.name+" unpushed", uErr)
-		if pushedOut != unpushedOut {
+		if pushedOut == "" || pushedOut != unpushedOut {
 			t.Fatalf("%s pushdown mismatch:\npushed:\n%s\nunpushed:\n%s", tc.name, pushedOut, unpushedOut)
 		}
 	}
@@ -499,6 +499,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		CanonicalPath:  "/repo/a",
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
+		FindingsStored: new(0),
 		CreatedAt:      now.Add(-time.Minute),
 	}
 	// pass-old is an older pass with a nonzero finding whose scan is pushed

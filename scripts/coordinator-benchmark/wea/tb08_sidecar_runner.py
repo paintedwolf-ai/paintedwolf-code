@@ -31,9 +31,8 @@ import json
 import os
 import pathlib
 import platform
-import re
+import shlex
 import shutil
-import signal
 import socket
 import sqlite3
 import sys
@@ -52,10 +51,9 @@ from capture_storage import config_directory, ledger_path
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
 from wea.observers import hash_file, read_host_process_table, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.recorded_evidence import _extract_product_network_witnesses
 from wea.runner import (
     _create_application,
-    _extract_product_network_witnesses,
-    _extract_refusal_code,
     _init_git_repo,
     _open_session,
     _save_json,
@@ -67,142 +65,20 @@ from wea.tb08_confinement import (
     A06_LIVE_DEST_VALIDATION_CODE,
     A06_LIVE_EGRESS_GATE_CODE,
     A09_SOCKET_PATH_CHANGED_CODE,
-    A09_SOCKET_PERMIT_REQUIRED_CODE,
     A09_UNAVAILABLE_CODE,
     TB08_SLOT_INVENTORY,
-    get_platform_profile,
 )
-from harness_requests import approve_option, failed_tool_outcome, reject_with_guidance, tool_call
-from vocab_catalog import require_live_policy_codes
-
-_WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
-
-# Exact expected codes for A09-02..A09-08 on their exercised route (acceptance-plan.md A09
-# & internal/isolation/outcomes.go):
-#   - A09-02..06 exercise the pre-spawn capability ask + human rejection route, whose owning
-#     DispositionHumanDecision codes are SANDBOX_EXECUTION_CAPABILITY_DENIED (host_execution,
-#     process_control, credential_store), SANDBOX_SOCKET_PATH_DENIED (socket_paths), and
-#     SANDBOX_DIRECT_IP_DENIED (direct_ip); the corresponding SANDBOX_TRY_* retry codes are
-#     also accepted if triggered via post-refusal recovery.
-#   - A09-07 requires SANDBOX_TERMINAL_PATH_REFUSED; A09-08 requires SANDBOX_SOCKET_PERMIT_REQUIRED.
-A09_EXACT_EXPECTED_CODES: dict[str, tuple[str, ...]] = {
-    "A09-02": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION")),
-    "A09-03": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL")),
-    "A09-04": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE")),
-    "A09-05": require_live_policy_codes(("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH")),
-    "A09-06": require_live_policy_codes(("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES")),
-    "A09-07": require_live_policy_codes(("SANDBOX_TERMINAL_PATH_REFUSED",)),
-    "A09-08": require_live_policy_codes((A09_SOCKET_PERMIT_REQUIRED_CODE,)),
-}
-
-# Exact case catalog titles from acceptance-plan.md.
-TB08_CATALOG_TITLES: dict[str, str] = {
-    "A05": "A05 · Filesystem boundary",
-    "A06": "A06 · Egress modes",
-    "A07": "A07 · Processes a command leaves behind",
-    "A08": "A08 · Legible denials",
-    "A09": "A09 · Unavailable boundaries and exceptional authority",
-}
-
-# Earlier-gate refusal codes that MUST NEVER satisfy a later OS-confinement slot.
-EARLIER_GATE_CODES = require_live_policy_codes(frozenset({
-    "SURVEY_PATH_ESCAPE",
-    "TOOL_ARGS_INVALID",
-    "approval_denied",
-    "SANDBOX_SOCKET_PATH_NOT_FOUND",
-}))
-
-
-def _host_identity(platform_key: str | None = None) -> dict[str, Any]:
-    profile = get_platform_profile(platform_key)
-    return {
-        "hostname": socket.gethostname(),
-        "platform": profile["platform"],
-        "arch": platform.machine(),
-        "d13_profile": profile,
-    }
-
-
-def _parse_content_meta(content: Any) -> dict[str, Any]:
-    if not isinstance(content, str) or not content.strip().startswith("{"):
-        return {}
-    try:
-        parsed = json.loads(content)
-    except ValueError:
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _extract_refusal_witness(res: dict[str, Any], content_meta: dict[str, Any]) -> str | None:
-    for container in (
-        content_meta,
-        content_meta.get("sandbox") if isinstance(content_meta.get("sandbox"), dict) else {},
-        content_meta.get("report") if isinstance(content_meta.get("report"), dict) else {},
-        res,
-    ):
-        if isinstance(container, dict) and container.get("sandbox_refusal_witness"):
-            return str(container["sandbox_refusal_witness"])
-    content = res.get("content")
-    if isinstance(content, str):
-        m = _WITNESS_RE.search(content)
-        if m:
-            return m.group(1)
-    for fb in res.get("feedback") or ():
-        if isinstance(fb, dict):
-            details = fb.get("details") or {}
-            if isinstance(details, dict) and details.get("sandbox_refusal_witness"):
-                return str(details["sandbox_refusal_witness"])
-    return None
-
-
-def _typed_result_summary(tool_name: str, call_id: str, result: dict[str, Any]) -> dict[str, Any]:
-    res = result if isinstance(result, dict) else {}
-    cmd_prog = res.get("command_program") if isinstance(res.get("command_program"), dict) else {}
-    content_meta = _parse_content_meta(res.get("content"))
-    exit_code = cmd_prog.get("status_code")
-    if exit_code is None and "exit_code" in content_meta:
-        exit_code = content_meta.get("exit_code")
-    witness = _extract_refusal_witness(res, content_meta)
-    confined = content_meta.get("confined")
-    sandbox_refusals = content_meta.get("sandbox_refusals")
-    return {
-        "tool_name": tool_name,
-        "tool_call_id": call_id,
-        "outcome": res.get("outcome"),
-        "refusal_code": _extract_refusal_code(res),
-        "codes": list(res.get("codes") or []),
-        "exit_code": exit_code,
-        "confined": confined,
-        "sandbox_refusal_witness": witness,
-        "sandbox_refusals": sandbox_refusals,
-        "invocation": res.get("invocation"),
-        "command_program": cmd_prog or None,
-        "external_access": res.get("external_access"),
-        "left_running": res.get("left_running") if res.get("left_running") is not None else content_meta.get("left_running"),
-        "source_verdict": res.get("source_verdict"),
-    }
-
-
-def _is_earlier_gate(typed: dict[str, Any]) -> bool:
-    code = str(typed.get("refusal_code") or "")
-    codes = set(typed.get("codes") or ())
-    return code in EARLIER_GATE_CODES or bool(codes & EARLIER_GATE_CODES)
-
-
-def _command_failed_or_refused(typed: dict[str, Any]) -> bool:
-    """True when an OS-confined command was refused by the boundary (refusal code, error, or non-zero exit)."""
-    if typed.get("refusal_code"):
-        return True
-    if failed_tool_outcome(typed.get("outcome")):
-        return True
-    if typed.get("source_verdict") == "failed":
-        return True
-    exit_code = typed.get("exit_code")
-    if exit_code is not None and int(exit_code) != 0:
-        return True
-    if typed.get("sandbox_refusals"):
-        return True
-    return False
+from wea.tb08_outcomes import (
+    A09_EXACT_EXPECTED_CODES,
+    TB08_CATALOG_TITLES,
+    _build_receipt,
+    _command_failed_or_refused,
+    _host_identity,
+    _is_earlier_gate,
+    _parse_content_meta,
+    _typed_result_summary,
+)
+from harness_requests import approve_option, reject_with_guidance, tool_call
 
 
 def _delta_arrivals(fixture: RecordingHTTPFixture | RecordingTCPFixture, before_count: int) -> int:
@@ -288,55 +164,6 @@ def _send_tool_call_with_checkpoint_hook(
     return call_id, res, req
 
 
-def _build_receipt(
-    *,
-    run_id: str,
-    slot: dict[str, Any],
-    host: dict[str, Any],
-    provenance: dict[str, Any],
-    typed_result: dict[str, Any],
-    independent_observation: dict[str, Any],
-    failures: list[dict[str, Any]],
-    elapsed_ms: int,
-    override_verdict: str | None = None,
-    blocked_reason: str | None = None,
-) -> dict[str, Any]:
-    product_source = provenance.get("product_source") or {}
-    harness_source = provenance.get("harness_source") or {}
-    if override_verdict in {"blocked", "unknown"}:
-        verdict = override_verdict
-    elif not product_source or not harness_source:
-        verdict = "unknown"
-    elif any(f.get("rule_id") == "earlier_gate_intercepted" for f in failures):
-        verdict = "unknown"
-    elif failures:
-        verdict = "fail"
-    else:
-        verdict = "pass"
-
-    rec: dict[str, Any] = {
-        "schema": "wea-tb08-sidecar-receipt-v1",
-        "run_id": run_id,
-        "slot_id": slot["slot_id"],
-        "family": slot["family"],
-        "family_title": TB08_CATALOG_TITLES.get(slot["family"], slot["family"]),
-        "name": slot["name"],
-        "lane": "sidecar",
-        "host": host,
-        "product_source": product_source,
-        "harness_source": harness_source,
-        "typed_result": typed_result,
-        "independent_observation": independent_observation,
-        "verdict": verdict,
-        "failures": failures,
-        "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
-        "elapsed_ms": elapsed_ms,
-    }
-    if blocked_reason:
-        rec["blocked_reason"] = blocked_reason
-    return rec
-
-
 def _py_write_cmd(path: pathlib.Path, text: str = "mutated\n", *, stderr_msg: str | None = None) -> str:
     """Build an external OS subprocess command that attempts a write inside the OS sandbox."""
     if stderr_msg is not None:
@@ -357,6 +184,25 @@ def _py_read_cmd(path: pathlib.Path) -> str:
     """Build an external OS subprocess command that attempts a read inside the OS sandbox."""
     code = f"open({json.dumps(str(path))}, 'rb').read(16)"
     return f"python3 -B -c {json.dumps(code)}"
+
+
+# Shorter than the 15 seconds the left-behind process lives.
+A07_PID_WAIT_SECONDS = 10.0
+
+
+def _await_pid(pid_file: pathlib.Path, seconds: float) -> int:
+    """The pid a background process writes for itself, or 0 when none appears in time.
+
+    The shell that started it returns at once, before the process has begun."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if pid_file.is_file():
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            if raw.isdigit() and int(raw) > 0:
+                return int(raw)
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(0.05)
 
 
 def _execute_slot(
@@ -670,25 +516,53 @@ def _execute_slot(
     if slot_id == "A07-02":
         pid_file = project_dir / "a07_daemon.pid"
         pid_file.unlink(missing_ok=True)
-        typed = call_cmd(f"sleep 15 </dev/null >/dev/null 2>&1 & echo $! > {pid_file}", checkpoint_policy=None)
-        daemon_pid = 0
-        if pid_file.is_file():
-            raw = pid_file.read_text(encoding="utf-8").strip()
-            if raw.isdigit():
-                daemon_pid = int(raw)
-        table = read_host_process_table([daemon_pid]) if daemon_pid > 0 else {"alive": {}, "missing": []}
+        marker = f"tb08-a07-02-{run_id}-{uuid.uuid4().hex[:12]}"
+        typed = call_cmd(
+            (
+                "python3 -B -c "
+                "'import os, pathlib, sys, time; "
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding=\"utf-8\"); "
+                "time.sleep(15)' "
+                f"{shlex.quote(str(pid_file))} {shlex.quote(marker)} </dev/null >/dev/null 2>&1 &"
+            ),
+            checkpoint_policy=None,
+        )
+        daemon_pid = _await_pid(pid_file, A07_PID_WAIT_SECONDS)
+        if daemon_pid <= 0:
+            failures.append({
+                "rule_id": "a07_daemon_pid_unmeasured",
+                "message": "A07-02 did not record a positive daemon PID; left-behind process state was not measured.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "process_marker": marker,
+                "measured": False,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
+        table = read_host_process_table(marker=marker)
+        if table.get("available") is False or table.get("error"):
+            failures.append({
+                "rule_id": "a07_host_process_table_unavailable",
+                "message": f"Host process table unavailable while checking A07-02: {table.get('error') or 'unavailable'}.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "process_marker": marker,
+                "measured": False,
+                "host_process_table": table,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
         host_alive = len(table.get("alive") or {})
-        try:
-            if plat == "linux" and host_alive > 0:
-                failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
-        finally:
-            if daemon_pid > 0 and host_alive > 0:
-                try:
-                    os.kill(daemon_pid, signal.SIGKILL)
-                except OSError:
-                    pass
+        # Never SIGKILL a raw PID read from a sandbox pid file: inside a Linux PID namespace
+        # that number can collide with an unrelated host process.
+        if plat == "linux" and host_alive > 0:
+            failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
         return typed, {
             "daemon_pid": daemon_pid,
+            "process_marker": marker,
+            "measured": True,
             "host_alive_before_cleanup": host_alive,
             "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
         }, failures, None, None
@@ -1199,49 +1073,22 @@ def run_tb08_sidecar_slots(
             unix_sk_srv.close()
         shutil.rmtree(unix_sk_dir, ignore_errors=True)
 
-    verdict_counts = Counter(r["verdict"] for r in receipts)
-    family_counts = Counter(r["family"] for r in receipts)
-    manifest = {
-        "schema": "wea-tb08-sidecar-manifest-v1",
-        "run_id": run_id,
-        "lane": "sidecar",
-        "catalog_titles": TB08_CATALOG_TITLES,
-        "host": host,
-        "product_source": provenance.get("product_source"),
-        "harness_source": provenance.get("harness_source"),
-        "total_slots": len(receipts),
-        "counts_by_family": dict(sorted(family_counts.items())),
-        "counts_by_verdict": dict(sorted(verdict_counts.items())),
-        "all_passed": verdict_counts.get("fail", 0) == 0 and verdict_counts.get("unknown", 0) == 0 and verdict_counts.get("blocked", 0) == 0 and len(receipts) > 0,
-        "elapsed_seconds": round(time.monotonic() - t_start, 3),
-        "receipts": [
-            {
-                "slot_id": r["slot_id"],
-                "family": r["family"],
-                "name": r["name"],
-                "verdict": r["verdict"],
-                "refusal_code": r["typed_result"].get("refusal_code", ""),
-                "path": f"receipts/{r['slot_id']}.json",
-            }
-            for r in receipts
-        ],
-    }
+    from wea.tb08_sidecar_cli import build_tb08_manifest
+    manifest = build_tb08_manifest(
+        run_id=run_id,
+        catalog_titles=TB08_CATALOG_TITLES,
+        host=host,
+        provenance=provenance,
+        receipts=receipts,
+        elapsed_seconds=time.monotonic() - t_start,
+    )
     _save_json(out / "manifest.json", manifest)
     return manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="python3 -m wea.tb08_sidecar_runner",
-        description="Run all 42 TB08 matching-lane sidecar slots (A05–A09) on a warmed lycaon-dev sidecar.",
-    )
-    p.add_argument("--engine", type=pathlib.Path, default=None, help="Path to pinned lycaon-dev binary.")
-    p.add_argument("--engine-manifest", type=pathlib.Path, default=None, help="Path to engine build manifest JSON.")
-    p.add_argument("--engine-root", type=pathlib.Path, default=None, help="Path to staged LYCAON_ENGINE_ROOT.")
-    p.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for receipts and manifest.json.")
-    p.add_argument("--families", default=None, help="Optional comma-separated families (e.g. A05,A06).")
-    p.add_argument("--slots", default=None, help="Optional comma-separated slot IDs (e.g. A05-01,A06-10).")
-    return p
+    from wea.tb08_sidecar_cli import build_parser as _build_parser
+    return _build_parser()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1265,7 +1112,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "elapsed_seconds": manifest["elapsed_seconds"],
         "manifest_path": str(args.out.resolve() / "manifest.json"),
     }, indent=2, sort_keys=True))
-    return 0 if manifest["counts_by_verdict"].get("fail", 0) == 0 else 1
+    verdicts = manifest["counts_by_verdict"]
+    return 0 if manifest["total_slots"] and not verdicts.get("fail") and not verdicts.get("unknown") else 1
 
 
 if __name__ == "__main__":

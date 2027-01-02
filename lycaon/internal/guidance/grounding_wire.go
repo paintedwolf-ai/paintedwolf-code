@@ -82,7 +82,7 @@ func wireEvidenceRecord(ev evidence.Ledger, rec evidence.Record) api.CitationGro
 		Shape:     shape,
 		Fidelity:  trust,
 		Tool:      strings.TrimSpace(rec.SourceTool),
-		Path:      rec.Path,
+		Path:      rec.PrimaryLedgerPath(),
 		URLs:      evidence.ObservedURLsForRecord(rec),
 		URLTitles: rec.URLTitles(),
 		Truncated: rec.Truncated,

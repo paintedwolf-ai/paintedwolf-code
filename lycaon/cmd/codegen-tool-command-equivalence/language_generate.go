@@ -194,7 +194,7 @@ func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error 
 			return fmt.Errorf("duplicate required command %s", name)
 		}
 		required[name] = true
-		if !names[name] {
+		if commandOwners[name] == "" {
 			return fmt.Errorf("missing required command %s", name)
 		}
 	}
@@ -206,8 +206,117 @@ func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error 
 		if err := json.Unmarshal(c.Contracts[name], &content); err != nil || len(content[key]) == 0 || len(content) != 1 {
 			return fmt.Errorf("missing/invalid semantic contract %s", name)
 		}
+		switch name {
+		case "regex":
+			if _, err := decodeRegexContract(c.Contracts[name]); err != nil {
+				return fmt.Errorf("invalid regex semantic contract: %w", err)
+			}
+		case "sed":
+			if _, err := decodeSedContract(c.Contracts[name]); err != nil {
+				return fmt.Errorf("invalid sed semantic contract: %w", err)
+			}
+		}
 	}
 	return validateToolDispositions(root, c.Tools)
+}
+
+type regexContract struct {
+	ID            string              `json:"id"`
+	PositiveCases []regexPositiveCase `json:"positive_cases"`
+	NegativeCases []regexNegativeCase `json:"negative_cases"`
+	ResourceCases []regexResourceCase `json:"resource_cases"`
+}
+
+type regexPositiveCase struct {
+	Pattern string   `json:"pattern"`
+	Input   string   `json:"input"`
+	Matches []string `json:"matches"`
+}
+
+type regexNegativeCase struct {
+	Pattern string `json:"pattern"`
+	Code    string `json:"code"`
+}
+
+type regexResourceCase struct {
+	ID                  string `json:"id"`
+	InjectHostWorkSteps int64  `json:"inject_host_work_steps"`
+	Expected            string `json:"expected"`
+	ExpectedDiagnostic  string `json:"expected_diagnostic"`
+}
+
+func decodeRegexContract(raw json.RawMessage) (regexContract, error) {
+	var wrapper struct {
+		Contract regexContract `json:"regex_contract"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return regexContract{}, err
+	}
+	c := wrapper.Contract
+	if c.ID == "" || len(c.PositiveCases) == 0 || len(c.NegativeCases) == 0 || len(c.ResourceCases) == 0 {
+		return regexContract{}, fmt.Errorf("regex_contract missing id or executable cases")
+	}
+	for i, tc := range c.PositiveCases {
+		if tc.Pattern == "" || len(tc.Matches) == 0 {
+			return regexContract{}, fmt.Errorf("regex_contract positive_cases[%d] incomplete", i)
+		}
+	}
+	for i, tc := range c.NegativeCases {
+		if tc.Pattern == "" || tc.Code == "" {
+			return regexContract{}, fmt.Errorf("regex_contract negative_cases[%d] incomplete", i)
+		}
+	}
+	for i, tc := range c.ResourceCases {
+		if tc.ID == "" || tc.InjectHostWorkSteps <= 0 || (tc.Expected == "" && tc.ExpectedDiagnostic == "") {
+			return regexContract{}, fmt.Errorf("regex_contract resource_cases[%d] incomplete", i)
+		}
+	}
+	return c, nil
+}
+
+type sedContract struct {
+	Fixtures []sedFixture `json:"fixtures"`
+}
+
+type sedFixture struct {
+	Program        string   `json:"program"`
+	Input          string   `json:"input"`
+	Stdout         string   `json:"stdout"`
+	AcceptedOutput string   `json:"accepted_output"`
+	Code           string   `json:"code"`
+	Effects        []string `json:"effects"`
+}
+
+func decodeSedContract(raw json.RawMessage) (sedContract, error) {
+	var wrapper struct {
+		Contract sedContract `json:"sed_contract"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return sedContract{}, err
+	}
+	c := wrapper.Contract
+	if len(c.Fixtures) == 0 {
+		return sedContract{}, fmt.Errorf("sed_contract missing fixtures")
+	}
+	for i, f := range c.Fixtures {
+		if f.Program == "" {
+			return sedContract{}, fmt.Errorf("sed_contract fixtures[%d] missing program", i)
+		}
+		modes := 0
+		if f.Code != "" {
+			modes++
+		}
+		if f.AcceptedOutput != "" {
+			modes++
+		}
+		if f.Stdout != "" {
+			modes++
+		}
+		if modes != 1 {
+			return sedContract{}, fmt.Errorf("sed_contract fixtures[%d] must specify exactly one of code, accepted_output, or stdout", i)
+		}
+	}
+	return c, nil
 }
 
 func validateLanguageReference(root, ref string) error {
@@ -283,24 +392,35 @@ func languageFormFixtures(c toolcontract.LanguageCatalog) []toolcontract.FormFix
 }
 
 func validateLanguageFixtures(c toolcontract.LanguageCatalog) error {
-	seen := map[string]bool{}
+	byID := make(map[string]toolcontract.FormFixture, len(c.Fixtures))
 	for _, fixture := range c.Fixtures {
-		if fixture.ID == "" || seen[fixture.ID] {
+		if fixture.ID == "" {
 			return fmt.Errorf("duplicate/empty language fixture %s", fixture.ID)
 		}
-		seen[fixture.ID] = true
+		if _, dup := byID[fixture.ID]; dup {
+			return fmt.Errorf("duplicate/empty language fixture %s", fixture.ID)
+		}
+		byID[fixture.ID] = fixture
 	}
 	for _, command := range c.Commands {
 		for _, id := range command.FixtureIDs {
-			if !seen[id] {
+			fixture, ok := byID[id]
+			if !ok {
 				return fmt.Errorf("missing referenced fixture %s", id)
+			}
+			if fixture.Command != command.Name {
+				return fmt.Errorf("command %s references fixture %s belonging to command %q", command.Name, id, fixture.Command)
 			}
 		}
 	}
 	for _, limit := range c.Language.Limits {
 		for _, id := range limit.BoundaryFixtures {
-			if !seen[id] {
+			fixture, ok := byID[id]
+			if !ok {
 				return fmt.Errorf("missing boundary fixture %s", id)
+			}
+			if fixture.Limit != limit.ID {
+				return fmt.Errorf("limit %s references boundary fixture %s belonging to limit %q", limit.ID, id, fixture.Limit)
 			}
 		}
 	}

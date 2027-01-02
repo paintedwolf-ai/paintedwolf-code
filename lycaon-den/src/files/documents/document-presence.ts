@@ -156,14 +156,14 @@ export function documentPresence(replica: DocumentReplica): Extension {
         this.rebuild(); this.publishLabels();
       }
       if ((update.selectionSet || update.focusChanged || update.docChanged) && update.view.hasFocus) {
-        replica.publishPresence(update.state.selection);
+        replica.presence.publish(update.state.selection);
       }
     }
     destroy(): void {
       this.alive = false;
       clearTimeout(this.timer);
       for (const stop of this.stops) stop();
-      replica.clearPresence();
+      replica.presence.clear();
     }
   }, { decorations: instance => instance.decorations });
   return [labels, overviewWindowSelections, plugin, documentSelectionLayer(view => view.plugin(plugin)?.peers ?? []),

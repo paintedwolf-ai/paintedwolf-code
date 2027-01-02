@@ -18,6 +18,8 @@ import (
 const processCloseTimeout = exec.TerminateGrace + exec.PipelineWaitDelay + 3*time.Second
 
 // Promote makes a job visible and publishes buffered output and any observed exit.
+// A running job whose folder, chat or project is being torn down is stopped
+// instead, and the caller gets ErrTeardownInProgress.
 func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
@@ -46,6 +48,10 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		killCancel = proc.cancel
 	}
 	running := proc.running && admitted
+	var refusal error
+	if !admitted && proc.running {
+		refusal = r.jobs.teardownErrorLocked(proc.ProjectID, teardownReason)
+	}
 	startEv, emitStart := r.jobs.indexProjectProcessLocked(proc)
 	publishProject := r.publishProject
 	r.jobs.mu.Unlock()
@@ -99,7 +105,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	if running && refused {
 		r.refusalObserved(context.WithoutCancel(ctx), proc)
 	}
-	return nil
+	return refusal
 }
 
 // WatchIndex hands the process the Git index captured before it spawned. A
@@ -231,6 +237,8 @@ func (r *ProcessLifecycle) StopTurnProcesses(ctx context.Context, sessionID stri
 }
 
 func (r *ProcessLifecycle) settleTurnProcesses(ctx context.Context, sessionID string, reason TerminationReason, stopPromoted bool) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil {
 		return nil
 	}
@@ -274,6 +282,8 @@ func (r *ProcessLifecycle) StopUnderRoot(
 	handles []RootProcess,
 	reason TerminationReason,
 ) error {
+	ctx, cancel := withDefaultCloseTimeout(ctx)
+	defer cancel()
 	if r == nil || r.jobs == nil {
 		return nil
 	}
@@ -386,7 +396,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	completion := Completion{
 		ExitObservation: proc.exitObservationLocked(),
 		IsCheck:         proc.isCheck,
-		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, Cwd: proc.cwd,
+		SourceRevision:  proc.sourceRevision, SourceRootDigest: proc.sourceRootDigest, VerificationStart: proc.verificationStart, Cwd: proc.cwd,
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, RunID: proc.runID,
 		UserIntentID: proc.userIntentID, WorkflowRunID: proc.workflowRunID,

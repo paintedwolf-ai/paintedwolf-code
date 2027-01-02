@@ -375,6 +375,31 @@ class BucketTransportTests(unittest.TestCase):
                 call(None)
                 cleanup.assert_not_called()
 
+    def test_public_optional_bytes_returns_bytes_none_on_404_and_raises_on_other_errors(self):
+        import urllib.error
+        from scripts.linux_release import r2_objects
+
+        url = "https://downloads.example.invalid/mutable.json"
+        with patch.object(r2_objects, "fetch_bytes", return_value=b'{"ok":true}') as fetch:
+            self.assertEqual(r2_objects.public_optional_bytes(url, max_bytes=4096), b'{"ok":true}')
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.kwargs["max_bytes"], 4096)
+            self.assertIn("no-store", fetch.call_args.kwargs["headers"]["Cache-Control"])
+
+        not_found = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with patch.object(r2_objects, "fetch_bytes", side_effect=not_found):
+            self.assertIsNone(r2_objects.public_optional_bytes(url))
+
+        server_error = urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None)
+        with patch.object(r2_objects, "fetch_bytes", side_effect=server_error):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                r2_objects.public_optional_bytes(url)
+            self.assertEqual(ctx.exception.code, 503)
+
+        with patch.object(r2_objects, "fetch_bytes", side_effect=OSError("connection reset")):
+            with self.assertRaises(OSError):
+                r2_objects.public_optional_bytes(url)
+
 
 class RetainedPrefixListingTests(unittest.TestCase):
     def test_s3_and_cloudflare_pagination_cover_the_same_immediate_prefixes(self):
@@ -863,3 +888,216 @@ class ImmutablePutFailClosedTests(unittest.TestCase):
              "--cache-control", "no-store",
              "--metadata", f"sha256={s3_sha}", "--only-show-errors", "--no-cli-pager"],
         )
+
+    def test_conflicting_objects_and_keys_refuses_upload_while_single_empty_wrapper_allows_it(self):
+        key = "releases/v0.0.1/wrapper-check.txt"
+        payload = b"wrapper-body"
+        md5 = hashlib.md5(payload).hexdigest()
+        present_rest = {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": key, "etag": md5}]})}
+
+        # Contradictory wrapper: empty objects alongside populated keys must fail closed with zero upload.
+        conflicting_list = {
+            "exit": 0,
+            "body": json.dumps({
+                "success": True,
+                "result": {"objects": [], "keys": [{"key": key, "etag": md5}]},
+            }),
+        }
+        proc, calls, _ = self._run_immutable_put({"list": conflicting_list}, key=key, payload=payload)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertNotEqual(proc.returncode, getattr(os, "EX_DATAERR", 65))
+        self.assertIn("conflicting objects and keys", proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] in ("bunx", "aws")])
+
+        # Single empty supported wrapper legitimately establishes absence and uploads once.
+        single_empty = {"exit": 0, "body": json.dumps({"success": True, "result": {"objects": []}})}
+        proc, calls, _ = self._run_immutable_put(
+            {"list": single_empty, "post_list": present_rest, "get": {"status": "200", "body": payload.decode("utf-8")}},
+            key=key,
+            payload=payload,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
+
+    def test_post_upload_verification_rejects_bad_identity_after_exactly_one_put(self):
+        # 1. Small REST/wrangler path: failed post-list, differing GET bytes, and cached-404 control.
+        small_key = "releases/v0.0.1/small-post.txt"
+        small_payload = b"small-exact"
+        small_md5 = hashlib.md5(small_payload).hexdigest()
+        absent_rest = {"exit": 0, "body": json.dumps({"success": True, "result": [], "result_info": {"is_truncated": False}})}
+        present_rest = {"exit": 0, "body": json.dumps({"success": True, "result": [{"key": small_key, "etag": small_md5}]})}
+
+        proc, calls, _ = self._run_immutable_put(
+            {"list": absent_rest, "post_list": {"exit": 22, "body": "", "stderr": "curl: (22) 500\n"}},
+            key=small_key,
+            payload=small_payload,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
+
+        proc, calls, _ = self._run_immutable_put(
+            {"list": absent_rest, "post_list": present_rest, "get": {"status": "200", "body": "different-bytes"}},
+            key=small_key,
+            payload=small_payload,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
+        get_calls = [c for c in calls if c["tool"] == "curl" and "--output" in c["args"]]
+        self.assertEqual(len(get_calls), 1)
+        self.assertTrue(get_calls[0]["args"][-1].endswith(f"/objects/{small_key}"))
+
+        # Cached 404 on GET after matching post_list still succeeds after one put.
+        proc, calls, _ = self._run_immutable_put(
+            {"list": absent_rest, "post_list": present_rest, "get": {"status": "404", "body": ""}},
+            key=small_key,
+            payload=small_payload,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len([c for c in calls if c["tool"] == "bunx"]), 1)
+
+        # 2. Large REST/AWS path: post-upload HEAD failure and wrong identity fail closed after exactly one put.
+        large_key = "releases/v0.0.1/large-post.bin"
+        large_sha = self._large_zero_sha256()
+        other_sha = "f" * 64 if large_sha != "f" * 64 else "0" * 64
+        for label, post_head in (
+            ("large_post_head_failed", {"exit": 255, "stdout": "", "stderr": "503\n"}),
+            ("large_post_head_wrong_size", {"exit": 0, "stdout": f"{self._LARGE_BYTES - 1}\t{large_sha}\n"}),
+            ("large_post_head_wrong_sha", {"exit": 0, "stdout": f"{self._LARGE_BYTES}\t{other_sha}\n"}),
+        ):
+            with self.subTest(case=label):
+                proc, calls, _ = self._run_immutable_put(
+                    {"list": absent_rest, "post_head": post_head},
+                    key=large_key,
+                    large=True,
+                )
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(len([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]]), 1)
+                head_calls = [c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3api", "head-object"]]
+                self.assertEqual(len(head_calls), 1)
+                self.assertEqual(head_calls[0]["args"][head_calls[0]["args"].index("--key") + 1], large_key)
+
+        # 3. S3 transport path: failed post-upload HEAD, wrong identity, and non-int lengths (bool/float)
+        #    both before and after upload fail closed with exit 1 (never 65).
+        s3_key = "releases/v0.0.1/s3-post.bin"
+        s3_absent = {"exit": 0, "stdout": json.dumps({"Contents": [], "IsTruncated": False})}
+        for label, payload, post_head in (
+            ("s3_post_head_failed", b"x", {"exit": 255, "stdout": "", "stderr": "503\n"}),
+            ("s3_post_head_bool_true_for_1_byte", b"x", {"exit": 0, "stdout": json.dumps({"ContentLength": True, "Metadata": {"sha256": hashlib.sha256(b"x").hexdigest()}})}),
+            ("s3_post_head_bool_false_for_empty", b"", {"exit": 0, "stdout": json.dumps({"ContentLength": False, "Metadata": {"sha256": hashlib.sha256(b"").hexdigest()}})}),
+            ("s3_post_head_float_for_1_byte", b"x", {"exit": 0, "stdout": json.dumps({"ContentLength": 1.0, "Metadata": {"sha256": hashlib.sha256(b"x").hexdigest()}})}),
+            ("s3_post_head_wrong_sha", b"x", {"exit": 0, "stdout": json.dumps({"ContentLength": 1, "Metadata": {"sha256": "0" * 64}})}),
+        ):
+            with self.subTest(case=label):
+                proc, calls, _ = self._run_immutable_put(
+                    {"s3_list": s3_absent, "post_head": post_head},
+                    key=s3_key,
+                    payload=payload,
+                    transport="s3",
+                )
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(len([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]]), 1)
+                head_calls = [c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3api", "head-object"]]
+                self.assertEqual(len(head_calls), 1)
+                self.assertEqual(head_calls[0]["args"][head_calls[0]["args"].index("--key") + 1], s3_key)
+
+        # Pre-existing S3 HEAD non-int lengths also fail closed with zero upload.
+        for label, payload, bad_len in (
+            ("s3_existing_bool_true", b"x", True),
+            ("s3_existing_bool_false", b"", False),
+            ("s3_existing_float", b"x", 1.0),
+        ):
+            with self.subTest(case=label):
+                existing_list = {
+                    "exit": 0,
+                    "stdout": json.dumps({
+                        "Contents": [{"Key": s3_key, "Size": len(payload), "ETag": f'"{hashlib.md5(payload).hexdigest()}"'}],
+                        "IsTruncated": False,
+                    }),
+                }
+                proc, calls, _ = self._run_immutable_put(
+                    {
+                        "s3_list": existing_list,
+                        "head": {"exit": 0, "stdout": json.dumps({"ContentLength": bad_len, "Metadata": {"sha256": hashlib.sha256(payload).hexdigest()}})},
+                    },
+                    key=s3_key,
+                    payload=payload,
+                    transport="s3",
+                )
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+    def test_s3_existing_object_uses_head_etag_authoritatively(self):
+        key = "releases/v0.0.1/head-etag.bin"
+        payload = b"authoritative-head-payload"
+        local_md5 = hashlib.md5(payload).hexdigest()
+        other_md5 = hashlib.md5(b"other-bytes-same-length-xx").hexdigest()
+
+        # 1. Stale listing ETag matches local file while HEAD ETag differs -> conflict (exit 65), no upload.
+        proc, calls, _ = self._run_immutable_put(
+            {
+                "s3_list": {
+                    "exit": 0,
+                    "stdout": json.dumps({
+                        "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{local_md5}"'}],
+                        "IsTruncated": False,
+                    }),
+                },
+                "head": {
+                    "exit": 0,
+                    "stdout": json.dumps({"ContentLength": len(payload), "ETag": f'"{other_md5}"', "Metadata": {}}),
+                },
+            },
+            key=key,
+            payload=payload,
+            transport="s3",
+        )
+        self.assertEqual(proc.returncode, getattr(os, "EX_DATAERR", 65), proc.stderr)
+        self.assertIn("immutable_object_conflict", proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+        # 2. Stale listing ETag differs while HEAD ETag matches -> accept (exit 0), no upload.
+        proc, calls, _ = self._run_immutable_put(
+            {
+                "s3_list": {
+                    "exit": 0,
+                    "stdout": json.dumps({
+                        "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{other_md5}"'}],
+                        "IsTruncated": False,
+                    }),
+                },
+                "head": {
+                    "exit": 0,
+                    "stdout": json.dumps({"ContentLength": len(payload), "ETag": f'"{local_md5}"', "Metadata": {}}),
+                },
+            },
+            key=key,
+            payload=payload,
+            transport="s3",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])
+
+        # 3. Missing or non-MD5 HEAD ETag without sha256 metadata -> operational failure (exit 1, not 65), no upload.
+        for label, head_doc in (
+            ("missing_head_etag", {"ContentLength": len(payload), "Metadata": {}}),
+            ("multipart_head_etag", {"ContentLength": len(payload), "ETag": f'"{local_md5}-2"', "Metadata": {}}),
+        ):
+            with self.subTest(case=label):
+                proc, calls, _ = self._run_immutable_put(
+                    {
+                        "s3_list": {
+                            "exit": 0,
+                            "stdout": json.dumps({
+                                "Contents": [{"Key": key, "Size": len(payload), "ETag": f'"{local_md5}"'}],
+                                "IsTruncated": False,
+                            }),
+                        },
+                        "head": {"exit": 0, "stdout": json.dumps(head_doc)},
+                    },
+                    key=key,
+                    payload=payload,
+                    transport="s3",
+                )
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertNotIn("immutable_object_conflict", proc.stderr)
+                self.assertFalse([c for c in calls if c["tool"] == "aws" and c["args"][:2] == ["s3", "cp"]])

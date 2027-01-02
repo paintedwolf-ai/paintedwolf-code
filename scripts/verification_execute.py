@@ -23,6 +23,7 @@ from verification_health import identity
 from verification_lifecycle.admission import decide_operation
 from verification_lifecycle.grants import limited_git
 from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.go_tiers import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
@@ -78,17 +79,17 @@ def parse(shard):
     return int(index), int(count)
 
 
-def shard_packages(packages, shard, durations=None):
-    """Shard k/N of the selection. Measured packages go longest first to the least loaded shard;
-    unmeasured packages then deal evenly in lexical order without imputing a runtime."""
-    if not shard:
-        return packages
-    index, count = parse(shard)
+def deal_packages(packages, count, durations=None, loads=None):
+    """The selection dealt into count shares, and each shard's load with its share added. Measured packages
+    go longest first to the least loaded shard, counting the loads the shards already carry; unmeasured
+    packages then deal evenly in lexical order without imputing a runtime."""
     packages = sorted(packages)
     known = measured_packages(packages, durations)
     measured = sorted((p for p in packages if p in known), key=lambda name: (-known[name], name))
     unmeasured = [p for p in packages if p not in known]
-    loads = [0.0] * count
+    loads = [0.0] * count if loads is None else list(loads)
+    if len(loads) != count:
+        raise ValueError(f"{len(loads)} shard loads cannot start a deal into {count} shards")
     unknowns = [0] * count
     shares = [[] for _ in range(count)]
     for package in measured:
@@ -99,7 +100,29 @@ def shard_packages(packages, shard, durations=None):
         target = min(range(count), key=lambda k: (unknowns[k], loads[k], len(shares[k]), k))
         shares[target].append(package)
         unknowns[target] += 1
-    return sorted(shares[index - 1])
+    return [sorted(share) for share in shares], loads
+
+
+def shard_packages(packages, shard, durations=None):
+    """Shard k/N of the selection, dealt by itself."""
+    if not shard:
+        return packages
+    index, count = parse(shard)
+    return deal_packages(packages, count, durations)[0][index - 1]
+
+
+def lane_share(packages, shard, durations, environment=os.environ):
+    """This shard's share of one phase, balanced over the lane's phases so far. The lane names a file that
+    holds the shards' loads before the phase; every shard deals from the same loads and adds the loads after
+    it. Dealing the phase again starts from the same loads, so it selects the same packages."""
+    path = environment.get("PW_GO_SHARD_LOADS")
+    if not path:
+        return shard_packages(packages, shard, durations)
+    index, count = parse(shard)
+    state = json.loads(Path(path).read_text())
+    shares, after = deal_packages(packages, count, durations, state["before"])
+    write_json(path, {**state, "after": after})
+    return shares[index - 1]
 
 
 def shared_peers(ready):
@@ -138,83 +161,40 @@ def list_arguments(stage):
     return ["go", "list", "-json", *flags, *stage["packages"]]
 
 
-def tier_tags(data):
-    """Tags some declared Go target enables; each gates a test tier."""
-    tiers = {}
-    for name, recipe in data["go"].items():
-        for tag in flag_tags(recipe["options"], recipe.get("flags", [])):
-            tiers.setdefault(tag, []).append(name)
-    return tiers
-
-
-BUILD_CONSTRAINT = re.compile(r"^//go:build\s+(.+)$")
-IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
-
-
-def constraint_tags(path):
-    """Identifiers in a file's //go:build line, read from the header before the package clause."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                match = BUILD_CONSTRAINT.match(line.strip())
-                if match:
-                    return set(IDENTIFIER.findall(match.group(1)))
-                if line.startswith("package "):
-                    break
-    except OSError:
-        pass
-    return set()
-
-
-def excluded_tier_tests(records, tiers, enabled):
-    """Per package, the test files a tier tag keeps out of a stage that does not enable it."""
-    out = {}
-    for record in records:
-        files, tags = [], set()
-        for name in record.get("IgnoredGoFiles") or []:
-            if not name.endswith("_test.go"):
-                continue
-            missing = (constraint_tags(Path(record.get("Dir", "")) / name) & set(tiers)) - enabled
-            if missing:
-                files.append(name)
-                tags |= missing
-        if files:
-            out[record["ImportPath"]] = {"tags": sorted(tags), "files": sorted(files)}
-    return out
-
-
-def exclusion_notice(name, excluded, tiers):
-    """One line naming the tier tests a stage left out and the targets that run them."""
-    files = sum(len(entry["files"]) for entry in excluded.values())
-    tags = sorted({tag for entry in excluded.values() for tag in entry["tags"]})
-    targets = sorted({target for tag in tags for target in tiers.get(tag, [])})
-    return (f"test execution: {name}: {files} test files in {len(excluded)} packages need build tags "
-            f"{', '.join(tags)} and did not run; {', '.join(targets)} run them")
-
-
 def task_command(stage):
     # Fresh receipts require execution even when snapshot freshness records exist.
     return ["./task", "--force", *stage["arguments"]]
 
 
+def resolve_go_packages(stage, records, *, shard="", measured=None, sharded_order=False):
+    """Validate, exclude-filter, and optionally shard Go packages identically across all paths."""
+    errors = [row for row in records if row.get("Error") or row.get("DepsErrors")]
+    if not records or errors:
+        raise ValueError(json.dumps(errors) if errors else "Go package listing returned no packages")
+    exclude = stage.get("exclude") or ""
+    packages = sorted({row["ImportPath"] for row in records
+                       if not exclude or not re.search(exclude, row["ImportPath"])})
+    if not packages:
+        raise ValueError("package selection matched no packages")
+    selected = lane_share(packages, shard, measured) if shard else packages
+    if sharded_order:
+        return package_order(selected, measured, sharded=True)
+    return selected
+
+
 def direct_packages(stage):
     """Resolve a direct invocation before partitioning, as shared admission does."""
     shard = os.environ.get("PW_GO_SHARD", "")
-    if not shard:
+    if not shard and not stage.get("exclude"):
         return stage["packages"]
     result = subprocess.run(list_arguments(stage), cwd=Path(__file__).resolve().parents[1] / "lycaon",
                             text=True, capture_output=True, check=True)
     records = list(json_stream(result.stdout))
-    if not records or any(row.get("Error") or row.get("DepsErrors") for row in records):
-        raise ValueError("direct shard requires complete Go package metadata")
-    packages = sorted({row["ImportPath"] for row in records
-                       if not stage["exclude"] or not re.search(stage["exclude"], row["ImportPath"])})
-    if not packages:
-        raise ValueError("direct shard selection matched no packages")
-    measured = measured_durations()
-    selected = shard_packages(packages, shard, measured)
-    print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
-    return package_order(selected, measured, sharded=True)
+    measured = measured_durations() if shard else None
+    selected = resolve_go_packages(stage, records, shard=shard, measured=measured, sharded_order=bool(shard))
+    if shard:
+        print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
+    return selected
 
 
 def direct(names, cli, custody):
@@ -227,9 +207,6 @@ def direct(names, cli, custody):
             if not packages:
                 continue
             command = digest_command(stage, packages)
-            if stage["exclude"]:
-                index = command.index("--name")
-                command[index:index] = ["--exclude-pkg", stage["exclude"]]
         code = run_direct(command, custody)
         if code:
             return code
@@ -452,16 +429,10 @@ class Executor:
                 raise ValueError(f"Package selection failed (exit {code}); {errors}\n{errors.read_text(errors='replace')}")
             try:
                 records = list(json_stream(text))
-                errors = [record for record in records if record.get("Error") or record.get("DepsErrors")]
-                if errors:
-                    raise ValueError(json.dumps(errors))
-                packages = sorted({record["ImportPath"] for record in records
-                                   if not stage["exclude"] or not re.search(stage["exclude"], record["ImportPath"])})
+                packages = resolve_go_packages(stage, records, shard=os.environ.get("PW_GO_SHARD", ""),
+                                               measured=self.measured)
             except (KeyError, ValueError, TypeError) as error:
                 raise ValueError(f"Invalid package selection; {log}: {error}") from error
-            if not packages:
-                raise ValueError(f"Package selection matched no packages; {log}")
-            packages = shard_packages(packages, os.environ.get("PW_GO_SHARD", ""), self.measured)
             self.selections[key] = packages
             excluded = excluded_tier_tests(records, tier_tags(self.catalog),
                                            flag_tags(stage["options"], stage["flags"]))
@@ -485,7 +456,7 @@ class Executor:
         tiers = tier_tags(self.catalog)
         for evidence in value["evidence"]:
             if evidence.get("excluded_tests"):
-                print(exclusion_notice(evidence["stage"], evidence["excluded_tests"], tiers), flush=True)
+                print(exclusion_notice(evidence["stage"], evidence["excluded_tests"], tiers, catalog=self.catalog), flush=True)
 
     def settle(self, request, index, stage, packages, results, failed):
         ticket = request["ticket"]

@@ -250,17 +250,6 @@ func TestMatchPlaybookImplementerContract(t *testing.T) {
 	}
 }
 
-// knownWorkerEnvelopeStates is the complete completion-state vocabulary.
-var knownWorkerEnvelopeStates = []string{
-	"complete",
-	"partial",
-	"canceled",
-	"open",
-	"needs_decision",
-	"held",
-	"failed",
-}
-
 // deliberateStopStates end a leg without blocking wrap-up.
 var deliberateStopStates = map[string]struct{}{
 	string(api.WorkerSummaryStatusCanceled): {},
@@ -293,7 +282,12 @@ func envelopeMessageForState(state string) api.Message {
 }
 
 func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
-	for _, state := range knownWorkerEnvelopeStates {
+	states := api.AllWorkerSummaryStatusValues()
+	if len(states) == 0 {
+		t.Fatal("declared worker summary status list is empty")
+	}
+	for _, status := range states {
+		state := string(status)
 		msg := envelopeMessageForState(state)
 		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
 		since := api.UserIntentBoundary(history)
@@ -319,9 +313,10 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 var envelopeStateLiteralRE = regexp.MustCompile(`\bstate=["']([a-z_]+)["']`)
 
 func TestWorkerEnvelopeStateLiteralsAreKnown(t *testing.T) {
-	known := make(map[string]struct{}, len(knownWorkerEnvelopeStates))
-	for _, s := range knownWorkerEnvelopeStates {
-		known[s] = struct{}{}
+	declared := api.AllWorkerSummaryStatusValues()
+	known := make(map[string]struct{}, len(declared))
+	for _, s := range declared {
+		known[string(s)] = struct{}{}
 	}
 
 	lycaonRoot := testpath.ModuleRoot()

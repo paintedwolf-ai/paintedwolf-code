@@ -8,9 +8,10 @@ import type { EntityRetire } from "../../lifecycle/entity-retire.ts";
 import { refreshPreflight, resetPreflightStore } from "../persistence/preflight-store.ts";
 import { invalidateContributionFrame } from "../../contributions/contribution-store.ts";
 import type { NoticeScope } from "../../notices/notice-scope.ts";
-import { APP_SCOPE } from "../../notices/notice-scope.ts";
+import { APP_SCOPE, sessionScope } from "../../notices/notice-scope.ts";
 import { fileSummariesSettingKnown, refreshFileSummariesSetting, resetFileSummariesSetting } from "../../settings/editor/file-summary-settings.ts";
 import type { CostStore } from "../../store/cost-store.ts";
+import { registerBackgroundProcessClient } from "../../chat/tool/background-process-store.ts";
 import { cancelWorkerTranscriptCoalesce } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { clearChildMessageBuffer } from "../../chat/transcript/projection/worker-child-message-buffer.ts";
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
@@ -61,9 +62,15 @@ const events = createConnectionEvents({
 export const projectsRegistry = reconcile.projectsRegistry;
 export const handleSessionGone = reconcile.handleSessionGone;
 export const getLycaonClient = host.getClient;
+registerBackgroundProcessClient(host.getClient);
 export function captureConnectionGuard(client: LycaonClient): () => boolean {
   const generation = host.generation;
   return () => host.generation === generation && host.client === client;
+}
+/** Tracks whether the current connection generation has not been superseded. */
+export function captureConnectionAttempt(): () => boolean {
+  const generation = host.generation;
+  return () => host.generation === generation;
 }
 export const setLycaonClientForTest = host.setClientForTest;
 export const resumeProjectEventsAfter = events.resumeProjectEventsAfter;
@@ -179,6 +186,13 @@ export function waitForKnownBackendHandshake(client: LycaonClient): Promise<bool
   return attachedHandshakes.get(client) ?? Promise.resolve(true);
 }
 
+/** Requests and events share one connection object, because running reads are tracked by it. */
+function bindConnection(connection: BackendConnection): LycaonClient {
+  const client = host.bind(connection);
+  if (host.connection) setBackendConnection(host.connection);
+  return client;
+}
+
 /** Attaches a known backend without managing its lifecycle. */
 export function attachKnownBackend(
   appStore: AppStore,
@@ -189,9 +203,7 @@ export function attachKnownBackend(
   connectInFlight = null;
   connectFailureNotices = false;
   resetBackendEventStream(appStore);
-  setBackendConnection(connection);
-  const client = host.bind(connection);
-  void invalidateContributionFrame();
+  const client = bindConnection(connection);
   appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
   const verified = host.handshake(client, generation).then((hostInfo) => {
@@ -200,8 +212,25 @@ export function attachKnownBackend(
       appStore.actions.setSidecarStatus("connected");
       return false;
     }
+    void invalidateContributionFrame();
     markSidecarConnected(appStore);
     resubscribeForegroundProjectEvents(appStore);
+    const current = appStore.state.currentSession;
+    if (current?.id) {
+      void reconcileActiveScope(appStore, client, projectsRegistry(), {
+        onSessionGone: handleSessionGone,
+        resumeVisible: true,
+        shouldApply: () => generation === host.generation && host.client === client,
+      }).catch((err) => {
+        if (
+          generation === host.generation &&
+          host.client === client &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          noticeReporterFor(sessionScope(current.project_id, current.id)).reportError(err);
+        }
+      });
+    }
     return true;
   }).catch(() => {
     if (generation === host.generation && host.client === client) {
@@ -306,8 +335,7 @@ async function connectAppBackendInner(
     const connection = await discover();
     host.assertCurrent(generation);
     resetBackendEventStream(appStore);
-    setBackendConnection(connection);
-    const client = host.bind(connection);
+    const client = bindConnection(connection);
     // Client discovery may finish after hydration begins.
     void invalidateContributionFrame();
     appStore.actions.setLoading(true);

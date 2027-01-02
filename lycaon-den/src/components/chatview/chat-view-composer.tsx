@@ -7,6 +7,7 @@ import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/
 import { checkpointKindKnown } from "../../chat/checkpoint/checkpoint-model.ts";
 import { dockVisibleCheckpointId, lastFocusedCheckpointId, pickRedirectTarget } from "../../chat/checkpoint/redirect-target.ts";
 import { getLycaonClient, type noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import { reopenUnfinishedRewindIfActive } from "../../chat/recovery/session-recovery.ts";
 import { QueuePopover } from "./QueuePopover.tsx";
 import { Composer } from "./Composer.tsx";
 import { createChatViewMode } from "./chat-view-mode.tsx";
@@ -71,12 +72,15 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   };
   const [checkpointRefocusPulse, setCheckpointRefocusPulse] = createSignal(0);
   let askDockSubmit: AskUserDockSubmitFn | undefined;
+  let followAnsweredAsk: (() => void) | undefined;
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
   const [askChoiceEnterTarget, setAskChoiceEnterTarget] = createSignal<
     ((target: EventTarget | null) => boolean) | null
   >(null);
   /** Keeps minimized state across keyed dock mounts. */
   const [askMinimized, setAskMinimized] = createSignal(false);
+  /** Outlives AskUserDock when a refresh closes a question answered elsewhere. */
+  const [askNotice, setAskNotice] = createSignal<string | null>(null);
 
   const composingLabel = createMemo(() => composingStepLabel(props.appStore.state.messages));
 
@@ -85,15 +89,17 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     pendingAskFeedbackEntry(
       props.appStore.state.messages,
       pendingAsk()?.phase_id,
+      activeRun()?.id,
     ),
   );
   const pendingAskRun = createMemo(() => {
-    const runId = pendingAskEntry()?.runId ?? activeRun()?.id;
-    if (!runId) return undefined;
-    return (
-      props.appStore.state.workflowRuns.find((run) => run.id === runId) ??
-      (activeRun()?.id === runId ? activeRun() : undefined)
-    );
+    const run = activeRun();
+    if (!run) return undefined;
+    const fromHistory = props.appStore.state.workflowRuns.find((candidate) => candidate.id === run.id);
+    if (fromHistory) {
+      return run.revision >= fromHistory.revision ? run : fromHistory;
+    }
+    return run;
   });
   const pendingAskMeta = createMemo(() => {
     const pending = pendingAsk();
@@ -122,15 +128,35 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     return client ? { client } : undefined;
   }, { equals: (previous, next) => previous?.client === next?.client });
 
-  const askDockPhaseId = createMemo(() => {
+  const askDockKey = createMemo(() => {
     const phaseId = (pendingAsk()?.phase_id ?? "").trim();
     if (!phaseId || !props.sessionId || !getLycaonClient()) return null;
-    return phaseId;
+    const runId = (activeRun()?.id ?? "").trim();
+    return `${runId}:${phaseId}`;
   });
-  const retainedPendingAskMeta = createMemo<
-    ReturnType<typeof pendingAskMeta>
+  const retainedPendingAsk = createMemo<
+    ReturnType<typeof retainAskDockMeta>
   >((previous) =>
-    retainAskDockMeta(previous, pendingAskMeta(), askDockPhaseId()),
+    retainAskDockMeta(
+      previous,
+      pendingAskMeta(),
+      askDockKey() ? (pendingAsk()?.phase_id ?? "").trim() : null,
+      activeRun()?.id ?? null,
+    ),
+  );
+  const retainedPendingAskMeta = () => retainedPendingAsk()?.meta;
+  createEffect(
+    () => Boolean(retainedPendingAskMeta()),
+    (mounted) => {
+      if (!mounted) setAskAnswerReady(false);
+    },
+  );
+
+  createEffect(
+    () => props.sessionId,
+    () => {
+      setAskNotice(null);
+    },
   );
 
   createEffect(
@@ -139,6 +165,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         if (!phase || phase === prev) return;
         // The ask controls composer focus.
         closeFind();
+        setAskNotice(null);
         setAskRefocusPulse((n) => n + 1);
         setAskMinimized(false);
     }, false),
@@ -162,10 +189,14 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     workflow.setArmed(next);
   });
 
+  const isUnconsumedSend = (result: import("./Composer.tsx").ComposerSendResult): boolean =>
+    result === false ||
+    (typeof result === "object" && result !== null && result.consumed === "none");
+
   const sendPromptWithStreamFollow = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<boolean | void> => {
-    return props.onSend({
+    const result: import("./Composer.tsx").ComposerSendResult = await props.onSend({
       ...payload,
       onPendingSend: (destination) => {
         payload.onPendingSend?.(destination);
@@ -175,20 +206,30 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         }
       },
     });
+    if (isUnconsumedSend(result)) return false;
+    return true;
   };
 
   const sendBlocked = () => Boolean(armedNeedsAgent()) && !pendingAsk() && !approvalRedirectCheckpoint();
   const handleComposerSend = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<import("./Composer.tsx").ComposerSendResult> => {
+    if (reopenUnfinishedRewindIfActive(props.sessionId)) return { consumed: "none" };
+    setAskNotice(null);
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
+    const hasUnsupportedAttachments = Boolean(
+      (payload.attachments?.length ?? 0) > 0 || (payload.references?.length ?? 0) > 0,
+    );
     const pending = pendingAsk();
     if (pending) {
       // The draft survives while the question dock mounts.
       if (!askDockSubmit) return { consumed: "none" };
-      const result = await askDockSubmit(payload.text ?? "", payload.secrets);
+      const result = await askDockSubmit(
+        payload.text ?? "",
+        payload.secrets,
+        hasUnsupportedAttachments,
+      );
       if (!result) return { consumed: "none" };
-      viewport.resumeFollowing();
       if (result === "keep-draft") return { consumed: "none" };
       return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
     }
@@ -215,9 +256,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             });
         }
       };
+      const followLatest = viewport.followWhenSettled();
       try {
         await denyWithDirection();
-        viewport.resumeFollowing();
+        followLatest();
         return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
       } catch (err) {
         chatNotices().reportError(err);
@@ -253,12 +295,19 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<boolean | void> => {
     const result = await handleComposerSend(payload);
-    if (result === false) return false;
-    if (typeof result === "object" && result !== null && result.consumed === "none") return false;
+    if (isUnconsumedSend(result)) return false;
     return true;
   };
 
-  return { sendWithStreamFollow, resetAsk: () => setAskMinimized(false), render: () => (
+  const hasPromptOwner = () =>
+    Boolean(
+      pendingAsk() ||
+      approvalRedirectCheckpoint() ||
+      armedNeedsAgent() ||
+      workflow.armed(),
+    );
+
+  return { sendWithStreamFollow, sendPromptWithStreamFollow, hasPromptOwner, resetAsk: () => setAskMinimized(false), render: () => (
           <ComposerChromeStack
             active={surfaceActive()}
             dockRef={() => {}}
@@ -274,7 +323,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 sending={props.appStore.state.queueDraft?.sending ?? false}
                 arranging={queue.arranging()}
                 onBeginArrange={() => queue.beginArrange()}
-                onEndArrange={() => queue.endArrange()}
+                onEndArrange={(opts) => queue.endArrange(opts)}
                 onSetPaused={(paused) => queue.setPaused(paused)}
                 onFireNow={(id) => queue.fireNow(id)}
                 onRemove={(id) => queue.remove(id)}
@@ -361,40 +410,71 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             ask={{
               present: () => Boolean(pendingAsk() && props.sessionId),
               children: () => (
-                // Phase changes reset local answer state.
-                <Show when={askDockPhaseId()} keyed>
-                  {(_phaseId) => (
+                // Run or phase changes reset local answer state.
+                <Show when={askDockKey()} keyed>
+                  {(dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
-                      {(dockMeta) => (
-                        <AskUserDock
-                          meta={dockMeta}
-                          client={clientOrThrow()}
-                          sessionId={props.sessionId}
-                          runId={pendingAskRun()?.id ?? ""}
-                          runRevision={pendingAskRun()?.revision ?? 0}
-                          entryKey={pendingAskEntry()?.entryKey}
-                          appStore={props.appStore}
-                          registerSubmit={(fn) => {
-                            askDockSubmit = fn;
-                          }}
-                          onResolved={() => {
-                            viewport.resumeFollowing();
-                          }}
-                          onAnswerReadyChange={setAskAnswerReady}
-                          onChoiceEnterTargetChange={(fn) =>
-                            setAskChoiceEnterTarget(() => fn)
-                          }
-                          minimized={askMinimized()}
-                          onMinimizedChange={setAskMinimized}
-                        />
-                      )}
+                      {(dockMeta) => {
+                        let ownedSubmit: AskUserDockSubmitFn | undefined;
+                        const askedInSession = untrack(() => props.sessionId);
+                        return (
+                          <AskUserDock
+                            meta={dockMeta}
+                            client={clientOrThrow()}
+                            sessionId={props.sessionId}
+                            runId={pendingAskRun()?.id ?? ""}
+                            runRevision={pendingAskRun()?.revision ?? 0}
+                            entryKey={pendingAskEntry()?.entryKey}
+                            appStore={props.appStore}
+                            registerSubmit={(fn) => {
+                              if (fn) {
+                                ownedSubmit = fn;
+                                askDockSubmit = fn;
+                              } else if (askDockSubmit === ownedSubmit) {
+                                askDockSubmit = undefined;
+                              }
+                            }}
+                            onSubmitStart={() => {
+                              followAnsweredAsk = viewport.followWhenSettled();
+                            }}
+                            onResolved={() => {
+                              setAskNotice(null);
+                              followAnsweredAsk?.();
+                            }}
+                            onAnsweredElsewhere={(message) => {
+                              // The answer may arrive after another question or chat took this place.
+                              const shown = untrack(askDockKey);
+                              if (props.sessionId !== askedInSession || (shown && shown !== dockKey)) return;
+                              setAskNotice(message);
+                            }}
+                            onAnswerReadyChange={setAskAnswerReady}
+                            onChoiceEnterTargetChange={(fn) =>
+                              setAskChoiceEnterTarget(() => fn)
+                            }
+                            minimized={askMinimized()}
+                            onMinimizedChange={setAskMinimized}
+                          />
+                        );
+                      }}
                     </Show>
                   )}
                 </Show>
               ),
             }}
             composer={
-              <Composer
+              <>
+                <Show when={askNotice()}>
+                  {(msg) => (
+                    <p
+                      class="den-ask-user-dock-error"
+                      data-testid="composer-ask-notice"
+                      role="status"
+                    >
+                      {msg()}
+                    </p>
+                  )}
+                </Show>
+                <Composer
                 modeControl={mode.control}
                 approvalsRevision={props.appStore.state.approvalsRevision}
                 sidecarStatus={props.appStore.state.sidecarStatus}
@@ -454,6 +534,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 onSend={handleComposerSend}
                 onStop={props.onStop}
               />
+              </>
             }
           />
   ) };

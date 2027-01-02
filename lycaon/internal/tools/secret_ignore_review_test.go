@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -36,8 +37,10 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 		return []projectignore.Root{{ID: "root", Path: t.TempDir()}}, nil
 	}}
 	var token string
-	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: hitl.DecisionStatusApproved}}
+	inspected := false
+	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: api.CheckpointStatusApproved}}
 	mgr.inspect = func(req hitl.CheckpointRequest) {
+		inspected = true
 		if hitl.PayloadAs[*hitl.SecretScreen](req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID == "" {
 			t.Fatal("missing contextual review")
 		}
@@ -62,8 +65,14 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, nil)
 	executor.Secrets.SetSecretMatcher(matcher)
 	executor.Secrets.SetSecretIgnores(service)
-	_, err = executor.Secrets.AskSecretScreen(t.Context(), secretmatch.Alert{SessionID: "session", ProjectID: "project", Surface: secretmatch.SurfaceCommand, DestinationID: "process", RuleID: "gitleaks:aws-access-token", RuleTitle: "AWS access key", Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(value)}, ReviewValue: value})
+	res, err := executor.Secrets.AskSecretScreen(t.Context(), secretmatch.Alert{SessionID: "session", ProjectID: "project", Surface: secretmatch.SurfaceCommand, DestinationID: "process", RuleID: "gitleaks:aws-access-token", RuleTitle: "AWS access key", Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(value)}, ReviewValue: value})
 	testutil.FailErr(t, "resolve held request", err)
+	if !inspected || token == "" {
+		t.Fatalf("expected live checkpoint review with nonempty token; inspected=%v token=%q", inspected, token)
+	}
+	if res.Decision != secretmatch.SendUnchanged {
+		t.Fatalf("approved decision = %q, want %q", res.Decision, secretmatch.SendUnchanged)
+	}
 	if _, err := service.Reviews.Value("project", token); !errors.Is(err, projectignore.ErrReviewUnavailable) {
 		t.Fatalf("completed review remained available: %v", err)
 	}

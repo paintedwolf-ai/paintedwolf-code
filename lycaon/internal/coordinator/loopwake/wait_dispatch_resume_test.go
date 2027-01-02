@@ -3,16 +3,22 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"testing"
-	"time"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"gopkg.in/yaml.v3"
 )
 
 func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
@@ -34,7 +40,7 @@ func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 			deadline := time.Now().UTC().Add(7 * time.Minute)
 			loop.Waits.EnterSleep(t.Context(), id, deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
-			loop.Waits.breakSleep(t.Context(), id, "worker.budget.requested", !expired)
+			loop.Waits.BreakSleep(t.Context(), id, "worker.budget.requested", !expired)
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register durable wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))
 			before := time.Now().UTC()
@@ -93,5 +99,94 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 				t.Fatal("rejected resume armed a new wait")
 			}
 		})
+	}
+}
+
+func advisedWaitArgs(t *testing.T, workerName, jobID string) map[string]any {
+	t.Helper()
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load tool profiles", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
+	testutil.FailErr(t, "load coordinator profile", err)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	advice, err := engine.Render(t.Context(), "partials/coordinator-needs-decision-resume.md", reader.Facts())
+	testutil.FailErr(t, "render decision guidance", err)
+
+	// Bind the same worker argument used by answer_decision. Decode the entire
+	// wait argument so the tool sees the actual condition and handle list.
+	_, answer, _ := strings.Cut(advice, "answer_decision(worker=")
+	worker, _, found := strings.Cut(answer, ",")
+	if !found || worker == "" {
+		t.Fatal("missing worker argument in rendered answer_decision call")
+	}
+	_, wait, _ := strings.Cut(advice, "wait(")
+	call, _, found := strings.Cut(wait, ")")
+	key, value, assigned := strings.Cut(call, "=")
+	if !found || !assigned {
+		t.Fatalf("missing wait argument in rendered call %q", call)
+	}
+	value = strings.NewReplacer("<worker-job-id>", jobID, worker, workerName).Replace(value)
+	var arg any
+	testutil.FailErr(t, "decode advised wait argument", yaml.Unmarshal([]byte(value), &arg))
+	return map[string]any{strings.TrimSpace(key): arg}
+}
+
+func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
+	f := newParkedWorkerFixture(t)
+	id := f.coord.SessionID
+	worker, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "read asking worker", err)
+
+	// Resuming the prior wait would also be valid, but would wake on the wrong worker.
+	const workerA = "worker-a"
+	_, err = f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-a"}, workerrecords.WorkerSpec{
+		Name: workerA, AgentType: "implementer", ScopeMode: "write",
+	})
+	testutil.FailErr(t, "create prior worker", err)
+	store := f.store
+	_, err = store.Arm(t.Context(), awaitstore.Lease{
+		SessionID: id, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "prior-wait-a", ProfileID: "coordinator",
+		Deadline:   time.Now().UTC().Add(time.Hour),
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{workerA}}},
+	})
+	testutil.FailErr(t, "arm prior wait on worker-a", err)
+	testutil.FailErr(t, "interrupt prior wait", store.InterruptSession(t.Context(), id, "interrupted"))
+
+	loop := NewLoopEngine()
+	loop.SetDeps(busyWaitLoopDeps())
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{
+		Store:          store,
+		RuntimeContext: t.Context(),
+		WorkerKnown:    WaitWorkerKnown(f.records, fakeWaitJobs{f.workerJobID: id}),
+	}))
+
+	args := advisedWaitArgs(t, worker.Name, f.workerJobID)
+	_, err = registry.Run(t.Context(), "wait", args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: id, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "wait-after-answer-b", Agent: "coordinator"},
+	})
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		t.Fatalf("advised wait %v rejected with %s: %v", args, reject.Code, reject.Data)
+	}
+	testutil.FailErr(t, "run advised wait", err)
+
+	lease, ok, err := store.ForSession(t.Context(), id)
+	testutil.FailErr(t, "read installed lease", err)
+	if !ok {
+		t.Fatal("expected an active lease after advised wait")
+	}
+	triggers, _ := triggersFromConditions(lease.Conditions)
+	matches := func(name, job string) bool {
+		return waitEventMatches(triggers, waitMatchInput{
+			Wake:            anchor.WorkerTaskFinished,
+			CompletingJobID: job,
+			Worker:          name,
+			Conditions:      lease.Conditions,
+		})
+	}
+	if !matches(worker.Name, f.workerJobID) || matches(workerA, "job-a") {
+		t.Fatalf("installed wait %+v must match only the answered worker %q", lease.Conditions, worker.Name)
 	}
 }

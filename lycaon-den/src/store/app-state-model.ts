@@ -150,6 +150,8 @@ export interface AppState {
   gitScopePin?: GitScope | null;
   /** Window-local picks keyed by `gitWorktreeTargetKey`. A repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
+  /** Monotonic per-target sequence recorded when a pick changes, keyed by `gitWorktreeTargetKey`. */
+  gitWorktreeTargetVersions: Record<string, number>;
   /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
@@ -178,6 +180,7 @@ export interface AppState {
   modelPolicyRevision: number;
   /** Bumped on project-trust settings SSE so trust readers refetch. */
   projectTrustRevision: number;
+  reviewSettingsRevision: number;
 }
 
 export type AppStoreActions = {
@@ -200,12 +203,18 @@ export type AppStoreActions = {
     request: TranscriptPageRequest,
     page: SessionTranscriptPage,
   ) => boolean;
+  /** Drop a worker child session's older pages, so its history reads back from the live tail. */
+  resetOlderWorkerTranscriptPages: (childSessionId: string) => void;
   /** Keep a worker child session's transcript resident while a reader shows it. */
   retainWorkerTranscript: (childSessionId: string) => () => void;
   setCurrentSession: (session?: Session) => void;
   invalidateSessionViewRequests: () => void;
   /** Install one authoritative session and all bootstrap-supplied chrome in one commit. */
-  installSessionBootstrap: (bootstrap: SessionBootstrap, session?: Session) => void;
+  installSessionBootstrap: (
+    bootstrap: SessionBootstrap,
+    session?: Session,
+    continuationFetch?: import("../notices/continuation-notices.ts").ContinuationSnapshotFetch,
+  ) => void;
   /** Install a live-tail baseline while retaining newer local rows. */
   installTranscriptBaseline: (
     sessionId: string,
@@ -275,6 +284,8 @@ export type AppStoreActions = {
   ) => void;
   mergeCheckpoint: (event: CheckpointEvent) => void;
   setBoard: (board?: BoardView) => void;
+  markBoardEventScheduled: (board?: BoardView) => void;
+  cancelPendingBoardEvent: () => void;
   setBoardLoad: (sessionId: string, epoch: number, eventEpoch: number, load: LoadState<true>) => void;
   setBoardSnapshot: (
     sessionId: string,
@@ -303,13 +314,20 @@ export type AppStoreActions = {
   bumpApprovalsRevision: () => void;
   bumpModelPolicyRevision: () => void;
   bumpProjectTrustRevision: () => void;
+  bumpReviewSettingsRevision: () => void;
   setCoordinatorRunContext: (sessionId: string, epoch: number, ctx?: CoordinatorRunContext) => void;
   setSessionTitle: (sessionId: string, title: string) => void;
   markSessionArchived: (sessionId: string, archived: boolean) => void;
   applySessionMode: (sessionId: string, projection: import("../chat/session/session-mode-projection.ts").SessionModeProjection) => void;
   mergeSession: (event: SessionStatePatch) => void;
-  updateWorker: (event: WorkerEvent & Pick<WorkerTask, "project_id">) => void;
-  addCodeScan: (event: CodeScanEvent) => void;
+  updateWorker: (
+    event: WorkerEvent & Pick<WorkerTask, "project_id">,
+    opts?: { notifyRoundCompleted?: boolean },
+  ) => void;
+  addCodeScan: (
+    event: CodeScanEvent,
+    opts?: { notifyListeners?: boolean },
+  ) => void;
   clearLatestCodeScan: () => void;
   setLLMCallStatus: (event: LLMCallEvent) => void;
   setActivity: (event: ActivityEvent) => void;

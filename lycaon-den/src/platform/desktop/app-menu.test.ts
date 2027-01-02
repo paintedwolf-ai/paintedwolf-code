@@ -105,6 +105,72 @@ describe("native app menu projection and publication", () => {
     });
   });
 
+  it("preserves nested submenus and check marks in the host payload while stripping declaration metadata", async () => {
+    buildAppMenuSpec.mockReturnValue([
+      {
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          bindingId: null,
+          binding: null,
+          enabled: true,
+          submenu: [
+            {
+              id: "painted-wolf/platform:editor-line-layout-off",
+              title: "Off",
+              accelerator: null,
+              bindingId: "binding-off",
+              binding: "Mod+1",
+              enabled: true,
+              checked: true,
+            },
+            {
+              id: "painted-wolf/platform:editor-line-layout-wrap",
+              title: "Wrap",
+              accelerator: null,
+              bindingId: null,
+              binding: null,
+              enabled: true,
+              checked: false,
+            },
+          ],
+        }]],
+      },
+    ]);
+    await publishCurrentMenu();
+    expect(invoke).toHaveBeenCalledWith("set_app_menu", {
+      sections: [{
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          enabled: true,
+          submenu: [
+            {
+              id: "painted-wolf/platform:editor-line-layout-off",
+              title: "Off",
+              accelerator: null,
+              enabled: true,
+              checked: true,
+            },
+            {
+              id: "painted-wolf/platform:editor-line-layout-wrap",
+              title: "Wrap",
+              accelerator: null,
+              enabled: true,
+              checked: false,
+            },
+          ],
+        }]],
+      }],
+    });
+  });
+
   it("does not re-push an unchanged spec", async () => {
     await publishCurrentMenu();
     await publishCurrentMenu();
@@ -173,6 +239,40 @@ describe("native app menu projection and publication", () => {
     await publishCurrentMenu();
     expect(invoke).toHaveBeenCalledTimes(2);
     error.mockRestore();
+  });
+
+  it("forgets the previously cached menu after a later push fails or is rejected so re-requesting the old menu re-pushes it", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // First push of specA succeeds.
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(1);
+
+      // Next push of specB fails -> cached specA must be forgotten.
+      buildAppMenuSpec.mockReturnValue(specB);
+      invoke.mockRejectedValueOnce(new Error("menu update failed"));
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(2);
+
+      // Asking for specA again must re-push rather than skipping as unchanged.
+      buildAppMenuSpec.mockReturnValue(specA);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(3);
+      expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specA });
+
+      // Same when the host returns false (focus moved during request).
+      buildAppMenuSpec.mockReturnValue(specB);
+      invoke.mockResolvedValueOnce(false);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(4);
+
+      buildAppMenuSpec.mockReturnValue(specA);
+      await publishCurrentMenu();
+      expect(invoke).toHaveBeenCalledTimes(5);
+      expect(invoke).toHaveBeenLastCalledWith("set_app_menu", { sections: specA });
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("drains a projection queued behind a failed push without a third publish or early settlement", async () => {
@@ -253,6 +353,88 @@ describe("native app menu projection and publication", () => {
     } finally {
       setShortcutPlatformForTests(null);
     }
+  });
+
+  it("preserves nested submenu items, check state changes, and disabled flags in the host payload", async () => {
+    const layoutSpec = (checkedId: "off" | "wrap") => [
+      {
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          enabled: true,
+          submenu: [
+            {
+              id: "off",
+              title: "Off",
+              accelerator: "CmdOrCtrl+1",
+              bindingId: "binding-off",
+              binding: "Mod+1",
+              enabled: true,
+              checked: checkedId === "off",
+            },
+            {
+              id: "wrap",
+              title: "Wrap",
+              accelerator: null,
+              enabled: true,
+              checked: checkedId === "wrap",
+            },
+            {
+              id: "pretty",
+              title: "Pretty",
+              accelerator: null,
+              enabled: false,
+              checked: false,
+            },
+          ],
+        }]],
+      },
+    ];
+
+    buildAppMenuSpec.mockReturnValue(layoutSpec("off"));
+    await publishCurrentMenu();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", {
+      sections: [{
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          enabled: true,
+          submenu: [
+            { id: "off", title: "Off", accelerator: "CmdOrCtrl+1", enabled: true, checked: true },
+            { id: "wrap", title: "Wrap", accelerator: null, enabled: true, checked: false },
+            { id: "pretty", title: "Pretty", accelerator: null, enabled: false, checked: false },
+          ],
+        }]],
+      }],
+    });
+
+    buildAppMenuSpec.mockReturnValue(layoutSpec("wrap"));
+    await publishCurrentMenu();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith("set_app_menu", {
+      sections: [{
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          enabled: true,
+          submenu: [
+            { id: "off", title: "Off", accelerator: "CmdOrCtrl+1", enabled: true, checked: false },
+            { id: "wrap", title: "Wrap", accelerator: null, enabled: true, checked: true },
+            { id: "pretty", title: "Pretty", accelerator: null, enabled: false, checked: false },
+          ],
+        }]],
+      }],
+    });
   });
 
   it("a build failure never throws into the shell", async () => {
@@ -347,6 +529,95 @@ describe("attachAppMenuCommands", () => {
     const stop = attachAppMenuCommands(activate);
     expect(activateAppMenuCommand(stockId("help-shortcuts"))).toBe(false);
     expect(activate).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("enforces accelerator gating for entries nested inside submenus", async () => {
+    seedStockFrame();
+    buildAppMenuSpec.mockReturnValue([
+      {
+        menu: "help",
+        title: "Help",
+        groups: [[{
+          id: "submenu:help:0:More",
+          title: "More",
+          accelerator: null,
+          bindingId: null,
+          binding: null,
+          enabled: true,
+          submenu: [{
+            id: stockId("help-shortcuts"),
+            title: "Keyboard shortcuts",
+            accelerator: "CmdOrCtrl+/",
+            bindingId: null,
+            binding: null,
+            enabled: true,
+          }],
+        }]],
+      },
+    ]);
+    await publishCurrentMenu();
+    const stop = attachAppMenuCommands(activate);
+    expect(activateAppMenuCommand(stockId("help-shortcuts"))).toBe(false);
+    expect(activate).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("activates enabled nested submenu items and rejects disabled children, containers, and unbound accelerators", async () => {
+    seedStockFrame();
+    buildAppMenuSpec.mockReturnValue([
+      {
+        menu: "view",
+        title: "View",
+        groups: [[{
+          id: "submenu:view:2:Line layout",
+          title: "Line layout",
+          accelerator: null,
+          bindingId: null,
+          binding: null,
+          enabled: true,
+          submenu: [
+            {
+              id: stockId("help-shortcuts"),
+              title: "Enabled nested",
+              accelerator: null,
+              bindingId: null,
+              binding: null,
+              enabled: true,
+              checked: false,
+            },
+            {
+              id: stockId("session-new"),
+              title: "Disabled nested",
+              accelerator: null,
+              bindingId: null,
+              binding: null,
+              enabled: false,
+              checked: false,
+            },
+            {
+              id: stockId("settings-open"),
+              title: "Stale accelerator nested",
+              accelerator: "CmdOrCtrl+,",
+              bindingId: null,
+              binding: null,
+              enabled: true,
+            },
+          ],
+        }]],
+      },
+    ]);
+    await publishCurrentMenu();
+    const stop = attachAppMenuCommands(activate);
+    await Promise.resolve();
+
+    expect(activateAppMenuCommand("submenu:view:2:Line layout")).toBe(false);
+    expect(activateAppMenuCommand(stockId("session-new"))).toBe(false);
+    expect(activateAppMenuCommand(stockId("settings-open"))).toBe(false);
+    expect(activate).not.toHaveBeenCalled();
+
+    menuListener?.({ payload: stockId("help-shortcuts") });
+    expect(activate).toHaveBeenCalledWith(stockId("help-shortcuts"));
     stop();
   });
 

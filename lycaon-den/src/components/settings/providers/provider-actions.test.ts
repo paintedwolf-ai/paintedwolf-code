@@ -1,4 +1,4 @@
-import { createRoot, flush } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderMeta } from "../../../api/types.ts";
@@ -6,10 +6,17 @@ import { createSettingsStore } from "../../../store/settings-store.ts";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { providerModel } from "../../../test/provider-fixtures.ts";
-import { createProviderActions } from "./provider-actions.ts";
+import { createProviderActions as rawCreateProviderActions } from "./provider-actions.ts";
 import { emptyForm } from "./provider-form-model.ts";
 
-function setup(client: Partial<LycaonClient> = {}, overrideProvider?: ProviderMeta) {
+function createProviderActions(options: Parameters<typeof rawCreateProviderActions>[0]) {
+  return createRoot(() => rawCreateProviderActions(options));
+}
+
+function setup(
+  client: Partial<LycaonClient> | (() => Partial<LycaonClient>) = {},
+  overrideProvider?: ProviderMeta,
+) {
   const provider: ProviderMeta = overrideProvider ?? {
     ...includedProvider(),
     base_url: "http://localhost:8123",
@@ -17,7 +24,7 @@ function setup(client: Partial<LycaonClient> = {}, overrideProvider?: ProviderMe
   };
   const store = createSettingsStore({ providers: [provider] });
   const actions = createProviderActions({
-    client: () => client as LycaonClient,
+    client: () => (typeof client === "function" ? client() : client) as LycaonClient,
     providers: () => store.state.providers,
     settingsStore: () => store,
     form: emptyForm,
@@ -89,6 +96,61 @@ describe("provider actions", () => {
       await actions.refreshModels(provider);
       expect(store.state.providers[0]?.models).toEqual([]);
       expect(actions.card(provider.id).refreshing).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps a tested row when a full list requested before the test answers last", async () => {
+    const provider: ProviderMeta = {
+      ...includedProvider(), base_url: "http://localhost:8123",
+      discovery_status: "error", ready_to_assign: false,
+    };
+    const tested: ProviderMeta = { ...provider, discovery_status: "ok", ready_to_assign: true };
+    let answerFullList!: (list: { providers: ProviderMeta[] }) => void;
+    const { store, actions, dispose } = setup({
+      testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 10 }),
+      listProviders: vi.fn()
+        .mockReturnValueOnce(new Promise((resolve) => { answerFullList = resolve; }))
+        .mockResolvedValueOnce({ providers: [tested] }),
+    }, provider);
+    try {
+      flush();
+      const opening = actions.toggleModelList(provider);
+      await actions.testProvider(provider);
+      expect(store.state.providers[0]?.ready_to_assign).toBe(true);
+      answerFullList({ providers: [provider] });
+      await opening;
+      expect(store.state.providers[0]?.ready_to_assign).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(["answer", "failure"])("drops a model refresh of the old connection and frees its card (%s)", async (outcome) => {
+    let answer!: (provider: ProviderMeta) => void;
+    let fail!: (err: Error) => void;
+    const connection = (refreshProviderModels: LycaonClient["refreshProviderModels"]): Partial<LycaonClient> => ({
+      createProvider: vi.fn(), replaceProviderCredential: vi.fn(), refreshProviderModels,
+    });
+    const [client, setClient] = createSignal(connection(vi.fn(
+      () => new Promise<ProviderMeta>((resolve, reject) => { answer = resolve; fail = reject; }),
+    )));
+    const { provider, store, actions, dispose } = setup(client);
+    try {
+      flush();
+      const refreshing = actions.refreshModels(provider);
+      expect(actions.card(provider.id).refreshing).toBe(true);
+      setClient(() => connection(vi.fn()));
+      flush();
+      expect(actions.card(provider.id).refreshing).toBe(false);
+
+      if (outcome === "answer") answer({ ...provider, models: [providerModel("old-connection")] });
+      else fail(new Error("old connection closed"));
+      await refreshing;
+      expect(store.state.providers[0]?.models).toEqual(provider.models);
+      expect(actions.card(provider.id).testMessage).toBeUndefined();
+      expect(actions.card(provider.id).refreshFailure).toBeUndefined();
     } finally {
       dispose();
     }
@@ -383,5 +445,223 @@ describe("provider actions", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("blocks retry after credential failure when deployment priced_as changes or is removed", async () => {
+    const tmpl = {
+      kind: "azure_openai",
+      label: "Azure",
+      base_url: "https://azure.example.com",
+      endpoint_style: "url",
+      requires_api_key: true,
+      api_key_optional: false,
+      requires_deployments: true,
+    };
+    let formState = {
+      ...emptyForm(),
+      kind: "azure_openai",
+      label: "AzPricing",
+      baseUrl: "https://azure.example.com",
+      models: "dep-a=gpt-4o",
+      apiKey: "synthetic-key-a",
+      requireApiKey: true,
+    };
+    const store = createSettingsStore({ providers: [] });
+    const createdProvider: ProviderMeta = {
+      ...includedProvider(),
+      id: "azpricing",
+      kind: "azure_openai",
+      label: "AzPricing",
+      base_url: "https://azure.example.com",
+    };
+
+    const createProvider = vi.fn().mockResolvedValue(createdProvider);
+    const replaceProviderCredential = vi.fn()
+      .mockRejectedValueOnce(new Error("cred-fail"))
+      .mockResolvedValueOnce(createdProvider);
+    const listProviders = vi.fn().mockResolvedValue({ providers: [createdProvider] });
+
+    const actions = createProviderActions({
+      client: () => stubClient({ createProvider, replaceProviderCredential, listProviders }),
+      providers: () => store.state.providers,
+      settingsStore: () => store,
+      form: () => formState,
+      setForm: (patch) => { formState = { ...formState, ...patch }; },
+      kinds: () => [tmpl as never],
+      selectedTemplate: () => tmpl as never,
+      existingIds: () => new Set(store.state.providers.map((p) => p.id)),
+      selectedId: () => null,
+      setSelectedId: vi.fn(),
+      setShowAddForm: vi.fn(),
+      notifyAddOpenChange: vi.fn(),
+      removeProviderFromSettings: vi.fn(),
+    });
+
+    // Commit create with dep-a=gpt-4o; credential fails.
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+
+    // Changing priced_as must be refused instead of skipping createProvider.
+    formState = { ...formState, models: "dep-a=gpt-4.1", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+    expect(formState.error).toBeTruthy();
+
+    // Removing priced_as (missing pricing name) must also be refused.
+    formState = { ...formState, models: "dep-a", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(1);
+    expect(formState.error).toBeTruthy();
+
+    // Restoring the exact parsed pair allows the credential retry to complete.
+    formState = { ...formState, models: "dep-a=gpt-4o", error: undefined };
+    await actions.addProvider();
+    expect(createProvider).toHaveBeenCalledTimes(1);
+    expect(replaceProviderCredential).toHaveBeenCalledTimes(2);
+    expect(actions.pendingAddStep()).toBeNull();
+  });
+
+  it.each(["refresh-b-first", "status-a-first"] as const)(
+    "keeps both rows current when provider A status read and provider B model refresh finish (%s)",
+    async (order) => {
+      const provA: ProviderMeta = {
+        ...includedProvider(),
+        id: "prov-a",
+        base_url: "https://a.example/v1",
+        discovery_status: "error",
+        ready_to_assign: false,
+      };
+      const provATested: ProviderMeta = {
+        ...provA,
+        discovery_status: "ok",
+        ready_to_assign: true,
+      };
+      const provB: ProviderMeta = {
+        ...includedProvider(),
+        id: "prov-b",
+        base_url: "https://b.example/v1",
+        models: [providerModel("old-b")],
+      };
+      const provBRefreshed: ProviderMeta = {
+        ...provB,
+        models: [providerModel("new-b-1"), providerModel("new-b-2")],
+      };
+
+      let resolveListA!: (res: { providers: ProviderMeta[] }) => void;
+      const listAPromise = new Promise<{ providers: ProviderMeta[] }>((resolve) => {
+        resolveListA = resolve;
+      });
+      let resolveRefreshB!: (res: ProviderMeta) => void;
+      const refreshBPromise = new Promise<ProviderMeta>((resolve) => {
+        resolveRefreshB = resolve;
+      });
+
+      const testClient = stubClient({
+        testProvider: vi.fn().mockResolvedValue({ ok: true, latency_ms: 11 }),
+        listProviders: vi.fn().mockReturnValueOnce(listAPromise),
+        refreshProviderModels: vi.fn().mockReturnValueOnce(refreshBPromise),
+      });
+      const store = createSettingsStore({ providers: [provA, provB] });
+      const actions = createProviderActions({
+        client: () => testClient,
+        providers: () => store.state.providers,
+        settingsStore: () => store,
+        form: emptyForm,
+        setForm: vi.fn(),
+        kinds: () => [],
+        selectedTemplate: () => undefined,
+        existingIds: () => new Set(["prov-a", "prov-b"]),
+        selectedId: () => null,
+        setSelectedId: vi.fn(),
+        setShowAddForm: vi.fn(),
+        notifyAddOpenChange: vi.fn(),
+        removeProviderFromSettings: vi.fn(),
+      });
+      const dispose = createRoot((d) => {
+        actions.observeProviders();
+        return d;
+      });
+      try {
+        flush();
+        const testA = actions.testProvider(provA);
+        await Promise.resolve();
+        const refreshB = actions.refreshModels(provB);
+
+        if (order === "refresh-b-first") {
+          resolveRefreshB(provBRefreshed);
+          await refreshB;
+          resolveListA({ providers: [provATested, provB] });
+          await testA;
+        } else {
+          resolveListA({ providers: [provATested, provB] });
+          await testA;
+          resolveRefreshB(provBRefreshed);
+          await refreshB;
+        }
+
+        const finalA = store.state.providers.find((p) => p.id === "prov-a");
+        const finalB = store.state.providers.find((p) => p.id === "prov-b");
+        expect(finalA?.discovery_status).toBe("ok");
+        expect(finalA?.ready_to_assign).toBe(true);
+        expect(finalB?.models.map((m) => m.id)).toEqual(["new-b-1", "new-b-2"]);
+      } finally {
+        dispose();
+      }
+    },
+  );
+
+  it("refuses a blank credential retry during reload phase when a credential was already saved", async () => {
+    let formState = {
+      ...emptyForm(),
+      kind: "openrouter",
+      label: "OpenRouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "sk-committed-key",
+      requireApiKey: true,
+    };
+    const setForm = vi.fn((patch: Partial<typeof formState>) => {
+      formState = { ...formState, ...patch };
+    });
+    const listProviders = vi.fn()
+      .mockRejectedValueOnce(new Error("temporary reload failure"))
+      .mockResolvedValueOnce({ providers: [] });
+    const testClient = stubClient({
+      createProvider: vi.fn().mockResolvedValue({}),
+      replaceProviderCredential: vi.fn().mockResolvedValue({}),
+      listProviders,
+    });
+    const store = createSettingsStore({ providers: [] });
+    const actions = createProviderActions({
+      client: () => testClient,
+      providers: () => store.state.providers,
+      settingsStore: () => store,
+      form: () => formState,
+      setForm,
+      kinds: () => [],
+      selectedTemplate: () => ({
+        kind: "openrouter",
+        label: "OpenRouter",
+        default_base_url: "https://openrouter.ai/api/v1",
+        requires_api_key: true,
+      } as never),
+      existingIds: () => new Set(),
+      selectedId: () => null,
+      setSelectedId: vi.fn(),
+      setShowAddForm: vi.fn(),
+      notifyAddOpenChange: vi.fn(),
+      removeProviderFromSettings: vi.fn(),
+    });
+
+    await actions.addProvider();
+    expect(listProviders).toHaveBeenCalledTimes(1);
+
+    // Clearing the API key on retry must not silently proceed when a credential was already committed.
+    formState = { ...formState, apiKey: "" };
+    await actions.addProvider();
+    expect(listProviders).toHaveBeenCalledTimes(1);
+    expect(formState.error).toContain("already saved with a credential");
   });
 });

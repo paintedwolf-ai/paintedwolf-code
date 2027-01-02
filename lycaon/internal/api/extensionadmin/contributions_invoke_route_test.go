@@ -3,25 +3,36 @@ package extensionadmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/commandinvoke"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // memoryReceipts is an invocation receipt store that counts its use.
@@ -196,4 +207,210 @@ func TestExecuteCommandRefusesKindsWithoutARouteExecutor(t *testing.T) {
 			t.Errorf("%s: handled=%v status=%d body=%+v refusal=%s, want command_unavailable before execution", kind, handled, status, body, out.Code)
 		}
 	}
+}
+
+type allowAllAuthority struct{}
+
+func (allowAllAuthority) Authorize(context.Context, commandinvoke.Input) error { return nil }
+
+type ctxAwareReceipts struct {
+	mu          sync.Mutex
+	receipts    map[string]commandinvoke.Receipt
+	failOnWrite int
+	writes      int
+}
+
+func (m *ctxAwareReceipts) Load(ctx context.Context, id string) (commandinvoke.Receipt, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return commandinvoke.Receipt{}, false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.receipts[id]
+	return r, ok, nil
+}
+
+func (m *ctxAwareReceipts) Save(ctx context.Context, r commandinvoke.Receipt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.writes++
+	if m.failOnWrite > 0 && m.writes == m.failOnWrite {
+		return errors.New("simulated receipt save failure")
+	}
+	m.receipts[r.OperationID] = r
+	return nil
+}
+
+type hookConnector struct {
+	base   *mcptest.Connector
+	onCall func()
+	calls  *atomic.Int32
+}
+
+func (h *hookConnector) Connect(ctx context.Context, entry mcp.MCPProviderEntry, opts mcp.ConnectOpts) (mcp.ProviderSession, error) {
+	sess, err := h.base.Connect(ctx, entry, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &hookSession{ProviderSession: sess, onCall: h.onCall, calls: h.calls}, nil
+}
+
+type hookSession struct {
+	mcp.ProviderSession
+	onCall func()
+	calls  *atomic.Int32
+}
+
+func (h *hookSession) CallTool(ctx context.Context, name string, args map[string]any) (*sdkmcp.CallToolResult, error) {
+	h.calls.Add(1)
+	res, err := h.ProviderSession.CallTool(ctx, name, args)
+	if h.onCall != nil {
+		h.onCall()
+	}
+	return res, err
+}
+
+func TestInvokeCommandRunsOnceAcrossRequestCancellationAndUnfinishedReceipt(t *testing.T) {
+	newExec := func(t *testing.T, receipts commandinvoke.Receipts, onCall func(), calls *atomic.Int32) (*Execution, string, string) {
+		t.Helper()
+		projectDir := t.TempDir()
+		proj := &project.Project{
+			ID:    "proj-once",
+			Name:  "Once",
+			Roots: []project.Root{{ID: "root-1", Label: "main", Path: projectDir}},
+		}
+		globalMCP := filepath.Join(t.TempDir(), "mcp.yaml")
+		testutil.FailErr(t, "write mcp config", os.WriteFile(globalMCP, []byte(
+			"providers:\n  - id: tracker\n    url: http://127.0.0.1:8765/mcp\n    enabled: true\n",
+		), 0o600))
+		conn := &hookConnector{
+			base: &mcptest.Connector{
+				Tools:   map[string][]*sdkmcp.Tool{"tracker": {{Name: "search_issues", Description: "search"}}},
+				Results: map[string]map[string]string{"tracker": {"search_issues": "done"}},
+			},
+			onCall: onCall,
+			calls:  calls,
+		}
+		mcpRT, err := mcp.NewRuntime(mcp.RuntimeOptions{
+			StatePath:          t.TempDir(),
+			GlobalOverridePath: globalMCP,
+			Connector:          conn,
+		})
+		testutil.FailErr(t, "new mcp runtime", err)
+		t.Cleanup(func() { _ = mcpRT.Close(context.Background()) })
+		mcpRT.Tools.SetToolRegistry(tools.NewDefaultRegistry())
+		testutil.FailErr(t, "load mcp catalog", mcpRT.Catalog.Load(t.Context()))
+		testutil.FailErr(t, "sync mcp tools", mcpRT.Tools.SyncTools(t.Context()))
+
+		packDir := filepath.Join(t.TempDir(), "acme-reviewer")
+		testutil.FailErr(t, "mkdir pack", os.MkdirAll(filepath.Join(packDir, "contributions", "commands"), 0o755))
+		testutil.FailErr(t, "mkdir reqs", os.MkdirAll(filepath.Join(packDir, "contributions", "mcp-requirements"), 0o755))
+		testutil.FailErr(t, "write manifest", os.WriteFile(filepath.Join(packDir, "extension.yaml"), []byte(
+			"manifest_version: 1\nid: acme/reviewer\nname: Reviewer\nversion: 1.0.0\ncompatibility:\n  extension_api: ^1.0.0\n",
+		), 0o644))
+		testutil.FailErr(t, "write cmd", os.WriteFile(filepath.Join(packDir, "contributions", "commands", "search.yaml"), []byte(
+			"id: acme/reviewer:search\ntitle: Search\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: search_issues\n",
+		), 0o644))
+		testutil.FailErr(t, "write req", os.WriteFile(filepath.Join(packDir, "contributions", "mcp-requirements", "tracker.yaml"), []byte(
+			"id: acme/reviewer:tracker\nprovider_id: tracker\nrequired_tools: [search_issues]\npurpose: Tracker\n",
+		), 0o644))
+		man, err := extpacks.LoadManifest(packDir)
+		testutil.FailErr(t, "load manifest", err)
+		pc, err := extpacks.InventoryPack(extpacks.Pack{ID: "acme/reviewer", Root: extpacks.OnDisk(packDir)}, man)
+		testutil.FailErr(t, "inventory pack", err)
+		stock, err := extpacks.DiscoverStockContent()
+		testutil.FailErr(t, "discover stock", err)
+		desired := extpacks.EmptyDesired()
+		desired.Packs = append(desired.Packs, extpacks.DesiredPack{ID: "acme/reviewer"})
+		boot := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+			Packs:   append(stock, pc),
+			Desired: desired,
+		})
+		moduleRoot := configlayout.FindModuleRoot()
+		host := &session.Host{Submissions: &submissions.Service{}}
+		host.Catalog.SetCatalogViewCache(catalogview.NewCache(moduleRoot, slog.New(slog.DiscardHandler)))
+		host.Catalog.Configure(moduleRoot, boot, nil)
+		t.Cleanup(func() { host.Catalog.Stop() })
+
+		responses := &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}
+		contribs := &Contributions{
+			MCP:       mcpRT.Catalog,
+			MCPCalls:  mcpRT.Calls,
+			Projects:  knownProjects{projects: map[string]*project.Project{proj.ID: proj}},
+			Sessions:  host,
+			responses: responses,
+		}
+		frame, err := contribs.CaptureContributionFrame(t.Context(), proj.ID, projectDir)
+		testutil.FailErr(t, "capture frame", err)
+		chat := &wire.Session{ID: "chat-once", ProjectID: proj.ID, WorkspacePath: projectDir}
+		exec := &Execution{
+			Contributions: contribs,
+			MCP:           mcpRT.Calls,
+			Projects:      knownProjects{projects: map[string]*project.Project{proj.ID: proj}},
+			Store:         knownSessions{chat.ID: chat},
+			Sessions:      host,
+			Runtime: ContributionRuntime{
+				Authority: allowAllAuthority{},
+				Receipts:  receipts,
+			},
+			responses: responses,
+		}
+		return exec, chat.ID, frame.Revision
+	}
+
+	postInvoke := func(t *testing.T, ctx context.Context, exec *Execution, sessionID string, body wire.CommandInvokeRequest) *httptest.ResponseRecorder {
+		t.Helper()
+		data, err := json.Marshal(body)
+		testutil.FailErr(t, "marshal request", err)
+		r := httptest.NewRequest(http.MethodPost, "/invoke", strings.NewReader(string(data))).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
+		routeCtx := chi.NewRouteContext()
+		routeCtx.URLParams.Add("id", sessionID)
+		routeCtx.URLParams.Add("command_id", url.PathEscape("acme/reviewer:search"))
+		rec := httptest.NewRecorder()
+		exec.HandleInvokeSessionCommand(rec, r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, routeCtx)))
+		return rec
+	}
+
+	t.Run("cancelled_request_still_persists_receipt_and_runs_tool_once", func(t *testing.T) {
+		var calls atomic.Int32
+		receipts := &ctxAwareReceipts{receipts: map[string]commandinvoke.Receipt{}}
+		reqCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		exec, sessionID, frameRev := newExec(t, receipts, cancel, &calls)
+		req := wire.CommandInvokeRequest{OperationID: uuid.NewString(), FrameRevision: frameRev}
+
+		_ = postInvoke(t, reqCtx, exec, sessionID, req)
+		retry := postInvoke(t, t.Context(), exec, sessionID, req)
+		if calls.Load() != 1 {
+			t.Fatalf("tool called %d times, want 1", calls.Load())
+		}
+		if retry.Code != http.StatusOK {
+			t.Fatalf("retry status = %d body = %s, want 200 replay", retry.Code, retry.Body.String())
+		}
+	})
+
+	t.Run("unfinished_receipt_reports_unknown_outcome_without_rerunning", func(t *testing.T) {
+		var calls atomic.Int32
+		receipts := &ctxAwareReceipts{receipts: map[string]commandinvoke.Receipt{}, failOnWrite: 2}
+		exec, sessionID, frameRev := newExec(t, receipts, nil, &calls)
+		req := wire.CommandInvokeRequest{OperationID: uuid.NewString(), FrameRevision: frameRev}
+
+		first := postInvoke(t, t.Context(), exec, sessionID, req)
+		if first.Code < 500 {
+			t.Fatalf("first call with failed final save answered %d %s, want 5xx", first.Code, first.Body.String())
+		}
+		retry := postInvoke(t, t.Context(), exec, sessionID, req)
+		if calls.Load() != 1 {
+			t.Fatalf("tool called %d times after unfinished receipt, want 1", calls.Load())
+		}
+		var out wire.ErrorResponse
+		testutil.FailErr(t, "decode unknown outcome", json.Unmarshal(retry.Body.Bytes(), &out))
+		if out.Code != wire.ApiErrorCodeIdempotencyConflict {
+			t.Fatalf("retry code = %q (status %d body %s), want %q", out.Code, retry.Code, retry.Body.String(), wire.ApiErrorCodeIdempotencyConflict)
+		}
+	})
 }

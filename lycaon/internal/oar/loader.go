@@ -148,6 +148,16 @@ func (l *Loader) LoadDir(dir extpacks.Source) (*RuleSet, error) {
 	return l.LoadDirTier(dir, TierBuiltin, dir.String())
 }
 
+// compileFile compiles one policy document without the others of its directory.
+// The caller links the rules.
+func (l *Loader) compileFile(file extpacks.Source) (*RuleSet, error) {
+	entries, err := hintregistry.LoadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	return l.compileEntries(entries, TierBuiltin, file.String())
+}
+
 // LoadEffectivePolicy loads policy units from every contributing extension
 // pack — stock and installed — through the process catalog (resolving
 // committed device state when none is active yet).
@@ -230,7 +240,7 @@ func (l *Loader) compileEntries(entries []hintregistry.Entry, tier Tier, source 
 		if len(ent.NextSteps) > 0 {
 			steps, err := DecodeNextSteps(ent.NextSteps)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s next-steps: %v", ent.Code, err))
+				errs = append(errs, fmt.Sprintf("%s %s next-steps: %v", ent.Path, ent.Code, err))
 				continue
 			}
 			rule.NextSteps = steps

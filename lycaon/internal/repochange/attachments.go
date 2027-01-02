@@ -116,8 +116,17 @@ func (r *watcherRegistry) ReleaseRoot(root string) {
 	if r == nil {
 		return
 	}
-	if key := canonicalDir(root); key != "" {
-		r.attachments.markReleased(key)
+	key := canonicalDir(root)
+	if key == "" {
+		return
 	}
-	r.CloseRoot(root)
+	r.mu.Lock()
+	r.attachments.markReleased(key)
+	r.retireFencesLocked(key)
+	w := r.byDir[key]
+	delete(r.byDir, key)
+	r.mu.Unlock()
+	if w != nil {
+		w.close()
+	}
 }

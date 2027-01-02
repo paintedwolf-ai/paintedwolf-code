@@ -188,15 +188,8 @@ type modelWindow struct {
 	liveList      list.Model
 	liveEvents    []logview.Event
 	livePaused    bool
-	liveCapt      *logview.Capture
-	modelLiveTail
-}
-
-type modelLiveTail struct {
-	liveEngine   *logview.FollowEngine
-	liveTailLLM  *logview.Tailer[logview.LLMRecord]
-	liveTailSess *logview.Tailer[logview.SessionRecord]
-	liveDir      string
+	liveFollow    *logview.LiveFollow
+	liveDir       string
 }
 
 type (

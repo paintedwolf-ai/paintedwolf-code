@@ -412,4 +412,60 @@ describe("ProgressStrip", () => {
     expect(screen.getAllByTestId("progress-strip-item")).toHaveLength(5);
     expect(screen.getByText("Step 5")).toBeTruthy();
   });
+
+  it("renders distinct steps that share a label and follows updated step ordering", () => {
+    const [steps, setSteps] = createSignal<ProgressStep[]>([
+      { state: "done", label: "Verify" },
+      { state: "pending", label: "Verify" },
+    ]);
+    render(() => <ProgressStrip steps={steps()} />);
+    const initial = screen.getAllByTestId("progress-strip-item");
+    expect(initial).toHaveLength(2);
+    expect(initial.map((el) => el.getAttribute("data-state"))).toEqual(["done", "pending"]);
+
+    flush(() => setSteps([
+      { state: "pending", label: "First" },
+      { state: "pending", label: "Second" },
+    ]));
+    flush(() => setSteps([
+      { state: "pending", label: "Second" },
+      { state: "pending", label: "First" },
+    ]));
+    const activeLabels = screen
+      .getAllByTestId("progress-strip-item")
+      .filter((el) => !el.classList.contains("progress-strip__item--leaving"))
+      .map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim());
+    expect(activeLabels).toEqual(["Second", "First"]);
+  });
+
+  it("keeps a disappearing step in its original place while fading out", async () => {
+    vi.useFakeTimers();
+    try {
+      const [steps, setSteps] = createSignal<ProgressStep[]>([
+        { state: "pending", label: "Alpha" },
+        { state: "pending", label: "Beta" },
+        { state: "pending", label: "Gamma" },
+      ]);
+      render(() => <ProgressStrip steps={steps()} />);
+
+      flush(() => setSteps([
+        { state: "pending", label: "Alpha" },
+        { state: "pending", label: "Gamma" },
+      ]));
+      const items = screen.getAllByTestId("progress-strip-item");
+      expect(
+        items.map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim()),
+      ).toEqual(["Alpha", "Beta", "Gamma"]);
+      expect(items[1]?.classList.contains("progress-strip__item--leaving")).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(240);
+      expect(
+        screen
+          .getAllByTestId("progress-strip-item")
+          .map((el) => el.querySelector(".progress-strip__label")?.textContent?.trim()),
+      ).toEqual(["Alpha", "Gamma"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -109,21 +109,44 @@ def _descendant_pids(root_pid: int) -> list[int]:
     return seen
 
 
+def _pid_is_ended_or_zombie(pid: int) -> bool:
+    try:
+        raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
+        status = Path(f'/proc/{pid}/status').read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except OSError:
+        return False
+    if raw_stat and raw_stat[0] in {'Z', 'X', 'x'}:
+        return True
+    for line in status.splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key == 'State' and value.strip().startswith(('Z', 'X')):
+            return True
+    return False
+
+
 def _read_pid_metrics(pid: int) -> dict | None:
     try:
         raw_stat = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
         status = Path(f'/proc/{pid}/status').read_text()
     except OSError:
         return None
+    if raw_stat and raw_stat[0] in {'Z', 'X', 'x'}:
+        return None
     if len(raw_stat) < 22 or any(not raw_stat[i].isdecimal() for i in (11, 12)):
         return None
     fields: dict[str, str] = {}
     for line in status.splitlines():
         key, sep, value = line.partition(':')
-        if sep and key in {'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
+        if sep and key in {'State', 'VmRSS', 'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'}:
             fields[key] = value.strip()
+    if fields.get('State', '').startswith(('Z', 'X')):
+        return None
     rss = fields.get('VmRSS', '').split()
-    rss_bytes = int(rss[0]) * 1024 if len(rss) == 2 and rss[1] == 'kB' and rss[0].isdecimal() else 0
+    if len(rss) != 2 or rss[1] != 'kB' or not rss[0].isdecimal():
+        return None
+    rss_bytes = int(rss[0]) * 1024
     switches = [fields.get(k, '') for k in ('voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches')]
     ctx = sum(int(v) for v in switches if v.isdecimal())
     return {'pid': pid, 'rss_bytes': rss_bytes, 'cpu_ticks': int(raw_stat[11]) + int(raw_stat[12]),
@@ -140,9 +163,12 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
     total_cpu = 0
     total_ctx = 0
     counted = 0
+    unreadable = 0
     for pid in pids:
         row = _read_pid_metrics(pid)
         if row is None:
+            if not _pid_is_ended_or_zombie(pid):
+                unreadable += 1
             continue
         total_rss += row['rss_bytes']
         total_cpu += row['cpu_ticks']
@@ -154,6 +180,7 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
         'desktop_tree_cpu_ticks': max(total_cpu, engine['cpu_ticks']),
         'desktop_tree_context_switches': max(total_ctx, engine['context_switches']),
         'desktop_tree_process_count': max(counted, 1),
+        'desktop_tree_unreadable_process_count': unreadable,
     }
 
 
@@ -446,15 +473,25 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
         work_snapshot.disable_snapshot(snapshot_settings)
     failures = [{'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned]
     remaining = ['boot-bound-cold-launch']
-    read = [work for work in started_work if work is not None and work_snapshot.waits_read(work)]
-    if len(read) != len(started_work):
+    indexed_started = [
+        (index, work)
+        for index, work in enumerate(started_work)
+        if work is not None
+    ]
+    for index, work in indexed_started:
+        failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
+    indexed_read = [
+        (index, work)
+        for index, work in indexed_started
+        if work_snapshot.waits_read(work)
+    ]
+    if len(indexed_read) != len(started_work):
         remaining.append('restart-analogs-unread')
-    else:
-        declared = read[0]['gauges']['declared_waits']
-        for index, work in enumerate(read):
-            failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
+    if indexed_read:
+        declared = indexed_read[0][1]['gauges']['declared_waits']
+        for index, work in indexed_read:
             failures.extend(work_snapshot.judge_waits(work['counters'], declared, 'restart', sample_index=index))
-        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for work in read], declared, 'restart'))
+        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for _, work in indexed_read], declared, 'restart'))
     # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
             'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
@@ -529,13 +566,29 @@ def periodic_wakes_over_declared(first: dict, last: dict) -> tuple[float, dict]:
     return max(entry['ratio'] for entry in ratios.values()), ratios
 
 
+def _soak_growth_ratio(values: list[int], *, floor: int = 0) -> float:
+    """Compare whole SOAK_COMMANDS cycles, or equal commands when more than one cycle ran."""
+    cycle = len(SOAK_COMMANDS)
+    if len(values) <= cycle:
+        raise ValueError(f'performance soak needs more than {cycle} turns to compare equal commands')
+    if len(values) >= 2 * cycle:
+        baseline = sum(values[:cycle])
+        latest = sum(values[-cycle:])
+    else:
+        baseline = values[(len(values) - 1) % cycle]
+        latest = values[-1]
+    if floor == 0 and baseline <= 0:
+        raise ValueError('performance soak observed no engine work to compare')
+    return latest / max(floor, baseline)
+
+
 def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
     wakeups, ticks = soak['engine_wakeups_per_turn'], soak['engine_cpu_ticks_per_turn']
     statements = [turn['store_statements'] for turn in soak['engine_work_per_turn']]
     launches = [turn['process_launches'] for turn in soak['engine_work_per_turn']]
-    if len(wakeups) < 3:
-        raise ValueError('performance soak needs three turns to judge per-turn work growth')
-    if min(wakeups[:2]) <= 0 or min(ticks[:2]) <= 0 or min(statements[:2]) <= 0 or idle['engine_wakeups'] <= 0:
+    if len(wakeups) <= len(SOAK_COMMANDS):
+        raise ValueError(f'performance soak needs more than {len(SOAK_COMMANDS)} turns to judge per-turn work growth')
+    if idle['engine_wakeups'] <= 0:
         raise ValueError('performance soak observed no engine work to compare')
     recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']
 
@@ -555,10 +608,10 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
                'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
                'run.periodic_wakes_over_declared': periodic}
     analogs.update({
-        'soak.process_launches_turn_growth': launches[-1] / max(1, min(launches[:2])),
-        'soak.store_statements_turn_growth': statements[-1] / min(statements[:2]),
-        'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
-        'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
+        'soak.process_launches_turn_growth': _soak_growth_ratio(launches, floor=1),
+        'soak.store_statements_turn_growth': _soak_growth_ratio(statements),
+        'soak.engine_wakeups_turn_growth': _soak_growth_ratio(wakeups),
+        'soak.engine_cpu_ticks_turn_growth': _soak_growth_ratio(ticks),
         'recovery.process_launches': recovery['engine_work']['process_launches'],
         'recovery.source_change_flushes': recovery['engine_work']['source_change_flushes'],
         'recovery.engine_wakeups_excess_over_turn':
@@ -799,6 +852,8 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     failures.extend({'metric': key, 'measured': analogs[key], 'absolute_limit': limit}
                     for key, limit in SOAK_WORK_LIMITS.items() if analogs[key] > limit)
     remaining_reqs = []
+    if any(row.get('desktop_tree_unreadable_process_count', 0) > 0 for row in every):
+        remaining_reqs.append('desktop-tree-process-metrics-unread')
     if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
         remaining_reqs.append('app-hardware-gpu-usage-unverified')
     return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',

@@ -111,6 +111,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 		  ))
 		ORDER BY wr.seq ASC`, sessionID)
 	if err != nil {
+		s.ScheduleSessionReplay(ctx, sessionID, err)
 		return err
 	}
 	defer func() { _ = rows.Close() }()
@@ -118,6 +119,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	for rows.Next() {
 		reg, sErr := scanRegistration(rows)
 		if sErr != nil {
+			s.ScheduleSessionReplay(ctx, sessionID, sErr)
 			return sErr
 		}
 		for _, c := range reg.Conditions {
@@ -128,6 +130,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 		}
 	}
 	if err := rows.Err(); err != nil {
+		s.ScheduleSessionReplay(ctx, sessionID, err)
 		return err
 	}
 	_ = rows.Close()
@@ -135,12 +138,14 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 		return nil
 	}
 
+	var errs []error
 	for _, reg := range regs {
 		if err := reconcileOutput(ctx, s, reg, handle); err != nil {
-			return err
+			s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, err)
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle string) error {
@@ -200,6 +205,7 @@ func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registratio
 	err = tx.QueryRowContext(ctx, `SELECT match_id, json_extract(evidence_json,'$.from_cursor'),
 		COALESCE(json_extract(evidence_json,'$.truncated'),0) FROM watch_matches
 		WHERE watch_id=? AND source_kind='process_output' AND reservation_state='pending'
+		  AND COALESCE(receipt_handle, '') = ''
 		  AND json_extract(evidence_json,'$.handle')=? ORDER BY seq DESC LIMIT 1`, reg.WatchID, handle).Scan(&id, &from, &truncated)
 	pending := err == nil
 	if !pending && !errors.Is(err, sql.ErrNoRows) {

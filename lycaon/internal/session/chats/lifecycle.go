@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -24,6 +25,27 @@ var ErrWorkerChildLifecycle = errors.New("worker child sessions have no chat lif
 
 // ErrSessionWorktreeBound protects a checkout bound to a session.
 var ErrSessionWorktreeBound = errors.New("unbind this chat's worktree before deleting it")
+
+// ErrSessionBackgroundChanged reports live background processes outside the confirmed set.
+var ErrSessionBackgroundChanged = bgprocess.ErrSessionBackgroundChanged
+
+// ErrInvalidDeleteAdmission rejects malformed deletion admission parameters.
+var ErrInvalidDeleteAdmission = errors.New("invalid background_admission parameters")
+
+// DeleteAdmissionMode selects how DeleteWithOptions admits live background work.
+type DeleteAdmissionMode string
+
+const (
+	DeleteAdmissionLegacy    DeleteAdmissionMode = ""
+	DeleteAdmissionReviewed  DeleteAdmissionMode = "reviewed"
+	DeleteAdmissionUncertain DeleteAdmissionMode = "uncertain"
+)
+
+// DeleteOptions carries optional conditional admission for live background processes.
+type DeleteOptions struct {
+	BackgroundAdmission         DeleteAdmissionMode
+	ExpectedBackgroundProcesses []string
+}
 
 // ErrInvalidSessionListCursor rejects a page cursor that does not belong to
 // the query. It wraps the pagecursor.ErrInvalid or pagecursor.ErrExpired failure.
@@ -72,7 +94,7 @@ func sessionListScope(q store.SummaryQuery) string {
 		pinned = fmt.Sprintf("%t", *q.Pinned)
 	}
 	return pagecursor.Scope(strings.TrimSpace(q.ProjectID), fmt.Sprintf("%t", q.Archived), pinned,
-		strings.ToLower(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
+		db.TitleFold(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
 }
 
 // SetArchived changes session list membership.
@@ -134,8 +156,31 @@ func (m *Service) changeLifecycle(ctx context.Context, id string, write func(id 
 
 // Delete disposes live children before removing session history.
 func (m *Service) Delete(ctx context.Context, id string) error {
+	return m.DeleteWithOptions(ctx, id, DeleteOptions{})
+}
+
+// DeleteWithOptions disposes live children after verifying any conditional background admission.
+func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteOptions) error {
 	if m == nil || (m.sessionStore == nil) {
 		return fmt.Errorf("session manager not configured")
+	}
+	mode := DeleteAdmissionMode(strings.TrimSpace(string(opts.BackgroundAdmission)))
+	switch mode {
+	case DeleteAdmissionLegacy, DeleteAdmissionUncertain:
+		if len(opts.ExpectedBackgroundProcesses) > 0 {
+			return fmt.Errorf("%w: expected_background_processes requires background_admission=reviewed", ErrInvalidDeleteAdmission)
+		}
+	case DeleteAdmissionReviewed:
+	default:
+		return fmt.Errorf("%w: unsupported background_admission %q", ErrInvalidDeleteAdmission, mode)
+	}
+	expected := make(map[string]struct{}, len(opts.ExpectedBackgroundProcesses))
+	for _, raw := range opts.ExpectedBackgroundProcesses {
+		handle := strings.TrimSpace(raw)
+		if handle == "" {
+			return fmt.Errorf("%w: expected_background_processes entries must be non-empty", ErrInvalidDeleteAdmission)
+		}
+		expected[handle] = struct{}{}
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -170,6 +215,16 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if m.processes != nil {
+		scopeIDs := make([]string, 0, len(tree)+1)
+		scopeIDs = append(scopeIDs, id)
+		scopeIDs = append(scopeIDs, tree...)
+		releaseFence, err := m.processes.BeginSessionDeletion(scopeIDs, mode == DeleteAdmissionReviewed, expected)
+		if err != nil {
+			return err
+		}
+		defer releaseFence()
+	}
 	ctx = bgprocess.WithTerminationReason(ctx, bgprocess.TerminationChatDeleted)
 	if m.workers != nil {
 		if err := m.workers.AbortAllWorkers(ctx, id, sess.ProjectID, "session deleted"); err != nil {
@@ -186,7 +241,7 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); err != nil {
+	if err := m.deleteStoredTree(ctx, id, tree); err != nil {
 		return err
 	}
 	if m.resources != nil {
@@ -210,6 +265,23 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	}
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
+	}
+	return nil
+}
+
+// deleteStoredTree releases command history only after the tree is gone.
+// A finished worker's runtime may have been disposed long before its parent.
+func (m *Service) deleteStoredTree(ctx context.Context, id string, tree []string) error {
+	if err := m.sessionStore.Delete(ctx, id); err != nil {
+		return err
+	}
+	if m.processes != nil {
+		reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
+		for _, sessionID := range tree {
+			if err := m.processes.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
+				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
+			}
+		}
 	}
 	return nil
 }

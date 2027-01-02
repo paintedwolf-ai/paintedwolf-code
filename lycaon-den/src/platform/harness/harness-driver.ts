@@ -56,8 +56,9 @@ type StreamChunkInput = {
 export interface HarnessLlmApi {
   auto(text?: string | false): Promise<Json>;
   manual(): Promise<Json>;
-  pending(waitMs?: number): Promise<Json>;
+  pending(waitMs?: number, sessionId?: string): Promise<Json>;
   respond(reply: {
+    sessionId?: string;
     text?: string;
     toolCalls?: ToolCallInput[];
     /** Streamed verbatim in place of tokenized text. */
@@ -128,6 +129,16 @@ function mapToolCalls(toolCalls: ToolCallInput[] = []) {
   }));
 }
 
+function resolveLlmSessionId(explicit?: string): string {
+  const candidate =
+    typeof explicit === "string" && explicit.trim()
+      ? explicit.trim()
+      : typeof readState().sessionId === "string"
+        ? String(readState().sessionId).trim()
+        : "";
+  return candidate;
+}
+
 const harnessLlm: HarnessLlmApi = {
   auto: (text) =>
     harnessFetch("/harness/llm/auto", {
@@ -136,29 +147,45 @@ const harnessLlm: HarnessLlmApi = {
     }),
   manual: () =>
     harnessFetch("/harness/llm/auto", { method: "POST", body: JSON.stringify({ enabled: false }) }),
-  pending: (waitMs = 10_000) =>
-    harnessFetch(`/harness/llm/pending?wait=${encodeURIComponent(String(waitMs))}`),
-  respond: ({ text = "", toolCalls = [], streamChunks } = {}) =>
-    harnessFetch("/harness/llm/pending?wait=0").then((p) => {
-      if (!p.pending) return { ok: false, error: "no pending completion to respond to" };
-      const body: Record<string, unknown> = {
-        id: p.id,
-        content: text,
-        tool_calls: mapToolCalls(toolCalls),
-      };
-      if (streamChunks && streamChunks.length > 0) {
-        body.stream_chunks = streamChunks.map((c) => ({
-          content: c.content ?? "",
-          tool_calls: mapToolCalls(c.toolCalls ?? []),
-          done: c.done === true,
-          progress: c.progress === true,
-        }));
-      }
-      return harnessFetch("/harness/llm/respond", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-    }),
+  pending: async (waitMs = 10_000, sessionId) => {
+    const sid = resolveLlmSessionId(sessionId);
+    if (!sid) {
+      return { ok: false, pending: false, error: "no active session for pending LLM lookup" };
+    }
+    return harnessFetch(
+      `/harness/llm/pending?wait=${encodeURIComponent(String(waitMs))}&session_id=${encodeURIComponent(sid)}`,
+    );
+  },
+  respond: async ({ sessionId, text = "", toolCalls = [], streamChunks } = {}) => {
+    const sid = resolveLlmSessionId(sessionId);
+    if (!sid) {
+      return { ok: false, error: "no active session for LLM response" };
+    }
+    const p = await harnessFetch(
+      `/harness/llm/pending?wait=0&session_id=${encodeURIComponent(sid)}`,
+    );
+    if (!p.pending) return { ok: false, error: "no pending completion to respond to" };
+    if (typeof p.session_id === "string" && p.session_id.trim() !== sid) {
+      return { ok: false, error: "pending completion belongs to another session" };
+    }
+    const body: Record<string, unknown> = {
+      id: p.id,
+      content: text,
+      tool_calls: mapToolCalls(toolCalls),
+    };
+    if (streamChunks && streamChunks.length > 0) {
+      body.stream_chunks = streamChunks.map((c) => ({
+        content: c.content ?? "",
+        tool_calls: mapToolCalls(c.toolCalls ?? []),
+        done: c.done === true,
+        progress: c.progress === true,
+      }));
+    }
+    return harnessFetch("/harness/llm/respond", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
 };
 
 declare global {
@@ -385,16 +412,26 @@ export function installHarnessDriver(): void {
       const awaitBounded = async <T,>(
         work: Promise<T>,
         deadline: number,
-      ): Promise<{ kind: "value"; value: T } | { kind: "invalid" } | { kind: "timeout" }> => {
+      ): Promise<
+        | { kind: "value"; value: T }
+        | { kind: "rejected"; error: unknown }
+        | { kind: "invalid" }
+        | { kind: "timeout" }
+      > => {
         if (!isActiveContext()) return { kind: "invalid" };
         const remaining = deadline - Date.now();
         if (remaining <= 0) return { kind: "timeout" };
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const result = await Promise.race<
-            { kind: "value"; value: T } | { kind: "timeout" }
+            | { kind: "value"; value: T }
+            | { kind: "rejected"; error: unknown }
+            | { kind: "timeout" }
           >([
-            work.then((value) => ({ kind: "value" as const, value })),
+            work.then(
+              (value) => ({ kind: "value" as const, value }),
+              (error: unknown) => ({ kind: "rejected" as const, error }),
+            ),
             new Promise<{ kind: "timeout" }>((resolve) => {
               timer = setTimeout(() => resolve({ kind: "timeout" }), remaining);
             }),
@@ -409,7 +446,42 @@ export function installHarnessDriver(): void {
 
       const composer = liveByTestid("chat-composer") as HTMLTextAreaElement | null;
       if (!composer) return { ok: false, error: "no chat composer — open a session first", state: readState() };
-      setNativeValue(composer, text);
+      const normalizedText = text.replace(/\r\n?/g, "\n");
+      const composerSendAction = (
+        btn: HTMLElement,
+      ): "prompt" | "ask-answer" | "approval-reject" => {
+        const attr = btn.getAttribute("data-composer-action");
+        if (attr === "ask-answer" || attr === "approval-reject" || attr === "prompt") {
+          return attr;
+        }
+        if (liveByTestid("composer-approval-redirect")) return "approval-reject";
+        if (btn.getAttribute("aria-label") === "Send answer") return "ask-answer";
+        return "prompt";
+      };
+      const sendBeforeEdit = liveByTestid("composer-send");
+      if (sendBeforeEdit) {
+        const actionBeforeEdit = composerSendAction(sendBeforeEdit);
+        if (actionBeforeEdit !== "prompt") {
+          return {
+            ok: false,
+            phase: "preflight",
+            submitted: false,
+            composerAction: actionBeforeEdit,
+            error: `composer send is bound to ${actionBeforeEdit}`,
+            state: readState(),
+          };
+        }
+      } else if (liveByTestid("composer-approval-redirect")) {
+        return {
+          ok: false,
+          phase: "preflight",
+          submitted: false,
+          composerAction: "approval-reject",
+          error: "composer send is bound to approval-reject",
+          state: readState(),
+        };
+      }
+      setNativeValue(composer, normalizedText);
       const sendReady = await waitUntil(
         () => {
           if (!isActiveContext()) return true;
@@ -420,11 +492,22 @@ export function installHarnessDriver(): void {
       );
       if (!sendReady.ok) return { ...sendReady, state: readState() };
       if (!isActiveContext()) {
-        return { ok: false, error: "session or connection changed before prompt submission", state: readState() };
+        return { ok: false, submitted: false, error: "session or connection changed before prompt submission", state: readState() };
       }
       const sendBeforeBaseline = liveByTestid("composer-send");
       if (!sendBeforeBaseline || isDisabled(sendBeforeBaseline)) {
-        return { ok: false, error: "composer send is unavailable", state: readState() };
+        return { ok: false, submitted: false, error: "composer send is unavailable", state: readState() };
+      }
+      const actionBeforeBaseline = composerSendAction(sendBeforeBaseline);
+      if (actionBeforeBaseline !== "prompt") {
+        return {
+          ok: false,
+          phase: "preflight",
+          submitted: false,
+          composerAction: actionBeforeBaseline,
+          error: `composer send is bound to ${actionBeforeBaseline}`,
+          state: readState(),
+        };
       }
       const baselineDeadline = Date.now() + 5_000;
       const baselineResult = await awaitBounded(
@@ -432,53 +515,139 @@ export function installHarnessDriver(): void {
         baselineDeadline,
       );
       if (baselineResult.kind === "timeout") {
-        return { ok: false, error: "baseline transcript read timed out", state: readState() };
+        return {
+          ok: false,
+          phase: "baseline",
+          submitted: false,
+          error: "baseline transcript read timed out",
+          state: readState(),
+        };
+      }
+      if (baselineResult.kind === "rejected") {
+        return {
+          ok: false,
+          phase: "baseline",
+          submitted: false,
+          error: "baseline transcript read failed",
+          state: readState(),
+        };
       }
       if (baselineResult.kind === "invalid" || !isActiveContext()) {
-        return { ok: false, error: "session or connection changed before prompt submission", state: readState() };
+        return { ok: false, submitted: false, error: "session or connection changed before prompt submission", state: readState() };
       }
       let cursorMessageId = baselineResult.value.messages.at(-1)?.id;
-      if (!composer.isConnected || liveByTestid("chat-composer") !== composer || composer.value !== text) {
-        return { ok: false, error: "composer changed before prompt submission", state: readState() };
+      if (!composer.isConnected || liveByTestid("chat-composer") !== composer || composer.value !== normalizedText) {
+        return { ok: false, submitted: false, error: "composer changed before prompt submission", state: readState() };
       }
       const send = liveByTestid("composer-send");
       if (!send || send !== sendBeforeBaseline || !send.isConnected || isDisabled(send)) {
-        return { ok: false, error: "composer send is unavailable", state: readState() };
+        return { ok: false, submitted: false, error: "composer send is unavailable", state: readState() };
+      }
+      const actionBeforeClick = composerSendAction(send);
+      if (actionBeforeClick !== "prompt") {
+        return {
+          ok: false,
+          phase: "preflight",
+          submitted: false,
+          composerAction: actionBeforeClick,
+          error: `composer send is bound to ${actionBeforeClick}`,
+          state: readState(),
+        };
       }
       const { submissions } = capturePromptSubmissions(() => send.click());
       if (submissions.length === 0) {
-        return { ok: false, error: "prompt submission was not started", state: readState() };
+        return { ok: false, phase: "submission", submitted: false, error: "prompt submission was not started", state: readState() };
       }
       if (submissions.length > 1) {
-        return { ok: false, error: "ambiguous prompt submission", state: readState() };
+        return { ok: false, phase: "submission", submitted: true, uncertain: true, error: "ambiguous prompt submission", state: readState() };
       }
       const submission = submissions[0]!;
       if (submission.sessionId !== sessionId) {
-        return { ok: false, error: "prompt submission targeted another session", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "prompt submission targeted another session",
+          state: readState(),
+        };
       }
       const deadline = Date.now() + 5_000;
       const settledResult = await awaitBounded(submission.outcome, deadline);
       if (settledResult.kind === "timeout") {
-        return { ok: false, error: "prompt submission timed out", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "prompt submission timed out",
+          state: readState(),
+        };
+      }
+      if (settledResult.kind === "rejected") {
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "prompt submission failed",
+          state: readState(),
+        };
       }
       if (settledResult.kind === "invalid" || !isActiveContext()) {
-        return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "session or connection changed during prompt submission",
+          state: readState(),
+        };
       }
       const settled: PromptSubmissionOutcome = settledResult.value;
       if (settled.kind !== "accepted") {
-        return { ok: false, error: settled.reason || "prompt submission was rejected", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: settled.reason || "prompt submission was rejected",
+          state: readState(),
+        };
       }
       if (
         settled.sessionId !== sessionId ||
         settled.operationId !== submission.operationId ||
         !settled.messageId
       ) {
-        return { ok: false, error: "prompt submission identity mismatch", state: readState() };
+        return {
+          ok: false,
+          phase: "submission",
+          submitted: true,
+          uncertain: true,
+          operationId: submission.operationId,
+          error: "prompt submission identity mismatch",
+          state: readState(),
+        };
       }
       const acceptedMessageId = settled.messageId;
       while (Date.now() < deadline) {
         if (!isActiveContext()) {
-          return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            operationId: submission.operationId,
+            messageId: acceptedMessageId,
+            error: "session or connection changed during prompt submission",
+            state: readState(),
+          };
         }
         const pageResult = await awaitBounded(
           client.listSessionMessages(sessionId, {
@@ -488,10 +657,40 @@ export function installHarnessDriver(): void {
           deadline,
         );
         if (pageResult.kind === "timeout") {
-          return { ok: false, error: "prompt admission read timed out", state: readState() };
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            operationId: submission.operationId,
+            messageId: acceptedMessageId,
+            error: "prompt admission read timed out",
+            state: readState(),
+          };
+        }
+        if (pageResult.kind === "rejected") {
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            operationId: submission.operationId,
+            messageId: acceptedMessageId,
+            error: "prompt admission read failed",
+            state: readState(),
+          };
         }
         if (pageResult.kind === "invalid" || !isActiveContext()) {
-          return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+          return {
+            ok: false,
+            phase: "admission",
+            submitted: true,
+            uncertain: true,
+            operationId: submission.operationId,
+            messageId: acceptedMessageId,
+            error: "session or connection changed during prompt submission",
+            state: readState(),
+          };
         }
         const page = pageResult.value;
         const admitted = page.messages.find(
@@ -499,9 +698,24 @@ export function installHarnessDriver(): void {
         );
         if (admitted) {
           if (!isActiveContext()) {
-            return { ok: false, error: "session or connection changed during prompt submission", state: readState() };
+            return {
+              ok: false,
+              phase: "admission",
+              submitted: true,
+              uncertain: true,
+              operationId: submission.operationId,
+              messageId: acceptedMessageId,
+              error: "session or connection changed during prompt submission",
+              state: readState(),
+            };
           }
-          return { ok: true, sent: text, messageId: admitted.id, state: readState() };
+          return {
+            ok: true,
+            sent: normalizedText,
+            messageId: admitted.id,
+            operationId: submission.operationId,
+            state: readState(),
+          };
         }
         const tailId = page.messages.at(-1)?.id;
         if (tailId && tailId !== cursorMessageId) {
@@ -512,7 +726,16 @@ export function installHarnessDriver(): void {
         }
         await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
       }
-      return { ok: false, error: "prompt was not admitted to the session transcript", state: readState() };
+      return {
+        ok: false,
+        phase: "admission",
+        submitted: true,
+        uncertain: true,
+        operationId: submission.operationId,
+        messageId: acceptedMessageId,
+        error: "prompt was not admitted to the session transcript",
+        state: readState(),
+      };
     },
 
     async prompt(text) {
@@ -675,6 +898,7 @@ export function installHarnessDriver(): void {
       liveResolve,
       waitForIdle: api.waitForIdle,
       sendPrompt: api.sendPrompt,
+      llmAuto: () => harnessLlm.auto(),
       llmManual: harnessLlm.manual,
       llmRespond: harnessLlm.respond,
     };

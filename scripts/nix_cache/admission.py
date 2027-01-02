@@ -9,6 +9,7 @@ import re
 import stat
 
 from scripts.linux_release.support_matrix import nix_systems
+from scripts.release_assembly.refusal import RefusalError
 from scripts.release_semver import parse
 
 from . import records
@@ -86,14 +87,14 @@ def validate_scope(mode, prefix, policy):
         raise ValueError("rehearsal Nix cache requires an isolated test prefix")
     if (not isinstance(policy, dict) or set(policy) != records.CacheTrust.__required_keys__
             or type(policy["schema_version"]) is not int or policy["schema_version"] != 1 or policy["mode"] != mode):
-        raise ValueError("Nix cache trust policy differs from the requested mode")
+        raise RefusalError("trust-policy-mode-mismatch", "Nix cache trust policy differs from the requested mode")
     keys = policy["public_keys"]
     if not isinstance(keys, list) or not keys or any(not isinstance(key, str) for key in keys) or len(keys) != len(set(keys)):
         raise ValueError("Nix cache requires an explicit nonempty public trust set")
     for key in keys:
         name = public_key(key)
         if (mode == "rehearsal") != name.startswith(REHEARSAL_KEY):
-            raise ValueError("Nix rehearsal key identity cannot enter production trust")
+            raise RefusalError("rehearsal-key-in-production", "Nix rehearsal key identity cannot enter production trust")
 
 
 def closure_projection(value: dict, outputs: list[str]) -> dict:
@@ -114,15 +115,19 @@ def closure_projection(value: dict, outputs: list[str]) -> dict:
 
 
 def derivation_projection(value: dict, closure: dict, request: dict) -> dict:
-    if not isinstance(value, dict) or set(value) != {"version", "derivations"} or value["version"] != 4 or not isinstance(value["derivations"], dict):
+    if not isinstance(value, dict) or set(value) != {"version", "derivations"} or type(value["version"]) is not int or value["version"] != 4 or not isinstance(value["derivations"], dict):
         raise ValueError("Nix derivation document requires supported schema 4")
     derivations = value["derivations"]
     result = {}
     for output in request["outputs"]:
         path = closure[output]["derivation"]
+        if not isinstance(path, str) or not path:
+            raise ValueError("Nix closure entry lacks a derivation path")
         row = derivations.get(Path(path).name)
-        if not isinstance(row, dict) or row.get("version") != 4 or row.get("system") != request["system"]:
-            raise ValueError("Nix output derivation differs from the selected system or supported schema")
+        if row is None:
+            raise RefusalError("derivation-missing", "Nix derivation document omits the selected output's derivation")
+        if not isinstance(row, dict) or type(row.get("version")) is not int or row.get("version") != 4 or row.get("system") != request["system"]:
+            raise RefusalError("derivation-system-mismatch", "Nix output derivation differs from the selected system or supported schema")
         outputs = row.get("outputs")
         if not isinstance(outputs, dict) or not any(
             isinstance(spec, dict) and spec.get("path") in {output, Path(output).name} for spec in outputs.values()

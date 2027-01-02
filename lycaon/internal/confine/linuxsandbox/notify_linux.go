@@ -109,6 +109,9 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 	if operand, ok := metadatacall.Decode(uint32(n.Nr), n.Args, target.read); ok {
 		return s.observeMetadata(target, operand)
 	}
+	if restartsAnsweredCalls() && !holdCaller(target, n) {
+		return 0, unix.EINTR, true
+	}
 	if isPathCall(n.Nr) {
 		return s.performPath(target, n)
 	}
@@ -175,6 +178,9 @@ func (s *supervisor) decideAndPerform(target *targetProcess, n seccompNotif, fd,
 	}
 	if !target.valid() {
 		return 0, unix.EINTR
+	}
+	if req.Op == OpConnect {
+		letSignalsInterrupt(target.listener, n)
 	}
 	decision := s.network.Decide(req)
 	if decision.Refusal != nil {

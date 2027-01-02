@@ -3,9 +3,9 @@ package processcontrol
 import (
 	"context"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,11 +74,7 @@ func capBackgroundOutput(output *api.BackgroundProcessOutput, budget int) {
 		first--
 		text := chunks[first].Text
 		if len(text) > remaining {
-			start := len(text) - remaining
-			for start < len(text) && !utf8.RuneStart(text[start]) {
-				start++
-			}
-			chunks[first].Text = text[start:]
+			chunks[first].Text = runeclamp.CutBytesTail(text, remaining)
 			output.Truncated = true
 		}
 		remaining -= len(chunks[first].Text)

@@ -350,10 +350,24 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 	}
 	got := session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, task)
 	if got != api.WorkerSummaryStatusOpen {
-		t.Fatalf("eligible status = %q want open", got)
+		t.Fatalf("eligible complete status on changed branch = %q, want open", got)
 	}
-	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, task)
-	if got != api.WorkerSummaryStatusOpen {
-		t.Fatalf("unmet status = %q want partial", got)
+	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusPartial, task)
+	if got != api.WorkerSummaryStatusPartial {
+		t.Fatalf("partial status on changed branch = %q, want partial preserved", got)
+	}
+	// Once the branch has no unpromoted changes, complete remains complete.
+	cleanOverlay := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-clean")
+	testutil.FailErr(t, "MkdirAll clean overlay", os.MkdirAll(cleanOverlay, 0o755))
+	testbaseline.RecordBranch(t, "root", primary, cleanOverlay)
+	cleanTask := &api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
+		WorkerFolders:         testbaseline.Folders(t, cleanOverlay),
+		Scope:                 &scope,
+		WorkspaceBaselinePath: baseline,
+	}
+	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, cleanTask)
+	if got != api.WorkerSummaryStatusComplete {
+		t.Fatalf("complete status on resolved branch = %q, want complete", got)
 	}
 }

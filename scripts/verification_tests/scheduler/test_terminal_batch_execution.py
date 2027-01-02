@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import verification_batch as batch
-import verification_cancel as cancel
+from verification_lifecycle import cancel
 import verification_lifecycle.custody as custody
 from verification_lifecycle.completion import Publisher, Witness, recovered_outcome, sealed_receipt
 from verification_tests import support

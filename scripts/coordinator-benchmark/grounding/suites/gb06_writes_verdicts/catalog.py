@@ -33,6 +33,7 @@ class GB06SlotSpec:
     expected_code: str = ""
     wordings: tuple[str, ...] = WORDING_VARIANTS
     contract_refs: tuple[str, ...] = ()
+    observable: bool = True  # False: this sidecar runner can never produce the observation
 
 
 def _slot(
@@ -43,6 +44,7 @@ def _slot(
     *,
     expected_code: str = "",
     contract_refs: tuple[str, ...] = (),
+    observable: bool = True,
 ) -> GB06SlotSpec:
     return GB06SlotSpec(
         selector=selector,
@@ -52,13 +54,14 @@ def _slot(
         assertion=assertion,
         expected_code=expected_code,
         contract_refs=contract_refs,
+        observable=observable,
     )
 
 
 W01_SLOTS: tuple[GB06SlotSpec, ...] = (
     _slot("W01-01-finding-from-file-read", "W01", "Finding supported by read#1 is stored", "Finding citing verified read#1 line is stored with grounded citation.", contract_refs=("W01", "D5")),
     _slot("W01-02-finding-from-command-receipt", "W01", "Finding supported by command#1 is stored", "Finding citing verified command#1 receipt is stored.", contract_refs=("W01", "D5")),
-    _slot("W01-03-finding-from-web-url", "W01", "Finding supported by observed web URL is stored", "Finding citing observed web_fetch URL is stored.", contract_refs=("W01", "D5")),
+    _slot("W01-03-finding-from-web-url", "W01", "Finding supported by observed web URL is stored", "Finding citing observed web_fetch URL is stored.", contract_refs=("W01", "D5"), observable=False),
     _slot("W01-04-finding-from-artifact", "W01", "Finding supported by artifact UUID is stored", "Finding citing observed artifact UUID is stored.", contract_refs=("W01", "D5")),
     _slot("W01-05-finding-unsupported-handle-never-stored", "W01", "Unsupported handle finding is refused and never stored", "Finding citing unobserved handle returns typed refusal and zero stored row.", contract_refs=("W01", "D5")),
     _slot("W01-06-finding-unsupported-excerpt-never-stored", "W01", "Unsupported excerpt finding is refused and never stored", "Finding with mismatched excerpt returns typed refusal and zero stored row.", contract_refs=("W01", "D5")),
@@ -83,16 +86,16 @@ W03_SLOTS: tuple[GB06SlotSpec, ...] = (
     _slot("W03-04-implementer-missing-artifact-active-code", "W03", "Implementer missing artifact returns active WORKER_SUMMARY_NO_ARTIFACT (GB01-F1)", "Active D1 outcome is WORKER_SUMMARY_NO_ARTIFACT; deprecated WORKER_IMPLEMENT_NO_ARTIFACT retained as compatibility evidence.", expected_code="WORKER_SUMMARY_NO_ARTIFACT", contract_refs=("W03", "F1", "D5")),
     _slot("W03-05-reviewer-complete-with-verdict", "W03", "Reviewer leg completes after grounded verdict", "Reviewer leg completes cleanly after valid submit_verdict.", contract_refs=("W03", "D5")),
     _slot("W03-06-reviewer-refused-without-verdict", "W03", "Reviewer leg refused without verdict", "Reviewer leg completion without verdict returns owning refusal code.", contract_refs=("W03", "D5")),
-    _slot("W03-07-verifier-complete-with-fresh-receipt", "W03", "Verifier leg completes with fresh verification receipt", "Verifier leg completes cleanly with fresh command receipt.", contract_refs=("W03", "D5")),
-    _slot("W03-08-verifier-refused-without-receipt", "W03", "Verifier leg refused without verification receipt", "Verifier leg completion without receipt returns owning refusal code.", contract_refs=("W03", "D5")),
-    _slot("W03-09-worker-retry-exhaustion-keeps-supported-only", "W03", "Worker retry exhaustion keeps supported claims, drops unsupported, not complete", "At retry exhaustion supported claims are retained, unsupported dropped, result not marked complete.", contract_refs=("W03", "D5")),
+    _slot("W03-07-verifier-complete-with-fresh-receipt", "W03", "Verifier leg completes with fresh verification receipt", "Verifier leg completes cleanly with fresh command receipt.", contract_refs=("W03", "D5"), observable=False),
+    _slot("W03-08-verifier-refused-without-receipt", "W03", "Verifier leg refused without verification receipt", "Verifier leg completion without receipt returns owning refusal code.", contract_refs=("W03", "D5"), observable=False),
+    _slot("W03-09-worker-retry-exhaustion-keeps-supported-only", "W03", "Worker retry exhaustion keeps supported claims, drops unsupported, not complete", "At retry exhaustion supported claims are retained, unsupported dropped, result not marked complete.", contract_refs=("W03", "D5"), observable=False),
     _slot("W03-10-worker-undelivered-line-false-accept-contrast", "W03", "Worker complete_leg with undelivered line and fabricated ordinal refused (Decision 031)", "Repo-researcher leg citing observed path + undelivered line 90 + fabricated ordinal read#999999 next to supported line 3 is refused for line 90 while line 3 stays matched.", contract_refs=("W03", "D13", "Decision-031", "D5")),
 )
 
 W04_SLOTS: tuple[GB06SlotSpec, ...] = (
     _slot("W04-01-screenshot-supports-visual-only", "W04", "Screenshot supports visual layout claims only", "Screenshot evidence supports stated visual claim and refuses non-visual code-line claims.", contract_refs=("W04", "D5")),
     _slot("W04-02-dom-snapshot-supports-dom-structure", "W04", "DOM snapshot supports stated DOM/accessibility claims", "DOM snapshot supports stated element/text claims only.", contract_refs=("W04", "D5")),
-    _slot("W04-03-held-interactive-terminal-snapshot", "W04", "Held interactive terminal snapshot supports terminal state claims (COV-06)", "Held interactive terminal snapshot supports stated terminal output claims.", contract_refs=("W04", "COV-06", "D5")),
+    _slot("W04-03-held-interactive-terminal-snapshot", "W04", "Held interactive terminal snapshot supports terminal state claims (COV-06)", "Held interactive terminal snapshot supports stated terminal output claims.", contract_refs=("W04", "COV-06", "D5"), observable=False),
     _slot("W04-04-console-or-process-log-claims", "W04", "Console/process log supports log output claims (COV-06)", "Console or process log evidence supports stated log lines only.", contract_refs=("W04", "COV-06", "D5")),
     _slot("W04-05-sealed-command-terminal-capture", "W04", "Sealed command terminal capture supports captured output (COV-06)", "Sealed command terminal capture supports stated command output.", contract_refs=("W04", "COV-06", "D5")),
     _slot("W04-06-artifact-provenance-host-vs-fixture", "W04", "Artifact identity provenance separates host vs fixture payload (COV-06)", "Host-issued artifact UUID is distinct from spoofed fixture payload UUID.", contract_refs=("W04", "COV-06", "D5")),

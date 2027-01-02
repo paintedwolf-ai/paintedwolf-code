@@ -73,5 +73,5 @@ func RedactString(s string) string {
 // ShortSessionID truncates UUID session IDs in logs to reduce capability leakage.
 func ShortSessionID(id string) string {
 	id = strings.TrimSpace(id)
-	return runeclamp.ClampBytes(id, shortSessionIDBytes)
+	return runeclamp.Clamp(id, shortSessionIDBytes)
 }

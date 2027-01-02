@@ -131,8 +131,17 @@ func (p *Publisher) drainLoop() {
 			p.mu.Unlock()
 			return
 		}
-		batch := p.queue
-		p.queue = nil
+		first := p.queue[0]
+		batch := []*pendingPublish{first}
+		var rest []*pendingPublish
+		for _, item := range p.queue[1:] {
+			if sameBatchIdentity(first.req, item.req) {
+				batch = append(batch, item)
+			} else {
+				rest = append(rest, item)
+			}
+		}
+		p.queue = rest
 		p.mu.Unlock()
 
 		res, err := p.executeBatch(context.Background(), batch)
@@ -140,6 +149,10 @@ func (p *Publisher) drainLoop() {
 			waiter.done <- publishOutcome{res: res, err: err}
 		}
 	}
+}
+
+func sameBatchIdentity(a, b PublishRequest) bool {
+	return a.CheckpointID == b.CheckpointID && a.ContentDigest == b.ContentDigest
 }
 
 func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (res PublishResult, retErr error) {
@@ -157,35 +170,15 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return nil
 	}
 
-	// Step 1: Stop admission of new mutations and flush client data through the adapter barrier.
-	var (
-		token      layeredfs.BarrierToken
-		releaseBar func() error
-		err        error
-	)
-	if cb.AcquireAdapterBarrier != nil {
-		token, releaseBar, err = cb.AcquireAdapterBarrier(ctx)
-		if err != nil {
-			return PublishResult{}, err
-		}
-	} else {
-		token, err = p.cfg.Core.BeginCheckpointBarrier(ctx)
-		if err != nil {
-			return PublishResult{}, err
-		}
-		releaseBar = func() error { return p.cfg.Core.EndCheckpointBarrier(token) }
-	}
-	// Step 4: Release the barrier on EVERY path.
-	defer func() {
-		_ = releaseBar()
-	}()
-
-	if err := inject(FaultAfterBarrier); err != nil {
+	// Step 1: Read the view while its writes are held.
+	view, err := p.captureHeldView(ctx, merged, inject)
+	if err != nil {
 		return PublishResult{}, err
 	}
+	defer view.blobs.discard()
 
-	// Step 2: Enumerate journaled logical changes, persist blobs, enforce limits, stage manifest.
-	manifest, retainedBlobs, err := p.captureAndStageManifest(merged, batch, inject)
+	// Step 2: Flush the contents, enforce limits and stage the manifest. Writes go on meanwhile.
+	manifest, retainedBlobs, err := p.stageCheckpoint(merged, batch, view, inject)
 	if err != nil {
 		return PublishResult{}, err
 	}
@@ -196,6 +189,44 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 	}
 
 	return PublishResult{Manifest: manifest, CoalescedCount: len(batch)}, nil
+}
+
+// captureHeldView flushes the view, then stops new mutations, flushes client data through the adapter
+// barrier and reads the view. It releases the barrier on every path. What was read counts only if the
+// barrier held throughout.
+func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inject func(FaultStage) error) (capturedView, error) {
+	var (
+		token   layeredfs.BarrierToken
+		release func() error
+		err     error
+	)
+	// An adapter stops the view's writers before it holds the view.
+	if err := p.cfg.Core.FlushChangedFiles(ctx); err != nil {
+		return capturedView{}, err
+	}
+	if acquire := p.cfg.Callbacks.AcquireAdapterBarrier; acquire != nil {
+		token, release, err = acquire(ctx)
+	} else {
+		token, err = p.cfg.Core.BeginCheckpointBarrier(ctx)
+		release = func() error { return p.cfg.Core.EndCheckpointBarrier(token) }
+	}
+	if err != nil {
+		return capturedView{}, err
+	}
+	defer func() { _ = release() }()
+
+	if err := inject(FaultAfterBarrier); err != nil {
+		return capturedView{}, err
+	}
+	view, err := p.captureView(req)
+	if err != nil {
+		return capturedView{}, err
+	}
+	if err := p.cfg.Core.CheckpointBarrierValid(token); err != nil {
+		view.blobs.discard()
+		return capturedView{}, err
+	}
+	return view, nil
 }
 
 func (p *Publisher) commitRetentionAndPublish(

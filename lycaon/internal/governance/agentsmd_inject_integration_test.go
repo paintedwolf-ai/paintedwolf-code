@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -29,7 +30,8 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	policies := policyindex.New(nil, integrationPolicyRoot{root}, governance.ListIndex)
 	policies.SetRenderer(engine)
 	deps := assembly.AssemblyDeps{
-		Prompts: engine,
+		Prompts:    engine,
+		TurnReader: turnreadertest.Fixture{}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
 			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
 				index := policies.Index(ctx, sess, warm)
@@ -43,7 +45,7 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	}
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(deps)
-	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root}
+	sess := &api.Session{ID: "sess-chain", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root, AgentType: prompts.CoordinatorProfileID}
 	policies.Warm(context.Background(), sess)
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "edit backend"},
@@ -77,7 +79,8 @@ func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 	policies.SetRenderer(engine)
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(assembly.AssemblyDeps{
-		Prompts: engine,
+		Prompts:    engine,
+		TurnReader: turnreadertest.Fixture{}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := policies.ResolveCurrent(ctx, sess, history)
@@ -85,7 +88,7 @@ func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 			},
 		},
 	})
-	sess := &api.Session{ID: "sess-root", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root}
+	sess := &api.Session{ID: "sess-root", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: root, AgentType: prompts.CoordinatorProfileID}
 	msgs, err := asm.BuildCompletionMessages(context.Background(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "start work"}}, nil)
 	testutil.FailErr(t, "BuildCompletionMessages", err)
 	combined := strings.Builder{}

@@ -110,29 +110,54 @@ func TestAnalyzeWithTreeParityAndReuse(t *testing.T) {
 }
 
 func TestAnalyzeWithTreeRejectsMismatchedLanguageAndHonorsCancellation(t *testing.T) {
+	// Identical bytes parsed with Go must NOT be reused when Python analysis is requested,
+	// while same-language reuse with identical bytes performs 0 parses.
+	sharedSrc := []byte("def f(): pass\n")
 	goEntry := grammars.DetectLanguageByName("go")
-	goTree, err := tsparse.Parse(t.Context(), goEntry.Language(), []byte("package p\n"), tsparse.Analysis)
+	goTree, err := tsparse.Parse(t.Context(), goEntry.Language(), sharedSrc, tsparse.Analysis)
 	if err != nil {
 		t.Fatalf("parse go: %v", err)
 	}
 	defer goTree.Release()
 
-	pySrc := []byte("def ok():\n    return 1\n")
+	sameOp := uuid.NewString()
+	sameReport := syntaxhealth.AnalyzeWithTree(workcount.Operation(t.Context(), sameOp), "go", "", sharedSrc, tsparse.Analysis, goTree)
+	if tsparsetest.Total(sameOp) != 0 {
+		t.Fatalf("expected 0 parses for same-language identical bytes, got %d", tsparsetest.Total(sameOp))
+	}
+	if sameReport.Status != syntaxhealth.StatusBroken {
+		t.Fatalf("expected Go status broken for %q, got %+v", sharedSrc, sameReport)
+	}
+
+	pyEntry := grammars.DetectLanguageByName("python")
 	parsesOp := uuid.NewString()
 	obsCtx := workcount.Operation(t.Context(), parsesOp)
-	got := syntaxhealth.AnalyzeWithTree(obsCtx, "python", "", pySrc, tsparse.Analysis, goTree)
-	if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, grammars.DetectLanguageByName("python").Language()) != 1 {
-		t.Fatalf("expected 1 fresh python parse for mismatched tree language, got %d", tsparsetest.Total(parsesOp))
+	got := syntaxhealth.AnalyzeWithTree(obsCtx, "python", "", sharedSrc, tsparse.Analysis, goTree)
+	if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, pyEntry.Language()) != 1 {
+		t.Fatalf("expected 1 fresh python parse for mismatched tree language with identical bytes, got %d", tsparsetest.Total(parsesOp))
 	}
-	if got.Status != syntaxhealth.StatusClean || got.Language != "python" {
-		t.Fatalf("unexpected mismatched-tree report: %+v", got)
+	ref := syntaxhealth.Analyze(t.Context(), "python", "", sharedSrc, tsparse.Analysis)
+	if !reflect.DeepEqual(got, ref) || got.Status != syntaxhealth.StatusClean || got.Language != "python" {
+		t.Fatalf("unexpected mismatched-tree report: got=%+v ref=%+v", got, ref)
+	}
+
+	// Same language and length, but different bytes: must NOT reuse.
+	mutatedSrc := []byte("def g(): pass\n")
+	diffOp := uuid.NewString()
+	diffGot := syntaxhealth.AnalyzeWithTree(workcount.Operation(t.Context(), diffOp), "go", "", mutatedSrc, tsparse.Analysis, goTree)
+	if tsparsetest.Total(diffOp) != 1 || tsparsetest.Parses(diffOp, goEntry.Language()) != 1 {
+		t.Fatalf("expected 1 fresh go parse for same-length different bytes, got %d", tsparsetest.Total(diffOp))
+	}
+	diffRef := syntaxhealth.Analyze(t.Context(), "go", "", mutatedSrc, tsparse.Analysis)
+	if !reflect.DeepEqual(diffGot, diffRef) {
+		t.Fatalf("different-bytes report mismatch: got=%+v ref=%+v", diffGot, diffRef)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	canceledParsesOp := uuid.NewString()
 	canceledCtx := workcount.Operation(ctx, canceledParsesOp)
-	canceled := syntaxhealth.AnalyzeWithTree(canceledCtx, "go", "", []byte("package p\n"), tsparse.Analysis, goTree)
+	canceled := syntaxhealth.AnalyzeWithTree(canceledCtx, "go", "", sharedSrc, tsparse.Analysis, goTree)
 	if canceled.Status != syntaxhealth.StatusIncomplete || canceled.Failure == nil || tsparsetest.Total(canceledParsesOp) != 0 {
 		t.Fatalf("canceled AnalyzeWithTree = %+v (parses=%d), want incomplete with 0 parses", canceled, tsparsetest.Total(canceledParsesOp))
 	}

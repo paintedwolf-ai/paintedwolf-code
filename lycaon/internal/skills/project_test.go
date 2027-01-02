@@ -132,9 +132,19 @@ func TestDiscoverProjectSymlinkDirRefused(t *testing.T) {
 }
 
 func TestDiscoverProjectSymlinkSkillMDRefused(t *testing.T) {
+	validBody := skillBody("x", "Valid skill body.", "SHOULD-NOT-APPEAR\n")
+
+	// Control: the exact same SKILL.md bytes load as a regular file.
+	controlRoot := t.TempDir()
+	writeProjectSkill(t, controlRoot, ".agents/skills", "x", validBody)
+	ctrlGot, ctrlNotes := DiscoverProject([]string{controlRoot})
+	if len(ctrlGot) != 1 || ctrlGot[0].Name != "x" || len(ctrlNotes) != 0 {
+		t.Fatalf("regular-file control failed to load valid skill: got=%#v notes=%v", ctrlGot, ctrlNotes)
+	}
+
 	root := t.TempDir()
 	target := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(target, []byte("SHOULD-NOT-APPEAR"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte(validBody), 0o600); err != nil {
 		testutil.FailErr(t, "secret", err)
 	}
 	dir := filepath.Join(root, ".agents", "skills", "x")
@@ -147,11 +157,6 @@ func TestDiscoverProjectSymlinkSkillMDRefused(t *testing.T) {
 	got, _ := DiscoverProject([]string{root})
 	if len(got) != 0 {
 		t.Fatalf("symlinked SKILL.md must be refused: %#v", got)
-	}
-	for _, sk := range got {
-		if strings.Contains(sk.Body, "SHOULD-NOT-APPEAR") || strings.Contains(sk.Description, "SHOULD-NOT-APPEAR") {
-			t.Fatal("target bytes leaked into skill")
-		}
 	}
 }
 
@@ -168,6 +173,16 @@ func TestDiscoverProjectOversizeBeforeRead(t *testing.T) {
 		testutil.FailErr(t, "truncate", err)
 	}
 	_ = f.Close()
+	// Make the oversize file unreadable so any body read would fail with EACCES
+	// and omit NoteTooLarge, proving DiscoverProject rejected it from Lstat alone.
+	if os.Geteuid() != 0 {
+		testutil.FailErr(t, "chmod oversize unreadable", os.Chmod(path, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+		// Control: a small unreadable valid skill fails os.ReadFile and emits no NoteTooLarge.
+		smallPath := writeProjectSkill(t, root, settingsoverlay.DirName()+"/skills", "unreadable", skillBody("unreadable", "Small.", "body\n"))
+		testutil.FailErr(t, "chmod small unreadable", os.Chmod(smallPath, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(smallPath, 0o644) })
+	}
 
 	got, notes := DiscoverProject([]string{root})
 	if len(got) != 0 {
@@ -175,12 +190,15 @@ func TestDiscoverProjectOversizeBeforeRead(t *testing.T) {
 	}
 	found := false
 	for _, n := range notes {
-		if n.Note == NoteTooLarge {
+		if n.Note == NoteTooLarge && n.Name == "huge" {
 			found = true
+		}
+		if n.Name == "unreadable" {
+			t.Fatalf("small unreadable control unexpectedly emitted note %+v", n)
 		}
 	}
 	if !found {
-		t.Fatalf("want too_large, notes=%v", notes)
+		t.Fatalf("want too_large for huge, notes=%v", notes)
 	}
 }
 

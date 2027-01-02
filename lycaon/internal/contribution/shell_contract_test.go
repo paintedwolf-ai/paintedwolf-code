@@ -61,6 +61,41 @@ func TestShellCommandsCompileOnlyDeclaredFactOperandsAndDestinations(t *testing.
 	}
 }
 
+func TestShippedFixFindingRequiresActiveFindingOnHost(t *testing.T) {
+	t.Parallel()
+	units, providers := shippedContributionUnits(t)
+	set, err := Compile(CompileInput{
+		Units: units,
+		UnitProvider: func(unitID string) (string, bool) {
+			if provider, ok := providers[unitID]; ok {
+				return provider, true
+			}
+			return "painted-wolf/platform", true
+		},
+		PackPresent:  func(string) bool { return true },
+		ProviderRank: func(string) ProviderRank { return RankStock },
+	})
+	if err != nil {
+		t.Fatalf("compile shipped units: %v", err)
+	}
+	cmd, ok := set.Command(ID{Provider: "painted-wolf/platform", Name: "editor-verb-fix-finding"})
+	if !ok {
+		t.Fatal("shipped pack is missing painted-wolf/platform:editor-verb-fix-finding")
+	}
+	noFinding := func(fact, _ string) bool {
+		return fact != "editor_has_finding"
+	}
+	if got := EvaluateHostCondition(cmd.When, noFinding); got != HostFalse {
+		t.Fatalf("without a finding, EvaluateHostCondition = %v want %v", got, HostFalse)
+	}
+	withFinding := func(fact, _ string) bool {
+		return fact == "editor_has_finding"
+	}
+	if got := EvaluateHostCondition(cmd.When, withFinding); got == HostFalse {
+		t.Fatalf("with a finding, EvaluateHostCondition = %v want non-HostFalse", got)
+	}
+}
+
 func TestShellScopesAndChordModifiersRespectTheirPositions(t *testing.T) {
 	t.Parallel()
 	shell := Shell()

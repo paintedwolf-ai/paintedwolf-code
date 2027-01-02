@@ -168,11 +168,17 @@ webE2e.describe("citation source opens in-app", () => {
       await expect(page.getByTestId("files-editor-host")).toContainText(
         "func main()",
       );
-      // Verify the editor actually selected the full cited line range (9-13), not only line 9.
+      // The selection covers the whole cited range, lines 9 to 13.
       await expect.poll(async () => {
         return page.getByTestId("files-editor-host").locator(".cm-content").evaluate((el) => {
+          type CmLine = { number: number; from: number; to: number };
           type CmState = {
-            doc: { lineAt(pos: number): { number: number } };
+            doc: {
+              lines: number;
+              line(n: number): CmLine;
+              lineAt(pos: number): CmLine;
+              sliceString(from: number, to: number): string;
+            };
             selection: { main: { from: number; to: number; empty: boolean } };
           };
           const node = el as unknown as {
@@ -180,15 +186,27 @@ webE2e.describe("citation source opens in-app", () => {
             cmView?: { view?: { state?: CmState } };
           };
           const view = node.cmTile?.root?.view ?? node.cmView?.view;
-          if (!view?.state) return null;
+          if (!view?.state || view.state.doc.lines < 13) return null;
           const { from, to, empty } = view.state.selection.main;
+          const start = view.state.doc.line(9);
+          const end = view.state.doc.line(13);
           return {
             startLine: view.state.doc.lineAt(from).number,
             endLine: view.state.doc.lineAt(to).number,
+            fromMatchesLineStart: from === start.from,
+            toMatchesLineEnd: to === end.to,
+            selectedText: view.state.doc.sliceString(from, to),
             empty,
           };
         });
-      }, { timeout: 15_000 }).toEqual({ startLine: 9, endLine: 13, empty: false });
+      }, { timeout: 15_000 }).toEqual({
+        startLine: 9,
+        endLine: 13,
+        fromMatchesLineStart: true,
+        toMatchesLineEnd: true,
+        selectedText: "func main() {\n\tif err := app.Run(); err != nil {\n\t\tlog.Fatal(err)\n\t}\n}",
+        empty: false,
+      });
     },
   );
 });

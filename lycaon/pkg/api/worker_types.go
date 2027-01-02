@@ -426,11 +426,13 @@ func (s ChangedPathSummary) Empty() bool {
 // Clone returns a deep copy of s.
 func (s ChangedPathSummary) Clone() *ChangedPathSummary {
 	cp := s
-	if len(s.Groups) > 0 {
-		cp.Groups = append([]ChangedPathGroup(nil), s.Groups...)
+	if s.Groups != nil {
+		cp.Groups = make([]ChangedPathGroup, len(s.Groups))
+		copy(cp.Groups, s.Groups)
 	}
-	if len(s.Sample) > 0 {
-		cp.Sample = append([]string(nil), s.Sample...)
+	if s.Sample != nil {
+		cp.Sample = make([]string, len(s.Sample))
+		copy(cp.Sample, s.Sample)
 	}
 	return &cp
 }

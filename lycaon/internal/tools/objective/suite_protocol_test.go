@@ -38,3 +38,20 @@ func TestSuiteProtocolRequiresExecutedSelectedTest(t *testing.T) {
 		}
 	}
 }
+
+func TestSuiteProtocolStickyFailureAcrossRepeatedRuns(t *testing.T) {
+	run := `{"Action":"run","Package":"game","Test":"TestMove"}` + "\n"
+	fail := `{"Action":"fail","Package":"game","Test":"TestMove"}` + "\n"
+	pass := `{"Action":"pass","Package":"game","Test":"TestMove"}` + "\n"
+	pkgFail := `{"Action":"fail","Package":"game"}` + "\n"
+	output := run + fail + run + pass + pkgFail
+
+	for _, selector := range []string{"game::TestMove", "game"} {
+		t.Run(selector, func(t *testing.T) {
+			count, verdict, skipped := GoSuiteObservation(output, selector)
+			if count != 1 || verdict != "fail" || skipped {
+				t.Fatalf("selector %q: count=%d verdict=%q skipped=%v, want 1 fail false", selector, count, verdict, skipped)
+			}
+		})
+	}
+}

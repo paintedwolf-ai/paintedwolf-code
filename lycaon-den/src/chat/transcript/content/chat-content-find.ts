@@ -17,12 +17,15 @@ export function bindChatContentFind(options: {
   onError?: (cause: unknown) => void;
 }) {
   const [matches, setMatches] = createSignal<readonly ChatContentMatch[]>([]);
+  // A search that ended without an answer, as opposed to one that found nothing.
+  const [failed, setFailed] = createSignal(false);
   const id = `chat-content-find:${crypto.randomUUID()}`;
   createEffect(options.host, (host) => {
     if (!host) return;
     return registerFindRevealHost({ id, hostEl: () => host,
       isCollapsed: options.collapsed, revealForFind: options.expand,
       remoteMatches: () => matches().map(match => ({ from: 0, to: match.length })),
+      isIncomplete: failed,
       revealRemoteMatch: index => { const match = matches()[index]; if (match) options.reveal(match); },
     });
   });
@@ -39,6 +42,7 @@ export function bindChatContentFind(options: {
     },
     ({ access, query, sensitive, active }) => {
       setMatches([]);
+      setFailed(false);
       if (!access || !query || !active) return;
       const search = `${query}\0${sensitive}`;
       if (refreshedFor !== undefined && refreshedFor !== search) refreshedFor = undefined;
@@ -53,6 +57,7 @@ export function bindChatContentFind(options: {
           cursor = page.next_cursor;
         }
       };
+      const publish = () => queueMicrotask(() => { if (!abort.signal.aborted) refreshFindResults(); });
       const timer = setTimeout(() => {
         void (async () => {
           // An engine restart expires cursors; the search starts over once.
@@ -62,12 +67,19 @@ export function bindChatContentFind(options: {
           });
           if (!found) return;
           setMatches(found.slice(0, MAX_MATCHES));
-          queueMicrotask(() => { if (!abort.signal.aborted) refreshFindResults(); });
-        })().catch(cause => {
-          if (abort.signal.aborted || !isApiErrorCode(cause, ["chat_content_changed"])) return;
-          if (refreshedFor === search) { options.onError?.(cause); return; }
-          refreshedFor = search;
-          void access.refresh(abort.signal).catch(() => { /* The reader reports read failures. */ });
+          publish();
+        })().catch(async cause => {
+          if (abort.signal.aborted) return;
+          if (isApiErrorCode(cause, ["chat_content_changed"])) {
+            if (refreshedFor !== search) {
+              refreshedFor = search;
+              // A new revision runs the search again; without one this search stays unanswered.
+              await access.refresh(abort.signal).catch(() => { /* The reader reports read failures. */ });
+              if (abort.signal.aborted) return;
+            } else options.onError?.(cause);
+          }
+          setFailed(true);
+          publish();
         });
       }, 120);
       return () => { clearTimeout(timer); abort.abort(); };

@@ -209,6 +209,46 @@ class PythonChangedCoverageTests(unittest.TestCase):
         self.assertTrue(failed)  # The fixture deliberately does not import the selected modules.
         self.assertTrue(any("tb07_approvals.py: 0 of 1 changed statements covered" in f.text for f in findings))
 
+    def test_changed_copy_does_not_credit_original_source(self):
+        (self.scripts / "sample.py").write_text(BASE + ADDED)
+        # Execute a modified copy of sample.py in a temp directory instead of the real file.
+        self.write_test(
+            "copy = Path('..', 'mutated', 'scripts').resolve()",
+            "copy.mkdir(parents=True, exist_ok=True)",
+            "text = Path('scripts/sample.py').read_text() + '\\n# mutated copy\\n'",
+            "(copy / 'sample.py').write_text(text)",
+            "subprocess.run([sys.executable, '-c', "
+            "\"import sys; sys.path.insert(0, str(sys.argv[1])); import sample; sample.added(2)\", str(copy)], check=True)",
+        )
+        findings, failed = self.run_gate()
+        self.assertTrue(failed)
+        self.assertIn("sample.py: 1 of 4 changed statements covered (25%)", findings[0].text)
+
+    def test_changed_test_file_outside_main_runner_runs_its_suite(self):
+        other = self.scripts / "harness"
+        other.mkdir(parents=True)
+        (other / "test_extra.py").write_text(
+            "import unittest\nclass Extra(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
+        )
+        policy = Path(self.temp.name) / "coverage-policy.json"
+        policy.write_text(json.dumps({"python": {"changed": {"percent": 70, "grace": 0}, "suites": {
+            "fixture": {"start": "scripts", "pattern": "test_*execution.py", "areas": ["scripts"]},
+            "harness": {"start": "scripts/harness", "pattern": "test_*.py"},
+        }}}))
+        git(self.root, "add", "scripts/harness/test_extra.py")
+        git(self.root, "commit", "-q", "-m", "add harness test")
+        base = git(self.root, "rev-parse", "HEAD")
+        # Modify ONLY the test file in the secondary suite.
+        (other / "test_extra.py").write_text(
+            "import unittest\nclass Extra(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1, 2)\n"
+        )
+        with patch.dict(os.environ, {change_report.BASE_ENV: base}):
+            scope = change_report.resolve(self.root)
+            findings, failed, measured = coverage_changes.run_python(scope)
+        self.assertTrue(failed)
+        self.assertIn("harness", measured)
+        self.assertTrue(any("harness failed" in f.text for f in findings))
+
 
 class ProvisionTests(unittest.TestCase):
     def test_each_requirements_file_installs_once_per_interpreter(self):
@@ -528,6 +568,76 @@ class ToolTests(unittest.TestCase):
                 with self.subTest(suites=suites), patch.object(coverage_policy, "POLICY", policy), \
                         self.assertRaises(ValueError):
                     coverage_policy.python_suites()
+
+    def test_runner_refuses_orphan_test_files_and_repo_has_none(self):
+        self.assertEqual(coverage_changes.python_coverage.orphan_test_files(ROOT, coverage_policy.python_suites()), [])
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "test_orphan.py").write_text("import unittest\n")
+            suites = {"main": {"start": "scripts", "pattern": "test_*execution.py"}}
+            self.assertEqual(
+                coverage_changes.python_coverage.orphan_test_files(repo, suites),
+                ["scripts/test_orphan.py"],
+            )
+
+    def test_portable_python_witness_checks_missing_no_match_all_skipped_and_conditional_targets(self):
+        module = "github.com/lycaon/lycaon"
+        packages = {
+            f"{module}/internal/tools/native/literal": {"imports": set(), "test_imports": set()},
+            f"{module}/internal/toolhost": {"imports": set(), "test_imports": set()},
+            f"{module}/test/contract/database": {
+                "imports": set(), "test_imports": {f"{module}/internal/tools/native/literal"}},
+            f"{module}/test/wiring/commands": {"imports": set(), "test_imports": {f"{module}/internal/toolhost"}},
+        }
+        # Conditional target native/literal alone triggers database witness.
+        with patch.object(coverage_policy, "portable_python_witnesses", return_value={
+            "database": {
+                "binaries": ["test/contract/database"],
+                "tests": "^Test",
+                "when_targets": ["internal/tools/native/literal"],
+            },
+            "pytest-http": {
+                "binaries": ["test/wiring/commands"],
+                "tests": "^TestPytest$",
+                "when_targets": ["internal/toolhost"],
+            },
+        }):
+            runs_literal = list(coverage_changes.portable_python_coverage_runs(
+                packages, {f"{module}/internal/tools/native/literal"}, module,
+            ))
+            self.assertEqual([name for name, *_ in runs_literal], ["database"])
+            runs_toolhost = list(coverage_changes.portable_python_coverage_runs(
+                packages, {f"{module}/internal/toolhost"}, module,
+            ))
+            self.assertEqual([name for name, *_ in runs_toolhost], ["pytest-http"])
+
+        # Missing required witness package raises with the witness name.
+        with patch.object(coverage_policy, "portable_python_witnesses", return_value={
+            "database": {
+                "binaries": ["test/contract/missing_pkg"],
+                "tests": "^Test",
+                "when_targets": ["internal/tools/native/literal"],
+            },
+        }):
+            with self.assertRaisesRegex(RuntimeError, "database"):
+                list(coverage_changes.portable_python_coverage_runs(
+                    packages, {f"{module}/internal/tools/native/literal"}, module,
+                ))
+
+        # _has_passed_go_test rejects no-match and all-skipped logs, accepts >=1 passed test.
+        with tempfile.TemporaryDirectory() as directory:
+            no_match = Path(directory) / "no_match.json"
+            no_match.write_text('{"Action":"pass","Package":"p"}\n', encoding="utf-8")
+            self.assertFalse(coverage_changes._has_passed_go_test(no_match))
+
+            all_skipped = Path(directory) / "skipped.json"
+            all_skipped.write_text('{"Action":"skip","Package":"p","Test":"TestA"}\n{"Action":"pass","Package":"p"}\n', encoding="utf-8")
+            self.assertFalse(coverage_changes._has_passed_go_test(all_skipped))
+
+            passed = Path(directory) / "passed.json"
+            passed.write_text('{"Action":"pass","Package":"p","Test":"TestA"}\n{"Action":"pass","Package":"p"}\n', encoding="utf-8")
+            self.assertTrue(coverage_changes._has_passed_go_test(passed))
 
 
 if __name__ == "__main__":

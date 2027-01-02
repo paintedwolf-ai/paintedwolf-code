@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrExecutionConflict reports that the file a program's change was prepared
@@ -55,7 +56,14 @@ func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEd
 	if d.Absent {
 		current.DiskSHA256 = ""
 	}
-	if current.Revision < in.Pin.Revision || d.Diverged {
+	if in.Pin.Revision <= 0 || in.Pin.Absent != current.Absent || current.Revision < in.Pin.Revision || d.Diverged {
+		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: current}
+	}
+	observedExternal, err := s.observedExternalSincePin(ctx, d, *in.Pin, current)
+	if err != nil {
+		return err
+	}
+	if observedExternal {
 		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: current}
 	}
 	p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID)
@@ -76,4 +84,33 @@ func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEd
 		return &ExecutionConflict{DocumentID: d.ID, RootID: d.RootID, Path: d.Path, Pinned: *in.Pin, Current: disk}
 	}
 	return nil
+}
+
+func (s *Service) observedExternalSincePin(ctx context.Context, d *Document, pin, current ExecutionPin) (bool, error) {
+	if current.Absent && !pin.Absent {
+		return true, nil
+	}
+	var externalCount int
+	if err := s.store.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM source_text_contributions WHERE document_id=? AND revision>? AND origin=?`,
+		d.ID, pin.Revision, api.SourceChangeOriginExternal,
+	).Scan(&externalCount); err != nil {
+		return false, err
+	}
+	if externalCount > 0 {
+		return true, nil
+	}
+	if current.DiskSHA256 != pin.DiskSHA256 && current.DiskSHA256 != "" {
+		var savedCount int
+		if err := s.store.db.QueryRowContext(ctx,
+			`SELECT COUNT(1) FROM editor_mutations WHERE document_id=? AND status=? AND after_sha256=?`,
+			d.ID, MutationComplete, current.DiskSHA256,
+		).Scan(&savedCount); err != nil {
+			return false, err
+		}
+		if savedCount == 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -8,6 +8,7 @@ import { buildAppMenuSpec, type AppMenuItemSpec, type AppMenuSpec } from "../../
 import { displayBinding } from "../../shortcuts/chord.ts";
 import { displayBindingFor } from "../../shortcuts/display-binding-for.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
+import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import {
   copyEditable,
   cutEditable,
@@ -148,7 +149,12 @@ function fullscreenItem(): ContextMenuEntry[] {
  * native bar adds on its own.
  */
 export function inWindowAppMenuItems(): ContextMenuItem[] {
-  const sections = new Map(buildAppMenuSpec().map((section) => [section.menu, section]));
+  const overrides = shortcutOverrides();
+  const sections = new Map(
+    buildAppMenuSpec({
+      overrides: Object.keys(overrides).length > 0 ? overrides : null,
+    }).map((section) => [section.menu, section]),
+  );
   const section = (menu: AppMenuSpec["menu"], groups: ContextMenuItem[][]): ContextMenuItem[] => {
     const items = joinGroups(groups);
     if (items.length === 0) return [];

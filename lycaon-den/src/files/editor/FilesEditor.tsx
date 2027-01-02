@@ -4,7 +4,7 @@ import type { CodeScanEvent, ProjectRoot, SourceDefinitionCandidate, SourceFileV
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import type { EolKind } from "../../components/source/editor/eol.ts";
 import type { SourceReaderHandle } from "../../components/source/reader/SourceReader.tsx";
 import { LAYOUT_BAND_SCALES, createLayoutBandRef } from "../../layout/layout-bands.ts";
@@ -25,6 +25,7 @@ import {
   FilesEditorDefinitionPicker, FilesEditorGitReviewPreview, FilesEditorOverlays,
   FilesEditorStatusDetails, FilesSymbolMenu,
 } from "./FilesEditorMenus.tsx";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import { useFilesEditorAnnotations } from "./useFilesEditorAnnotations.ts";
 import { useFilesEditorCodeMirror } from "./useFilesEditorCodeMirror.ts";
 import { useFilesEditorHistoryState } from "./useFilesEditorHistoryState.ts";
@@ -40,6 +41,7 @@ type FilesEditorProps = {
   client?: LycaonClient | null;
   initialMarkdownView?: "code" | "preview";
   previewSource?: (source: string) => string;
+  literalHtml?: LiteralHtmlMode;
   saving: boolean;
   saveError: string | null;
   conflict: boolean;
@@ -252,7 +254,7 @@ export function FilesEditor(props: FilesEditorProps) {
             variant="ghost"
             compact
             data-testid="files-editor-copy-unavailable-draft"
-            onClick={() => void copyTextToClipboard(cm.currentView()?.state.doc.toString() ?? filesBufferText(props.buffer))}
+            onClick={() => void copyToClipboard(cm.currentView()?.state.doc.toString() ?? filesBufferText(props.buffer))}
           >
             Copy contents
           </DenButton>
@@ -393,6 +395,7 @@ export function FilesEditor(props: FilesEditorProps) {
           <FileMarkdownPreview
             source={props.previewSource?.(annotations.previewText()) ?? annotations.previewText()}
             projectId={props.projectId}
+            literalHtml={props.literalHtml}
             preparing={!annotations.previewDisplayed()}
             waitingVisible={false}
             onReadyChange={(ready) => {
@@ -468,6 +471,7 @@ export function FilesEditor(props: FilesEditorProps) {
             historicalActive={historicalActive()}
             buffer={props.buffer}
             secretScreenGap={annotations.secretScreenGap()}
+            findingsTruncated={annotations.findingsTruncated()}
           />
         }
       />

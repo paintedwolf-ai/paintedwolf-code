@@ -15,13 +15,13 @@ func TestToolApprovalCoalesceMintThenJoin(t *testing.T) {
 	chat := "chat-1"
 	key := "command\x00/proj\x00{\"command\":\"echo hi\"}"
 
-	action, id, _ := rt.Begin(chat, key)
+	action, id, tok, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint || id != "" {
 		t.Fatalf("first Begin: action=%v id=%q", action, id)
 	}
-	rt.RegisterPending(chat, key, "cp-shared", "tc-a")
+	rt.RegisterPending(chat, key, tok, "cp-shared", "tc-a")
 
-	action, id, _ = rt.Begin(chat, key)
+	action, id, _, _ = rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceJoin || id != "cp-shared" {
 		t.Fatalf("second Begin: action=%v id=%q", action, id)
 	}
@@ -33,12 +33,12 @@ func TestToolApprovalCoalesceAbortMint(t *testing.T) {
 	chat := "chat-1"
 	key := "command\x00/proj\x00{}"
 
-	action, _, _ := rt.Begin(chat, key)
+	action, _, tok, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("Begin: %v", action)
 	}
-	rt.AbortMint(chat, key)
-	action, _, _ = rt.Begin(chat, key)
+	rt.AbortMint(chat, key, tok)
+	action, _, _, _ = rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("after AbortMint want Mint, got %v", action)
 	}
@@ -49,11 +49,11 @@ func TestToolApprovalCoalesceDistinctActionsFromOneToolCallMintSeparately(t *tes
 	rt := approvalstate.NewToolApprovalCoalesce()
 	chat := "chat-1"
 
-	action, _, _ := rt.Begin(chat, "key-a")
+	action, _, _, _ := rt.Begin(chat, "key-a")
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("first: %v", action)
 	}
-	action, _, _ = rt.Begin(chat, "key-b")
+	action, _, _, _ = rt.Begin(chat, "key-b")
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("distinct exact action must mint separately, got %v", action)
 	}
@@ -65,13 +65,13 @@ func TestToolApprovalCoalesceForgetSession(t *testing.T) {
 	chat := "chat-1"
 	key := "key-forget"
 
-	_, _, _ = rt.Begin(chat, key)
-	rt.RegisterPending(chat, key, "cp-1", "tc-1")
-	rt.ClearPending(chat, key)
+	_, _, tok, _ := rt.Begin(chat, key)
+	rt.RegisterPending(chat, key, tok, "cp-1", "tc-1")
+	rt.ClearPending(chat, key, "cp-1")
 
 	rt.ForgetSession(chat)
 
-	action, _, _ := rt.Begin(chat, key)
+	action, _, _, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("after ForgetSession want Mint, got %v", action)
 	}
@@ -83,15 +83,15 @@ func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
 	chat := "chat-1"
 	key := "key-join"
 
-	_, _, _ = rt.Begin(chat, key)
-	rt.RegisterPending(chat, key, "cp-1", "tc-0")
+	_, _, tok, _ := rt.Begin(chat, key)
+	rt.RegisterPending(chat, key, tok, "cp-1", "tc-0")
 	if got := rt.JoinedCount(chat, key); got != 1 {
 		t.Fatalf("after mint RegisterPending JoinedCount=%d want 1", got)
 	}
 
 	for i := 1; i <= 40; i++ {
 		tc := fmt.Sprintf("tc-%d", i)
-		action, id, _ := rt.Begin(chat, key)
+		action, id, _, _ := rt.Begin(chat, key)
 		if action != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" {
 			t.Fatalf("join %d: action=%v id=%q", i, action, id)
 		}
@@ -125,11 +125,11 @@ func TestToolApprovalCoalesceConcurrentBegin(t *testing.T) {
 	for i := 0; i < 32; i++ {
 		go func(i int) {
 			defer wg.Done()
-			action, id, _ := rt.Begin(chat, key)
+			action, id, tok, _ := rt.Begin(chat, key)
 			results[i] = action
 			ids[i] = id
 			if action == approvalstate.ToolApprovalCoalesceMint {
-				rt.RegisterPending(chat, key, "cp-race", fmt.Sprintf("tc-%d", i))
+				rt.RegisterPending(chat, key, tok, "cp-race", fmt.Sprintf("tc-%d", i))
 			}
 		}(i)
 	}
@@ -143,18 +143,76 @@ func TestToolApprovalCoalesceConcurrentBegin(t *testing.T) {
 			mints++
 		case approvalstate.ToolApprovalCoalesceJoin:
 			joins++
-			if ids[i] != "" && ids[i] != "cp-race" {
-				// A join before RegisterPending sees an empty id; after it, the registered id.
-				t.Fatalf("join id=%q", ids[i])
+			if ids[i] != "cp-race" {
+				t.Fatalf("join %d id=%q, want cp-race", i, ids[i])
 			}
-
 		}
 	}
-	if mints < 1 {
-		t.Fatal("expected at least one Mint")
+	if mints != 1 {
+		t.Fatalf("mints=%d want 1", mints)
 	}
-	if mints+joins != 32 {
-		t.Fatalf("mints=%d joins=%d want sum 32", mints, joins)
+	if joins != 31 {
+		t.Fatalf("joins=%d want 31", joins)
+	}
+}
+
+func TestToolApprovalCoalesceAbortMintWakesOnlyOneSuccessor(t *testing.T) {
+	t.Parallel()
+	rt := approvalstate.NewToolApprovalCoalesce()
+	chat := "chat-1"
+	key := "key-abort-handoff"
+
+	action, _, tok, err := rt.Begin(chat, key)
+	if err != nil || action != approvalstate.ToolApprovalCoalesceMint {
+		t.Fatalf("initial Begin: action=%v err=%v", action, err)
+	}
+
+	const waiters = 8
+	var wg sync.WaitGroup
+	results := make([]approvalstate.ToolApprovalCoalesceBegin, waiters)
+	ids := make([]string, waiters)
+	started := make(chan struct{}, waiters)
+	wg.Add(waiters)
+	for i := range waiters {
+		go func(i int) {
+			defer wg.Done()
+			started <- struct{}{}
+			act, id, waiterTok, beginErr := rt.Begin(chat, key)
+			if beginErr != nil {
+				t.Errorf("waiter %d Begin err=%v", i, beginErr)
+				return
+			}
+			results[i] = act
+			ids[i] = id
+			if act == approvalstate.ToolApprovalCoalesceMint {
+				rt.RegisterPending(chat, key, waiterTok, "cp-recovered", fmt.Sprintf("tc-%d", i))
+			}
+		}(i)
+	}
+	for range waiters {
+		<-started
+	}
+
+	// Abort the initial reservation: exactly one waiter should take over and mint,
+	// while all other waiters wait for its reservation and join cp-recovered.
+	rt.AbortMint(chat, key, tok)
+	wg.Wait()
+
+	mints := 0
+	joins := 0
+	for i, act := range results {
+		switch act {
+		case approvalstate.ToolApprovalCoalesceMint:
+			mints++
+		case approvalstate.ToolApprovalCoalesceJoin:
+			joins++
+			if ids[i] != "cp-recovered" {
+				t.Fatalf("waiter %d join id=%q, want cp-recovered", i, ids[i])
+			}
+		}
+	}
+	if mints != 1 || joins != waiters-1 {
+		t.Fatalf("mints=%d joins=%d, want 1 mint and %d joins", mints, joins, waiters-1)
 	}
 }
 
@@ -205,12 +263,12 @@ func TestGrantKeyParity(t *testing.T) {
 	}
 	// Coalesce consumes the same string the session-grant plane uses.
 	rt := approvalstate.NewToolApprovalCoalesce()
-	actionBegin, _, _ := rt.Begin("chat", hitl.GrantKey(action).String())
+	actionBegin, _, tok, _ := rt.Begin("chat", hitl.GrantKey(action).String())
 	if actionBegin != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("Begin with GrantKey: %v", actionBegin)
 	}
-	rt.RegisterPending("chat", hitl.GrantKey(action).String(), "cp-1", "tc-1")
-	join, id, _ := rt.Begin("chat", hitl.GrantKey(reordered).String())
+	rt.RegisterPending("chat", hitl.GrantKey(action).String(), tok, "cp-1", "tc-1")
+	join, id, _, _ := rt.Begin("chat", hitl.GrantKey(reordered).String())
 	if join != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" {
 		t.Fatalf("parity join failed: action=%v id=%q", join, id)
 	}

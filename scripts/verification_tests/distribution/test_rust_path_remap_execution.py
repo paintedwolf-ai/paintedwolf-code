@@ -78,6 +78,27 @@ class RustPathRemap(unittest.TestCase):
         flags, *_ = remapped({"HOME": ""}, "/src")
         self.assertEqual(flags[-1], "--remap-path-prefix=/src=/source")
 
+    def test_each_flag_variable_is_updated_independently_when_another_has_the_mapping(self):
+        c_flag = "-ffile-prefix-map=/src=/source"
+        rust_flag = "--remap-path-prefix=/src=/source"
+
+        flags, _, cflags, cxxflags = remapped({**self.environment, "CFLAGS": c_flag}, "/src")
+        self.assertEqual(flags.count(rust_flag), 1)
+        self.assertEqual(cflags.split().count(c_flag), 1)
+        self.assertEqual(cxxflags.split().count(c_flag), 1)
+
+        flags, _, cflags, cxxflags = remapped({**self.environment, "CXXFLAGS": c_flag}, "/src")
+        self.assertEqual(flags.count(rust_flag), 1)
+        self.assertEqual(cflags.split().count(c_flag), 1)
+        self.assertEqual(cxxflags.split().count(c_flag), 1)
+
+        flags, _, cflags, cxxflags = remapped(
+            {**self.environment, "CARGO_ENCODED_RUSTFLAGS": rust_flag}, "/src"
+        )
+        self.assertEqual(flags.count(rust_flag), 1)
+        self.assertEqual(cflags.split().count(c_flag), 1)
+        self.assertEqual(cxxflags.split().count(c_flag), 1)
+
 
 class StagedBuilderPaths(unittest.TestCase):
     def setUp(self):

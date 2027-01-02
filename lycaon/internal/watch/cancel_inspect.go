@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // CancelReceipt is the single final receipt returned when a watch is canceled.
@@ -31,6 +33,7 @@ type InspectView struct {
 	Handle          string            `json:"handle"`
 	State           State             `json:"state"`
 	Outcome         TerminalOutcome   `json:"outcome,omitempty"`
+	SourceStatus    string            `json:"source_status,omitempty"`
 	Delivery        DeliveryMode      `json:"delivery"`
 	Destination     string            `json:"destination"`
 	ExpiresAt       string            `json:"expires_at"`
@@ -73,6 +76,10 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 			return CancelReceipt{}, err
 		}
 	}
+	stopped, err := isStoppedTx(ctx, tx, reg.Owner.SessionID)
+	if err != nil {
+		return CancelReceipt{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return CancelReceipt{}, err
 	}
@@ -80,8 +87,10 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 		NotifyEvents(s)
 	}
 	retireWatchRuntime(s, reg.WatchID)
-	_ = WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID)
-	stopped, _ := s.IsSessionStopped(ctx, reg.Owner.SessionID)
+	if err := WithdrawAmbientWakeIfNoDemand(ctx, s, reg.Owner.SessionID); err != nil {
+		slog.WarnContext(ctx, "withdraw ambient wake after watch cancel failed", "session_id", reg.Owner.SessionID, "error", err)
+	}
+	stopped = stopped || isTreeStopping(s, reg.Owner.SessionID)
 	for _, w := range woke {
 		s.heap.Remove(KindWaitDeadline, w.lease.ID)
 		if !stopped {
@@ -127,11 +136,16 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 		reg.Cursors = nil
 		reg.Lifecycle.Overflow = nil
 	}
+	sourceStatus := ""
+	if reg.Lifecycle.State.IsWatching() {
+		sourceStatus = reg.Cursors[sourceStatusCursorKey]
+	}
 	return InspectView{
 		WatchID:         reg.WatchID,
 		Handle:          reg.Handle,
 		State:           reg.Lifecycle.State,
 		Outcome:         reg.Lifecycle.Outcome,
+		SourceStatus:    sourceStatus,
 		Delivery:        reg.Lifecycle.Delivery,
 		Destination:     reg.Owner.Destination(),
 		ExpiresAt:       reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
@@ -202,7 +216,9 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	NotifyEvents(s)
 	if mode == DeliveryCollect {
-		_ = WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID)
+		if err := WithdrawAmbientWakeIfNoDemand(ctx, s, owner.SessionID); err != nil {
+			slog.WarnContext(ctx, "withdraw ambient wake after delivery change failed", "session_id", owner.SessionID, "error", err)
+		}
 	} else if owner.Kind == OwnerSession && mode == DeliveryWake {
 		s.OfferAmbientWake(owner.SessionID)
 	}

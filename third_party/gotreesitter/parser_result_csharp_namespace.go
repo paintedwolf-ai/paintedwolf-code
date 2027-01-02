@@ -84,7 +84,7 @@ func csharpBuildRecoveredNamespaceDeclarationFromErrorRoot(errRoot *Node, source
 	children[2] = declList
 	fieldIDs := cloneFieldIDSliceInArena(arena, []FieldID{0, nameFieldID, bodyFieldID})
 	decl := newParentNodeInArena(arena, declSym, symbolIsNamed(lang, declSym), children, fieldIDs, 0)
-	decl.setHasError(false)
+	decl.setHasError(declList.hasError())
 	extendNodeEndTo(decl, end, source)
 	return decl, true
 }
@@ -177,19 +177,9 @@ func csharpRecoverNamespaceBodyMembersFromErrorRoot(errRoot *Node, source []byte
 // top-level member (e.g. one straddling an unbalanced #if/#endif — see #136)
 // is skipped so the rest still surface.
 //
-// Error-masking byproduct (inherited from the #115/#116 children-based
-// recovery this sits alongside, not new to this path): every node this
-// function returns is synthesized with setHasError(false), and its caller
-// (csharpBuildRecoveredNamespaceDeclarationFromErrorRoot) retags the
-// enclosing namespace/root the same way. That means a file that is
-// genuinely, meaningfully malformed (not just a GLR-engine limitation on
-// otherwise-valid C#) can come out of Parse() with HasError()==false once
-// enough of it round-trips through this reconstruction — a downstream
-// consumer that gates purely on HasError() to decide "is this a real parse
-// failure" will not see the difference between "recovered a truly valid
-// file" and "recovered as much of a broken file as this heuristic could
-// find." Treat HasError()==false on a recovery-heavy C# parse as "best
-// effort," not a correctness guarantee.
+// Whatever is skipped leaves an error mark on the body that misses it (see
+// csharpBuildSourceDeclarationListNode) and on everything around that body, so
+// a broken file never comes out of Parse() with HasError()==false.
 //
 // THIS IS SHORT-TERM RELIEF, not a permanent fixture: remove once the GLR
 // engine gains real mid-parse error recovery (the underlying gap tracked by

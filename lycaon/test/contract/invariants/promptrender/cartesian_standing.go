@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -81,10 +80,7 @@ func runCoordinatorPromptAndProcedureMatrix(
 			}
 			bundles[bKey] = bundle
 		}
-		if err := checkDatabaseCartesian(ctx, bundle.engine, st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
-			return err
-		}
-		if err := observeTemporaryStorage(ctx, bundle.engine, "coordinator:"+st.ID, auth, sum); err != nil {
+		if err := observeTaughtPrograms(ctx, bundle.engine, "coordinator:"+st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
 			return err
 		}
 		resolveNamed := resolver.forCoordinatorState(st)
@@ -117,11 +113,7 @@ func engineForOverlay(s *Stock, overlay hoststate.PackOverlay) *prompts.FileTemp
 	if overlay.Catalog != nil {
 		cat = overlay.Catalog
 	}
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
-		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
-		Catalog:    cat,
-	})
+	return s.engineFor(cat)
 }
 
 func renderAndCheckCoordinatorStandingPrompt(
@@ -144,14 +136,17 @@ func renderAndCheckCoordinatorStandingPrompt(
 	unitIDs := selectedUnitIDs(unitCat, auth.Reader.Selection())
 	templates := append([]string{st.TurnProfile.SurfaceTemplate}, st.TurnProfile.ModeRefs...)
 	keyVars := vars
+	var renderer prompts.UnitRenderer = engine
 	if !hasSiteOverlayFiles(s.Site) {
 		refs := append([]string{surface.CoordinatorCoreTemplate, st.TurnProfile.SurfaceTemplate}, coordinatorModeRefs(st.TurnProfile)...)
 		refs = append(refs, selectedUnitRefs(unitCat, auth.Reader.Selection())...)
-		keyVars = overlayRenderInputs(s, st.Overlay).project(vars, refs...)
+		inputs := overlayRenderInputs(s, st.Overlay)
+		keyVars = inputs.project(vars, refs...)
+		renderer = reusingRenderer{engine: engine, inputs: inputs, cache: cache, revision: engineRev(s, st.Overlay)}
 	}
 	rKey := renderCacheKeyForVars("standing:"+strings.Join(templates, ",")+":"+s.Site, engineRev(s, st.Overlay), unitIDs, keyVars)
 	promptText, _, err := cache.RenderOrReuse(rKey, func() (string, error) {
-		return renderStandingFromVars(ctx, engine, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
+		return renderStandingFromVars(ctx, renderer, unitCat, st.TurnProfile, auth.Reader.Selection(), vars)
 	})
 	if err != nil {
 		return err
@@ -306,14 +301,14 @@ func selectedUnitIDs(cat promptunit.Catalog, sel promptunit.Selection) []string 
 
 func renderStandingFromVars(
 	ctx context.Context,
-	engine *prompts.FileTemplateEngine,
+	renderer prompts.UnitRenderer,
 	unitCat promptunit.Catalog,
 	profile surface.TurnProfile,
 	sel promptunit.Selection,
 	baseVars map[string]any,
 ) (string, error) {
 	vars := maps.Clone(baseVars)
-	blocks, err := prompts.RenderUnitSlots(ctx, prompts.UnitRendererFor(engine), unitCat, sel, vars)
+	blocks, err := prompts.RenderUnitSlots(ctx, renderer, unitCat, sel, vars)
 	if err != nil {
 		return "", err
 	}
@@ -323,7 +318,7 @@ func renderStandingFromVars(
 		if ref == "" {
 			continue
 		}
-		chunk, rErr := engine.Render(ctx, ref, vars)
+		chunk, rErr := renderer.RenderUnit(ctx, ref, vars)
 		if rErr != nil {
 			return "", rErr
 		}
@@ -332,7 +327,7 @@ func renderStandingFromVars(
 		}
 	}
 	if profile.SurfaceTemplate != "" {
-		chunk, rErr := engine.Render(ctx, profile.SurfaceTemplate, vars)
+		chunk, rErr := renderer.RenderUnit(ctx, profile.SurfaceTemplate, vars)
 		if rErr != nil {
 			return "", rErr
 		}
@@ -649,17 +644,13 @@ func runWorkerPersonaAndInjectMatrix(
 		if ws.Overlay.ID == "stock" {
 			checkPythonFloor("worker:"+ws.ID, auth, sum)
 		}
-		mutInAsk := ws.ParentSessionMode == api.SessionModeAsk && ws.MutationCapable
 		wEngine := engineForOverlay(s, ws.Overlay)
 		wRev := s.Catalog.Revision
 		if ws.Overlay.Catalog != nil {
 			wRev = ws.Overlay.Catalog.Revision
 		}
-		if !mutInAsk {
-			if err := checkDatabaseCartesian(ctx, wEngine, ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
-				return err
-			}
-			if err := observeTemporaryStorage(ctx, wEngine, "worker:"+ws.ID, auth, sum); err != nil {
+		if rendersWorkerPersona(ws) {
+			if err := observeTaughtPrograms(ctx, wEngine, "worker:"+ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
 				return err
 			}
 			wSkills, sErr := overlaySkills(s, ws.Overlay)

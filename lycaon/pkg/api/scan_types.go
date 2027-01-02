@@ -128,18 +128,15 @@ const (
 )
 
 type CodeScan struct {
-	DetailPrunedAt string             `json:"detail_pruned_at,omitempty"`
-	ID             string             `json:"id"`
-	CanonicalPath  string             `json:"canonical_path,omitempty"`
-	Categories     []ScanCategory     `json:"categories"`
-	ScannerID      string             `json:"scanner_id,omitempty"`
-	ClaimedBy      string             `json:"-"`
-	ClaimToken     string             `json:"-"`
-	Attempt        int                `json:"-"`
-	HeartbeatAt    *time.Time         `json:"-"`
-	LeaseExpiresAt *time.Time         `json:"-"`
-	Runtime        *ScanRuntimePolicy `json:"runtime,omitempty"`
-	Progress       *ScanProgress      `json:"progress,omitempty"`
+	DetailPrunedAt     string         `json:"detail_pruned_at,omitempty"`
+	DetailsUnavailable bool           `json:"details_unavailable,omitempty"`
+	ID                 string         `json:"id"`
+	CanonicalPath      string         `json:"canonical_path,omitempty"`
+	Categories         []ScanCategory `json:"categories"`
+	ScannerID          string         `json:"scanner_id,omitempty"`
+	ScanClaim          `json:"-"`
+	Runtime            *ScanRuntimePolicy `json:"runtime,omitempty"`
+	Progress           *ScanProgress      `json:"progress,omitempty"`
 	// Delta is present on a path-scoped scan that compared each changed file
 	// with the version its scanner last covered.
 	Delta         *ScanDelta     `json:"delta,omitempty"`
@@ -161,7 +158,7 @@ type CodeScan struct {
 	SourceCaptureQuality string                 `json:"source_capture_quality,omitempty"`
 	SourceAdmissionMode  string                 `json:"source_admission_mode,omitempty"`
 	FindingsCount        int                    `json:"findings_count"`
-	FindingsStored       int                    `json:"findings_stored,omitempty"`
+	FindingsStored       *int                   `json:"findings_stored,omitempty"`
 	// FindingsMerged counts rows folded into shared advisories.
 	FindingsMerged        int                    `json:"findings_merged,omitempty"`
 	FindingsByLevel       map[string]int         `json:"findings_by_level,omitempty"`
@@ -187,4 +184,13 @@ type CodeScan struct {
 	ReplacementScanID     string                 `json:"replacement_scan_id,omitempty"`
 	Trigger               ScanTrigger            `json:"trigger,omitempty"`
 	Error                 string                 `json:"error,omitempty"`
+}
+
+// ScanClaim is the lease of the scanner that works on a scan. It never leaves the server.
+type ScanClaim struct {
+	ClaimedBy      string     `json:"-"`
+	ClaimToken     string     `json:"-"`
+	Attempt        int        `json:"-"`
+	HeartbeatAt    *time.Time `json:"-"`
+	LeaseExpiresAt *time.Time `json:"-"`
 }

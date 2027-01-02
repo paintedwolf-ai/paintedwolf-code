@@ -188,3 +188,41 @@ func makeRegistrationRelative(t *testing.T, checkout string) {
 	testutil.FailErr(t, "write relative .git", os.WriteFile(dotGit, []byte("gitdir: "+filepath.ToSlash(relAdmin)+"\n"), 0o644))
 	testutil.FailErr(t, "write relative gitdir", os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(filepath.ToSlash(relBack)+"\n"), 0o644))
 }
+
+func TestContainingRegisteredCheckoutPreservesTrailingSpacePath(t *testing.T) {
+	parent := t.TempDir()
+	trimmedRepo := filepath.Join(parent, "repo")
+	spacedDir := filepath.Join(parent, "repo ")
+	testutil.FailErr(t, "mkdir trimmedRepo", os.MkdirAll(trimmedRepo, 0o755))
+	testutil.FailErr(t, "mkdir spacedDir", os.MkdirAll(spacedDir, 0o755))
+	runGit(t, trimmedRepo, "init", "-b", "main")
+	runGit(t, trimmedRepo, "config", "user.name", "Test")
+	runGit(t, trimmedRepo, "config", "user.email", "test@example.com")
+	testutil.FailErr(t, "seed readme", os.WriteFile(filepath.Join(trimmedRepo, "README.md"), []byte("trimmed\n"), 0o644))
+	runGit(t, trimmedRepo, "add", "README.md")
+	runGit(t, trimmedRepo, "commit", "-m", "init")
+
+	// A non-repo directory whose name differs only by a trailing space must not resolve to the trimmed repo.
+	if reg, ok := gitrepo.ContainingRegisteredCheckout(spacedDir); ok {
+		t.Fatalf("ContainingRegisteredCheckout(%q) matched trimmed sibling %+v", spacedDir, reg)
+	}
+	if reg, ok := gitrepo.ContainingRegisteredCheckout(filepath.Join(spacedDir, "future.txt")); ok {
+		t.Fatalf("ContainingRegisteredCheckout(%q) matched trimmed sibling %+v", filepath.Join(spacedDir, "future.txt"), reg)
+	}
+
+	// When the trailing-space directory is itself a checkout, it resolves to itself.
+	runGit(t, spacedDir, "init", "-b", "main")
+	runGit(t, spacedDir, "config", "user.name", "Test")
+	runGit(t, spacedDir, "config", "user.email", "test@example.com")
+	testutil.FailErr(t, "seed spaced readme", os.WriteFile(filepath.Join(spacedDir, "README.md"), []byte("spaced\n"), 0o644))
+	runGit(t, spacedDir, "add", "README.md")
+	runGit(t, spacedDir, "commit", "-m", "init spaced")
+
+	reg, ok := gitrepo.ContainingRegisteredCheckout(filepath.Join(spacedDir, "missing-child.txt"))
+	if !ok {
+		t.Fatalf("ContainingRegisteredCheckout did not resolve trailing-space checkout %q", spacedDir)
+	}
+	if want := gitrepo.CanonicalDir(spacedDir); reg.Root != want {
+		t.Fatalf("Root = %q, want %q", reg.Root, want)
+	}
+}

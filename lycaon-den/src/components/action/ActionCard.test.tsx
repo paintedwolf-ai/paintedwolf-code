@@ -550,7 +550,8 @@ describe("ActionCard", () => {
       ],
     };
     expect(toolPartFindCorpus(folded)).toContain("found needle here");
-    const matches = await searchToolPart(folded, "sess-1", "needle", false, new AbortController().signal);
+    const { matches, incomplete } = await searchToolPart(folded, "sess-1", "needle", false, new AbortController().signal);
+    expect(incomplete).toBe(false);
     expect(matches).toEqual([
       { from: 6, to: 12, field: "tool_output", toolCallId: "member-call" },
     ]);

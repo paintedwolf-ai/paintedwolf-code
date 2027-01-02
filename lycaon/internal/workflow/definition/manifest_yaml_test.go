@@ -334,8 +334,21 @@ func TestRegistryFromDirsPlan(t *testing.T) {
 }
 
 func TestLoadManifestsRawDuplicateFatal(t *testing.T) {
+	// Control: distinct workflow keys under one root succeed.
+	okDir := t.TempDir()
+	for _, spec := range []struct{ folder, id string }{{"one", "x"}, {"two", "y"}} {
+		d := filepath.Join(okDir, spec.folder)
+		testutil.FailErr(t, "mkdir "+spec.folder, os.MkdirAll(d, 0o755))
+		testutil.FailErr(t, "write "+spec.folder, os.WriteFile(filepath.Join(d, "workflow.yaml"), []byte("id: "+spec.id+"\nversion: 1.0.0\nphases:\n  - id: a\n    activity_label: Working\n"), 0o644))
+	}
+	got, err := LoadManifestsRaw(okDir)
+	testutil.FailErr(t, "LoadManifestsRaw distinct keys", err)
+	if len(got) != 2 {
+		t.Fatalf("distinct keys loaded %d manifests, want 2", len(got))
+	}
+
 	dir := t.TempDir()
-	content := "id: x\nversion: 1.0.0\nphases:\n  - id: a\n"
+	content := "id: x\nversion: 1.0.0\nphases:\n  - id: a\n    activity_label: Working\n"
 	for _, feature := range []string{"dup", "dup2"} {
 		featureDir := filepath.Join(dir, feature)
 		if err := os.MkdirAll(featureDir, 0o755); err != nil {
@@ -345,8 +358,35 @@ func TestLoadManifestsRawDuplicateFatal(t *testing.T) {
 			testutil.FailErr(t, "write file", err)
 		}
 	}
-	if _, err := LoadManifestsRaw(dir); err == nil {
-		t.Fatal("expected duplicate error")
+	_, err = LoadManifestsRaw(dir)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		t.Fatalf("expected duplicate workflow key error, got %v", err)
+	}
+}
+
+func TestResolveAllManifestsRejectsDuplicateTopologyStageAcrossExtends(t *testing.T) {
+	req := &ManifestRequest{Cadence: RequestCadenceOnce, Question: "What?"}
+	parent := Manifest{
+		ID: "base-stage", Version: "1.0.0", Request: req,
+		PhaseDefs: []PhaseDef{
+			{ID: "p1", ActivityLabel: "P1", BindTopologyStage: "s1", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	child := Manifest{
+		ID: "child-stage", Version: "1.0.0", Extends: "base-stage@1.0.0",
+		PhaseDefs: []PhaseDef{
+			// Unreachable phases are pruned before the check, so p1 must lead here.
+			{ID: "p1", Next: "p2"},
+			{ID: "p2", ActivityLabel: "P2", BindTopologyStage: "s1", Next: "done"},
+		},
+	}
+	_, err := ResolveAllManifests(map[string]Manifest{
+		"base-stage@1.0.0":  parent,
+		"child-stage@1.0.0": child,
+	})
+	if err == nil || !strings.Contains(err.Error(), `topology stage "s1" cannot be bound by both phase`) {
+		t.Fatalf("ResolveAllManifests err = %v, want duplicate topology stage error", err)
 	}
 }
 

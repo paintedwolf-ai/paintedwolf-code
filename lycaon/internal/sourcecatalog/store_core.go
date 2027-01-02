@@ -61,6 +61,8 @@ func publishGeneration(ctx context.Context, tx *sql.Tx, complete bool) (TreeStat
 type storeCore struct {
 	instance  uint64
 	projectID string
+	stores    *TreeStores
+	treeKey   string
 	mu        storeMutex
 	root      Root
 	file      string
@@ -68,6 +70,10 @@ type storeCore struct {
 	// loading is open while the first opener reads the store's file.
 	loading  chan struct{}
 	building bool
+	// holders counts active openers and open views keeping this store resident;
+	// guarded by mu. Capacity eviction passes over a held store, and releasing a
+	// holder re-checks over-limit eviction.
+	holders int
 	// settled means the running pass published its final generation and
 	// recorded the epoch that generation observed; nothing newer is pending
 	// unless that epoch asked for another pass.
@@ -89,7 +95,10 @@ type storeCore struct {
 	told bool
 	// swept is the epoch a whole-tree pass began at. That pass, running or
 	// published, reflects every change accepted by then.
-	swept    repochange.Epoch
+	swept repochange.Epoch
+	// sweptAt is when the last whole-tree pass began. Passes over reported paths
+	// publish too, so ValidatedAt does not say when the rest was last read.
+	sweptAt  time.Time
 	lastUsed time.Time
 	// touched records the last retention timestamp written to the file.
 	touched time.Time
@@ -201,7 +210,7 @@ func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	defer s.mu.Unlock()
 	full := s.full
 	if full {
-		s.swept = epoch
+		s.swept, s.sweptAt = epoch, s.stores.clock()
 	}
 	changed := make([]string, 0, len(s.dirty))
 	for p := range s.dirty {
@@ -209,6 +218,15 @@ func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	}
 	s.full, s.dirty = false, nil
 	return full, changed
+}
+
+// sweptAtLocked is when the published generation last read the whole tree: before
+// a pass of this process, when its file was written.
+func (s *storeCore) sweptAtLocked() time.Time {
+	if s.sweptAt.IsZero() {
+		return s.status.ValidatedAt
+	}
+	return s.sweptAt
 }
 
 // treeBusyTimeoutMS is how long a tree store writer waits for the lock.
@@ -282,26 +300,50 @@ func readStoreStatus(ctx context.Context, s projectionStore) (TreeStatus, error)
 
 // readTx pins one read-only transaction against the published generation.
 func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sql.Tx, TreeStatus, error) {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	if retired {
+		return nil, nil, status, pagedview.ErrExpired
+	}
 	u := url.URL{Scheme: "file", Path: s.file}
 	db, err := catalogdb.OpenCatalog(u.String() + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)&_pragma=cache_size(-4096)")
 	if err != nil {
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	db.SetMaxOpenConns(1)
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		_ = db.Close()
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	var validated int64
 	if err = tx.QueryRowContext(ctx, "SELECT revision, validated, complete FROM meta WHERE id=1").
 		Scan(&status.Revision, &validated, &status.Complete); err != nil {
 		_ = tx.Rollback()
 		_ = db.Close()
-		return nil, nil, status, err
+		return nil, nil, status, s.retiredReadErr(err)
 	}
 	status.ValidatedAt = time.Unix(0, validated)
+	s.mu.Lock()
+	retired = s.retired
+	s.mu.Unlock()
+	if retired {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, nil, status, pagedview.ErrExpired
+	}
 	return db, tx, status, nil
+}
+
+func (s *storeCore) retiredReadErr(err error) error {
+	s.mu.Lock()
+	retired := s.retired
+	s.mu.Unlock()
+	if retired {
+		return pagedview.ErrExpired
+	}
+	return err
 }
 
 // openStore refreshes a projection and reports whether a generation is readable.
@@ -328,7 +370,11 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 			core.loading = nil
 			close(loading)
 			if err != nil {
+				retired := core.retired
 				core.mu.Unlock()
+				if retired {
+					return TreeStatus{}, pagedview.ErrExpired
+				}
 				return TreeStatus{}, err
 			}
 			if core.status.State == "" {
@@ -366,10 +412,15 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
-	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.Coverage(core.root.watchRoot()).Complete &&
-		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
-		core.full = true
+	// A watch that cannot prove its delivery requires periodic reconciliation.
+	if !core.publishingLocked() && core.status.State == StateReady {
+		watch := repochange.Coverage(core.root.watchRoot())
+		if watch.RevalidationDue(core.sweptAtLocked(), trees.clock()) {
+			core.full = true
+			if index, ok := s.(*indexStore); ok && watch.Complete {
+				index.recheck.request()
+			}
+		}
 	}
 	if !core.building && (core.full || len(core.dirty) > 0) {
 		core.startRefresh(ctx, s, trees, epoch)
@@ -416,6 +467,10 @@ func (s *storeCore) awaitDelivery(ctx context.Context, wait time.Duration) (time
 		case <-delivered:
 		case <-timer.C:
 			s.mu.Lock()
+			if s.retired {
+				s.mu.Unlock()
+				return 0, pagedview.ErrExpired
+			}
 			return 0, nil
 		}
 		s.mu.Lock()
@@ -507,6 +562,9 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 		// A canceled pass is drained or suspended, not failed.
 		if failed && indexed {
 			index.stores.notifyCoverage(change)
+		}
+		if core.stores != nil {
+			core.stores.reapStore(core.treeKey, s)
 		}
 		return
 	}

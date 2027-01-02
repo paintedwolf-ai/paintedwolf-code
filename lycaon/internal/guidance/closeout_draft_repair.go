@@ -43,6 +43,20 @@ func malformedRepairDefects(issues []citationmd.Issue, includeOtherKinds bool) [
 	return defects
 }
 
+func malformedArtifactDefects(issues []citationmd.Issue) []RepairDefect {
+	var defects []RepairDefect
+	for _, issue := range issues {
+		if issue.Kind != citationmd.KindArtifact {
+			continue
+		}
+		defects = append(defects, RepairDefect{
+			Value:  issue.Token,
+			Reason: RepairMalformed,
+		})
+	}
+	return defects
+}
+
 func inactiveRepairDefects(draft CloseoutDraft) []RepairDefect {
 	var defects []RepairDefect
 	for _, repair := range draftRepairs(draft) {
@@ -90,6 +104,9 @@ func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument
 	case len(malformedRepairDefects(next.Issues, false)) > 0:
 		return refused(malformedRepairDefects(next.Issues, false)...)
 	case len(repairs) > 0:
+		if defects := malformedArtifactDefects(next.Issues); len(defects) > 0 {
+			return refused(defects...)
+		}
 		patched, defects := applyCitationRepairs(base, repairs, retained, opts)
 		if len(defects) > 0 {
 			return refused(defects...)
@@ -98,6 +115,9 @@ func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument
 	case narrative == "" && next.CitationCount() > 0:
 		return refused(RepairDefect{Reason: RepairCitationBag})
 	case narrative == "":
+		if defects := malformedArtifactDefects(next.Issues); len(defects) > 0 {
+			return refused(defects...)
+		}
 		if len(next.Issues) > 0 && document == nil && len(next.ArtifactIDs) == 0 {
 			return refused(malformedRepairDefects(next.Issues, true)...)
 		}

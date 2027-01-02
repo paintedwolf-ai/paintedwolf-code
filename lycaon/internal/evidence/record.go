@@ -32,11 +32,10 @@ type Record struct {
 	UntrustedContent bool        // true when this record delivered untrusted external content to the model
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
-	grepLines    map[string]map[int]string // grep kind: path → line → content
-	pathsTouched []string                  // additional normalized paths for ByPath index
-	pathTiers    map[string]string         // normalized path → trust tier at capture
-	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
-	urls         recordURLs                // addresses beyond the primary URL
+	recordPathIndex
+	urls              recordURLs // addresses beyond the primary URL
+	sourceRowIndex    int        // 0-based position in source highlights/anchors array when minted
+	hasSourceRowIndex bool
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).
 	GateType       string         `json:"type,omitempty"`
@@ -52,14 +51,22 @@ type Record struct {
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
 }
 
+// recordPathIndex holds the paths and line matches used to look up this record.
+type recordPathIndex struct {
+	grepLines    map[string]map[int]string // grep kind: path → line → content
+	pathsTouched []string                  // additional normalized paths for ByPath index
+	pathTiers    map[string]string         // normalized path → trust tier at capture
+	rooted       recordPathRoots           // folders of the indexed paths
+}
+
 // recordPathRoots is the root identity of a record's indexed paths.
 type recordPathRoots struct {
-	// owners maps a stored key to its root when that differs from RootID;
-	// absent entries share RootID and empty values mark unrooted tokens.
-	owners map[string]string
-	// display is each stored key's session-folder token, stamped at write
-	// and load time against the session's active root.
-	display map[string]string
+	// owners maps a stored key to every root it was observed under, unless that
+	// is RootID alone; an empty root marks an unrooted token.
+	owners map[string][]string
+	// display is each file's session-folder token, stamped at write and load
+	// time against the session's active root.
+	display map[PathIdentity]string
 }
 
 // recordURLs is the addresses a result carried beyond its primary URL.
@@ -98,6 +105,18 @@ func (r Record) CustodySeq() int { return r.Custody.Seq }
 func (r *Record) SetCustodySeq(seq int) {
 	if r != nil && seq > 0 {
 		r.Custody.Seq = seq
+	}
+}
+
+// SourceRowIndex returns the original 0-based row position in a highlight or anchor array.
+func (r Record) SourceRowIndex() (int, bool) {
+	return r.sourceRowIndex, r.hasSourceRowIndex
+}
+
+func (r *Record) setSourceRowIndex(idx int) {
+	if r != nil && idx >= 0 {
+		r.sourceRowIndex = idx
+		r.hasSourceRowIndex = true
 	}
 }
 

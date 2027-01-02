@@ -39,15 +39,35 @@ func lastN[T any](xs []T, n int) []T {
 	return xs
 }
 
-// LLMRecords applies the LLM filters and row limit; shared by list and --json output.
-func (f Filter) LLMRecords(recs []LLMRecord) []LLMRecord {
-	var out []LLMRecord
-	for _, r := range recs {
-		if f.matchLLM(r) {
-			out = append(out, r)
+// IndexedLLMRecord pairs a decoded LLMRecord with its 1-based global decoded
+// index so filtered list and follow outputs stay aligned with `logs prompt N`.
+type IndexedLLMRecord struct {
+	Index  int
+	Record LLMRecord
+}
+
+// SelectLLMRecords returns matching records with their 1-based global decoded
+// index starting from baseIndex (0 for a full capture, or the prior decoded
+// count across follow polls), applying f.Limit to the matched slice.
+func (f Filter) SelectLLMRecords(recs []LLMRecord, baseIndex int) []IndexedLLMRecord {
+	out := make([]IndexedLLMRecord, 0, len(recs))
+	for i, r := range recs {
+		if !f.matchLLM(r) {
+			continue
 		}
+		out = append(out, IndexedLLMRecord{Index: baseIndex + i + 1, Record: r})
 	}
 	return lastN(out, f.Limit)
+}
+
+// LLMRecords applies the LLM filters and row limit; shared by list and --json output.
+func (f Filter) LLMRecords(recs []LLMRecord) []LLMRecord {
+	indexed := f.SelectLLMRecords(recs, 0)
+	out := make([]LLMRecord, len(indexed))
+	for i, item := range indexed {
+		out[i] = item.Record
+	}
+	return out
 }
 
 // HTTPRecords applies the errors filter and row limit.
@@ -187,20 +207,13 @@ func (d Display) renderSSESummary(w io.Writer, recs []SSERecord) {
 // RenderLLMList prints one compact row per LLM call with a content snippet, applying
 // filters but keeping each row's stable global index so `logs prompt N` matches.
 func (d Display) RenderLLMList(w io.Writer, recs []LLMRecord, f Filter) error {
-	rows := make([]string, 0, len(recs))
-	for i, r := range recs {
-		if !f.matchLLM(r) {
-			continue
-		}
-		rows = append(rows, d.LLMRow(i+1, r))
-	}
-	rows = lastN(rows, f.Limit)
-	if len(rows) == 0 {
+	selected := f.SelectLLMRecords(recs, 0)
+	if len(selected) == 0 {
 		fmt.Fprintln(w, d.Dim("no matching LLM calls"))
 		return nil
 	}
-	for _, row := range rows {
-		fmt.Fprintln(w, row)
+	for _, item := range selected {
+		fmt.Fprintln(w, d.LLMRow(item.Index, item.Record))
 	}
 	return nil
 }
@@ -248,7 +261,7 @@ func truncate(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	return runeclamp.ClampBytes(s, max)
+	return runeclamp.FitBytes(s, max)
 }
 
 // RenderHTTP prints colored request rows, optionally errors-only.

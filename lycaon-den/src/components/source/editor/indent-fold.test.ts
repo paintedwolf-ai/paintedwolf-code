@@ -119,4 +119,21 @@ describe("indent-fold", () => {
       to: state.doc.line(3).from,
     });
   });
+
+  it("uses syntax tree folding rather than indent folding for indented blocks in parsed languages", () => {
+    const doc = ["const a = {", "  b: 1,", "};"].join("\n");
+    let tsState = stateOf(doc, [languageExtensionForPath("a.ts")!]);
+    ensureSyntaxTree(tsState, tsState.doc.length, Infinity);
+    tsState = tsState.update({}).state;
+    const tsLine = tsState.doc.line(1);
+    const tsRange = foldable(tsState, tsLine.from, tsLine.to);
+
+    const indentState = stateOf(doc, [indentFoldService]);
+    const indentLine = indentState.doc.line(1);
+    const indentRange = foldable(indentState, indentLine.from, indentLine.to);
+
+    expect(tsRange).toEqual({ from: tsLine.to, to: tsState.doc.line(3).from });
+    expect(indentRange).toEqual({ from: indentLine.to, to: indentState.doc.line(2).to });
+    expect(tsRange).not.toEqual(indentRange);
+  });
 });

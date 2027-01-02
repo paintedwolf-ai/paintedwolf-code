@@ -1,6 +1,6 @@
 import { ChromeDragSurface } from "../shell/ChromeDragSurface.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
 import {
@@ -23,10 +23,27 @@ export function MoveToProjectDialog(props: Props) {
   let dialogEl: HTMLDivElement | undefined;
   const [folder, setFolder] = createSignal("");
   const [initGit, setInitGit] = createSignal(true);
+  const [picking, setPicking] = createSignal(false);
+  let openEpoch = 0;
+
+  createEffect(() => props.open, () => {
+    openEpoch += 1;
+    setFolder("");
+    setInitGit(true);
+    setPicking(false);
+  });
 
   const pick = async () => {
-    const picked = await props.onPickFolder();
-    if (picked) setFolder(picked);
+    if (props.busy || picking() || !props.open) return;
+    const epoch = openEpoch;
+    setPicking(true);
+    try {
+      const picked = await props.onPickFolder();
+      if (epoch !== openEpoch || !props.open) return;
+      if (picked) setFolder(picked);
+    } finally {
+      if (epoch === openEpoch) setPicking(false);
+    }
   };
 
   createModalFocusTrap(
@@ -72,7 +89,7 @@ export function MoveToProjectDialog(props: Props) {
               compact
               data-testid="move-project-choose"
               onClick={() => void pick()}
-              disabled={props.busy}
+              disabled={props.busy || picking()}
             >
               Choose…
             </DenButton>

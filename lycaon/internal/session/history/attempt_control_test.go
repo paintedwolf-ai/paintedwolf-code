@@ -251,16 +251,18 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 	}
 
 	t.Run("three retries at 5, 30, 120 without new messages", func(t *testing.T) {
+		wantDelays := []time.Duration{5 * time.Second, 30 * time.Second, 120 * time.Second}
+		wantRetries := len(wantDelays)
 		f := newAttemptFixture(t, failWith(overloaded(0)))
 		f.seedRejectablePage(t)
 		f.schedule(t)
-		for retry, delay := range transientRetryDelays {
+		for retry, delay := range wantDelays {
 			calls := f.provider.count()
 			f.schedule(t)
 			f.clock.advance(delay - time.Millisecond)
 			f.settle(t)
 			if f.provider.count() != calls {
-				t.Fatalf("retry %d ran before its delay", retry)
+				t.Fatalf("retry %d ran before its delay %s", retry, delay)
 			}
 			f.clock.advance(time.Millisecond)
 			f.settle(t)
@@ -268,19 +270,19 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 				t.Fatalf("retry %d did not fire at %s: calls=%d", retry, delay, f.provider.count())
 			}
 		}
-		if record := f.record(t); record.retries != maxTransientRetries || len(f.clock.pending()) != 0 {
-			t.Fatalf("not exhausted: %+v timers=%v", record, f.clock.pending())
+		if record := f.record(t); record.retries != wantRetries || len(f.clock.pending()) != 0 {
+			t.Fatalf("not exhausted: %+v want retries=%d timers=%v", record, wantRetries, f.clock.pending())
 		}
 		f.schedule(t)
 		f.clock.advance(time.Hour)
 		f.settle(t)
-		if f.provider.count() != 1+maxTransientRetries {
-			t.Fatalf("calls after exhaustion = %d", f.provider.count())
+		if f.provider.count() != 1+wantRetries {
+			t.Fatalf("calls after exhaustion = %d, want %d", f.provider.count(), 1+wantRetries)
 		}
 		f.appendRows(t, attemptResumeRows)
 		f.schedule(t)
-		if record := f.record(t); f.provider.count() != 2+maxTransientRetries || record.retries != 0 {
-			t.Fatalf("progress did not start a new budget: calls=%d %+v", f.provider.count(), record)
+		if record := f.record(t); f.provider.count() != 2+wantRetries || record.retries != 0 {
+			t.Fatalf("progress did not start a new budget: calls=%d want %d %+v", f.provider.count(), 2+wantRetries, record)
 		}
 	})
 

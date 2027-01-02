@@ -1,6 +1,8 @@
 import { isCoordinatorInternalTool, shouldOmitToolPartFromTranscript } from "./tool-transcript-visibility.ts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { at, keyAt } from "../../test/at.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import fixtures from "../fixtures/tool-messages.json";
 import type { CommandActivity, CommandActivityStep, CommandProgramReceipt, Message } from "../../api/types.ts";
 import {
@@ -13,6 +15,7 @@ import {
 import {
   applyBackgroundProcessEvent,
   applyBackgroundProcessOutputs,
+  refreshBackgroundProcessSnapshots,
   resetBackgroundProcessStoreForTests,
 } from "./background-process-store.ts";
 import { messagesToTranscriptItems } from "../transcript/projection/transcript-items.ts";
@@ -510,6 +513,77 @@ describe("folded counts on an activity's outcome", () => {
     expect(toolCompletionLabel(running, "counts")).toBe("Running · 3 output reads");
     applyBackgroundProcessEvent({ session_id: "counts", process_id: "job", stream: "exit", end_offset: 1, running: false, exit_code: 0, activity: { state: "completed", outcome: "Completed · exit 0" } });
     expect(toolCompletionLabel(activity({ job_handle: "job" }, { outputReads: 1 }), "counts")).toBe("Completed · exit 0 · 1 output read");
+  });
+
+  it("marks an evicted command-activity job as completed once session background processes hydrate", () => {
+    const running = activity({ job_handle: "evicted-job", state: "running" }, {}, { status: "running" });
+    expect(toolPartDisplayStatus(running, "hydrated-sess")).toBe("running");
+    applyBackgroundProcessOutputs("hydrated-sess", []);
+    expect(toolPartDisplayStatus(running, "hydrated-sess")).toBe("completed");
+  });
+
+  it("keeps a new command-activity job running when its chat entry arrives before its start event in an already-hydrated session", async () => {
+    // Session was hydrated before the new command began.
+    applyBackgroundProcessOutputs("live-sess", []);
+
+    // An in-flight read started BEFORE the new chat entry must also not mark it completed.
+    let resolveInFlight!: (list: []) => void;
+    const inFlightRead = refreshBackgroundProcessSnapshots(
+      {
+        listSessionBackgroundProcesses: () =>
+          new Promise((resolve) => { resolveInFlight = resolve; }),
+        getSessionBackgroundProcessOutput: async () => { throw new Error("unused"); },
+      },
+      "live-sess",
+    );
+
+    const fresh = activity({ job_handle: "fresh-job", state: "running" }, {}, { status: "running" });
+    expect(toolPartDisplayStatus(fresh, "live-sess")).toBe("running");
+
+    // Prior in-flight read finishes without fresh-job -> still running, never completed.
+    resolveInFlight([]);
+    await inFlightRead;
+    expect(toolPartDisplayStatus(fresh, "live-sess")).toBe("running");
+
+    // Start event arrives later -> still running throughout.
+    applyBackgroundProcessEvent({
+      session_id: "live-sess",
+      process_id: "fresh-job",
+      stream: "stdout",
+      text: "started\n",
+      end_offset: 8,
+      running: true,
+    });
+    expect(toolPartDisplayStatus(fresh, "live-sess")).toBe("running");
+
+    // A read that begins AFTER the command was observed omitting it settles it as completed.
+    applyBackgroundProcessOutputs("live-sess", []);
+    expect(toolPartDisplayStatus(fresh, "live-sess")).toBe("completed");
+  });
+
+  it("triggers one coalesced session read when old missing entries are first shown after loading so they finish without reconnect", async () => {
+    const listSessionBackgroundProcesses = vi.fn(async () => []);
+    setLycaonClientForTest(stubClient({ listSessionBackgroundProcesses }));
+    try {
+      // Load/hydrate session first (no active processes).
+      applyBackgroundProcessOutputs("reloaded-sess", []);
+
+      // Two old chat entries without processes are shown together after loading.
+      const old1 = activity({ job_handle: "old-job-1", state: "running" }, {}, { status: "running" });
+      const old2 = activity({ job_handle: "old-job-2", state: "running" }, {}, { status: "running" });
+      expect(toolPartDisplayStatus(old1, "reloaded-sess")).toBe("running");
+      expect(toolPartDisplayStatus(old2, "reloaded-sess")).toBe("running");
+
+      // One coalesced read for the chat settles both entries as completed without any reconnect.
+      await vi.waitFor(() => {
+        expect(listSessionBackgroundProcesses).toHaveBeenCalledTimes(1);
+        expect(listSessionBackgroundProcesses).toHaveBeenCalledWith("reloaded-sess");
+        expect(toolPartDisplayStatus(old1, "reloaded-sess")).toBe("completed");
+        expect(toolPartDisplayStatus(old2, "reloaded-sess")).toBe("completed");
+      });
+    } finally {
+      setLycaonClientForTest(null);
+    }
   });
 
   it("presents generic command outcomes without losing specific exit details", () => {

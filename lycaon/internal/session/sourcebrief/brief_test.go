@@ -95,6 +95,53 @@ func TestAssembleSourceChangeBriefPartitionsWorkingSet(t *testing.T) {
 	}
 }
 
+func TestAssembleSourceChangeBriefDistinguishesSameRelPathAcrossFolders(t *testing.T) {
+	roots := briefRoots() // r1 (primary, "root") and r2 ("docs")
+	effectInRoot := func(fileID, rootID, path string, ordinal int64) sourceledger.Effect {
+		return sourceledger.Effect{
+			FileID: fileID, RootID: rootID, Path: path,
+			Origin: api.SourceChangeOriginUser, Op: api.SourceChangeOpWrite,
+			Ordinal: ordinal, TS: time.Date(2026, 8, 26, 14, 2, 0, 0, time.UTC),
+		}
+	}
+
+	// Touch guide.md only in primary folder r1; change guide.md in second folder r2.
+	brief := assembleSourceChangeBrief(sourceChangeBriefInputs{
+		SessionID:    "s1",
+		Roots:        roots,
+		ActiveRootID: "r1",
+		Touched:      map[string]bool{"guide.md": true},
+		Effects: []sourceledger.Effect{
+			effectInRoot("f-r2-guide", "r2", "guide.md", 10),
+			effectInRoot("f-r1-guide", "r1", "guide.md", 9),
+		},
+	})
+	if got := briefRowPaths(brief, true); !slices.Equal(got, []string{"guide.md"}) {
+		t.Fatalf("working-set rows = %v, want only primary guide.md", got)
+	}
+	if got := briefRowPaths(brief, false); !slices.Equal(got, []string{"@docs/guide.md"}) {
+		t.Fatalf("non-working-set rows = %v, want [@docs/guide.md]", got)
+	}
+
+	// Reverse: touch guide.md only in second folder r2 (@docs/guide.md); change guide.md in r1.
+	briefReverse := assembleSourceChangeBrief(sourceChangeBriefInputs{
+		SessionID:    "s1",
+		Roots:        roots,
+		ActiveRootID: "r1",
+		Touched:      map[string]bool{"@docs/guide.md": true},
+		Effects: []sourceledger.Effect{
+			effectInRoot("f-r1-guide", "r1", "guide.md", 10),
+			effectInRoot("f-r2-guide", "r2", "guide.md", 9),
+		},
+	})
+	if got := briefRowPaths(briefReverse, true); !slices.Equal(got, []string{"@docs/guide.md"}) {
+		t.Fatalf("reverse working-set rows = %v, want [@docs/guide.md]", got)
+	}
+	if got := briefRowPaths(briefReverse, false); !slices.Equal(got, []string{"guide.md"}) {
+		t.Fatalf("reverse non-working-set rows = %v, want [guide.md]", got)
+	}
+}
+
 func TestACBRF01ForeignFilesOutsideTheWorkingSetAreItemized(t *testing.T) {
 	effects := briefFiles("other", 3, 100)
 	brief := assembleSourceChangeBrief(sourceChangeBriefInputs{

@@ -688,7 +688,7 @@ def main():
         from verification_lifecycle.comparison import run_status
         return run_status(queue, Path.cwd(), command)
     if args.action == "cancel":
-        from verification_cancel import cancel
+        from verification_lifecycle.cancel import cancel
         if queue.inherited():
             raise ValueError("cancellation cannot run inside an admitted check")
         return cancel(queue, command)

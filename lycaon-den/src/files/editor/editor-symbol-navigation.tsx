@@ -5,7 +5,9 @@ import { revealElementInScrollport } from "../../platform/scrolling/scrollport-m
 import { setOverviewSymbolMarks } from "../../components/source/annotations/overview-ruler.ts";
 import { filterSymbolsByQuery } from "../tree/file-inventory.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { fetchCachedSourceSymbols } from "../source/source-symbols-cache.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 import { AnchoredSurface } from "../../components/primitives/AnchoredSurface.tsx";
 import { Scrollport } from "../../components/primitives/Scrollport.tsx";
@@ -27,7 +29,7 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
   const [symbolActive, setSymbolActive] = createSignal(0);
   const symbolListId = createUniqueId();
   const [symbols, setSymbols] = createSignal<readonly SourceSymbol[]>([]);
-  const [symbolsStatus, setSymbolsStatus] = createSignal<"loading" | "ready" | "unavailable">("loading");
+  const [symbolsStatus, setSymbolsStatus] = createSignal<"loading" | "ready" | "stale" | "unavailable">("loading");
   const filteredSymbols = createMemo(() =>
     filterSymbolsByQuery(symbols(), symbolFilter()),
   );
@@ -91,6 +93,7 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
           rootId: file.rootId, isOutside,
           fileId: isOutside ? file.fileId ?? undefined : undefined,
           path: file.path, sha256: file.baseSha256,
+          worktreeId: isOutside ? undefined : bufferCheckoutWorktreeId(pid, file, activeProjectWorktreeIds(pid)),
         };
       }
       return { ready, request };
@@ -104,11 +107,20 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
       }
       setSymbolsStatus("loading");
       const controller = new AbortController();
-      void fetchCachedSourceSymbols({ ...scope.request, signal: controller.signal }).then((rows) => {
+      const { request } = scope;
+      void recoverPickRefusal("read", { projectId: request.projectId, worktreeIds: request.worktreeId }, (worktreeId) =>
+        fetchCachedSourceSymbols({ ...request, worktreeId, signal: controller.signal }),
+      ).then((result) => {
         if (controller.signal.aborted) return;
-        setSymbols(rows);
+        if (result.status === "stale") {
+          setSymbols([]);
+          setSymbolsStatus("stale");
+          markSymbols([]);
+          return;
+        }
+        setSymbols(result.symbols);
         setSymbolsStatus("ready");
-        markSymbols(rows);
+        markSymbols(result.symbols);
       }).catch(() => {
         if (controller.signal.aborted) return;
         setSymbols([]);
@@ -194,7 +206,10 @@ export function FilesSymbolMenu(props: { symbols: ReturnType<typeof createEditor
           fallback={
             <p class="den-files-editor__symbol-empty">
               {props.symbols.symbolsStatus() === "loading" ? "Loading outline…"
-                : props.symbols.symbolsStatus() === "unavailable" ? "The outline is unavailable. You can still read and edit this file."
+                : props.symbols.symbolsStatus() === "stale"
+                ? "Symbols are not available for this version of the file."
+                : props.symbols.symbolsStatus() === "unavailable"
+                ? "The outline is unavailable. You can still read and edit this file."
                 : props.symbols.symbols().length === 0
                 ? "No symbols in this file"
                 : "No symbols match that filter"}

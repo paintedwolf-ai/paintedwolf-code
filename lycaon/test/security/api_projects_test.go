@@ -22,7 +22,8 @@ func TestCreateProjectNormalizesRelativePath(t *testing.T) {
 		testutil.FailErr(t, "os.Mkdir failed", err)
 	}
 
-	dirty := filepath.Join(root, "sub", "..", "sub")
+	t.Chdir(root)
+	dirty := "sub/../sub"
 	req := AuthedRequest(t, http.MethodPost, "/v1/projects", strings.NewReader(
 		`{"roots":[{"path":"`+dirty+`"}]}`,
 	))

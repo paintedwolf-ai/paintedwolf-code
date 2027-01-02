@@ -49,12 +49,12 @@ func (s SetAside) Selects(g InventoryGroup) bool {
 }
 
 func anyGlobCovers(globs []string, path string) bool {
-	rel := pathglob.NormalizeRel(path)
+	rel := pathglob.NormalizeRecordedRel(path)
 	if rel == "" {
 		return false
 	}
 	for _, g := range globs {
-		if pathglob.Covers(strings.TrimSpace(g), rel) {
+		if pathglob.CoversRecorded(g, rel) {
 			return true
 		}
 	}
@@ -126,16 +126,31 @@ func (a InventoryAccount) Unaccounted() []InventoryGroup {
 	return out
 }
 
-// InventoryFindings are the stored findings of a run's bound scans, each
-// stamped with the scanner that reported it.
-func InventoryFindings(scans []api.CodeScan) []api.SecurityFinding {
-	var out []api.SecurityFinding
+// FolderFindings are the findings scans reported in one folder. Finding paths
+// are relative to it, so equal findings of two folders name different files.
+type FolderFindings struct {
+	Folder   string // canonical path of the scanned folder
+	Findings []api.SecurityFinding
+}
+
+// InventoryFindings are the stored findings of a run's bound scans by folder,
+// each stamped with the scanner that reported it.
+func InventoryFindings(scans []api.CodeScan) []FolderFindings {
+	var out []FolderFindings
+	at := map[string]int{}
 	for _, cs := range scans {
+		folder := strings.TrimSpace(cs.CanonicalPath)
+		i, seen := at[folder]
+		if !seen {
+			i = len(out)
+			at[folder] = i
+			out = append(out, FolderFindings{Folder: folder})
+		}
 		for _, f := range cs.Findings {
 			if f.Tool.DriverID == "" && f.Tool.Name == "" {
 				f.Tool.DriverID = strings.TrimSpace(cs.ScannerID)
 			}
-			out = append(out, f)
+			out[i].Findings = append(out[i].Findings, f)
 		}
 	}
 	return out
@@ -143,24 +158,26 @@ func InventoryFindings(scans []api.CodeScan) []api.SecurityFinding {
 
 // InventoryGroups groups findings the way the scan plane does, keeping every
 // reported place so a path selector judges the whole group.
-func InventoryGroups(findings []api.SecurityFinding) []InventoryGroup {
+func InventoryGroups(folders []FolderFindings) []InventoryGroup {
 	byID := map[string]*InventoryGroup{}
 	paths := map[string]map[string]bool{}
-	for _, f := range findings {
-		id := FindingGroupID(f)
-		g, ok := byID[id]
-		if !ok {
-			g = &InventoryGroup{ID: id, Scanner: sourceLabel(f), RuleID: f.RuleID, Level: f.Level}
-			byID[id] = g
-			paths[id] = map[string]bool{}
-		}
-		if api.FindingLevelRank(f.Level) < api.FindingLevelRank(g.Level) {
-			g.Level = f.Level
-		}
-		for _, loc := range f.Locations {
-			if uri := strings.TrimSpace(loc.URI); uri != "" && !paths[id][uri] {
-				paths[id][uri] = true
-				g.Paths = append(g.Paths, uri)
+	for _, folder := range folders {
+		for _, f := range folder.Findings {
+			id := FindingGroupID(folder.Folder, f)
+			g, ok := byID[id]
+			if !ok {
+				g = &InventoryGroup{ID: id, Scanner: sourceLabel(f), RuleID: f.RuleID, Level: f.Level}
+				byID[id] = g
+				paths[id] = map[string]bool{}
+			}
+			if api.FindingLevelRank(f.Level) < api.FindingLevelRank(g.Level) {
+				g.Level = f.Level
+			}
+			for _, loc := range f.Locations {
+				if uri := loc.URI; uri != "" && !paths[id][uri] {
+					paths[id][uri] = true
+					g.Paths = append(g.Paths, uri)
+				}
 			}
 		}
 	}

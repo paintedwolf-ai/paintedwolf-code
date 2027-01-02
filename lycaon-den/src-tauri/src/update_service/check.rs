@@ -1,9 +1,9 @@
 //! Discovery: one check reads the signed feed and projects the offer into native state.
 use super::{
-    emit, feed, Discovery, Installation, NativeUpdateState, RolloutEligibility, UpdateError,
-    UpdateService,
+    emit, feed, persistence, Discovery, Installation, NativeUpdateState, RolloutEligibility,
+    UpdateError, UpdateService,
 };
-use std::sync::atomic::Ordering;
+use std::{path::Path, sync::atomic::Ordering};
 use tauri::{AppHandle, Manager};
 use UpdateError as Error;
 
@@ -105,15 +105,35 @@ impl Check {
         }
     }
 }
+fn check_permitted(automatic: bool, in_memory_enabled: bool, prefs_dir: Option<&Path>) -> bool {
+    if !automatic {
+        return true;
+    }
+    in_memory_enabled
+        && prefs_dir
+            .is_some_and(|dir| persistence::automatic_updates_allowed_in(dir, in_memory_enabled))
+}
+
 pub(super) async fn run_check(app: &AppHandle, automatic: bool) -> Result<Check, Error> {
     let service = app.state::<UpdateService>();
     let mut wake = service.wake.subscribe();
+    let stored_allowed = if automatic {
+        let in_memory = service.inner.lock().await.state.automatic_updates_enabled;
+        tauri::async_runtime::spawn_blocking(move || {
+            let prefs_dir = persistence::preferences_dir().ok();
+            check_permitted(true, in_memory, prefs_dir.as_deref())
+        })
+        .await
+        .unwrap_or(false)
+    } else {
+        true
+    };
     let (generation, version, channel) = {
         let mut inner = service.inner.lock().await;
         if inner.state.development {
             return Err(super::Failure::DevelopmentBuild.into());
         }
-        if (automatic && !inner.state.automatic_updates_enabled)
+        if (automatic && (!inner.state.automatic_updates_enabled || !stored_allowed))
             || inner.state.installation.busy()
             || inner.state.discovery == Discovery::Checking
         {
@@ -204,4 +224,31 @@ pub async fn check_update(app: AppHandle) -> Result<NativeUpdateState, Error> {
         super::download::start_automatic(app.clone());
     }
     Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::update_service::UpdateChannel;
+
+    #[test]
+    fn automatic_check_honors_stored_disable_while_manual_check_still_runs() {
+        let root = crate::test_support::TempDir::new("check-stored-pref");
+        let prefs_dir = root.join("updates");
+        std::fs::create_dir_all(&prefs_dir).unwrap();
+        persistence::write_preferences(
+            &prefs_dir,
+            &persistence::Preferences {
+                format_version: 2,
+                automatic_updates_enabled: false,
+                channel: UpdateChannel::Stable,
+                rollout_bucket: 0,
+            },
+        )
+        .unwrap();
+
+        assert!(!check_permitted(true, true, Some(&prefs_dir)));
+        assert!(check_permitted(false, true, Some(&prefs_dir)));
+        assert!(check_permitted(false, false, Some(&prefs_dir)));
+    }
 }

@@ -212,9 +212,9 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 		rng := rand.New(rand.NewPCG(20261127, 0x3bb1464d))
 		shapes := registeredEvidenceShapes(t)
 		for _, shape := range shapes {
+			seed := rng.Uint64()
 			t.Run(shape, func(t *testing.T) {
 				t.Parallel()
-				seed := rng.Uint64()
 				fx, ok := fixtureForShape(shape, seed)
 				if !ok {
 					t.Fatalf("missing I3 fixture for registered evidence shape %q", shape)

@@ -14,14 +14,20 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-func (p *Publisher) captureAndStageManifest(
-	req PublishRequest,
-	batch []*pendingPublish,
-	inject func(FaultStage) error,
-) (Manifest, []string, error) {
+// capturedView is what one hold of a view read: its changes, and copies of their contents.
+type capturedView struct {
+	entries                 []ManifestEntry
+	blobRefs                []string
+	changedBytes, baseBytes int64
+	blobs                   *stagedBlobs
+}
+
+// captureView reads the view. The worker's writes wait for it, so it copies and leaves the flushing to
+// stageCheckpoint.
+func (p *Publisher) captureView(req PublishRequest) (view capturedView, err error) {
 	enumerated, err := p.cfg.Core.EnumerateChanges(true)
 	if err != nil {
-		return Manifest{}, nil, err
+		return capturedView{}, err
 	}
 	// A repository a worker created in its view is private nodes in Core. .git is never promoted as files.
 	changes := make([]layeredfs.ChangeEntry, 0, len(enumerated))
@@ -31,29 +37,44 @@ func (p *Publisher) captureAndStageManifest(
 		}
 	}
 	if p.cfg.MaxCheckpointFiles > 0 && len(changes) > p.cfg.MaxCheckpointFiles {
-		return Manifest{}, nil, fmt.Errorf("%w: got %d files, limit %d", ErrOverlayFileLimitExceeded, len(changes), p.cfg.MaxCheckpointFiles)
+		return capturedView{}, fmt.Errorf("%w: got %d files, limit %d", ErrOverlayFileLimitExceeded, len(changes), p.cfg.MaxCheckpointFiles)
 	}
 
-	entries := make([]ManifestEntry, 0, len(changes))
-	var blobRefs []string
-	seenLinkGroups := make(map[string]struct{})
-	var changedBytes, baseBytes int64
-
-	for _, ce := range changes {
-		me, cBytes, bBytes, refs, err := p.persistChangeBlobs(ce, req.CandidateBases[ce.Path], seenLinkGroups)
+	view = capturedView{entries: make([]ManifestEntry, 0, len(changes)), blobs: p.cfg.Store.stageBlobs()}
+	defer func() {
 		if err != nil {
-			return Manifest{}, nil, err
+			view.blobs.discard()
 		}
-		changedBytes += cBytes
-		baseBytes += bBytes
-		blobRefs = append(blobRefs, refs...)
-		entries = append(entries, me)
+	}()
+	seenLinkGroups := make(map[string]struct{})
+	for _, ce := range changes {
+		me, cBytes, bBytes, refs, err := p.stageChangeBlobs(view.blobs, ce, req.CandidateBases[ce.Path], seenLinkGroups)
+		if err != nil {
+			return view, err
+		}
+		view.changedBytes += cBytes
+		view.baseBytes += bBytes
+		view.blobRefs = append(view.blobRefs, refs...)
+		view.entries = append(view.entries, me)
 	}
+	return view, nil
+}
 
+// stageCheckpoint makes the captured contents durable and stages the manifest that names them.
+func (p *Publisher) stageCheckpoint(
+	req PublishRequest,
+	batch []*pendingPublish,
+	view capturedView,
+	inject func(FaultStage) error,
+) (Manifest, []string, error) {
+	if err := view.blobs.commit(); err != nil {
+		return Manifest{}, nil, err
+	}
 	if err := inject(FaultAfterBlobWrite); err != nil {
 		return Manifest{}, nil, err
 	}
 
+	entries, changedBytes := view.entries, view.changedBytes
 	metaBytes, err := estimateMetadataBytes(entries, req.SourceObservations, req.PrivateGit)
 	if err != nil {
 		return Manifest{}, nil, fmt.Errorf("%w: metadata: %w", ErrInvalidManifest, err)
@@ -91,7 +112,7 @@ func (p *Publisher) captureAndStageManifest(
 		ResourceAccounting: ResourceAccounting{
 			ChangedFiles:        len(entries),
 			ChangedBytes:        changedBytes,
-			BaseBytes:           baseBytes,
+			BaseBytes:           view.baseBytes,
 			MetadataBytes:       metaBytes,
 			RetainedObjectBytes: req.PrivateGit.RetainedObjectBytes,
 			TotalOverlayBytes:   totalBytes,
@@ -114,10 +135,11 @@ func (p *Publisher) captureAndStageManifest(
 	if err != nil {
 		return Manifest{}, nil, err
 	}
-	return manifest, uniqueSortedStrings(blobRefs), nil
+	return manifest, uniqueSortedStrings(view.blobRefs), nil
 }
 
-func (p *Publisher) persistChangeBlobs(
+func (p *Publisher) stageChangeBlobs(
+	blobs *stagedBlobs,
 	ce layeredfs.ChangeEntry,
 	candidates []layeredfs.BaseCapture,
 	seenGroups map[string]struct{},
@@ -126,7 +148,7 @@ func (p *Publisher) persistChangeBlobs(
 	var cBytes, bBytes int64
 
 	if !ce.Deleted && ce.Kind == layeredfs.EntryRegular {
-		sha, err := p.writeWorkingNodeBlob(ce)
+		sha, err := p.stageWorkingNode(blobs, ce)
 		if err != nil {
 			return ManifestEntry{}, 0, 0, nil, err
 		}
@@ -141,7 +163,7 @@ func (p *Publisher) persistChangeBlobs(
 	}
 
 	if ce.Base.Kind == layeredfs.EntryRegular && (ce.Base.BackingFile != "" || ce.Base.SHA256 != "") {
-		bSHA, err := p.persistBaseCaptureBlob(ce.Base)
+		bSHA, err := p.stageBase(blobs, ce.Base)
 		if err != nil {
 			return ManifestEntry{}, 0, 0, nil, err
 		}
@@ -154,7 +176,7 @@ func (p *Publisher) persistChangeBlobs(
 	var storedCandidates []layeredfs.BaseCapture
 	for _, cand := range candidates {
 		if cand.Kind == layeredfs.EntryRegular && (cand.BackingFile != "" || cand.SHA256 != "") {
-			cSHA, err := p.persistBaseCaptureBlob(cand)
+			cSHA, err := p.stageBase(blobs, cand)
 			if err != nil {
 				return ManifestEntry{}, 0, 0, nil, err
 			}
@@ -179,23 +201,23 @@ func (p *Publisher) persistChangeBlobs(
 	return me, cBytes, bBytes, refs, nil
 }
 
-func (p *Publisher) writeWorkingNodeBlob(ce layeredfs.ChangeEntry) (string, error) {
+func (p *Publisher) stageWorkingNode(blobs *stagedBlobs, ce layeredfs.ChangeEntry) (string, error) {
 	rc, err := p.cfg.Core.OpenBackingReader(ce.NodeID, ce.Generation)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = rc.Close() }()
-	return p.cfg.Store.WriteBlob(rc, ce.Final.SHA256, ce.Final.Size)
+	return blobs.add(rc, ce.Final.SHA256, ce.Final.Size)
 }
 
-func (p *Publisher) persistBaseCaptureBlob(base layeredfs.BaseCapture) (string, error) {
+func (p *Publisher) stageBase(blobs *stagedBlobs, base layeredfs.BaseCapture) (string, error) {
 	if base.BackingFile != "" {
 		bf, err := os.Open(base.BackingFile)
 		if err != nil {
 			return "", err
 		}
 		defer func() { _ = bf.Close() }()
-		return p.cfg.Store.WriteBlob(bf, base.SHA256, base.Size)
+		return blobs.add(bf, base.SHA256, base.Size)
 	}
 	if _, err := p.cfg.Store.VerifyBlob(base.SHA256, base.Size); err != nil {
 		return "", err

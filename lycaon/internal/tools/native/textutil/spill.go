@@ -24,8 +24,9 @@ type SpillStorage interface {
 type SpillRun interface {
 	WriteRecord([]byte) error
 	Finish() error
-	// Open reads the run back; grow admits record buffer growth first.
-	Open(maximumRecord int64, grow func(int64) error) (RunReader, error)
+	// Open reads the run back; reserve admits reader buffers and returns a
+	// release callback tied to the reader's lifetime.
+	Open(maximumRecord int64, reserve func(int64) (func(), error)) (RunReader, error)
 	Remove() error
 }
 
@@ -105,15 +106,24 @@ func (r *fileRun) Finish() error {
 	return err
 }
 
-func (r *fileRun) Open(maximumRecord int64, grow func(int64) error) (RunReader, error) {
-	if err := grow(64 << 10); err != nil {
+func (r *fileRun) Open(maximumRecord int64, reserve func(int64) (func(), error)) (RunReader, error) {
+	releaseBuf, err := reserve(64 << 10)
+	if err != nil {
 		return nil, err
 	}
 	reader, err := r.spool.Reader()
 	if err != nil {
+		if releaseBuf != nil {
+			releaseBuf()
+		}
 		return nil, err
 	}
-	return &fileRunReader{reader: bufio.NewReaderSize(reader, 64<<10), maximum: maximumRecord, grow: grow}, nil
+	return &fileRunReader{
+		reader:     bufio.NewReaderSize(reader, 64<<10),
+		maximum:    maximumRecord,
+		reserve:    reserve,
+		releaseBuf: releaseBuf,
+	}, nil
 }
 
 func (r *fileRun) Remove() error {
@@ -125,10 +135,12 @@ func (r *fileRun) Remove() error {
 }
 
 type fileRunReader struct {
-	reader  *bufio.Reader
-	maximum int64
-	record  []byte
-	grow    func(int64) error
+	reader        *bufio.Reader
+	maximum       int64
+	record        []byte
+	reserve       func(int64) (func(), error)
+	releaseBuf    func()
+	releaseRecord func()
 }
 
 func (r *fileRunReader) Next() ([]byte, error) {
@@ -140,10 +152,16 @@ func (r *fileRunReader) Next() ([]byte, error) {
 		return nil, tools.CommandLimitExceeded("record_bytes", r.maximum, int64(min(size, 1<<62)))
 	}
 	if uint64(cap(r.record)) < size {
-		if err := r.grow(int64(size)); err != nil {
+		release, err := r.reserve(int64(size))
+		if err != nil {
 			return nil, err
 		}
-		r.record = make([]byte, size)
+		next := make([]byte, size)
+		if r.releaseRecord != nil {
+			r.releaseRecord()
+		}
+		r.record = next
+		r.releaseRecord = release
 	}
 	r.record = r.record[:size]
 	if _, err := io.ReadFull(r.reader, r.record); err != nil {
@@ -152,7 +170,19 @@ func (r *fileRunReader) Next() ([]byte, error) {
 	return r.record, nil
 }
 
-func (r *fileRunReader) Close() error { r.reader = nil; r.record = nil; return nil }
+func (r *fileRunReader) Close() error {
+	r.reader = nil
+	r.record = nil
+	if r.releaseRecord != nil {
+		r.releaseRecord()
+		r.releaseRecord = nil
+	}
+	if r.releaseBuf != nil {
+		r.releaseBuf()
+		r.releaseBuf = nil
+	}
+	return nil
+}
 
 type mergeCursor struct {
 	reader RunReader

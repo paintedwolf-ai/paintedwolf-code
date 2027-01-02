@@ -16,6 +16,8 @@ export function SettingsSectionSurface(props: {
   projectId?: string;
   projectDir?: string;
   projectScope?: boolean;
+  /** Changes when the host reports that these settings changed; the panel is then read again. */
+  revision?: number;
   children: JSX.Element;
 }) {
   const live = useResidentLive();
@@ -34,15 +36,19 @@ export function SettingsSectionSurface(props: {
     },
   });
   let activated = false;
+  let readRevision: number | undefined;
   createEffect(
-    () => [live(), props.client, props.panel, props.store, props.projectId] as const,
-    ([active, client, panel, store, projectId]) => {
+    () => [live(), props.client, props.panel, props.store, props.projectId, props.revision] as const,
+    ([active, client, panel, store, projectId, revision]) => {
       if (!active || !client || !panel) return;
+      const changedOnHost = activated && revision !== readRevision;
       if (activated) store.invalidate();
       activated = true;
+      readRevision = revision;
       void loadSettingsPanel(store, client, props.projects, panel, props.projectDir, {
         alwaysProjectScope: props.projectScope,
         projectId,
+        bypassSharedRead: changedOnHost,
       });
     },
   );

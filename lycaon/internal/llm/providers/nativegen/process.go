@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ type rpcProcess struct {
 	attempt      *modelstore.MLXRuntimeAttempt
 	input        io.WriteCloser
 	output       io.ReadCloser
+	outputOnce   sync.Once
 	done         chan struct{}
 	device       *inference.Device
 	owner        string
@@ -74,20 +76,22 @@ func startProcess(ctx context.Context, spec processSpec, lease *modelstore.Lease
 		lease.Release()
 		return nil, err
 	}
-	output, err := cmd.StdoutPipe()
+	outputRead, outputWrite, err := os.Pipe()
 	if err != nil {
 		cleanup()
 		err = errors.Join(err, input.Close())
 		lease.Release()
 		return nil, err
 	}
+	cmd.Stdout = outputWrite
 	if err = execpkg.StartPrepared(ctx, cmd); err != nil {
 		cleanup()
-		err = errors.Join(err, input.Close(), output.Close())
+		err = errors.Join(err, input.Close(), outputRead.Close(), outputWrite.Close())
 		lease.Release()
 		return nil, err
 	}
-	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: output, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
+	_ = outputWrite.Close()
+	child := &rpcProcess{cleanup: cleanup, attempt: spec.attempt, cmd: cmd, input: input, output: outputRead, done: make(chan struct{}), device: device, owner: owner, generation: generation, lease: lease}
 	go child.reap()
 	return child, nil
 }
@@ -105,8 +109,9 @@ func (p *rpcProcess) retain(reservations ...*inference.Reservation) error {
 	return nil
 }
 
-func (p *rpcProcess) kill()  { _ = p.cmd.Process.Kill() }
-func (p *rpcProcess) close() { p.kill(); <-p.done }
+func (p *rpcProcess) kill()        { _ = p.cmd.Process.Kill() }
+func (p *rpcProcess) close()       { p.kill(); <-p.done }
+func (p *rpcProcess) closeOutput() { p.outputOnce.Do(func() { _ = p.output.Close() }) }
 
 // The total shutdown bound includes waiting for other work on the device.
 // Once admitted, a stalled native shutdown still gets only two seconds.
@@ -152,6 +157,13 @@ func (p *rpcProcess) call(ctx context.Context, request command, kind string, pri
 	}()
 	p.callMu.Lock()
 	defer p.callMu.Unlock()
+	defer func() {
+		select {
+		case <-p.done:
+			p.closeOutput()
+		default:
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

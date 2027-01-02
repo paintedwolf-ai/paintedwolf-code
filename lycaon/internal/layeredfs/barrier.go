@@ -3,8 +3,9 @@ package layeredfs
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -160,6 +161,12 @@ func newBarrierCoordinator(viewID string) *barrierCoordinator {
 	return b
 }
 
+func (b *barrierCoordinator) holding() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.active
+}
+
 func (b *barrierCoordinator) enterMutation() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -257,9 +264,12 @@ func waitReleaseAttempt(c *Core, att *releaseAttempt) error {
 	return att.err
 }
 
-// BeginCheckpointBarrier blocks new mutation admission, waits for active mutations to drain,
-// and flushes all open writable handles and backing directories.
+// BeginCheckpointBarrier flushes the changed files, then blocks new mutation admission, waits for active
+// mutations to drain, and flushes the files changed since and the backing directories.
 func (c *Core) BeginCheckpointBarrier(ctx context.Context) (BarrierToken, error) {
+	if err := c.FlushChangedFiles(ctx); err != nil {
+		return BarrierToken{}, err
+	}
 	b := c.barrier
 	b.mu.Lock()
 	if b.closing || b.released {
@@ -317,11 +327,25 @@ func (c *Core) BeginCheckpointBarrier(ctx context.Context) (BarrierToken, error)
 	b.mu.Unlock()
 	close(done)
 
-	if err := flushBackingState(c); err != nil {
+	if err := flushBackingState(ctx, c); err != nil {
 		_ = c.EndCheckpointBarrier(BarrierToken{ViewID: c.cfg.ViewID, Seq: seq})
 		return BarrierToken{}, err
 	}
 	return BarrierToken{ViewID: c.cfg.ViewID, Seq: seq}, nil
+}
+
+// CheckpointBarrierValid reports whether token still holds the active checkpoint barrier.
+func (c *Core) CheckpointBarrierValid(token BarrierToken) error {
+	b := c.barrier
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if token.ViewID == b.viewID && token.Seq == b.expired {
+		return ErrBarrierExpired
+	}
+	if !b.active || token.ViewID != b.viewID || token.Seq != b.seq {
+		return ErrBarrierActive
+	}
+	return nil
 }
 
 // EndCheckpointBarrier releases an active checkpoint barrier on every success or failure path.
@@ -381,86 +405,76 @@ func holdBound(cfg Config) time.Duration {
 	return DefaultBarrierHoldBound
 }
 
-func flushBackingState(c *Core) error {
+// FlushChangedFiles flushes the files changed so far while writes go on, so that a following checkpoint
+// barrier holds writes only for the files changed since. It does nothing under an active barrier. A caller
+// that stops writers before BeginCheckpointBarrier calls it before it stops them.
+func (c *Core) FlushChangedFiles(ctx context.Context) error {
+	if c.barrier.holding() {
+		return nil
+	}
+	if err := c.barrier.enterOp(); err != nil {
+		return err
+	}
+	defer c.barrier.leaveOp()
+	c.mu.RLock()
+	changed := maps.Clone(c.state.dirtyBackingFiles)
+	c.mu.RUnlock()
+	return flushDirtyFiles(ctx, c, changed)
+}
+
+// flushDirtyFiles flushes each file and forgets the change it was named with. A change is recorded once
+// its bytes are written, so a write during the flush has a newer number and stays recorded.
+func flushDirtyFiles(ctx context.Context, c *Core, changed map[string]uint64) error {
+	flushed := make(map[string]uint64, len(changed))
+	var flushErr error
+	for _, p := range slices.Sorted(maps.Keys(changed)) {
+		if err := ctx.Err(); err != nil {
+			flushErr = errors.Join(flushErr, err)
+			break
+		}
+		if err := flushDirtyFile(c, p); err != nil {
+			flushErr = errors.Join(flushErr, err)
+			continue
+		}
+		flushed[p] = changed[p]
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for p, gen := range flushed {
+		if cur, ok := c.state.dirtyBackingFiles[p]; ok && cur == gen {
+			delete(c.state.dirtyBackingFiles, p)
+		}
+	}
+	return flushErr
+}
+
+// flushDirtyFile flushes one file. One that is gone needs no flush.
+func flushDirtyFile(c *Core, path string) error {
+	hookErr := runJournalSyncHook(c, "dirty_backing:"+path)
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return hookErr
+	}
+	if err != nil {
+		return errors.Join(hookErr, err)
+	}
+	return errors.Join(hookErr, flushFD(c, int(f.Fd())), f.Close())
+}
+
+// flushBackingState flushes what changed since FlushChangedFiles, and the folders. Writes are held.
+func flushBackingState(ctx context.Context, c *Core) error {
 	c.mu.Lock()
 	if c.state.released {
 		c.mu.Unlock()
 		return ErrViewReleased
 	}
-	dirtyGenSnap := make(map[string]uint64, len(c.state.dirtyBackingFiles))
-	for p, gen := range c.state.dirtyBackingFiles {
-		dirtyGenSnap[p] = gen
-	}
-	type heldFlushItem struct {
-		h           *openHandle
-		backingPath string
-	}
-	var held []heldFlushItem
-	flushedPaths := make(map[string]struct{}, len(c.state.handles))
-	for _, h := range c.state.handles {
-		if !h.closed && h.file != nil {
-			h.refs++
-			var bPath string
-			if node := c.state.nodesByID[h.nodeID]; node != nil && node.flags.backingPath != "" {
-				bPath = node.flags.backingPath
-				flushedPaths[bPath] = struct{}{}
-			}
-			held = append(held, heldFlushItem{h: h, backingPath: bPath})
-		}
-	}
-	var dirtyPaths []string
-	for p := range dirtyGenSnap {
-		if _, already := flushedPaths[p]; !already {
-			dirtyPaths = append(dirtyPaths, p)
-		}
-	}
-	sort.Strings(dirtyPaths)
+	changed := maps.Clone(c.state.dirtyBackingFiles)
 	workFile := c.backing.workDirFile
 	baseFile := c.backing.baseDirFile
 	journalFile := c.backing.journalDirFile
 	c.mu.Unlock()
 
-	var flushErr error
-	flushedOK := make(map[string]uint64, len(dirtyGenSnap))
-	for _, item := range held {
-		hookErr := runJournalSyncHook(c, "handle_sync")
-		syncErr := flushFD(c, int(item.h.file.Fd()))
-		relErr := releaseHandleRef(c, item.h)
-		flushErr = errors.Join(flushErr, hookErr, syncErr, relErr)
-		if hookErr == nil && syncErr == nil && relErr == nil && item.backingPath != "" {
-			if gen, ok := dirtyGenSnap[item.backingPath]; ok {
-				flushedOK[item.backingPath] = gen
-			}
-		}
-	}
-	for _, p := range dirtyPaths {
-		hookErr := runJournalSyncHook(c, "dirty_backing:"+p)
-		f, openErr := os.Open(p)
-		if openErr != nil {
-			if errors.Is(openErr, os.ErrNotExist) {
-				flushErr = errors.Join(flushErr, hookErr)
-				if hookErr == nil {
-					flushedOK[p] = dirtyGenSnap[p]
-				}
-				continue
-			}
-			flushErr = errors.Join(flushErr, hookErr, openErr)
-			continue
-		}
-		syncErr := flushFD(c, int(f.Fd()))
-		closeErr := f.Close()
-		flushErr = errors.Join(flushErr, hookErr, syncErr, closeErr)
-		if hookErr == nil && syncErr == nil && closeErr == nil {
-			flushedOK[p] = dirtyGenSnap[p]
-		}
-	}
-	c.mu.Lock()
-	for p, gen := range flushedOK {
-		if cur, ok := c.state.dirtyBackingFiles[p]; ok && cur == gen {
-			delete(c.state.dirtyBackingFiles, p)
-		}
-	}
-	c.mu.Unlock()
+	flushErr := flushDirtyFiles(ctx, c, changed)
 	if flushErr != nil {
 		return flushErr
 	}

@@ -4,15 +4,18 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func newProviderWithAnalyze(fn func(ctx context.Context, projectDir string) (*Brief, error)) *fileProvider {
@@ -195,11 +198,23 @@ refreshRunning:
 	}
 }
 
+type mutableRevisionCatalog struct {
+	repositoryIndex
+	revision atomic.Uint64
+}
+
+func (c *mutableRevisionCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
+	return sourcecatalog.TreeStatus{Revision: c.revision.Load(), Complete: true}, nil
+}
+
 func TestProgressiveBriefPublishesConcurrentObservationAsStale(t *testing.T) {
 	dir := t.TempDir()
 	release := make(chan struct{})
 	started := make(chan struct{})
 	var calls atomic.Int32
+	cat := &mutableRevisionCatalog{}
+	cat.revision.Store(1)
+
 	p := newProviderWithAnalyze(func(ctx context.Context, projectDir string) (*Brief, error) {
 		if calls.Add(1) == 1 {
 			close(started)
@@ -209,14 +224,18 @@ func TestProgressiveBriefPublishesConcurrentObservationAsStale(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		}
-		return &Brief{FileCount: 0, GeneratedAt: time.Now().UTC()}, nil
+		return &Brief{FileCount: 0, Generation: 1, GeneratedAt: time.Now().UTC()}, nil
 	})
+	p.catalog = cat
+	p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+		return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+	}
 	defer func() { _ = p.Close() }()
 
 	_, err := p.Brief(context.Background(), dir)
 	testutil.FailErr(t, "start brief", err)
 	<-started
-	repochangetest.Touch(t, dir)
+	cat.revision.Store(2)
 	close(release)
 
 	ctx := t.Context()
@@ -234,6 +253,50 @@ func TestProgressiveBriefPublishesConcurrentObservationAsStale(t *testing.T) {
 	}
 	if observed.FileCount != 0 || !observed.Materialized {
 		t.Fatalf("concurrent observation = %+v", observed)
+	}
+	if !observed.Partial || !observed.Refreshing || Current(observed) {
+		t.Fatalf("concurrent observation at revision 1 with index at revision 2 must be stale: %+v", observed)
+	}
+
+	// Control: when the index revision matches the measured generation, the brief is current.
+	cat.revision.Store(1)
+	matched, err := p.Brief(ctx, dir)
+	testutil.FailErr(t, "read matched brief", err)
+	if !Current(matched) || matched.Partial || matched.Refreshing {
+		t.Fatalf("matched generation brief must be current: %+v", matched)
+	}
+}
+
+func TestSummarizeSmallSecondaryRootShowsSortedNames(t *testing.T) {
+	tiny := &Brief{
+		FileCount:    3,
+		Languages:    []string{"Go"},
+		Materialized: true,
+		Layout: api.RepoLayout{
+			Files: []string{"z.go", "internal/a.go", "README.md"},
+		},
+	}
+	summary := summarizeBrief(tiny)
+	wantFiles := []string{"README.md", "internal/", "z.go"}
+	if !slices.Equal(summary.Layout.Files, wantFiles) {
+		t.Fatalf("tiny secondary Layout.Files = %v, want %v", summary.Layout.Files, wantFiles)
+	}
+	line := packboard.FormatLayoutLine(WireBrief(summary))
+	if !strings.Contains(line, "README.md") || !strings.Contains(line, "internal/") || !strings.Contains(line, "z.go") {
+		t.Fatalf("small secondary layout line omitted names: %q", line)
+	}
+
+	many := api.RepoLayout{
+		Files: []string{
+			"k/file.go", "j/file.go", "i/file.go", "h/file.go", "g/file.go",
+			"f/file.go", "e/file.go", "d/file.go", "c/file.go", "b/file.go", "a/file.go",
+		},
+	}
+	wantTop := []string{"a/", "b/", "c/", "d/", "e/", "f/", "g/", "h/"}
+	for range 20 {
+		if got := layoutTopLevelNames(many); !slices.Equal(got, wantTop) {
+			t.Fatalf("layoutTopLevelNames = %v, want deterministic sorted first 8 %v", got, wantTop)
+		}
 	}
 }
 

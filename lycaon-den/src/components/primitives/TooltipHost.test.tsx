@@ -256,4 +256,59 @@ describe("TooltipHost", () => {
     await vi.advanceTimersByTimeAsync(350);
     expect(screen.queryByRole("tooltip")).not.toBeNull();
   });
+
+  it("keeps a clipped label inside an expanded popup trigger quiet until the popup closes", async () => {
+    const [expanded, setExpanded] = createSignal(true);
+    render(() => (
+      <>
+        <button type="button" aria-haspopup="dialog" aria-expanded={expanded() ? "true" : "false"}>
+          <span data-tip="feature/long-branch" data-tip-when-clipped>feature/long-branch</span>
+        </button>
+        <TooltipHost />
+      </>
+    ));
+
+    const label = screen.getByText("feature/long-branch");
+    Object.defineProperties(label, {
+      clientWidth: { configurable: true, value: 40 },
+      scrollWidth: { configurable: true, value: 80 },
+    });
+    fireEvent.mouseOver(label);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.mouseOut(label);
+    setExpanded(false);
+    flush();
+    fireEvent.mouseOver(label);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(screen.getByRole("tooltip").textContent).toBe("feature/long-branch");
+  });
+
+  it("reads the current data-tip value after the delay instead of showing stale text", async () => {
+    render(() => (
+      <>
+        <button type="button" data-testid="dynamic" data-tip="Initial tip">
+          Dynamic
+        </button>
+        <TooltipHost />
+      </>
+    ));
+
+    const button = assertNamedControl(screen.getByTestId("dynamic"), "button");
+    fireEvent.mouseOver(button);
+    await vi.advanceTimersByTimeAsync(200);
+    button.dataset.tip = "Updated tip";
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(screen.getByRole("tooltip").textContent).toBe("Updated tip");
+
+    fireEvent.mouseOut(button);
+    flush();
+    fireEvent.mouseOver(button);
+    await vi.advanceTimersByTimeAsync(200);
+    button.dataset.tip = "";
+    await vi.advanceTimersByTimeAsync(150);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
 });

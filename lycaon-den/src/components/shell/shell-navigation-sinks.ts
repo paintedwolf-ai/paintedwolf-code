@@ -29,6 +29,7 @@ import { revealHighlightActive, clearRevealHighlight } from "../../chat/transcri
 import { registerApprovalRevealSink } from "../../chat/checkpoint/approval-reveal.ts";
 import { sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import type { TranscriptRevealAnchor } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
@@ -42,7 +43,12 @@ type NavigationSinkDependencies = Pick<ShellScope, "shell" | "projects" | "appSt
   openStageWithPlacement: (stage: ContextNavItemId, arrival: "routed", open?: () => void) => void;
   openRunningForProject?: (projectId?: string) => void;
   openNotificationSession: (sessionId: string) => void;
-  openWorkers: (workerId?: string) => void;
+  revealWorkerAnchor: (opts: {
+    parentSessionId: string;
+    workerId: string;
+    childSessionId: string;
+    anchor: TranscriptRevealAnchor;
+  }) => Promise<boolean>;
   openSettings: ShellNavigation["openSettings"];
   selectContextSection: (section: ProjectContextSection) => void;
   showNoProviderBanner: () => boolean;
@@ -51,7 +57,7 @@ type NavigationSinkDependencies = Pick<ShellScope, "shell" | "projects" | "appSt
 /** Register before the shell becomes visible; cleanup shares the shell lifetime. */
 export function installShellNavigationSinks({ shell, projects, appStore, openStageWithPlacement,
   openRunningForProject, openSearch, openNotificationSession, revealConversation,
-  resumeSession, activeChat, openWorkers, closeSearch, closeCrossbar, setNav, openSettings,
+  resumeSession, activeChat, revealWorkerAnchor, closeSearch, closeCrossbar, setNav, openSettings,
   selectContextSection, showNoProviderBanner }: NavigationSinkDependencies) {
   // Provider nudges and status chips route through this mounted shell.
   createEffect(() => undefined, () => {
@@ -176,6 +182,9 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
     });
   });
   const unregisterOpenFilesSurface = registerOpenFilesSurfaceSink((req) => {
+    if (shell.state.activeProjectId !== req.projectId) {
+      shell.beginStageSwitch({ projectId: req.projectId, kind: "cross-project" });
+    }
     applyOpenFilesSurfaceRequest(req, projects.byId(req.projectId)?.roots ?? []);
     openStageWithPlacement("files", "routed");
   });
@@ -218,17 +227,22 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
     const worker = workers.find(
       (row) => row.child_session_id?.trim() === req.sessionId,
     );
-    if (worker) {
-      openWorkers(worker.id);
-    } else {
-      void revealConversation();
+    const anchor: TranscriptRevealAnchor = { chicklet: "tool", anchorId: req.toolCallId };
+    if (worker && chat) {
+      void revealWorkerAnchor({
+        parentSessionId: chat.sessionId,
+        workerId: worker.id,
+        childSessionId: req.sessionId,
+        anchor,
+      });
+      return;
     }
-    const selector = worker ? ".den-worker-transcript-pane" : ".den-chat-stream";
+    void revealConversation();
     void revealChicklet(
-      () => document.querySelector<HTMLElement>(selector),
+      () => document.querySelector<HTMLElement>(".den-chat-stream"),
       {
         sessionId: req.sessionId,
-        anchor: { chicklet: "tool", anchorId: req.toolCallId },
+        anchor,
       },
     );
   });

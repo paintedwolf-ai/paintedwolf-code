@@ -135,3 +135,50 @@ func TestWatchLifetimeStopJoinsConvergerPublication(t *testing.T) {
 	testutil.FailErr(t, "drain stopped watch lifetime", lifetime.Wait(t.Context()))
 	testutil.FailErr(t, "drain stopped converger", c.wait(t.Context()))
 }
+
+func TestReplacedWatchCountsInBusyAndWaitUntilTakenBatchRegisters(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() { lifetime.Stop(t.Context()); _ = lifetime.Wait(t.Context()) })
+
+	root1 := t.TempDir()
+	root2 := t.TempDir()
+	EnsureProjectWatch(t.Context(), lifetime, "proj-replaced", "main", []RootSpec{{ID: "r1", WorkspaceID: "w1", Path: root1}}, func(_ context.Context, _ string, _ ExternalBatch) {})
+
+	// Intercept flush between takeLocked() and lifetime.work.Begin().
+	taken := make(chan struct{})
+	releaseFlush := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(releaseFlush) })
+	t.Cleanup(finish)
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{"proj-replaced", "main"}]
+	origFlush := oldWatch.changes.flush
+	oldWatch.changes.flush = func(ctx context.Context, batch pendingExternalBatch) {
+		close(taken)
+		<-releaseFlush
+		origFlush(ctx, batch)
+	}
+	watchRegMu.Unlock()
+
+	oldWatch.changes.queue(t.Context(), RootSpec{ID: "r1", WorkspaceID: "w1", Path: root1}, "a.txt")
+	done := firePending(t, oldWatch.changes)
+	<-taken
+
+	// Replace the watch while the old watch's taken batch has not yet registered in lifetime.work.
+	EnsureProjectWatch(t.Context(), lifetime, "proj-replaced", "main", []RootSpec{{ID: "r2", WorkspaceID: "w1", Path: root2}}, func(_ context.Context, _ string, _ ExternalBatch) {})
+
+	if !lifetime.Busy() {
+		t.Fatal("lifetime.Busy() = false while replaced watch still has an unregistered taken batch")
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lifetime.Wait(canceledCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lifetime.Wait() = %v while replaced watch has unregistered taken batch, want context.Canceled", err)
+	}
+
+	finish()
+	<-done
+	testutil.FailErr(t, "wait for replaced watch batch", lifetime.Wait(t.Context()))
+	if lifetime.Busy() {
+		t.Fatal("lifetime.Busy() still true after replaced watch batch finished")
+	}
+}

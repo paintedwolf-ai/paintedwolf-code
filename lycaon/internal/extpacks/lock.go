@@ -79,6 +79,11 @@ func ValidateLock(lock LockFile) error {
 		if pkg.Kind != PackKindGit && pkg.Kind != PackKindPath {
 			return fmt.Errorf("package %s kind %q is invalid", pkg.ID, pkg.Kind)
 		}
+		if pkg.Kind == PackKindPath {
+			if err := validateLocalSourcePath(pkg.Source); err != nil {
+				return fmt.Errorf("package %s source: %w", pkg.ID, err)
+			}
+		}
 		if pkg.Kind == PackKindGit && strings.TrimSpace(pkg.Revision) == "" {
 			return fmt.Errorf("package %s revision is required for git", pkg.ID)
 		}
@@ -128,7 +133,9 @@ func normalizeLock(lock *LockFile) {
 		pkg := &lock.Packages[i]
 		pkg.ID = strings.TrimSpace(pkg.ID)
 		pkg.Version = strings.TrimSpace(pkg.Version)
-		pkg.Source = strings.TrimSpace(pkg.Source)
+		if pkg.Kind != PackKindPath {
+			pkg.Source = strings.TrimSpace(pkg.Source)
+		}
 		pkg.Ref = strings.TrimSpace(pkg.Ref)
 		pkg.Revision = strings.TrimSpace(pkg.Revision)
 		pkg.Integrity = strings.TrimSpace(pkg.Integrity)
@@ -200,9 +207,10 @@ func PackTreeIntegrity(root string) (string, error) {
 
 // walkedPackTree captures the bytes covered by integrity.
 type walkedPackTree struct {
-	Units     []InventoriedUnit
-	Manifest  []byte
-	Integrity string
+	Units       []InventoriedUnit
+	Diagnostics []Diagnostic
+	Manifest    []byte
+	Integrity   string
 }
 
 // walkPackTree hashes and captures units in one pass.
@@ -215,6 +223,7 @@ func walkPackTree(root, packID string, captureUnits bool) (walkedPackTree, error
 
 	h := sha256.New()
 	var units []InventoriedUnit
+	var diags []Diagnostic
 	var manifest []byte
 	var totalBytes int64
 	var fileCount int
@@ -277,12 +286,16 @@ func walkPackTree(root, packID string, captureUnits bool) (walkedPackTree, error
 			data, copyErr = io.ReadAll(file)
 			if copyErr == nil {
 				_, _ = h.Write(data)
-				units = append(units, InventoriedUnit{
-					ID:      unitID,
-					Kind:    KindRootForUnitID(rel),
-					Path:    OnDisk(path),
-					Content: data,
-				})
+				var unit InventoriedUnit
+				var diag *Diagnostic
+				var ok bool
+				unit, diag, ok, copyErr = prepareInventoriedUnit(packID, unitID, KindRootForUnitID(rel), OnDisk(path), data)
+				if diag != nil {
+					diags = append(diags, *diag)
+				}
+				if copyErr == nil && ok {
+					units = append(units, unit)
+				}
 			}
 		case captureUnits && rel == config.PackManifestName:
 			manifest, copyErr = io.ReadAll(file)
@@ -308,9 +321,10 @@ func walkPackTree(root, packID string, captureUnits bool) (walkedPackTree, error
 		}
 	}
 	return walkedPackTree{
-		Units:     units,
-		Manifest:  manifest,
-		Integrity: "sha256:" + hex.EncodeToString(h.Sum(nil)),
+		Units:       units,
+		Diagnostics: diags,
+		Manifest:    manifest,
+		Integrity:   "sha256:" + hex.EncodeToString(h.Sum(nil)),
 	}, nil
 }
 

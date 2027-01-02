@@ -1,4 +1,4 @@
-import { formatQuery, type JsonRequester } from "../http.ts";
+import { checkoutTargetQuery, formatQuery, optionalCheckoutQuery, type CheckoutWriteTarget, type JsonRequester } from "../http.ts";
 import type {
   SourcePinList,
   SourceWalkResponse,
@@ -64,6 +64,7 @@ export interface SourceHistoryClient {
       includeOutsideChanges?: boolean;
       /** False leaves the person's own writes out of the range. */
       markUserEdits?: boolean;
+      bypassSharedRead?: boolean;
     },
   ): Promise<SourceWalkResponse>;
   listProjectSourceVersions(
@@ -81,23 +82,27 @@ export interface SourceHistoryClient {
     projectId: string,
     versionId: string,
     req: SourceVersionRestoreRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceVersionRestoreResponse>;
   restoreProjectSourceCommitState(
     projectId: string,
     commit: string,
     req: SourceCommitRestoreRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceCommitRestoreResponse>;
   getFileBriefing(
     projectId: string,
     opts: Omit<FileBriefingRequest, "trigger">,
     sessionId?: string,
+    target?: CheckoutWriteTarget,
   ): Promise<FileBriefingResponse>;
   requestFileBriefing(
     projectId: string,
     req: FileBriefingRequest,
     sessionId?: string,
+    target?: CheckoutWriteTarget,
   ): Promise<FileBriefingResponse>;
   completeProjectSourcePresentation(
     projectId: string,
@@ -137,7 +142,7 @@ export interface SourceHistoryClient {
   getProjectSourceComparison(
     projectId: string,
     target: SourceRangeTarget,
-    opts?: { sessionId?: string },
+    opts?: { sessionId?: string; worktreeId?: string },
   ): Promise<SourceComparison>;
   getProjectSourceAttribution(
     projectId: string,
@@ -148,11 +153,19 @@ export interface SourceHistoryClient {
   getAgentPresence(projectId: string): Promise<AgentPresenceSnapshot>;
 }
 
-function sourceComparisonQuery(target: SourceRangeTarget, sessionId?: string): string {
+function sourceComparisonQuery(target: SourceRangeTarget, opts?: { sessionId?: string; worktreeId?: string }): string {
+  const sessionId = opts?.sessionId;
   return formatQuery("reviewedThroughOrdinal" in target
             ? { file_id: target.fileId, reviewed_through_ordinal: target.reviewedThroughOrdinal, session_id: sessionId }
             : "path" in target
-            ? { path: target.path, root_id: target.rootId, baseline: "commit", expected_head: target.expectedHead, session_id: sessionId }
+            ? {
+                path: target.path,
+                root_id: target.rootId,
+                baseline: "commit",
+                expected_head: target.expectedHead,
+                session_id: sessionId,
+                worktree_id: opts?.worktreeId,
+              }
             : "effectId" in target
             ? { effect_id: target.effectId, session_id: sessionId }
             : "versionId" in target
@@ -204,6 +217,7 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
           include_outside_changes: opts?.includeOutsideChanges ? "true" : undefined,
           mark_user_edits: opts?.markUserEdits === false ? "false" : undefined,
         })}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
       ),
     listProjectSourceVersions: (projectId, target, opts) =>
       j(
@@ -216,17 +230,17 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         })}`,
         { signal: opts?.signal },
       ),
-    restoreProjectSourceVersion: (projectId, versionId, req, sessionId) =>
+    restoreProjectSourceVersion: (projectId, versionId, req, sessionId, target) =>
       j(
-        `/v1/projects/${projectId}/source/versions/${encodeURIComponent(versionId)}/restore${formatQuery({ session_id: sessionId })}`,
+        `/v1/projects/${projectId}/source/versions/${encodeURIComponent(versionId)}/restore${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
-    restoreProjectSourceCommitState: (projectId, commit, req, sessionId) =>
+    restoreProjectSourceCommitState: (projectId, commit, req, sessionId, target) =>
       j(
-        `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId })}`,
+        `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
-    getFileBriefing: (projectId, opts, sessionId) =>
+    getFileBriefing: (projectId, opts, sessionId, target) =>
       j(
         `/v1/projects/${projectId}/source/file-briefings${formatQuery({
           root_id: opts.root_id,
@@ -241,10 +255,11 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
               ? String(opts.document_revision)
               : undefined,
           version_id: opts.version_id,
+          ...optionalCheckoutQuery(target),
         })}`,
       ),
-    requestFileBriefing: (projectId, req, sessionId) =>
-      j(`/v1/projects/${projectId}/source/file-briefings${formatQuery({ session_id: sessionId })}`, {
+    requestFileBriefing: (projectId, req, sessionId, target) =>
+      j(`/v1/projects/${projectId}/source/file-briefings${formatQuery({ session_id: sessionId, ...optionalCheckoutQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
@@ -290,7 +305,7 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         method: "DELETE",
       }),
     getProjectSourceComparison: (projectId, target, opts) =>
-      j(`/v1/projects/${projectId}/source/comparison${sourceComparisonQuery(target, opts?.sessionId)}`),
+      j(`/v1/projects/${projectId}/source/comparison${sourceComparisonQuery(target, opts)}`),
     getProjectSourceAttribution: (projectId, opts) =>
       j(
         `/v1/projects/${projectId}/source/attribution${formatQuery({

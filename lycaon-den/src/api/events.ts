@@ -1,4 +1,5 @@
 import {confirmDeletedSession} from "./session-request-lifetime.ts";
+import { evictSharedReads } from "./http.ts";
 import { applyActionContinuation, applyContinuationNotice, resetContinuationNotices } from "../notices/continuation-notices.ts";
 import { applyCachedSessionMode } from "../chat/session/session-chat-cache.ts";
 import { rebaseSessionModeIntents } from "../chat/session/session-mode-state.ts";
@@ -172,8 +173,8 @@ export interface EventSubscriptionOptions {
   onReconnectAttempt?: (attempt: number, delayMs: number) => void;
   onOpen?: (reason: EventOpenReason) => void;
   onError?: (err: unknown) => void;
-  /** Rebuild authoritative state after an event-stream gap. */
-  onReconcile?: (reason: EventReconcileReason) => void | Promise<void>;
+  /** Rebuild authoritative state after an event-stream gap; may return a cursor. */
+  onReconcile?: (reason: EventReconcileReason) => string | undefined | void | Promise<string | undefined | void>;
   /** Inject stream reader for tests. */
   connect?: (
     connection: BackendConnection,
@@ -250,11 +251,43 @@ export function isHeartbeatComment(data: string): boolean {
   return data.startsWith(SSE_HEARTBEAT_PREFIX);
 }
 
+/** Host replay buffer is 4096 events; retain 2x per connection so replay never repeats one-time effects. */
+const SIDE_EFFECT_EVENT_ID_CAP = 8192;
+const connectionSideEffects = new WeakMap<
+  BackendConnection,
+  { ids: Set<string>; order: string[] }
+>();
+
+function sideEffectTracker(connection: BackendConnection): {
+  has: (eventId: string) => boolean;
+  mark: (eventId: string) => void;
+} {
+  let state = connectionSideEffects.get(connection);
+  if (!state) {
+    state = { ids: new Set(), order: [] };
+    connectionSideEffects.set(connection, state);
+  }
+  const bucket = state;
+  return {
+    has: (eventId: string) => eventId !== "" && bucket.ids.has(eventId),
+    mark: (eventId: string) => {
+      if (!eventId || bucket.ids.has(eventId)) return;
+      bucket.ids.add(eventId);
+      bucket.order.push(eventId);
+      if (bucket.order.length > SIDE_EFFECT_EVENT_ID_CAP) {
+        const expired = bucket.order.shift();
+        if (expired) bucket.ids.delete(expired);
+      }
+    },
+  };
+}
+
 function dispatchTopic(
   envelope: EventEnvelope,
   handlers: TopicHandlers,
   storeActions?: AppStoreActions,
   appStore?: AppStore,
+  firstEffect = true,
 ): void {
   const handler = handlers[envelope.topic];
   if (handler) {
@@ -275,10 +308,12 @@ function dispatchTopic(
       break;
     }
     case EVENT_TOPIC.WORKER:
-      storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope));
+      storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope), {
+        notifyRoundCompleted: firstEffect,
+      });
       break;
     case EVENT_TOPIC.SCAN:
-      storeActions.addCodeScan(envelope.data);
+      storeActions.addCodeScan(envelope.data, { notifyListeners: firstEffect });
       break;
     case EVENT_TOPIC.LLM:
       storeActions.setLLMCallStatus(envelope.data);
@@ -340,7 +375,7 @@ export function subscribeEvents(
     }
   };
   const boardCoalescer = options.storeActions
-    ? createStoreBoardCoalescer(options.storeActions)
+    ? createStoreBoardCoalescer(options.storeActions, options.appStore?.state)
     : undefined;
   const revisionContext = options.storeActions ?? options.appStore?.actions ?? handlers;
   const sessionRevisions = sessionRevisionWatermarks(revisionContext);
@@ -348,14 +383,16 @@ export function subscribeEvents(
   const snapshotReads = sessionSnapshotReadFence(revisionContext);
   const seenEventIds = new Set<string>();
   const seenEventOrder: string[] = [];
+  const sideEffects = sideEffectTracker(connection);
   let controller = new AbortController();
   const streams = new Set<Promise<void>>();
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-  let reconciliation: Promise<void> | undefined;
+  let reconciliation: Promise<string | undefined | void> | undefined;
   let streamConnected = false;
   let handshakeLive = false;
   let hasOpened = false;
   let applyFailurePending = false;
+  let applyFailureWithoutCursor = false;
   let applyRecoveryOpenAttempted = false;
   let applyRecoveryOpenPending = false;
   let resolveReady!: () => void;
@@ -384,8 +421,8 @@ export function subscribeEvents(
     }
   };
 
-  const runReconcile = (reason: EventReconcileReason): Promise<void> => {
-    if (!options.onReconcile) return Promise.resolve();
+  const runReconcile = (reason: EventReconcileReason): Promise<string | undefined | void> => {
+    if (!options.onReconcile) return Promise.resolve(undefined);
     const task = Promise.resolve(options.onReconcile(reason)).finally(() => {
       if (reconciliation === task) reconciliation = undefined;
     });
@@ -401,11 +438,12 @@ export function subscribeEvents(
     const stale = () =>
       closed || (guard !== undefined && (guard.version !== runVersion || guard.signal.aborted));
     if (reason === "disconnected") {
-      if (reconciliation) {
-        await reconciliation;
-        return;
+      const cursor = reconciliation
+        ? await reconciliation
+        : await runReconcile(reason);
+      if (!closed && typeof cursor === "string" && cursor.trim() && !afterCursor) {
+        afterCursor = cursor.trim();
       }
-      await runReconcile(reason);
       return;
     }
     // Replay boundaries require a fresh recovery taken strictly after the 409.
@@ -414,7 +452,10 @@ export function subscribeEvents(
       if (stale()) return;
     }
     if (stale()) return;
-    await runReconcile(reason);
+    const cursor = await runReconcile(reason);
+    if (!stale() && typeof cursor === "string" && cursor.trim()) {
+      afterCursor = cursor.trim();
+    }
   };
 
   const stopFallback = () => {
@@ -445,10 +486,11 @@ export function subscribeEvents(
 
   const applyEnvelope = (envelope: EventEnvelope) => {
     traceSourceViewDelivery(envelope, "applying");
+    const firstEffect = !envelope.event_id || !sideEffects.has(envelope.event_id);
     if (envelope.topic === EVENT_TOPIC.SESSION) {
       const session = envelope.data;
       // An error is independently useful even when its snapshot is superseded.
-      if (session.host_error) {
+      if (session.host_error && firstEffect) {
         publishSessionHostError(session.host_error, session.project_id, session.id);
       }
       const revision = envelope.entity_revision;
@@ -473,7 +515,11 @@ export function subscribeEvents(
       if (session.action === SESSION_EVENT_ACTION.DELETED) confirmDeletedSession(connection, session.id);
       snapshotReads.invalidate(session.id);
     }
-    if (envelope.topic === EVENT_TOPIC.GROUNDING) {
+    // Turn-clock ticks do not mutate server state; every other event drops running reads.
+    if (envelope.topic !== EVENT_TOPIC.TURN_CLOCK) {
+      evictSharedReads(connection);
+    }
+    if (envelope.topic === EVENT_TOPIC.GROUNDING && firstEffect) {
       publishGroundingEventNotice(envelope.data, projectId);
     }
     if (envelope.topic === EVENT_TOPIC.SETTINGS) {
@@ -493,8 +539,8 @@ export function subscribeEvents(
       if (!closed) boardCoalescer?.schedule(boardEvent);
       const handler = handlers.board;
       if (handler) handler(boardEvent, envelope.scope);
-    } else {
-      dispatchTopic(envelope, handlers, options.storeActions, options.appStore);
+    } else if (envelope.topic !== EVENT_TOPIC.CLI_OPEN || firstEffect) {
+      dispatchTopic(envelope, handlers, options.storeActions, options.appStore, firstEffect);
     }
     if (envelope.topic === EVENT_TOPIC.SESSION && options.storeActions) {
       const session = envelope.data;
@@ -507,16 +553,22 @@ export function subscribeEvents(
       }
     }
     options.onInvalidate?.(TOPIC_STORE_INVALIDATION[envelope.topic], envelope.scope);
-    if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION) deliverSourceOperationCompletion(connection, envelope.data);
+    if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION && firstEffect) {
+      deliverSourceOperationCompletion(connection, envelope.data);
+    }
     traceSourceViewDelivery(envelope, "applied");
   };
 
   // Rendering may coalesce and sort; replay follows the original arrival prefix.
   const deliveryQueue: EventDeliveryQueue = createEventDeliveryQueue(applyEnvelope, {
     onApplied: (envelopes) => {
-      for (const envelope of envelopes) markDelivered(envelope.event_id);
+      for (const envelope of envelopes) {
+        markDelivered(envelope.event_id);
+        sideEffects.mark(envelope.event_id);
+      }
       if (applyFailurePending && !closed) {
         applyFailurePending = false;
+        applyFailureWithoutCursor = false;
         applyRecoveryOpenAttempted = false;
         const notifyOpen = applyRecoveryOpenPending;
         applyRecoveryOpenPending = false;
@@ -527,7 +579,10 @@ export function subscribeEvents(
           stopFallback();
           attempt = 0;
           options.storeActions?.setSidecarStatus("connected");
-          if (notifyOpen) options.onOpen?.("reconnect");
+          if (notifyOpen) {
+            evictSharedReads(connection);
+            options.onOpen?.("reconnect");
+          }
         }
       }
     },
@@ -589,6 +644,7 @@ export function subscribeEvents(
                 if (!applyRecoveryOpenAttempted) {
                   applyRecoveryOpenAttempted = true;
                   applyRecoveryOpenPending = false;
+                  if (openReason === "reconnect") evictSharedReads(connection);
                   options.onOpen?.(openReason);
                   if (applyFailurePending && !closed) {
                     options.storeActions?.setSidecarStatus(
@@ -605,6 +661,7 @@ export function subscribeEvents(
                 stopFallback();
                 attempt = 0;
                 options.storeActions?.setSidecarStatus("connected");
+                if (openReason === "reconnect") evictSharedReads(connection);
                 options.onOpen?.(openReason);
               }
             }
@@ -636,8 +693,9 @@ export function subscribeEvents(
             snapshotReads.clear();
             seenEventIds.clear();
             seenEventOrder.length = 0;
-            afterCursor = boundary;
+            if (boundary) afterCursor = boundary;
             applyFailurePending = false;
+            applyFailureWithoutCursor = false;
             applyRecoveryOpenAttempted = false;
             applyRecoveryOpenPending = false;
             attempt = 0;
@@ -675,6 +733,7 @@ export function subscribeEvents(
     streamConnected = false;
     if (!applyFailurePending) {
       applyFailurePending = true;
+      applyFailureWithoutCursor = !afterCursor;
       applyRecoveryOpenAttempted = false;
     }
     armFallback();
@@ -687,18 +746,51 @@ export function subscribeEvents(
     void trackStream((async () => {
       await backoffBeforeReconnect();
       if (closed || version !== runVersion) return;
+      // Without a committed cursor at failure time, reconnecting cannot replay the failed first event.
+      // Reconcile authoritative state before reopening even if a timed fallback set a cursor meanwhile.
+      if (applyFailureWithoutCursor && options.onReconcile) {
+        try {
+          await reconcile("replay_unavailable", { version, signal });
+          if (closed || version !== runVersion || signal.aborted) return;
+          deliveryQueue.cancel();
+          sessionRevisions.clear();
+          modeRevisions.clear();
+          snapshotReads.clear();
+          seenEventIds.clear();
+          seenEventOrder.length = 0;
+          if (afterCursor) {
+            applyFailurePending = false;
+            applyFailureWithoutCursor = false;
+            applyRecoveryOpenAttempted = false;
+            applyRecoveryOpenPending = false;
+            attempt = 0;
+          }
+        } catch (recoveryErr) {
+          if (closed || version !== runVersion || signal.aborted) return;
+          reopenAfterFailedApply(recoveryErr);
+          return;
+        }
+      }
       await run(version, signal, "reconnect");
     })());
   }
 
   const restart = (cursor: string) => {
     if (closed || !cursor) return;
+    // Do not let an incidental session bootstrap cursor skip over an
+    // unapplied event waiting to replay from the committed prefix.
+    if (applyFailurePending && !applyFailureWithoutCursor) return;
     // Apply buffered events before replacing the stream.
     const beforeFlush = runVersion;
     deliveryQueue.flush();
     if (beforeFlush !== runVersion) return;
     afterCursor = cursor;
+    sessionRevisions.clear();
+    modeRevisions.clear();
+    seenEventIds.clear();
+    seenEventOrder.length = 0;
     applyFailurePending = false;
+    applyFailureWithoutCursor = false;
     applyRecoveryOpenAttempted = false;
     applyRecoveryOpenPending = false;
     attempt = 0;

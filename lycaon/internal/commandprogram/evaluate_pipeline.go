@@ -32,6 +32,7 @@ func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
 
 type stageResult struct {
 	executionID string
+	command     string
 	result      toolcontract.ProducerResult
 	cause       error
 	err         error
@@ -180,16 +181,35 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	run.record.ConsumerClosedExecutions = out.ConsumerClosedExecutions
 	run.settle(ctx, aggregate, errors.Join(stageErr, settleErr))
 	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil && f.state.latch.withRecordingError(nil) == nil
+	var pipelineReason string
+	if !out.PublicationEligible {
+		for i, stage := range outcomes {
+			if !stage.Result.PublicationEligible {
+				cmd := results[i].command
+				pipelineReason = ineligibilityReason(cmd, stage.Result)
+				break
+			}
+		}
+	}
+	if !allowPublication && pipelineReason == "" {
+		pipelineReason = "the command did not finish"
+	}
+	var cleanupErr error
 	if allowPublication && f.pipelineRedirects != nil {
 		for _, stage := range results {
 			*f.pipelineRedirects = append(*f.pipelineRedirects, stage.redirects...)
 		}
-	} else if changed, publicationErr := finishPipelineRedirects(ctx, outcomes, results, allowPublication); changed {
-		out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
-		aggregate = pipelineResult(out)
-		stageErr = errors.Join(stageErr, publicationErr)
+	} else {
+		var changed bool
+		var publicationErr error
+		changed, publicationErr, cleanupErr = finishPipelineRedirects(ctx, outcomes, results, allowPublication, pipelineReason)
+		if changed {
+			out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
+			aggregate = pipelineResult(out)
+			stageErr = errors.Join(stageErr, publicationErr)
+		}
 	}
-	f.publish.mark(out.PublicationEligible)
+	f.publish.markWithReason(out.PublicationEligible, pipelineReason)
 	f.state.pipeStatus = out.PipeStatuses
 	f.state.hasSinglePipe = false
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
@@ -203,15 +223,15 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	if stop, ok := f.state.latch.Stop(); ok {
 		for _, r := range results {
 			if r.executionID == stop.ExecutionID && r.err != nil {
-				return r.err
+				return errors.Join(r.err, cleanupErr)
 			}
 		}
 		if stageErr != nil {
-			return stageErr
+			return errors.Join(stageErr, cleanupErr)
 		}
-		return &AdmissionStoppedError{Stop: stop}
+		return errors.Join(&AdmissionStoppedError{Stop: stop}, cleanupErr)
 	}
-	return settleErr
+	return errors.Join(stageErr, settleErr, cleanupErr)
 }
 
 func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
@@ -224,9 +244,9 @@ func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
 // finishPipelineRedirects applies the complete pipeline's eligibility to stage
 // destinations. A failed publish affects the stage status and prevents later
 // staged destinations from publishing.
-func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool) (bool, error) {
+func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool, reason string) (bool, error, error) {
 	var failed bool
-	var publicationErr error
+	var publicationErr, cleanupErr error
 	for i, stage := range results {
 		for _, scope := range stage.redirects {
 			if scope == nil {
@@ -235,19 +255,29 @@ func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcom
 			finishCtx := ctx
 			if !publish {
 				finishCtx = context.WithoutCancel(ctx)
+				if reason != "" {
+					scope.frame.publish.markWithReason(false, reason)
+				}
 			}
 			err := scope.finish(finishCtx, publish)
-			if !publish || (err == nil && scope.frame.publish.eligible()) {
+			if !publish {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			if err == nil && scope.frame.publish.eligible() {
 				continue
 			}
 			failed, publish = true, false
+			if reason == "" {
+				reason = "an earlier output could not be written"
+			}
 			publicationErr = errors.Join(publicationErr, err)
 			outcomes[i].Result = ordinaryResult(scope.frame.state.control.Status())
 			outcomes[i].Result.PublicationEligible = false
 			outcomes[i].Closure = ConsumerClosure{}
 		}
 	}
-	return failed, publicationErr
+	return failed, publicationErr, cleanupErr
 }
 
 // stage runs one stage statement and reports its producer: the stage's last
@@ -266,7 +296,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	out := stageResult{err: err, redirects: redirects}
 	_, stopped := g.state.latch.Stop()
 	if last := g.state.last; last != nil && (stopped || last.Result.Status == g.state.control.Status()) {
-		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
+		out.executionID, out.command, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Command, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
 		return out
 	}
 	out.executionID = uuid.NewString()

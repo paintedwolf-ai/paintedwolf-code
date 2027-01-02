@@ -226,6 +226,7 @@ def _cmd_inprocess(args: argparse.Namespace) -> int:
     out_dir = pathlib.Path(args.out_dir).resolve() if args.out_dir else pathlib.Path(
         tempfile.mkdtemp(prefix="gb02-inprocess-")
     )
+    expected_tests: tuple[str, ...] | None = None
     if args.controls_overlay:
         template = pathlib.Path(__file__).resolve().parent / "overlays" / "gb02_controls_test.go"
         target_virtual = str(product_root / "lycaon" / "internal" / "grounding" / "gb02_controls_test.go")
@@ -238,7 +239,13 @@ def _cmd_inprocess(args: argparse.Namespace) -> int:
             packages = ("./internal/grounding/...",)
         if not run_pattern:
             run_pattern = "TestGB02InProcessControls"
+            expected_tests = (
+                "TestGB02InProcessControls/citation_verdicts_supported_unsupported_and_classes",
+                "TestGB02InProcessControls/d10_exact_shared_friction_counter",
+                "TestGB02InProcessControls/d8_circuit_breaker_block_mode_thresholds",
+            )
 
+    partial = bool(args.run_pattern or args.packages)
     plan = InProcessPlan(
         product_root=product_root,
         packages=packages,
@@ -247,7 +254,13 @@ def _cmd_inprocess(args: argparse.Namespace) -> int:
         expected_commit=args.expected_commit,
         expected_tree=args.expected_tree,
     )
-    result = run_inprocess_plan(plan, out_dir=out_dir / "managed-inprocess", dry_run=args.dry_run)
+    result = run_inprocess_plan(
+        plan,
+        out_dir=out_dir / "managed-inprocess",
+        dry_run=args.dry_run,
+        expected_tests=expected_tests,
+        partial=partial,
+    )
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["returncode"] == 0 else 1
 

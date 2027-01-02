@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { folderWorkspaceLabel, repoWorkspaceLabel } from "./workspace-label.ts";
 
 describe("workspace labels ahead of the project record", () => {
-  it("names a folder after its final segment on either separator", () => {
+  it("names a folder after its final segment", () => {
     expect(folderWorkspaceLabel("/Users/cd/git/lycaon")).toBe("lycaon");
     expect(folderWorkspaceLabel("/Users/cd/git/lycaon/")).toBe("lycaon");
-    expect(folderWorkspaceLabel("C:\\repos\\den")).toBe("den");
+    expect(folderWorkspaceLabel("/repos/a\\b")).toBe("a\\b");
   });
 
   it("names a clone after the URL tail without .git", () => {

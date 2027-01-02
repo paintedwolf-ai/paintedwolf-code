@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -47,16 +48,19 @@ func (s *BlueprintRoutes) HandleCreateBlueprint(w http.ResponseWriter, r *http.R
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	workerplan.PopulateBlueprintTasks(out)
 	httpio.WriteJSON(w, http.StatusCreated, out)
 }
 
 func (s *BlueprintRoutes) HandleListBlueprints(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "id")
-	if _, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID); !ok {
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID)
+	if !ok {
 		return
 	}
+	projectDir := project.PrimaryRootPath(p)
 	if path, filtered := r.URL.Query()["path"]; filtered {
-		s.writeBlueprintAtPath(w, r, projectID, path)
+		s.writeBlueprintAtPath(w, r, projectID, projectDir, path)
 		return
 	}
 	out, truncated, err := s.Blueprints.List(r.Context(), projectID)
@@ -64,12 +68,12 @@ func (s *BlueprintRoutes) HandleListBlueprints(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	s.attachCompatibleWorkflows(r.Context(), projectID, out)
+	s.attachCompatibleWorkflows(r.Context(), projectDir, out)
 	httpio.WriteJSON(w, http.StatusOK, wire.BlueprintListResponse{Blueprints: out, Truncated: truncated})
 }
 
 // writeBlueprintAtPath answers the list filtered to one convention path.
-func (s *BlueprintRoutes) writeBlueprintAtPath(w http.ResponseWriter, r *http.Request, projectID string, values []string) {
+func (s *BlueprintRoutes) writeBlueprintAtPath(w http.ResponseWriter, r *http.Request, projectID, projectDir string, values []string) {
 	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
 		s.responses.InvalidQueryParam(w, "path", "must be one project-relative blueprint path")
 		return
@@ -91,36 +95,37 @@ func (s *BlueprintRoutes) writeBlueprintAtPath(w http.ResponseWriter, r *http.Re
 			Version:          bp.Version,
 			UpdatedAt:        bp.UpdatedAt,
 		})
-		s.attachCompatibleWorkflows(r.Context(), projectID, out)
+		s.attachCompatibleWorkflows(r.Context(), projectDir, out)
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.BlueprintListResponse{Blueprints: out})
 }
 
 // blueprintAddress resolves {id}/{blueprint_id} to the blueprint's project and
 // convention path, writing the lookup error when either names nothing.
-func (s *BlueprintRoutes) blueprintAddress(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+func (s *BlueprintRoutes) blueprintAddress(w http.ResponseWriter, r *http.Request) (*project.Project, string, bool) {
 	projectID := chi.URLParam(r, "id")
-	if _, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID); !ok {
-		return "", "", false
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID)
+	if !ok {
+		return nil, "", false
 	}
 	path, err := s.Blueprints.PathForID(r.Context(), projectID, chi.URLParam(r, "blueprint_id"))
 	if err != nil {
 		if errors.Is(err, blueprint.ErrNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeBlueprintNotFound, "blueprint not found")
-			return "", "", false
+			return nil, "", false
 		}
 		s.responses.InternalError(w, r, err)
-		return "", "", false
+		return nil, "", false
 	}
-	return projectID, path, true
+	return p, path, true
 }
 
 func (s *BlueprintRoutes) HandleGetBlueprint(w http.ResponseWriter, r *http.Request) {
-	projectID, path, ok := s.blueprintAddress(w, r)
+	p, path, ok := s.blueprintAddress(w, r)
 	if !ok {
 		return
 	}
-	out, err := s.Blueprints.Get(r.Context(), projectID, path)
+	out, err := s.Blueprints.Get(r.Context(), p.ID, path)
 	if err != nil {
 		if errors.Is(err, blueprint.ErrNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeBlueprintNotFound, "blueprint not found")
@@ -130,16 +135,18 @@ func (s *BlueprintRoutes) HandleGetBlueprint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if out != nil {
-		out.CompatibleWorkflows = s.compatibleWorkflowsFor(r.Context(), out.ProjectID, out.Path).IDs
+		out.CompatibleWorkflows = s.compatibleWorkflowsFor(r.Context(), project.PrimaryRootPath(p), out.Path).IDs
+		workerplan.PopulateBlueprintTasks(out)
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *BlueprintRoutes) HandleUpdateBlueprint(w http.ResponseWriter, r *http.Request) {
-	projectID, path, ok := s.blueprintAddress(w, r)
+	p, path, ok := s.blueprintAddress(w, r)
 	if !ok {
 		return
 	}
+	projectID := p.ID
 	var req wire.UpdateBlueprintRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -178,6 +185,7 @@ func (s *BlueprintRoutes) HandleUpdateBlueprint(w http.ResponseWriter, r *http.R
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	workerplan.PopulateBlueprintTasks(out)
 	httpio.WriteJSON(w, http.StatusOK, out)
 	if out != nil {
 		s.Workflows.Blueprints.NotifyBlueprintPathWritten(r.Context(), "", projectID, out.Path)
@@ -185,11 +193,11 @@ func (s *BlueprintRoutes) HandleUpdateBlueprint(w http.ResponseWriter, r *http.R
 }
 
 func (s *BlueprintRoutes) HandleDeleteBlueprint(w http.ResponseWriter, r *http.Request) {
-	projectID, path, ok := s.blueprintAddress(w, r)
+	p, path, ok := s.blueprintAddress(w, r)
 	if !ok {
 		return
 	}
-	if err := s.Blueprints.Delete(r.Context(), projectID, path); err != nil {
+	if err := s.Blueprints.Delete(r.Context(), p.ID, path); err != nil {
 		if errors.Is(err, blueprint.ErrNotFound) {
 			s.responses.Fail(w, wire.ApiErrorCodeBlueprintNotFound, "blueprint not found")
 			return
@@ -204,11 +212,11 @@ func (s *BlueprintRoutes) HandleDeleteBlueprint(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *BlueprintRoutes) attachCompatibleWorkflows(ctx context.Context, projectID string, rows []wire.BlueprintSummary) {
+func (s *BlueprintRoutes) attachCompatibleWorkflows(ctx context.Context, projectDir string, rows []wire.BlueprintSummary) {
 	if len(rows) == 0 {
 		return
 	}
-	manifests := s.projectBlueprintManifests(ctx, projectID)
+	manifests := s.projectBlueprintManifests(ctx, projectDir)
 	for i := range rows {
 		compat := workflowblueprints.CompatibleWorkflows(rows[i].Path, manifests)
 		rows[i].CompatibleWorkflows = compat.IDs
@@ -216,15 +224,11 @@ func (s *BlueprintRoutes) attachCompatibleWorkflows(ctx context.Context, project
 	}
 }
 
-func (s *BlueprintRoutes) compatibleWorkflowsFor(ctx context.Context, projectID, path string) workflowblueprints.Compatibility {
-	return workflowblueprints.CompatibleWorkflows(path, s.projectBlueprintManifests(ctx, projectID))
+func (s *BlueprintRoutes) compatibleWorkflowsFor(ctx context.Context, projectDir, path string) workflowblueprints.Compatibility {
+	return workflowblueprints.CompatibleWorkflows(path, s.projectBlueprintManifests(ctx, projectDir))
 }
 
-func (s *BlueprintRoutes) projectBlueprintManifests(ctx context.Context, projectID string) []workflowdef.Manifest {
-	projectDir := ""
-	if p, err := s.Projects.Get(ctx, projectID); err == nil {
-		projectDir = project.PrimaryRootPath(p)
-	}
+func (s *BlueprintRoutes) projectBlueprintManifests(ctx context.Context, projectDir string) []workflowdef.Manifest {
 	manifests, err := s.blueprintCatalogManifests(ctx, projectDir)
 	if err != nil {
 		return nil

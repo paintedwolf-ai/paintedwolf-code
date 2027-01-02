@@ -46,6 +46,93 @@ func TestSettledStreamChargesActualPreviewBytes(t *testing.T) {
 	}
 }
 
+type failingNthStateAdmission struct {
+	failAt   int
+	calls    int
+	current  int64
+	releases []int
+}
+
+func (q *failingNthStateAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {
+	q.calls++
+	idx := q.calls
+	if idx == q.failAt {
+		return nil, errors.New("settled preview quota exhausted")
+	}
+	q.current += n
+	q.releases = append(q.releases, 0)
+	slot := len(q.releases) - 1
+	return func() {
+		q.releases[slot]++
+		q.current -= n
+	}, nil
+}
+
+func TestRetainScreenedStreamPreviewReservationFailureDiscardsBlobAndReleasesOnce(t *testing.T) {
+	root := t.TempDir()
+	state := &failingNthStateAdmission{failAt: 3}
+	out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader([]byte("hello world\n")))), StreamSpillOptions{
+		Store:         blobstore.Store{Root: root},
+		ClaimID:       "preview-reserve-fail",
+		MaximumBytes:  1024,
+		PreviewBytes:  4096,
+		RetainedState: state,
+		WorkingMemory: fixtureStreamMemory{},
+		Admission:     spillAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil }),
+	})
+	if err == nil || out != nil {
+		t.Fatalf("expected error on settled preview reservation failure, got out=%+v err=%v", out, err)
+	}
+	if state.current != 0 {
+		t.Fatalf("retained state balance after failure = %d, want 0 (double-release if negative)", state.current)
+	}
+	for i, count := range state.releases {
+		if count != 1 {
+			t.Fatalf("reservation %d released %d times, want 1", i+1, count)
+		}
+	}
+	var leftover []string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr == nil && !info.IsDir() {
+			leftover = append(leftover, path)
+		}
+		return nil
+	})
+	if len(leftover) != 0 {
+		t.Fatalf("staged blob was not discarded after settled preview reservation failure: %v", leftover)
+	}
+}
+
+func TestSettledStreamTrimsPreviewBackingCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{name: "empty", data: ""},
+		{name: "short", data: "hello"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader([]byte(tc.data)))), StreamSpillOptions{
+				Store:         blobstore.Store{Root: t.TempDir()},
+				ClaimID:       "trim-preview-" + tc.name,
+				MaximumBytes:  1024,
+				PreviewBytes:  4096,
+				RetainedState: fixtureStreamMemory{},
+				WorkingMemory: fixtureStreamMemory{},
+				Admission:     spillAdmissionFunc(func(context.Context, int64) (func(), error) { return func() {}, nil }),
+			})
+			testutil.FailErr(t, "retain stream", err)
+			defer out.Close()
+			if len(out.Display.Preview) != len(tc.data) {
+				t.Fatalf("preview len = %d, want %d", len(out.Display.Preview), len(tc.data))
+			}
+			if cap(out.Display.Preview) != len(tc.data) {
+				t.Fatalf("preview cap = %d, want %d (retains 4KB backing slice)", cap(out.Display.Preview), len(tc.data))
+			}
+		})
+	}
+}
+
 func TestScreenedStreamSpillKeepsCompleteBinarySeparateFromPreview(t *testing.T) {
 	want := bytes.Repeat([]byte{'a', 0, '\r', '\n', 0xff}, 20000)
 	released := 0
@@ -123,6 +210,40 @@ func TestStreamSpillOpenRejectsShortenedReadback(t *testing.T) {
 	}
 	if mismatch.ReceivedBytes != int64(len(want)/2) || mismatch.ExpectedBytes != int64(len(want)) {
 		t.Fatalf("unexpected mismatch accounting: %+v", mismatch)
+	}
+
+	// Replace the stored body with a valid compressed frame of the exact same
+	// length but different bytes: read-back must reject by digest, and rereading
+	// the failed reader must persist the mismatch error rather than returning EOF.
+	altered := append([]byte(nil), want...)
+	altered[len(altered)/2] ^= 0xff
+	alteredSum := sha256.Sum256(altered)
+	var sameLen bytes.Buffer
+	testutil.FailErr(t, "compress same-length altered body", zstdcodec.CompressTo(&sameLen, bytes.NewReader(altered)))
+	testutil.FailErr(t, "overwrite stored body with same-length altered frame", os.WriteFile(filepath.Join(root, out.Blob.Rel), sameLen.Bytes(), 0o600))
+
+	reader, err = out.Open(t.Context())
+	testutil.FailErr(t, "open same-length altered stream", err)
+	_, err = io.ReadAll(reader)
+	var sameLenMismatch *StreamReadbackMismatchError
+	if err == nil || !errors.As(err, &sameLenMismatch) {
+		_ = reader.Close()
+		t.Fatalf("same-length altered read-back delivered as complete: err=%v", err)
+	}
+	if sameLenMismatch.ReceivedBytes != int64(len(want)) || sameLenMismatch.ExpectedBytes != int64(len(want)) {
+		_ = reader.Close()
+		t.Fatalf("same-length mismatch lengths = (%d, %d), want (%d, %d)", sameLenMismatch.ReceivedBytes, sameLenMismatch.ExpectedBytes, len(want), len(want))
+	}
+	if sameLenMismatch.ExpectedSHA256 != out.EmittedSHA256 || sameLenMismatch.ReceivedSHA256 != hex.EncodeToString(alteredSum[:]) {
+		_ = reader.Close()
+		t.Fatalf("same-length mismatch digests = %+v, want expected=%s received=%s", sameLenMismatch, out.EmittedSHA256, hex.EncodeToString(alteredSum[:]))
+	}
+	var rereadBuf [1]byte
+	_, rereadErr := reader.Read(rereadBuf[:])
+	testutil.FailErr(t, "close same-length altered stream", reader.Close())
+	var rereadMismatch *StreamReadbackMismatchError
+	if rereadErr == nil || !errors.As(rereadErr, &rereadMismatch) {
+		t.Fatalf("reread after mismatch did not persist error: %v", rereadErr)
 	}
 }
 

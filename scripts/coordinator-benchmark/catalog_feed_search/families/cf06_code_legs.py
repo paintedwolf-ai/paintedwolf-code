@@ -10,7 +10,7 @@ import time
 import uuid
 
 from ..checker import ProductSearchAnswer, ScopedSearchHit, check_search
-from ..checker_types import Verdict
+from ..checker_types import Verdict, evaluate_omissions
 from ..driver_sidecar import SidecarDriver
 from ..generators import TreeEntrySpec, TreeGenOptions, TreeSpec, generate_tree_spec, materialize_tree
 from ..queries import S01_QUERY_FORMS, CodeQuerySpec, generate_s01_query
@@ -307,10 +307,23 @@ def run_s02_sidecar(
         skipped = sorted(ref_files - prod_files)
         if not skipped:
             summary.record_pass()
-        elif prod.declared_gaps:
-            summary.record_verdict(Verdict.PASS_DECLARED_GAP, tuple(g.reason for g in prod.declared_gaps))
         else:
-            summary.record_fail({"instance": idx, "pattern": q.pattern, "skipped_files": skipped[:5]})
+            omission = evaluate_omissions(
+                domain="search",
+                missing_items=[(rid, "code", p, f"{rid}:code:{p}") for p in skipped],
+                declared_gaps=prod.declared_gaps,
+            )
+            if omission.verdict == Verdict.PASS_DECLARED_GAP:
+                summary.record_verdict(Verdict.PASS_DECLARED_GAP, omission.accounted_gaps)
+            else:
+                summary.record_fail(
+                    {
+                        "instance": idx,
+                        "pattern": q.pattern,
+                        "skipped_files": skipped[:5],
+                        "declared_gaps": [g.reason for g in prod.declared_gaps],
+                    }
+                )
 
     # 3 hand-written S02 edges.
     edir = work_root / "s02_edges"
@@ -337,7 +350,7 @@ def run_s02_sidecar(
         wait_for_catalog_ready(driver, pid)
         disk_before_bytes = draft_file.read_bytes()
         opened_resp = driver._transport.request(  # noqa: SLF001
-            f"/v1/projects/{pid}/editor-documents",
+            f"/v1/projects/{pid}/editor-documents?checkout_target=project",
             editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver"),
             method="POST",
         )
@@ -354,7 +367,7 @@ def run_s02_sidecar(
         )
         # Documented idempotent open/read route (`POST /v1/projects/{id}/editor-documents`, Decision 063).
         reread_resp = driver._transport.request(  # noqa: SLF001
-            f"/v1/projects/{pid}/editor-documents",
+            f"/v1/projects/{pid}/editor-documents?checkout_target=project",
             editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver-reader"),
             method="POST",
         )
@@ -486,6 +499,8 @@ def run_s03_sidecar(
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(path)
 
+    writer_errors: list[str] = []
+
     def _writer() -> None:
         idx = 1
         while not stop_event.is_set():
@@ -501,8 +516,10 @@ def run_s03_sidecar(
                     else:
                         current_moving.discard(fname)
                     version_history.append(frozenset(current_moving))
-            except OSError:
-                pass
+            except OSError as exc:
+                with state_lock:
+                    if len(writer_errors) < 10:
+                        writer_errors.append(f"{fname}: {exc}")
             idx += 1
             time.sleep(0.015)
 
@@ -511,6 +528,8 @@ def run_s03_sidecar(
     freshness_reasons = frozenset(
         {"catalog_refreshing", "catalog_incomplete", "catalog_warming", "stale_inventory", "time_budget", "index_warming"}
     )
+    with state_lock:
+        ver_start_overall = len(version_history) - 1
     try:
         q_stable = CodeQuerySpec(form="literal", pattern="base_alpha")
         q_moving = CodeQuerySpec(form="literal", pattern="moving_token")
@@ -593,6 +612,25 @@ def run_s03_sidecar(
     finally:
         stop_event.set()
         writer_thread.join(timeout=2.0)
+
+    with state_lock:
+        ver_end_overall = len(version_history) - 1
+        captured_writer_errors = list(writer_errors)
+    if captured_writer_errors or ver_end_overall <= ver_start_overall:
+        reason = (
+            f"writer errors during S03: {captured_writer_errors[:3]}"
+            if captured_writer_errors
+            else "no atomic file changes observed during S03 searches"
+        )
+        summary.record_edge(
+            False,
+            {
+                "edge": "s03_writer_active",
+                "reason": reason,
+                "writer_errors": captured_writer_errors[:5],
+                "version_delta": ver_end_overall - ver_start_overall,
+            },
+        )
 
     # 2 hand-written S03 edges.
     e_file = cdir / "s03_edge_new.txt"

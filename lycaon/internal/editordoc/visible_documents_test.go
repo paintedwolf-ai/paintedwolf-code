@@ -1,10 +1,16 @@
 package editordoc
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -69,9 +75,37 @@ func TestVisibleDocumentsTakeNoSelectionFromAnotherWindowOrPerson(t *testing.T) 
 }
 
 func TestVisibleDocumentsSkipDocumentsOutsideTheProject(t *testing.T) {
-	f := newExternalFixture(t, map[string]string{"a.txt": "a\n"})
-	f.open(t, "a.txt")
-	if got := visible(t, f, uuid.NewString(), EditorShown{ClientID: "window:main", DocumentID: uuid.NewString()}); len(got) != 0 {
-		t.Fatalf("unknown document reported: %+v", got)
+	f := newExternalFixture(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"})
+	a, b := f.open(t, "a.txt"), f.open(t, "b.txt")
+
+	// Open a real document in a second project on the same trunk branch.
+	otherProjectID, otherRootID := uuid.NewString(), uuid.NewString()
+	otherRoot := t.TempDir()
+	testutil.FailErr(t, "write foreign project file", os.WriteFile(filepath.Join(otherRoot, "foreign.txt"), []byte("foreign\n"), 0o600))
+	testdbseed.InsertProjectRootWithID(t, f.store.db, otherProjectID, otherRootID, otherRoot)
+	otherProject := &project.Project{
+		ID:    otherProjectID,
+		Roots: []project.Root{{ID: otherRootID, ProjectID: otherProjectID, Path: otherRoot, IsPrimary: true}},
+	}
+	inOtherProject, err := f.service.Open(t.Context(), otherProject, "foreign.txt", otherRootID, "", "window:main", nil)
+	testutil.FailErr(t, "open document in second project", err)
+
+	// Open a real document in the same project on a different worktree branch.
+	wtRoot := t.TempDir()
+	testutil.FailErr(t, "write worktree file", os.WriteFile(filepath.Join(wtRoot, "a.txt"), []byte("worktree\n"), 0o600))
+	wtProject := withRootRefs(f.project, []projectroot.RootRef{{ID: f.rootID, Path: wtRoot}})
+	wtProject.SourceBranch = sourcebranch.ForWorktree(uuid.NewString())
+	onOtherBranch, err := f.service.Open(t.Context(), wtProject, "a.txt", f.rootID, "", "window:main", nil)
+	testutil.FailErr(t, "open document on other branch", err)
+
+	got := visible(t, f, uuid.NewString(),
+		EditorShown{ClientID: "window:main", DocumentID: b.ID},
+		EditorShown{ClientID: "window:main", DocumentID: inOtherProject.ID},
+		EditorShown{ClientID: "window:main", DocumentID: onOtherBranch.ID},
+		EditorShown{ClientID: "window:main", DocumentID: uuid.NewString()},
+		EditorShown{ClientID: "window:main", DocumentID: a.ID},
+	)
+	if len(got) != 2 || got[0].Path != "b.txt" || got[0].FileID != b.FileID || got[1].Path != "a.txt" || got[1].FileID != a.FileID {
+		t.Fatalf("visible documents = %+v; want only same-project trunk controls [b.txt, a.txt]", got)
 	}
 }

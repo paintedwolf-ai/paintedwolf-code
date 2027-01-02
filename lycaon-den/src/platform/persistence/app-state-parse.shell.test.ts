@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseAppState } from "./app-state-parse.ts";
+import { cachedToProject } from "../../store/boot-cache-model.ts";
+import { createProjectsStore } from "../../store/projects-store.ts";
+import { isLoaded } from "../../store/load-state.ts";
+import { promotionStatusView } from "../../components/nav/project-promotion.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import {
   LIST_PANE_HEIGHT_MIN_PX,
   LIST_PANE_WIDTH_MAX_PX,
@@ -100,6 +105,57 @@ describe("parseAppState layout", () => {
       ],
     });
     expect(state.cachedProjects?.[0]?.id).toBe("p1");
+    expect(state.cachedProjects?.[0]?.name).toBe("Demo");
+  });
+
+  it("normalizes non-string cached project names to null so callers can trim safely", () => {
+    const baseRoot = {
+      id: "r1",
+      path: "/tmp/p",
+      label: "p",
+      is_primary: true,
+      added_at: "2025-01-01T00:00:00Z",
+      kind: "attached",
+    };
+    const state = parseAppState({
+      version: 1,
+      recents: [],
+      cachedProjects: [
+        {
+          id: "p-num",
+          name: 42,
+          roots: [baseRoot],
+          outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+          roots_generation: 0,
+          session_count: 1,
+          starred: false,
+          is_draft: false,
+          promotion: null,
+          last_opened_at: "2025-01-01T00:00:00Z",
+          created_at: "2025-01-01T00:00:00Z",
+        },
+        {
+          id: "p-obj",
+          name: { label: "bad" },
+          roots: [baseRoot],
+          outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+          roots_generation: 0,
+          session_count: 1,
+          starred: false,
+          is_draft: false,
+          promotion: null,
+          last_opened_at: "2025-01-01T00:00:00Z",
+          created_at: "2025-01-01T00:00:00Z",
+        },
+      ],
+    });
+    expect(state.cachedProjects?.map((p) => [p.id, p.name])).toEqual([
+      ["p-num", null],
+      ["p-obj", null],
+    ]);
+    for (const p of state.cachedProjects ?? []) {
+      expect(p.name?.trim() ?? "").toBe("");
+    }
   });
 
   it("rejects incomplete cached project summaries", () => {
@@ -184,6 +240,126 @@ describe("parseAppState layout", () => {
       ],
     });
     expect(state.cachedProjects?.[0]?.roots).toEqual([]);
+  });
+
+  it("validates optional cached promotion recovery_code and waiting_for strings across parser, presentation, and failed list refresh", async () => {
+    const baseRow = (id: string, promotion: unknown) => ({
+      id,
+      name: id,
+      roots: [
+        {
+          id: `${id}-r1`,
+          path: `/tmp/${id}`,
+          label: id,
+          kind: "draft",
+          is_primary: true,
+          added_at: "2025-01-01T00:00:00Z",
+        },
+      ],
+      outside_root_id: "0e5f1c2a-6b7d-4e8f-9a0b-1c2d3e4f5a6b",
+      roots_generation: 1,
+      session_count: 1,
+      starred: false,
+      is_draft: true,
+      promotion,
+      last_opened_at: "2025-01-01T00:00:00Z",
+      created_at: "2025-01-01T00:00:00Z",
+    });
+
+    const nonCoercible = Object.create(null) as Record<string, unknown>;
+    const raw = {
+      version: 1,
+      recents: [],
+      cachedProjects: [
+        baseRow("valid-stop", {
+          destination_path: "/dest/stop",
+          init_git: false,
+          phase: "staged",
+          recovery_code: "step_failed",
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("valid-wait", {
+          destination_path: "/dest/wait",
+          init_git: true,
+          phase: "queued",
+          waiting_for: "chat",
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("valid-omitted", {
+          destination_path: "/dest/omitted",
+          init_git: false,
+          phase: "installed",
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("array-recovery", {
+          destination_path: "/dest/arr-r",
+          init_git: false,
+          phase: "staged",
+          recovery_code: ["step_failed"],
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("array-wait", {
+          destination_path: "/dest/arr-w",
+          init_git: false,
+          phase: "queued",
+          waiting_for: ["chat"],
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("noncoercible-recovery", {
+          destination_path: "/dest/obj-r",
+          init_git: false,
+          phase: "staged",
+          recovery_code: nonCoercible,
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+        baseRow("noncoercible-wait", {
+          destination_path: "/dest/obj-w",
+          init_git: false,
+          phase: "queued",
+          waiting_for: nonCoercible,
+          updated_at: "2025-01-01T00:00:00Z",
+        }),
+      ],
+    };
+
+    const parsed = parseAppState(raw);
+    const byId = new Map((parsed.cachedProjects ?? []).map((p) => [p.id, p]));
+    expect(byId.size).toBe(7);
+
+    // Valid controls and omitted optional fields pass through parser and presentation.
+    expect(promotionStatusView(cachedToProject(byId.get("valid-stop")!).promotion)).toMatchObject({
+      kind: "stopped",
+      canCancel: true,
+    });
+    expect(promotionStatusView(cachedToProject(byId.get("valid-wait")!).promotion)).toMatchObject({
+      kind: "waiting",
+      canCancel: true,
+    });
+    expect(promotionStatusView(cachedToProject(byId.get("valid-omitted")!).promotion)).toMatchObject({
+      kind: "saving",
+    });
+
+    // Array coercion and noncoercible object cases are nulled without throwing or dropping usable projects.
+    for (const badId of ["array-recovery", "array-wait", "noncoercible-recovery", "noncoercible-wait"]) {
+      expect(byId.get(badId)?.promotion).toBeNull();
+      expect(promotionStatusView(cachedToProject(byId.get(badId)!).promotion)).toBeNull();
+    }
+
+    // Seeding a store and failing list refresh keeps registry unsettled and prevents stale malformed action eligibility.
+    const listProjects = vi.fn(async () => {
+      throw new Error("host unreachable");
+    });
+    const client = stubClient({ listProjects });
+    const store = createProjectsStore(() => client, { onProjectEvent: () => () => {} });
+    store.seedFromSnapshot(parsed.cachedProjects ?? []);
+    await expect(store.refresh(client)).rejects.toThrow("host unreachable");
+    expect(isLoaded(store.state.registry)).toBe(false);
+    expect(store.byId("array-recovery")?.promotion).toBeNull();
+    expect(promotionStatusView(store.byId("array-recovery")?.promotion)).toBeNull();
+    expect(promotionStatusView(store.byId("valid-wait")?.promotion)).toMatchObject({
+      kind: "waiting",
+      canCancel: true,
+    });
   });
 
   it("preserves transcript row height sessions", () => {

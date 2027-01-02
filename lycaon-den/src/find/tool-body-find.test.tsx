@@ -18,8 +18,13 @@ import { registerOpenFilesSurfaceSink, resetOpenFilesSurfaceForTests } from "../
 import { ToolPartShell } from "../components/tool/ToolPartShell.tsx";
 import { ToolPartCard } from "../components/tool/ToolPartCard.tsx";
 import { ActivitySpanCard } from "../components/tool/ActivitySpanCard.tsx";
+import { WorkerTranscriptList } from "../components/transcript/WorkerTranscriptList.tsx";
 import type { ToolPartView } from "../chat/tool/tool-part-model.ts";
-import type { ActivitySpanEntry } from "../chat/transcript/projection/transcript-item-model.ts";
+import type {
+  ActivitySpanEntry,
+  DisplayTranscriptItem,
+} from "../chat/transcript/projection/transcript-item-model.ts";
+import { buildCanonicalArtifactPlacement } from "../chat/visual/visual-artifact-canonical.ts";
 import { clearTranscriptEntryMemory } from "../chat/transcript/presentation/transcript-entry.ts";
 import { setLycaonClientForTest } from "../platform/connection/app-connection.ts";
 import { stubClient } from "../test/client-fixture.ts";
@@ -252,30 +257,93 @@ describe("tool body find + collapsed reveal", () => {
         ],
       };
       const entries: ActivitySpanEntry[] = [{ kind: "tool", part: foldedLead }];
+      let scroller: HTMLDivElement | undefined;
 
-      render(() => (
-        <FindRoot>
-          <ActivitySpanCard
-            label="read"
-            entries={entries}
-            sessionId="s-fold"
-            entryKey={`fold-${layout}`}
-            renderToolEntry={(toolPart) => (
-              <ToolPartCard part={toolPart()} sessionId="s-fold" projectId="proj-1" />
-            )}
-          />
-        </FindRoot>
-      ));
-
-      const span = (await screen.findByTestId("activity-span-card")) as HTMLElement;
-      expect(isDisclosureOpen(span)).toBe(false);
-      expect(screen.queryAllByTestId("action-card")).toHaveLength(0);
+      if (layout === "worker") {
+        const filler: DisplayTranscriptItem[] = Array.from({ length: 65 }, (_, index) => ({
+          kind: "assistant",
+          key: `worker-filler-${index}`,
+          text: `filler step ${index}`,
+        }));
+        const items: DisplayTranscriptItem[] = [
+          ...filler,
+          {
+            kind: "activity_group",
+            key: "fold-worker",
+            sectionOrder: ["activities"],
+            approvals: [],
+            folds: [],
+            headline: "read",
+            entries,
+            anchorMessageId: "m-lead",
+          },
+        ];
+        render(() => (
+          <FindRoot>
+            <div
+              style={{ "overflow-y": "auto", height: "400px" }}
+              ref={(el) => {
+                scroller = el;
+                Object.defineProperty(el, "clientHeight", { configurable: true, value: 400 });
+                Object.defineProperty(el, "clientWidth", { configurable: true, value: 640 });
+                Object.defineProperty(el, "scrollHeight", { configurable: true, value: items.length * 120 });
+                el.scrollTo = ((options?: ScrollToOptions | number, y?: number) => {
+                  const top =
+                    typeof options === "number" ? (y ?? 0) : (options?.top ?? el.scrollTop);
+                  el.scrollTop = top;
+                  el.dispatchEvent(new Event("scroll"));
+                }) as typeof el.scrollTo;
+              }}
+            >
+              <WorkerTranscriptList
+                items={items}
+                artifactPlacements={() => buildCanonicalArtifactPlacement([])}
+                sessionId="s-fold"
+                projectId="proj-1"
+                seamForItem={() => undefined}
+                messages={[]}
+                messageById={() => new Map()}
+                reviewTurns={() => new Map()}
+                exploreContext={{}}
+                visibleTurnActive={false}
+              />
+            </div>
+          </FindRoot>
+        ));
+        expect(document.querySelector('[data-worker-item-key="fold-worker"]')).toBeNull();
+        expect(screen.queryByTestId("activity-span-card")).toBeNull();
+      } else {
+        render(() => (
+          <FindRoot>
+            <ActivitySpanCard
+              label="read"
+              entries={entries}
+              sessionId="s-fold"
+              entryKey="fold-chat"
+              renderToolEntry={(toolPart) => (
+                <ToolPartCard part={toolPart()} sessionId="s-fold" projectId="proj-1" />
+              )}
+            />
+          </FindRoot>
+        ));
+        const initialSpan = (await screen.findByTestId("activity-span-card")) as HTMLElement;
+        expect(isDisclosureOpen(initialSpan)).toBe(false);
+        expect(screen.queryAllByTestId("action-card")).toHaveLength(0);
+      }
 
       openFind();
       setFindQuery("RETAINED_FOLD_NEEDLE");
       await waitFor(() => expect(findController.matches()).toHaveLength(1), { timeout: 2000 });
       expect(searchChatContent).toHaveBeenCalledTimes(1);
 
+      if (layout === "worker") {
+        await waitFor(() => expect(scroller?.scrollTop ?? 0).toBeGreaterThan(0));
+        await waitFor(() =>
+          expect(document.querySelector('[data-worker-item-key="fold-worker"]')).not.toBeNull(),
+        );
+      }
+
+      const span = (await screen.findByTestId("activity-span-card")) as HTMLElement;
       await waitFor(() => expect(isDisclosureOpen(span)).toBe(true));
       const card = screen.getByTestId("action-card");
       await waitFor(() => expect(isDisclosureOpen(card)).toBe(true));

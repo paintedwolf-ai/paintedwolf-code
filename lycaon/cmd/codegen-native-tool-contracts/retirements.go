@@ -7,6 +7,8 @@ import (
 	"os"
 	"sort"
 	"strconv"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // toolRetirement is one tools entry of the retirement catalog: a successor
@@ -44,7 +46,7 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 			Tools map[string]toolRetirement `json:"tools"`
 		} `json:"vocabularies"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := releasecontract.DecodeUniqueJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode retirements: %w", err)
 	}
 	for name, retirement := range doc.Vocabularies.Tools {

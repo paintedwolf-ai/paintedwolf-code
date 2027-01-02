@@ -79,6 +79,28 @@ describe("FileSummaryDrawer", () => {
     registerNoticePublisher(null);
   });
 
+  it("asks for the summary in the selected checkout", async () => {
+    const getFileBriefing = vi.fn().mockRejectedValue(new LycaonApiError("missing", 404, "file_briefing_not_found"));
+    const requestFileBriefing = vi.fn().mockResolvedValue(response);
+    const checkout = { worktreeId: "wt-1" };
+    render(() => (
+      <FileSummaryDrawer
+        projectId="p1"
+        client={stubClient({ getFileBriefing, requestFileBriefing })}
+        selection={{ ...currentSelection, target: { ...currentSelection.target, checkout, workspace_id: "ws-1" } }}
+        onOpenLocation={() => {}}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("file-summary-toggle"));
+    await waitFor(() => expect(requestFileBriefing).toHaveBeenCalledTimes(1));
+    for (const request of [getFileBriefing, requestFileBriefing]) {
+      const [, body, , target] = request.mock.calls[0]!;
+      expect(target).toEqual(checkout);
+      expect(body).not.toHaveProperty("workspace_id");
+      expect(body).not.toHaveProperty("checkout");
+    }
+  });
+
   it("does no summary work until the user opens it", async () => {
     const getFileBriefing = vi.fn().mockRejectedValue(
       new LycaonApiError("missing", 404, "file_briefing_not_found"),

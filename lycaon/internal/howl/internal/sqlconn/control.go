@@ -14,12 +14,13 @@ import (
 )
 
 const (
-	MaxSQL            = hardening.MaxSQL
-	MaxValue          = hardening.MaxValue
-	MaxTicks          = hardening.MaxTicks // Calls of the driver's progress hook.
-	MaxAttached       = hardening.MaxAttached
-	StorageDeadline   = hardening.StorageDeadline
-	StatementDeadline = hardening.StatementDeadline
+	MaxSQL              = hardening.MaxSQL
+	MaxValue            = hardening.MaxValue
+	MaxTicks            = hardening.MaxTicks // Calls of the driver's progress hook.
+	MaxAttached         = hardening.MaxAttached
+	StorageDeadline     = hardening.StorageDeadline
+	StatementDeadline   = hardening.StatementDeadline
+	PreparationDeadline = hardening.PreparationDeadline
 )
 
 // Control is used only while inside Conn.Raw. It requires the staged driver.
@@ -102,15 +103,17 @@ func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Du
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
 		// A limit names why the work stopped, and so does a caller that left
-		// first. A finished statement keeps its result, and a caller that left
-		// after a statement's own error does not overwrite it.
-		if err != nil {
+		// first: the cause keeps which of the two ended the statement. A later
+		// limit or caller overwrites neither a result nor a statement's own error.
+		if err != nil && interrupted(err) {
 			if spent.Load() >= ticks {
 				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
-			} else if e := ctx.Err(); e != nil && interrupted(err) {
+			} else if lim := sc.expiredLimit(); lim != nil && errors.Is(context.Cause(limited), lim) {
+				err = errors.Join(lim, err)
+			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
-			} else if sc.timedOut() && ctx.Err() == nil {
-				err = errors.Join(&hardening.Limit{Time: limit}, err)
+			} else if lim := sc.expiredLimit(); lim != nil {
+				err = errors.Join(lim, err)
 			}
 		}
 		if clearErr != nil {
@@ -154,7 +157,13 @@ func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
 			return errors.New("managed SQLite driver unavailable")
 		}
 		content, err = s.Serialize()
-		return err
+		if err != nil {
+			return err
+		}
+		if len(content) == 0 {
+			return errors.New("sqlite serialize returned empty database")
+		}
+		return nil
 	})
 	return content, err
 }

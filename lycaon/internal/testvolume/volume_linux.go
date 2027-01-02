@@ -42,6 +42,8 @@ func sharedVolume(t *testing.T, kind Kind) (*Volume, bool) {
 
 func sweepStrays() {}
 
+func closeShared() {}
+
 func reflinkVolume(t *testing.T) *Volume {
 	t.Helper()
 	dir := strings.TrimSpace(os.Getenv(ReflinkVolumeEnv))

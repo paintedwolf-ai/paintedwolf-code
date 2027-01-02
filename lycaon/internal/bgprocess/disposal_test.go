@@ -320,3 +320,94 @@ func TestDisposeProjectCanceledWaitRetainsPhysicalDrain(t *testing.T) {
 		t.Fatal("project drain settled the wrong job set")
 	}
 }
+
+func TestBeginSessionDeletionSeesAdmittedCommandBeforeProjectIndex(t *testing.T) {
+	reg := NewRegistry(Config{}, Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+
+	proc := &Process{
+		Handle:              "admitted-unindexed",
+		SessionID:           "chat-admit",
+		RootSessionID:       "chat-admit",
+		ProjectID:           "proj-admit",
+		running:             true,
+		mode:                JobModeBackground,
+		kind:                processKindProgram,
+		processRuntimeState: processRuntimeState{done: make(chan struct{})},
+		processIOState:      processIOState{buffer: reg.Output.newBuffer("chat-admit")},
+	}
+	t.Cleanup(func() {
+		reg.jobs.mu.Lock()
+		proc.running = false
+		close(proc.done)
+		reg.jobs.mu.Unlock()
+	})
+	testutil.FailErr(t, "place admitted process", reg.jobs.place(proc, "", func() error { return nil }))
+
+	release, err := reg.BeginSessionDeletion([]string{"chat-admit"}, true, nil)
+	if !errors.Is(err, ErrSessionBackgroundChanged) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("BeginSessionDeletion before project index error = %v, want ErrSessionBackgroundChanged", err)
+	}
+}
+
+func TestWithDefaultCloseTimeoutBoundsOnlyUnboundedContexts(t *testing.T) {
+	t.Run("no_deadline_bounded", func(t *testing.T) {
+		before := time.Now()
+		ctx, cancel := withDefaultCloseTimeout(context.Background())
+		defer cancel()
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("unbounded context was not given a default close deadline")
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 || deadline.After(before.Add(processCloseTimeout+time.Second)) {
+			t.Fatalf("default close deadline = %v (remaining %v), want within %v", deadline, remaining, processCloseTimeout)
+		}
+	})
+
+	t.Run("longer_caller_deadline_preserved", func(t *testing.T) {
+		want := time.Now().Add(processCloseTimeout + time.Minute)
+		parent, parentCancel := context.WithDeadline(context.Background(), want)
+		defer parentCancel()
+		ctx, cancel := withDefaultCloseTimeout(parent)
+		defer cancel()
+		got, ok := ctx.Deadline()
+		if !ok || !got.Equal(want) {
+			t.Fatalf("caller deadline = %v (ok=%v), want preserved %v", got, ok, want)
+		}
+	})
+}
+
+// A stopped host cannot answer the watch query that a dropped job asks for.
+func TestDroppedJobsReachOutputWatchesOnlyWhileTheHostRuns(t *testing.T) {
+	for name, want := range map[string]int64{"running": 1, "stopped": 0} {
+		t.Run(name, func(t *testing.T) {
+			registry := NewRegistry(Config{}, Hooks{})
+			t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+			host, stop := context.WithCancel(t.Context())
+			defer stop()
+			var dropped atomic.Int64
+			registry.Output.SetWatchOutputHook(host, func(ctx context.Context, _, _ string) {
+				if ctx == host {
+					dropped.Add(1)
+				}
+			})
+			job := startControlledDrainJob(t, registry, "owned", "project")
+			proc, err := registry.jobs.lookup("owned", job.handle)
+			testutil.FailErr(t, "resolve job", err)
+			job.release()
+			registry.Lifecycle.killProcess(proc, TerminationStoppedByUser)
+			awaitDrainSignal(t, "job exit", proc.done)
+			if name == "stopped" {
+				stop()
+			}
+			testutil.FailErr(t, "close jobs", registry.Lifecycle.Close(t.Context()))
+			if got := dropped.Load(); got != want {
+				t.Fatalf("dropped jobs reported = %d, want %d", got, want)
+			}
+		})
+	}
+}

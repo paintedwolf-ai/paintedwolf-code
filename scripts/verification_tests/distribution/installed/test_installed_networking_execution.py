@@ -109,15 +109,23 @@ class NetworkingProxyDriverTests(unittest.TestCase):
         self.assertEqual(out["status"], "passed")
         self.assertEqual(out["observations"]["phase_3_direct"]["stdout"], "direct")
 
-        # Broken-app negative control: stale port after reconfig -> failed
+        # Broken-app negative control: phase 1 succeeds, phase 2 keeps stale
+        # port A, and disable returns direct -> failed specifically at phase 2.
+        stale_gs = _FakeGSettings()
         seen_port = {}
 
         def stale_port(pw_bin, url, env):
+            mode = stale_gs.settings.get(("org.gnome.system.proxy", "mode"))
+            if mode == "'none'":
+                return {"exit_code": 0, "stdout": "direct", "stderr": ""}
             if "p" not in seen_port:
-                seen_port["p"] = gs.settings.get(("org.gnome.system.proxy.https", "port"))
+                seen_port["p"] = stale_gs.settings.get(("org.gnome.system.proxy.https", "port"))
             return {"exit_code": 0, "stdout": f"http://127.0.0.1:{seen_port['p']}", "stderr": ""}
 
-        self.assertEqual(self._exec("configuration-change", run_proxy=stale_port, gsettings=_FakeGSettings())["status"], "failed")
+        stale_out = self._exec("configuration-change", run_proxy=stale_port, gsettings=stale_gs)
+        self.assertEqual(stale_out["status"], "failed")
+        self.assertIn("phase_1_port_a", stale_out["observations"])
+        self.assertIn("phase_2_port_b", stale_out["observations"])
 
     # 4. networking/gnome-and-kde-proxy
     def test_gnome_and_kde_proxy_honest_partial_and_full_pass_and_negative_controls(self):

@@ -164,6 +164,11 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 	})
 	testutil.FailErr(t, "warm names.go", err)
 
+	failLiveSearch := func(_ context.Context, q projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		t.Fatalf("warm indexed lookup unexpectedly fell back to live discovery: %+v", q)
+		return nil, projectsource.DeclarationCoverage{}, nil
+	}
+
 	indexedRes, err := Run(ctx, p, Request{
 		Query: "cfg",
 		IndexedDeclarations: func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]IndexedDeclaration, bool, error) {
@@ -188,7 +193,7 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 			}
 			return out, true, nil
 		},
-	}, testDeclarationSearch)
+	}, failLiveSearch)
 	testutil.FailErr(t, "indexed names.go", err)
 
 	if !reflect.DeepEqual(symbolNames(indexedRes.Symbols), symbolNames(coldRes.Symbols)) {
@@ -201,6 +206,63 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 		if indexedRes.Symbols[i].Signature != coldRes.Symbols[i].Signature {
 			t.Fatalf("signature mismatch at %d: %q vs %q", i, indexedRes.Symbols[i].Signature, coldRes.Symbols[i].Signature)
 		}
+	}
+
+	// 3) Separate-file abbreviation parity: an exact match in a.go suppresses
+	// hump-only matches in hump.go identically whether the index is cold or warm.
+	pSep := symbolSearchFixture(t, map[string]string{
+		"a.go":    "package p\n\nfunc Cfg() {}\n",
+		"hump.go": "package p\n\nfunc CacheFileGroup() {}\n",
+	})
+	coldSep, err := Run(ctx, pSep, Request{
+		Query:            "cfg",
+		Wall:             testSymbolWall,
+		AbbreviationWall: testSymbolWall,
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "cold separate-file exact", err)
+
+	catSep := watchedCatalog(t, pSep.Roots[0].Path)
+	catSepRoot := sourcecatalog.Root{ID: pSep.Roots[0].ID, Path: pSep.Roots[0].Path}
+	_, err = catSep.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: pSep.ID,
+		Root:      catSepRoot,
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "warm separate-file catalog", err)
+
+	warmSep, err := Run(ctx, pSep, Request{
+		Query: "cfg",
+		IndexedDeclarations: func(ctx context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+			res, err := catSep.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+				ProjectID: pSep.ID,
+				Root:      catSepRoot,
+				Extractor: ext,
+				WarmOnly:  true,
+			})
+			if err != nil || res.Incomplete {
+				return nil, false, err
+			}
+			out := make([]IndexedDeclaration, 0, len(res.Rows))
+			for _, r := range res.Rows {
+				out = append(out, IndexedDeclaration{
+					RootID: catSepRoot.ID,
+					Path:   r.Path,
+					Line:   r.Line,
+					Name:   r.Name,
+					Kind:   projectsource.SourceSymbolKind(r.Kind),
+				})
+			}
+			return out, true, nil
+		},
+	}, failLiveSearch)
+	testutil.FailErr(t, "warm separate-file exact", err)
+
+	wantSep := []string{"Cfg function a.go:3"}
+	if got := symbolNames(coldSep.Symbols); !reflect.DeepEqual(got, wantSep) {
+		t.Fatalf("cold separate-file symbols = %v, want %v", got, wantSep)
+	}
+	if got := symbolNames(warmSep.Symbols); !reflect.DeepEqual(got, wantSep) {
+		t.Fatalf("warm separate-file symbols = %v, want %v (must not depend on warm cache)", got, wantSep)
 	}
 }
 
@@ -269,18 +331,32 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 	}
 
 	// 4. Same-line rename Foo -> FooBar before watcher delivery: whole-identifier
-	// check must reject cached "Foo" and fall back to live outline ("FooBar").
-	testutil.FailErr(t, "rename Foo->FooBar", os.WriteFile(filepath.Join(root.Path, "a.go"), []byte("package main\n\nfunc FooBar() {}\n"), 0o600))
+	// check must reject cached "Foo" and fall back to live outline so fresh matches
+	// ("FooBar", "FooTwo") are still returned.
+	testutil.FailErr(t, "rename Foo->FooBar", os.WriteFile(filepath.Join(root.Path, "a.go"), []byte("package main\n\nfunc FooBar() {}\nfunc FooTwo() {}\n"), 0o600))
 	renameRes, err := Run(context.Background(), p, Request{
+		Query:               "Foo",
+		IndexedDeclarations: liveLookup,
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "same-line rename fallback", err)
+	gotRenameNames := make(map[string]bool, len(renameRes.Symbols))
+	for _, s := range renameRes.Symbols {
+		gotRenameNames[s.Name] = true
+		if s.Name == "Foo" {
+			t.Fatalf("stale Foo served after same-line rename to FooBar: %+v", renameRes.Symbols)
+		}
+	}
+	if !gotRenameNames["FooBar"] || !gotRenameNames["FooTwo"] {
+		t.Fatalf("expected fresh matches FooBar and FooTwo after stale fallback, got %+v", renameRes.Symbols)
+	}
+	exactRenameRes, err := Run(context.Background(), p, Request{
 		Query:               "Foo",
 		Exact:               true,
 		IndexedDeclarations: liveLookup,
 	}, testDeclarationSearch)
-	testutil.FailErr(t, "same-line rename fallback", err)
-	for _, s := range renameRes.Symbols {
-		if s.Name == "Foo" {
-			t.Fatalf("stale Foo served after same-line rename to FooBar: %+v", renameRes.Symbols)
-		}
+	testutil.FailErr(t, "same-line exact rename fallback", err)
+	if len(exactRenameRes.Symbols) != 0 {
+		t.Fatalf("stale exact Foo served after rename to FooBar: %+v", exactRenameRes.Symbols)
 	}
 
 	// 5. Zero-byte live overwrite before watcher delivery: must NOT bypass

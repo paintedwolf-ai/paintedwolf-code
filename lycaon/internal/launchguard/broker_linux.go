@@ -4,6 +4,7 @@ package launchguard
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,10 @@ type brokerCall struct {
 	abandoned bool
 }
 
+// errProgramNotFound distinguishes a missing executable (or absent PATH entry)
+// from other ENOENT failures such as a missing working directory.
+var errProgramNotFound = errors.New("broker program not found")
+
 // startBrokered forks the requested program with the request's streams and
 // extra descriptors.
 func startBrokered(request launchbroker.Request, fds []int) (int, error) {
@@ -63,7 +68,16 @@ func startBrokered(request launchbroker.Request, fds []int) (int, error) {
 		Sys:   &syscall.SysProcAttr{Setsid: true, Setctty: request.Terminal, Ctty: 0},
 	}
 	// #nosec G204 -- the broker intentionally executes the validated host-program request without a shell.
-	return syscall.ForkExec(path, request.Argv, attributes)
+	pid, err := syscall.ForkExec(path, request.Argv, attributes)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+				return 0, fmt.Errorf("%w: %w", errProgramNotFound, err)
+			}
+		}
+		return 0, err
+	}
+	return pid, nil
 }
 
 // lookPath resolves a program name through the request's own PATH.
@@ -83,5 +97,5 @@ func lookPath(name string, environment []string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New(name + ": not found on the request's PATH")
+	return "", fmt.Errorf("%w: %s: not found on the request's PATH: %w", errProgramNotFound, name, os.ErrNotExist)
 }

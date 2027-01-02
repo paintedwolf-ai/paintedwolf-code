@@ -100,6 +100,27 @@ describe("openSourceLocation", () => {
     });
   });
 
+  it("preserves trailing spaces in exact file paths", async () => {
+    const sink = vi.fn();
+    registerOpenSourceSink(sink);
+    registerOpenSourceProjectLookup(() => roots);
+
+    const got = await openSourceLocation({
+      intent: "transient",
+      projectId: "p1",
+      path: "a ",
+    });
+
+    expect(got).toEqual({ status: "opened-in-app" });
+    expect(sink).toHaveBeenCalledWith({
+      intent: "transient",
+      projectId: "p1",
+      path: "a ",
+      absolutePath: "/Users/me/repo/a ",
+      rootId: "root-1",
+    });
+  });
+
   it("preserves a durable root binding for duplicate multi-root paths", async () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);

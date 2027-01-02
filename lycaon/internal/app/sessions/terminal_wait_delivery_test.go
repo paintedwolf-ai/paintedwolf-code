@@ -173,10 +173,36 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 
 	assertTerminalWaitRecovery(t, h, phaseCtx)
 
-	// Verify phase records contain zero command bodies or stream outputs.
+	// Verify production phase diagnostics were recorded with full attributes
+	// and contain zero command bodies or stream outputs.
 	phaseMu.Lock()
-	rawPhases, err := json.Marshal(phases)
+	capturedPhases := append([]awaitstore.PhaseRecord(nil), phases...)
 	phaseMu.Unlock()
+	assertPhaseDiagnostics(t, h.sess.ID, capturedPhases)
+}
+
+// assertPhaseDiagnostics wants attributed phase records without any command output.
+func assertPhaseDiagnostics(t *testing.T, sessionID string, phases []awaitstore.PhaseRecord) {
+	t.Helper()
+	if len(phases) == 0 {
+		t.Fatal("expected recorded terminal wait phase diagnostics, got 0")
+	}
+	var sawWaitPhase, sawToolCall bool
+	for _, rec := range phases {
+		if strings.TrimSpace(rec.Phase) == "" || strings.TrimSpace(rec.SessionID) == "" {
+			t.Fatalf("phase record missing core attributes: %+v", rec)
+		}
+		if rec.SessionID == sessionID {
+			sawWaitPhase = true
+		}
+		if rec.ToolCallID != "" {
+			sawToolCall = true
+		}
+	}
+	if !sawWaitPhase || !sawToolCall {
+		t.Fatalf("captured phases missing session/tool attribution (count=%d): %+v", len(phases), phases)
+	}
+	rawPhases, err := json.Marshal(phases)
 	testutil.FailErr(t, "marshal phases", err)
 	for _, secret := range []string{"stdout-stream-alpha", "stderr-stream-beta", "race-stream-ok", "live-wake-output"} {
 		if strings.Contains(string(rawPhases), secret) {

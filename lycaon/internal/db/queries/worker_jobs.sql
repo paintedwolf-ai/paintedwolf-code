@@ -527,6 +527,19 @@ SET merge_status = 'merged',
 WHERE id = sqlc.arg(id) AND merge_status = 'applying'
   AND merge_claim_token = sqlc.arg(claim_token);
 
+-- A rewind takes back the files of every landing its removed turns promoted.
+-- name: UndoLandedChangesFromSessionOrd :exec
+UPDATE landed_changes SET undone_at = sqlc.arg(undone_at)
+WHERE undone_at IS NULL AND worker_job_id IN (
+    SELECT o.job_id
+    FROM messages m
+    JOIN session_source_turns t ON t.opening_message_id = m.id
+    JOIN sessions s ON s.id = t.session_id
+    JOIN source_operations o ON o.project_id = s.project_id AND o.session_id = t.session_id AND o.turn = t.turn
+    WHERE m.session_id = sqlc.arg(session_id) AND m.ord >= sqlc.arg(ord)
+      AND o.cause = 'overlay_promote'
+);
+
 -- name: InsertLandedChange :exec
 INSERT INTO landed_changes (
     id, worker_job_id, canonical_path, delegation_id, workflow_run_id,
@@ -581,6 +594,7 @@ WHERE worker_job_id = sqlc.arg(worker_job_id) AND status = 'armed';
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
 WHERE delegation_id = sqlc.arg(delegation_id) AND canonical_path = sqlc.arg(canonical_path)
+  AND undone_at IS NULL
 ORDER BY rowid;
 
 -- name: ListLandedPathDeltasForSession :many
@@ -588,6 +602,7 @@ SELECT lc.changed_paths_json, lc.deleted_paths_json
 FROM landed_changes AS lc
 JOIN worker_jobs AS wj ON wj.id = lc.worker_job_id
 WHERE wj.parent_session_id = sqlc.arg(parent_session_id) AND lc.canonical_path = sqlc.arg(canonical_path)
+  AND lc.undone_at IS NULL
 ORDER BY lc.rowid;
 
 -- SetWorkerJobOverlay attaches the sealed overlay manifest to a completing

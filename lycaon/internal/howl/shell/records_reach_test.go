@@ -639,6 +639,65 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 					}
 				}
 			}
+			// Metadata check on app.db (root database): visible root relations must match oracle.
+			var rootMeta bytes.Buffer
+			if _, err := shell.Run(t.Context(), shell.Invocation{
+				Args:   []string{"app.db", "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name;"},
+				Stdout: &rootMeta,
+				Broker: broker,
+				Budget: unlimitedBudget{},
+			}); err != nil {
+				t.Fatalf("root metadata: %v", err)
+			}
+			rootVisible := map[string]bool{}
+			for _, line := range strings.Split(strings.TrimSpace(rootMeta.String()), "\n") {
+				if line != "" {
+					rootVisible[line] = true
+				}
+			}
+			for _, rel := range allRels {
+				if rel.Database != recordrelations.RootDatabase {
+					continue
+				}
+				want := oracleAllows(r, rel, true)
+				if rootVisible[string(rel.Name)] != want {
+					t.Errorf("app.db metadata %s visible=%t, oracle=%t", rel.Name, rootVisible[string(rel.Name)], want)
+				}
+				if !want {
+					_, err := shell.Run(t.Context(), shell.Invocation{
+						Args:   []string{"app.db", "SELECT * FROM " + string(rel.Name) + " LIMIT 0;"},
+						Broker: broker,
+						Budget: unlimitedBudget{},
+					})
+					if shell.Kind(err) != shell.RecordsNotAvailable {
+						t.Errorf("root withheld %s gave %q (%v), want %q", rel.Name, shell.Kind(err), err, shell.RecordsNotAvailable)
+					}
+				}
+			}
+
+			// Reader (Python) route enforces the same visibility on records.db.
+			reader, err := shell.OpenReader(t.Context(), shell.Invocation{
+				Args:   []string{"records.db"},
+				Broker: broker,
+				Budget: unlimitedBudget{},
+			})
+			if err != nil {
+				t.Fatalf("open reader: %v", err)
+			}
+			defer func() { _ = reader.Close() }()
+			for _, rel := range allRels {
+				if rel.Database != recordrelations.RecordsDatabase {
+					continue
+				}
+				want := oracleAllows(r, rel, false)
+				if !want {
+					_, err := reader.Execute("SELECT * FROM "+string(rel.Name)+" LIMIT 0;", shell.Parameters{})
+					if shell.Kind(err) != shell.RecordsNotAvailable {
+						t.Errorf("reader withheld %s gave %q (%v), want %q", rel.Name, shell.Kind(err), err, shell.RecordsNotAvailable)
+					}
+				}
+			}
+
 			// Internal tables must never be reachable on any cell.
 			for _, internal := range []string{"howl_identity", "howl_commits", "howl_objects"} {
 				if visible[internal] {

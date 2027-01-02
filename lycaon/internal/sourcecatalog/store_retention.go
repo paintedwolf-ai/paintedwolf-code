@@ -433,12 +433,7 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	var cancelErr error
 	for _, done := range r.pending {
 		if cancelErr == nil {
-			select {
-			case <-ctx.Done():
-				cancelErr = ctx.Err()
-			case <-done:
-				continue
-			}
+			cancelErr = joinWork(ctx, done)
 		}
 		<-done
 	}
@@ -521,6 +516,47 @@ func (c *TreeStores) SuspendProjectStores(ctx context.Context, projectID string)
 	retirement := c.beginRootRetirement(projectID, "", false, false, true)
 	c.treeLifecycle.Unlock()
 	_ = retirement.finish(context.WithoutCancel(ctx))
+}
+
+func (c *TreeStores) releaseStore(_ string, store projectionStore) {
+	c.finishStoreUse(store, true)
+}
+
+func (c *TreeStores) reapStore(_ string, store projectionStore) {
+	c.finishStoreUse(store, false)
+}
+
+func (c *TreeStores) finishStoreUse(store projectionStore, dropHolder bool) {
+	if c == nil || store == nil {
+		return
+	}
+	var closes deferredCloses
+	c.mu.Lock()
+	if dropHolder {
+		core := store.core()
+		core.mu.Lock()
+		if core.holders > 0 {
+			core.holders--
+		}
+		core.mu.Unlock()
+	}
+	if len(c.trees) > max(1, c.limit) {
+		closes = append(closes, c.evictTreeStores(c.mostRecentlyUsedKeyLocked()))
+	}
+	c.mu.Unlock()
+	closes.run()
+}
+
+func (c *TreeStores) mostRecentlyUsedKeyLocked() string {
+	var newestKey string
+	var newest time.Time
+	for key, s := range c.trees {
+		used := s.core().lastUsed
+		if newestKey == "" || used.After(newest) {
+			newestKey, newest = key, used
+		}
+	}
+	return newestKey
 }
 
 // evictTreeStores runs under the map lock; the returned close releases the
@@ -637,16 +673,30 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 	c.mu.Unlock()
 	closes.run()
 	for _, done := range pending {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-done:
+		if err := joinWork(ctx, done); err != nil {
+			return err
 		}
 	}
 	if err := c.drainDeclarations(ctx); err != nil {
 		return err
 	}
 	return nil
+}
+
+// joinWork waits for one writer. It consults ctx only while the writer is
+// unfinished, so finished work never reports a caller that left.
+func joinWork(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
@@ -664,6 +714,8 @@ type TreeStores struct {
 	broker *backgroundwork.Broker
 	// volumes reads the mounts below a root; nil reads the system's.
 	volumes func(string) fspath.Volumes
+	// now is the clock that ages whole-tree reads; nil reads the system's.
+	now func() time.Time
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string) error
 	Directories     *Directories
@@ -676,6 +728,13 @@ type TreeStores struct {
 	coverage        atomic.Pointer[func(CoverageChange)]
 	declOnce        sync.Once
 	decl            *declindex.Manager
+}
+
+func (c *TreeStores) clock() time.Time {
+	if c == nil || c.now == nil {
+		return time.Now()
+	}
+	return c.now()
 }
 
 func (c *TreeStores) volumesBelow(dir string) fspath.Volumes {

@@ -401,6 +401,187 @@ describe("workers-model", () => {
     ]);
   });
 
+  it("resolves worker detail rows for active task and historical delegate_dispatch while excluding instruct_worker", () => {
+    const makeDispatchToolMessage = (opts: {
+      tool: string;
+      workerId: string;
+      childSessionId: string;
+      name: string;
+      agentType: string;
+      file: string;
+      assistantMessageId?: string;
+      toolCallId?: string;
+    }) => ({
+      id: `msg-${opts.tool}-${opts.workerId}`,
+      role: "tool" as const,
+      origin: "tool" as const,
+      authority: "none" as const,
+      trust_tier: "untrusted" as const,
+      content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+      tool_result: {
+        content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+        dispatch: {
+          worker_id: opts.workerId,
+          child_session_id: opts.childSessionId,
+          agent_type: opts.agentType,
+        },
+        tool: opts.tool,
+        tool_call_id: opts.toolCallId ?? `tc-${opts.workerId}`,
+        assistant_message_id: opts.assistantMessageId ?? `a-${opts.workerId}`,
+        tool_args: {
+          name: opts.name,
+          agent_type: opts.agentType,
+          brief: { goal: "Inspect dispatch alias", done_when: ["Return rows."] },
+          files: [opts.file],
+          scope: { mode: "write", paths: [opts.file] },
+        },
+      },
+      created_at: "t",
+    });
+
+    const messages = [
+      makeDispatchToolMessage({
+        tool: "task",
+        workerId: "job-active",
+        childSessionId: "child-active",
+        name: "alpha-worker",
+        agentType: "implementer",
+        file: "src/active.ts",
+      }),
+      makeDispatchToolMessage({
+        tool: "delegate_dispatch",
+        workerId: "job-legacy",
+        childSessionId: "child-legacy",
+        name: "legacy-worker",
+        agentType: "reviewer",
+        file: "src/legacy.ts",
+      }),
+      makeDispatchToolMessage({
+        tool: "instruct_worker",
+        workerId: "job-unrelated",
+        childSessionId: "child-unrelated",
+        name: "msg-worker",
+        agentType: "implementer",
+        file: "src/unrelated.ts",
+      }),
+      makeDispatchToolMessage({
+        tool: "delegate_dispatch",
+        workerId: "job-missing-id",
+        childSessionId: "child-missing-id",
+        name: "orphan-worker",
+        agentType: "implementer",
+        file: "src/orphan.ts",
+        assistantMessageId: "",
+      }),
+    ];
+
+    const activeRow = { ...worker("job-active", "running"), child_session_id: "child-active" };
+    const legacyRow = { ...worker("job-legacy", "running"), child_session_id: "child-legacy" };
+    const unrelatedRow = { ...worker("job-unrelated", "running"), child_session_id: "child-unrelated" };
+    const missingIdRow = { ...worker("job-missing-id", "running"), child_session_id: "child-missing-id" };
+
+    expect(taskDispatchCallForWorker(messages, activeRow.id, activeRow)?.tool).toBe("task");
+    expect(workerDispatchParamRows(activeRow, messages)).toEqual([
+      { label: "Name", value: "alpha-worker" },
+      { label: "Agent", value: "implementer" },
+      { label: "Scope", value: "write · focus: src/active.ts" },
+      { label: "Files", value: "src/active.ts" },
+    ]);
+
+    expect(taskDispatchCallForWorker(messages, legacyRow.id, legacyRow)?.tool).toBe("delegate_dispatch");
+    expect(workerDispatchParamRows(legacyRow, messages)).toEqual([
+      { label: "Name", value: "legacy-worker" },
+      { label: "Agent", value: "reviewer" },
+      { label: "Scope", value: "write · focus: src/legacy.ts" },
+      { label: "Files", value: "src/legacy.ts" },
+    ]);
+
+    expect(taskDispatchCallForWorker(messages, unrelatedRow.id, unrelatedRow)).toBeNull();
+    expect(workerDispatchParamRows(unrelatedRow, messages)).toEqual([]);
+    expect(workerDispatchParamRows(missingIdRow, messages)).toEqual([]);
+
+    const otherJob = worker("job-other", "running");
+    expect(taskDispatchCallForWorker(messages, otherJob.id, otherJob)).toBeNull();
+    expect(taskDispatchCallForWorker(messages, otherJob.id, { ...otherJob, child_session_id: "child-legacy" })?.tool)
+      .toBe("delegate_dispatch");
+    expect(taskDispatchCallForWorker(messages, otherJob.id, { ...otherJob, child_session_id: "child-active" })?.tool)
+      .toBe("task");
+    expect(taskDispatchCallForWorker(messages, otherJob.id, { ...otherJob, child_session_id: "child-unrelated" }))
+      .toBeNull();
+  });
+
+  it("keeps the initial task or legacy alias when a later instruct_worker dispatches a new job on the same child", () => {
+    const makeResult = (opts: {
+      id: string;
+      tool: string;
+      workerId: string;
+      childSessionId: string;
+      args: Record<string, unknown>;
+    }) => ({
+      id: opts.id,
+      role: "tool" as const,
+      origin: "tool" as const,
+      authority: "none" as const,
+      trust_tier: "untrusted" as const,
+      content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+      tool_result: {
+        content: JSON.stringify({ job_id: opts.workerId, status: "enqueued" }),
+        dispatch: {
+          worker_id: opts.workerId,
+          child_session_id: opts.childSessionId,
+          agent_type: "implementer",
+        },
+        tool: opts.tool,
+        tool_call_id: `tc-${opts.id}`,
+        assistant_message_id: `a-${opts.id}`,
+        tool_args: opts.args,
+      },
+      created_at: "t",
+    });
+
+    for (const initialTool of ["task", "delegate_dispatch"] as const) {
+      const messages = [
+        makeResult({
+          id: `${initialTool}-1`,
+          tool: initialTool,
+          workerId: "job-initial",
+          childSessionId: "child-shared",
+          args: {
+            name: "builder",
+            agent_type: "implementer",
+            brief: { goal: "Initial task", done_when: ["Done."] },
+            files: ["src/initial.ts"],
+            scope: { mode: "write", paths: ["src/initial.ts"] },
+          },
+        }),
+        makeResult({
+          id: `${initialTool}-instruct-2`,
+          tool: "instruct_worker",
+          workerId: "job-followup",
+          childSessionId: "child-shared",
+          args: {
+            worker: "builder",
+            instructions: "Follow up on the same child session",
+          },
+        }),
+      ];
+
+      const followupWorker = {
+        ...worker("job-followup", "running"),
+        child_session_id: "child-shared",
+      };
+      // Lookup for the later job_id must fall back via child_session_id to the initial task,
+      // not match the later instruct_worker via exact worker_id.
+      expect(taskDispatchCallForWorker(messages, followupWorker.id, followupWorker)?.tool).toBe(initialTool);
+      expect(workerDispatchParamRows(followupWorker, messages)).toEqual([
+        { label: "Name", value: "builder" },
+        { label: "Agent", value: "implementer" },
+        { label: "Scope", value: "write · focus: src/initial.ts" },
+        { label: "Files", value: "src/initial.ts" },
+      ]);
+    }
+  });
+
   it("keeps the worker history address across event-first and transcript-first delivery", () => {
     const scope = { kind: "session", project_id: "proj-1", session_id: "sess-1" } as const;
     const event = { label: "implementer", worker_id: "job-1", status: "running", worker_record_id: "rec-1" } as const;
@@ -470,5 +651,35 @@ describe("workers-model", () => {
       "job-fail",
       "job-cancel",
     ]);
+  });
+
+  const fingerprintBase: WorkerTask = {
+    ...worker("job-fp", "failed", "2026-01-01T00:00:00Z"),
+    failure: {
+      code: "provider_error",
+      title: "Initial title",
+      message: "Same message",
+      suggested_action: "Try again",
+    },
+    result: {
+      status: "complete",
+      grounding: { traced: true, observed_path_count: 1 },
+    },
+    workspace_kind: "project",
+    scope: { mode: "read" },
+  };
+  it.each<[string, Partial<WorkerTask>]>([
+    ["failure title", { failure: { ...fingerprintBase.failure, title: "Updated title" } }],
+    ["suggested_action", { failure: { ...fingerprintBase.failure, suggested_action: "Check API key" } }],
+    [
+      "result grounding",
+      { result: { ...fingerprintBase.result, grounding: { traced: false, observed_path_count: 2 } } },
+    ],
+    ["workspace_kind", { workspace_kind: "own_folder" }],
+    ["scope mode", { scope: { mode: "write" } }],
+  ])("workerStoreFingerprint detects a change to %s", (_field, change) => {
+    const changed: WorkerTask = { ...fingerprintBase, ...change };
+    expect(workerStoreFingerprint(changed)).not.toBe(workerStoreFingerprint(fingerprintBase));
+    expect(workerTasksSliceEqual([fingerprintBase], [changed])).toBe(false);
   });
 });

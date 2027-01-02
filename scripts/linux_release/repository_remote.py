@@ -14,8 +14,10 @@ import subprocess
 import tarfile
 import tempfile
 
+from .native_package_records import PACMAN_FIXTURE_CASES
 from .openpgp import keyring, run, selection
 from scripts.ci_policy.download import package_payload
+from scripts.release_semver import release_channels
 
 PACKAGE = "paintedwolf-repository-fixture"
 
@@ -44,7 +46,8 @@ def install(package: Path, root: Path, catalog: Path, expected: str, repository:
     if repository is not None:
         with config.open("a") as output:
             url = repository.as_uri() if isinstance(repository, Path) else repository
-            output.write("\n[painted-wolf-code-preview]\nServer = " + url + "\n")
+            repo_name = "painted-wolf-code" + release_channels()["preview"]["repository_suffix"]
+            output.write(f"\n[{repo_name}]\nServer = {url}\n")
     selected, public = selection(catalog, True)
     with keyring(public, selected["fingerprint"]) as home:
         run(["gpg", "--batch", "--import-ownertrust"], home,
@@ -125,7 +128,22 @@ def main():
                        check=True)
         raw = subprocess.check_output([*ssh, "cat " + shlex.quote(remote + "/result.json")], timeout=60)
         result = json.loads(raw)
-        if result.get("rehearsal") is not True or result.get("application_qualified") is not False:
+        if (
+            not isinstance(result, dict)
+            or type(result.get("format_version")) is not int
+            or result["format_version"] != 1
+            or result.get("rehearsal") is not True
+            or result.get("application_qualified") is not False
+            or result.get("cases") != list(PACMAN_FIXTURE_CASES)
+            or not isinstance(result.get("generations"), list)
+            or not result["generations"]
+            or not all(isinstance(gen, dict) and gen for gen in result["generations"])
+            or result.get("status") not in (None, "passed", "ok")
+            or result.get("passed") is False
+            or bool(result.get("errors"))
+            or any(gen.get("status") not in (None, "passed", "ok") or gen.get("passed") is False
+                   for gen in result["generations"])
+        ):
             raise ValueError("remote receipt differs from the selected fixture scope")
         result["module_bundle_sha256"] = bundle_sha256
         result["verification_source_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()

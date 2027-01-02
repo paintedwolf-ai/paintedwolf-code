@@ -1,6 +1,7 @@
 package structrewrite
 
 import (
+	"bytes"
 	"context"
 	"sort"
 
@@ -146,7 +147,7 @@ func applyRewrite(src []byte, matches []Match, fix string) ([]byte, bool) {
 		cursor = m.EndByte
 	}
 	out = append(out, src[cursor:]...)
-	return out, true
+	return out, !bytes.Equal(out, src)
 }
 
 // nonOverlapping keeps the outer match when spans overlap.

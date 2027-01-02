@@ -172,10 +172,10 @@ func dialOrStart(ctx context.Context) (net.Conn, error) {
 
 // appStart is what a cold start began. Exited reports a launched process that ended
 // before the app became reachable (nil when the launch is not owned here); Stop ends
-// only what this command started.
+// only what this command started and reports whether an instance was stopped.
 type appStart interface {
 	Exited() <-chan error
-	Stop()
+	Stop() bool
 }
 
 // dialOrStartAt waits for the started app's CLI socket. A launch that exits early,
@@ -199,8 +199,10 @@ func dialOrStartAt(ctx context.Context, path string, start func(context.Context)
 		case exit := <-started.Exited():
 			return nil, fmt.Errorf("the Painted Wolf Code app exited before it was ready: %w", exit)
 		case <-deadline.C:
-			started.Stop()
-			return nil, fmt.Errorf("the Painted Wolf Code app did not finish starting within %s; stopped the instance this command started", timeout)
+			if started.Stop() {
+				return nil, fmt.Errorf("the Painted Wolf Code app did not finish starting within %s; stopped the instance this command started", timeout)
+			}
+			return nil, fmt.Errorf("the Painted Wolf Code app did not finish starting within %s", timeout)
 		case <-time.After(poll):
 		}
 		if conn, err := dialer.DialContext(ctx, "unix", path); err == nil {

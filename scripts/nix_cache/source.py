@@ -10,6 +10,8 @@ import re
 import subprocess
 import urllib.parse
 
+from scripts.release_assembly.refusal import RefusalError
+
 from .adapter import nix, path_info
 from .admission import STORE_PATH, closure_projection, derivation_projection, validate_source_request
 
@@ -31,10 +33,14 @@ def describe_verified_source(request: dict, source: Path, *, source_store: str =
             or type(rehearsal) is not bool or not isinstance(source_store, str)):
         raise ValueError("Nix source verification requires an explicit physical Git checkout")
     if source_store != "daemon":
-        parsed = urllib.parse.parse_qs(source_store.removeprefix("local?"), strict_parsing=True)
-        if (not rehearsal or not source_store.startswith("local?") or set(parsed) != {"root"}
-                or len(parsed["root"]) != 1 or not Path(parsed["root"][0]).is_absolute()):
-            raise ValueError("Nix source verification uses the local daemon or an explicit disposable rehearsal store")
+        if not rehearsal or not source_store.startswith("local?"):
+            raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store")
+        try:
+            parsed = urllib.parse.parse_qs(source_store.removeprefix("local?"), strict_parsing=True)
+        except ValueError as error:
+            raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store") from error
+        if set(parsed) != {"root"} or len(parsed["root"]) != 1 or not Path(parsed["root"][0]).is_absolute():
+            raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store")
     commit = selected["application_commit"]
     if git(source, "rev-parse", commit + "^{commit}").decode().strip() != commit:
         raise ValueError("Nix source revision differs from its selected application")
@@ -43,14 +49,14 @@ def describe_verified_source(request: dict, source: Path, *, source_store: str =
         raise ValueError("Nix source tree has an invalid identity")
     if (hashlib.sha256(git(source, "show", commit + ":flake.lock")).hexdigest() != selected["flake_lock_sha256"]
             or git(source, "show", commit + ":VERSION").decode().strip() != selected["version"]):
-        raise ValueError("Nix source version or lock differs from the selected committed bytes")
+        raise RefusalError("source-metadata-mismatch", "Nix source version or lock differs from the selected committed bytes")
     reference = source.resolve().as_uri().replace("file:", "git+file:", 1) + "?rev=" + commit
     evaluated = json.loads(nix("eval", "--extra-experimental-features", "flakes", "--json", "--no-write-lock-file",
         "--store", source_store, reference + "#packages." + selected["system"] + ".default",
         "--apply", "p: { output = toString p; derivation = p.drvPath; }"))
     if (not isinstance(evaluated, dict) or set(evaluated) != {"output", "derivation"}
             or selected["outputs"] != [evaluated["output"]]):
-        raise ValueError("Nix output differs from the exact committed application flake")
+        raise RefusalError("source-output-mismatch", "Nix output differs from the exact committed application flake")
     outputs = selected["outputs"]
     nix("store", "verify", "--store", source_store, "--recursive", "--no-trust", "--stdin", stdin="\n".join(outputs) + "\n")
     closure = closure_projection(path_info(source_store, outputs), outputs)

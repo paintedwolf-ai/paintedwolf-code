@@ -167,13 +167,38 @@ export function createProjectSessionsStore(
   };
   const cacheKey = (projectId: string, sort: ChatListSort) => `${projectId}\0${sort}`;
 
+  async function fetchAllPinned(
+    client: LycaonClient,
+    projectId: string,
+  ): Promise<{ sessions: SessionSummary[]; total: number }> {
+    const sessions: SessionSummary[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    let total = 0;
+    for (;;) {
+      const page = await client.listProjectSessions(projectId, {
+        pinned: true,
+        sort: "pin",
+        limit: PINNED_FETCH_LIMIT,
+        ...(cursor ? { cursor } : {}),
+      });
+      if (cursor === undefined) total = page.total;
+      sessions.push(...page.sessions);
+      const next = page.next_cursor;
+      if (!next || seenCursors.has(next)) break;
+      seenCursors.add(next);
+      cursor = next;
+    }
+    return { sessions, total };
+  }
+
   async function fetchInventory(
     client: LycaonClient,
     projectId: string,
     sort: ChatListSort,
   ): Promise<SidebarInventory> {
     const [pinned, chats] = await Promise.all([
-      client.listProjectSessions(projectId, { pinned: true, sort: "pin", limit: PINNED_FETCH_LIMIT }),
+      fetchAllPinned(client, projectId),
       client.listProjectSessions(projectId, { pinned: false, sort, limit: SIDEBAR_CHATS_FETCH_LIMIT }),
     ]);
     // Two separate reads: a pin committing between them lists the chat in both.

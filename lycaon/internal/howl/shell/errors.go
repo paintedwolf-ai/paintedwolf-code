@@ -107,6 +107,32 @@ func Classify(kind ErrorKind, err error) error { return classify(kind, err) }
 
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 
+// reached ends an operation at a limit of the host and names it.
+func reached(bound hardening.Bound, most int64) error {
+	return classify(BudgetExceeded, &hardening.Limit{Bound: bound, Max: most})
+}
+
+// nameLimit names the limit behind a raw SQLite diagnostic, which gives no
+// size. A value of this connection holds at most valueBytes.
+func nameLimit(err error, valueBytes int64) error {
+	var named *hardening.Limit
+	if err == nil || errors.As(err, &named) || Kind(err) != BudgetExceeded {
+		return err
+	}
+	code := 0
+	var raw *sqlite.Error
+	if errors.As(err, &raw) {
+		code = raw.Code() & 255
+	}
+	switch {
+	case errors.Is(err, sqlite.ErrRowLimit), code == lib.SQLITE_TOOBIG:
+		return errors.Join(&hardening.Limit{Bound: hardening.BoundValue, Max: valueBytes}, err)
+	case code == lib.SQLITE_FULL:
+		return errors.Join(&hardening.Limit{Bound: hardening.BoundDatabase, Max: RootBytes}, err)
+	}
+	return err
+}
+
 // Decided reports whether an error already carries a meaning, rather than a
 // raw storage diagnostic that only the operation that met it can classify.
 func Decided(err error) bool { return decidedKind(err) != "" }
@@ -301,6 +327,29 @@ func Discovery(err error) (string, bool) {
 		return "", false
 	}
 	return e.relation, true
+}
+
+// DatabaseTarget identifies the database whose record read failed.
+type DatabaseTarget struct {
+	Records bool
+	RootID  string
+}
+
+type failedDatabaseError struct {
+	cause  error
+	target DatabaseTarget
+}
+
+func (e *failedDatabaseError) Error() string { return e.cause.Error() }
+func (e *failedDatabaseError) Unwrap() error { return e.cause }
+
+// RecoveryDatabase returns the database that failed a record read when known.
+func RecoveryDatabase(err error) (DatabaseTarget, bool) {
+	var failed *failedDatabaseError
+	if errors.As(err, &failed) {
+		return failed.target, true
+	}
+	return DatabaseTarget{}, false
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery

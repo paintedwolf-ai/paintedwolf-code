@@ -116,6 +116,7 @@ webE2e("sidecar CORS preserves export metadata and staged-recovery errors", asyn
     expect(recovery).toEqual({ code: "backup_restore_pending", status: 409, health: true });
   } finally {
     if (child.exitCode === null) child.kill("SIGTERM");
+    // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- teardown SIGKILL backstop cleared in finally
     const timer = setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 15_000);
     try { await exited; } finally { clearTimeout(timer); }
     await rm(dir, { recursive: true, force: true });

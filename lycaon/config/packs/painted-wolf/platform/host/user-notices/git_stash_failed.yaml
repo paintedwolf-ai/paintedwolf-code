@@ -1,7 +1,75 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Could not stash changes
+context_schema:
+  optional:
+    - action
+    - completed_step
+    - status
+    - conflicts
+title: >-
+  {% if (action == "pop" or action == "apply") and status == "conflicts" -%}
+  Stash applied with conflicts
+  {%- elif action == "pop" and completed_step == "apply" -%}
+  Stash applied, but entry was not removed
+  {%- elif action == "apply" -%}
+  Could not apply stash
+  {%- elif action == "drop" -%}
+  Could not drop stash
+  {%- elif action == "pop" -%}
+  Could not pop stash
+  {%- else -%}
+  Could not stash changes
+  {%- endif %}
 message: >-
+  {% if (action == "pop" or action == "apply") and status == "conflicts" -%}
+  Git applied the stashed changes with conflicts and kept the stash entry so you can retry if needed.
+  {%- elif action == "pop" and completed_step == "apply" -%}
+  Git applied the stashed changes to your working tree, then could not remove the stash entry. Do not pop it again or the changes will be applied twice.
+  {%- elif action == "apply" -%}
+  Git could not apply the selected stash entry. Check for unresolved conflicts, local changes, and repository access.
+  {%- elif action == "drop" -%}
+  Git could not remove the selected stash entry. Check that the stash still exists and the repository is writable.
+  {%- elif action == "pop" -%}
+  Git could not apply and remove the selected stash entry. Check for unresolved conflicts, local changes, and repository access.
+  {%- else -%}
   Git could not save the working changes in a stash. Check for unresolved conflicts and repository access.
+  {%- endif %}
 suggested_action: >-
+  {% if (action == "pop" or action == "apply") and status == "conflicts" -%}
+  Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
+  {%- elif action == "pop" and completed_step == "apply" -%}
+  Review the working tree changes and drop the stash entry once repository access is restored.
+  {%- elif action == "drop" -%}
+  Refresh the stash list and resolve repository errors before retrying.
+  {%- elif action == "apply" or action == "pop" -%}
+  Review your working tree and resolve any conflicts before retrying.
+  {%- else -%}
   Review the files and resolve repository errors before retrying.
+  {%- endif %}
+scenarios:
+  - id: default
+    vars: {}
+  - id: push
+    vars:
+      action: push
+  - id: apply
+    vars:
+      action: apply
+  - id: drop
+    vars:
+      action: drop
+  - id: pop_failed
+    vars:
+      action: pop
+  - id: apply_conflicts
+    vars:
+      action: apply
+      status: conflicts
+  - id: pop_conflicts
+    vars:
+      action: pop
+      status: conflicts
+  - id: pop_applied_drop_failed
+    vars:
+      action: pop
+      completed_step: apply

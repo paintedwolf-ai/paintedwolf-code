@@ -6,9 +6,9 @@
 //! developer's session clipboard. Missing fixtures fail; they never skip.
 
 use super::linux::{startup_facts, GlibMainThread, NativeClipboard};
-use super::service::{ClipboardError, ClipboardService, DisplayProtocol, MainThread};
+use super::service::{ClipboardAdapter, ClipboardError, ClipboardService, DisplayProtocol, MainThread};
 use crate::test_support::private_display::{
-    fixture_command, run_fixture, start_sway, start_xvfb, OwnedChild,
+    fixture_command, mark_fixture_completed, run_fixture, start_sway, start_xvfb, OwnedChild,
 };
 use crate::test_support::TempDir;
 use gtk::prelude::*;
@@ -229,8 +229,7 @@ fn clipboard_owner_child() {
     }
     // WebKitGTK aborts in its exit-time teardown once a web context has run in
     // the process; the child's verdict is complete, so it leaves without it.
-    use std::io::Write as _;
-    let _ = std::io::stdout().flush();
+    mark_fixture_completed();
     // SAFETY: _exit ends this fixture process immediately; nothing runs after it.
     unsafe { libc::_exit(0) }
 }
@@ -284,6 +283,34 @@ fn exercise_adapter(peer: Peer) {
         // Ownership returns to the adapter.
         service.write(&main, "owner again".into()).await.unwrap();
         peer.wait_for(Some("owner again"));
+
+        // A plain write whose caller already timed out (reply receiver dropped)
+        // must be skipped on the main thread and never overwrite a newer copy.
+        struct QueueMainThread(std::sync::Mutex<Vec<Box<dyn FnOnce() + Send + 'static>>>);
+        impl MainThread for QueueMainThread {
+            fn dispatch(
+                &self,
+                task: Box<dyn FnOnce() + Send + 'static>,
+            ) -> Result<(), ClipboardError> {
+                self.0.lock().unwrap().push(task);
+                Ok(())
+            }
+        }
+        let queued = QueueMainThread(std::sync::Mutex::new(Vec::new()));
+        let mut stale_adapter = NativeClipboard;
+        let stale_reply = stale_adapter.write_text(&queued, "stale timed-out copy".into());
+        drop(stale_reply);
+        for task in queued.0.lock().unwrap().drain(..) {
+            main.dispatch(task).unwrap();
+        }
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        main.dispatch(Box::new(move || {
+            let _ = done_tx.send(());
+        }))
+        .unwrap();
+        done_rx.await.unwrap();
+        assert_eq!(peer.read().as_deref(), Some("owner again"));
+        assert_eq!(service.read(&main).await.unwrap(), "owner again");
 
         service.shutdown(&main);
         service.shutdown(&main);

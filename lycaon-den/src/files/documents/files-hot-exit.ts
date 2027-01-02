@@ -34,7 +34,7 @@ function snapshotProject(projectId: string): DenFilesHotExitProject | null {
     const buf = state.byKey[key];
     if (!buf || buf.source || isWorkerFileBuffer(buf) || isComposedBufferKind(buf.kind)) return [];
     return [{ ...(buf.documentId ? { documentId: buf.documentId, clientId: clientIdentity() } : {}), rootId: buf.rootId, path: buf.path, kind: buf.kind, rootLabel: buf.rootLabel,
-      ...(buf.branchId ? { branchId: buf.branchId } : {}),
+      ...(buf.branchId !== undefined ? { branchId: buf.branchId } : {}),
       ...(buf.worktreeId ? { checkoutId: buf.worktreeId } : {}),
       ...(buf.checkoutLabel ? { checkoutLabel: buf.checkoutLabel } : {}),
       ...(buf.pinned ? { pinned: true } : {}),

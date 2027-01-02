@@ -69,7 +69,7 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 	if err := db.ResumeStoreUpgrade(dbPath); err != nil {
 		return fmt.Errorf("resume store upgrade before restore: %w", err)
 	}
-	if err := backup.CleanupInterruptedTransfers(configDir); err != nil {
+	if err := backup.CleanupInterruptedTransfers(configDir, dbPath); err != nil {
 		b.logger.WarnContext(ctx, "could not clean interrupted backup transfers", "error", err)
 	}
 	if err := backup.ApplyPending(ctx, configDir); err != nil {

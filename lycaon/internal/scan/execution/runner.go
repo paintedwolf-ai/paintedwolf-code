@@ -27,6 +27,15 @@ const maxPublishAttempts = 5
 
 const terminalCallbackTimeout = 30 * time.Second
 
+// DeltaAttribution splits ledger transitions into findings confirmed against
+// the scan's base snapshot and findings whose attribution is ledger-only.
+type DeltaAttribution struct {
+	IntroducedByEdits []api.SecurityFinding
+	NewlyRecorded     []api.SecurityFinding
+	FixedByEdits      []api.SecurityFinding
+	Cleared           []api.SecurityFinding
+}
+
 // Runner claims pending code scans and executes them through the scanner registry.
 type Runner struct {
 	reads    *scanbase.ReadStore
@@ -41,9 +50,10 @@ type Runner struct {
 	DataDir string
 	// OnTerminal observes committed terminal scans.
 	OnTerminal func(ctx context.Context, scan api.CodeScan)
-	// OnDelta observes what a completed scan introduced and fixed for its
-	// series, after the history is recorded.
-	OnDelta func(ctx context.Context, scan api.CodeScan, introduced, fixed []api.SecurityFinding)
+	// OnDelta observes ledger transitions partitioned by whether the scan's
+	// base comparison confirmed each finding was introduced or fixed by recent
+	// edits, after the history is recorded.
+	OnDelta func(ctx context.Context, scan api.CodeScan, delta DeltaAttribution)
 	// ReconcileTerminal retries unacknowledged terminal deliveries.
 	ReconcileTerminal func(ctx context.Context) error
 	MaxRunning        int
@@ -72,6 +82,7 @@ type Runner struct {
 	idleProbe        chan chan bool
 	workerIdle       chan struct{}
 	afterWaitForWork func()
+	getScanForNotify func(ctx context.Context, id string) (*api.CodeScan, error)
 }
 
 type scanExecution struct {
@@ -102,8 +113,8 @@ func (r *Runner) Preempt(ctx context.Context, scanID, reason string) {
 	if execution != nil {
 		return
 	}
-	won, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
-	if err != nil || !won {
+	committed, err := r.runs.FinalizePendingFailure(ctx, scanID, PreemptedCode, reason)
+	if err != nil || !committed.Won {
 		if err != nil {
 			slog.WarnContext(ctx, "preempt pending scan", "scan_id", scanID, "error", err)
 		}

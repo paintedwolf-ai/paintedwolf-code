@@ -77,7 +77,7 @@ func computeInventoryGaps(rep *HostStateInventoryReport) []InventoryGap {
 		gaps = append(gaps, InventoryGap{
 			Category: "unmatched_producer_or_observation", InputDomain: "instruction_producer_join",
 			ValueOrClass: u, Recipient: "both",
-			ProductionSource: "test/contract/internal/interactions:BuildInteractionLedger",
+			ProductionSource: "test/contract/internal/interactions:JoinInstructionProducers",
 			Detail:           "instruction primitive input has no matched authority domain or occurrence spec",
 		})
 	}

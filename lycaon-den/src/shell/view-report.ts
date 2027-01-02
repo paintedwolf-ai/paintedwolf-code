@@ -68,6 +68,11 @@ function windowVisibility(): { visible: Accessor<boolean>; focused: Accessor<boo
   return { visible, focused };
 }
 
+type ProjectReportState =
+  | { kind: "shown"; signature: string; attempt: number }
+  | { kind: "withdrawing"; attempt: number }
+  | { kind: "retry"; attempt: number };
+
 /**
  * Reports what this window shows of each project, renewing while it holds and
  * withdrawing a project once nothing of it is in view. Returns a stop function.
@@ -75,32 +80,61 @@ function windowVisibility(): { visible: Accessor<boolean>; focused: Accessor<boo
 export function startViewReporter(client: Accessor<LycaonClient | null> = () => getLycaonClient() ?? null): () => void {
   return createRoot((dispose) => {
     const { visible, focused } = windowVisibility();
-    const sent = new Map<string, string>();
+    const tracked = new Map<string, ProjectReportState>();
+    const inFlight = new Set<string>();
+    const pendingResend = new Map<string, boolean>();
+    let nextAttempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closing = false;
+    const sendProject = (connected: LycaonClient, projectId: string, view: ViewFacet, renew: boolean) => {
+      if (inFlight.has(projectId) && !closing) {
+        pendingResend.set(projectId, Boolean(pendingResend.get(projectId)) || renew);
+        return;
+      }
+      const report: ReplaceProjectViewRequest = {
+        client_id: clientIdentity(), focused: focused(),
+        editor: view.editor ?? null, preview: view.preview ?? null, diff: view.diff ?? null, folder: view.folder ?? null,
+        search: view.search ?? null, findings: view.findings ?? [],
+      };
+      const current = tracked.get(projectId);
+      const finish = () => {
+        inFlight.delete(projectId);
+        const queuedRenew = pendingResend.get(projectId);
+        if (queuedRenew !== undefined) {
+          pendingResend.delete(projectId);
+          send(queuedRenew);
+        }
+      };
+      if (Object.keys(view).length === 0) {
+        if (!current) return;
+        if (current.kind === "withdrawing" && !renew) return;
+        const attempt = ++nextAttempt;
+        tracked.set(projectId, { kind: "withdrawing", attempt });
+        inFlight.add(projectId);
+        void connected.replaceProjectView(projectId, report).then(() => {
+          if (tracked.get(projectId)?.attempt === attempt) tracked.delete(projectId);
+        }, () => {
+          // Keep tracking so the next change or renewal retries the withdraw.
+          if (tracked.get(projectId)?.attempt === attempt) tracked.set(projectId, { kind: "retry", attempt });
+        }).finally(finish);
+        return;
+      }
+      const signature = JSON.stringify(report);
+      if (current?.kind === "shown" && current.signature === signature && !renew) return;
+      const attempt = ++nextAttempt;
+      tracked.set(projectId, { kind: "shown", signature, attempt });
+      inFlight.add(projectId);
+      void connected.replaceProjectView(projectId, report).catch(() => {
+        // Keep tracking so a retry or subsequent withdrawal still runs when no newer attempt superseded this one.
+        if (tracked.get(projectId)?.attempt === attempt) tracked.set(projectId, { kind: "retry", attempt });
+      }).finally(finish);
+    };
     const send = (renew: boolean) => {
       const connected = client();
       if (!connected) return;
       const views = visible() && !closing ? composeViews(offers()) : new Map<string, ViewFacet>();
-      for (const projectId of new Set([...sent.keys(), ...views.keys()])) {
-        const view = views.get(projectId) ?? {};
-        const report: ReplaceProjectViewRequest = {
-          client_id: clientIdentity(), focused: focused(),
-          editor: view.editor ?? null, preview: view.preview ?? null, diff: view.diff ?? null, folder: view.folder ?? null,
-          search: view.search ?? null, findings: view.findings ?? [],
-        };
-        const signature = JSON.stringify(report);
-        if (Object.keys(view).length === 0) {
-          if (!sent.has(projectId)) continue;
-          sent.delete(projectId);
-        } else {
-          if (sent.get(projectId) === signature && !renew) continue;
-          sent.set(projectId, signature);
-        }
-        void connected.replaceProjectView(projectId, report).catch(() => {
-          // The next change or renewal retries.
-          sent.delete(projectId);
-        });
+      for (const projectId of new Set([...tracked.keys(), ...views.keys()])) {
+        sendProject(connected, projectId, views.get(projectId) ?? {}, renew);
       }
     };
     const onPageHide = () => {

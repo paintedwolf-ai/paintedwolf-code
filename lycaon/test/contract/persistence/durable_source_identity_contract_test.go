@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -53,6 +54,81 @@ var sourceIdentityOwners = []string{
 	filepath.Join("lycaon", "internal", "editordoc"),
 }
 
+const sourceWorkspaceImportPath = "github.com/lycaon/lycaon/internal/sourceworkspace"
+
+func findSourceWorkspaceUses(rel, path string, src any) ([]string, error) {
+	file, parseErr := parser.ParseFile(token.NewFileSet(), path, src, 0)
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	aliases := map[string]bool{}
+	var offenders []string
+	for _, imp := range file.Imports {
+		importPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || importPath != sourceWorkspaceImportPath {
+			continue
+		}
+		if imp.Name == nil {
+			aliases["sourceworkspace"] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+			offenders = append(offenders, rel+": imports "+sourceWorkspaceImportPath+" as _")
+		case ".":
+			offenders = append(offenders, rel+": dot-imports "+sourceWorkspaceImportPath)
+		default:
+			aliases[imp.Name.Name] = true
+		}
+	}
+	if len(aliases) == 0 {
+		return offenders, nil
+	}
+	foundSelector := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || !aliases[pkg.Name] {
+			return true
+		}
+		foundSelector = true
+		offenders = append(offenders, rel+": "+pkg.Name+"."+sel.Sel.Name)
+		return true
+	})
+	if !foundSelector {
+		offenders = append(offenders, rel+": imports "+sourceWorkspaceImportPath)
+	}
+	return offenders, nil
+}
+
+func TestSourceWorkspaceImportDetectorCatchesAliasAndIgnoresLocalVar(t *testing.T) {
+	t.Parallel()
+	aliased := `package p
+import sw "github.com/lycaon/lycaon/internal/sourceworkspace"
+func f() any { return sw.ID("") }
+`
+	got, err := findSourceWorkspaceUses("aliased.go", "aliased.go", aliased)
+	testutil.FailErr(t, "parse aliased import", err)
+	if len(got) != 1 || got[0] != "aliased.go: sw.ID" {
+		t.Fatalf("aliased import offenders = %v, want [aliased.go: sw.ID]", got)
+	}
+
+	localVar := `package p
+func f() string {
+	sourceworkspace := struct{ ID string }{ID: "ok"}
+	return sourceworkspace.ID
+}
+`
+	got, err = findSourceWorkspaceUses("local.go", "local.go", localVar)
+	testutil.FailErr(t, "parse local variable", err)
+	if len(got) != 0 {
+		t.Fatalf("local variable named sourceworkspace triggered false alarm: %v", got)
+	}
+}
+
 func TestSourceIdentityOwnersDoNotDerivePhysicalWorkspaces(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -65,23 +141,12 @@ func TestSourceIdentityOwnersDoNotDerivePhysicalWorkspaces(t *testing.T) {
 			if strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			rel, _ := filepath.Rel(root, path)
+			found, parseErr := findSourceWorkspaceUses(rel, path, nil)
 			if parseErr != nil {
 				return parseErr
 			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				pkg, ok := sel.X.(*ast.Ident)
-				if !ok || pkg.Name != "sourceworkspace" {
-					return true
-				}
-				rel, _ := filepath.Rel(root, path)
-				offenders = append(offenders, rel+": sourceworkspace."+sel.Sel.Name)
-				return true
-			})
+			offenders = append(offenders, found...)
 			return nil
 		})
 		testutil.FailErr(t, "walk "+dir, walkErr)

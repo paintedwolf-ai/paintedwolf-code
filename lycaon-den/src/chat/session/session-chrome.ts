@@ -14,8 +14,12 @@ import {
 } from "../visual/preview-store.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { Session, SessionBootstrap } from "../../api/types.ts";
-import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import {
+  noticeReporterFor,
+  resumeProjectEventsAfter,
+} from "../../platform/connection/app-connection.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
+import type { ContinuationSnapshotFetch } from "../../notices/continuation-notices.ts";
 
 type SessionChromeHydration = {
   epoch: number;
@@ -62,17 +66,75 @@ function reportAuxiliaryChromeError(session: Session, err: unknown): void {
   noticeReporterFor(sessionScope(session.project_id, session.id)).reportError(err);
 }
 
+const latestReplayTokenByStore = new WeakMap<AppStore, Map<string, number>>();
+let bootstrapInstallSerial = 0;
+
+function latestReplayTokensFor(appStore: AppStore): Map<string, number> {
+  let tokens = latestReplayTokenByStore.get(appStore);
+  if (!tokens) {
+    tokens = new Map();
+    latestReplayTokenByStore.set(appStore, tokens);
+  }
+  return tokens;
+}
+
 /** Install store-backed bootstrap slices and return the resulting view epoch. */
-export function installSessionBootstrapChrome(
+function installSessionBootstrapChrome(
   appStore: AppStore,
   bootstrap: SessionBootstrap,
   session = bootstrap.session,
+  continuationFetch?: ContinuationSnapshotFetch,
 ): number {
   hydrationForEpoch(appStore, session.id, appStore.state.sessionViewEpoch + 1).hydrated = true;
   applyCachedSessionMode(session.id, session);
-  appStore.actions.installSessionBootstrap(bootstrap, session);
+  appStore.actions.installSessionBootstrap(bootstrap, session, continuationFetch);
   hydrationFor(appStore, session.id).hydrated = true;
   return appStore.state.sessionViewEpoch;
+}
+
+/**
+ * Installs a bootstrap snapshot, runs `hydrate`, and guarantees cursor replay
+ * on every exit unless a later-installed bootstrap for the same chat has
+ * already replayed from its own cursor.
+ */
+export async function applySessionBootstrapWithReplay<T>(
+  appStore: AppStore,
+  bootstrap: SessionBootstrap,
+  opts: {
+    session?: Session;
+    continuationFetch?: ContinuationSnapshotFetch;
+    resumeEvents?: boolean;
+    resumeAfter?: (cursor: string) => void;
+    hydrate: (epoch: number) => Promise<T>;
+  },
+): Promise<T> {
+  const installToken = ++bootstrapInstallSerial;
+  const session = opts.session ?? bootstrap.session;
+  const sessionKey = session.id.trim();
+  let epoch: number;
+  try {
+    epoch = installSessionBootstrapChrome(
+      appStore,
+      bootstrap,
+      session,
+      opts.continuationFetch,
+    );
+  } finally {
+    opts.continuationFetch?.finish();
+  }
+  try {
+    return await opts.hydrate(epoch);
+  } finally {
+    const tokens = latestReplayTokensFor(appStore);
+    if (
+      opts.resumeEvents !== false &&
+      bootstrap.event_cursor &&
+      (tokens.get(sessionKey) ?? 0) < installToken
+    ) {
+      tokens.set(sessionKey, installToken);
+      (opts.resumeAfter ?? resumeProjectEventsAfter)(bootstrap.event_cursor);
+    }
+  }
 }
 
 /** Apply auxiliary process and preview mirrors without blocking transcript hydration. */

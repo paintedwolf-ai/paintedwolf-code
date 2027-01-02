@@ -94,8 +94,21 @@ func (p *handlerErrorProgram) pairsOf(fn *ssa.Function) []detailPair {
 		return nil
 	}
 	p.pairing[fn] = true
-	base := newDetailPair()
-	built := false
+	localBodies := map[ssa.Value]detailPair{}
+	localBuilt := map[ssa.Value]bool{}
+	bodyFor := func(addr ssa.Value) (ssa.Value, detailPair) {
+		var key ssa.Value
+		if fa, ok := addr.(*ssa.FieldAddr); ok {
+			key = fa.X
+		}
+		pair, ok := localBodies[key]
+		if !ok {
+			pair = newDetailPair()
+			localBodies[key] = pair
+		}
+		return key, pair
+	}
+	var callFlowCodes []ssa.Value
 	seen := map[string]bool{}
 	var out []detailPair
 	add := func(pair detailPair) {
@@ -109,17 +122,19 @@ func (p *handlerErrorProgram) pairsOf(fn *ssa.Function) []detailPair {
 			switch in := instr.(type) {
 			case *ssa.Store:
 				if p.isErrorCodeField(in.Addr) {
-					bindCode(base, p, in.Val, fn)
+					_, pair := bodyFor(in.Addr)
+					bindCode(pair, p, in.Val, fn)
 				}
 				if p.isErrorBodyField(in.Addr, "Details") {
-					built = true
-					bindKeys(base, p, in.Val, fn)
+					key, pair := bodyFor(in.Addr)
+					localBuilt[key] = true
+					bindKeys(pair, p, in.Val, fn)
 				}
 			case ssa.CallInstruction:
 				common := in.Common()
 				for _, target := range p.targets(common) {
 					for i := range p.flowParams(target) {
-						bindCode(base, p, callArg(common, i), fn)
+						callFlowCodes = append(callFlowCodes, callArg(common, i))
 					}
 					for _, pair := range p.pairsOf(target) {
 						add(p.bindPair(pair, common, fn))
@@ -128,8 +143,16 @@ func (p *handlerErrorProgram) pairsOf(fn *ssa.Function) []detailPair {
 			}
 		}
 	}
-	if built {
-		add(base)
+	for key, pair := range localBodies {
+		if !localBuilt[key] {
+			continue
+		}
+		if len(pair.codes) == 0 && len(pair.codeParams) == 0 {
+			for _, arg := range callFlowCodes {
+				bindCode(pair, p, arg, fn)
+			}
+		}
+		add(pair)
 	}
 	delete(p.pairing, fn)
 	p.pairs[fn] = out
@@ -208,16 +231,20 @@ func (p *handlerErrorProgram) resolveKeysInto(out *keySet, v ssa.Value, fn *ssa.
 		}
 	case *ssa.MakeMap:
 		for _, ref := range *value.Referrers() {
-			update, ok := ref.(*ssa.MapUpdate)
-			if !ok || update.Map != value {
-				continue
+			switch r := ref.(type) {
+			case *ssa.MapUpdate:
+				if r.Map != value {
+					continue
+				}
+				key, ok := r.Key.(*ssa.Const)
+				if !ok || key.Value == nil || key.Value.Kind() != constant.String {
+					out.unresolved[p.site(r.Key, fn)] = true
+					continue
+				}
+				out.keys[constant.StringVal(key.Value)] = true
+			case ssa.CallInstruction:
+				p.collectHelperKeys(out, r.Common(), value, fn, seen)
 			}
-			key, ok := update.Key.(*ssa.Const)
-			if !ok || key.Value == nil || key.Value.Kind() != constant.String {
-				out.unresolved[p.site(update.Key, fn)] = true
-				continue
-			}
-			out.keys[constant.StringVal(key.Value)] = true
 		}
 	case *ssa.Phi:
 		for _, edge := range value.Edges {
@@ -263,6 +290,66 @@ func (p *handlerErrorProgram) resolveKeyReturns(out *keySet, common *ssa.CallCom
 			for i := range paramsOf(result, target, map[ssa.Value]bool{}) {
 				p.resolveKeysInto(out, callArg(common, i), fn, seen)
 			}
+		}
+	}
+}
+
+// collectHelperKeys tracks keys every target of a call writes into the details map passed to it.
+func (p *handlerErrorProgram) collectHelperKeys(out *keySet, common *ssa.CallCommon, details ssa.Value, fn *ssa.Function, seen map[ssa.Value]bool) {
+	if _, builtin := common.Value.(*ssa.Builtin); builtin {
+		return // len, delete and clear add no key.
+	}
+	targets := p.targets(common)
+	for i, arg := range common.Args {
+		if arg != details {
+			continue
+		}
+		if len(targets) == 0 {
+			out.unresolved[p.site(common.Value, fn)] = true
+			continue
+		}
+		// Only an interface call keeps the receiver outside Args; see callArg.
+		if common.IsInvoke() {
+			i++
+		}
+		for _, target := range targets {
+			if i < len(target.Params) {
+				p.collectParamMapKeys(out, target.Params[i], target, seen)
+			}
+		}
+	}
+}
+
+// collectParamMapKeys tracks keys written into a map parameter inside a helper
+// function (including nested helper calls), reporting unresolved writes when
+// the helper is bodyless or uses a non-constant key.
+func (p *handlerErrorProgram) collectParamMapKeys(out *keySet, param *ssa.Parameter, fn *ssa.Function, seen map[ssa.Value]bool) {
+	if param == nil || seen[param] {
+		return
+	}
+	seen[param] = true
+	if len(fn.Blocks) == 0 {
+		out.unresolved[p.site(param, fn)] = true
+		return
+	}
+	refs := param.Referrers()
+	if refs == nil {
+		return
+	}
+	for _, ref := range *refs {
+		switch r := ref.(type) {
+		case *ssa.MapUpdate:
+			if r.Map != param {
+				continue
+			}
+			key, ok := r.Key.(*ssa.Const)
+			if !ok || key.Value == nil || key.Value.Kind() != constant.String {
+				out.unresolved[p.site(r.Key, fn)] = true
+				continue
+			}
+			out.keys[constant.StringVal(key.Value)] = true
+		case ssa.CallInstruction:
+			p.collectHelperKeys(out, r.Common(), param, fn, seen)
 		}
 	}
 }

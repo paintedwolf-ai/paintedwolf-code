@@ -213,6 +213,25 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 	return filepath.Clean(common.Name()), nil
 }
 
+// LinkedWorktreeGitDirs returns the administrative and the common Git directory of the linked
+// worktree at worktree. Both usually lie outside the project, so only that proof gives access to them.
+func LinkedWorktreeGitDirs(worktree string) (gitDir, commonDir string, ok bool) {
+	worktree = filepath.Clean(strings.TrimSpace(worktree))
+	if !filepath.IsAbs(worktree) {
+		return "", "", false
+	}
+	raw, err := readBoundedRegularFromDir(worktree, ".git", gitrepo.MaxRefBytes)
+	if err != nil {
+		return "", "", false
+	}
+	gitDir, err = ParseGitdirPointer(worktree, string(raw))
+	if err != nil {
+		return "", "", false
+	}
+	commonDir, err = ProveLinkedWorktree(filepath.Join(worktree, ".git"), gitDir)
+	return gitDir, commonDir, err == nil
+}
+
 func statVerifiedSubdirInRoot(root *os.Root, rel string) (fs.FileInfo, bool, error) {
 	dir, err := openFolderIn(root, rel)
 	if errors.Is(err, fs.ErrNotExist) {

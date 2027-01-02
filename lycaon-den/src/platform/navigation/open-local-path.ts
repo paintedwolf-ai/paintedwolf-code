@@ -6,7 +6,7 @@ import { externalOpenPrefs, EDITOR_LABELS } from "../../settings/editor/external
 import { hostSharesDevice } from "../connection/host-identity.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { openInExternalEditor } from "./external-source.ts";
-import { pathIsUnderProjectRoots, revealInFileManager, revealTypedPathInFileManager } from "../files/reveal-in-file-manager.ts";
+import { pathIsUnderProjectRoots, revealInFileManager, revealTypedPathInFileManager, slashPath } from "../files/reveal-in-file-manager.ts";
 
 /** A current filesystem location, never a historical source version. */
 export type LocalPathTarget = {
@@ -23,8 +23,11 @@ export type LocalPathTarget = {
 export type LocalPathDestination = "file-manager" | "editor" | "browser" | "default-application";
 
 export function browserCanOpenPath(path: string): boolean {
-  const extension = path.split(/[\\/]/).pop()?.split(".").slice(1).pop()?.toLowerCase();
-  return extension != null && localFileFormats.browser.includes(extension);
+  const fileName = slashPath(path).split("/").pop() ?? "";
+  const dot = fileName.lastIndexOf(".");
+  if (dot <= 0 || dot === fileName.length - 1) return false;
+  const extension = fileName.slice(dot + 1).toLowerCase();
+  return localFileFormats.browser.includes(extension);
 }
 
 export function localPathDestinations(target: LocalPathTarget): LocalPathDestination[] {

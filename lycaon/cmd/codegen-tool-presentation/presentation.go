@@ -230,7 +230,6 @@ type Entry struct {
 	ChatItem              ChatItem                `yaml:"chat_item"`
 	ProgramActivity       ProgramActivity         `yaml:"program_activity"`
 	Discovery             bool                    `yaml:"discovery"`
-	WorkerDispatch        bool                    `yaml:"worker_dispatch"`
 	OutputRead            bool                    `yaml:"output_read"`
 	WaitTool              bool                    `yaml:"wait_tool"`
 	WatchRole             WatchRole               `yaml:"watch_role"`
@@ -248,6 +247,32 @@ type Config struct {
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
 	Tools             map[string]Entry `yaml:"tools"`
+}
+
+// ValidateWorkerDispatchTools validates and sorts active task_dispatch members
+// from native-tools.yaml before projecting WORKER_DISPATCH_TOOLS.
+func (c Config) ValidateWorkerDispatchTools(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("tool_classes.task_dispatch must not be empty")
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, name := range raw {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || trimmed != name {
+			return nil, fmt.Errorf("tool_classes.task_dispatch: invalid tool name %q", name)
+		}
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("tool_classes.task_dispatch: duplicate tool name %q", name)
+		}
+		if _, ok := c.Tools[name]; !ok {
+			return nil, fmt.Errorf("tool_classes.task_dispatch: unknown live tool %q", name)
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // Load reads and parses the presentation catalog at path.

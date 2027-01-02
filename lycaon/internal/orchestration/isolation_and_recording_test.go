@@ -165,8 +165,8 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			}
 
 			// Gap 1: restart ended before job admission; sandbox cleanup runs in the gap.
-			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); err == nil {
-				t.Fatal("expected canceled error when stopping before dispatch")
+			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); !errors.Is(err, context.Canceled) {
+				t.Fatalf("stop before dispatch err = %v, want context.Canceled", err)
 			}
 			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
@@ -174,8 +174,8 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
 
 			// Gap 2: restart ended after job admission, before claim/start; cleanup runs in the gap.
-			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); err == nil {
-				t.Fatal("expected canceled error when stopping after job admission")
+			if _, err := makeOrch("stop_after_job_before_claim").Run(ctx, req); !errors.Is(err, context.Canceled) {
+				t.Fatalf("stop after job admission err = %v, want context.Canceled", err)
 			}
 			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
@@ -286,6 +286,16 @@ func settlePendingIsolatedJobs(
 	// before binding) so DiscardUnboundBranch cleans it up at ClaimWorkerBranch.
 	pendingJobs, err := f.tasks.ListBySession(ctx, f.sess.ProjectID, f.sess.ID)
 	testutil.FailErr(t, "list pending jobs", err)
+	expectedPending := map[string]bool{}
+	for _, pj := range pendingJobs {
+		if pj.Status == api.WorkerStatusPending {
+			expectedPending[pj.ID] = true
+		}
+	}
+	if len(expectedPending) == 0 {
+		t.Fatal("expected at least one pending job admitted before restart")
+	}
+	settledIDs := map[string]bool{}
 	for _, pj := range pendingJobs {
 		if pj.Status != api.WorkerStatusPending {
 			continue
@@ -299,6 +309,10 @@ func settlePendingIsolatedJobs(
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "ClaimNext pending job", err)
+		if !expectedPending[claimed.ID] || settledIDs[claimed.ID] {
+			t.Fatalf("claimed job %q not in remaining pending set %v", claimed.ID, expectedPending)
+		}
+		settledIDs[claimed.ID] = true
 		branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
 		testutil.FailErr(t, "ClaimWorkerBranch pending job", err)
 		branched.ClaimToken = claimed.ClaimToken
@@ -314,9 +328,12 @@ func settlePendingIsolatedJobs(
 			}
 			testutil.FailErr(t, "restore project state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
 		}
-		claimedRoots[pj.ID] = branched.WorkspaceRoot
-		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + pj.ID})
+		claimedRoots[claimed.ID] = branched.WorkspaceRoot
+		_, err = f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "settled:" + claimed.ID})
 		testutil.FailErr(t, "Complete pending job", err)
+	}
+	if len(settledIDs) != len(expectedPending) {
+		t.Fatalf("settled pending jobs = %v, want %v", settledIDs, expectedPending)
 	}
 }
 

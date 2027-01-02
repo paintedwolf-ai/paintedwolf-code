@@ -8,7 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,11 +19,7 @@ import (
 func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, files []git.RestoreFile) error {
 	changes := make([]tools.FileChange, 0, len(files))
 	for _, file := range files {
-		absolute := filepath.Join(tools.HostWriteRoot(tc), file.Path)
-		if err := assertGitOperationPath(ctx, boundary, tc, absolute, tool); err != nil {
-			return err
-		}
-		resolved, err := projectpaths.ResolveWrite(ctx, boundary, tc, absolute)
+		resolved, err := resolveGitReviewTarget(ctx, tc, boundary, tool, file)
 		if err != nil {
 			return err
 		}
@@ -55,7 +53,33 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
 			preview.PreviewNote = fmt.Sprintf("File mode changes from %s to %s.", file.Before.Mode, file.After.Mode)
 		}
-		changes = append(changes, tools.FileChange{Path: absolute, Preview: preview})
+		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview})
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
+}
+
+func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
+	allowBlockedParent := file.IndexOnly && !file.After.Exists
+	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, allowBlockedParent, func(path string) error {
+		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
+	})
+}
+
+func resolveGitWriteTarget(
+	ctx context.Context,
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	tool string,
+	relPath string,
+	allowBlockedParent bool,
+	deny func(string) error,
+) (projectpaths.Resolved, error) {
+	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, allowBlockedParent, func(r projectpaths.Resolved) error {
+		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
+	})
+	if err != nil {
+		relSlash := filepath.ToSlash(relPath)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, deny)
+	}
+	return resolved, nil
 }

@@ -1,4 +1,4 @@
-description: Cancel a running held call. Request once, then wait on the handle or read call_result.
+description: Cancel a running held call. Request once, then wait on the handle or read held_result.
 path_arguments: []
 schema:
   type: object

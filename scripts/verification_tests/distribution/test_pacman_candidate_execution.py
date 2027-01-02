@@ -123,13 +123,20 @@ class PacmanCandidateTests(unittest.TestCase):
                 patch("linux_release.arch_substrate.os.getuid",return_value=1000), \
                 patch("linux_release.arch_substrate.os.getgid",return_value=1000), \
                 patch("linux_release.arch_substrate.command",side_effect=command), \
-                patch("linux_release.arch_substrate.subprocess.run"):
+                patch("linux_release.arch_substrate.subprocess.run") as run_docker:
             result=build(ROOT,Path(temporary),"x86_64",123)
         preparation=next(call for call in calls if call[:2]==("docker","create"))
         self.assertIn("--security-opt=no-new-privileges",preparation)
         self.assertNotIn("--privileged",preparation)
         self.assertNotIn("--security-opt=seccomp=unconfined",preparation)
         self.assertNotIn("--disable-sandbox"," ".join(preparation))
+        packaging_runs = [
+            call.args[0]
+            for call in run_docker.call_args_list
+            if call.args and call.args[0][:2] == ["docker", "run"]
+        ]
+        self.assertEqual(len(packaging_runs), 1)
+        self.assertIn("--network=none", packaging_runs[0])
         self.assertFalse(result["network_during_packaging"])
 
     def test_corrupt_cached_rootfs_never_reaches_signature_or_docker(self):

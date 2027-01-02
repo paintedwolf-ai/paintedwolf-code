@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,8 +18,12 @@ import (
 
 // CheckCoverage blocks a rewind when checkpoint metadata shows host mutations
 // missing source authorship.
-func CheckCoverage(ctx context.Context, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
+func CheckCoverage(ctx context.Context, stateRoot string, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
 	issues := []sourceledger.RewindIssue{}
+	projectDirs := make([]string, 0, len(p.Roots))
+	for _, root := range p.Roots {
+		projectDirs = append(projectDirs, root.Path)
+	}
 	for _, anchor := range anchors {
 		raw, err := repository.ReadCheckpointForRewind(ctx, rootSession, anchor)
 		if errors.Is(err, checkpointrefs.ErrMissing) {
@@ -29,19 +32,35 @@ func CheckCoverage(ctx context.Context, repository References, p *project.Projec
 		if err != nil {
 			return err
 		}
-		var man Manifest
-		if err := json.Unmarshal([]byte(raw), &man); err != nil {
+		man, err := decodeManifestWithTruncatedMarker(raw, stateRoot, projectDirs, rootSession, anchor)
+		if err != nil {
 			return err
 		}
-		if man.Version != ManifestVersion || man.SessionID != rootSession || man.AnchorMessageID != anchor {
+		if man.SessionID != rootSession || man.AnchorMessageID != anchor {
 			return fmt.Errorf("invalid rewind coverage identity")
 		}
 		rootID := ""
+		rootPathByID := make(map[string]string, len(p.Roots))
 		for _, root := range p.Roots {
-			if filepath.Clean(root.Path) == filepath.Clean(man.ProjectDir) {
+			cleanPath := filepath.Clean(root.Path)
+			rootPathByID[root.ID] = cleanPath
+			if cleanPath == filepath.Clean(man.ProjectDir) {
 				rootID = root.ID
-				break
 			}
+		}
+		resolveDir := func(entryRoot string, explicitRoot bool) (string, bool) {
+			if entryRoot != "" {
+				if dir, ok := rootPathByID[entryRoot]; ok {
+					return dir, true
+				}
+				if explicitRoot {
+					return "", false
+				}
+			}
+			if !explicitRoot && man.ProjectDir != "" {
+				return filepath.Clean(man.ProjectDir), true
+			}
+			return "", false
 		}
 		issue := func(root, path, code string) {
 			issues = append(issues, sourceledger.RewindIssue{RootID: root, Path: path, Code: code})
@@ -52,33 +71,49 @@ func CheckCoverage(ctx context.Context, repository References, p *project.Projec
 		if man.Truncated {
 			issue(rootID, "", "capture_incomplete")
 		}
-		for _, path := range man.Skipped {
-			if !rewindCoversPath(op, man.ProjectDir, path) {
-				issue(rootID, path, "unrecorded_change")
+		for _, rawSkipped := range man.Skipped {
+			skippedRoot, skippedPath := parseEntryKey(rawSkipped, "", "")
+			explicitRoot := skippedRoot != ""
+			if skippedRoot == "" {
+				skippedRoot = rootID
+			}
+			skippedDir, ok := resolveDir(skippedRoot, explicitRoot)
+			if !ok {
+				issue(skippedRoot, skippedPath, "workspace_unavailable")
+				continue
+			}
+			if !rewindCoversPath(op, skippedDir, skippedPath) {
+				issue(skippedRoot, skippedPath, "unrecorded_change")
 			}
 		}
-		for path, entry := range man.Paths {
+		for key, entry := range man.Paths {
 			// Entries recorded with root identity attribute directly; legacy
 			// manifests fall back to the manifest's project directory match.
-			entryRoot := rootID
-			if entry.RootID != "" {
-				entryRoot = entry.RootID
+			entryRoot, path := parseEntryKey(key, entry.RootID, entry.Path)
+			explicitRoot := entryRoot != ""
+			if entryRoot == "" {
+				entryRoot = rootID
 			}
 			if entryRoot == "" {
 				issue("", path, "workspace_unavailable")
 				continue
 			}
-			if rewindCoversPath(op, man.ProjectDir, path) {
+			entryDir, ok := resolveDir(entryRoot, explicitRoot)
+			if !ok {
+				issue(entryRoot, path, "workspace_unavailable")
+				continue
+			}
+			if rewindCoversPath(op, entryDir, path) {
 				// The pre-image retains permissions for a deleted file.
 				for i := range op.Files {
 					f := &op.Files[i]
-					if f.Expected.State == api.SourceVersionStateAbsent && f.RootPath == man.ProjectDir && f.Target.Path == path && f.Target.SHA256 == entry.SHA256 {
+					if f.Expected.State == api.SourceVersionStateAbsent && filepath.Clean(f.RootPath) == entryDir && f.Target.Path == path && f.Target.SHA256 == entry.SHA256 {
 						f.Mode = entry.Mode
 					}
 				}
 				continue
 			}
-			if !checkpointPathUnchanged(man.ProjectDir, path, entry) {
+			if !checkpointPathUnchanged(entryDir, path, entry) {
 				issue(entryRoot, path, "unrecorded_change")
 			}
 		}

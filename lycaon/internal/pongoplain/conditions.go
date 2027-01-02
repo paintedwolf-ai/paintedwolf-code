@@ -135,20 +135,19 @@ type armObservation struct {
 // observe evaluates each atom of arm in ctx's scope with the production
 // evaluator and reports whether the atoms recompose decision. Atoms of an
 // unparsable condition are not observed.
-func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, partition func(map[string]any) string) armObservation {
+func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, partition func(ScopeLookup) string) armObservation {
 	arm.compile()
-	scope := make(pongo2.Context, len(ctx.Shared)+len(ctx.Public)+len(ctx.Private))
-	maps.Copy(scope, ctx.Shared)
-	maps.Copy(scope, ctx.Public)
-	maps.Copy(scope, ctx.Private)
 	obs := armObservation{decision: decision}
 	if partition != nil {
-		obs.partition = partition(scope)
+		obs.partition = partition(func(name string) any {
+			value, _ := scopeValue(ctx, name)
+			return value
+		})
 	}
 	if len(arm.atoms) == 0 {
 		return obs
 	}
-	scope = arm.replayScope(scope)
+	scope := arm.replayScope(ctx)
 	scope[atomReplayKey] = true
 	scope[execStateKey] = &executionState{ctx: context.Background()}
 	obs.atoms = arm.atoms
@@ -179,26 +178,51 @@ func (arm *conditionArm) observe(ctx *pongo2.ExecutionContext, decision bool, pa
 	return obs
 }
 
-// Replay only needs roots the parsed atoms read. Keep the full scope when
-// Pongo would reject a context key, so replay still reports unknown atoms.
-func (arm *conditionArm) replayScope(scope pongo2.Context) pongo2.Context {
-	for key := range scope {
-		if key == "" {
-			return scope
+// ScopeLookup returns the value a condition's scope gives name, or nil.
+type ScopeLookup func(name string) any
+
+func scopeValue(ctx *pongo2.ExecutionContext, name string) (any, bool) {
+	for _, layer := range []pongo2.Context{ctx.Private, ctx.Public, ctx.Shared} {
+		if value, ok := layer[name]; ok {
+			return value, true
 		}
-		for i := range len(key) {
-			if !isWordByte(key[i]) {
-				return scope
-			}
-		}
+	}
+	return nil, false
+}
+
+// replayScope selects the roots the parsed atoms read; copying the whole scope
+// for every evaluation would cost more than the replay. It keeps the full scope
+// when Pongo would reject a context key, so replay still reports unknown atoms.
+// Pongo checked the public keys before it executed the template.
+func (arm *conditionArm) replayScope(ctx *pongo2.ExecutionContext) pongo2.Context {
+	if !identifierKeys(ctx.Shared) || !identifierKeys(ctx.Private) {
+		scope := make(pongo2.Context, len(ctx.Shared)+len(ctx.Public)+len(ctx.Private))
+		maps.Copy(scope, ctx.Shared)
+		maps.Copy(scope, ctx.Public)
+		maps.Copy(scope, ctx.Private)
+		return scope
 	}
 	selected := make(pongo2.Context, len(arm.roots)+2)
 	for _, root := range arm.roots {
-		if value, ok := scope[root]; ok {
+		if value, ok := scopeValue(ctx, root); ok {
 			selected[root] = value
 		}
 	}
 	return selected
+}
+
+func identifierKeys(scope pongo2.Context) bool {
+	for key := range scope {
+		if key == "" {
+			return false
+		}
+		for i := range len(key) {
+			if !isWordByte(key[i]) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isAtomReplay(ctx *pongo2.ExecutionContext) bool {

@@ -94,10 +94,15 @@ func DecodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) (bool, 
 
 // ReadAllBody retains bytes for typed and raw decoding.
 func ReadAllBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	return ReadAllBodyLimit(w, r, MaxJSONBody)
+}
+
+// ReadAllBodyLimit retains up to limit bytes for typed and raw decoding.
+func ReadAllBodyLimit(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxJSONBody)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		if IsBodyTooLarge(err) {
@@ -140,9 +145,13 @@ func IsBodyTooLarge(err error) bool {
 	return errors.As(err, &maxErr)
 }
 
-// Source text can expand during UTF-16 decoding and JSON escaping. The
-// source service separately enforces decoded and encoded content limits.
+// SourceJSONBodyLimit returns the JSON body limit for operations that carry
+// source text. Source text can expand during UTF-16 decoding and JSON escaping.
+// The source service separately enforces decoded and encoded content limits.
+func SourceJSONBodyLimit() int64 {
+	return 6*textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes).MaxTextBytes + MaxJSONBody
+}
+
 func DecodeSourceJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	limit := 6*textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes).MaxTextBytes + MaxJSONBody
-	return DecodeJSONLimit(w, r, dst, limit)
+	return DecodeJSONLimit(w, r, dst, SourceJSONBodyLimit())
 }

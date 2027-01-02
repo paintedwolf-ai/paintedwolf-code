@@ -6,6 +6,7 @@ once shipped must be refused, so a check that stops refusing is as red as one th
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 import argparse
 import base64
 import contextlib
@@ -25,10 +26,13 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
+from scripts.release_assembly.refusal import RefusalError, require_refusal  # noqa: E402
 from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
 from release_assembly.disposable import disposable_key  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
@@ -43,14 +47,15 @@ def run(arguments, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(arguments, check=True, capture_output=True, text=True, timeout=600, **kwargs)
 
 
-def refused(label: str, action) -> str:
-    """Run a seeded fault; return the refusal, or raise when the fault was admitted."""
-    try:
-        action()
-    except (ValueError, OSError, subprocess.CalledProcessError, tarfile.TarError) as error:
-        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
-        return detail.splitlines()[-1] if detail else type(error).__name__
-    raise ValueError(f"the rehearsal admitted its seeded fault: {label}")
+def refused(label: str, action, *, expected: str | Collection[str]) -> str:
+    """Run a seeded fault; return the refusal, or raise when the fault was admitted or failed differently."""
+    return require_refusal(
+        action,
+        label=label,
+        expected=expected,
+        caught=(ValueError, OSError, subprocess.CalledProcessError, tarfile.TarError),
+        admitted_message=f"the rehearsal admitted its seeded fault: {label}",
+    )
 
 
 class Key:
@@ -138,12 +143,20 @@ def assembly(work: Path, key) -> dict:
     with oversized.open("wb") as sparse:
         sparse.truncate(limits["max_download_bytes"] + 1)
     receipt = {"limits": {"production": "passed", "seeded_over_upload_limit": refused(
-        "an updater archive over the download limit", lambda: check_limits(oversized, release, "darwin-aarch64"))}}
+        "an updater archive over the download limit",
+        lambda: check_limits(oversized, release, "darwin-aarch64"),
+        expected="download-limit-exceeded")}}
 
     def aggregate(artifacts: Path, output: Path):
-        run(["bash", str(ROOT / "scripts/release_assembly/aggregate.sh"), "--artifacts", str(artifacts), "--output", str(output / "aggregate"),
-             "--public", str(output / "public"), "--version", release, "--channel", "stable", "--cask-token", "painted-wolf-code"],
-            cwd=ROOT, env={**os.environ, "DOWNLOAD_BASE_URL": ORIGIN})
+        try:
+            run(["bash", str(ROOT / "scripts/release_assembly/aggregate.sh"), "--artifacts", str(artifacts), "--output", str(output / "aggregate"),
+                 "--public", str(output / "public"), "--version", release, "--channel", "stable", "--cask-token", "painted-wolf-code"],
+                cwd=ROOT, env={**os.environ, "DOWNLOAD_BASE_URL": ORIGIN})
+        except subprocess.CalledProcessError as error:
+            stderr = (error.stderr or "").strip()
+            if "is signed for version " in stderr and f", not {release}" in stderr:
+                raise RefusalError("updater-signature-version-mismatch", stderr.splitlines()[-1]) from error
+            raise
 
     aggregate(results, work / "assembled")
     manifest = json.loads((work / "assembled/aggregate/latest.json").read_text())
@@ -167,7 +180,8 @@ def assembly(work: Path, key) -> dict:
     receipt["assembly"] = {"production": "passed", "platforms": sorted(manifest["platforms"]), "casks": casks,
                            "seeded_signature_for_another_version": refused(
                                "an updater signature bound to another version",
-                               lambda: aggregate(mismatched, work / "refused"))}
+                               lambda: aggregate(mismatched, work / "refused"),
+                               expected="updater-signature-version-mismatch")}
     return receipt
 
 
@@ -215,11 +229,23 @@ def install_cask(dmg: Path, release: str, work: Path) -> dict:
                  "--version", release, "--sha256", hashlib.sha256(dmg.read_bytes()).hexdigest(),
                  "--base-url", base, "--output", str(directory / f"{token}.rb")])
             run(["brew", "install", "--cask", f"{tap}/{token}"], env=environment)
-            installed = plistlib.loads((application / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-            recorded = json.loads(marker.read_text())
-            if recorded != {"install_source": "homebrew_cask", "release_channel": "preview"} or marker.stat().st_mode & 0o777 != 0o600:
-                raise ValueError("the cask did not record a private preview install marker")
-            run(["brew", "uninstall", "--cask", f"{tap}/{token}"], env=environment)
+            expected_short = release.split("-", 1)[0].split("+", 1)[0]
+            try:
+                installed_short = plistlib.loads((application / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+                installed = (application / "Contents/Resources/release-version").read_text().strip()
+                if installed != release:
+                    raise ValueError(
+                        f"the installed app release-version {installed!r} does not match release {release!r}"
+                    )
+                if installed_short != expected_short:
+                    raise ValueError(
+                        f"the installed app CFBundleShortVersionString {installed_short!r} does not match {expected_short!r}"
+                    )
+                recorded = json.loads(marker.read_text())
+                if recorded != {"install_source": "homebrew_cask", "release_channel": "preview"} or marker.stat().st_mode & 0o777 != 0o600:
+                    raise ValueError("the cask did not record a private preview install marker")
+            finally:
+                run(["brew", "uninstall", "--cask", f"{tap}/{token}"], env=environment)
             if application.exists() or marker.exists():
                 raise ValueError("uninstalling the cask left the app or its install marker")
         finally:

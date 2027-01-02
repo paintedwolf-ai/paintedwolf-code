@@ -284,6 +284,14 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 
 func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Context, sessionID, key string, in AmbientGroundingInput, verdict grounding.GroundingVerdict) error {
 	if verdict.OK {
+		if g.State != nil {
+			state := g.State.Get(key)
+			grounding.ResetUngroundedStreak(&state)
+			g.State.Set(key, state)
+		}
+		if g.Pipeline != nil && g.Pipeline.Counters() != nil {
+			g.Pipeline.Counters().Reset(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
+		}
 		return nil
 	}
 	gc := oar.NewGuardContext()
@@ -306,12 +314,17 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 		return err
 	}
 	state := g.State.Get(key)
+	state.ConsecutiveWarnings++
+	state.TotalWarnings++
 	if store := g.Pipeline.Counters(); store != nil {
-		n := store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
-		state.ConsecutiveWarnings = int(n)
-		state.TotalWarnings = int(n)
-		g.State.Set(key, state)
+		if n := int(store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)); n > state.ConsecutiveWarnings {
+			state.ConsecutiveWarnings = n
+		}
+		if state.TotalWarnings < state.ConsecutiveWarnings {
+			state.TotalWarnings = state.ConsecutiveWarnings
+		}
 	}
+	g.State.Set(key, state)
 	flagged := grounding.Flagged(state, g.Config)
 	if g.Events != nil {
 		code := verdict.Code
@@ -353,10 +366,16 @@ func (g *AmbientGroundingCoordinator) buildInput(ctx context.Context, sessionID 
 		in.ProjectDir = sess.WorkspacePath
 	}
 	if g.Queue != nil && sess != nil {
-		jobs, _ := g.Queue.ListBySession(ctx, sess.ProjectID, sessionID)
+		jobs, err := g.Queue.ListBySession(ctx, sess.ProjectID, sessionID)
+		if err != nil {
+			return AmbientGroundingInput{}, err
+		}
 		in.Jobs = append([]api.WorkerTask(nil), jobs...)
 	}
-	msgs, _ := g.Sessions.Runner.Transcript.GetMessages(ctx, sessionID)
+	msgs, err := g.Sessions.Runner.Transcript.GetMessages(ctx, sessionID)
+	if err != nil {
+		return AmbientGroundingInput{}, err
+	}
 	in.SummaryTags = summaryTagsFromMessages(msgs)
 	if audit := lastAssistantAudit(msgs); audit != nil {
 		in.LastAuditHostAssembled = audit.HostAssembled

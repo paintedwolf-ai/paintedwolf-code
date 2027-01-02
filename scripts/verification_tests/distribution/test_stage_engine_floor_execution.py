@@ -117,6 +117,7 @@ class StageEngineFloorTests(unittest.TestCase):
                     self.assertEqual(build["deployment_target"], "13.7")
                     self.assertEqual(build["cgo"], "1")
                     self.assertIn("-trimpath", build["args"])
+                    self.assertIn("-tags=paintedwolf_release", build["args"])
                     flags = next(arg for arg in build["args"] if arg.startswith("-ldflags="))
                     self.assertIn("internal/pythonruntime.engineBuildIdentityBase64=aWRlbnRpdHk=", flags)
             self.assertFalse((home / ".config" / "paintedwolf").exists())
@@ -125,10 +126,24 @@ class StageEngineFloorTests(unittest.TestCase):
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/portable-python").is_dir())
             self.assertTrue((fixture / "lycaon-den/src-tauri/engine-root/decide/models/model@rev/.complete").is_file())
 
+            # Non-release staging must not pass the release credential build tag.
+            dev_builds = work / "dev-builds.jsonl"
+            dev_result = subprocess.run(
+                ["bash", str(fixture / "scripts" / "stage-engine.sh"), "--minimal"],
+                env={**env, "STAGE_TEST_BUILDS": str(dev_builds)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(dev_result.returncode, 0, dev_result.stderr)
+            dev_recorded = [json.loads(line) for line in dev_builds.read_text().splitlines()]
+            self.assertEqual([build["package"] for build in dev_recorded], ["./cmd/lycaon", "./cmd/pw-logs"])
+            for build in dev_recorded:
+                with self.subTest(mode="dev", package=build["package"]):
+                    self.assertNotIn("-tags=paintedwolf_release", build["args"])
+
     def test_verify_bundle_does_not_create_release_config_dir_in_caller_home(self):
         with tempfile.TemporaryDirectory(prefix="verify-bundle-home-") as temporary:
             work = Path(temporary)
-            home, tools, build = work / "home", work / "tools", work / "build"
+            home, tools, build, marker = work / "home", work / "tools", work / "build", work / "invoked.json"
             (home / "Library").mkdir(parents=True)
             tools.mkdir()
             (tools / "go").write_text(f"""#!{sys.executable}
@@ -137,18 +152,29 @@ args = sys.argv[1:]
 output = pathlib.Path(args[args.index("-o") + 1])
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text('''#!{sys.executable}
-import os, pathlib
+import json, os, pathlib, sys
 (pathlib.Path(os.environ["HOME"]) / ".config" / "paintedwolf").mkdir(parents=True, exist_ok=True)
 assert (pathlib.Path(os.environ["HOME"]) / "Library").is_dir()
+pathlib.Path(os.environ["VERIFY_BUNDLE_MARKER"]).write_text(json.dumps({{
+    "argv": sys.argv[1:],
+    "home": os.environ["HOME"],
+    "userprofile": os.environ.get("USERPROFILE"),
+}}))
 ''')
 output.chmod(0o755)
 """)
             (tools / "go").chmod(0o700)
             env = {**os.environ, "HOME": str(home), "PW_BUILD_DIR": str(build),
+                   "VERIFY_BUNDLE_MARKER": str(marker),
                    "PATH": str(tools) + os.pathsep + os.environ["PATH"]}
             result = subprocess.run(["bash", str(ROOT / "scripts" / "verify-bundle.sh"), "--app", "Painted Wolf Code.app"],
                                     env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(marker.is_file(), "verify-bundle.sh never invoked lycaon-debug bundle-verify")
+            invoked = json.loads(marker.read_text())
+            self.assertEqual(invoked["argv"], ["bundle-verify", "--app", "Painted Wolf Code.app"])
+            self.assertNotEqual(invoked["home"], str(home))
+            self.assertEqual(invoked["userprofile"], invoked["home"])
             self.assertFalse((home / ".config" / "paintedwolf").exists())
 
 

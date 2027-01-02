@@ -5,6 +5,7 @@ import {
   runRestoreBackup,
 } from "../../../settings/storage/data-backup-actions.ts";
 import { DATA_SETTINGS_COPY } from "../../../settings/storage/data-settings-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { isTauriRuntime } from "../../../platform/runtime.ts";
 import { restartAppBackend } from "../../../platform/connection/app-connection.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -21,6 +22,10 @@ export function DataSettingsPanel(props: Props) {
   const [busy, setBusy] = createSignal<"backup" | "restore" | null>(null);
   const [statusMessage, setStatusMessage] = createSignal<string | undefined>();
   const [actionError, setActionError] = createSignal<string | undefined>();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setActionError,
+  });
   const [stagedMessage, setStagedMessage] = createSignal<string | undefined>();
   const [progress, setProgress] = createSignal<BackupTransferProgress>();
   let transfer: AbortController | undefined;
@@ -52,34 +57,41 @@ export function DataSettingsPanel(props: Props) {
   };
 
   const onRestore = async () => {
-    const c = props.client;
-    if (!c) return;
+    if (!props.client) return;
     setBusy("restore");
     setActionError(undefined);
     setStatusMessage(undefined);
-    try {
-      const result = await runRestoreBackup(c, beginTransfer());
-      if (result.kind === "failed") {
-        setActionError(result.detail);
-        setStagedMessage(undefined);
-      } else if (result.kind === "staged") {
-        setStagedMessage(result.message);
-        setStatusMessage(undefined);
-        if (!isTauriRuntime()) return;
-        try {
-          await restartAppBackend();
-          setStagedMessage(DATA_SETTINGS_COPY.restoreRestarted);
-        } catch (err) {
-          setActionError(
-            err instanceof Error ? err.message : DATA_SETTINGS_COPY.restoreRestartFailed,
-          );
+    await writer.run({
+      setting: "Backup restore",
+      write: async ({ client: c, markAnswered }) => {
+        if (!c) return;
+        const result = await runRestoreBackup(c, beginTransfer());
+        if (result.kind === "failed") {
+          setStagedMessage(undefined);
+          markAnswered();
+          throw new Error(result.detail);
         }
-      }
-    } finally {
-      setBusy(null);
-      setProgress(undefined);
-      transfer = undefined;
-    }
+        if (result.kind === "staged") {
+          setStagedMessage(result.message);
+          setStatusMessage(undefined);
+          if (!isTauriRuntime()) return;
+          try {
+            await restartAppBackend();
+            setStagedMessage(DATA_SETTINGS_COPY.restoreRestarted);
+          } catch (err) {
+            markAnswered();
+            throw err instanceof Error
+              ? err
+              : new Error(DATA_SETTINGS_COPY.restoreRestartFailed);
+          }
+        }
+      },
+      onFinally: () => {
+        setBusy(null);
+        setProgress(undefined);
+        transfer = undefined;
+      },
+    });
   };
 
   return (

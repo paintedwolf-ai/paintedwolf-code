@@ -334,6 +334,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
         # Happy path: UI opens fixture -> portal doc appears -> confined instance + AT-SPI marker verified -> cleanup
         captured_project: list[Path] = []
         kill_calls: list[str] = []
+        killed_instances: set[str] = set()
         unexport_calls: list[str] = []
 
         def fake_trigger(app, project_dir, fixture_name, display_name, *, timeout=30.0):
@@ -346,7 +347,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             return {"doc77": str(captured_project[0] / "notes-flatpak.txt")}
 
         def fake_list_instances(flatpak_bin, app_id, env):
-            if not captured_project:
+            if not captured_project or "inst-99" in killed_instances:
                 return []
             return [{"instance_id": "inst-99", "pid": 4200, "child_pid": 4205, "application": app_id}]
 
@@ -373,7 +374,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             mock.patch.object(
                 desktop_flatpak,
                 "_kill_flatpak_instance",
-                side_effect=lambda _bin, inst, _env: (kill_calls.append(inst), 0)[1],
+                side_effect=lambda _bin, inst, _env: (kill_calls.append(inst), killed_instances.add(inst), 0)[2],
             ),
             mock.patch.object(
                 desktop_flatpak,
@@ -385,6 +386,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
                 _FakeApp(), "/usr/bin/flatpak", editor, {}, 1000, timeout=2.0
             )
             captured_project.clear()
+            killed_instances.clear()
             with (
                 mock.patch.object(desktop_flatpak, "_kill_flatpak_instance", wraps=kill_editor),
                 mock.patch.object(desktop_flatpak.subprocess, "run", side_effect=subprocess.TimeoutExpired("flatpak kill", 10)),
@@ -428,7 +430,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             mock.patch.object(
                 desktop_flatpak,
                 "_kill_flatpak_instance",
-                side_effect=lambda _bin, inst, _env: (kill_calls.append(inst), 0)[1],
+                side_effect=lambda _bin, inst, _env: (kill_calls.append(inst), killed_instances.add(inst), 0)[2],
             ),
             mock.patch.object(
                 desktop_flatpak,

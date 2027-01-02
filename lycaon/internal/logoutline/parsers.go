@@ -174,11 +174,8 @@ func (cefParser) Parse(line []byte) (Record, bool) {
 			"name":     parts[5],
 		},
 	}
-	ext := parts[7]
-	for _, pair := range strings.Fields(ext) {
-		if kv := strings.SplitN(pair, "=", 2); len(kv) == 2 {
-			rec.Fields[kv[0]] = unescapeCEF(kv[1])
-		}
+	for k, v := range parseCEFExtension(parts[7]) {
+		rec.Fields[k] = v
 	}
 	rec.Message = rec.Fields["msg"]
 	if rec.Message == "" {

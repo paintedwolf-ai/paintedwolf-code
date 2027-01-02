@@ -1,6 +1,6 @@
 import { editorLineLayoutPref, saveEditorLineLayout } from "../../settings/editor/editor-prefs.ts";
 import { ShowLatest } from "../../components/primitives/ShowLatest.tsx";
-import { Show, createSignal, onCleanup } from "solid-js";
+import { Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { EditorView } from "@codemirror/view";
 import type { ProjectRoot } from "../../api/types.ts";
@@ -12,7 +12,8 @@ import { openEditorFind, openEditorGotoLine, openEditorReplace } from "../../com
 import { openFind } from "../../find/find-controller.ts";
 import { findBarDisclosure, gotoLineBarDisclosure } from "../../find/command-bar-disclosure.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
+import { createCopyFeedback } from "../../utils/clipboard.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
@@ -92,70 +93,75 @@ export function LineLayoutControl() {
     }} />;
 }
 
+const FILES_COPY_CONTENTS_FAILURE = {
+  code: "files_copy_contents_failed",
+  title: "Couldn’t copy file contents",
+  suggestedAction: "Wait for the file to load or try copying again.",
+};
+
+/** Copies a worker's formatted path or a project file's absolute path. */
+export function copyPathForBuffer(
+  buffer: Pick<FileBuffer, "rootId" | "path" | "workspaceKey" | "workerLabel" | "workerDisplayPrefix">,
+  roots: readonly Pick<ProjectRoot, "id" | "path">[],
+): string | undefined {
+  if (buffer.workspaceKey) {
+    return formatWorkerCopyPath(
+      buffer.workerLabel?.trim() || "Worker",
+      buffer.workerDisplayPrefix,
+      buffer.path,
+    );
+  }
+  const root = roots.find((r) => r.id === buffer.rootId);
+  return root ? absolutePathForBuffer(root.path, buffer.path) : undefined;
+}
+
 /** The toolbar's find, go-to and copy menus, their buttons' command bar disclosures, and path copy. */
 export function createEditorToolbarMenus(options: {
+  projectId?: () => string;
   setToolbarMenu: (menu: { kind: FilesEditorToolbarMenuKind; anchor: ContextMenuAnchor }) => void;
   roots: () => readonly ProjectRoot[];
   buffer: () => FileBuffer;
   activeReaderHandle: () => SourceReaderHandle | undefined;
   activeEditorView: () => EditorView | undefined;
 }) {
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  const [copiedPath, setCopiedPath] = createSignal(false);
-  const root = () => options.roots().find((r) => r.id === options.buffer().rootId);
-  const absolutePath = (): string | undefined => {
-    const r = root();
-    return r ? absolutePathForBuffer(r.path, options.buffer().path) : undefined;
-  };
-  const flashCopied = () => {
-    setCopiedPath(true);
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
+  const copyFeedback = createCopyFeedback();
+  const copiedPath = copyFeedback.copied;
+  const resolvedCopyPath = (): string | undefined => copyPathForBuffer(options.buffer(), options.roots());
+  const copyAndFlash = (text: string, label = "path") => {
+    void copyFeedback.copy(text, { label });
   };
   const onCopy = () => {
-    const buffer = options.buffer();
-    if (buffer.workspaceKey) {
-      void copyTextToClipboard(
-        formatWorkerCopyPath(
-          buffer.workerLabel?.trim() || "Worker",
-          buffer.workerDisplayPrefix,
-          buffer.path,
-        ),
-      );
-      flashCopied();
-      return;
-    }
-    const abs = absolutePath();
-    if (!abs) return;
-    void copyTextToClipboard(abs);
-    flashCopied();
+    const path = resolvedCopyPath();
+    if (!path) return;
+    copyAndFlash(path);
   };
   const onCopyRelative = () => {
-    void copyTextToClipboard(options.buffer().path);
-    flashCopied();
+    copyAndFlash(options.buffer().path);
   };
   const onCopyFileName = () => {
-    void copyTextToClipboard(options.buffer().name);
-    flashCopied();
+    copyAndFlash(options.buffer().name, "file name");
+  };
+  const reportCopyFailure = (cause: unknown) => {
+    const projectId = options.projectId?.();
+    if (projectId) reportSurfaceFailure(FILES_COPY_CONTENTS_FAILURE, cause, projectId);
   };
   const onCopyContents = () => {
     const reader = options.activeReaderHandle();
     if (reader) {
-      void reader.content().then(text => { void copyTextToClipboard(text); flashCopied(); });
+      void copyFeedback.copy(() => reader.content(), { onFailed: reportCopyFailure });
       return;
     }
     const text =
       options.activeEditorView()?.state.doc.toString() ??
       filesBufferText(options.buffer());
-    void copyTextToClipboard(text);
-    flashCopied();
+    void copyFeedback.copy(text, { onFailed: reportCopyFailure });
   };
   const copyMenuItems = (): ContextMenuItem[] => {
     const buffer = options.buffer();
     const view = options.activeEditorView();
     return copyPathMenuItems({
       copyAsShown: options.activeReaderHandle() || view?.dom.closest("[inert]") ? undefined : prettyCopyAction(view?.state, "document"),
-      copyAbsolute: absolutePath() ? onCopy : null,
+      copyAbsolute: resolvedCopyPath() ? onCopy : null,
       copyRelative: onCopyRelative,
       copyFileName: onCopyFileName,
       copyContents: buffer.kind === "text" && (!buffer.deleted || buffer.deleted.previous.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE) ? onCopyContents : null,
@@ -165,7 +171,6 @@ export function createEditorToolbarMenus(options: {
       contentsTestId: "files-editor-copy-contents",
     });
   };
-  onCleanup(() => { if (copiedTimer) clearTimeout(copiedTimer); });
   const openToolbarMenu = (kind: FilesEditorToolbarMenuKind, anchor: ContextMenuAnchor) => options.setToolbarMenu({ kind, anchor });
   const findMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("find", anchor));
   const gotoMenuBind = bindChromeContextMenu((anchor) => openToolbarMenu("goto", anchor));

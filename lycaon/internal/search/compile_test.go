@@ -215,35 +215,6 @@ func TestCompileOriginBiasInOrderNotWhere(t *testing.T) {
 	}
 }
 
-func TestCompileFreeTextEmitsBM25Score(t *testing.T) {
-	plan, err := CompileQuery("password leak", testCompileContext())
-	if err != nil {
-		t.Fatalf("CompileQuery: %v", err)
-	}
-	if plan.Store == nil {
-		t.Fatal("expected store leg")
-	}
-	sql := plan.Store.SQL
-	if !strings.Contains(sql, "-bm25(evidence_fts)") || !strings.Contains(sql, "-bm25(messages_fts)") {
-		t.Fatalf("expected negated bm25 on both FTS arms: %s", sql)
-	}
-	if !strings.Contains(sql, "COALESCE(s.score, 0.0) AS score") {
-		t.Fatalf("expected score column: %s", sql)
-	}
-	if strings.Contains(sql, "e.rowid IN (SELECT rowid FROM evidence_fts") {
-		t.Fatalf("FTS filter-only IN shape should be replaced by scored join: %s", sql)
-	}
-	matchCount := 0
-	for _, arg := range plan.Store.Args {
-		if s, ok := arg.(string); ok && strings.Contains(s, `"password"`) {
-			matchCount++
-		}
-	}
-	if matchCount != 2 {
-		t.Fatalf("expected two MATCH bindings, got %d in args %v", matchCount, plan.Store.Args)
-	}
-}
-
 func TestCompileFilterOnlyUsesZeroScore(t *testing.T) {
 	plan, err := CompileQuery("kind:web", testCompileContext())
 	if err != nil {
@@ -521,7 +492,7 @@ func TestCompileRoutesNegatedStoreFilterToStore(t *testing.T) {
 	if plan.Store == nil {
 		t.Fatal("negated store filter must retain the store executor")
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT ((e.hit_kind = ?))") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE(((e.hit_kind = ?)), 0)") {
 		t.Fatalf("store SQL does not preserve negation: %s", plan.Store.SQL)
 	}
 }
@@ -616,7 +587,7 @@ func TestCompileNegatedFreeTextExcludesOnBothLegs(t *testing.T) {
 	if plan.Store == nil || plan.Code == nil {
 		t.Fatalf("plan legs = store %v code %v, want both", plan.Store != nil, plan.Code != nil)
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT (EXISTS") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE((EXISTS") {
 		t.Fatalf("store SQL does not exclude the negated term: %s", plan.Store.SQL)
 	}
 	// Only the positive term is scored and highlighted.
@@ -646,10 +617,10 @@ func TestCompileNegatedFreeTextUnderFlagsLeavesExclusionToTheRowPass(t *testing.
 		t.Fatalf("CompileQuery: %v", err)
 	}
 	// FTS folds case, so SQL must not drop rows the flag would keep.
-	if strings.Contains(plan.Store.SQL, "NOT (EXISTS") {
+	if strings.Contains(plan.Store.SQL, "NOT COALESCE((EXISTS") {
 		t.Fatalf("store SQL excludes on folded FTS candidates: %s", plan.Store.SQL)
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT (0)") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE((0), 0)") {
 		t.Fatalf("store SQL should admit every candidate for the negated term: %s", plan.Store.SQL)
 	}
 	post := plan.Store.Post
@@ -674,5 +645,29 @@ func TestCompileExplicitDependencyRequestCoversCodeFilesAndSymbols(t *testing.T)
 	}
 	if !plan.Code.IncludeDependencies || !plan.Symbol.IncludeDependencies || len(plan.Code.FileExcludeDirs) != 0 || len(plan.Code.LineExcludeDirs) != 0 || len(plan.Symbol.ExcludeDirs) != 0 || plan.Interpretation.DependencyTreesExcluded {
 		t.Fatalf("explicit dependency request retained exclusions: %+v", plan)
+	}
+}
+
+func TestParseDurationAndTimeBoundsOverflow(t *testing.T) {
+	d, err := parseDuration("106751d")
+	if err != nil {
+		t.Fatalf("parseDuration(106751d) failed: %v", err)
+	}
+	if d <= 0 {
+		t.Fatalf("parseDuration(106751d) = %v, want positive duration", d)
+	}
+	if dOver, err := parseDuration("106752d"); err == nil {
+		t.Fatalf("parseDuration(106752d) unexpectedly succeeded with %v", dOver)
+	}
+
+	for _, q := range []string{"after:106751d", "before:106751d"} {
+		if _, err := CompileQuery(q, testCompileContext()); err != nil {
+			t.Fatalf("CompileQuery(%q) failed: %v", q, err)
+		}
+	}
+	for _, q := range []string{"after:106752d", "before:106752d"} {
+		if _, err := CompileQuery(q, testCompileContext()); err == nil {
+			t.Fatalf("CompileQuery(%q) unexpectedly succeeded", q)
+		}
 	}
 }

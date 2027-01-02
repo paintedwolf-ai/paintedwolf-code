@@ -32,7 +32,10 @@ func TestAPIScanEnqueuePollLedgerAndSSE(t *testing.T) {
 	testutil.WaitFor(t, "the scan event reports completion", func() bool {
 		for {
 			select {
-			case envelope := <-ch:
+			case envelope, ok := <-ch:
+				if !ok {
+					t.Fatal("scan event subscription closed before scan completed")
+				}
 				if envelope.Topic != wire.EventTopicScan {
 					continue
 				}

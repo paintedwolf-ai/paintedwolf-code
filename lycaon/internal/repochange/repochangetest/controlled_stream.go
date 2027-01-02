@@ -99,6 +99,9 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
+// DeliveryProven reports whether the test lets this stream prove its delivery.
+func (s *controlledStream) DeliveryProven() bool { return s.barrier == repochange.SettleQuiet }
+
 // Coverage and proof of delivery are independent.
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()

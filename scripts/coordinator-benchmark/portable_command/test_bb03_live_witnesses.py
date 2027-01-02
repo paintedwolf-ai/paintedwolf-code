@@ -32,7 +32,14 @@ class BB03LiveWitnessOracleTests(unittest.TestCase):
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (json.dumps({'outcome': 'rejected', 'codes': ['COMMAND_REVISION_CONFLICT'], 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'conflict', 'status': 2, 'stderr': case['expected']['stderr'], 'refusal': {'code': 'COMMAND_REVISION_CONFLICT'}})}),))
             db.commit(); db.close()
             turns = [{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']}]
-            wm = {'checkpoint_id': 'cp-1', 'doc_before_rev': 1, 'human_revision': 2, 'after_revision': 2}
+            wm = {
+                'checkpoint_id': 'cp-1',
+                'doc_before_rev': 1,
+                'human_revision': 2,
+                'after_revision': 2,
+                'after_content': 'human\n',
+                'after_dirty': True,
+            }
             obs, audit = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=dbp, sidecar_log=lp, baseline_hashes=base, turn_records=turns, prelude_records=[], witness_meta=wm)
             self.assertEqual(audit['observation_gaps'], [])
             self.assertTrue(grading.grade_case(case, obs, proj, IDENT)['passed'])

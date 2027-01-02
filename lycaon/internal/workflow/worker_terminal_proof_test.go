@@ -52,13 +52,14 @@ func TestRecordWorkerTerminalProofReentersBuildPhase(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, dir, vars))
 
+	revBefore := run.Revision
 	if err := mgr.Fanout.RecordWorkerTerminalProof(ctx, sess.ID, "job-1", "complete"); err != nil {
 		testutil.FailErr(t, "RecordWorkerTerminalProof", err)
 	}
 	updated, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get", err)
-	if updated.CurrentPhase != "work" {
-		t.Fatalf("phase = %q want work (re-enter)", updated.CurrentPhase)
+	if updated.CurrentPhase != "work" || updated.Revision <= revBefore {
+		t.Fatalf("phase = %q rev = %d, want work re-entry with revision > %d", updated.CurrentPhase, updated.Revision, revBefore)
 	}
 }
 

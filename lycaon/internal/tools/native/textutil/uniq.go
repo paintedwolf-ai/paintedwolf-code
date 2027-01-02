@@ -38,7 +38,10 @@ func runUniq(inv *invocation) error {
 	if len(operands) == 2 {
 		return uniqOutput(inv, operands, func(out *nativeutility.Output) error { return uniqRecords(inv, key, records, out) })
 	}
-	return uniqRecords(inv, key, records, inv.out)
+	if err := uniqRecords(inv, key, records, inv.out); !errors.Is(err, errMissingInput) {
+		return err
+	}
+	return nil
 }
 
 type uniqKey struct {
@@ -109,6 +112,9 @@ func uniqRecords(inv *invocation, key uniqKey, records *records, out io.Writer) 
 	for {
 		record, err := records.next()
 		if errors.Is(err, io.EOF) {
+			if inv.status != 0 {
+				return errMissingInput
+			}
 			return flush()
 		}
 		if err != nil {

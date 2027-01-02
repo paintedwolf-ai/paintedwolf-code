@@ -57,6 +57,7 @@ func TestParseTesseractTSVRejectsMalformedOutput(t *testing.T) {
 		"empty":        "",
 		"wrong header": "a\tb\n",
 		"short row":    tsvHeader + "5\t1\n",
+		"bad level":    tsvHeader + "word\t1\t1\t1\t1\t1\t10\t10\t40\t20\t96\tword\n",
 		"bad geometry": tsvHeader + "5\t1\t1\t1\t1\t1\tx\t10\t40\t20\t96\tword\n",
 		"bad conf":     tsvHeader + "5\t1\t1\t1\t1\t1\t1\t10\t40\t20\thigh\tword\n",
 	}

@@ -77,6 +77,137 @@ describe("InlineRenameInput", () => {
     expect(onCommit).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalled();
   });
+
+  it("caps length by Unicode code points rather than UTF-16 code units", () => {
+    const onCommit = vi.fn();
+    const onCancel = vi.fn();
+    const limit = 80;
+    const { getByRole } = render(() => (
+      <InlineRenameInput
+        initialValue="Old"
+        maxLength={limit}
+        onCommit={onCommit}
+        onCancel={onCancel}
+      />
+    ));
+    const input = getByRole("textbox") as HTMLInputElement;
+
+    const exact = "🦊".repeat(limit);
+    fireEvent.input(input, { target: { value: exact } });
+    expect(input.value).toBe(exact);
+
+    const over = `${exact}🚀`;
+    input.value = over;
+    input.setSelectionRange(over.length, over.length);
+    fireEvent.input(input);
+    expect(input.value).toBe(exact);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([exact.length, exact.length]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledWith(exact);
+  });
+
+  it("keeps an overlong name open until it fits", () => {
+    const onCommit = vi.fn();
+    const onCancel = vi.fn();
+    const { getByRole } = render(() => (
+      <InlineRenameInput initialValue="abcdefgh" maxLength={5} onCommit={onCommit} onCancel={onCancel} />
+    ));
+    const input = getByRole("textbox");
+    fireEvent.input(input, { target: { value: "abcdef" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.blur(input);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    fireEvent.input(input, { target: { value: "abcde" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith("abcde");
+  });
+
+  it("refuses typing in the middle of a full name while preserving the tail and cursor", () => {
+    const { getByRole } = render(() => (
+      <InlineRenameInput
+        initialValue="abcde"
+        maxLength={5}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ));
+    const input = getByRole("textbox") as HTMLInputElement;
+
+    input.value = "abXcde";
+    input.setSelectionRange(3, 3);
+    fireEvent.input(input);
+
+    expect(input.value).toBe("abcde");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+  });
+
+  it("trims only the pasted slice over the limit while preserving the tail and cursor", () => {
+    const { getByRole } = render(() => (
+      <InlineRenameInput
+        initialValue="abde"
+        maxLength={6}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ));
+    const input = getByRole("textbox") as HTMLInputElement;
+
+    input.value = "ab12345de";
+    input.setSelectionRange(7, 7);
+    fireEvent.input(input);
+
+    expect(input.value).toBe("ab12de");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4]);
+  });
+
+  it("allows over-limit intermediate IME composition and enforces the limit on compositionend", () => {
+    const { getByRole } = render(() => (
+      <InlineRenameInput
+        initialValue="abde"
+        maxLength={6}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ));
+    const input = getByRole("textbox") as HTMLInputElement;
+
+    fireEvent.compositionStart(input);
+    input.value = "abあいうえおde";
+    input.setSelectionRange(7, 7);
+    fireEvent.input(input, { isComposing: true });
+    expect(input.value).toBe("abあいうえおde");
+
+    input.value = "ab漢字言葉de";
+    input.setSelectionRange(6, 6);
+    fireEvent.compositionEnd(input);
+    expect(input.value).toBe("ab漢字de");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4]);
+  });
+
+  it("allows an already-overlong name to be shortened step by step without truncating the tail", () => {
+    const { getByRole } = render(() => (
+      <InlineRenameInput
+        initialValue="abcdefg"
+        maxLength={5}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ));
+    const input = getByRole("textbox") as HTMLInputElement;
+
+    input.value = "abcdef";
+    input.setSelectionRange(6, 6);
+    fireEvent.input(input);
+    expect(input.value).toBe("abcdef");
+
+    input.value = "abcXdef";
+    input.setSelectionRange(4, 4);
+    fireEvent.input(input);
+    expect(input.value).toBe("abcdef");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+  });
 });
 
 it("allows retry and cancellation after a rejected asynchronous rename", async () => {

@@ -41,20 +41,59 @@ export function spendCeilingReachedNotice(
 }
 
 type NoticeRecoveryEntry = {
-  noticeId: string;
+  notice: AppNotice;
   sessionId: string;
   projectId: string;
-  inFlight: boolean;
   committedGlobal?: CommittedGlobalSpendCeiling;
   raised: boolean;
 };
 
-// Recovery state follows the live NoticeStore entry across mount/unmount cycles.
+// Recovery state follows one live NoticeStore occurrence across mount/unmount cycles.
 const recoveryByStore = new WeakMap<NoticeStore, Map<string, NoticeRecoveryEntry>>();
+// In-flight raise lock belongs to the project and chat so no occurrence starts a concurrent raise.
+const inFlightByStore = new WeakMap<NoticeStore, Set<string>>();
 const [recoveryTick, setRecoveryTick] = createSignal(0);
 
-function recoveryKey(projectId: string, sessionId: string, noticeId: string): string {
-  return `${projectId}\0${sessionId}\0${noticeId}`;
+function inFlightKey(projectId: string, sessionId: string): string {
+  return `${projectId}\0${sessionId}`;
+}
+
+function isSessionInFlight(
+  notices: NoticeStore,
+  projectId: string,
+  sessionId: string,
+): boolean {
+  recoveryTick();
+  return inFlightByStore.get(notices)?.has(inFlightKey(projectId, sessionId)) === true;
+}
+
+function setSessionInFlight(
+  notices: NoticeStore,
+  projectId: string,
+  sessionId: string,
+  active: boolean,
+): void {
+  const key = inFlightKey(projectId, sessionId);
+  let set = inFlightByStore.get(notices);
+  if (active) {
+    if (!set) {
+      set = new Set();
+      inFlightByStore.set(notices, set);
+    }
+    if (set.has(key)) return;
+    set.add(key);
+    setRecoveryTick((n) => n + 1);
+  } else if (set?.delete(key)) {
+    setRecoveryTick((n) => n + 1);
+  }
+}
+
+function noticeOccurrenceKey(row: AppNotice): string {
+  return `${row.id}\0${row.createdAt}\0${row.repeats ?? 0}`;
+}
+
+function recoveryKey(projectId: string, sessionId: string, row: AppNotice): string {
+  return `${projectId}\0${sessionId}\0${noticeOccurrenceKey(row)}`;
 }
 
 function storeRecoveryMap(notices: NoticeStore): Map<string, NoticeRecoveryEntry> {
@@ -66,35 +105,39 @@ function storeRecoveryMap(notices: NoticeStore): Map<string, NoticeRecoveryEntry
   return map;
 }
 
-function isNoticeLive(notices: NoticeStore, sessionId: string, noticeId: string): boolean {
-  return spendCeilingReachedNotice(notices, sessionId)?.id === noticeId;
+function isSameNoticeInstance(notices: NoticeStore, sessionId: string, original: AppNotice): boolean {
+  const live = spendCeilingReachedNotice(notices, sessionId);
+  return live === original || (
+    live !== undefined &&
+    live.id === original.id &&
+    live.createdAt === original.createdAt &&
+    (live.repeats ?? 0) === (original.repeats ?? 0)
+  );
 }
 
 function pruneRetiredRecovery(notices: NoticeStore): void {
   const map = recoveryByStore.get(notices);
   if (!map || map.size === 0) return;
-  let changed = false;
   for (const [key, entry] of map) {
-    if (!entry.inFlight && !isNoticeLive(notices, entry.sessionId, entry.noticeId)) {
+    if (!isSameNoticeInstance(notices, entry.sessionId, entry.notice)) {
       map.delete(key);
-      changed = true;
     }
   }
-  if (changed) setRecoveryTick((n) => n + 1);
 }
 
 function readRecovery(
   notices: NoticeStore,
   projectId: string,
   sessionId: string,
-  noticeId: string,
+  row: AppNotice,
 ): NoticeRecoveryEntry | undefined {
   recoveryTick();
   const map = recoveryByStore.get(notices);
-  const entry = map?.get(recoveryKey(projectId, sessionId, noticeId));
+  const key = recoveryKey(projectId, sessionId, row);
+  const entry = map?.get(key);
   if (!entry) return undefined;
-  if (!entry.inFlight && !isNoticeLive(notices, sessionId, noticeId)) {
-    map?.delete(recoveryKey(projectId, sessionId, noticeId));
+  if (!isSameNoticeInstance(notices, sessionId, row)) {
+    map?.delete(key);
     return undefined;
   }
   return entry;
@@ -104,20 +147,19 @@ function writeRecovery(
   notices: NoticeStore,
   projectId: string,
   sessionId: string,
-  noticeId: string,
-  patch: Partial<Pick<NoticeRecoveryEntry, "inFlight" | "committedGlobal" | "raised">>,
+  row: AppNotice,
+  patch: Partial<Pick<NoticeRecoveryEntry, "committedGlobal" | "raised">>,
 ): void {
   const map = storeRecoveryMap(notices);
-  const key = recoveryKey(projectId, sessionId, noticeId);
+  const key = recoveryKey(projectId, sessionId, row);
   const prev = map.get(key) ?? {
-    noticeId,
+    notice: row,
     sessionId,
     projectId,
-    inFlight: false,
     raised: false,
   };
   const next: NoticeRecoveryEntry = { ...prev, ...patch };
-  if (!next.inFlight && !next.committedGlobal && !next.raised) {
+  if (!next.committedGlobal && !next.raised) {
     map.delete(key);
   } else {
     map.set(key, next);
@@ -129,17 +171,17 @@ function deleteRecovery(
   notices: NoticeStore,
   projectId: string,
   sessionId: string,
-  noticeId: string,
+  row: AppNotice,
 ): void {
   const map = recoveryByStore.get(notices);
-  if (map?.delete(recoveryKey(projectId, sessionId, noticeId))) {
+  if (map?.delete(recoveryKey(projectId, sessionId, row))) {
     setRecoveryTick((n) => n + 1);
   }
 }
 
 /** Shows actions for a parked session. */
 export function SpendCeilingReachedNudge(props: Props) {
-  const [failure, setFailure] = createSignal<{ noticeId: string; message: string }>();
+  const [failure, setFailure] = createSignal<{ occurrenceKey: string; message: string }>();
   let disposed = false;
   let activeAttempt = 0;
   onCleanup(() => {
@@ -151,21 +193,22 @@ export function SpendCeilingReachedNudge(props: Props) {
     return spendCeilingReachedNotice(props.notices, props.sessionId);
   });
 
-  const isBusyFor = (noticeId: string, sessionId = props.sessionId, projectId = props.projectId) =>
-    readRecovery(props.notices, projectId, sessionId, noticeId)?.inFlight === true;
+  const isBusyFor = (sessionId = props.sessionId, projectId = props.projectId) =>
+    isSessionInFlight(props.notices, projectId, sessionId);
 
-  const isRaisedFor = (noticeId: string, sessionId = props.sessionId, projectId = props.projectId) =>
-    readRecovery(props.notices, projectId, sessionId, noticeId)?.raised === true;
+  const isRaisedFor = (row: AppNotice, sessionId = props.sessionId, projectId = props.projectId) =>
+    readRecovery(props.notices, projectId, sessionId, row)?.raised === true;
 
   const raiseAndResume = async () => {
     const row = notice();
     if (!row) return;
     const noticeId = row.id;
+    const occurrenceKey = noticeOccurrenceKey(row);
     const sessionId = props.sessionId;
     const projectId = props.projectId;
     const client = props.client;
     const notices = props.notices;
-    if (readRecovery(notices, projectId, sessionId, noticeId)?.inFlight) return;
+    if (isSessionInFlight(notices, projectId, sessionId)) return;
     const cachedSpent = Number.isFinite(props.spentUsd) ? props.spentUsd ?? 0 : 0;
     const onResume = props.onResume;
     const onLimitsUpdated = props.onLimitsUpdated;
@@ -176,36 +219,36 @@ export function SpendCeilingReachedNudge(props: Props) {
       activeAttempt === attempt &&
       props.sessionId === sessionId &&
       props.projectId === projectId &&
-      notice()?.id === noticeId;
+      isSameNoticeInstance(notices, sessionId, row);
 
-    writeRecovery(notices, projectId, sessionId, noticeId, { inFlight: true });
+    setSessionInFlight(notices, projectId, sessionId, true);
     setFailure(undefined);
     try {
-      if (!readRecovery(notices, projectId, sessionId, noticeId)?.raised) {
+      if (!readRecovery(notices, projectId, sessionId, row)?.raised) {
         const summary = await client.getCostSummary(sessionId);
         if (!isCurrentAttempt()) return;
         const spent = Math.max(cachedSpent, (summary?.estimated_nano_usd ?? 0) / 1e9);
-        const matchingCommitted = readRecovery(notices, projectId, sessionId, noticeId)?.committedGlobal;
+        const matchingCommitted = readRecovery(notices, projectId, sessionId, row)?.committedGlobal;
         const update = await raiseEffectiveSpendCeiling(client, projectId, spent, {
           committedGlobal: matchingCommitted,
           onGlobalAttempt: (pending) => {
-            if (isNoticeLive(notices, sessionId, noticeId)) {
-              writeRecovery(notices, projectId, sessionId, noticeId, { committedGlobal: pending });
+            if (isSameNoticeInstance(notices, sessionId, row)) {
+              writeRecovery(notices, projectId, sessionId, row, { committedGlobal: pending });
             }
           },
           onGlobalCommitted: (committed) => {
-            if (isNoticeLive(notices, sessionId, noticeId)) {
-              writeRecovery(notices, projectId, sessionId, noticeId, { committedGlobal: committed });
+            if (isSameNoticeInstance(notices, sessionId, row)) {
+              writeRecovery(notices, projectId, sessionId, row, { committedGlobal: committed });
             }
           },
           onGlobalRejected: () => {
-            if (isNoticeLive(notices, sessionId, noticeId)) {
-              writeRecovery(notices, projectId, sessionId, noticeId, { committedGlobal: undefined });
+            if (isSameNoticeInstance(notices, sessionId, row)) {
+              writeRecovery(notices, projectId, sessionId, row, { committedGlobal: undefined });
             }
           },
         });
-        if (isNoticeLive(notices, sessionId, noticeId)) {
-          writeRecovery(notices, projectId, sessionId, noticeId, {
+        if (isSameNoticeInstance(notices, sessionId, row)) {
+          writeRecovery(notices, projectId, sessionId, row, {
             committedGlobal: undefined,
             raised: true,
           });
@@ -215,28 +258,27 @@ export function SpendCeilingReachedNudge(props: Props) {
       }
       if (resume && !props.hasUnsentContent) {
         const resumed = await onResume();
-        if (!isCurrentAttempt()) return;
         if (resumed === false) throw new Error("Continuation was not submitted.");
       }
-      if (!isCurrentAttempt()) return;
-      deleteRecovery(notices, projectId, sessionId, noticeId);
-      notices.dismiss(noticeId);
+      if (isSameNoticeInstance(notices, sessionId, row)) {
+        deleteRecovery(notices, projectId, sessionId, row);
+        notices.dismiss(noticeId);
+      }
     } catch (error) {
-      if (error instanceof SpendCeilingReconcileError && isNoticeLive(notices, sessionId, noticeId)) {
-        writeRecovery(notices, projectId, sessionId, noticeId, { committedGlobal: undefined });
+      if (error instanceof SpendCeilingReconcileError && isSameNoticeInstance(notices, sessionId, row)) {
+        writeRecovery(notices, projectId, sessionId, row, { committedGlobal: undefined });
       }
       if (!isCurrentAttempt()) return;
       setFailure({
-        noticeId,
-        message: isRaisedFor(noticeId, sessionId, projectId)
+        occurrenceKey,
+        message: isRaisedFor(row, sessionId, projectId)
           ? "The ceiling was raised, but work could not resume. Try again."
           : "Could not raise the ceiling. Try again or open budgets.",
       });
     } finally {
-      if (isNoticeLive(notices, sessionId, noticeId)) {
-        writeRecovery(notices, projectId, sessionId, noticeId, { inFlight: false });
-      } else {
-        deleteRecovery(notices, projectId, sessionId, noticeId);
+      setSessionInFlight(notices, projectId, sessionId, false);
+      if (!isSameNoticeInstance(notices, sessionId, row)) {
+        deleteRecovery(notices, projectId, sessionId, row);
       }
     }
   };
@@ -247,23 +289,23 @@ export function SpendCeilingReachedNudge(props: Props) {
         <SystemNudge
           testId="spend-ceiling-reached-nudge"
           title={row.title}
-          description={<>{row.message}<Show when={failure()?.noticeId === row.id}><div role="alert">{failure()?.message}</div></Show></>}
+          description={<>{row.message}<Show when={failure()?.occurrenceKey === noticeOccurrenceKey(row)}><div role="alert">{failure()?.message}</div></Show></>}
           primaryAction={{
             label: props.hasUnsentContent
-              ? isBusyFor(row.id) ? "Raising…" : "Raise ceiling"
-              : isRaisedFor(row.id)
-              ? isBusyFor(row.id) ? "Resuming…" : "Resume"
-              : isBusyFor(row.id) ? "Raising…" : "Raise ceiling & resume",
+              ? isBusyFor() ? "Raising…" : "Raise ceiling"
+              : isRaisedFor(row)
+              ? isBusyFor() ? "Resuming…" : "Resume"
+              : isBusyFor() ? "Raising…" : "Raise ceiling & resume",
             onClick: () => void raiseAndResume(),
-            disabled: isBusyFor(row.id),
+            disabled: isBusyFor(),
           }}
           secondaryAction={{
             label: "Open budgets",
             onClick: () => props.onOpenBudgets(),
-            disabled: isBusyFor(row.id),
+            disabled: isBusyFor(),
           }}
           onDismiss={() => {
-            deleteRecovery(props.notices, props.projectId, props.sessionId, row.id);
+            deleteRecovery(props.notices, props.projectId, props.sessionId, row);
             props.notices.dismiss(row.id);
           }}
         />

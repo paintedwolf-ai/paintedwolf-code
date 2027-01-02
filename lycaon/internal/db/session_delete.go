@@ -13,11 +13,18 @@ const (
 	// sessionChatFilesBatch bounds rows removed per statement/transaction when
 	// draining detached source_chat_files after logical session deletion.
 	sessionChatFilesBatch = 1024
-	// outsideFileReleaseBatch bounds outside files listed and deleted per
-	// statement/transaction when releasing unreferenced outside history.
-	// Each file cascades ~10 rows (versions, effects, head entries, triggers),
-	// keeping every statement and transaction well under the 16,384 row budget.
+	// outsideFileReleaseBatch bounds outside files listed per candidate batch
+	// when releasing unreferenced outside history.
 	outsideFileReleaseBatch = 256
+	// outsideFileRowBudget bounds total child rows (files + versions + effects)
+	// deleted per transaction, keeping every statement and transaction well under
+	// the 16,384 row budget even when a single file has thousands of versions.
+	outsideFileRowBudget = 2048
+	// outsideFileChildBatch bounds child rows (effects or versions) drained per
+	// step for a single large outside file.
+	outsideFileChildBatch = 512
+	// outsideFileOpBatch bounds operation IDs deleted per statement.
+	outsideFileOpBatch = 512
 )
 
 // DeleteSessionTreeOnly atomically removes a session tree and records any
@@ -144,11 +151,11 @@ func ReclaimDeletedSessionsForProject(ctx context.Context, database Handle, proj
 	}
 }
 
-// ReclaimDeletedSessionsStep executes one bounded physical-reclamation batch
+// reclaimDeletedSessionsStep executes one bounded physical-reclamation batch
 // for the oldest pending row in session_delete_reclamations. Store maintenance
 // calls this on every pass so interrupted post-commit reclamation resumes
 // automatically across restarts without retrying Delete.
-func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, error) {
+func reclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, bool, error) {
 	var (
 		sessionID string
 		projectID string
@@ -157,65 +164,43 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 		SELECT session_id, project_id FROM session_delete_reclamations
 		ORDER BY session_id LIMIT 1`).Scan(&sessionID, &projectID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("read pending session delete reclamation: %w", err)
+		return 0, false, fmt.Errorf("read pending session delete reclamation: %w", err)
 	}
 	// Step 1: drain one bounded batch of detached source_chat_files for sessionID.
 	deletedChatFiles, err := deleteSessionChatFilesBatch(ctx, database, sessionID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if deletedChatFiles > 0 {
-		return deletedChatFiles, nil
+		return deletedChatFiles, true, nil
 	}
 	// Step 2: drain one bounded batch of unreferenced outside files for projectID.
-	var deletedOutside int
+	var (
+		deletedOutsideFiles int64
+		progressed          bool
+	)
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	batch, _, err := listReleasedOutsideFilesBatch(ctx, tx, projectID, outsideFileCursor{}, false, outsideFileReleaseBatch)
+	_, deletedOutsideFiles, progressed, err = releaseOutsideFilesBatchStep(ctx, tx, projectID, outsideFileCursor{}, false)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if len(batch) > 0 {
-		if err := deleteReleasedOutsideFileBatch(ctx, tx, projectID, batch); err != nil {
-			return 0, err
-		}
-		deletedOutside = len(batch)
-	} else {
+	if !progressed {
 		// Step 3: no detached chat files and no unreferenced outside files remain.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_delete_reclamations WHERE session_id = ?`, sessionID); err != nil {
-			return 0, fmt.Errorf("complete session delete reclamation: %w", err)
+			return 0, false, fmt.Errorf("complete session delete reclamation: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if deletedOutside > 0 {
-		return int64(deletedOutside), nil
-	}
-	return 1, nil
-}
-
-// ReleaseOutsideFiles deletes the history of outside files nothing holds any
-// longer, together with operations left without effects or versions, in bounded
-// batches within the caller's DBTX.
-func ReleaseOutsideFiles(ctx context.Context, q *Queries, projectID string) error {
-	for {
-		deleted, err := releaseOutsideFilesPass(ctx, func(fn func(DBTX) error) error {
-			return fn(q.db)
-		}, projectID)
-		if err != nil {
-			return err
-		}
-		if deleted == 0 {
-			return nil
-		}
-	}
+	return deletedOutsideFiles, true, nil
 }
 
 // ReleaseOutsideFilesBatched deletes the history of outside files nothing holds
@@ -260,30 +245,233 @@ func releaseOutsideFilesPass(ctx context.Context, runBatch func(func(DBTX) error
 		totalDeleted int
 	)
 	for {
-		var batchCount int
+		var progressed bool
 		err := runBatch(func(dbtx DBTX) error {
-			batch, nextCursor, err := listReleasedOutsideFilesBatch(ctx, dbtx, projectID, cursor, hasCursor, outsideFileReleaseBatch)
+			nextCursor, _, didWork, err := releaseOutsideFilesBatchStep(ctx, dbtx, projectID, cursor, hasCursor)
 			if err != nil {
 				return err
 			}
-			if len(batch) == 0 {
+			if !didWork {
 				return nil
 			}
-			cursor, hasCursor = nextCursor, true
-			if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, batch); err != nil {
-				return err
+			if nextCursor != cursor {
+				cursor, hasCursor = nextCursor, true
 			}
-			batchCount = len(batch)
+			progressed = true
 			return nil
 		})
 		if err != nil {
 			return totalDeleted, err
 		}
-		if batchCount == 0 {
+		if !progressed {
 			return totalDeleted, nil
 		}
-		totalDeleted += batchCount
+		totalDeleted++
 	}
+}
+
+type outsideFileCandidate struct {
+	cursor outsideFileCursor
+	fileID string
+}
+
+func releaseOutsideFilesBatchStep(
+	ctx context.Context,
+	dbtx DBTX,
+	projectID string,
+	cursor outsideFileCursor,
+	hasCursor bool,
+) (outsideFileCursor, int64, bool, error) {
+	candidates, err := listReleasedOutsideFilesBatch(ctx, dbtx, projectID, cursor, hasCursor, outsideFileReleaseBatch)
+	if err != nil {
+		return cursor, 0, false, err
+	}
+	if len(candidates) == 0 {
+		return cursor, 0, false, nil
+	}
+
+	var (
+		smallBatch []string
+		lastCursor = cursor
+		rowBudget  = outsideFileRowBudget
+	)
+	for _, cand := range candidates {
+		rows, err := countOutsideFileRows(ctx, dbtx, cand.fileID)
+		if err != nil {
+			return cursor, 0, false, err
+		}
+		if rows > outsideFileRowBudget {
+			if len(smallBatch) > 0 {
+				break
+			}
+			// A single large file exceeds the per-transaction row budget: drain its
+			// effects and non-head versions in bounded chunks before removing the file.
+			drained, err := drainLargeOutsideFileStep(ctx, dbtx, projectID, cand.fileID, outsideFileChildBatch)
+			if err != nil {
+				return cursor, 0, false, err
+			}
+			if drained {
+				return cursor, 0, true, nil
+			}
+			if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, []string{cand.fileID}); err != nil {
+				return cursor, 0, false, err
+			}
+			return cand.cursor, 1, true, nil
+		}
+		if len(smallBatch) > 0 && rows > rowBudget {
+			break
+		}
+		smallBatch = append(smallBatch, cand.fileID)
+		lastCursor = cand.cursor
+		rowBudget -= rows
+	}
+
+	if err := deleteReleasedOutsideFileBatch(ctx, dbtx, projectID, smallBatch); err != nil {
+		return cursor, 0, false, err
+	}
+	return lastCursor, int64(len(smallBatch)), true, nil
+}
+
+func countOutsideFileRows(ctx context.Context, dbtx DBTX, fileID string) (int, error) {
+	var versions, effects int
+	if err := dbtx.QueryRowContext(ctx, `SELECT count(*) FROM source_versions WHERE file_id = ?`, fileID).Scan(&versions); err != nil {
+		return 0, err
+	}
+	if err := dbtx.QueryRowContext(ctx, `SELECT count(*) FROM source_effects WHERE file_id = ?`, fileID).Scan(&effects); err != nil {
+		return 0, err
+	}
+	return 1 + versions + effects, nil
+}
+
+// drainLargeOutsideFileStep removes one bounded chunk of history for an
+// unreferenced outside file. If the file is taken into use again between two
+// steps, it keeps its head entry and head version and loses only older history
+// that nobody held, which is acceptable.
+func drainLargeOutsideFileStep(ctx context.Context, dbtx DBTX, projectID, fileID string, limit int) (bool, error) {
+	// Step 1: drain source_effects in bounded chunks and prune their orphaned operations.
+	effectIDs, opIDs, err := queryTwoStringColumns(ctx, dbtx, `
+		SELECT id, operation_id FROM source_effects
+		WHERE file_id = ?
+		ORDER BY id
+		LIMIT ?`, fileID, limit)
+	if err != nil {
+		return false, err
+	}
+	if len(effectIDs) > 0 {
+		// source_presentation_watermarks.displayed_effect_id references
+		// source_effects(id) without ON DELETE, so remove the file's watermark
+		// in the same transaction before deleting its first effects.
+		if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_presentation_watermarks WHERE project_id = ? AND file_id = ?`, projectID, fileID); err != nil {
+			return false, err
+		}
+		placeholders := INPlaceholders(len(effectIDs))
+		// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
+		if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_effects WHERE id IN (`+placeholders+`)`, stringArgs(effectIDs)...); err != nil {
+			return false, err
+		}
+		if err := deleteUnreferencedOperationsBatched(ctx, dbtx, opIDs); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	// Step 2: break intra-file version parent/derived links in bounded chunks so
+	// non-head versions can be deleted without violating self-referential FKs.
+	res, err := dbtx.ExecContext(ctx, `
+		UPDATE source_versions
+		SET parent_version_id = NULL, derived_from_version_id = NULL
+		WHERE id IN (
+			SELECT id FROM source_versions
+			WHERE file_id = ?
+			  AND (parent_version_id IS NOT NULL OR derived_from_version_id IS NOT NULL)
+			LIMIT ?
+		)`, fileID, limit)
+	if err != nil {
+		return false, err
+	}
+	if updated, _ := res.RowsAffected(); updated > 0 {
+		return true, nil
+	}
+
+	// Step 3: drain non-head source_versions in bounded chunks and prune their
+	// orphaned operations while keeping source_head_entries discoverable.
+	versionIDs, verOpIDs, err := queryTwoStringColumns(ctx, dbtx, `
+		SELECT id, COALESCE(operation_id, '') FROM source_versions
+		WHERE file_id = ?
+		  AND id NOT IN (SELECT version_id FROM source_head_entries WHERE file_id = ?)
+		ORDER BY id
+		LIMIT ?`, fileID, fileID, limit)
+	if err != nil {
+		return false, err
+	}
+	if len(versionIDs) > 0 {
+		placeholders := INPlaceholders(len(versionIDs))
+		// #nosec G202 -- placeholders is a generated "?,?,..." string, not interpolated input.
+		if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_versions WHERE id IN (`+placeholders+`)`, stringArgs(versionIDs)...); err != nil {
+			return false, err
+		}
+		if err := deleteUnreferencedOperationsBatched(ctx, dbtx, verOpIDs); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	return false, nil
+}
+
+func queryTwoStringColumns(ctx context.Context, dbtx DBTX, query string, args ...any) ([]string, []string, error) {
+	rows, err := dbtx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var first, second []string
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return nil, nil, err
+		}
+		first = append(first, a)
+		if b != "" {
+			second = append(second, b)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return first, second, nil
+}
+
+func deleteUnreferencedOperationsBatched(ctx context.Context, dbtx DBTX, opIDs []string) error {
+	if len(opIDs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(opIDs))
+	unique := make([]string, 0, len(opIDs))
+	for _, id := range opIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	for start := 0; start < len(unique); start += outsideFileOpBatch {
+		end := min(start+outsideFileOpBatch, len(unique))
+		chunk := unique[start:end]
+		opPlaceholders := INPlaceholders(len(chunk))
+		// #nosec G202 -- opPlaceholders is a generated "?,?,..." string, not interpolated input.
+		if _, err := dbtx.ExecContext(ctx, `
+			DELETE FROM source_operations
+			WHERE id IN (`+opPlaceholders+`)
+			  AND NOT EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = source_operations.id)
+			  AND NOT EXISTS (SELECT 1 FROM source_versions v WHERE v.operation_id = source_operations.id)`, stringArgs(chunk)...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func listReleasedOutsideFilesBatch(
@@ -293,7 +481,7 @@ func listReleasedOutsideFilesBatch(
 	cursor outsideFileCursor,
 	hasCursor bool,
 	limit int,
-) ([]string, outsideFileCursor, error) {
+) ([]outsideFileCandidate, error) {
 	var (
 		rows *sql.Rows
 		err  error
@@ -333,27 +521,26 @@ func listReleasedOutsideFilesBatch(
 			LIMIT ?`, projectID, limit)
 	}
 	if err != nil {
-		return nil, outsideFileCursor{}, err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	seen := make(map[string]struct{}, limit)
-	fileIDs := make([]string, 0, limit)
-	var last outsideFileCursor
+	candidates := make([]outsideFileCandidate, 0, limit)
 	for rows.Next() {
 		var branchID, fileID string
 		if err := rows.Scan(&branchID, &fileID); err != nil {
-			return nil, outsideFileCursor{}, err
+			return nil, err
 		}
-		last = outsideFileCursor{branchID: branchID, fileID: fileID}
+		cur := outsideFileCursor{branchID: branchID, fileID: fileID}
 		if _, dup := seen[fileID]; !dup {
 			seen[fileID] = struct{}{}
-			fileIDs = append(fileIDs, fileID)
+			candidates = append(candidates, outsideFileCandidate{cursor: cur, fileID: fileID})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, outsideFileCursor{}, err
+		return nil, err
 	}
-	return fileIDs, last, nil
+	return candidates, nil
 }
 
 func deleteReleasedOutsideFileBatch(ctx context.Context, dbtx DBTX, projectID string, fileIDs []string) error {
@@ -380,17 +567,7 @@ func deleteReleasedOutsideFileBatch(ctx context.Context, dbtx DBTX, projectID st
 	if _, err := dbtx.ExecContext(ctx, `DELETE FROM source_files WHERE project_id = ? AND id IN (`+placeholders+`)`, delArgs...); err != nil {
 		return err
 	}
-	if len(opIDs) == 0 {
-		return nil
-	}
-	opPlaceholders := INPlaceholders(len(opIDs))
-	// #nosec G202 -- opPlaceholders is a generated "?,?,..." string, not interpolated input.
-	_, err = dbtx.ExecContext(ctx, `
-		DELETE FROM source_operations
-		WHERE id IN (`+opPlaceholders+`)
-		  AND NOT EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = source_operations.id)
-		  AND NOT EXISTS (SELECT 1 FROM source_versions v WHERE v.operation_id = source_operations.id)`, stringArgs(opIDs)...)
-	return err
+	return deleteUnreferencedOperationsBatched(ctx, dbtx, opIDs)
 }
 
 // sessionTreeQuery returns a root session and its descendants.

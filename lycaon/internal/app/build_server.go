@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/projectliveness"
@@ -80,12 +81,13 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 // registers the recoveries and hooks that call into its handlers.
 func (b *serveBuilder) wireServer() error {
 	extensionJournal := extensionstate.NewSQLJournal(b.storage.Database)
+	readinessProbes := readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path)
 	deps := api.Dependencies{Core: api.CoreDependencies{
 		Database: b.storage.Database, Store: b.storage.Sessions, PersonActions: personactions.New(b.storage.Database), Projects: b.storage.Projects, Sessions: b.sessions.Manager, Settings: b.settings.Service,
 		Invocations: b.sessions.Invocations, MutationGate: project.NewMutationGate(), Watches: b.watchStore()}, Providers: api.ProvidersDependencies{LLM: b.providers.Service, CostTracker: b.providers.Costs, Rerank: b.decisions.Rerank}, Host: api.HostDependencies{
 		Events: b.events.Hub, EventPublisher: b.events.Publisher, EventOutbox: b.events.Outbox, Presence: b.events.Presence, HostIdentity: b.identity.Host,
 		HostResources: b.settings.HostResources, HostPower: b.settings.Power, Pricing: b.providers.Pricing, Preview: b.interactions.Preview,
-		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
+		PreflightEnv: readinessProbes.Environment()}, Storage: api.StorageDependencies{
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
@@ -203,7 +205,7 @@ func (b *serveBuilder) wireServer() error {
 	})
 	watch := b.server.Server.Sources.Watch
 	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
-	return registerServerHooks(b, extensionJournal)
+	return registerServerHooks(b, extensionJournal, readinessProbes)
 }
 
 // chatGrantLedger exposes the checkpoint manager's chat approvals to revoke.
@@ -216,7 +218,7 @@ func chatGrantLedger(checkpoints hitl.CheckpointManager) capabilityadmin.ChatGra
 
 // registerServerHooks registers the recoveries and session hooks that call
 // into the constructed server's handlers.
-func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJournal) error {
+func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJournal, readinessProbes *readiness.Probes) error {
 	// Publish execution failures before queued follow-up work can delay the caller.
 	b.sessions.Manager.Runner.Turns.SetFailureSink(b.server.Server.Admin.Prompt.Execution.PublishTurnFailure)
 	b.sessions.Manager.Admission.SetPromotion(b.server.Server.Admin.Project.Promotion.TryRunPromotion)
@@ -285,6 +287,18 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		return err
 	}
 	owner := b.server.Server.Admin.Extensions.Mutations.Owner
+	extensionJournal.OnConflict = func(ctx context.Context, notice extensionstate.RecoveryConflictNotice) {
+		readinessProbes.RecordExtensionRecoveryConflict(notice.Path)
+		if b.events.Publisher != nil {
+			b.events.Publisher.PublishPreflight(ctx, preflight.ProbeExtensionRecovery)
+		}
+		b.startup.logger.WarnContext(ctx, "extension recovery kept modified file",
+			"operation_id", notice.OperationID,
+			"scope", notice.Scope.Kind,
+			"project_id", notice.Scope.ProjectID,
+			"path", notice.Path,
+		)
+	}
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
@@ -351,7 +365,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments, binding: b.sessions.Manager.Workspace.SessionBinding}
 	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
 		drafts.readTask = b.workerRuntime.Tasks.ReadTask
 	}
@@ -377,7 +391,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		editorDocuments.DisconnectClient(context.Background(), clientID)
 	})
 	// A file the person has open is the document, for reads and writes alike.
-	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
+	b.sessions.Manager.ToolContext.SetEditorDocuments(NewEditorDocumentsAdapter(editorDocuments))
 	b.wireRecordReaders()
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
@@ -393,13 +407,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				}
 				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
-			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
-				p, err := b.storage.Projects.Get(ctx, projectID)
-				if err != nil || p == nil {
-					return 0, false, err
-				}
-				return editorDocuments.CurrentRevision(ctx, p, rootID, path)
-			},
+			DocumentRevision: editorDocuments.CurrentRevision,
 		},
 	}
 	return nil

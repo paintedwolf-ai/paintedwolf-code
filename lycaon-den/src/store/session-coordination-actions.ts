@@ -1,12 +1,54 @@
-import { loadFailed, loaded } from "./load-state.ts";
+import { loadFailed, loaded, unloaded } from "./load-state.ts";
 import { upsertPendingCheckpoint } from "../chat/checkpoint/checkpoint-model.ts";
 import { checkpointAppliesToSessionView } from "../chat/checkpoint/checkpoint-session-scope.ts";
 import { reconcileWorkersFromBoard } from "./workers-board-sync.ts";
 import type { StoreSetter } from "solid-js";
+import type { BoardView } from "../api/types.ts";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
+export function boardMatchesCurrentSession(
+  currentSessionId: string | undefined,
+  board: BoardView | undefined,
+): boolean {
+  if (!board) return true;
+  const current = currentSessionId?.trim();
+  const boardSession = board.session_id?.trim();
+  return !current || !boardSession || boardSession === current;
+}
+
+function applyBoardActiveWorkflowRun(
+  draft: Pick<AppState, "activeWorkflowRun" | "workflowRuns" | "workflowEventEpoch">,
+  incoming: NonNullable<BoardView["active_workflow_run"]>,
+): void {
+  const currentActive = draft.activeWorkflowRun;
+  const known = draft.workflowRuns.find((r) => r.id === incoming.id);
+  const newest =
+    currentActive?.id === incoming.id &&
+    (currentActive.revision ?? 0) >= (known?.revision ?? -1)
+      ? currentActive
+      : known;
+  if (newest && (newest.revision ?? 0) > (incoming.revision ?? 0)) {
+    if (currentActive?.id !== incoming.id) {
+      draft.workflowEventEpoch++;
+      draft.activeWorkflowRun = newest;
+    }
+    return;
+  }
+  draft.workflowEventEpoch++;
+  draft.activeWorkflowRun =
+    !incoming.ui && newest?.ui ? { ...incoming, ui: newest.ui } : incoming;
+}
+
+function settleLoadingBoard(draft: AppState): void {
+  if (draft.boardLoad.state !== "loading") return;
+  draft.boardLoad =
+    draft.boardLoad.previous !== undefined
+      ? loaded(draft.boardLoad.previous)
+      : unloaded();
+}
+
 export function createSessionCoordinationActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
-  "setPendingCheckpoints" | "mergeCheckpoint" | "setBoard" | "setBoardLoad" | "setBoardSnapshot" | "setWorkflowState" | "setWorkflowCatalog" | "applyWorkflowRunEvent"> {
+  "setPendingCheckpoints" | "mergeCheckpoint" | "setBoard" | "markBoardEventScheduled" | "cancelPendingBoardEvent" | "setBoardLoad" | "setBoardSnapshot" | "setWorkflowState" | "setWorkflowCatalog" | "applyWorkflowRunEvent"> {
   return {
     setPendingCheckpoints(sessionId, sessionViewEpoch, expectedEventEpoch, checkpoints) {
       setState((draft) => {
@@ -42,16 +84,8 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
     },
     setBoard(board) {
       setState((draft) => {
-        if (board) {
-          const currentSessionId = draft.currentSession?.id?.trim();
-          const boardSessionId = board.session_id?.trim();
-          if (
-            currentSessionId &&
-            boardSessionId &&
-            boardSessionId !== currentSessionId
-          ) {
-            return;
-          }
+        if (!boardMatchesCurrentSession(draft.currentSession?.id, board)) {
+          return;
         }
         draft.boardEventEpoch++;
         const workerSessionId =
@@ -64,13 +98,25 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         // Board snapshots carry the enriched active run (ui.pending_feedback).
         draft.boardLoad = loaded(true);
         if (board?.active_workflow_run) {
-          draft.workflowEventEpoch++;
-          draft.activeWorkflowRun = board.active_workflow_run;
+          applyBoardActiveWorkflowRun(draft, board.active_workflow_run);
         }
         const nextWorkers = reconcileWorkersFromBoard(draft.workers, board);
         if (nextWorkers !== draft.workers) {
           draft.workers = nextWorkers;
         }
+      });
+    },
+    markBoardEventScheduled(board) {
+      setState((draft) => {
+        if (!boardMatchesCurrentSession(draft.currentSession?.id, board)) {
+          return;
+        }
+        draft.boardEventEpoch++;
+      });
+    },
+    cancelPendingBoardEvent() {
+      setState((draft) => {
+        settleLoadingBoard(draft);
       });
     },
     setBoardLoad(sessionId, epoch, eventEpoch, load) {
@@ -89,10 +135,13 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         if (
           draft.currentSession?.id?.trim() !== sid ||
           draft.sessionViewEpoch !== sessionViewEpoch ||
-          draft.boardEventEpoch !== expectedBoardEventEpoch ||
           (board?.session_id?.trim() &&
             board.session_id.trim() !== sid)
         ) {
+          return;
+        }
+        if (draft.boardEventEpoch !== expectedBoardEventEpoch) {
+          settleLoadingBoard(draft);
           return;
         }
         if ((draft.workerEventEpochs[sid] ?? 0) !== expectedWorkerEventEpoch) {
@@ -104,8 +153,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         draft.workerEventEpochs[sid] = expectedWorkerEventEpoch + 1;
         draft.board = board;
         if (board?.active_workflow_run) {
-          draft.workflowEventEpoch++;
-          draft.activeWorkflowRun = board.active_workflow_run;
+          applyBoardActiveWorkflowRun(draft, board.active_workflow_run);
         }
         const nextWorkers = reconcileWorkersFromBoard(draft.workers, board);
         if (nextWorkers !== draft.workers) {

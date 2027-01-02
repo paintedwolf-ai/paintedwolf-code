@@ -42,7 +42,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/osv-scalibr v0.5.4
 	github.com/google/uuid v1.6.0
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.19
 	github.com/jimsmart/grobotstxt v1.0.3
 	github.com/johnfercher/go-tree v1.1.0
 	github.com/johnfercher/maroto/v2 v2.4.4
@@ -55,7 +55,7 @@ require (
 	github.com/odvcencio/gotreesitter v0.52.0
 	github.com/ossf/osv-schema/bindings/go v0.0.0-20261105212355-7e336cc6dabe
 	github.com/owenrumney/go-sarif/v2 v2.3.3
-	github.com/paintedwolf-ai/snib v0.3.0
+	github.com/paintedwolf-ai/snib v0.4.0
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/phpdave11/gofpdf v1.4.3

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CostSummary } from "../api/types.ts";
 import { costExportFilename } from "./cost-export.ts";
 import {
@@ -73,16 +73,24 @@ describe("cost-tracking", () => {
   });
 });
 
+const usd = (n: number): string =>
+  new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
+
 describe("cost-format", () => {
   it("formats usd and tokens", () => {
-    expect(formatUSD(1.5)).toMatch(/1\.50|1\.5/);
+    expect(formatUSD(1.5)).toBe(usd(1.5));
     expect(formatTokens(1200)).toBe((1200).toLocaleString());
   });
 
   it("never shows usd past cents", () => {
-    expect(formatUSD(1.23456)).toBe("$1.23");
-    expect(formatUSD(0.00042)).toBe("<$0.01");
-    expect(formatUSD(0)).toBe("$0.00");
+    expect(formatUSD(1.23456)).toBe(usd(1.23));
+    expect(formatUSD(0.00042)).toBe(`<${usd(0.01)}`);
+    expect(formatUSD(0)).toBe(usd(0));
   });
 
   it("rounds tokens to one short word", () => {
@@ -132,16 +140,21 @@ describe("cost-format", () => {
     expect(sourceAsOfLabel({ ...summary, estimate_coverage: "unpriced" })).toBe(
       "pricing unavailable",
     );
+    expect(sourceAsOfLabel({ ...summary, pricing_provenance: [] })).toBe(
+      "unknown source",
+    );
     expect(sourceAsOfLabel(summary)).toContain("models-dev");
-    expect(
-      sourceAsOfLabel({
-        ...summary,
-        pricing_provenance: [
-          { source: "live", priced_at: "2026-01-02T00:00:00Z" },
-          { source: "models-dev", priced_at: "2025-07-01T12:00:00Z" },
-        ],
-      }),
-    ).toContain("live");
+    const multiSource = sourceAsOfLabel({
+      ...summary,
+      pricing_provenance: [
+        { source: "live", priced_at: "2026-01-02T00:00:00Z" },
+        { source: "models-dev", priced_at: "2025-07-01T12:00:00Z" },
+      ],
+    });
+    const parts = multiSource.split("; ");
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toContain("live");
+    expect(parts[1]).toContain("models-dev");
   });
 
   it("separates unreported charged calls from free local ones", () => {
@@ -163,8 +176,8 @@ describe("estimateView", () => {
   it("renders a complete estimate as a bare amount", () => {
     expect(estimateView(summary)).toEqual({
       coverage: "complete",
-      amount: "$1.25",
-      phrase: "$1.25",
+      amount: usd(1.25),
+      phrase: usd(1.25),
       reasons: [],
     });
   });
@@ -172,21 +185,30 @@ describe("estimateView", () => {
   it("keeps the amount bare and carries the coverage beside it", () => {
     const view = estimateView(lowerBound({ unpriced_tokens: 1500, unknown_calls: 3, unknown_charged_calls: 1 }));
     expect(view.coverage).toBe("lower_bound");
-    expect(view.amount).toBe("$1.25");
+    expect(view.amount).toBe(usd(1.25));
     expect(view.qualifier).toBe("Lower bound");
-    expect(view.phrase).toBe("at least $1.25");
+    expect(view.phrase).toBe(`at least ${usd(1.25)}`);
     expect(view.reasons).toEqual(["~1.5K tokens unpriced", "1 provider call with incomplete usage"]);
   });
 
   it("says what is known when a lower bound rounds below a cent", () => {
     // The amount stays a rounded figure; the sentence states the priced portion.
     const view = estimateView(lowerBound({ estimated_nano_usd: 3_100_000, unknown_calls: 1, unknown_charged_calls: 1 }));
-    expect(view.amount).toBe("<$0.01");
+    expect(view.amount).toBe(`<${usd(0.01)}`);
     expect(view.qualifier).toBe("Lower bound");
-    expect(view.phrase).toBe("less than $0.01 in priced usage");
+    expect(view.phrase).toBe(`less than ${usd(0.01)} in priced usage`);
     expect(estimateView(lowerBound({ estimated_nano_usd: 0, unknown_charged_calls: 1 })).phrase).toBe(
-      "less than $0.01 in priced usage",
+      `less than ${usd(0.01)} in priced usage`,
     );
+
+    // Lower bounds round down so $0.006 never reports "at least $0.01" and $1.259 never reports "at least $1.26".
+    const sixMills = estimateView(lowerBound({ estimated_nano_usd: 6_000_000, unknown_charged_calls: 1 }));
+    expect(sixMills.amount).toBe(`<${usd(0.01)}`);
+    expect(sixMills.phrase).toBe(`less than ${usd(0.01)} in priced usage`);
+
+    const oneTwentyFiveNine = estimateView(lowerBound({ estimated_nano_usd: 1_259_000_000, unknown_charged_calls: 1 }));
+    expect(oneTwentyFiveNine.amount).toBe(usd(1.25));
+    expect(oneTwentyFiveNine.phrase).toBe(`at least ${usd(1.25)}`);
   });
 
   it("has no amount when nothing is priced", () => {
@@ -207,10 +229,15 @@ describe("estimateView", () => {
 });
 
 describe("cost-export", () => {
-  it("names export files with project slug and date", () => {
-    expect(costExportFilename("My App!", "csv")).toMatch(
-      /^my-app-cost-\d{8}\.csv$/,
-    );
+  it("names export files with project slug and UTC date from the clock", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-08-07T15:30:00Z"));
+      expect(costExportFilename("My App!", "csv")).toBe("my-app-cost-20260807.csv");
+      expect(costExportFilename(undefined, "json")).toBe("project-cost-20260807.json");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

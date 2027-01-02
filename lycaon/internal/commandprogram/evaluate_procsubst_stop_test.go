@@ -90,16 +90,18 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 		holding := make(chan struct{})
 		consumerDone := make(chan struct{})
 		handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
-			"readfirst": func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+			"readfirst": func(ctx context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
 				rc, err := openFirstProcSubst(req)
 				if err != nil {
 					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
 				}
 				buf := make([]byte, 6)
 				_, _ = io.ReadFull(rc, buf)
+				<-holding
 				_ = rc.Close()
 				close(consumerDone)
-				return completedOutcome(0), nil
+				<-ctx.Done()
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 			},
 			"hold": func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
 				close(holding)
@@ -146,6 +148,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				}
 				buf := make([]byte, 6)
 				_, _ = io.ReadFull(rc, buf)
+				<-holding
 				close(reading)
 				<-ctx.Done()
 				_ = rc.Close()
@@ -237,6 +240,7 @@ func TestProcessSubstitutionNestedCancelCause(t *testing.T) {
 				}
 				buf := make([]byte, 2)
 				_, _ = io.ReadFull(rc, buf)
+				<-holding
 				_ = rc.Close()
 				close(outerClosed)
 				return completedOutcome(0), nil
@@ -287,16 +291,18 @@ func TestProcessSubstitutionNestedCancelCause(t *testing.T) {
 		holding := make(chan struct{})
 		outerClosed := make(chan struct{})
 		handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
-			"readfirst": func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+			"readfirst": func(ctx context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
 				rc, err := openFirstProcSubst(req)
 				if err != nil {
 					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
 				}
 				buf := make([]byte, 2)
 				_, _ = io.ReadFull(rc, buf)
+				<-holding
 				_ = rc.Close()
 				close(outerClosed)
-				return completedOutcome(0), nil
+				<-ctx.Done()
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 			},
 			"relay": func(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
 				rc, err := openFirstProcSubst(req)

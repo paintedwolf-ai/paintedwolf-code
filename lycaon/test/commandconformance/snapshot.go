@@ -133,6 +133,10 @@ func LoadSnapshots() (*Snapshots, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadSnapshotsFrom(data, manifest)
+}
+
+func loadSnapshotsFrom(data []byte, manifest *referenceuserland.Manifest) (*Snapshots, error) {
 	s, err := decodeSnapshots(data)
 	if err != nil {
 		return nil, err

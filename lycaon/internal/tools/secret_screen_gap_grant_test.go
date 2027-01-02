@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestUnscreenedImageTaskReleaseCoversLaterImagesToTheSameDestination(t *test
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	mgr := &secretScreenHITL{status: hitl.DecisionStatusApproved}
+	mgr := &secretScreenHITL{status: api.CheckpointStatusApproved}
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	provider := string(secretmatch.DestinationModelProvider)

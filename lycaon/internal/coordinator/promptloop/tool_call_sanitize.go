@@ -22,35 +22,20 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 
 	// Provider metadata on a dropped call belongs to the response, so the
 	// first kept call takes every key it lacks; the earliest dropped call wins
-	// a key. The adapter that wrote the metadata decides what it means.
-	var orphanedMetadata map[string]any
-	keepMetadata := func(tc api.ToolCall) {
-		orphanedMetadata = fillMissingMetadata(orphanedMetadata, tc.ExtraContent)
-	}
-	filtered := make([]api.ToolCall, 0, len(calls))
+	// a key in original call order. The adapter that wrote the metadata decides
+	// what it means.
+	dropped := make([]bool, len(calls))
+	seenIDs := make(map[string]struct{}, len(calls))
+	seenArgs := make(map[string]struct{}, len(calls))
+	deduped := make([]api.ToolCall, 0, len(calls))
 	for i, tc := range calls {
-		if tc.ArgsTruncated || tc.ArgsMalformed {
-			filtered = append(filtered, tc)
+		if !tc.ArgsTruncated && !tc.ArgsMalformed && !toolCallHasExecutableArgs(tc.Args) && toolCallHasExecutableSibling(calls, i) {
+			dropped[i] = true
 			continue
 		}
-		if toolCallHasExecutableArgs(tc.Args) {
-			filtered = append(filtered, tc)
-			continue
-		}
-		if !toolCallHasExecutableSibling(calls, i) {
-			filtered = append(filtered, tc)
-			continue
-		}
-		keepMetadata(tc)
-	}
-
-	seenIDs := make(map[string]struct{}, len(filtered))
-	seenArgs := make(map[string]struct{}, len(filtered))
-	deduped := make([]api.ToolCall, 0, len(filtered))
-	for _, tc := range filtered {
 		if id := strings.TrimSpace(tc.ID); id != "" {
 			if _, ok := seenIDs[id]; ok {
-				keepMetadata(tc)
+				dropped[i] = true
 				continue
 			}
 			seenIDs[id] = struct{}{}
@@ -58,12 +43,19 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 		if !toolCallRepeatableStateful(tc) {
 			key := toolCallDedupeKey(tc.Name, tc.Args)
 			if _, ok := seenArgs[key]; ok {
-				keepMetadata(tc)
+				dropped[i] = true
 				continue
 			}
 			seenArgs[key] = struct{}{}
 		}
 		deduped = append(deduped, tc)
+	}
+
+	var orphanedMetadata map[string]any
+	for i, tc := range calls {
+		if dropped[i] {
+			orphanedMetadata = fillMissingMetadata(orphanedMetadata, tc.ExtraContent)
+		}
 	}
 
 	if len(orphanedMetadata) > 0 && len(deduped) > 0 {

@@ -88,20 +88,21 @@ func TestParseAIPricingFYIFixture(t *testing.T) {
 }
 
 func TestAIPricingFYIPaginatesAndCombinesSplitModelMetrics(t *testing.T) {
+	price1, price2, price8 := 1.0, 2.0, 8.0
 	firstRows := make([]aiPricingRow, 0, aiPricingPageSize)
 	for i := 0; i < aiPricingPageSize-1; i++ {
 		firstRows = append(firstRows, aiPricingRow{
 			ProviderSlug: "openai", ModelName: fmt.Sprintf("gpt-page-%d", i),
-			Metric: "input_token", Unit: "per_1m_tokens", PriceNumeric: 1, Currency: "USD",
+			Metric: "input_token", Unit: "per_1m_tokens", PriceNumeric: &price1, Currency: "USD",
 		})
 	}
 	firstRows = append(firstRows, aiPricingRow{
 		ProviderSlug: "openai", ModelName: "gpt-split", Metric: "input_token",
-		Unit: "per_1m_tokens", PriceNumeric: 2, Currency: "USD",
+		Unit: "per_1m_tokens", PriceNumeric: &price2, Currency: "USD",
 	})
 	secondRows := []aiPricingRow{{
 		ProviderSlug: "openai", ModelName: "gpt-split", Metric: "output_token",
-		Unit: "per_1m_tokens", PriceNumeric: 8, Currency: "USD",
+		Unit: "per_1m_tokens", PriceNumeric: &price8, Currency: "USD",
 	}}
 	firstBody, err := json.Marshal(aiPricingPage{Data: firstRows, Limit: aiPricingPageSize})
 	testutil.FailErr(t, "marshal first page", err)

@@ -64,16 +64,17 @@ type WorkerSummaryEvalResult struct {
 
 // workerSummaryObs is a blocking observation for worker.report_check.
 type workerSummaryObs struct {
-	Offenders              []string
-	NoProse                bool
-	MissingReport          bool
-	SpendLimitReached      bool
-	ActualChars            int
-	MaxChars               int
-	NoSurveyEvidence       bool
-	SurfaceClaimUngrounded bool
-	PageMeasureUngrounded  bool
-	UnobservedCitedHandles []string
+	Offenders                 []string
+	NoProse                   bool
+	MissingReport             bool
+	SpendLimitReached         bool
+	ActualChars               int
+	MaxChars                  int
+	NoSurveyEvidence          bool
+	SurfaceClaimUngrounded    bool
+	PageMeasureUngrounded     bool
+	UnobservedCitedHandles    []string
+	UnobservedCitationHandles []string
 	// CitedHandleRanges describes what the unresolved citations' handles did observe.
 	CitedHandleRanges   string
 	UnobservedCitedURLs []string
@@ -143,6 +144,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 				obs.UnobservedCitedURLs = append([]string(nil), offenders...)
 			default:
 				obs.UnobservedCitedHandles = append([]string(nil), offenders...)
+				obs.UnobservedCitationHandles = ungroundedCitationHandles(citationEval.Resolutions)
 				obs.CitedHandleRanges = guidance.CitedHandleRanges(citationEval.Resolutions, audit.ev)
 			}
 		}
@@ -154,7 +156,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.recordLineCorrections(corrected)
 	}
 	audit.recordFindingCitationVerdicts(citationEval)
-	audit.recordTypedCitationChannels(report)
+	audit.recordTypedCitationChannels(report, citationEval)
 	if citationEval.Code == "" {
 		audit.recordBindAdvisories(citationEval)
 		audit.recordSurveyAdvisories(citationEval)
@@ -302,7 +304,11 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 		if handleData == nil {
 			handleData = map[string]any{}
 		}
-		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation, rootID string) bool {
+		lookupHandles := obs.UnobservedCitationHandles
+		if len(lookupHandles) == 0 {
+			lookupHandles = obs.UnobservedCitedHandles
+		}
+		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, lookupHandles, func(relation, rootID string) bool {
 			return reach.RecordRelation(relation, rootID, visibleRoots)
 		}); ok {
 			handleData["citation_uncredited_reason"] = resolved.Reason
@@ -318,6 +324,23 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 	if obs.NoArtifact {
 		gc.PutRejectData(policycode.WorkerSummaryNoArtifact.String(), data)
 	}
+}
+
+func ungroundedCitationHandles(resolutions []evidence.Resolution) []string {
+	var handles []string
+	seen := map[string]bool{}
+	for _, res := range resolutions {
+		if res.Verdict.Grounded() {
+			continue
+		}
+		h := strings.TrimSpace(res.Handle)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		handles = append(handles, h)
+	}
+	return handles
 }
 
 func workerNarrativeInput(report WorkerCompletionReport) guidance.WorkerNarrativeInput {

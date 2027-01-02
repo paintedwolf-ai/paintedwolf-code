@@ -1,5 +1,5 @@
 import { localModelWaitingForMemory } from "../../../settings/providers/local-generation-model.ts";
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import type { LocalGenerationStatus, LocalModelSelectionRequest, ProviderMeta } from "../../../api/types.ts";
 import { isLocalRuntimeStateUsable } from "../../../api/vocab-groups.generated.ts";
@@ -9,6 +9,7 @@ import { DenButton } from "../../primitives/DenButton.tsx";
 import { LocalModelChoices } from "./LocalModelChoices.tsx";
 import { LocalModelTransfer } from "./LocalModelTransfer.tsx";
 import { OfflineModelImport } from "./OfflineModelImport.tsx";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { formatModelBytes } from "./model-size.ts";
 import { LOCAL_MODEL_SELECTION_STATE, LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
 
@@ -136,6 +137,12 @@ export function LocalModelSelector(props: Props) {
     return () => { stopped = true; clearTimeout(timer); };
   });
 
+  const currentClient = createMemo(() => props.client);
+  const writer = createSettingsWriter({
+    client: currentClient,
+    showInline: setError,
+  });
+
   const run = async (action: "apply" | "import" | "seed" | "cancel", path?: string) => {
     if (working() || !alive) return;
     const seed = seedTier();
@@ -144,40 +151,48 @@ export function LocalModelSelector(props: Props) {
     const ticket = ++version;
     setWorking(true);
     setError("");
-    try {
-      if (action === "cancel") {
-        const interrupted = localModelWaitingForMemory(status()) ? undefined : pending;
-        const next = await props.client.cancelLocalModelTransfer(props.provider.id);
-        pending = undefined;
-        if (next.state !== LOCAL_RUNTIME_STATE.DOWNLOADING) {
-          setRetry(interrupted);
-          setChoice(interrupted?.model);
+    const needsRefresh = action !== "cancel" && !model && !(action === "apply" && (current() || optedOut()));
+    await writer.run({
+      setting: "Local model",
+      isSuperseded: () => version !== ticket,
+      write: async ({ client }) => {
+        if (action === "cancel") {
+          const interrupted = localModelWaitingForMemory(status()) ? undefined : pending;
+          const next = await client.cancelLocalModelTransfer(props.provider.id);
+          pending = undefined;
+          if (next.state !== LOCAL_RUNTIME_STATE.DOWNLOADING) {
+            setRetry(interrupted);
+            setChoice(interrupted?.model);
+          }
+          await accept(next, ticket);
+          return;
         }
-        await accept(next, ticket);
-        return;
-      }
-      if (action === "apply" && (current() || (!model && optedOut()))) {
-        props.onContinue?.();
-        return;
-      }
-      if (!model) {
-        await props.client.deleteLocalModel(props.provider.id);
-        if (alive) props.onContinue?.();
-        await props.onRefresh();
-        return;
-      }
-      pending = action === "seed" ? { model, packaged_seed: true }
-        : action === "import" ? { model, bundle_path: path } : retry() ?? { model };
-      choose(model);
-      await accept(await props.client.selectLocalModel(props.provider.id, pending), ticket);
-    } catch (err) {
-      if (alive) {
-        if (action !== "cancel" && pending) { setRetry(pending); pending = undefined; }
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (alive && version === ticket) setWorking(false);
-    }
+        if (action === "apply" && (current() || (!model && optedOut()))) {
+          props.onContinue?.();
+          return;
+        }
+        if (!model) {
+          await client.deleteLocalModel(props.provider.id);
+          if (alive) props.onContinue?.();
+          return;
+        }
+        pending = action === "seed" ? { model, packaged_seed: true }
+          : action === "import" ? { model, bundle_path: path } : retry() ?? { model };
+        choose(model);
+        await accept(await client.selectLocalModel(props.provider.id, pending), ticket);
+        if (alive && version === ticket) setWorking(false);
+      },
+      ...(needsRefresh ? { reload: () => props.onRefresh() } : {}),
+      onError: () => {
+        if (alive && action !== "cancel" && pending) {
+          setRetry(pending);
+          pending = undefined;
+        }
+      },
+      onFinally: () => {
+        if (alive && version === ticket) setWorking(false);
+      },
+    });
   };
 
   return (

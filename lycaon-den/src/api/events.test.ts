@@ -23,7 +23,9 @@ import { createAppStore } from "../store/app-state.ts";
 import { createNoticeStore, registerNoticePublisher } from "../notices/notice-store.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { invalidateApprovalGrantsCache, isApprovalGrantsCacheLoaded, loadApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
-import type { EventEnvelope } from "./types.ts";
+import type { EventPayloadMap } from "./event-payloads.generated.ts";
+import type { EventEnvelope, EventTopic } from "./types.ts";
+import type { AppStore } from "../store/app-state-model.ts";
 import { LycaonApiError } from "./http.ts";
 
 function eventEnvelope(value: Record<string, unknown>): string {
@@ -616,6 +618,247 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  const waitUntilAbort = (signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+
+  it("reconciles and recovers connected status when the first event fails without a committed cursor", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const openReasons: string[] = [];
+    const reconcile = vi.fn().mockResolvedValueOnce("cur-recovered-1");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      // Real SSE streams without a cursor do not replay past events on reconnect.
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        onOpen: (reason) => openReasons.push(reason),
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledWith("replay_unavailable"));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-1"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    expect(openReasons).toEqual(["initial", "reconnect"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("retries first-event reconciliation after a transient reconcile failure", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    const reconcile = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("reconcile failed"))
+      .mockResolvedValueOnce("cur-recovered-2");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(after).toEqual(["", "cur-recovered-2"]));
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("recovers connected status when fallback sets a cursor while first-event reopen snapshots fail", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    let fallbackSucceeded = false;
+    const reconcile = vi.fn(async (reason: "disconnected" | "replay_unavailable") => {
+      if (reason === "disconnected") {
+        fallbackSucceeded = true;
+        return "cur-fallback";
+      }
+      if (!fallbackSucceeded) {
+        throw new Error("reopen snapshot failed");
+      }
+      return "cur-reopen-after-fallback";
+    });
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      // Stream stays quiet on reconnect.
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status: string) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    // Advance past 2+4+8+16+32+60s so timed fallback (120s) succeeds with a cursor before the next reopen.
+    await vi.advanceTimersByTimeAsync(185_000);
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(fallbackSucceeded).toBe(true);
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
+  it("ignores a stale first-event reconcile cursor after resumeAfter starts a newer stream", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    let resolveReconcile!: (cursor: string) => void;
+    let reconcileStarted = false;
+    const reconcile = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          reconcileStarted = true;
+          resolveReconcile = resolve;
+        }),
+    );
+    let endResumedStream!: () => void;
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+        await waitUntilAbort(signal);
+      }
+      if (pass === 2) {
+        await new Promise<void>((resolve) => {
+          endResumedStream = resolve;
+        });
+        return;
+      }
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: reconcile,
+      },
+    );
+
+    // Wait for first-event apply failure backoff to start the pending reconcile snapshot.
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(reconcileStarted).toBe(true));
+
+    // Caller advances via resumeAfter("3") while the old snapshot is still pending.
+    sub.resumeAfter("3");
+    await vi.waitFor(() => expect(after).toEqual(["", "3"]));
+
+    // Late answer from the stale snapshot must not overwrite cursor "3".
+    resolveReconcile("cur-stale-old");
+    await vi.waitFor(() => expect(typeof endResumedStream).toBe("function"));
+
+    // When the resumed stream ends, the next reconnect must still ask after "3".
+    endResumedStream();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(after).toHaveLength(3));
+    expect(after).toEqual(["", "3", "3"]);
+    await sub.close();
+    vi.useRealTimers();
+  });
+
   it.each(["coalesced", "sorted", "retried"] as const)(
     "replays a failed middle event after a fast reconnect with %s messages",
     async (mode) => {
@@ -650,8 +893,13 @@ describe("subscribeEvents", () => {
       await vi.advanceTimersByTimeAsync(2_100);
       expect(after).toEqual(["", mode === "sorted" ? "" : "1"]);
       expect(settings).toHaveBeenCalledTimes(2);
-      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 2 : 1);
-      expect(reconcile).not.toHaveBeenCalled();
+      // Without a committed cursor, sorted recovery reconciles and clears seen IDs, so the first message replays once more.
+      expect(handler).toHaveBeenCalledTimes(mode === "sorted" ? 3 : 1);
+      if (mode === "sorted") {
+        expect(reconcile).toHaveBeenCalledWith("replay_unavailable");
+      } else {
+        expect(reconcile).not.toHaveBeenCalled();
+      }
       sub.resumeAfter("3");
       await vi.advanceTimersByTimeAsync(50);
       expect(after[after.length - 1]).toBe("3");
@@ -760,6 +1008,57 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("adopts cursor from disconnected fallback before first stream open and receives events after it", async () => {
+    vi.useFakeTimers();
+    const afterCursors: Array<string | undefined> = [];
+    const receivedProjects: string[] = [];
+    let attempt = 0;
+    const eventBetween = JSON.stringify({
+      v: 1,
+      event_id: "evt-between-1",
+      cursor: "cur-fallback-2",
+      topic: "project",
+      published_at: "2026-12-26T00:00:02Z",
+      scope: { kind: "project", project_id: "proj-1" },
+      data: { id: "proj-1", action: "updated" },
+    });
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {
+        project: (ev) => {
+          receivedProjects.push(ev.id);
+        },
+      },
+      {
+        fallbackRefetchMs: 100,
+        onReconcile: (reason) => (reason === "disconnected" ? "cur-fallback-1" : undefined),
+        connect: async function* (_conn, _pid, _signal, after) {
+          attempt += 1;
+          afterCursors.push(after);
+          if (attempt === 1) {
+            throw new Error("offline before first open");
+          }
+          yield { comment: "connected" };
+          if (after === "cur-fallback-1") {
+            yield { data: eventBetween };
+          }
+          await new Promise(() => {});
+        },
+      },
+    );
+
+    // First attempt fails -> disconnected fallback runs at 100ms and returns cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(150);
+    // Stream reconnects after backoff and must open from cur-fallback-1.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(afterCursors).toEqual(["", "cur-fallback-1"]);
+    expect(receivedProjects).toEqual(["proj-1"]);
+    void sub.close();
+    vi.useRealTimers();
+  });
+
   it("deduplicates retried event_ids but still advances the replay cursor", async () => {
     vi.useFakeTimers();
     const after: string[] = [];
@@ -847,27 +1146,70 @@ describe("subscribeEvents", () => {
     expect(after).toEqual(["", "recovery-boundary"]);
     void sub.close();
   });
+
+  it("preserves reconciled cursor when event_replay_unavailable omits a boundary cursor", async () => {
+    const after: string[] = [];
+    const recover = vi.fn(async () => "reconciled-cursor");
+    let pass = 0;
+
+    async function* mockConnect(signal: AbortSignal, cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      if (pass === 1) {
+        throw new LycaonApiError(
+          "event replay is no longer available",
+          409,
+          "event_replay_unavailable",
+        );
+      }
+      yield { comment: "connected" };
+      await waitUntilAbort(signal);
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      {},
+      {
+        connect: (_connection, _projectId, signal, cursor) => mockConnect(signal, cursor),
+        onReconcile: recover,
+      },
+    );
+
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(recover).toHaveBeenCalledOnce();
+    expect(recover).toHaveBeenCalledWith("replay_unavailable");
+    expect(after).toEqual(["", "reconciled-cursor"]);
+    await sub.close();
+  });
 });
 
 describe("subscribeEvents topic dispatch", () => {
-  async function driveTopic(
-    topic: string,
-    data: Record<string, unknown>,
+  async function driveTopic<K extends EventTopic>(
+    topic: K,
+    data: EventPayloadMap[K],
+    opts?: { appStore?: AppStore },
   ): Promise<string[][]> {
     const invalidations: string[][] = [];
-    const appStore = createAppStore();
-    async function* mockConnect() {
+    const appStore = opts?.appStore ?? createAppStore();
+    async function* mockConnect(signal: AbortSignal) {
       yield { comment: "connected" };
       yield {
         data: eventEnvelope({
           v: 1,
           topic,
           published_at: "2025-01-01T00:00:00Z",
-		  scope: { kind: "project", project_id: "proj-1" },
+          scope: { kind: "project", project_id: "proj-1" },
           data,
         }),
       };
-      await new Promise(() => {});
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+        } else {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        }
+      });
     }
     const sub = subscribeEvents(
       { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
@@ -876,37 +1218,168 @@ describe("subscribeEvents topic dispatch", () => {
       {
         storeActions: appStore.actions,
         onInvalidate: (keys) => invalidations.push([...keys]),
-        connect: () => mockConnect(),
+        connect: (_connection, _projectId, signal) => mockConnect(signal),
       },
     );
-    await vi.waitFor(() => expect(invalidations.length).toBeGreaterThan(0));
-    void sub.close();
+    try {
+      await vi.waitFor(() => expect(invalidations.length).toBeGreaterThan(0));
+    } finally {
+      await sub.close();
+    }
     return invalidations;
   }
 
-  it("refreshes cached permissions after a subsequent tool approval", async () => {
+  it("refreshes cached permissions after a subsequent tool approval while keeping unrelated pending checkpoints", async () => {
     invalidateApprovalGrantsCache();
-    const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
-    const client = stubClient({ listApprovalGrants });
-    await loadApprovalGrantsCache(client);
-    expect(isApprovalGrantsCacheLoaded()).toBe(true);
-    await driveTopic("checkpoint", {
-      checkpoint_id: "approval-2", session_id: "s1", kind: "tool_approval",
-      status: "approved", issued_at: "2026-09-19T00:00:00Z",
-    });
-    expect(isApprovalGrantsCacheLoaded()).toBe(false);
-    await loadApprovalGrantsCache(client);
-    expect(listApprovalGrants).toHaveBeenCalledTimes(2);
+    try {
+      const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
+      const client = stubClient({ listApprovalGrants });
+      await loadApprovalGrantsCache(client);
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      const appStore = createAppStore();
+      appStore.actions.mergeCheckpoint({
+        id: "approval-2",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:00Z",
+      });
+      appStore.actions.mergeCheckpoint({
+        id: "approval-other",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:01Z",
+      });
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-2",
+        "approval-other",
+      ]);
+      const revBefore = appStore.state.approvalsRevision;
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "approval-2",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "approved",
+          issued_at: "2026-09-19T00:00:00Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(false);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual(["approval-other"]);
+      expect(appStore.state.approvalsRevision).toBe(revBefore + 1);
+      await loadApprovalGrantsCache(client);
+      expect(listApprovalGrants).toHaveBeenCalledTimes(2);
+    } finally {
+      invalidateApprovalGrantsCache();
+    }
+  });
+
+  it("does not invalidate cached permissions or bump approvalsRevision for pending, non-approved, or non-tool-approval checkpoints", async () => {
     invalidateApprovalGrantsCache();
+    try {
+      const listApprovalGrants = vi.fn().mockResolvedValue({ grants: [], quiets: [] });
+      const client = stubClient({ listApprovalGrants });
+      await loadApprovalGrantsCache(client);
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+
+      const appStore = createAppStore();
+      appStore.actions.mergeCheckpoint({
+        id: "approval-keep",
+        session_id: "s1",
+        kind: "tool_approval",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:00Z",
+      });
+      const revBefore = appStore.state.approvalsRevision;
+
+      // Pending tool_approval adds to pending list without cache/revision effects.
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "cp-pending",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "pending",
+          issued_at: "2026-09-19T00:00:01Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      expect(appStore.state.approvalsRevision).toBe(revBefore);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-keep",
+        "cp-pending",
+      ]);
+
+      // Non-approved terminal tool_approval removes target without cache/revision effects.
+      for (const status of ["rejected", "expired", "canceled"] as const) {
+        appStore.actions.mergeCheckpoint({
+          id: "cp-target",
+          session_id: "s1",
+          kind: "tool_approval",
+          status: "pending",
+          issued_at: "2026-09-19T00:00:02Z",
+        });
+        await driveTopic(
+          "checkpoint",
+          {
+            id: "cp-target",
+            session_id: "s1",
+            kind: "tool_approval",
+            status,
+            issued_at: "2026-09-19T00:00:03Z",
+          },
+          { appStore },
+        );
+        expect(isApprovalGrantsCacheLoaded(), status).toBe(true);
+        expect(appStore.state.approvalsRevision, status).toBe(revBefore);
+        expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId), status).toEqual([
+          "approval-keep",
+          "cp-pending",
+        ]);
+      }
+
+      // Approved content_apply removes target without tool-approval grant effects.
+      appStore.actions.mergeCheckpoint({
+        id: "ca-1",
+        session_id: "s1",
+        kind: "content_apply",
+        status: "pending",
+        issued_at: "2026-09-19T00:00:04Z",
+      });
+      await driveTopic(
+        "checkpoint",
+        {
+          id: "ca-1",
+          session_id: "s1",
+          kind: "content_apply",
+          status: "approved",
+          issued_at: "2026-09-19T00:00:05Z",
+        },
+        { appStore },
+      );
+      expect(isApprovalGrantsCacheLoaded()).toBe(true);
+      expect(appStore.state.approvalsRevision).toBe(revBefore);
+      expect(appStore.state.pendingCheckpoints.map((p) => p.checkpointId)).toEqual([
+        "approval-keep",
+        "cp-pending",
+      ]);
+      expect(listApprovalGrants).toHaveBeenCalledTimes(1);
+    } finally {
+      invalidateApprovalGrantsCache();
+    }
   });
 
   it("workflow event fires workflows + session invalidation", async () => {
-    const got = await driveTopic("workflow", { session_id: "s1" });
+    const got = await driveTopic("workflow", { workflow_id: "wf-1" });
     expect(got[0]).toEqual(["workflows", "session"]);
   });
 
   it("grounding event fires session invalidation", async () => {
-    const got = await driveTopic("grounding", { session_id: "s1" });
+    const got = await driveTopic("grounding", { session_id: "s1", code: "GROUNDING_CHECK" });
     expect(got[0]).toEqual(["session"]);
   });
 
@@ -932,13 +1405,28 @@ describe("subscribeEvents topic dispatch", () => {
   });
 
   it("cost event fires only cost invalidation", async () => {
-    const got = await driveTopic("cost", { task_id: "t1" });
+    const zeroTokens = { prompt: 0, completion: 0 };
+    const zeroBreakdown = { estimated_nano_usd: 0, token_totals: zeroTokens };
+    const got = await driveTopic("cost", {
+      scope: "session",
+      session_id: "s1",
+      estimated_nano_usd: 0,
+      token_totals: zeroTokens,
+      coordinator: zeroBreakdown,
+      workers: zeroBreakdown,
+      summarizer: zeroBreakdown,
+    });
     expect(got[0]).toEqual(["cost"]);
   });
 
-  it.each(["providers", "model_policy"])("%s event fires its own invalidation", async (topic) => {
-    const got = await driveTopic(topic, {});
-    expect(got[0]).toEqual([topic]);
+  it("providers event fires its own invalidation", async () => {
+    const got = await driveTopic("providers", { provider_id: "p1", action: "updated" });
+    expect(got[0]).toEqual(["providers"]);
+  });
+
+  it("model_policy event fires its own invalidation", async () => {
+    const got = await driveTopic("model_policy", { scope: "project", action: "updated" });
+    expect(got[0]).toEqual(["model_policy"]);
   });
 
   it("settings event dispatches per facet with its area", async () => {
@@ -985,8 +1473,8 @@ describe("subscribeEvents topic dispatch", () => {
     try {
       const held = () => [...notices.index().values()].flat()
         .filter((notice) => notice.scope.kind === "session" && notice.scope.sessionId === "s1");
-      const session = { id: "s1", project_id: "proj-1", action: "updated", status: "idle" };
-      const hostError = { code: "TURN_FAILED", title: "t", message: "m" };
+      const session = { id: "s1", project_id: "proj-1", action: "updated" as const, status: "idle" as const };
+      const hostError = { code: "provider_empty_completion" as const, title: "t", message: "m" };
 
       await driveTopic("session", { ...session, idle_disposition: "turn_error", host_error: hostError });
       expect(held()).toHaveLength(1);
@@ -1003,6 +1491,7 @@ describe("subscribeEvents topic dispatch", () => {
   it("worker event fires no invalidation (cache gate)", async () => {
     const got = await driveTopic("worker", {
       worker_id: "t1",
+      label: "implementer",
       status: "running",
       parent_session_id: "s1",
     });
@@ -1011,6 +1500,8 @@ describe("subscribeEvents topic dispatch", () => {
 
   it("board event fires no invalidation (SSE coalescer applies snapshot)", async () => {
     const got = await driveTopic("board", {
+      project_id: "proj-1",
+      detail_level: "compact",
       snapshot: {
         summary: "No workers.",
         repo: { languages: [], file_count: 0, generated_at: "t" },
@@ -1020,7 +1511,7 @@ describe("subscribeEvents topic dispatch", () => {
         board: "",
         board_chars: 0,
         truncated: false,
-        now: "t",
+        generated_at: "t",
         now_line: "Now: t",
       },
     });

@@ -11,9 +11,18 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/decide/bialy"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestStopRunnersDrainsPromptRunners(t *testing.T) {
@@ -251,5 +260,132 @@ func TestDecisionBootstrapRunnerDoesNotRequireInstalledCheckpoint(t *testing.T) 
 				t.Fatal("bootstrap changed checkpoint readiness")
 			}
 		})
+	}
+}
+
+type transientChildReadFault struct {
+	runstate.RunsRepository
+	childID       string
+	dbClosed      *atomic.Bool
+	readAfterDrop *atomic.Bool
+	calls         atomic.Int32
+}
+
+func (f *transientChildReadFault) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	if f.dbClosed.Load() {
+		f.readAfterDrop.Store(true)
+	}
+	if id == f.childID && f.calls.Add(1) >= 2 {
+		return nil, errors.New("transient sqlite busy")
+	}
+	return f.RunsRepository.Get(ctx, id)
+}
+
+func TestWorkflowDeferredRecoveryRunnerStopsBeforeDatabaseClose(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "deferred_recovery_shutdown.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	sessStore := store.NewSQL(sqlDB)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-shutdown-test",
+		Version:  "1.0.0",
+		Name:     "Parent Shutdown Test",
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "missing-child-wf", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	regMap := map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): workflowdef.FinalizeManifest(parentManifest),
+	}
+	wfStore := workflowpersistence.New(sqlDB)
+	mgr := workflow.NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
+
+	parentID := "parent-shutdown-1"
+	childID := "child-shutdown-1"
+	testutil.FailErr(t, "create parent", wfStore.State.CreateState(ctx, &api.WorkflowRun{
+		ID:              parentID,
+		SessionID:       sess.ID,
+		WorkflowID:      parentManifest.ID,
+		WorkflowVersion: parentManifest.Version,
+		Status:          api.WorkflowRunStatusPausedOnChild,
+		CurrentPhase:    "execute",
+		Revision:        1,
+	}, sess.WorkspacePath, workflow.SetChildRunIDVar(nil, childID)))
+	testutil.FailErr(t, "create child", wfStore.State.CreateState(ctx, &api.WorkflowRun{
+		ID:              childID,
+		SessionID:       sess.ID,
+		ParentRunID:     &parentID,
+		WorkflowID:      "missing-child-wf",
+		WorkflowVersion: "1.0.0",
+		Status:          api.WorkflowRunStatusRunning,
+		CurrentPhase:    "work",
+		Revision:        1,
+	}, sess.WorkspacePath, nil))
+
+	var dbClosed, readAfterClose, runnerStillActiveAtDBClose atomic.Bool
+	childReads := &transientChildReadFault{
+		RunsRepository: mgr.Children.Runs,
+		childID:        childID,
+		dbClosed:       &dbClosed,
+		readAfterDrop:  &readAfterClose,
+	}
+	mgr.Children.Runs = childReads
+
+	b := &serveBuilder{
+		security:  &security.Runtime{},
+		workflows: &workflows.Runtime{Manager: mgr},
+	}
+	testutil.FailErr(t, "register recovery", b.registerRecovery(bootrecovery.Entry{
+		Name: "workflow-open-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		Run: mgr.Children.RecoverOpenRuns,
+	}))
+	resources := newRuntimeResources(t.Context())
+	app := &ServeApp{resources: resources}
+	registerBackgroundRunners(b, app)
+
+	if len(app.runners.runners) < 2 || app.runners.runners[0].name != "boot-recovery" || app.runners.runners[1].name != "workflow-deferred-recovery" || app.runners.runners[1].mode != runnerBackgroundOnce {
+		t.Fatalf("registered runners = %+v, want workflow-deferred-recovery (runnerBackgroundOnce) immediately after boot-recovery", app.runners.runners)
+	}
+	resources.Track("database", 100, func(context.Context) error {
+		if len(app.unfinishedRunners()) > 0 {
+			runnerStillActiveAtDBClose.Store(true)
+		}
+		dbClosed.Store(true)
+		return nil
+	})
+
+	testutil.FailErr(t, "startRunners", app.startRunners(context.Background()))
+	// A read after startup is the deferred runner's: it then waits in its backoff, where Close must reach it.
+	startupReads := childReads.calls.Load()
+	testutil.WaitFor(t, "deferred recovery retries the child read", func() bool { return childReads.calls.Load() > startupReads })
+	testutil.FailErr(t, "Close", app.Close())
+
+	if !dbClosed.Load() {
+		t.Fatal("database close hook did not run")
+	}
+	if runnerStillActiveAtDBClose.Load() {
+		t.Fatal("workflow-deferred-recovery was still running when database closed")
+	}
+	if readAfterClose.Load() {
+		t.Fatal("deferred recovery read from database after database closed")
+	}
+	if unfinished := app.unfinishedRunners(); len(unfinished) != 0 {
+		t.Fatalf("unfinished runners after Close = %v, want none", unfinished)
 	}
 }

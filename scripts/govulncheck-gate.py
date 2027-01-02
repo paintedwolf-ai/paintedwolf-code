@@ -166,13 +166,31 @@ def main() -> int:
     ).stdout.strip()
 
     outputs: list[str] = []
+    reported: list[str] = []
+    seen_reported: set[str] = set()
+    unparsed_groups: list[tuple[list[str], str]] = []
     for packages in package_groups(env):
         proc = run_govulncheck(env, packages)
         if proc.returncode not in (0, 3):
             return proc.returncode if proc.returncode is not None else 1
         outputs.append(proc.stdout)
+        group_ids = parse_reported_ids(proc.stdout)
+        if proc.returncode == 3 and not group_ids:
+            unparsed_groups.append((packages, proc.stdout))
+        for vid in group_ids:
+            if vid not in seen_reported:
+                seen_reported.add(vid)
+                reported.append(vid)
     output = "".join(outputs)
-    reported = parse_reported_ids(output)
+
+    if unparsed_groups:
+        print(
+            "govulncheck gate: govulncheck exited 3 without any parseable vulnerability ID",
+            file=sys.stderr,
+        )
+        for _, group_output in unparsed_groups:
+            sys.stdout.write(group_output)
+        return 1
 
     unallowlisted = [vid for vid in reported if vid not in allowed]
     stale = sorted(vid for vid in set(allowed) - set(reported) if allowed_goos.get(vid, goos) == goos)

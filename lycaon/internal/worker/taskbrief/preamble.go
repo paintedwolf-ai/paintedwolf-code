@@ -2,6 +2,7 @@ package taskbrief
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,23 +43,23 @@ func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskSc
 	return data
 }
 
-// scopeAbsentOnDisk reports whether every concrete suggestion is absent.
+// scopeAbsentOnDisk reports whether every concrete suggestion is known not to
+// exist on disk. Any top-folder wildcard pattern or non-ErrNotExist stat error
+// leaves absence unknown and returns false.
 func scopeAbsentOnDisk(projectDir string, paths []string) bool {
-	if strings.TrimSpace(projectDir) == "" {
+	if strings.TrimSpace(projectDir) == "" || len(paths) == 0 {
 		return false
 	}
-	checkedAny := false
 	for _, p := range paths {
 		base := globBase(p)
 		if base == "" || base == "." {
-			continue
+			return false
 		}
-		checkedAny = true
-		if _, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(base))); err == nil {
+		if _, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(base))); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
 	}
-	return checkedAny
+	return true
 }
 
 // globBase returns path segments before the first wildcard.

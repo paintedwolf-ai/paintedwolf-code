@@ -3,6 +3,7 @@ package hitl
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,16 +21,16 @@ func (s *pollStub) PollCheckpoint(context.Context, string) (*CheckpointResponse,
 		return nil, s.err
 	}
 	if s.polls < 2 {
-		return &CheckpointResponse{Status: DecisionStatusPending}, nil
+		return &CheckpointResponse{Status: api.CheckpointStatusPending}, nil
 	}
 	return s.resp, nil
 }
 
 func TestWaitForCheckpointReturnsWhenResolved(t *testing.T) {
-	stub := &pollStub{resp: &CheckpointResponse{Status: DecisionStatusApproved}}
+	stub := &pollStub{resp: &CheckpointResponse{Status: api.CheckpointStatusApproved}}
 	got, err := WaitForCheckpoint(context.Background(), stub, "cp-1")
 	testutil.FailErr(t, "WaitForCheckpoint", err)
-	if got.Status != DecisionStatusApproved {
+	if got.Status != api.CheckpointStatusApproved {
 		t.Fatalf("status = %s", got.Status)
 	}
 	if stub.polls < 2 {
@@ -40,7 +41,7 @@ func TestWaitForCheckpointReturnsWhenResolved(t *testing.T) {
 func TestWaitForCheckpointHonorsCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := WaitForCheckpoint(ctx, &pollStub{resp: &CheckpointResponse{Status: DecisionStatusPending}}, "cp-1")
+	_, err := WaitForCheckpoint(ctx, &pollStub{resp: &CheckpointResponse{Status: api.CheckpointStatusPending}}, "cp-1")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}

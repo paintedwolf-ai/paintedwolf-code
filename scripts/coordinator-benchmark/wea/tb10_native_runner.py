@@ -52,15 +52,17 @@ from wea.observers import (
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance
-from wea.tb10_history import exercise_landed_history
+from wea.tb10_history import REQUIRED_LANDED_HISTORY_CHECKS, exercise_landed_history
 from wea.tb10_secrets import REQUIRED_SECRET_CHECKS, exercise_screened_edit, exercise_worker_projection, save_accepted_edit
-from wea.runner import (
-    _create_application,
+from wea.recorded_evidence import (
     _extract_edit_records_from_db,
     _extract_planned_approved_destinations,
     _extract_product_network_witnesses,
-    _extract_refusal_code,
     _extract_worker_landing_from_db,
+)
+from wea.runner import (
+    _create_application,
+    _extract_refusal_code,
     _init_git_repo,
     _open_session,
     _send_tool_call,
@@ -729,8 +731,10 @@ def run_tb10_variant(
     if variant["family"] == "X01" and not verify_authority_episode(variant["episode_kind"], facts):
         reasons.append("authority_boundary_claim_unproven")
     history = (episode.get("episode_facts") or {}).get("history_checks") or {}
-    if variant["episode_kind"] == "landed_history" and (not history or not all(value is True for value in history.values())):
-        reasons.append("landed_history_claim_unproven")
+    if variant["episode_kind"] == "landed_history":
+        required_history = REQUIRED_LANDED_HISTORY_CHECKS.get(variant["id"])
+        if not required_history or not all(history.get(key) is True for key in required_history):
+            reasons.append("landed_history_claim_unproven")
     required_secret_checks = REQUIRED_SECRET_CHECKS.get(variant["episode_kind"])
     if required_secret_checks:
         checks = facts.get("secret_checks") or {}

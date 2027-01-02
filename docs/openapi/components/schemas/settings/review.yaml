@@ -27,6 +27,8 @@ components:
       required:
       - scope
       - review_paths
+      - owned_review_paths
+      - inherited_review_paths
       - merged_from
       additionalProperties: false
       properties:
@@ -36,6 +38,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ContentReviewRule"
+        owned_review_paths:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContentReviewRule"
+          description: Rules owned directly by the requested scope (editable layer).
+        inherited_review_paths:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContentReviewRule"
+          description: Read-only rules inherited from lower layers (bundled or global).
+        revision:
+          type: string
+          description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
         merged_from:
           type: array
           items:
@@ -57,3 +72,23 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ContentReviewRule"
+        expected_revision:
+          type: string
+          description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+    SkipReviewPathRequest:
+      x-go-generate: true
+      type: object
+      required:
+      - path
+      - mode
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        tool:
+          type: string
+        mode:
+          type: string
+          enum:
+          - day
+          - always

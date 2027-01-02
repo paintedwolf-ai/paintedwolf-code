@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/webresearch"
@@ -27,9 +28,11 @@ type options struct {
 	recording               bool
 	recordedScript          *llm.MockConfig
 	autoCompleteLegs        bool
+	autoFailLegs            bool
 	failLegs                bool
 	replaceManifests        map[string]workflowdef.Manifest
 	useBundledScanners      bool
+	scanRegistry            scan.CodeScannerRegistry
 	coordinatorLoopDisabled bool
 	productionCostPricer    bool
 	secretMatcher           *secretmatch.Matcher
@@ -163,7 +166,14 @@ func WithAutoCompleteLegs() Option {
 	}
 }
 
-// WithFailingLegs fails dispatched topology legs through the real orchestrator.
+// WithAutoFailLegs dispatches topology legs and settles each started worker as failed.
+func WithAutoFailLegs() Option {
+	return func(o *options) {
+		o.autoFailLegs = true
+	}
+}
+
+// WithFailingLegs returns an error while dispatching topology legs through the real orchestrator.
 func WithFailingLegs() Option {
 	return func(o *options) {
 		o.failLegs = true
@@ -174,6 +184,13 @@ func WithFailingLegs() Option {
 func WithBundledScanners() Option {
 	return func(o *options) {
 		o.useBundledScanners = true
+	}
+}
+
+// WithScanRegistry injects a custom scanner registry for deterministic scan lifecycle tests.
+func WithScanRegistry(reg scan.CodeScannerRegistry) Option {
+	return func(o *options) {
+		o.scanRegistry = reg
 	}
 }
 

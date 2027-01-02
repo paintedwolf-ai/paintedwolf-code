@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -989,17 +990,17 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := h.queue.reads.Get(jobID)
-	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+func (h *roundsOutcomeBridgeHarness) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok, err := h.queue.reads.ReadTask(ctx, jobID)
+	if err != nil || !ok || task == nil {
+		return workeroutcomes.SummaryInput{}, false, err
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
 		AgentType:       task.AgentType,
-	}, true
+	}, true, nil
 }
 
 func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
@@ -1224,11 +1225,30 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 		return raw, err
 	}
 
+	stored := func() (counts [4]int) {
+		t.Helper()
+		testutil.FailErr(t, "count stored start facts", f.db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM worker_jobs), (SELECT COUNT(*) FROM worker_rounds),
+			(SELECT COUNT(*) FROM workers), (SELECT COUNT(*) FROM event_outbox)`).Scan(&counts[0], &counts[1], &counts[2], &counts[3]))
+		return counts
+	}
+	breaksOff := func(crash, callID, name string) {
+		t.Helper()
+		before := stored()
+		if _, err := callReview(callID, name); err == nil || !strings.Contains(err.Error(), crash) {
+			t.Fatalf("review task with injected %q = %v, want that failure", crash, err)
+		}
+		if after := stored(); after != before {
+			t.Fatalf("%s left jobs, rounds, workers, events %v, want %v", crash, after, before)
+		}
+		if len(accountedJobs) != 0 {
+			t.Fatalf("%s reported %v as accounted", crash, accountedJobs)
+		}
+	}
+
 	// Step 1: break off before worker_jobs insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
-	if _, err := callReview("rev-call-job-1", "rev-alpha"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_job")
-	}
+	breaksOff("crash before job", "rev-call-job-1", "rev-alpha")
 	execSQL(`DROP TRIGGER rev_crash_before_job;`)
 	restartTwice("crash_before_job")
 	if isAccounted() {
@@ -1240,9 +1260,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 
 	// Step 2: break off before worker_rounds insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
-	if _, err := callReview("rev-call-round-1", "rev-beta"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_round")
-	}
+	breaksOff("crash before round", "rev-call-round-1", "rev-beta")
 	execSQL(`DROP TRIGGER rev_crash_before_round;`)
 	restartTwice("crash_before_round")
 	if isAccounted() {
@@ -1254,9 +1272,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 
 	// Step 3: break off before worker_result_dispositions insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
-	if _, err := callReview("rev-call-account-1", "rev-gamma"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_account")
-	}
+	breaksOff("crash before account", "rev-call-account-1", "rev-gamma")
 	execSQL(`DROP TRIGGER rev_crash_before_account;`)
 	restartTwice("crash_before_account")
 	if isAccounted() {
@@ -1288,8 +1304,8 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	if !ok || deltaJob.Status != api.WorkerStatusPending {
 		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
 	}
-	if len(accountedJobs) == 0 {
-		t.Fatal("in-memory Accounted hook did not fire after transaction commit")
+	if !slices.Equal(accountedJobs, []string{"rev-atomic-prod-job"}) {
+		t.Fatalf("accounted jobs = %v, want only the reviewed producer job once", accountedJobs)
 	}
 }
 

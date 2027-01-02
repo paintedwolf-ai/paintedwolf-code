@@ -39,7 +39,7 @@ CREATE TRIGGER record AFTER INSERT ON worker_jobs BEGIN $; END;
 		{"every-table-declares-its-lifetime", "unregistered",
 			"$\n" + complete, "CREATE TABLE unregistered(id INTEGER);", "", 1},
 		{"enum-columns-match-go", "visitor",
-			"CREATE TABLE people(role TEXT CHECK(role IN (\n-- values:internal/people.Role\n'host'$)));", ",'visitor'", "", 3},
+			"CREATE TABLE people(role TEXT CHECK(role IN ('',\n-- values:internal/people.Role\n'host'$)));", ",'visitor'", "", 3},
 		{"record-stamps-are-never-domain-time", "internal/db/queries/list.sql",
 			"CREATE TABLE items(updated_at INTEGER, created_at INTEGER);", "updated_at", "created_at", 2},
 	} {
@@ -67,7 +67,11 @@ CREATE TRIGGER record AFTER INSERT ON worker_jobs BEGIN $; END;
 				c.Close()
 				invariantstest.Expect(t, res, pair.want, 1)
 				if pair.want == invariantstest.Violates {
-					invariantstest.ExpectSite(t, res.Violations, path, tc.line, tc.key)
+					id := invariants.ID{Call: "check", Finding: "violation", Key: tc.key}
+					if tc.rule == "enum-columns-match-go" {
+						id = invariants.ID{Call: "values_0", Finding: "only_in_registered", Key: tc.key}
+					}
+					invariantstest.ExpectSite(t, res.Violations, path, tc.line, 0, id)
 				}
 			}
 		})

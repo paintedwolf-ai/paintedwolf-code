@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -74,17 +74,7 @@ func TestAgentCommandSearchesLinkedWorktreeColdAndWarm(t *testing.T) {
 	matchAbs := filepath.Join(f.Dir, "src/target.go")
 	testutil.FailErr(t, "write match", os.WriteFile(matchAbs, []byte("package src\n// LinkedWorktreeCommandNeedle\n"), 0o644))
 
-	runGit := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", f.Dir}, args...)...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, string(out))
-		}
-	}
-	runGit("init", "-q")
-	runGit("add", ".")
-	runGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
+	gittest.InitCommit(t, f.Dir, "seed")
 
 	home := os.Getenv("PW_TEST_HOST_HOME")
 	if home == "" {
@@ -99,7 +89,7 @@ func TestAgentCommandSearchesLinkedWorktreeColdAndWarm(t *testing.T) {
 	outside, err = filepath.EvalSymlinks(outside)
 	testutil.FailErr(t, "eval outside", err)
 	wt := filepath.Join(outside, "sibling")
-	runGit("worktree", "add", "-q", "-b", "feat/cmd-wt", wt)
+	gittest.Run(t, f.Dir, "worktree", "add", "-q", "-b", "feat/cmd-wt", wt)
 
 	prevConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {

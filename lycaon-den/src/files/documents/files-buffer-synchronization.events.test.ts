@@ -54,7 +54,7 @@ it("reveals a dirty diverged buffer and asks before a foreign deletion", async (
   vi.mocked(observeEditorDocument).mockResolvedValueOnce({ diverged: true } as Awaited<ReturnType<typeof observeEditorDocument>>);
   f.emit(); await vi.waitFor(() => expect(f.state().activeKey).toBe(f.key));
   f.emit("file.ts", "delete");
-  expect(f.setBulkClose).toHaveBeenCalledWith({ keys: [f.key], dirtyKeys: [f.key], foreignDelete: { rootId: "root", path: "file.ts" } });
+  expect(f.setBulkClose).toHaveBeenCalledWith({ keys: [f.key], dirtyKeys: [f.key] });
   expect(f.setConfirm).toHaveBeenCalledWith({ intent: "bulk-close", fileNames: ["file.ts"] });
 });
 

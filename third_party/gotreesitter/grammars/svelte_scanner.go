@@ -200,30 +200,50 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 	}
 
 	braceLevel := 0
+	parenLevel := 0
+	bracketLevel := 0
+	inWord := false
+	afterOperand := false // the last token can end an operand, so '/' divides
+	var prev rune
+	isWordChar := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '$'
+	}
 
 	for !lx.eof() {
-		switch lexer.Lookahead() {
+		ch := lexer.Lookahead()
+		switch ch {
 		case '/':
 			lx.advance(false)
 			advancedOnce = true
+			inWord = false
 			if lexer.Lookahead() == '*' {
 				svelteJSBlockComment(lx)
+				continue
 			} else if lexer.Lookahead() == '/' {
 				svelteJSLineComment(lx)
+				continue
+			} else if !afterOperand {
+				svelteJSRegex(lx)
 			}
 
 		case '\\':
 			// Escape mode: advance past the escaped character.
 			lx.advance(false)
+			if !lx.eof() {
+				lx.advance(false)
+			}
 			advancedOnce = true
+			inWord = false
 
 		case '\'', '"':
-			svelteJSQuotedString(lx, lexer.Lookahead())
+			svelteJSQuotedString(lx, ch)
 			advancedOnce = true
+			inWord = false
 
 		case '`':
 			svelteJSTemplateString(lx)
 			advancedOnce = true
+			inWord = false
 
 		case '}':
 			if braceLevel == 0 {
@@ -233,14 +253,44 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 			lx.advance(false)
 			braceLevel--
 			advancedOnce = true
+			inWord = false
 
 		case '{':
 			lx.advance(false)
 			braceLevel++
 			advancedOnce = true
+			inWord = false
+
+		case '(':
+			lx.advance(false)
+			parenLevel++
+			advancedOnce = true
+			inWord = false
+
+		case ')':
+			lx.advance(false)
+			if parenLevel > 0 {
+				parenLevel--
+			}
+			advancedOnce = true
+			inWord = false
+
+		case '[':
+			lx.advance(false)
+			bracketLevel++
+			advancedOnce = true
+			inWord = false
+
+		case ']':
+			lx.advance(false)
+			if bracketLevel > 0 {
+				bracketLevel--
+			}
+			advancedOnce = true
+			inWord = false
 
 		case 'a':
-			if isEach {
+			if isEach && !inWord && braceLevel == 0 && parenLevel == 0 && bracketLevel == 0 {
 				lx.markEnd()
 				lx.advance(false)
 				advancedOnce = true
@@ -250,15 +300,20 @@ func svelteScanRawText(lx htmlLexer, lexer *gotreesitter.ExternalLexer, validSym
 						return advancedOnce
 					}
 				}
+				inWord = true
 			} else {
 				lx.advance(false)
 				advancedOnce = true
+				inWord = true
 			}
 
 		default:
 			lx.advance(false)
 			advancedOnce = true
+			inWord = isWordChar(ch)
 		}
+		afterOperand = svelteJSEndsOperand(prev, ch, afterOperand)
+		prev = ch
 	}
 
 	return false
@@ -275,19 +330,31 @@ func svelteScanRawTextSnippet(lx htmlLexer, lexer *gotreesitter.ExternalLexer) b
 	lexer.SetResultSymbol(svelteSymSvelteRawTextSnippetArgs)
 	parenLevel := 0
 	advancedOnce := false
+	afterOperand := false
+	var prev rune
 
 	for !lx.eof() {
-		switch lexer.Lookahead() {
+		ch := lexer.Lookahead()
+		switch ch {
 		case '/':
 			lx.advance(false)
 			if lexer.Lookahead() == '*' {
 				svelteJSBlockComment(lx)
+				advancedOnce = true
+				continue
 			} else if lexer.Lookahead() == '/' {
 				svelteJSLineComment(lx)
+				advancedOnce = true
+				continue
+			} else if !afterOperand {
+				svelteJSRegex(lx)
 			}
 
 		case '\\':
 			lx.advance(false)
+			if !lx.eof() {
+				lx.advance(false)
+			}
 
 		case '\'', '"':
 			svelteJSQuotedString(lx, lexer.Lookahead())
@@ -311,6 +378,8 @@ func svelteScanRawTextSnippet(lx htmlLexer, lexer *gotreesitter.ExternalLexer) b
 			lx.advance(false)
 		}
 		advancedOnce = true
+		afterOperand = svelteJSEndsOperand(prev, ch, afterOperand)
+		prev = ch
 	}
 
 	return false
@@ -319,6 +388,56 @@ func svelteScanRawTextSnippet(lx htmlLexer, lexer *gotreesitter.ExternalLexer) b
 // ---------------------------------------------------------------------------
 // JavaScript sub-scanners (used for balancing inside Svelte expressions)
 // ---------------------------------------------------------------------------
+
+// svelteJSEndsOperand reports whether a '/' after the token that began or ended
+// with ch divides, rather than starting a regular expression. prev is the
+// character before ch. Whitespace keeps the answer of the token before it.
+func svelteJSEndsOperand(prev, ch rune, before bool) bool {
+	switch {
+	case unicode.IsSpace(ch):
+		return before
+	case unicode.IsLetter(ch), unicode.IsDigit(ch):
+		return true
+	}
+	switch ch {
+	case '_', '$', ')', ']', '}', '\'', '"', '`':
+		return true
+	case '+', '-':
+		return ch == prev // i++ / 2
+	case '/':
+		// The end of a regular expression is an operand; a division sign is not.
+		return !before
+	}
+	return false
+}
+
+// svelteJSRegex advances past the rest of a regular expression literal. The
+// lexer should be positioned right after the opening '/'. A literal never spans
+// lines, so an unterminated one stops there.
+func svelteJSRegex(lx htmlLexer) {
+	inClass := false
+	for !lx.eof() {
+		switch lx.lookahead() {
+		case '\n', '\r':
+			return
+		case '\\':
+			lx.advance(false)
+			if lx.eof() || lx.lookahead() == '\n' || lx.lookahead() == '\r' {
+				return
+			}
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				lx.advance(false)
+				return
+			}
+		}
+		lx.advance(false)
+	}
+}
 
 // svelteJSBlockComment advances past a block comment. The lexer should be
 // positioned right after the '/' with '*' as lookahead.

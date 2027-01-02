@@ -17,7 +17,16 @@ import (
 // finishSubmission persists terminal state despite caller cancellation.
 func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmission, resp *promptresult.Result, runErr error) error {
 	defer m.SubmissionState.Forget(row.ID)
+	hostCtx := context.WithoutCancel(ctx)
 	if errors.Is(runErr, store.ErrSettlementPending) {
+		// A stop or the next start closes it.
+		m.leaveOpen(hostCtx, row, func(ctx context.Context) error {
+			current, err := m.submissionStore.GetPromptSubmission(ctx, row.ID)
+			if err == nil && current.ClaimToken == row.ClaimToken && current.Status == store.PromptSubmissionRunning {
+				err = runErr
+			}
+			return err
+		})
 		return nil
 	}
 	status := store.PromptSubmissionComplete
@@ -43,7 +52,6 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 		}
 		resultJSON = string(encoded)
 	}
-	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
 	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
 		// Stop may settle the same claim before the provider unwinds.
@@ -53,7 +61,30 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 			return lifecycle.ErrStopping
 		}
 	}
+	if err != nil && !errors.Is(err, store.ErrPromptSubmissionClaimLost) {
+		m.leaveOpen(hostCtx, row, func(ctx context.Context) error {
+			err := m.submissionStore.FinishPromptSubmission(ctx, row.ID, row.ClaimToken, status, resultJSON, failure)
+			if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
+				return nil
+			}
+			return err
+		})
+		return err
+	}
+	if row.Origin == store.PromptSubmissionOriginUser {
+		m.SubmissionState.Ended(hostCtx, row.SessionID)
+	}
 	return err
+}
+
+// leaveOpen hands over a receipt that could not close with its prompt. What waits
+// for the prompt hears of it, to close it or to say why it cannot go on.
+func (m *Service) leaveOpen(ctx context.Context, row *store.PromptSubmission, again func(context.Context) error) {
+	if row.Origin != store.PromptSubmissionOriginUser {
+		return
+	}
+	m.SubmissionState.LeaveOpen(row.SessionID, row.ID, again)
+	m.SubmissionState.Ended(ctx, row.SessionID)
 }
 
 func Result(row *store.PromptSubmission) (*promptresult.Result, error) {

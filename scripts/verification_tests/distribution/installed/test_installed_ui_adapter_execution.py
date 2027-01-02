@@ -172,7 +172,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
     def test_protected_onboarding_runs_second_authenticated_turn_after_first_app_stop(self):
         app, provider = MagicMock(), MagicMock()
         app.__enter__.return_value, provider.__enter__.return_value = app, provider
-        app.observations = {'private_api_available': False}
+        app.observations = {'private_api_available': False, 'capture_complete': True, 'output_limit': False}
         app.streams.return_value = {}
         provider.observations = {'requests': 0}
         with patch.object(conversation, 'InstalledApp', return_value=app), \
@@ -308,12 +308,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui_adapter.add_keyless_provider_via_ui(app, fixture)
 
-        # remove_provider_via_ui happy + absent paths
+        # remove_provider_via_ui happy (disappears), retained (fails), and absent paths
         ui_rm = MagicMock()
         ui_rm.__enter__.return_value = ui_rm
         ui_rm.click.side_effect = [CaseUnavailable('nope'), None]
+        ui_rm.find.side_effect = CaseUnavailable('gone')
         with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm):
             self.assertTrue(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
+
+        ui_rm_stuck = MagicMock()
+        ui_rm_stuck.__enter__.return_value = ui_rm_stuck
+        ui_rm_stuck.click.return_value = None
+        ui_rm_stuck.find.return_value = MagicMock()
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_rm_stuck), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 11.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            self.assertFalse(ui_adapter.remove_provider_via_ui(app, 'Installed UI x'))
 
         ui_rm_none = MagicMock()
         ui_rm_none.__enter__.return_value = ui_rm_none
@@ -402,18 +412,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
                              return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_fail1, \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 1, 'timed_out': False, 'output_limit': False}):
             with self.assertRaises(CaseFailed):
                 ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+            rm_fail1.assert_called_once_with(app, 'L')
 
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
                              return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_fail2, \
                 patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
                 patch.object(ui_adapter, 'project_for_owned_root', return_value=None), \
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 31.0]):
             with self.assertRaises(CaseUnavailable):
                 ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj')).__enter__()
+            rm_fail2.assert_called_once_with(app, 'L')
 
         turn_err = ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'))
         turn_err.session_id = 'sess-1'

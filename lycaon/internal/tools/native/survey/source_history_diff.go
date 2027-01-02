@@ -56,7 +56,7 @@ func (t *SourceHistoryTool) runDiff(
 	var comp sourceledger.Comparison
 	if baseVersionID == "current" || baseVersionID == "head" {
 		head, err := ledger.Files.ResolveHead(ctx, tctx.Identity.ProjectID, branch, rootID, rel)
-		if err != nil {
+		if errors.Is(err, sourceledger.ErrHistoryNotFound) {
 			return "", &toolrejection.ToolReject{
 				Code: policycode.SourceVersionNotFound,
 				Data: map[string]any{
@@ -64,6 +64,9 @@ func (t *SourceHistoryTool) runDiff(
 					"detail":     fmt.Sprintf("cannot resolve %s head for %s: %v", baseVersionID, display, err),
 				},
 			}
+		}
+		if err != nil {
+			return "", fmt.Errorf("source history head: %w", err)
 		}
 		baseVersionID = head.VersionID
 	}
@@ -77,11 +80,12 @@ func (t *SourceHistoryTool) runDiff(
 		return "", comparisonError(err, versionID)
 	}
 
-	if (comp.After.Path != "" && comp.After.Path != rel) || (comp.Before.Path != "" && comp.Before.Path != rel) {
-		expectedPath := comp.After.Path
-		if expectedPath == "" {
-			expectedPath = comp.Before.Path
+	if comparisonSideMismatch(comp.After, rootID, rel) || comparisonSideMismatch(comp.Before, rootID, rel) {
+		expectedSide := comp.After
+		if !comparisonSideMismatch(comp.After, rootID, rel) {
+			expectedSide = comp.Before
 		}
+		expectedPath := projectroot.DisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, expectedSide.RootID, expectedSide.Path)
 		return "", &toolrejection.ToolReject{
 			Code: policycode.SourceVersionPathMismatch,
 			Data: map[string]any{
@@ -108,6 +112,13 @@ func (t *SourceHistoryTool) runDiff(
 		}
 	}
 	return marshalSourceHistory(display, resp)
+}
+
+func comparisonSideMismatch(side sourceledger.ComparisonSide, rootID, rel string) bool {
+	if side.Path == "" {
+		return false
+	}
+	return side.Path != rel || (side.RootID != "" && rootID != "" && side.RootID != rootID)
 }
 
 // runSessionDiff answers what changed since the session began. On a worker branch
@@ -334,10 +345,11 @@ func rejectUndiffableSide(name string, side sourceledger.ComparisonSide) error {
 		return &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
-				"version_id": side.VersionID,
-				"side":       name,
-				"state":      string(side.Availability),
-				"detail":     fmt.Sprintf("version %s has no text to diff", side.VersionID),
+				"version_id":     side.VersionID,
+				"side":           name,
+				"state":          string(side.Availability),
+				"version_binary": side.Availability == api.SourceContentAvailabilityBinary,
+				"detail":         fmt.Sprintf("version %s has no text to diff", side.VersionID),
 			},
 		}
 	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:

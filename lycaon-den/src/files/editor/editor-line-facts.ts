@@ -2,6 +2,7 @@ import { sessionTitle } from "../../chat/session/session-title.ts";
 import { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, untrack } from "solid-js";
 import type { SecurityFinding } from "../../api/types.ts";
+import { findingLevelRank } from "../../lib/scan-findings-table.ts";
 import { openFinding } from "../../platform/navigation/open-finding.ts";
 import { invokeCommand } from "../../shortcuts/dispatcher.ts";
 import { type FindingDiagnosticHandlers } from "../../components/source/annotations/findings-diagnostics.ts";
@@ -38,6 +39,19 @@ type EditorLineFactsOptions = Pick<FilesEditorScope, "projectId" | "buffer" | "c
   revealInTranscript: () => ((target: TranscriptRevealTarget) => void) | undefined;
   rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
 };
+
+function worstFinding(findings: readonly SecurityFinding[]): SecurityFinding | undefined {
+  let worst: SecurityFinding | undefined;
+  let worstRank = Number.POSITIVE_INFINITY;
+  for (const finding of findings) {
+    const rank = findingLevelRank(finding.level);
+    if (rank < worstRank) {
+      worst = finding;
+      worstRank = rank;
+    }
+  }
+  return worst;
+}
 
 export function createEditorLineFacts(options: EditorLineFactsOptions) {
   const { projectId, buffer, editorView, cursorLine, findingsScanId } = options;
@@ -248,7 +262,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
         },
       });
       setLineGutterFindingHandlers(v, {
-        onActivate: mark => { const first = mark.findings[0]; if (first) openFindingRecord(first, mark.line); },
+        onActivate: mark => { const worst = worstFinding(mark.findings); if (worst) openFindingRecord(worst, mark.line); },
       });
       setLineGutterCutHandlers(v, {
         onShow: (fold, anchor, via) => {

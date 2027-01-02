@@ -69,22 +69,59 @@ func TestGitManagerBlame(t *testing.T) {
 	dir := t.TempDir()
 	initGitRepo(t, dir)
 	path := filepath.Join(dir, "src.go")
-	testutil.FailErr(t, "write src", os.WriteFile(path, []byte("package main\n"), 0o644))
-	gitCmd := func(args ...string) {
+	gitCmd := func(extraEnv []string, args ...string) string {
+		t.Helper()
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = lyexec.InheritedEnviron()
-		if out, err := cmd.CombinedOutput(); err != nil {
+		cmd.Env = append(lyexec.InheritedEnviron(), extraEnv...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
-	gitCmd("add", "src.go")
-	gitCmd("commit", "-m", "add src")
+
+	// Commit 1 owns two separate blocks (lines 1 and 3) and uses a subject
+	// ("release 42") that previously tricked the header parser into reading
+	// "summary" as a commit hash at line 42.
+	testutil.FailErr(t, "write src v1", os.WriteFile(path, []byte("line1\nline2\nline3\n"), 0o644))
+	gitCmd(nil, "add", "src.go")
+	gitCmd([]string{
+		"GIT_AUTHOR_NAME=Alice", "GIT_AUTHOR_EMAIL=alice@example.com", "GIT_AUTHOR_DATE=1700000100 +0000",
+		"GIT_COMMITTER_NAME=Alice", "GIT_COMMITTER_EMAIL=alice@example.com", "GIT_COMMITTER_DATE=1700000100 +0000",
+	}, "commit", "-m", "release 42")
+	commit1 := gitCmd(nil, "rev-parse", "HEAD")
+
+	testutil.FailErr(t, "write src v2", os.WriteFile(path, []byte("line1\nmiddle\nline3\n"), 0o644))
+	gitCmd(nil, "add", "src.go")
+	gitCmd([]string{
+		"GIT_AUTHOR_NAME=Bob", "GIT_AUTHOR_EMAIL=bob@example.com", "GIT_AUTHOR_DATE=1700000200 +0000",
+		"GIT_COMMITTER_NAME=Bob", "GIT_COMMITTER_EMAIL=bob@example.com", "GIT_COMMITTER_DATE=1700000200 +0000",
+	}, "commit", "-m", "edit middle")
+	commit2 := gitCmd(nil, "rev-parse", "HEAD")
 
 	mgr := NewManager()
 	lines, err := mgr.Blame(ctx, dir, GitBlameOpts{Path: "src.go"})
 	testutil.FailErr(t, "Blame", err)
-	if len(lines) == 0 {
-		t.Fatal("expected blame lines")
+	want := []struct {
+		line    int
+		commit  string
+		author  string
+		unixSec int64
+		content string
+	}{
+		{1, commit1, "Alice", 1700000100, "line1"},
+		{2, commit2, "Bob", 1700000200, "middle"},
+		{3, commit1, "Alice", 1700000100, "line3"},
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("blame lines = %d (%+v), want %d", len(lines), lines, len(want))
+	}
+	for i, w := range want {
+		got := lines[i]
+		if got.Line != w.line || got.Commit != w.commit || got.Author != w.author || got.Date.Unix() != w.unixSec || got.Content != w.content {
+			t.Errorf("line[%d] = %+v, want line=%d commit=%s author=%s unix=%d content=%q",
+				i, got, w.line, w.commit, w.author, w.unixSec, w.content)
+		}
 	}
 }
 

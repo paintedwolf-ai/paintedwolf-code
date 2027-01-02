@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
@@ -93,7 +94,8 @@ func (m modelPipe) handlePipeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.Model, nil
 	case "backspace":
 		if m.pipeCmd != "" {
-			m.pipeCmd = m.pipeCmd[:len(m.pipeCmd)-1]
+			_, size := utf8.DecodeLastRuneInString(m.pipeCmd)
+			m.pipeCmd = m.pipeCmd[:len(m.pipeCmd)-size]
 		}
 		return m.Model, nil
 	default:

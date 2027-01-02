@@ -396,7 +396,7 @@ func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error
 	}
 	destDir = filepath.Join(parent, filepath.Base(destDir))
 	// Source-first locking serializes local source writes.
-	releaseSource, err := gitlease.CloneSource(ctx, url)
+	resolvedURL, releaseSource, err := gitlease.CloneSource(ctx, parent, url)
 	if err != nil {
 		return err
 	}
@@ -410,7 +410,7 @@ func (m *gitBranchManager) Clone(ctx context.Context, url, destDir string) error
 	if err != nil {
 		return err
 	}
-	out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", url, destDir}, networkOpts(url, 10*time.Minute))
+	out, code, err := gitexec.Run(ctx, parent, []string{"clone", "--", resolvedURL, destDir}, networkOpts(resolvedURL, 10*time.Minute))
 	if err != nil {
 		return owned.failed(err)
 	}

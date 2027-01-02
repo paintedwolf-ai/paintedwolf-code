@@ -5,6 +5,8 @@ import type { GitFileEntry, GitStatusSummary } from "../../api/types.ts";
 /** One repository's status summary joined with the changed files of the same revision. */
 export type GitWorkspaceStatus = Omit<GitStatusSummary, "revision" | "refreshing"> & {
   refreshing?: boolean;
+  /** True while derived only from a board pulse before a full status read lands. */
+  provisional?: boolean;
   files: GitFileEntry[];
 };
 

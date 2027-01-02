@@ -32,6 +32,7 @@ import {
   type DenLayoutPrefs,
   type DenListPanePrefs,
   type DenListPanesPrefs,
+  type PersistedUnfinishedRewind,
   type RecentSession,
   type SplitPane,
   type StagePlacement,
@@ -552,6 +553,48 @@ function parseComposerDrafts(
   return capped;
 }
 
+function parseUnfinishedRewinds(
+  value: unknown,
+): Record<string, PersistedUnfinishedRewind> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const next: Record<string, PersistedUnfinishedRewind> = {};
+  for (const [sessionKey, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    const projectId = typeof item.projectId === "string" ? item.projectId.trim() : "";
+    const sessionId = typeof item.sessionId === "string" ? item.sessionId.trim() : sessionKey.trim();
+    const action = item.action === "edit" || item.action === "rewind" ? item.action : null;
+    const messageId = typeof item.messageId === "string" ? item.messageId.trim() : "";
+    const operationId = typeof item.operationId === "string" ? item.operationId.trim() : "";
+    const planDigest = typeof item.planDigest === "string" ? item.planDigest.trim() : "";
+    const savedAt = typeof item.savedAt === "number" && Number.isFinite(item.savedAt) && item.savedAt > 0
+      ? item.savedAt
+      : 0;
+    if (!projectId || !sessionId || !action || !messageId || !operationId || !planDigest || !savedAt) {
+      continue;
+    }
+    next[sessionId] = {
+      projectId,
+      sessionId,
+      action,
+      messageId,
+      operationId,
+      planDigest,
+      ...(item.autoSendAfterRewind === true ? { autoSendAfterRewind: true } : {}),
+      savedAt,
+    };
+  }
+  const keys = Object.keys(next);
+  if (keys.length === 0) return undefined;
+  if (keys.length <= COMPOSER_DRAFTS_SESSION_CAP) return next;
+  const kept = keys.slice(keys.length - COMPOSER_DRAFTS_SESSION_CAP);
+  const capped: Record<string, PersistedUnfinishedRewind> = {};
+  for (const key of kept) capped[key] = next[key]!;
+  return capped;
+}
+
 function parseListPanes(value: unknown): DenListPanesPrefs | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const out: DenListPanesPrefs = {};
@@ -611,7 +654,7 @@ function parseCachedProject(value: unknown): CachedProject | null {
   if (typeof row.created_at !== "string") return null;
   return {
     id: row.id,
-    name: typeof row.name === "string" ? row.name : row.name ?? null,
+    name: typeof row.name === "string" ? row.name : null,
     roots,
     outside_root_id: typeof row.outside_root_id === "string" ? row.outside_root_id : "",
     roots_generation: row.roots_generation,
@@ -625,9 +668,11 @@ function parseCachedProject(value: unknown): CachedProject | null {
       typeof row.promotion.phase === "string" &&
       Object.hasOwn(PROMOTION_PHASES, row.promotion.phase) &&
       (row.promotion.recovery_code === undefined ||
-        Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code)) &&
+        (typeof row.promotion.recovery_code === "string" &&
+          Object.hasOwn(PROMOTION_STOPS, row.promotion.recovery_code))) &&
       (row.promotion.waiting_for === undefined ||
-        Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for)) &&
+        (typeof row.promotion.waiting_for === "string" &&
+          Object.hasOwn(PROMOTION_WAITS, row.promotion.waiting_for))) &&
       typeof row.promotion.updated_at === "string"
         ? row.promotion
         : null,
@@ -676,6 +721,7 @@ function capState(state: DenAppStateV1): DenAppStateV1 {
     externalOpen: state.externalOpen,
     editor: state.editor,
     composerDrafts: state.composerDrafts,
+    unfinishedRewinds: state.unfinishedRewinds,
     composerAttachments: state.composerAttachments,
     filesHotExit: state.filesHotExit,
     draftPromoteDismissed: state.draftPromoteDismissed,
@@ -716,6 +762,7 @@ function parseCurrentAppState(doc: AppStateDoc): DenAppStateV1 {
   const externalOpen = parseExternalOpen(doc.externalOpen);
   const editor = parseEditor(doc.editor);
   const composerDrafts = parseComposerDrafts(doc.composerDrafts);
+  const unfinishedRewinds = parseUnfinishedRewinds(doc.unfinishedRewinds);
   const filesHotExit = parseFilesHotExitState(doc.filesHotExit);
   const draftPromoteDismissed = parseProjectIdList(doc.draftPromoteDismissed);
   const nofolderDismissed = parseProjectIdList(doc.nofolderDismissed);
@@ -772,6 +819,7 @@ function parseCurrentAppState(doc: AppStateDoc): DenAppStateV1 {
     ...(externalOpen !== undefined ? { externalOpen } : {}),
     ...(editor !== undefined ? { editor } : {}),
     ...(composerDrafts !== undefined ? { composerDrafts } : {}),
+    ...(unfinishedRewinds !== undefined ? { unfinishedRewinds } : {}),
     ...(doc.composerAttachments !== undefined ? { composerAttachments: parseComposerAttachmentDrafts(doc.composerAttachments) } : {}),
     ...(filesHotExit !== undefined ? { filesHotExit } : {}),
     ...(draftPromoteDismissed !== undefined ? { draftPromoteDismissed } : {}),

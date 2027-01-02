@@ -115,11 +115,11 @@ type contentReviewHITL struct {
 
 func (m *contentReviewHITL) RequestCheckpoint(_ context.Context, request hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	m.requests = append(m.requests, request)
-	return &hitl.CheckpointResponse{CheckpointID: "content-review", Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "content-review", Status: api.CheckpointStatusPending}, nil
 }
 
 func (m *contentReviewHITL) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusApproved,
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved,
 		ContentResult: &hitl.ContentApplyResolve{Decision: api.ContentApplyApprovePartial, FinalAfter: m.final}}, nil
 }
 
@@ -206,11 +206,19 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			}
 			current, err := os.ReadFile(target)
 			testutil.FailErr(t, "read source", err)
-			if landed := string(current) == "after\n"; landed != tc.landed {
-				t.Fatalf("file holds %q, want landed %v", current, tc.landed)
+			wantContent := "before\n"
+			if tc.landed {
+				wantContent = "after\n"
 			}
-			if reviewed := len(manager.requests) == 1; reviewed != tc.reviewed {
-				t.Fatalf("review requests = %+v, want reviewed %v", manager.requests, tc.reviewed)
+			if string(current) != wantContent {
+				t.Fatalf("file holds %q, want %q", current, wantContent)
+			}
+			wantRequests := 0
+			if tc.reviewed {
+				wantRequests = 1
+			}
+			if len(manager.requests) != wantRequests {
+				t.Fatalf("review requests = %d (%+v), want %d", len(manager.requests), manager.requests, wantRequests)
 			}
 		})
 	}

@@ -108,12 +108,19 @@ def read_storage_bytes(key: str) -> bytes | None:
     raise ValueError("release storage bytes did not converge to the listed object: " + key)
 
 
+class DamagedStorageRecord(ValueError):
+    pass
+
+
 def decode_storage(raw: bytes | None) -> dict | None:
     if raw is None:
         return None
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except ValueError as error:
+        raise DamagedStorageRecord(str(error)) from error
     if not isinstance(value, dict):
-        raise ValueError("present release storage control must be a JSON object")
+        raise DamagedStorageRecord("present release storage control must be a JSON object")
     return value
 
 

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,18 +19,7 @@ import (
 )
 
 func validWorkerStatus(status wire.WorkerStatus) bool {
-	switch status {
-	case wire.WorkerStatusPending,
-		wire.WorkerStatusRunning,
-		wire.WorkerStatusWaiting,
-		wire.WorkerStatusComplete,
-		wire.WorkerStatusFailed,
-		wire.WorkerStatusCanceled,
-		wire.WorkerStatusHeld:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(wire.AllWorkerStatusValues(), status)
 }
 
 func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
@@ -98,13 +88,5 @@ func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 }
 
 func validBoardDetailLevel(level wire.BoardDetailLevel) bool {
-	switch level {
-	case wire.BoardDetailLevelStatus,
-		wire.BoardDetailLevelCompact,
-		wire.BoardDetailLevelFull,
-		wire.BoardDetailLevelForensic:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(wire.AllBoardDetailLevelValues(), level)
 }

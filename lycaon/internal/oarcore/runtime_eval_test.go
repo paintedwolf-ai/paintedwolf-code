@@ -37,6 +37,7 @@ func TestEvaluateConditionRuntime(t *testing.T) {
 		{"identity", `tool == "read"`, map[string]any{"tool": "read"}, true, "", nil},
 		{"ternary taken branch", `(tool == "read" ? testhost.num == 3 : false)`, map[string]any{"tool": "read", "testhost.num": int64(3)}, true, "", nil},
 		{"ternary other branch", `(tool == "read" ? false : testhost.num == 3)`, map[string]any{"tool": "write", "testhost.num": int64(3)}, true, "", nil},
+		{"ternary groups to the right", `true ? false : true ? false : true`, map[string]any{}, false, "", nil},
 		{"short circuit and", `false && testhost.fact_len("x") == 4`, map[string]any{}, false, "", nil},
 		{"short circuit or", `true || testhost.fact_len("x") == 4`, map[string]any{}, true, "", nil},
 		{"in list", `"b" in ["a", "b"]`, map[string]any{}, true, "", nil},

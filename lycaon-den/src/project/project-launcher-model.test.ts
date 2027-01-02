@@ -48,6 +48,15 @@ describe("project-launcher-model", () => {
     // Both contain "a"; Alpha has it at position 0 → substring rank ties break
     // by match position, so Beta ("a" at index 3) sorts after Alpha.
     expect(filterProjects(summaries, "a").map((p) => p.id)).toEqual(["p1", "p2"]);
+
+    // Even when a subsequence match appears earlier in input order, a substring match wins;
+    // folder-only matches still find a project whose display name does not match.
+    const ordered: ProjectSummary[] = [
+      { ...summaries[0]!, id: "subseq", displayName: "A_b_c", folders: ["/work/other"], primaryFolder: "/work/other", folderLabel: "/work/other" },
+      { ...summaries[1]!, id: "substr", displayName: "zzabc", folders: ["/work/distinct-dir"], primaryFolder: "/work/distinct-dir", folderLabel: "/work/distinct-dir" },
+    ];
+    expect(filterProjects(ordered, "abc").map((p) => p.id)).toEqual(["substr", "subseq"]);
+    expect(filterProjects(ordered, "distinct-dir").map((p) => p.id)).toEqual(["substr"]);
   });
 
   it("keeps caller order (recent-first) on an empty query", () => {

@@ -47,23 +47,23 @@ var producerConsumers = []invariants.Invariant{{
 						if summarizer && hasPurpose {
 							consumers++
 							if !purposes[purpose] {
-								r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "summarizer purpose %q is not a registered producer purpose", purpose)
+								r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "summarizer purpose %q is not a registered producer purpose", purpose)
 							}
 						}
 						return true
 					}
-					name, constant := kindConstant(r, f, kindExpr, constants)
+					name, constant := kindConstant(r, pkg.Info, f, kindExpr, constants)
 					if !constant {
 						return true
 					}
 					consumers++
 					want, ok := registered[name]
 					if !ok {
-						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "producer %s is not registered", name)
+						r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "producer %s is not registered", name)
 						return true
 					}
 					if hasPurpose && purpose != want {
-						r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
+						r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
 					}
 					return true
 				})
@@ -121,11 +121,11 @@ func registeredProducers(r *invariants.Run, constants map[string]string) (map[st
 			return true
 		}
 		if _, declared := constants[id.Name]; !declared {
-			r.ReportAt(id.Pos(), id.Name, "registered producer %s is not a SessionProducerKind constant", id.Name)
+			r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: id.Name}, "registered producer %s is not a SessionProducerKind constant", id.Name)
 			return true
 		}
 		if !hasPurpose {
-			r.ReportAt(lit.Pos(), id.Name, "registered producer %s declares no constant purpose", id.Name)
+			r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: id.Name}, "registered producer %s declares no constant purpose", id.Name)
 			return true
 		}
 		kinds[id.Name] = purpose
@@ -147,16 +147,30 @@ func namesType(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, dir, name
 }
 
 // kindConstant resolves a ProducerKind value to a SessionProducerKind
-// constant name when it names one.
-func kindConstant(r *invariants.Run, f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
+// constant name when it names one, including local constant aliases.
+func kindConstant(r *invariants.Run, info *types.Info, f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
 	var name string
 	if id, ok := expr.(*ast.Ident); ok && f.Dir == modelcallDir {
 		name = id.Name
 	} else if obj, ok := r.Qualified(f, expr); ok && strings.HasSuffix(obj.Pkg, "/"+modelcallDir) {
 		name = obj.Name
 	}
-	_, ok := constants[name]
-	return name, ok
+	if _, ok := constants[name]; ok {
+		return name, true
+	}
+	if info != nil {
+		if tv, ok := info.Types[ast.Unparen(expr)]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+			if isModuleType(tv.Type, modelcallDir, "SessionProducerKind") {
+				val := constant.StringVal(tv.Value)
+				for constName, constVal := range constants {
+					if constVal == val {
+						return constName, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // producerFields returns a literal's constant Purpose and the value of its

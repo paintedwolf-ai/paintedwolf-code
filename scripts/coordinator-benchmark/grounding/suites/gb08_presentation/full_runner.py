@@ -29,6 +29,7 @@ import sys
 from typing import Any, Sequence
 from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_results import evaluate_run_result
 from .catalog import GB08_FAMILY_IDS, GB08_HEADLESS_FAMILY_IDS, NATIVE_GB08_SLOTS
 from .execution_plan import (
     DEN_SCENARIOS_BY_SELECTOR,
@@ -295,6 +296,9 @@ def run_gb08_full_sidecar(
     native_plan_path.write_text(json.dumps(native_plan, indent=2, sort_keys=True), encoding="utf-8")
 
     passed_count = sum(1 for r in slot_results if r["passed"])
+    passed, _ = evaluate_run_result(
+        slot_count=len(slot_results), passed_count=passed_count, divergence_count=len(divergences_records),
+    )
     summary = {
         "card": "GB08",
         "run_id": run_id,
@@ -310,7 +314,7 @@ def run_gb08_full_sidecar(
         "passed_count": passed_count,
         "failed_count": len(slot_results) - passed_count,
         "divergence_count": len(divergences_records),
-        "passed": passed_count == len(slot_results),
+        "passed": passed,
         "run_manifest": manifest_dict,
         "native_plan_path": str(native_plan_path),
         "native_plan": native_plan,

@@ -20,23 +20,28 @@ import (
 func TestRemoveTrackedFiles(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name     string
-		args     []string
-		status   int
-		retained bool
-		output   string
+		name      string
+		args      []string
+		preRemove string
+		status    int
+		retained  bool
+		output    string
 	}{
-		{"clean", []string{"rm", "--", "sub/b.txt"}, 0, false, "rm 'sub/b.txt'\n"},
-		{"cached", []string{"rm", "--cached", "--", "sub/b.txt"}, 0, true, "rm 'sub/b.txt'\n"},
-		{"force", []string{"rm", "-f", "--", "a.txt"}, 0, false, "rm 'a.txt'\n"},
-		{"dry", []string{"rm", "--dry-run", "--", "sub/b.txt"}, 0, true, "rm 'sub/b.txt'\n"},
-		{"quiet", []string{"rm", "-q", "--", "sub/b.txt"}, 0, false, ""},
-		{"recursive", []string{"rm", "-r", "--", "sub"}, 0, false, "rm 'sub/b.txt'\n"},
-		{"unmatched", []string{"rm", "--ignore-unmatch", "--", "absent"}, 0, true, ""},
+		{"clean", []string{"rm", "--", "sub/b.txt"}, "", 0, false, "rm 'sub/b.txt'\n"},
+		{"cached", []string{"rm", "--cached", "--", "sub/b.txt"}, "", 0, true, "rm 'sub/b.txt'\n"},
+		{"missing", []string{"rm", "--", "sub/b.txt"}, "sub/b.txt", 0, false, "rm 'sub/b.txt'\n"},
+		{"force", []string{"rm", "-f", "--", "a.txt"}, "", 0, false, "rm 'a.txt'\n"},
+		{"dry", []string{"rm", "--dry-run", "--", "sub/b.txt"}, "", 0, true, "rm 'sub/b.txt'\n"},
+		{"quiet", []string{"rm", "-q", "--", "sub/b.txt"}, "", 0, false, ""},
+		{"recursive", []string{"rm", "-r", "--", "sub"}, "", 0, false, "rm 'sub/b.txt'\n"},
+		{"unmatched", []string{"rm", "--ignore-unmatch", "--", "absent"}, "", 0, true, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarness(t)
+			if test.preRemove != "" {
+				testutil.FailErr(t, "pre-remove tracked file", os.Remove(filepath.Join(h.root, test.preRemove)))
+			}
 			before := h.git("ls-files", "--stage")
 			got := h.exec(append([]string{"git"}, test.args...)...)
 			testutil.FailErr(t, "remove", got.err)
@@ -50,15 +55,24 @@ func TestRemoveTrackedFiles(t *testing.T) {
 			if h.absent(name) == test.retained {
 				t.Fatalf("retained=%v", !h.absent(name))
 			}
+			after := h.git("ls-files", "--stage")
 			if test.name == "dry" || test.name == "unmatched" {
-				if after := h.git("ls-files", "--stage"); after != before {
+				if after != before {
 					t.Fatal("no-effect command changed index")
 				}
 				if got.result.EffectCertainty != toolcontract.EffectNone {
 					t.Fatal("dry run reported effects")
 				}
-			} else if staged := h.git("diff", "--cached", "--name-only"); !strings.Contains(staged, "staged.txt") {
-				t.Fatal("unrelated staging changed")
+			} else {
+				if strings.Contains(after, "\t"+name+"\n") {
+					t.Fatalf("index still contains removed entry %s:\n%s", name, after)
+				}
+				if !strings.Contains(after, "\tstaged.txt\n") {
+					t.Fatalf("unrelated staging changed:\n%s", after)
+				}
+				if got.result.EffectCertainty != toolcontract.EffectCompleted {
+					t.Fatalf("remove effect certainty = %q, want completed", got.result.EffectCertainty)
+				}
 			}
 		})
 	}
@@ -248,7 +262,12 @@ func TestSelectedMutationPreservesUnrelatedConflict(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			h := newApplyHarness(t)
-			_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{Kind: "stage", Entries: []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}}})
+			oid := strings.TrimSpace(h.git("rev-parse", ":a.txt"))
+			_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{
+				Kind:            "stage",
+				Entries:         []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}},
+				ExpectedEntries: []git.ExpectedIndexEntry{{Path: "a.txt", Stage: 0, Mode: "100644", ObjectID: oid}},
+			})
 			testutil.FailErr(t, "seed unrelated conflict", err)
 			before := h.git("ls-files", "--unmerged", "--", "a.txt")
 			args := []string{"git", command, "--", "sub/b.txt"}
@@ -380,15 +399,30 @@ func TestMoveRefusesDestinationCreatedDuringReview(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
 	before := h.git("ls-files", "--stage")
-	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
-		if len(changes) > 0 && changes[0].Preview.Target != "index" {
-			h.write("destination", "created during review\n")
+	// Another program creates the named file while a move is under review.
+	create := func(name string) {
+		h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+			if len(changes) > 0 && changes[0].Preview.Target != "index" && h.absent(name) {
+				h.write(name, "created during review\n")
+			}
+			return nil
 		}
-		return nil
 	}
+	create("destination")
 	got := h.exec("git", "mv", "--", "sub/b.txt", "destination")
 	if got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.EffectNone || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
 		t.Fatalf("concurrent destination %+v %v", got.result, got.err)
+	}
+
+	h.write("into/kept.txt", "kept\n")
+	create("into/b.txt")
+	got = h.exec("git", "mv", "--", "staged.txt", "sub/b.txt", "into")
+	if got.result.StopCode != policycode.GitOperationPrecondition || h.read("into/b.txt") != "created during review\n" || h.read("sub/b.txt") != "bee\n" || !strings.Contains(h.git("ls-files"), "sub/b.txt\n") {
+		t.Fatalf("concurrent destination of a later move %+v %v", got.result, got.err)
+	}
+	// The first move was complete before the refusal.
+	if !h.absent("staged.txt") || h.read("into/staged.txt") != "s\n" {
+		t.Fatalf("completed first move was lost: %+v", got.result)
 	}
 }
 
@@ -414,7 +448,12 @@ func TestMoveDirectoryVerboseAndDryRun(t *testing.T) {
 func TestRemoveSelectedConflict(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t)
-	_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{Kind: "stage", Entries: []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}}})
+	oid := strings.TrimSpace(h.git("rev-parse", ":a.txt"))
+	_, err := h.owners.Git.Operate(t.Context(), h.root, git.OperationRequest{
+		Kind:            "stage",
+		Entries:         []git.IndexEntry{{Path: "a.txt", Mode: "100644", Stages: &[3][]byte{[]byte("base\n"), []byte("ours\n"), []byte("theirs\n")}}},
+		ExpectedEntries: []git.ExpectedIndexEntry{{Path: "a.txt", Stage: 0, Mode: "100644", ObjectID: oid}},
+	})
 	testutil.FailErr(t, "seed conflict", err)
 	got := h.exec("git", "rm", "--", "a.txt")
 	testutil.FailErr(t, "remove selected conflict", got.err)
@@ -493,5 +532,147 @@ func TestRemoveRefusesAFileThatChangedDuringReview(t *testing.T) {
 				t.Fatal("changed file removed")
 			}
 		})
+	}
+}
+
+func TestMoveOntoTrackedFolderShowsVanishedIndexEntriesForApproval(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	h.write("src.txt", "moved-body\n")
+	h.write("t/x", "vanishing-body\n")
+	h.git("add", "--", "src.txt", "t/x")
+	// Remove t/ from the working tree while t/x remains tracked in the index.
+	testutil.FailErr(t, "remove worktree t", os.RemoveAll(filepath.Join(h.root, "t")))
+
+	var indexChanges []tools.FileChange
+	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, ch := range changes {
+			if ch.Preview.Target == tools.FileChangeTargetIndex {
+				indexChanges = append(indexChanges, ch)
+			}
+		}
+		return nil
+	}
+
+	got := h.exec("git", "mv", "--", "src.txt", "t")
+	testutil.FailErr(t, "git mv onto tracked folder", got.err)
+	if got.result.Status != 0 {
+		t.Fatalf("git mv status=%d stderr=%q", got.result.Status, got.stderr)
+	}
+	if h.read("t") != "moved-body\n" {
+		t.Fatalf("worktree t = %q, want moved-body\\n", h.read("t"))
+	}
+	if gotIdx := h.git("show", ":t"); gotIdx != "moved-body\n" {
+		t.Fatalf("index :t = %q, want moved-body\\n", gotIdx)
+	}
+	if rem := h.git("ls-files", "--", "t/x"); rem != "" {
+		t.Fatalf("t/x still in index: %q", rem)
+	}
+	sawVanished := false
+	for _, ch := range indexChanges {
+		if filepath.ToSlash(ch.Preview.Path) == "t/x" || strings.HasSuffix(filepath.ToSlash(ch.Path), "/t/x") {
+			if ch.Preview.Operation == "delete" {
+				sawVanished = true
+			}
+		}
+	}
+	if !sawVanished {
+		t.Fatalf("vanished index entry t/x was not shown as delete in FileChangeReview: %+v", indexChanges)
+	}
+}
+
+func TestMoveAndRemoveRefuseForeignIndexChangeBetweenReadAndStage(t *testing.T) {
+	t.Parallel()
+	t.Run("mv", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("mvsrc.txt", "original\n")
+		h.git("add", "--", "mvsrc.txt")
+		h.git("commit", "-q", "-m", "add mvsrc")
+
+		// Let the worktree move review (call 1) succeed; stage a foreign change
+		// during the index stage review (call 2), after the worktree move landed.
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "mvsrc.txt", "foreign-staged-mv\n")
+			}
+			return nil
+		}
+		got := h.exec("git", "mv", "--", "mvsrc.txt", "mvdst.txt")
+		if got.err == nil && got.result.Status == 0 {
+			t.Fatalf("git mv succeeded over foreign staged change: stdout=%q stderr=%q", got.stdout, got.stderr)
+		}
+		if gotIdx := h.git("show", ":mvsrc.txt"); gotIdx != "foreign-staged-mv\n" {
+			t.Fatalf("foreign staged mvsrc.txt lost: got %q", gotIdx)
+		}
+		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "git add -A --") || strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want git add -A -- without git restore", got.stderr)
+		}
+	})
+
+	t.Run("rm", func(t *testing.T) {
+		t.Parallel()
+		h := newApplyHarness(t)
+		h.write("rmsrc.txt", "original\n")
+		h.git("add", "--", "rmsrc.txt")
+		h.git("commit", "-q", "-m", "add rmsrc")
+
+		// Let the worktree delete review (call 1) succeed; stage a foreign change
+		// during the index stage review (call 2), after the worktree delete landed.
+		reviews := 0
+		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
+			reviews++
+			if reviews == 2 {
+				stageIndexBlob(t, ctx, h.root, "rmsrc.txt", "foreign-staged-rm\n")
+			}
+			return nil
+		}
+		got := h.exec("git", "rm", "--", "rmsrc.txt")
+		if got.err == nil && got.result.Status == 0 {
+			t.Fatalf("git rm succeeded over foreign staged change: stdout=%q stderr=%q", got.stdout, got.stderr)
+		}
+		if gotIdx := h.git("show", ":rmsrc.txt"); gotIdx != "foreign-staged-rm\n" {
+			t.Fatalf("foreign staged rmsrc.txt lost: got %q", gotIdx)
+		}
+		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
+			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "git add -A --") || strings.Contains(got.stderr, "git restore") {
+			t.Fatalf("stderr = %q, want git add -A -- without git restore", got.stderr)
+		}
+	})
+}
+
+func TestWorktreeWrittenIndexRefusedMessageQuotesAndCapsPaths(t *testing.T) {
+	t.Parallel()
+
+	special := worktreeWrittenIndexRefusedMessage([]string{"a b.txt", "it's;echo pwn", "$(id)"})
+	if !strings.Contains(special, "git add -A -- 'a b.txt' 'it'\"'\"'s;echo pwn' '$(id)'") {
+		t.Fatalf("special paths not shell-quoted: %q", special)
+	}
+	if strings.Contains(special, "git restore") {
+		t.Fatalf("message must not mention git restore: %q", special)
+	}
+
+	twelve := []string{"p01", "p02", "p03", "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12"}
+	capped := worktreeWrittenIndexRefusedMessage(twelve)
+	if !strings.Contains(capped, "git add -A -- 'p01' 'p02' 'p03' 'p04' 'p05' 'p06' 'p07' 'p08' 'p09' 'p10'") {
+		t.Fatalf("first 10 paths missing or unquoted: %q", capped)
+	}
+	if !strings.Contains(capped, "and 2 more") || strings.Contains(capped, "p11") || strings.Contains(capped, "p12") {
+		t.Fatalf("expected cap at 10 with 'and 2 more': %q", capped)
+	}
+	if strings.Contains(capped, "git restore") {
+		t.Fatalf("capped message must not mention git restore: %q", capped)
+	}
+
+	empty := worktreeWrittenIndexRefusedMessage(nil)
+	if !strings.Contains(empty, "git add -A") || strings.Contains(empty, "git restore") {
+		t.Fatalf("empty message = %q, want git add -A without git restore", empty)
 	}
 }

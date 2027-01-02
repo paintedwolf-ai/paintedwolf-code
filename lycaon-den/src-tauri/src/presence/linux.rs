@@ -498,9 +498,92 @@ mod tests {
         let identifier = conf["identifier"].as_str().unwrap();
         let policy_path = root.join(format!("../../packaging/linux/polkit/{identifier}.policy"));
         let policy = std::fs::read_to_string(&policy_path).unwrap();
-        assert!(policy.contains(&format!(r#"<action id="{}">"#, action_id(identifier))));
+        // Strip XML comments before parsing so commented-out actions or defaults cannot satisfy the check.
+        let mut stripped = String::with_capacity(policy.len());
+        let mut rest = policy.as_str();
+        while let Some(start) = rest.find("<!--") {
+            stripped.push_str(&rest[..start]);
+            let end = rest[start + 4..]
+                .find("-->")
+                .expect("unterminated XML comment in polkit policy");
+            rest = &rest[start + 4 + end + 3..];
+        }
+        stripped.push_str(rest);
+
+        let expected_id = action_id(identifier);
+        let mut actions = Vec::new();
+        let mut cursor = stripped.as_str();
+        while let Some(pos) = cursor.find("<action") {
+            let after = &cursor[pos + "<action".len()..];
+            if !after.starts_with(|c: char| c.is_ascii_whitespace() || c == '>') {
+                cursor = after;
+                continue;
+            }
+            let close = after
+                .find("</action>")
+                .expect("polkit <action> must close");
+            actions.push(&after[..close]);
+            cursor = &after[close + "</action>".len()..];
+        }
+        assert_eq!(
+            actions.len(),
+            1,
+            "packaged polkit policy must declare exactly one <action>, found {}",
+            actions.len()
+        );
+        let action_xml = actions[0];
+        let open_end = action_xml
+            .find('>')
+            .expect("polkit <action> opening tag must close");
+        let attrs = &action_xml[..open_end];
+        assert_eq!(
+            attrs.trim(),
+            format!(r#"id="{expected_id}""#),
+            "polkit <action> id must match app identifier"
+        );
+        let defaults_start = action_xml
+            .find("<defaults>")
+            .expect("polkit <action> must declare <defaults>");
+        let defaults_rest = &action_xml[defaults_start + "<defaults>".len()..];
+        let defaults_end = defaults_rest
+            .find("</defaults>")
+            .expect("polkit <defaults> must close");
+        let defaults_xml = &defaults_rest[..defaults_end];
+        assert!(
+            !defaults_rest[defaults_end + "</defaults>".len()..].contains("<defaults>"),
+            "polkit <action> must declare only one <defaults> block"
+        );
+        let extract_single_tag = |xml: &str, tag: &str| -> String {
+            let open = format!("<{tag}>");
+            let close = format!("</{tag}>");
+            let mut values = Vec::new();
+            let mut rem = xml;
+            while let Some(s) = rem.find(&open) {
+                let after = &rem[s + open.len()..];
+                let e = after
+                    .find(&close)
+                    .unwrap_or_else(|| panic!("unclosed <{tag}> in polkit policy"));
+                values.push(after[..e].trim().to_string());
+                rem = &after[e + close.len()..];
+            }
+            assert_eq!(
+                values.len(),
+                1,
+                "polkit <defaults> must contain exactly one <{tag}> element"
+            );
+            values.pop().unwrap()
+        };
+        assert_eq!(extract_single_tag(defaults_xml, "allow_any"), "auth_self");
+        assert_eq!(
+            extract_single_tag(defaults_xml, "allow_inactive"),
+            "auth_self"
+        );
+        assert_eq!(
+            extract_single_tag(defaults_xml, "allow_active"),
+            "auth_self"
+        );
         // The shell passes no details, so nothing in the message can be substituted.
-        assert!(!policy.contains("$("));
+        assert!(!action_xml.contains("$("));
     }
 
     #[test]

@@ -111,29 +111,59 @@ def render_markdown(receipts: list[dict[str, Any]]) -> str:
         "",
     ])
 
-    mac_base = next(
-        (
-            r
-            for r in receipts
-            if r["goos"] == "darwin"
-            and "wazero" in r["selected_backend"]
-            and r["image_variant"] == "original"
-        ),
-        None,
-    )
+    def _is_clean_receipt(r: dict) -> bool:
+        cold_runs = list(r.get("cold_runs") or [])
+        warm_runs = list(r.get("warm_runs") or [])
+        if not cold_runs or not warm_runs:
+            return False
+        if not all(x.get("clean_completion") is True for x in cold_runs + warm_runs):
+            return False
+        if not isinstance(r.get("host_id"), str) or not r.get("host_id").strip():
+            return False
+        if r.get("git_dirty") is not False:
+            return False
+        if r.get("dirty") is True:
+            return False
+        rev = str(r.get("revision", "")).strip()
+        if not rev or rev == "unknown" or rev.endswith("-dirty"):
+            return False
+        return True
+
+    def _control_matches_candidate(ctrl: dict, cand: dict) -> bool:
+        if not _is_clean_receipt(ctrl):
+            return False
+        for field in ("goos", "platform", "cpu_info", "revision", "host_id"):
+            if not ctrl.get(field) or ctrl.get(field) != cand.get(field):
+                return False
+        return True
+
+    mac_bases = [
+        r
+        for r in receipts
+        if r["goos"] == "darwin"
+        and "wazero" in r["selected_backend"]
+        and r["image_variant"] == "original"
+    ]
     mac_cands = [
         r
         for r in receipts
         if r["goos"] == "darwin" and r["selected_backend"] == "native-aot"
     ]
-    if mac_base and mac_cands:
-        base_warm = mac_base["summary"]["warm_tool_latency_median_ms"]
+    if mac_bases and mac_cands:
         for c in mac_cands:
+            mac_base = next((b for b in mac_bases if _control_matches_candidate(b, c)), None)
+            if not mac_base:
+                lines.append(
+                    f"- **macOS arm64 (`{c['config_label']}`):** Missing clean matching wazero control."
+                )
+                continue
+            base_warm = mac_base["summary"]["warm_tool_latency_median_ms"]
             cand_warm = c["summary"]["warm_tool_latency_median_ms"]
             speedup = base_warm / cand_warm if cand_warm > 0 else 0.0
             pass_5s = cand_warm <= 5000.0
             pass_5x = speedup >= 5.0
-            verdict = "PASS" if (pass_5s and pass_5x) else "FAIL"
+            cand_clean = _is_clean_receipt(c)
+            verdict = "PASS" if (cand_clean and pass_5s and pass_5x) else "FAIL"
             lines.append(
                 f"- **macOS arm64 (`{c['config_label']}` vs `{mac_base['config_label']}`):** "
                 f"warm median `{fmt_s(cand_warm)}` (`<= 5.0s`: {pass_5s}), "
@@ -142,11 +172,11 @@ def render_markdown(receipts: list[dict[str, Any]]) -> str:
     else:
         lines.append("- **macOS arm64:** Awaiting complete baseline + native-aot receipts for 5.0s / 5x gate evaluation.")
 
-    linux_wazero_by_variant = {
-        r["image_variant"]: r
+    linux_wazero = [
+        r
         for r in receipts
         if r["goos"] == "linux" and "wazero" in r["selected_backend"]
-    }
+    ]
     linux_cands = [
         r
         for r in receipts
@@ -154,13 +184,20 @@ def render_markdown(receipts: list[dict[str, Any]]) -> str:
     ]
     if linux_cands:
         for c in linux_cands:
-            ctrl = linux_wazero_by_variant.get(c["image_variant"])
+            ctrl = next(
+                (
+                    b
+                    for b in linux_wazero
+                    if b["image_variant"] == c["image_variant"] and _control_matches_candidate(b, c)
+                ),
+                None,
+            )
             if not ctrl:
                 lines.append(f"- **Linux amd64 (`{c['config_label']}`):** Missing same-variant wazero control (`{c['image_variant']}`).")
                 continue
             cold_ratio = c["summary"]["cold_tool_latency_median_ms"] / ctrl["summary"]["cold_tool_latency_median_ms"]
             warm_ratio = c["summary"]["warm_tool_latency_median_ms"] / ctrl["summary"]["warm_tool_latency_median_ms"]
-            parity_ok = all(x["clean_completion"] for x in c["cold_runs"] + c["warm_runs"])
+            parity_ok = _is_clean_receipt(c)
             within_10 = cold_ratio <= 1.10 and warm_ratio <= 1.10
             verdict = "PASS (SHIP_NATIVE_AOT_DEFAULT)" if (parity_ok and within_10) else "FAIL (REVERT_TO_LINUX_WAZERO_DEFAULT)"
             lines.append(

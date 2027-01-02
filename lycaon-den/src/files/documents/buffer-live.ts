@@ -8,6 +8,8 @@ import { SOURCE_CHANGE_OP, SOURCE_WORKSPACE_KIND } from "../../api/vocab.generat
 import { closeFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
+import { resolveRootRenameCheckout } from "../commands/project-files-lifecycle.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { workerWorkspaceDescriptor } from "../source/worker-workspaces.ts";
 
 type BufferLiveHandlers = {
@@ -146,10 +148,24 @@ export function applyBufferSourceChanged(
   if (event.op === SOURCE_CHANGE_OP.RENAME && event.from_path) {
     const from = event.from_path.trim();
     const to = event.path?.trim() || "";
-    if (from && to) {
-      if (workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
-        if (!wsId || underPath(pid, fromRootId, from, workspaceKind, jobId, wsId).length > 0) {
-          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId);
+    if (from && to && workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
+      const matched = underPath(pid, fromRootId, from, workspaceKind, jobId, wsId);
+      if (matched.length > 0) {
+        const checkouts = new Set(matched.map((buf) => linkedCheckoutWorktreeId(buf)));
+        if (checkouts.size === 1) {
+          const [worktreeId] = checkouts;
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, worktreeId);
+        } else {
+          applyBufferSourceResync(pid);
+        }
+        return;
+      }
+      if (!wsId) {
+        const rootCheckout = resolveRootRenameCheckout(pid, fromRootId);
+        if (rootCheckout.known) {
+          retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId, rootCheckout.worktreeId);
+        } else {
+          applyBufferSourceResync(pid);
         }
       }
     }

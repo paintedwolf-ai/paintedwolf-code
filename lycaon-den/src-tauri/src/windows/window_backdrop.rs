@@ -148,7 +148,7 @@ pub fn follows_os_appearance(memo: &BackdropMemo) -> bool {
 
 fn parse_hex(raw: &str) -> Option<Color> {
     let body = raw.trim().strip_prefix('#')?;
-    if body.len() != 6 {
+    if body.len() != 6 || !body.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&body[0..2], 16).ok()?;
@@ -429,6 +429,8 @@ mod tests {
         assert!(parse_hex("#fff").is_none());
         assert!(parse_hex("#faf4edff").is_none());
         assert!(parse_hex("#ffffff80").is_none());
+        assert!(parse_hex("#1é234").is_none());
+        assert!(parse_hex("#é1234").is_none());
     }
 
     #[test]
@@ -536,6 +538,40 @@ mod tests {
         )
         .expect("write incomplete memo");
         assert_eq!(load_memo(&dir), BackdropMemo::default());
+    }
+
+    #[test]
+    fn malformed_multibyte_memo_falls_back_while_valid_memo_stays_intact() {
+        let bad_light_dir = TempDir::new("window-backdrop-bad-light");
+        fs::write(
+            bad_light_dir.join(MEMO_FILE),
+            r##"{"mode":"dark","light":"#1é234","dark":"#0b0b10"}"##.as_bytes(),
+        )
+        .expect("write malformed light memo");
+        assert_eq!(load_memo(&bad_light_dir), BackdropMemo::default());
+
+        let bad_dark_dir = TempDir::new("window-backdrop-bad-dark");
+        fs::write(
+            bad_dark_dir.join(MEMO_FILE),
+            r##"{"mode":"light","light":"#fdfcfb","dark":"#1é234"}"##.as_bytes(),
+        )
+        .expect("write malformed dark memo");
+        assert_eq!(load_memo(&bad_dark_dir), BackdropMemo::default());
+
+        let valid_dir = TempDir::new("window-backdrop-valid-adjacent");
+        fs::write(
+            valid_dir.join(MEMO_FILE),
+            r##"{"mode":"dark","light":"#fdfcfb","dark":"#0b0b10"}"##.as_bytes(),
+        )
+        .expect("write valid memo");
+        assert_eq!(
+            load_memo(&valid_dir),
+            BackdropMemo {
+                mode: AppearanceMode::Dark,
+                light: Some(Color(0xfd, 0xfc, 0xfb, 0xff)),
+                dark: Some(Color(0x0b, 0x0b, 0x10, 0xff)),
+            }
+        );
     }
 
     #[test]

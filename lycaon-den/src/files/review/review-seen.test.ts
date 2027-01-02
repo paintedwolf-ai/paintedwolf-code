@@ -1,11 +1,14 @@
 import { sourceEffectFixture } from "../source/source-effect-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceSeenFile, SourceWalkEffect } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { resetScopeResolutionForTests, resolveScope, resolvedScope } from "../tree/scope-resolution.ts";
 import { buildSeenRows } from "./review-model.ts";
 import {
   getSeenLimit,
   resetFilesStagePaneForTests,
   SEEN_PAGE,
+  setSidebarScope,
   showMoreSeen,
   subscribeReviewScope,
 } from "./review-pane.ts";
@@ -75,17 +78,58 @@ describe("seen rows", () => {
 });
 
 describe("seen page size", () => {
-  beforeEach(() => resetFilesStagePaneForTests());
+  beforeEach(() => {
+    resetFilesStagePaneForTests();
+    resetScopeResolutionForTests();
+  });
 
-  it("grows one page at a time up to the host's cap", () => {
+  it("grows one page at a time past 100 and pages with the host cursor", async () => {
     const spy = vi.fn();
     const stop = subscribeReviewScope(spy);
     expect(getSeenLimit("p1")).toBe(SEEN_PAGE);
 
-    for (let i = 0; i < 5; i += 1) showMoreSeen("p1");
+    for (let i = 0; i < 4; i += 1) showMoreSeen("p1");
     stop();
 
-    expect(getSeenLimit("p1")).toBe(100);
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(getSeenLimit("p1")).toBe(125);
+    expect(spy).toHaveBeenCalledTimes(4);
+
+    // Resolve scope with 115 total seen files: host serves 100 on page 1 with cursor, 15 on page 2.
+    const allSeen: SourceSeenFile[] = Array.from({ length: 115 }, (_, idx) => ({
+      file_id: `seen-${idx + 1}`,
+      root_id: "r1",
+      path: `src/f-${idx + 1}.ts`,
+      tip: { state: "content", sha256: `sha-${idx + 1}` },
+      seen_at: "2026-09-11T11:00:00Z",
+      through_ordinal: idx + 1,
+      effects: [effect(`e-${idx + 1}`, idx + 1)],
+      effects_truncated: false,
+    }));
+    const listProjectSourceSeen = vi.fn(async (_projectId: string, opts?: { cursor?: string; limit?: number }) => {
+      const start = opts?.cursor ? Number(opts.cursor) : 0;
+      const limit = Math.min(opts?.limit ?? 100, 100);
+      const slice = allSeen.slice(start, start + limit);
+      const next = start + slice.length < allSeen.length ? String(start + slice.length) : undefined;
+      return { files: slice, next_cursor: next };
+    });
+    const client = stubClient({
+      listProjectSourceWalk: async () => ({
+        baseline: "presentation",
+        files: [],
+        turns: [],
+        commands: [],
+        git_changes: [],
+        commit_available: true,
+      }),
+      listProjectSourceSeen,
+    });
+    setSidebarScope("p1", { kind: "new" });
+    await resolveScope("p1", client, null);
+
+    expect(listProjectSourceSeen).toHaveBeenCalledTimes(2);
+    expect(listProjectSourceSeen.mock.calls[0]?.[1]).toMatchObject({ limit: 100, cursor: undefined });
+    expect(listProjectSourceSeen.mock.calls[1]?.[1]).toMatchObject({ limit: 25, cursor: "100" });
+    expect(resolvedScope("p1").seen).toHaveLength(115);
+    expect(resolvedScope("p1").seenMore).toBe(false);
   });
 });

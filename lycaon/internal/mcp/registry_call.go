@@ -159,7 +159,7 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 				Data: map[string]any{
 					"provider":    providerID,
 					"tool":        toolName,
-					"detail":      runeclamp.ClampBytesMiddle(text, 4096),
+					"detail":      runeclamp.FitBytesMiddle(text, 4096),
 					"peer_detail": text,
 				},
 			}

@@ -29,9 +29,21 @@ func TestScannerReadinessUsesTheContractSource(t *testing.T) {
 		testutil.FailErr(t, "poison unrelated checkout rule", os.WriteFile(path, []byte("invalid: checkout bytes must not be executed\n"), 0o600))
 	}
 	entry := ScannerEntry{ID: "sast", Driver: DriverBundled, Impl: bundled.ImplOpengrep, Engine: "opengrep", ScopeKind: string(ScopeSourceHostFloor)}
-	report := checkEntry(entry, t.TempDir())
+	report := checkEntry(entry, module)
 	if !report.CheckOK {
 		t.Fatalf("readiness used checkout bytes instead of the contract source: %+v", report)
+	}
+
+	// Negative control: poisoning the contract source itself must fail readiness.
+	selected, ok := scannerConfigRel(rules.ActiveLycaonGatePaths(gates)[0])
+	if !ok {
+		t.Fatal("selected rule has no configuration-relative path")
+	}
+	files := fstest.MapFS{string(selected): &fstest.MapFile{Data: []byte("rules: [\n")}}
+	t.Cleanup(config.UseFS(mutableScannerConfig{FS: config.Source(), files: files}))
+	poisoned := checkEntry(entry, module)
+	if poisoned.CheckOK {
+		t.Fatalf("readiness ignored poisoned contract source: %+v", poisoned)
 	}
 }
 

@@ -41,10 +41,21 @@ type SourceEntryCreateRequest struct {
 	Kind SourceEntryKind
 	// RootID selects one attached root.
 	RootID string
+	// Content holds optional initial text for file creations (nil means empty).
+	Content *string
+	// Encoding names the text encoding when Content is set.
+	Encoding string
 	// SessionID affiliates the create with a chat.
 	SessionID string
 	// Turn is the chat's current turn.
 	Turn int
+}
+
+// SourceEntryCreateResult reports the created path and, for files, the committed digest and size.
+type SourceEntryCreateResult struct {
+	Path      string `json:"path"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // resolveFreeSourcePath resolves an unoccupied jailed target.
@@ -99,23 +110,14 @@ func ApplySourceWriteCreate(p ProjectSource, req SourceWriteRequest) (*SourceWri
 		return nil, fmt.Errorf("stat source: %w", err)
 	}
 	location := fseffect.Location{Root: root.Path, Rel: filepath.FromSlash(rel)}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+	if _, err := fseffect.CreateExclusive(fseffect.ReplaceRequest{
 		Location:               location,
 		ExpectedParentIdentity: req.OutsideParentIdentity,
 		Source:                 bytes.NewReader(next),
 		Mode:                   sourceCreateFileMode,
 		DirMode:                sourceCreateDirMode,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			// The target must still be free under the parent lock.
-			if _, err := target.Lstat(); err == nil {
-				return ErrSourceWriteConflict
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("stat source: %w", err)
-			}
-			return nil
-		},
 	}); err != nil {
-		if errors.Is(err, ErrSourceWriteConflict) || errors.Is(err, fseffect.ErrPredicateChanged) {
+		if errors.Is(err, fseffect.ErrDestinationExists) || errors.Is(err, fseffect.ErrPredicateChanged) {
 			return nil, ErrSourceWriteConflict
 		}
 		return nil, fmt.Errorf("create source: %w", err)

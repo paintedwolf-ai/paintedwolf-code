@@ -359,13 +359,19 @@ func (ev *pageEvidence) since(m evidenceMark) PageEvidence {
 	ev.mu.Lock()
 	defer ev.mu.Unlock()
 	out := PageEvidence{Log: tail(ev.console, ev.consoleSeq-m.console), LogTruncated: ev.consoleTruncatedSince(m)}
-	network := tail(ev.network, ev.networkSeq-m.network)
+	totalNetwork := ev.networkSeq - m.network
+	network := tail(ev.network, totalNetwork)
+	droppedNetwork := max(0, totalNetwork-len(network))
 	out.Network, out.NetworkOmitted = reportNetwork(network, ev.openedWallMS)
-	errs := tail(ev.errors, ev.errorsSeq-m.errors)
+	out.NetworkOmitted += droppedNetwork
+	totalErrors := ev.errorsSeq - m.errors
+	errs := tail(ev.errors, totalErrors)
+	droppedErrors := max(0, totalErrors-len(errs))
 	if len(errs) > MaxReportedErrors {
 		out.ErrorsOmitted = len(errs) - MaxReportedErrors
 		errs = errs[len(errs)-MaxReportedErrors:]
 	}
+	out.ErrorsOmitted += droppedErrors
 	for _, e := range errs {
 		e.AtMS = roundTenth(e.wallMS - ev.openedWallMS)
 		out.Errors = append(out.Errors, e)

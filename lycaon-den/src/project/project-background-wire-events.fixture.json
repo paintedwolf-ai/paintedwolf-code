@@ -1,0 +1,30 @@
+{
+  "started_omits_process": {
+    "project_id": "proj-1",
+    "process_id": "bg-wire-1",
+    "session_id": "sess-1",
+    "action": "started",
+    "revision": 1,
+    "running": true,
+    "liveness": "active"
+  },
+  "ports_changed_with_port": {
+    "project_id": "proj-1",
+    "process_id": "bg-wire-1",
+    "session_id": "sess-1",
+    "action": "ports_changed",
+    "revision": 2,
+    "running": true,
+    "ports": [
+      "127.0.0.1:4321"
+    ]
+  },
+  "ports_changed_last_port_removed": {
+    "project_id": "proj-1",
+    "process_id": "bg-wire-1",
+    "session_id": "sess-1",
+    "action": "ports_changed",
+    "revision": 3,
+    "running": true
+  }
+}

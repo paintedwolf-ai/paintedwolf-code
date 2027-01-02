@@ -26,6 +26,9 @@ func requestDestination(spec requestSpec) (id, label string) {
 func (spec requestSpec) forHop(hop outboundhttp.HopRequest) requestSpec {
 	spec.target = hop.URL
 	spec.hostHeader = hop.HostHeader
+	if hop.Method != "" {
+		spec.method = hop.Method
+	}
 	return spec
 }
 

@@ -75,11 +75,17 @@ describe("worker approval model", () => {
     expect(projected?.workers?.[2]?.reason).toBeUndefined();
   });
 
-  it("ignores parent, resolved, and unrelated checkpoint kinds", () => {
+  it("ignores parent, resolved, unknown, absent, and unrelated checkpoint kinds", () => {
     expect(
       pendingWorkerApprovals([worker], [
         { ...pending, sessionId: "parent-1" },
         { ...pending, status: "approved" },
+        { ...pending, status: "rejected" },
+        { ...pending, status: "expired" },
+        { ...pending, status: "canceled" },
+        { ...pending, status: "" as unknown as PendingCheckpoint["status"] },
+        { ...pending, status: "__unknown__" as unknown as PendingCheckpoint["status"] },
+        { ...pending, status: undefined as unknown as PendingCheckpoint["status"] },
         { ...pending, kind: "content_apply" },
       ]),
     ).toEqual([]);

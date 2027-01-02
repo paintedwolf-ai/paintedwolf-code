@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -51,8 +52,11 @@ func (d *Directory) audit(ctx context.Context) error {
 			if !info.Mode().IsRegular() {
 				return unreadable("database is not a file")
 			}
-			if info.Size() > shell.RootBytes || info.Size() > SessionBytes-total {
-				return shell.ErrQuota
+			if info.Size() > shell.RootBytes {
+				return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+			}
+			if info.Size() > SessionBytes-total {
+				return shell.Quota(hardening.BoundSession, SessionBytes)
 			}
 			files[strings.TrimSuffix(name, ".sqlite")] = info.Size()
 			total += info.Size()
@@ -110,7 +114,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (_ func(), err erro
 	}
 	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
 	if charge > SessionBytes-u.reserved {
-		return nil, shell.ErrQuota
+		return nil, shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -143,8 +147,11 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if !u.writers[key] || u.files == nil || commit == nil {
 		return unreadable("publication without a writer")
 	}
-	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total+u.files[key] {
-		return shell.ErrQuota
+	if n <= 0 || n > shell.RootBytes {
+		return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+	}
+	if n > SessionBytes-u.total+u.files[key] {
+		return shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err

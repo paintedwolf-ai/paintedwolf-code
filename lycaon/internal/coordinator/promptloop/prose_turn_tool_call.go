@@ -1,9 +1,7 @@
 package promptloop
 
 import (
-	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -57,14 +55,7 @@ func allBookkeepingToolCalls(calls []api.ToolCall) bool {
 	return true
 }
 
-func (l *modelTurn) retryProseFinishAfterBookkeeping(
-	ctx context.Context,
-	sess *api.Session,
-	client modelcall.LLMClient,
-	req modelcall.CompletionRequest,
-	onProgress func(*modelcall.Completion),
-	llmCallID, providerID, model string,
-) (*modelcall.Completion, []string, bool) {
+func proseRetryRequest(req modelcall.CompletionRequest) modelcall.CompletionRequest {
 	retryReq := req
 	retryReq.ToolUse = modelcall.ToolUseForbidden
 	retryReq.Tools = nil
@@ -77,15 +68,19 @@ func (l *modelTurn) retryProseFinishAfterBookkeeping(
 		Content:    "[host:coordinator-closeout]\n\nTool calls are disabled on this final turn, and open checklist items may remain unchecked. Write only the final Markdown report and citations fence now.",
 	})
 	retryReq.Messages = msgs
-	retryCallID := llmCallID + "-prose-retry"
-	collected, err := l.collectPromptStream(ctx, sess, client, retryReq, onProgress, retryCallID, providerID, model)
-	if err != nil || collected.completion == nil || strings.TrimSpace(collected.completion.Content) == "" {
-		return nil, nil, false
+	return retryReq
+}
+
+// finishProseResponse requests at most one replacement for bookkeeping alone.
+// An unoffered call without prose otherwise remains a model miss.
+func finishProseResponse(sess *api.Session, st *promptLoopTurnState, completion *modelcall.Completion, providerID, model string, retry bool) (bool, error) {
+	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
+		if !retry && allBookkeepingToolCalls(completion.ToolCalls) {
+			return true, nil
+		}
+		return false, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
 	}
-	completion := collected.completion
-	completion.ToolCalls = nil
-	if err := l.recordUsage(ctx, sess, retryCallID, collected.providerID, collected.model, retryReq, completion); err != nil {
-		slog.WarnContext(ctx, "record llm call usage", "call_id", retryCallID, "error", err)
-	}
-	return completion, collected.tokens, true
+	completion.ToolCalls = kept
+	return false, nil
 }

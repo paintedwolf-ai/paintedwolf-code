@@ -125,6 +125,49 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	}
 }
 
+func TestStatusCache_PreservesOrderedUniqueSourcesAcrossReloadAndHit(t *testing.T) {
+	dir := initControlledNotifyRepo(t)
+	loader := &countingLoader{inner: git.NewManager()}
+	clock := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
+	cache := git.NewStatusCache(loader, git.WithStatusCacheClock(func() time.Time { return clock }))
+	t.Cleanup(cache.RegisterRepochangeObserver())
+
+	_, err := cache.GetOrLoad(t.Context(), dir)
+	testutil.FailErr(t, "prime cache", err)
+
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: dir,
+		Kind:       repochange.WorktreeChanged,
+		Changes: []repochange.WorktreeChange{
+			{Path: "a.txt", Source: repochange.SourceWatcher},
+			{Path: "b.txt", Source: repochange.SourceMutation},
+			{Path: "c.txt", Source: repochange.SourceWatcher},
+		},
+	})
+	want := []repochange.Source{repochange.SourceMutation, repochange.SourceWatcher}
+
+	reloaded, err := cache.GetOrLoad(t.Context(), dir)
+	testutil.FailErr(t, "reload after mixed sources", err)
+	if reloaded.CacheHit {
+		t.Fatal("expected cache miss after mixed-source invalidation")
+	}
+	if !slices.Equal(reloaded.ChangeSignal, want) {
+		t.Fatalf("reload ChangeSignal = %v, want %v", reloaded.ChangeSignal, want)
+	}
+
+	hit, err := cache.GetOrLoad(t.Context(), dir)
+	testutil.FailErr(t, "cache hit after mixed-source reload", err)
+	if !hit.CacheHit {
+		t.Fatal("expected cache hit within injected clock TTL")
+	}
+	if !slices.Equal(hit.ChangeSignal, want) {
+		t.Fatalf("hit ChangeSignal = %v, want %v", hit.ChangeSignal, want)
+	}
+	if loader.statusN.Load() != 2 {
+		t.Fatalf("status execs = %d, want 2", loader.statusN.Load())
+	}
+}
+
 func TestStatusCache_singleflightConcurrent(t *testing.T) {
 	t.Parallel()
 	dir := initTestRepo(t)

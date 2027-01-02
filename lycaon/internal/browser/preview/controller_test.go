@@ -3,14 +3,19 @@ package preview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/cdp"
+	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -330,4 +335,316 @@ func TestAcceptFrameBoundsGeometryReads(t *testing.T) {
 	if c.acceptFrame(st, h) {
 		t.Fatal("second frame inside the window was accepted")
 	}
+}
+
+type fakeCastEvent struct {
+	kind   string
+	stream *stream
+	id     int
+}
+
+type fakeCastDriver struct {
+	mu      sync.Mutex
+	nextID  int
+	active  int
+	events  []fakeCastEvent
+	onStart func(ctx context.Context, id int, st *stream) error
+	onStop  func(id int, st *stream)
+}
+
+func (f *fakeCastDriver) Start(
+	ctx context.Context,
+	castCtx context.Context,
+	st *stream,
+	_ *castHandle,
+	_ proto.PageStartScreencast,
+) (func(), func(context.Context), error) {
+	f.mu.Lock()
+	f.nextID++
+	id := f.nextID
+	onStart := f.onStart
+	f.mu.Unlock()
+
+	if onStart != nil {
+		if err := onStart(ctx, id, st); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	f.mu.Lock()
+	f.active++
+	f.events = append(f.events, fakeCastEvent{kind: "start", stream: st, id: id})
+	f.mu.Unlock()
+
+	run := func() {
+		<-castCtx.Done()
+	}
+	stop := func(context.Context) {
+		f.mu.Lock()
+		onStop := f.onStop
+		f.mu.Unlock()
+		if onStop != nil {
+			onStop(id, st)
+		}
+		f.mu.Lock()
+		f.active--
+		f.events = append(f.events, fakeCastEvent{kind: "stop", stream: st, id: id})
+		f.mu.Unlock()
+	}
+	return run, stop, nil
+}
+
+func (f *fakeCastDriver) snapshot() (int, []fakeCastEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]fakeCastEvent, len(f.events))
+	copy(out, f.events)
+	return f.active, out
+}
+
+func TestSetWatchingSerializesDelayedStopAgainstReacquire(t *testing.T) {
+	c := NewController(DefaultConfig(), nil)
+	stopEntered := make(chan struct{})
+	releaseStop := make(chan struct{})
+	driver := &fakeCastDriver{
+		onStop: func(id int, _ *stream) {
+			if id == 1 {
+				close(stopEntered)
+				<-releaseStop
+			}
+		},
+	}
+	c.driver = driver
+	st := &stream{sessionID: "s1", pageID: "p1", minInterval: time.Millisecond, held: &browser.HeldPage{TargetURL: "https://example.test"}}
+	c.mu.Lock()
+	c.pages[streamKey("s1", "p1")] = st
+	c.mu.Unlock()
+
+	c.SetWatching(t.Context(), "s1", true, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after initial watch = %d, want 1", active)
+	}
+
+	// Start SetWatching(false) and block inside Stop outside c.mu.
+	stopDone := make(chan struct{})
+	go func() {
+		defer close(stopDone)
+		c.SetWatching(t.Context(), "s1", false, "p1")
+	}()
+	<-stopEntered
+
+	// While Stop is blocked, issue a concurrent reacquire on the same page.
+	reacquireDone := make(chan struct{})
+	go func() {
+		defer close(reacquireDone)
+		c.SetWatching(t.Context(), "s1", true, "p1")
+	}()
+
+	// Wait briefly until reacquire has updated c.watching under c.mu (verifying
+	// c.mu is NOT held during the blocked external Stop call).
+	deadline := time.Now().Add(2 * time.Second)
+	for !c.IsWatching("s1", "p1") {
+		if time.Now().After(deadline) {
+			t.Fatal("SetWatching(true) blocked on c.mu while external Stop was in progress")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	close(releaseStop)
+	<-stopDone
+	<-reacquireDone
+
+	active, evs := driver.snapshot()
+	if active != 1 {
+		t.Fatalf("active casts after delayed stop + reacquire = %d, want 1 (events=%+v)", active, evs)
+	}
+	if len(evs) != 3 || evs[0].kind != "start" || evs[1].kind != "stop" || evs[2].kind != "start" {
+		t.Fatalf("cast event order = %+v, want [start, stop, start]", evs)
+	}
+	c.Close(t.Context())
+}
+
+func TestSetWatchingRespectsParentAndSiblingHolds(t *testing.T) {
+	c := NewController(DefaultConfig(), nil)
+	driver := &fakeCastDriver{}
+	c.driver = driver
+	p1 := &stream{sessionID: "child", parentSessionID: "parent", pageID: "p1", minInterval: time.Millisecond, held: &browser.HeldPage{}}
+	p2 := &stream{sessionID: "child", parentSessionID: "parent", pageID: "p2", minInterval: time.Millisecond, held: &browser.HeldPage{}}
+	c.mu.Lock()
+	c.pages[streamKey("child", "p1")] = p1
+	c.pages[streamKey("child", "p2")] = p2
+	c.mu.Unlock()
+
+	// Parent alone starts the child's stream for p1.
+	c.SetWatching(t.Context(), "parent", true, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after parent-only watch = %d, want 1", active)
+	}
+
+	// Adding child watch on p1 and sibling p2 brings active casts to 2.
+	c.SetWatching(t.Context(), "child", true, "p1")
+	c.SetWatching(t.Context(), "child", true, "p2")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts = %d, want 2", active)
+	}
+
+	// Releasing child hold on p1 first must keep p1 running because parent still watches it.
+	c.SetWatching(t.Context(), "child", false, "p1")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts after releasing child hold = %d, want 2", active)
+	}
+
+	// Releasing parent hold on p1 stops p1 while sibling p2 stays active.
+	c.SetWatching(t.Context(), "parent", false, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after releasing parent hold = %d, want 1", active)
+	}
+
+	// Re-acquiring both holds and releasing parent first keeps p1 running until child releases too.
+	c.SetWatching(t.Context(), "child", true, "p1")
+	c.SetWatching(t.Context(), "parent", true, "p1")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts after re-watching p1 = %d, want 2", active)
+	}
+	c.SetWatching(t.Context(), "parent", false, "p1")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts after releasing parent hold first = %d, want 2", active)
+	}
+	c.SetWatching(t.Context(), "child", false, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after releasing remaining child hold = %d, want 1", active)
+	}
+	c.Close(t.Context())
+}
+
+func TestCastSynchronizationHandlesDetachReattachStaleCallbacksAndCancellation(t *testing.T) {
+	protocol := &cleanupProtocol{events: make(chan *cdp.Event)}
+	protoCtx, stopProto := context.WithCancel(t.Context())
+	t.Cleanup(stopProto)
+	t.Cleanup(func() { close(protocol.events) })
+	client := rod.New().Context(protoCtx).NoDefaultDevice().Client(protocol)
+	testutil.FailErr(t, "connect fixture protocol", client.Connect())
+	page, err := client.PageFromTarget("page")
+	testutil.FailErr(t, "attach fixture target", err)
+
+	var emitted []api.PreviewEvent
+	var emitMu sync.Mutex
+	c := NewController(DefaultConfig(), func(_ context.Context, _, _ string, ev api.PreviewEvent) {
+		emitMu.Lock()
+		emitted = append(emitted, ev)
+		emitMu.Unlock()
+	})
+	configurePreviewProjection(c)
+
+	failFirstStart := true
+	driver := &fakeCastDriver{
+		onStart: func(ctx context.Context, _ int, _ *stream) error {
+			if failFirstStart {
+				failFirstStart = false
+				return ctx.Err()
+			}
+			return nil
+		},
+	}
+	c.driver = driver
+	c.Attach(t.Context(), AttachOpts{
+		ProjectID:          "proj",
+		SessionID:          "s1",
+		PageID:             "p1",
+		AssistantMessageID: "m1",
+		ToolCallID:         "t1",
+		Held:               &browser.HeldPage{Page: page, TargetURL: "https://one.test"},
+	})
+	c.mu.Lock()
+	st1 := c.pages[streamKey("s1", "p1")]
+	c.mu.Unlock()
+	if st1 == nil {
+		t.Fatal("initial Attach did not register stream st1")
+	}
+
+	// Canceled Start clears st.cast cleanly and allows a subsequent watch to start.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c.SetWatching(canceledCtx, "s1", true, "p1")
+	if active, _ := driver.snapshot(); active != 0 {
+		t.Fatalf("active casts after canceled start = %d, want 0", active)
+	}
+	c.SetWatching(t.Context(), "s1", true, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after recovery start = %d, want 1", active)
+	}
+	c.mu.Lock()
+	oldHandle := st1.cast
+	c.mu.Unlock()
+
+	// Reattaching via public Attach for the same page must stop st1 strictly
+	// before starting st2, and stale callbacks for st1/oldHandle are ignored.
+	c.Attach(t.Context(), AttachOpts{
+		ProjectID:          "proj",
+		SessionID:          "s1",
+		PageID:             "p1",
+		AssistantMessageID: "m2",
+		ToolCallID:         "t2",
+		Held:               &browser.HeldPage{Page: page, TargetURL: "https://two.test"},
+	})
+	c.mu.Lock()
+	st2 := c.pages[streamKey("s1", "p1")]
+	c.mu.Unlock()
+	if st2 == nil || st2 == st1 || st2.held.TargetURL != "https://two.test" {
+		t.Fatalf("reattached stream = %+v, want replacement for https://two.test", st2)
+	}
+
+	active, evs := driver.snapshot()
+	if active != 1 {
+		t.Fatalf("active casts after reattach = %d, want 1", active)
+	}
+	if len(evs) != 3 || evs[0].stream != st1 || evs[1].kind != "stop" || evs[1].stream != st1 || evs[2].kind != "start" || evs[2].stream != st2 {
+		t.Fatalf("reattach cast sequence = %+v, want start(st1) -> stop(st1) -> start(st2)", evs)
+	}
+
+	// Stale frame callback from st1/oldHandle must be rejected.
+	c.offerFrame(t.Context(), st1, oldHandle, []byte{0xff, 0xd8, 0xff, 0xd9}, "", "", browser.PageRegions{})
+	emitMu.Lock()
+	staleFrames := 0
+	for _, ev := range emitted {
+		if ev.Op == api.PreviewEventOpFrame {
+			staleFrames++
+		}
+	}
+	emitMu.Unlock()
+	if staleFrames != 0 {
+		t.Fatalf("stale callback emitted %d frames, want 0", staleFrames)
+	}
+
+	// Detach stops st2 and emits detach event.
+	c.Detach(t.Context(), "s1", "p1")
+	if active, _ := driver.snapshot(); active != 0 {
+		t.Fatalf("active casts after detach = %d, want 0", active)
+	}
+	emitMu.Lock()
+	detached := false
+	for _, ev := range emitted {
+		if ev.Op == api.PreviewEventOpDetach && ev.URL == "https://two.test" {
+			detached = true
+		}
+	}
+	emitMu.Unlock()
+	if !detached {
+		t.Fatal("Detach did not emit detach event for st2")
+	}
+
+	// Non-cancel Start failure on Attach also leaves cast inactive.
+	driver.onStart = func(context.Context, int, *stream) error { return errors.New("cdp unavailable") }
+	c.Attach(t.Context(), AttachOpts{
+		ProjectID:          "proj",
+		SessionID:          "s1",
+		PageID:             "p1",
+		AssistantMessageID: "m3",
+		ToolCallID:         "t3",
+		Held:               &browser.HeldPage{Page: page, TargetURL: "https://three.test"},
+	})
+	if active, _ := driver.snapshot(); active != 0 {
+		t.Fatalf("active casts after failing start on attach = %d, want 0", active)
+	}
+	c.Close(t.Context())
 }

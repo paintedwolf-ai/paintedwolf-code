@@ -325,7 +325,8 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	now := e.store.clock.Now()
-	prepared, err := normalizeStandingInput(ctx, e, merged, now)
+	allowInheritedElapsedAt := patch.Conditions == nil && !tzChanged && standingScheduleStillLive(ctx, e.store.db, current, now)
+	prepared, err := normalizeStandingInputWithOptions(ctx, e, merged, now, allowInheritedElapsedAt)
 	if err != nil {
 		return StandingWatch{}, err
 	}

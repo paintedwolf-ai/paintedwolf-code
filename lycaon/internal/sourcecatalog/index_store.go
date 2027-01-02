@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -88,7 +89,11 @@ type indexStore struct {
 	checkpoint         structuralCheckpoint
 	compaction         sharedCompaction
 	invalidation       observationInvalidation
-	stores             *TreeStores
+	// unread means every listing was marked stale after the last whole-tree pass
+	// began, so the next one reads them all.
+	unread  bool
+	recheck missedRecheck
+	stores  *TreeStores
 	// volumes are the mounts below the root as the last pass found them.
 	volumes    rootVolumes
 	inventory  inventoryWork
@@ -103,10 +108,7 @@ type indexStore struct {
 	content map[string]*contentBuild
 	// overlays counts open tree overlays, whose rows live in this store's
 	// presentation; guarded by mu. The store stays admitted while any is open.
-	overlays int
-	// holders counts open views that keep this root resident between reads;
-	// guarded by mu. Eviction passes over a held store.
-	holders         int
+	overlays        int
 	work            atomicWorkCounters
 	diagCancel      context.CancelFunc
 	diagDone        chan struct{}
@@ -190,28 +192,47 @@ func indexStoreKey(projectID string, root Root) string {
 }
 
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
+	s, _, err := c.lookupIndexStore(ctx, projectID, root, false)
+	return s, err
+}
+
+func (c *TreeStores) acquireIndexStore(ctx context.Context, projectID string, root Root) (*indexStore, func(), error) {
+	return c.lookupIndexStore(ctx, projectID, root, true)
+}
+
+func (c *TreeStores) lookupIndexStore(ctx context.Context, projectID string, root Root, pin bool) (*indexStore, func(), error) {
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root = cleaned[0]
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
-		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir)
+	s, err := admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
+		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir, pin)
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if !pin {
+		return s, func() {}, nil
+	}
+	var once sync.Once
+	return s, func() {
+		once.Do(func() { c.releaseStore(key, s) })
+	}, nil
 }
 
 // admitIndexStoreLocked runs with treeLifecycle read-locked.
-func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string, pin bool) (*indexStore, storeAdmission, error) {
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
@@ -224,6 +245,9 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		found.mu.Lock()
 		retired := found.retired
 		retireGate := found.retireGate
+		if !retired && pin {
+			found.holders++
+		}
 		found.mu.Unlock()
 		if retired {
 			if retireGate == nil {
@@ -250,9 +274,13 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	if gate := c.gates.covering(root.Path, file, structureFile); gate != nil {
 		return nil, storeAdmission{gate: gate}, nil
 	}
+	holders := 0
+	if pin {
+		holders = 1
+	}
 	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
-		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, file: file,
-		full: true, lastUsed: time.Now(), policy: policy,
+		instance: pageCacheSerial.Add(1), projectID: projectID, stores: c, treeKey: key, root: root, file: file,
+		full: true, holders: holders, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
@@ -323,10 +351,11 @@ func (r *IndexReader) Close() error {
 
 // IndexStatus reads publication metadata without opening a reader.
 func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Root) (TreeStatus, error) {
-	s, err := c.indexStore(ctx, projectID, root)
+	s, release, err := c.acquireIndexStore(ctx, projectID, root)
 	if err != nil {
 		return TreeStatus{}, err
 	}
+	defer release()
 	return openStore(ctx, s, 0, c)
 }
 
@@ -417,10 +446,11 @@ func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root 
 // Status.Complete marks discovery completion; Coverage reports omissions.
 // Wait limits waiting without canceling discovery.
 func (c *TreeStores) OpenIndex(ctx context.Context, projectID string, root Root, wait time.Duration) (*IndexReader, TreeStatus, error) {
-	s, err := c.indexStore(ctx, projectID, root)
+	s, release, err := c.acquireIndexStore(ctx, projectID, root)
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
+	defer release()
 	status, err := openStore(ctx, s, wait, c)
 	if err != nil || status.State != StateReady {
 		return nil, status, err

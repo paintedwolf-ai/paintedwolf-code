@@ -18,6 +18,7 @@ from catalog_feed_search.families.cf08_corpus import (
 from catalog_feed_search.families.cf08_replace import CF08SidecarRunner
 from catalog_feed_search.queries import ReplaceSpec
 from catalog_feed_search.references import SUPPORTED_REPLACE_ENCODINGS, reference_replace
+from host_route_stub import host_route
 
 
 class _FakeSidecarTransport:
@@ -36,10 +37,17 @@ class _FakeSidecarTransport:
         self._counter += 1
         return f"{prefix}-{self._counter:04d}"
 
+    def _read_file_bytes(self, p: Path) -> bytes:
+        # Honor zero read bits even when tests run as root and bypass DAC permissions.
+        if (p.stat().st_mode & 0o444) == 0:
+            raise PermissionError(f"permission denied: {p}")
+        return p.read_bytes()
+
     def request_raw(self, path: str, body=None, method: str = "POST"):
         return b"", {}
 
     def request(self, path: str, body=None, method: str = "POST") -> dict[str, object]:
+        path = host_route(method, path)
         if path == "/v1/projects" and method == "POST":
             pid = self._next_id("proj")
             rid = self._next_id("root")
@@ -87,7 +95,7 @@ class _FakeSidecarTransport:
                         continue
                     rel = p.relative_to(root_dir).as_posix()
                     try:
-                        raw = p.read_bytes()
+                        raw = self._read_file_bytes(p)
                     except PermissionError:
                         issues.append({"executor": "code", "reason": "files_skipped", "count": 1})
                         continue
@@ -136,7 +144,7 @@ class _FakeSidecarTransport:
                         continue
                     rel = p.relative_to(root_dir).as_posix()
                     try:
-                        raw = p.read_bytes()
+                        raw = self._read_file_bytes(p)
                     except PermissionError:
                         continue
                     dst = readable_dir / rel
@@ -175,15 +183,17 @@ class _FakeSidecarTransport:
                 outcomes.append({"root_id": rid, "path": rel, "applied": True, "skipped": False, "matches": ref[rel].match_count})
             return {"batch_id": body["operation_id"], "files": outcomes}
 
-        if "/editor-documents" in path and method == "POST":
+        if path.endswith("/editor-documents") and method == "POST":
             pid = path.split("/")[3]
             rel = str(body["path"])
             rid = str(body["root_id"])
+            _, root_dir = self.projects[pid]
             fid = self.file_ids.setdefault((pid, rel), self._next_id("file"))
             doc = self.docs.get(f"{pid}:{rel}")
             if doc is None:
                 doc = {"id": self._next_id("doc"), "file_id": fid, "root_id": rid, "path": rel, "revision": 1, "dirty": False}
                 self.docs[f"{pid}:{rel}"] = doc
+            doc["base_sha256"] = sha256_bytes((root_dir / rel).read_bytes())
             return doc
 
         if "/editor-documents/" in path and method == "PUT":
@@ -279,6 +289,23 @@ class TestCF08CorpusAndRunner(unittest.TestCase):
             self.assertEqual(s3.failed, 1)
             self.assertEqual(len(s3.shrunk_failures), 1)
             self.assertLessEqual(s3.shrunk_failures[0]["shrunk_entry_count"], s3.shrunk_failures[0]["original_entry_count"])
+
+    def test_unreadable_file_refusal_is_simulated_even_when_read_bytes_succeeds(self) -> None:
+        from unittest.mock import patch
+
+        orig_read_bytes = Path.read_bytes
+
+        def root_like_read_bytes(path_self: Path) -> bytes:
+            if path_self.name == "locked.txt":
+                return b"alpha locked\n"
+            return orig_read_bytes(path_self)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            transport = _FakeSidecarTransport()
+            runner = CF08SidecarRunner(transport, Path(tmp), base_seed="20261127")
+            # Simulate root bypassing OS DAC checks by allowing Path.read_bytes on mode 0000 files.
+            with patch.object(Path, "read_bytes", root_like_read_bytes):
+                runner._r01_edge_limited_unreadable_file()
 
 
 if __name__ == "__main__":

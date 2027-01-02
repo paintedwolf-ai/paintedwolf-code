@@ -82,7 +82,7 @@ describe("window cursor presence", () => {
 
   it("publishes multiple selections and clears its visible cursor on detach", async () => {
     const { replica, destroy, publish } = await fixture();
-    replica.publishPresence(EditorSelection.create([EditorSelection.range(0, 5), EditorSelection.cursor(11)], 1));
+    replica.presence.publish(EditorSelection.create([EditorSelection.range(0, 5), EditorSelection.cursor(11)], 1));
     await vi.waitFor(() => expect(publish).toHaveBeenCalled());
     expect(publish.mock.calls[publish.mock.calls.length - 1]).toBeDefined();
     const last = publish.mock.calls[publish.mock.calls.length - 1];
@@ -107,10 +107,10 @@ describe("window cursor presence", () => {
     const { replica, publish } = await fixture();
     let release: () => void = () => undefined;
     publish.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
-    replica.publishPresence(EditorSelection.single(0, 5));
+    replica.presence.publish(EditorSelection.single(0, 5));
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
-    replica.publishPresence(EditorSelection.single(11, 17));
-    replica.clearPresence();
+    replica.presence.publish(EditorSelection.single(11, 17));
+    replica.presence.clear();
     expect(publish).toHaveBeenCalledTimes(1);
     release();
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
@@ -121,7 +121,7 @@ describe("window cursor presence", () => {
     const { replica, publish } = await fixture();
     const synchronize = vi.spyOn(replica, "synchronize");
     publish.mockRejectedValueOnce(new LycaonApiError("Expired participant", 409, "editor_replica_identity"));
-    replica.publishPresence(EditorSelection.single(11, 17));
+    replica.presence.publish(EditorSelection.single(11, 17));
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
     expect(synchronize).toHaveBeenCalledOnce();
     expect(publish.mock.calls[1]?.[2].ranges).toHaveLength(1);
@@ -157,7 +157,7 @@ describe("window cursor presence", () => {
     let release: () => void = () => undefined;
     const synchronize = vi.spyOn(replica, "synchronize").mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
     publish.mockRejectedValueOnce(new LycaonApiError("Expired participant", 409, "editor_replica_identity"));
-    replica.publishPresence(EditorSelection.single(0, 5));
+    replica.presence.publish(EditorSelection.single(0, 5));
     await vi.waitFor(() => expect(synchronize).toHaveBeenCalledOnce());
     const closing = replica.close();
     expect(leave).not.toHaveBeenCalled();

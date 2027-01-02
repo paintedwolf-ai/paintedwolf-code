@@ -152,10 +152,12 @@ class LicensePolicyAliasDecisionTests(unittest.TestCase):
             ("AGPL-3.0-or-later", "AGPL-3.0+", GuestLicense.REFUSED, True),
             # WITH exception expressions
             ("GPL-2.0-only WITH Classpath-exception-2.0", "GPL-2.0 WITH Classpath-exception-2.0", GuestLicense.REFUSED, True),
-            ("LGPL-2.1-only WITH GCC-exception-3.1", "LGPL-2.1+ WITH GCC-exception-3.1", GuestLicense.LGPL_SOURCE, True),
+            ("LGPL-2.1-only WITH GCC-exception-3.1", "LGPL-2.1 WITH GCC-exception-3.1", GuestLicense.LGPL_SOURCE, True),
+            ("LGPL-2.1-or-later WITH GCC-exception-3.1", "LGPL-2.1+ WITH GCC-exception-3.1", GuestLicense.LGPL_SOURCE, True),
             # Mixed AND / OR expressions (restricted and unrestricted)
             ("MIT AND GPL-2.0-only", "MIT AND GPL-2.0", GuestLicense.REFUSED, True),
-            ("MIT AND LGPL-2.1-only", "MIT AND LGPL-2.1+", GuestLicense.LGPL_SOURCE, True),
+            ("MIT AND LGPL-2.1-only", "MIT AND LGPL-2.1", GuestLicense.LGPL_SOURCE, True),
+            ("MIT AND LGPL-2.1-or-later", "MIT AND LGPL-2.1+", GuestLicense.LGPL_SOURCE, True),
             ("MIT OR GPL-2.0-only", "MIT OR GPL-2.0", GuestLicense.ALLOWED, False),
             ("LGPL-2.1-only OR GPL-2.0-only", "LGPL-2.1 OR GPL-2.0", GuestLicense.LGPL_SOURCE, True),
             ("GPL-2.0-only OR AGPL-3.0-only", "GPL-2.0 OR AGPL-3.0", GuestLicense.REFUSED, True),

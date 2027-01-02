@@ -4,6 +4,7 @@ import type {
   SourceChange,
 } from "../../api/types.ts";
 import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
+import { briefingTargetIdentity, type FileBriefingTarget } from "./file-briefing-target.ts";
 
 export type LiveFileBriefing = FileBriefingResponse & {
   stale: boolean;
@@ -13,16 +14,26 @@ type Listener = (
   projectId: string,
   rootId: string,
   path: string,
-  briefing: LiveFileBriefing,
+  briefing: FileBriefingResponse,
 ) => void;
 
-const briefings = new Map<string, LiveFileBriefing>();
-const targetByRequest = new Map<string, string>();
+/** One asked-for file. Checkouts with equal bytes share a briefing, but each has its own disk state. */
+type BriefingRequest = {
+  projectId: string;
+  target: FileBriefingTarget;
+  entryKey: string;
+  changes: number;
+  /** The last disk change no later read has covered; `from` is the source it replaced. */
+  disk: { sha256?: string; from?: string } | null;
+};
+
+const briefings = new Map<string, FileBriefingResponse>();
+const requests = new Map<string, BriefingRequest>();
 const MAX_LIVE_BRIEFINGS = 128;
 const MAX_LIVE_BRIEFING_REQUESTS = 256;
 const listeners = new Set<Listener>();
 const resyncListeners = new Set<() => void>();
-const statusOrder: Record<LiveFileBriefing["status"], number> = {
+const statusOrder: Record<FileBriefingResponse["status"], number> = {
   pending: 0,
   preview: 2,
   complete: 2,
@@ -33,36 +44,38 @@ function key(projectId: string, rootId: string, path: string, targetKey: string)
   return `${projectId.trim()}\0${rootId.trim()}\0${path.trim()}\0${targetKey.trim()}`;
 }
 
-function fileKey(projectId: string, rootId: string, path: string): string {
-  return `${projectId.trim()}\0${rootId.trim()}\0${path.trim()}`;
-}
-
 function requestKey(projectId: string, requestIdentity: string): string {
   return `${projectId.trim()}\0${requestIdentity}`;
 }
 
-function mapRequest(request: string, entryKey: string): void {
-  targetByRequest.delete(request);
-  targetByRequest.set(request, entryKey);
-  while (targetByRequest.size > MAX_LIVE_BRIEFING_REQUESTS) {
-    const oldest = targetByRequest.keys().next().value;
+function keepRequest(id: string, request: BriefingRequest): void {
+  requests.delete(id);
+  requests.set(id, request);
+  while (requests.size > MAX_LIVE_BRIEFING_REQUESTS) {
+    const oldest = requests.keys().next().value;
     if (oldest === undefined) break;
-    targetByRequest.delete(oldest);
+    requests.delete(oldest);
   }
+}
+
+function withDiskState(request: BriefingRequest, briefing: FileBriefingResponse): LiveFileBriefing {
+  const { disk } = request;
+  const replaced = disk?.sha256 !== undefined ? disk.sha256 !== briefing.source_sha256 : disk?.from === briefing.source_sha256;
+  return { ...briefing, stale: disk !== null && replaced };
 }
 
 function notify(
   projectId: string,
   rootId: string,
   path: string,
-  briefing: LiveFileBriefing,
+  briefing: FileBriefingResponse,
 ): void {
   for (const listener of listeners) {
     listener(projectId, rootId, path, briefing);
   }
 }
 
-function storeBriefing(entryKey: string, briefing: LiveFileBriefing): void {
+function storeBriefing(entryKey: string, briefing: FileBriefingResponse): void {
   briefings.delete(entryKey);
   briefings.set(entryKey, briefing);
   while (briefings.size > MAX_LIVE_BRIEFINGS) {
@@ -71,17 +84,17 @@ function storeBriefing(entryKey: string, briefing: LiveFileBriefing): void {
       entries.find(([, candidate]) => candidate.status !== "pending") ?? entries[0];
     if (!evicted) break;
     briefings.delete(evicted[0]);
-    for (const [request, mapped] of targetByRequest) {
-      if (mapped === evicted[0]) targetByRequest.delete(request);
+    for (const [id, request] of requests) {
+      if (request.entryKey === evicted[0]) requests.delete(id);
     }
   }
 }
 
 function acceptsUpdate(
-  prior: LiveFileBriefing | undefined,
+  prior: FileBriefingResponse | undefined,
   attemptId: string,
   sourceSHA256: string,
-  status: LiveFileBriefing["status"],
+  status: FileBriefingResponse["status"],
   updatedAt: string,
   snapshot: boolean,
 ): boolean {
@@ -99,44 +112,55 @@ function acceptsUpdate(
 
 export function getLiveFileBriefing(
   projectId: string,
-  requestIdentity: string,
+  target: FileBriefingTarget,
 ): LiveFileBriefing | null {
-  const request = requestKey(projectId, requestIdentity);
-  const entryKey = targetByRequest.get(request);
-  if (!entryKey) return null;
-  const briefing = briefings.get(entryKey);
-  if (!briefing) return null;
-  mapRequest(request, entryKey);
-  storeBriefing(entryKey, briefing);
-  return briefing;
+  const id = requestKey(projectId, briefingTargetIdentity(target));
+  const request = requests.get(id);
+  const briefing = request && briefings.get(request.entryKey);
+  if (!request || !briefing) return null;
+  keepRequest(id, request);
+  storeBriefing(request.entryKey, briefing);
+  return withDiskState(request, briefing);
 }
 
-export function receiveFileBriefingSnapshot(
+/** Starts a read. Its answer covers every disk change seen before this call. */
+export function beginFileBriefingRead(
   projectId: string,
-  response: FileBriefingResponse,
-  requestIdentity: string,
-): LiveFileBriefing {
-  const id = projectId.trim();
-  const entryKey = key(id, response.root_id, response.path, response.target_key);
-  mapRequest(requestKey(id, requestIdentity), entryKey);
-  const prior = briefings.get(entryKey);
-  if (
-    prior &&
-    !acceptsUpdate(
-      prior,
-      response.attempt_id,
-      response.source_sha256,
-      response.status,
-      response.updated_at,
-      true,
-    )
-  ) {
-    return prior;
-  }
-  const next: LiveFileBriefing = { ...response, stale: false };
-  storeBriefing(entryKey, next);
-  notify(id, response.root_id, response.path, next);
-  return next;
+  target: FileBriefingTarget,
+): (response: FileBriefingResponse) => LiveFileBriefing {
+  const pid = projectId.trim();
+  const id = requestKey(pid, briefingTargetIdentity(target));
+  const prior = requests.get(id);
+  const changesAtStart = prior?.changes ?? 0;
+  keepRequest(id, { projectId: pid, entryKey: "", changes: 0, disk: null, ...prior, target });
+  return (response) => {
+    const request = requests.get(id);
+    const entryKey = key(pid, response.root_id, response.path, response.target_key);
+    const covered = request?.changes === changesAtStart;
+    const next: BriefingRequest = {
+      projectId: pid, target, entryKey,
+      changes: request?.changes ?? 0,
+      disk: covered ? null : request?.disk ?? null,
+    };
+    keepRequest(id, next);
+    const known = briefings.get(entryKey);
+    if (
+      known &&
+      !acceptsUpdate(
+        known,
+        response.attempt_id,
+        response.source_sha256,
+        response.status,
+        response.updated_at,
+        true,
+      )
+    ) {
+      return withDiskState(next, known);
+    }
+    storeBriefing(entryKey, response);
+    notify(pid, response.root_id, response.path, response);
+    return withDiskState(next, response);
+  };
 }
 
 export function applyFileBriefingEvent(event: FileBriefingEvent): void {
@@ -156,11 +180,12 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
   )) return;
   const preview = event.preview ?? prior?.preview;
   if (!preview) return;
+  const sameSource = prior?.source_sha256 === event.source_sha256;
   const sameAttempt = prior?.attempt_id === event.attempt_id;
-  const sameRevision = sameAttempt && prior?.source_sha256 === event.source_sha256;
+  const sameRevision = sameAttempt && sameSource;
   const sections = event.sections ?? (sameRevision ? prior?.sections : undefined) ?? [];
   const fallbackText = event.fallback_text;
-  const next: LiveFileBriefing = {
+  const next: FileBriefingResponse = {
     target_key: event.target_key,
     attempt_id: event.attempt_id,
     root_id: rootId,
@@ -175,7 +200,6 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
     fallback_text: fallbackText,
     truncated: event.truncated,
     error: event.error,
-    stale: sameRevision ? (prior?.stale ?? false) : false,
     updated_at: event.updated_at,
     ...(event.evidence_ref ? { evidence_ref: event.evidence_ref } : {}),
   };
@@ -186,26 +210,37 @@ export function applyFileBriefingEvent(event: FileBriefingEvent): void {
 export function markFileBriefingSourceChanged(
   projectId: string,
   event: SourceChange,
+  workspaceId?: string,
 ): void {
   const id = projectId.trim();
   if (!id || !event.root_id) return;
-  markBriefingPathChanged(id, event.root_id, event.path, event.after_sha256);
+  markBriefingPathChanged(id, event.root_id, event.path, workspaceId, event.after_sha256);
   if (event.from_path && event.op === SOURCE_CHANGE_OP.RENAME) {
-    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path);
+    markBriefingPathChanged(id, event.from_root_id ?? event.root_id, event.from_path, workspaceId);
   }
 }
 
-function markBriefingPathChanged(projectId: string, rootId: string, path: string, afterSHA256?: string): void {
-  const prefix = `${fileKey(projectId, rootId, path)}\0`;
-  const staleUpdates: Array<[string, LiveFileBriefing]> = [];
-  for (const [entryKey, prior] of briefings) {
-    if (!entryKey.startsWith(prefix) || prior.presentation !== "current") continue;
-    if (afterSHA256 && afterSHA256 === prior.source_sha256) continue;
-    staleUpdates.push([entryKey, { ...prior, stale: true }]);
+function markBriefingPathChanged(
+  projectId: string,
+  rootId: string,
+  path: string,
+  workspaceId?: string,
+  afterSHA256?: string,
+): void {
+  const changed = new Set<string>();
+  for (const request of requests.values()) {
+    const { target } = request;
+    if (request.projectId !== projectId || target.root_id !== rootId || target.path !== path || target.presentation !== "current") continue;
+    // A worker's own copy and another checkout keep their bytes.
+    if (target.workspace_key) continue;
+    if (workspaceId && target.workspace_id && target.workspace_id !== workspaceId) continue;
+    request.changes += 1;
+    request.disk = { sha256: afterSHA256, from: briefings.get(request.entryKey)?.source_sha256 };
+    changed.add(request.entryKey);
   }
-  for (const [entryKey, next] of staleUpdates) {
-    storeBriefing(entryKey, next);
-    notify(projectId, rootId, path, next);
+  for (const entryKey of changed) {
+    const briefing = briefings.get(entryKey);
+    if (briefing) notify(projectId, rootId, path, briefing);
   }
 }
 
@@ -225,7 +260,7 @@ export function requestFileBriefingResync(): void {
 
 export function clearFileBriefingLive(): void {
   briefings.clear();
-  targetByRequest.clear();
+  requests.clear();
 }
 
 export function resetFileBriefingLiveForTest(): void {

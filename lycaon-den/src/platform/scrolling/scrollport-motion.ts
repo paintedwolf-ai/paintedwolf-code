@@ -213,7 +213,10 @@ class ScrollportMotion {
       const anchorSample = this.pressAnchor.sampleDrift();
       const drift = anchorSample?.drift ?? 0;
 
-      if (anchorSample && drift !== 0) {
+      if (
+        anchorSample &&
+        (drift !== 0 || Math.abs(anchorSample.target - nativeOffset) >= SCROLL_EPSILON_PX)
+      ) {
         const target = anchorSample.target;
         const tail = this.extent.tailOffsetY();
         if (target > tail + SCROLL_EPSILON_PX) {
@@ -425,13 +428,15 @@ class ScrollportMotion {
       const nextY =
         axis === "x" ? beforeY : Math.max(0, Math.min(maxY, wanted));
 
-      if (isStreamScrollTraceVerbose()) {
+      // Every physical write gets its own record, before it happens.
+      const traceWrite = (from: number, delta?: number): void => {
+        if (!isStreamScrollTraceVerbose()) return;
         denScrollDebugLog("scroll", "commit", {
           host: this.trace.hostLabel(),
           source,
-          from: Math.round(beforeY),
+          from: Math.round(from),
           to: Math.round(nextY),
-          delta: relative ? Math.round(request.delta) : undefined,
+          delta: delta === undefined ? undefined : Math.round(delta),
           maxTop: maxY,
           clientHeight: this.extent.geometry("clientHeight"),
           scrollHeight: this.viewport.scrollHeight,
@@ -439,7 +444,8 @@ class ScrollportMotion {
           thumbDrag: this.input.isThumbGestureActive() ? 1 : 0,
           directInput: this.input.isDirectInputActive() ? 1 : 0,
         });
-      }
+      };
+      traceWrite(beforeY, relative ? request.delta : undefined);
 
       if (axis !== "x") {
         if (source !== "content_shift" && source !== "layout_compensation") this.contentShiftRemainder = 0;
@@ -480,6 +486,7 @@ class ScrollportMotion {
         // is sized again against the laid-out content and the target placed once more.
         this.extent.invalidateGeometry();
         this.extent.publishRetainedExtent(`write:${source}:reflow`);
+        traceWrite(landedY);
         this.viewport.scrollTop = nextY;
         void this.viewport.offsetHeight;
         landedY = this.viewport.scrollTop;

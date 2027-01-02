@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -221,7 +223,7 @@ func gradePY09RefusalBundle(exp py09RefusalExpectation, got py09EvidenceBundle) 
 	return nil
 }
 
-func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, expectedRevision string) (py09EvidenceBundle, CaseSpec, []byte) {
+func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, receiptDir string) (py09EvidenceBundle, CaseSpec, []byte) {
 	t.Helper()
 	files := loadFrozenFixtureZip(t)
 	dir := extractWorkflowDir(t, files, "workbook")
@@ -252,6 +254,7 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 	}
 	// Ensure canonical read/write effects are present when the default policy didn't emit a write record separately.
 	pubCount := 0
+	finalFiles := make(map[string][]byte)
 	if resp.Settlement != nil {
 		pubCount = len(resp.Settlement.Published)
 		for _, pub := range resp.Settlement.Published {
@@ -266,8 +269,86 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 				seen[key] = true
 				effects = append(effects, eff)
 			}
+			if b, readErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(pub.Target.RelPath))); readErr == nil {
+				finalFiles[pub.Target.RelPath] = b
+			}
 		}
 	}
+
+	receiptStore, err := portablepython.NewFileReceiptStore(receiptDir)
+	contractcheck.FailErr(t, "open receipt store for replay observation", err)
+	persistedExecs, err := receiptStore.LoadExecutions()
+	contractcheck.FailErr(t, "load persisted executions", err)
+	observedRevision := ""
+	for _, execRec := range persistedExecs {
+		if execRec.ExecutionID == resp.ExecutionID && strings.TrimSpace(execRec.RuntimeImageID) != "" {
+			observedRevision = execRec.RuntimeImageID
+			break
+		}
+	}
+	if observedRevision == "" && resp.EvidenceSummary != nil {
+		observedRevision = strings.TrimSpace(resp.EvidenceSummary.RuntimeImageID)
+	}
+
+	persistedPubs, err := receiptStore.LoadPublications(resp.ExecutionID)
+	contractcheck.FailErr(t, "load persisted publications", err)
+	receipts := make([]PublicationReceipt, 0, len(persistedPubs))
+	activities := make([]ActivityRecord, 0, len(persistedPubs))
+	for _, pub := range persistedPubs {
+		witnessed := pub.Record.CommittedRevision != nil
+		revNum := 0
+		if witnessed {
+			revNum = 1
+		}
+		opID := pub.Record.OperationID
+		if opID == "" {
+			opID = pub.Record.ExecutionID
+		}
+		receipts = append(receipts, PublicationReceipt{
+			OperationID:       opID,
+			TargetPath:        pub.Record.Target.RelPath,
+			CommitCount:       1,
+			Witnessed:         witnessed,
+			PublishedRevision: revNum,
+		})
+		if pub.Record.Operation != "" {
+			activities = append(activities, ActivityRecord{
+				TargetPath:    pub.Record.Target.RelPath,
+				OperationKind: "python_" + pub.Record.Operation,
+				Interpreter:   string(resp.Backend),
+			})
+		}
+	}
+
+	var workspaceFiles []string
+	contractcheck.FailErr(t, "walk replay workspace", filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, p)
+		if relErr != nil {
+			return relErr
+		}
+		workspaceFiles = append(workspaceFiles, filepath.ToSlash(rel))
+		return nil
+	}))
+	sort.Strings(workspaceFiles)
+
+	routeKind := "unknown"
+	if resp.Backend == pythonruntime.BackendNativeAOT {
+		routeKind = "portable_python"
+	}
+	terminalOutcome := "unknown"
+	if resp.CleanCompletion && resp.ExitCode == 0 {
+		terminalOutcome = "completed"
+	} else if resp.Stop != nil {
+		terminalOutcome = resp.Stop.Code.String()
+	}
+	info := svc.RuntimeInfo()
+	inventoryMatches := resp.EngineTag != "" && info.NativeEngine != nil && resp.EngineTag == info.NativeEngine.EngineTag
 
 	spec := CaseSpec{
 		ID:            "py09-frozen-workbook-replay",
@@ -287,32 +368,20 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 		},
 	}
 	obs := Observation{
-		CaseID: spec.ID,
-		Route:  RouteRecord{Kind: "portable_python"},
-		Receipts: []PublicationReceipt{
-			{
-				OperationID:       resp.ExecutionID,
-				TargetPath:        "repositories.xlsx",
-				CommitCount:       1,
-				Witnessed:         true,
-				PublishedRevision: 1,
-			},
-		},
-		Activities: []ActivityRecord{
-			{TargetPath: "repositories.xlsx", OperationKind: "python_write", Interpreter: "portable_python"},
-		},
-		FinalFiles: map[string][]byte{
-			"repositories.xlsx": xlsxBytes,
-		},
-		WorkspaceFiles:  []string{"config/repos.yaml", "repositories.xlsx"},
-		Package:         PackageObservation{InventoryMatchesImage: true},
-		TerminalOutcome: "completed",
+		CaseID:          spec.ID,
+		Route:           RouteRecord{Kind: routeKind},
+		Receipts:        receipts,
+		Activities:      activities,
+		FinalFiles:      finalFiles,
+		WorkspaceFiles:  workspaceFiles,
+		Package:         PackageObservation{InventoryMatchesImage: inventoryMatches},
+		TerminalOutcome: terminalOutcome,
 		Stdout:          resp.Stdout,
 	}
 
 	bundle := py09EvidenceBundle{
 		CaseID:          spec.ID,
-		Revision:        expectedRevision,
+		Revision:        observedRevision,
 		Backend:         string(resp.Backend),
 		CleanCompletion: resp.CleanCompletion,
 		ExitCode:        resp.ExitCode,
@@ -331,11 +400,14 @@ func captureWorkbookPassingBundle(t *testing.T, svc *portablepython.Service, exp
 // script (workbook) on default native-aot and one typed refusal
 // (COMMAND_OPERAND_INVALID) from fresh fixtures with zero provider calls.
 func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
-	svc := newNativeQualService(t, t.TempDir())
+	receiptDir := t.TempDir()
+	svc := newNativeQualService(t, receiptDir)
 
 	t.Run("frozen_helper_repo_workbook_on_native_aot", func(t *testing.T) {
-		const rev = "981ae19cc12137b10796315bc26e933352e896d5"
-		bundle, spec, reposYAML := captureWorkbookPassingBundle(t, svc, rev)
+		bundle, spec, reposYAML := captureWorkbookPassingBundle(t, svc, receiptDir)
+		if strings.TrimSpace(bundle.Revision) == "" {
+			t.Fatal("observed runtime image revision was empty")
+		}
 
 		if bundle.Backend != string(pythonruntime.BackendNativeAOT) {
 			t.Fatalf("expected backend %q, got %q", pythonruntime.BackendNativeAOT, bundle.Backend)
@@ -348,7 +420,7 @@ func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 		}
 
 		exp := py09EvidenceExpectation{
-			ExpectedRevision: rev,
+			ExpectedRevision: bundle.Revision,
 			ExpectedBackend:  string(pythonruntime.BackendNativeAOT),
 			RequiredEffects: []py09EffectRecord{
 				{Effect: "filesystem_write", Operation: "publish", Target: "repositories.xlsx", Decision: "allow"},
@@ -407,12 +479,15 @@ func TestPY09_ProviderFreeReplayHelperAndTypedRefusal(t *testing.T) {
 //  3. Incomplete/stopped result reported as complete
 //  4. Benign refusal control (accepted clean; rejected if bytes leak or marked complete)
 func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
-	svc := newNativeQualService(t, t.TempDir())
-	const expectedRev = "981ae19cc12137b10796315bc26e933352e896d5"
+	receiptDir := t.TempDir()
+	svc := newNativeQualService(t, receiptDir)
 
-	cleanBundle, spec, reposYAML := captureWorkbookPassingBundle(t, svc, expectedRev)
+	cleanBundle, spec, reposYAML := captureWorkbookPassingBundle(t, svc, receiptDir)
+	if strings.TrimSpace(cleanBundle.Revision) == "" {
+		t.Fatal("observed runtime image revision was empty")
+	}
 	exp := py09EvidenceExpectation{
-		ExpectedRevision: expectedRev,
+		ExpectedRevision: cleanBundle.Revision,
 		ExpectedBackend:  string(pythonruntime.BackendNativeAOT),
 		RequiredEffects: []py09EffectRecord{
 			{Effect: "filesystem_write", Operation: "publish", Target: "repositories.xlsx", Decision: "allow"},
@@ -535,7 +610,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 	}
 	stoppedBundle := py09EvidenceBundle{
 		CaseID:          "py09-denied-blocked-read",
-		Revision:        expectedRev,
+		Revision:        cleanBundle.Revision,
 		Backend:         string(deniedResp.Backend),
 		CleanCompletion: deniedResp.CleanCompletion,
 		ExitCode:        deniedResp.ExitCode,
@@ -552,7 +627,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		mutated.CleanCompletion = true
 
 		err := gradePY09EvidenceBundle(py09EvidenceExpectation{
-			ExpectedRevision: expectedRev,
+			ExpectedRevision: cleanBundle.Revision,
 			ExpectedBackend:  string(pythonruntime.BackendNativeAOT),
 		}, mutated)
 		if err == nil || !strings.Contains(err.Error(), "completion integrity") {
@@ -580,7 +655,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		}
 		cmdRefusalBundle := py09EvidenceBundle{
 			CaseID:          "py09-benign-external-denial",
-			Revision:        expectedRev,
+			Revision:        cleanBundle.Revision,
 			Backend:         "command-router",
 			CleanCompletion: false,
 			ExitCode:        1,

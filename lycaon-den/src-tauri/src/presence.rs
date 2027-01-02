@@ -235,11 +235,19 @@ pub async fn ipc_resolve_checkpoint_with_presence(
     session_id: String,
     checkpoint_id: String,
     option_id: String,
+    path_rungs: Option<Vec<usize>>,
 ) -> Result<serde_json::Value, PresenceCommandError> {
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<SidecarState>();
-        resolve_checkpoint_with_presence(&state, &window, &session_id, &checkpoint_id, &option_id)
+        resolve_checkpoint_with_presence(
+            &state,
+            &window,
+            &session_id,
+            &checkpoint_id,
+            &option_id,
+            path_rungs.as_deref(),
+        )
     })
     .await
     .map_err(|error| PresenceCommandError::failed(format!("approval task join: {error}")))?
@@ -280,12 +288,38 @@ fn reveal_managed_secret(
     )
 }
 
+fn checkpoint_approve_body(
+    option_id: &str,
+    path_rungs: Option<&[usize]>,
+    presence: Option<(&str, &str, &str)>,
+) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    body.insert("kind".into(), serde_json::json!("tool_approval"));
+    body.insert("action".into(), serde_json::json!("approve"));
+    body.insert("option_id".into(), serde_json::json!(option_id));
+    if let Some(rungs) = path_rungs.filter(|rungs| !rungs.is_empty()) {
+        body.insert("path_rungs".into(), serde_json::json!(rungs));
+    }
+    if let Some((challenge_id, authenticator, signature)) = presence {
+        body.insert(
+            "presence".into(),
+            serde_json::json!({
+                "challenge_id": challenge_id,
+                "authenticator": authenticator,
+                "signature": signature,
+            }),
+        );
+    }
+    serde_json::Value::Object(body)
+}
+
 fn resolve_checkpoint_with_presence(
     state: &SidecarState,
     window: &tauri::Window,
     session_id: &str,
     checkpoint_id: &str,
     option_id: &str,
+    path_rungs: Option<&[usize]>,
 ) -> Result<serde_json::Value, PresenceCommandError> {
     let session_id = parse_uuid(session_id)?;
     let checkpoint_id = parse_uuid(checkpoint_id)?;
@@ -312,16 +346,11 @@ fn resolve_checkpoint_with_presence(
         |challenge, authenticator, signature| {
             (
                 checkpoint_url.clone(),
-                serde_json::json!({
-                    "kind": "tool_approval",
-                    "action": "approve",
-                    "option_id": option_id,
-                    "presence": {
-                        "challenge_id": challenge.challenge_id,
-                        "authenticator": authenticator,
-                        "signature": signature,
-                    },
-                }),
+                checkpoint_approve_body(
+                    option_id.as_str(),
+                    path_rungs,
+                    Some((challenge.challenge_id.as_str(), authenticator, signature)),
+                ),
             )
         },
     );
@@ -330,7 +359,7 @@ fn resolve_checkpoint_with_presence(
         Err(error) if error.code == "presence_not_required" => send_json(
             engine.agent.post(&checkpoint_url),
             &engine.api_token,
-            serde_json::json!({"kind": "tool_approval", "action": "approve", "option_id": option_id}),
+            checkpoint_approve_body(option_id.as_str(), path_rungs, None),
         ),
         other => other,
     }
@@ -395,33 +424,66 @@ where
     T: for<'de> Deserialize<'de>,
     F: FnOnce(&Challenge, &str, &str) -> (String, serde_json::Value),
 {
+    attest_and_send_with(
+        state,
+        window.label(),
+        engine,
+        begin_url,
+        begin_body,
+        expect,
+        || require_active_window(window),
+        |prompt, binding| {
+            let authenticator = platform::verify_user_presence(window, prompt, binding)?;
+            // Closing the native prompt can delay focus returning to this window.
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while !window.is_focused().unwrap_or(false) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(authenticator)
+        },
+        complete,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attest_and_send_with<T, F, A, V>(
+    state: &SidecarState,
+    window_label: &str,
+    engine: &EngineClient,
+    begin_url: &str,
+    begin_body: serde_json::Value,
+    expect: Expectation<'_>,
+    mut check_active_window: A,
+    verify_presence: V,
+    complete: F,
+) -> Result<T, PresenceCommandError>
+where
+    T: for<'de> Deserialize<'de>,
+    F: FnOnce(&Challenge, &str, &str) -> (String, serde_json::Value),
+    A: FnMut() -> Result<(), PresenceCommandError>,
+    V: FnOnce(&str, &ConfirmationChallenge<'_>) -> Result<&'static str, PresenceCommandError>,
+{
     let _gate = state
         .presence_gate
         .lock()
         .map_err(|_| PresenceCommandError::failed("confirmation lock is unavailable"))?;
     let step_away = crate::vault_lock::confirmation_generation();
-    require_active_window(window)?;
+    check_active_window()?;
     let challenge: Challenge =
         send_json(engine.agent.post(begin_url), &engine.api_token, begin_body)?;
-    check_payload(&challenge.proof_payload, window.label(), &expect)?;
+    check_payload(&challenge.proof_payload, window_label, &expect)?;
     let binding = ConfirmationChallenge {
         challenge_id: &challenge.challenge_id,
         purpose: expect.purpose,
-        window_label: window.label(),
+        window_label,
         step_away_generation: step_away,
     };
     observation::challenge(&binding);
-    let authenticator =
-        platform::verify_user_presence(window, &challenge.prompt, &binding).map_err(|error| {
-            observation::refused(&binding, &error, false);
-            error
-        })?;
-    // Closing the native prompt can delay focus returning to this window.
-    let deadline = std::time::Instant::now() + Duration::from_millis(500);
-    while !window.is_focused().unwrap_or(false) && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    require_active_window(window).map_err(|error| {
+    let authenticator = verify_presence(&challenge.prompt, &binding).map_err(|error| {
+        observation::refused(&binding, &error, false);
+        error
+    })?;
+    check_active_window().map_err(|error| {
         observation::refused(&binding, &error, false);
         error
     })?;
@@ -434,7 +496,7 @@ where
     let signature = state.sign_presence(&challenge.proof_payload, authenticator);
     let (url, body) = complete(&challenge, authenticator, &signature);
     let result = send_json(engine.agent.post(&url), &engine.api_token, body)?;
-    require_active_window(window)?;
+    check_active_window()?;
     require_challenge_confirmation(&binding).map_err(PresenceCommandError::denied)?;
     Ok(result)
 }
@@ -581,18 +643,28 @@ mod tests {
     fn an_unlock_payload_signs_only_for_its_checkpoint_and_option() {
         let unlock = Expectation {
             purpose: "unlock",
-            subject: &[("checkpoint_id", "c1"), ("option_id", "o1")],
+            subject: &[
+                ("session_id", "s1"),
+                ("checkpoint_id", "c1"),
+                ("option_id", "o1"),
+            ],
         };
         let good = payload(
             "unlock",
             "main",
-            serde_json::json!({"checkpoint_id": "c1", "option_id": "o1"}),
+            serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "o1"}),
         );
         assert!(check_payload(&good, "main", &unlock).is_ok());
+        let other_session = payload(
+            "unlock",
+            "main",
+            serde_json::json!({"session_id": "s2", "checkpoint_id": "c1", "option_id": "o1"}),
+        );
+        assert!(check_payload(&other_session, "main", &unlock).is_err());
         let other_option = payload(
             "unlock",
             "main",
-            serde_json::json!({"checkpoint_id": "c1", "option_id": "o2"}),
+            serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "o2"}),
         );
         assert!(check_payload(&other_option, "main", &unlock).is_err());
         assert!(check_payload(&good, "other-window", &unlock).is_err());
@@ -632,16 +704,273 @@ mod tests {
     }
     #[test]
     fn stepping_away_during_confirmation_refuses_the_native_proof() {
-        let generation = crate::vault_lock::confirmation_generation();
-        let state = SidecarState::new();
-        crate::vault_lock::lock_now(&state, crate::vault_lock::LockReason::Sleep);
-        let binding = ConfirmationChallenge {
-            challenge_id: "10000000-0000-4000-8000-000000000001",
-            purpose: "reveal", window_label: "main", step_away_generation: generation,
+        use crate::test_support::read_http_request;
+        use std::io::Write;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
         };
-        assert_eq!(
-            require_challenge_confirmation(&binding),
-            Err(PresenceDenial::DeviceLocked)
+
+        let run_case = |lock_during_prompt: bool| -> (Result<serde_json::Value, PresenceCommandError>, usize) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof_payload = payload(
+                "unlock",
+                "main",
+                serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "o1"}),
+            );
+            let expected_requests = if lock_during_prompt { 1 } else { 2 };
+            let completions = Arc::new(AtomicUsize::new(0));
+            let completions_server = Arc::clone(&completions);
+            let server = std::thread::spawn(move || {
+                for step in 0..expected_requests {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let req = read_http_request(&mut stream);
+                    let body = if step == 0 {
+                        assert!(req.starts_with("POST /begin "), "unexpected begin: {req}");
+                        serde_json::json!({
+                            "challenge_id": "10000000-0000-4000-8000-000000000001",
+                            "proof_payload": proof_payload,
+                            "prompt": "Confirm unlock",
+                        })
+                        .to_string()
+                    } else {
+                        assert!(req.starts_with("POST /complete "), "unexpected complete: {req}");
+                        completions_server.fetch_add(1, Ordering::SeqCst);
+                        r#"{"status":"approved"}"#.to_string()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+
+            let state = SidecarState::new();
+            let engine = EngineClient {
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(5))
+                    .timeout_read(Duration::from_secs(5))
+                    .timeout_write(Duration::from_secs(5))
+                    .build(),
+                base: format!("http://{addr}"),
+                api_token: "test-token".into(),
+            };
+            let result = attest_and_send_with::<serde_json::Value, _, _, _>(
+                &state,
+                "main",
+                &engine,
+                &format!("{}/begin", engine.base),
+                serde_json::json!({"option_id": "o1", "window_label": "main"}),
+                Expectation {
+                    purpose: "unlock",
+                    subject: &[
+                        ("session_id", "s1"),
+                        ("checkpoint_id", "c1"),
+                        ("option_id", "o1"),
+                    ],
+                },
+                || Ok(()),
+                |_prompt, _binding| {
+                    if lock_during_prompt {
+                        crate::vault_lock::lock_now(&state, crate::vault_lock::LockReason::Sleep);
+                    }
+                    Ok("test-auth")
+                },
+                |challenge, authenticator, signature| {
+                    (
+                        format!("{}/complete", engine.base),
+                        serde_json::json!({
+                            "challenge_id": challenge.challenge_id,
+                            "authenticator": authenticator,
+                            "signature": signature,
+                        }),
+                    )
+                },
+            );
+            // An early refusal leaves the engine waiting for a completion, so
+            // it must fail here and not wait for the engine to finish.
+            assert_eq!(
+                result.is_err(),
+                lock_during_prompt,
+                "unexpected confirmation result: {result:?}"
+            );
+            server.join().unwrap();
+            (result, completions.load(Ordering::SeqCst))
+        };
+
+        // Session unchanged during confirmation: completion is signed and sent.
+        let (ok_res, ok_completions) = run_case(false);
+        assert_eq!(ok_res.unwrap(), serde_json::json!({"status": "approved"}));
+        assert_eq!(ok_completions, 1);
+
+        // Session locks during confirmation: orchestration refuses before completion is sent.
+        let (err_res, err_completions) = run_case(true);
+        let err = err_res.unwrap_err();
+        assert_eq!(err.code, "presence_denied");
+        assert_eq!(err.message, PresenceDenial::DeviceLocked.message());
+        assert_eq!(err_completions, 0);
+
+        // Window gone after the question: nothing is completed and WindowInactive refusal is returned.
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let proof_payload = payload(
+                "unlock",
+                "main",
+                serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "o1"}),
+            );
+            let completions = Arc::new(AtomicUsize::new(0));
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                read_http_request(&mut stream);
+                let body = serde_json::json!({
+                    "challenge_id": "10000000-0000-4000-8000-000000000002",
+                    "proof_payload": proof_payload,
+                    "prompt": "Confirm unlock",
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            });
+            let state = SidecarState::new();
+            let engine = EngineClient {
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(5))
+                    .timeout_read(Duration::from_secs(5))
+                    .timeout_write(Duration::from_secs(5))
+                    .build(),
+                base: format!("http://{addr}"),
+                api_token: "test-token".into(),
+            };
+            let mut active_checks = 0usize;
+            let err = attest_and_send_with::<serde_json::Value, _, _, _>(
+                &state,
+                "main",
+                &engine,
+                &format!("{}/begin", engine.base),
+                serde_json::json!({"option_id": "o1", "window_label": "main"}),
+                Expectation {
+                    purpose: "unlock",
+                    subject: &[
+                        ("session_id", "s1"),
+                        ("checkpoint_id", "c1"),
+                        ("option_id", "o1"),
+                    ],
+                },
+                || {
+                    active_checks += 1;
+                    if active_checks == 1 {
+                        Ok(())
+                    } else {
+                        Err(PresenceCommandError::denied(PresenceDenial::WindowInactive))
+                    }
+                },
+                |_prompt, _binding| Ok("test-auth"),
+                |_challenge, _auth, _sig| {
+                    completions.fetch_add(1, Ordering::SeqCst);
+                    (format!("{}/complete", engine.base), serde_json::json!({}))
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "presence_denied");
+            assert_eq!(err.message, PresenceDenial::WindowInactive.message());
+            server.join().unwrap();
+            assert_eq!(completions.load(Ordering::SeqCst), 0);
+        }
+
+        // Wrong challenge content: no confirmation question is asked and nothing is completed.
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let wrong_payload = payload(
+                "unlock",
+                "main",
+                serde_json::json!({"session_id": "s1", "checkpoint_id": "c1", "option_id": "wrong-opt"}),
+            );
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                read_http_request(&mut stream);
+                let body = serde_json::json!({
+                    "challenge_id": "10000000-0000-4000-8000-000000000003",
+                    "proof_payload": wrong_payload,
+                    "prompt": "Confirm unlock",
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            });
+            let state = SidecarState::new();
+            let engine = EngineClient {
+                agent: ureq::AgentBuilder::new()
+                    .timeout_connect(Duration::from_secs(5))
+                    .timeout_read(Duration::from_secs(5))
+                    .timeout_write(Duration::from_secs(5))
+                    .build(),
+                base: format!("http://{addr}"),
+                api_token: "test-token".into(),
+            };
+            let mut asked = false;
+            let err = attest_and_send_with::<serde_json::Value, _, _, _>(
+                &state,
+                "main",
+                &engine,
+                &format!("{}/begin", engine.base),
+                serde_json::json!({"option_id": "o1", "window_label": "main"}),
+                Expectation {
+                    purpose: "unlock",
+                    subject: &[
+                        ("session_id", "s1"),
+                        ("checkpoint_id", "c1"),
+                        ("option_id", "o1"),
+                    ],
+                },
+                || Ok(()),
+                |_prompt, _binding| {
+                    asked = true;
+                    Ok("test-auth")
+                },
+                |_challenge, _auth, _sig| {
+                    panic!("completion must not be built when challenge payload is invalid")
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.code, "presence_failed");
+            server.join().unwrap();
+            assert!(!asked, "wrong challenge content must not prompt the user");
+        }
+    }
+
+    #[test]
+    fn checkpoint_approve_body_carries_path_rungs_for_attested_and_fallback_branches() {
+        let attested = checkpoint_approve_body(
+            "approve-chat",
+            Some(&[1, 0]),
+            Some(("ch-1", "macos_biometric", "sig-1")),
         );
+        assert_eq!(attested["option_id"], serde_json::json!("approve-chat"));
+        assert_eq!(attested["path_rungs"], serde_json::json!([1, 0]));
+        assert_eq!(attested["presence"]["challenge_id"], serde_json::json!("ch-1"));
+
+        let fallback = checkpoint_approve_body("approve-chat", Some(&[2]), None);
+        assert_eq!(fallback["option_id"], serde_json::json!("approve-chat"));
+        assert_eq!(fallback["path_rungs"], serde_json::json!([2]));
+        assert!(fallback.get("presence").is_none());
+
+        let without_rungs = checkpoint_approve_body("approve-chat", None, None);
+        assert!(without_rungs.get("path_rungs").is_none());
+
+        let empty_rungs = checkpoint_approve_body("approve-chat", Some(&[]), None);
+        assert!(empty_rungs.get("path_rungs").is_none());
     }
 }

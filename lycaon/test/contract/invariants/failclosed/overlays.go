@@ -79,7 +79,7 @@ func checkCatalogOwners(r *invariants.Run, pkg *invariants.TypedPackage, overlay
 					continue
 				}
 				key := pkg.Files[i].Rel + ":" + owner + ":" + catalogs[id]
-				r.ReportAt(id.Pos(), key, "%s reads a security catalog alongside host files without a verified overlay merge", key)
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s reads a security catalog alongside host files without a verified overlay merge", key)
 			}
 		}
 		for _, decl := range file.Decls {

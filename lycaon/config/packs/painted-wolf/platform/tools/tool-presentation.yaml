@@ -51,7 +51,6 @@
 #   (omitted) — not a command-program activity tool.
 #
 # discovery marks tools that browse the deferred tool or skill catalog.
-# worker_dispatch marks the tool that starts a worker session.
 # output_read marks the tool that reads output from a running command handle.
 # wait_tool marks the tool that waits on host conditions.
 # watch_role classifies watch-related tools (create | control | source).
@@ -586,7 +585,6 @@ tools:
     title_fallback: "Worker"
     running_label: "Spawning worker…"
     visibility: long_running
-    worker_dispatch: true
     activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"

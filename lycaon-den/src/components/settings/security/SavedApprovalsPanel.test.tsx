@@ -3,8 +3,8 @@ import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ApprovalGrant, ApprovalSubject } from "../../../api/types.ts";
-import { invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
+import type { ApprovalGrant, ApprovalSubject, Project } from "../../../api/types.ts";
+import { hasGrant, invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
 
@@ -34,9 +34,20 @@ function mockClient(
 function grant(
   overrides: Partial<ApprovalGrant> & { id: string },
 ): ApprovalGrant {
+  const scope = overrides.scope ?? "project";
+  const reach: ApprovalGrant["reach"] =
+    overrides.reach ??
+    (scope === "chat"
+      ? "chat"
+      : scope === "project"
+        ? "project"
+        : overrides.project_id
+          ? "project"
+          : "all_projects");
   return {
     title: overrides.title ?? "Allow read for this project",
-    scope: overrides.scope ?? "project",
+    scope,
+    reach,
     category: overrides.category ?? "tool",
     subject: overrides.subject ?? subjectOf("read"),
     coverage: overrides.coverage ?? "the read tool",
@@ -460,21 +471,25 @@ describe("SavedApprovalsPanel", () => {
     expect(revokeApprovalGrants).not.toHaveBeenCalled();
   });
 
-  it("surfaces partial bulk failures", async () => {
+  it("keeps only the approvals a bulk revoke could not remove and revokes them on retry", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const client = mockClient({
-      listApprovalGrants: vi.fn().mockResolvedValue({
-        grants: [
-          grant({ id: "p1", project_dir: "/proj" }),
-          grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") }),
-        ],
-      }),
-      revokeApprovalGrants: vi.fn().mockResolvedValue({
+    const p1 = grant({ id: "p1", project_dir: "/proj" });
+    const p2 = grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") });
+    let refresh!: (list: { grants: ApprovalGrant[] }) => void;
+    const revokeApprovalGrants = vi.fn()
+      .mockResolvedValueOnce({
         results: [
           { id: "p1", revoked: true },
           { id: "p2", revoked: false, error: "store busy" },
         ],
-      }),
+      })
+      .mockImplementation(async ({ ids }: { ids: string[] }) => bulkRevokeAll(ids));
+    const client = mockClient({
+      listApprovalGrants: vi.fn()
+        .mockResolvedValueOnce({ grants: [p1, p2] })
+        .mockImplementationOnce(() => new Promise((resolve) => { refresh = resolve; }))
+        .mockResolvedValue({ grants: [] }),
+      revokeApprovalGrants,
     });
 
     render(() => <SavedApprovalsPanel client={client} />);
@@ -488,6 +503,17 @@ describe("SavedApprovalsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("saved-approvals-action-error").textContent).toMatch(/1/);
     });
+    // Before the list is read again, only the revoked approval is gone.
+    expect(hasGrant("p1")).toBe(false);
+    expect(hasGrant("p2")).toBe(true);
+
+    refresh({ grants: [p2] });
+    await waitFor(() => expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("saved-approvals-revoke-group"));
+    flush();
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-empty")).toBeTruthy());
+    expect(revokeApprovalGrants.mock.calls).toEqual([[{ ids: ["p1", "p2"] }], [{ ids: ["p2"] }]]);
+    expect(screen.queryByTestId("saved-approvals-action-error")).toBeNull();
   });
 
   it("shows empty copy when there are no grants", async () => {
@@ -654,5 +680,155 @@ describe("SavedApprovalsPanel", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("saved-approvals-socket-create")).toBeNull();
     });
+  });
+
+  it("ignores stale socket resolution across A -> B, A -> B -> A, and close/reopen edits", async () => {
+    let resolveFirst!: (value: {
+      requested_path: string;
+      approved_path: string;
+      canonical_path: string;
+      exists: boolean;
+      warning: string;
+    }) => void;
+    let resolveSecond!: (value: {
+      requested_path: string;
+      approved_path: string;
+      canonical_path: string;
+      exists: boolean;
+      warning: string;
+    }) => void;
+    const resolveSocketGrant = vi.fn()
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        requested_path: "/synthetic/a.sock",
+        approved_path: "/synthetic/a.sock",
+        canonical_path: "/synthetic/a.sock",
+        exists: true,
+        warning: "synthetic warning",
+      });
+    const createApprovalGrant = vi.fn().mockResolvedValue({ id: "grant-synth" });
+    const client = mockClient({
+      listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }),
+      resolveSocketGrant,
+      createApprovalGrant,
+      listProjects: vi.fn().mockResolvedValue([{ id: "proj-1", name: "Synth", roots: [] }]),
+    });
+
+    render(() => <SavedApprovalsPanel client={client} />);
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-empty")).toBeTruthy());
+
+    // 1. A -> B -> A while A's resolve is in flight: stale resolution for A must be ignored.
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    const pathInput = await screen.findByTestId("saved-approvals-socket-path");
+    fireEvent.input(pathInput, { target: { value: "/synthetic/a.sock" } });
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    await waitFor(() => expect(resolveSocketGrant).toHaveBeenCalledTimes(1));
+
+    fireEvent.input(pathInput, { target: { value: "/synthetic/b.sock" } });
+    flush();
+    fireEvent.input(pathInput, { target: { value: "/synthetic/a.sock" } });
+    flush();
+
+    resolveFirst({
+      requested_path: "/synthetic/a.sock",
+      approved_path: "/synthetic/a.sock",
+      canonical_path: "/synthetic/a.sock",
+      exists: true,
+      warning: "stale warning",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(screen.queryByTestId("saved-approvals-socket-confirm")).toBeNull();
+    expect(createApprovalGrant).not.toHaveBeenCalled();
+
+    // 2. Close and reopen while resolve is in flight: stale resolution must be ignored.
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    await waitFor(() => expect(resolveSocketGrant).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByText("Cancel"));
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    resolveSecond({
+      requested_path: "/synthetic/a.sock",
+      approved_path: "/synthetic/a.sock",
+      canonical_path: "/synthetic/a.sock",
+      exists: true,
+      warning: "stale closed warning",
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(screen.queryByTestId("saved-approvals-socket-confirm")).toBeNull();
+    expect(createApprovalGrant).not.toHaveBeenCalled();
+
+    // 3. Fresh resolve for /synthetic/a.sock succeeds and submits cleanly.
+    const reopenedInput = await screen.findByTestId("saved-approvals-socket-path");
+    fireEvent.input(reopenedInput, { target: { value: "/synthetic/a.sock" } });
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-socket-confirm")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-confirm-create"));
+    await waitFor(() =>
+      expect(createApprovalGrant).toHaveBeenCalledWith({
+        category: "socket_path",
+        scope: "project",
+        socket_path: "/synthetic/a.sock",
+        project_id: "proj-1",
+      }),
+    );
+  });
+
+  it("keeps the projects of the reopened form when an earlier list arrives late", async () => {
+    const answers: Array<(projects: Project[]) => void> = [];
+    const listProjects = vi.fn(() => new Promise<Project[]>((resolve) => answers.push(resolve)));
+    const project = (id: string) => ({ id, name: id, roots: [] }) as unknown as Project;
+    const createApprovalGrant = vi.fn().mockResolvedValue({ id: "grant-synth" });
+    const client = mockClient({
+      listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }),
+      listProjects,
+      resolveSocketGrant: vi.fn().mockResolvedValue({
+        approved_path: "/synthetic/a.sock",
+        resolved_path: "/synthetic/a.sock",
+        effective_authority: "outside_sandbox_daemon",
+        authority_warning: "synthetic warning",
+      }),
+      createApprovalGrant,
+    });
+    render(() => <SavedApprovalsPanel client={client} />);
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-empty")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    fireEvent.click(screen.getByText("Cancel"));
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    expect(answers).toHaveLength(2);
+    answers[0]!([project("proj-old")]);
+    await Promise.resolve();
+    answers[1]!([project("proj-new")]);
+    await Promise.resolve();
+    flush();
+
+    fireEvent.input(screen.getByTestId("saved-approvals-socket-path"), { target: { value: "/synthetic/a.sock" } });
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-socket-confirm")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-confirm-create"));
+    await waitFor(() =>
+      expect(createApprovalGrant).toHaveBeenCalledWith(expect.objectContaining({ project_id: "proj-new" })),
+    );
   });
 });

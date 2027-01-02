@@ -5,6 +5,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -14,12 +15,15 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -27,6 +31,7 @@ import (
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -73,8 +78,10 @@ func TestStockPromptRenders(t *testing.T) {
 		{"host-state-matrix-names-only-offered", suite.checkHostStateMatrix},
 		{"python-routing-follows-projected-authority", suite.checkPythonRouting},
 		{"stock-templates-and-oar-have-no-dead-or-vacuous-branches", suite.checkNoDeadOrVacuousBranches},
+		{"taught-calls-are-those-of-the-matrix", suite.checkTaughtCalls},
 		{"stock-skills-delivered-under-stock-profiles", suite.checkStockSkillsDelivered},
 		{"coordinating-read-only-never-names-mutations-or-false-return", suite.checkCoordinatingReadOnlyInvariant},
+		{"citation-refusals-deliver-named-blocks-and-recovery", suite.checkCitationRefusalRecovery},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -104,9 +111,81 @@ func (r *renderSuite) skillTexts() []SkillText {
 	return r.summary.SkillTexts
 }
 
+// checkTaughtCalls compares the sweep the execution tests use with the stock
+// matrix, so a program, call or claim taught in any cell is executed.
+func (r *renderSuite) checkTaughtCalls(t *testing.T) {
+	matrix, err := cachedStockCartesianMatrix()
+	requireRender(t, err)
+	taught, err := cachedTaughtCalls()
+	requireRender(t, err)
+	if taught.PythonCells != matrix.PythonCells || !maps.Equal(taught.PythonPrograms, matrix.PythonPrograms) {
+		t.Errorf("Python programs: %d cells %v, matrix %d cells %v", taught.PythonCells, taught.PythonPrograms, matrix.PythonCells, matrix.PythonPrograms)
+	}
+	if !maps.Equal(taught.TemporaryStorageClaims, matrix.TemporaryStorageClaims) {
+		t.Errorf("temporary-folder claims: %v, matrix %v", taught.TemporaryStorageClaims, matrix.TemporaryStorageClaims)
+	}
+	if taught.DatabaseRedirectCells != matrix.DatabaseRedirectCells || taught.DatabaseRedirectNoCalls != matrix.DatabaseRedirectNoCalls ||
+		!maps.Equal(taught.DatabaseRedirectCalls, matrix.DatabaseRedirectCalls) {
+		t.Errorf("database redirects: %d cells, %d without a call, %d calls; matrix %d, %d, %d",
+			taught.DatabaseRedirectCells, taught.DatabaseRedirectNoCalls, len(taught.DatabaseRedirectCalls),
+			matrix.DatabaseRedirectCells, matrix.DatabaseRedirectNoCalls, len(matrix.DatabaseRedirectCalls))
+	}
+}
+
 func (r *renderSuite) checkPythonRouting(t *testing.T) {
 	for _, v := range r.summary.PythonRoutingViolations {
 		t.Error(v)
+	}
+}
+
+// checkCitationRefusalRecovery exercises policyfacts.FinishBlock and
+// policyfeedback.RenderResult for INVEST citation refusals so applicable
+// coordinator cells yield the named block and structured recovery calls.
+func (r *renderSuite) checkCitationRefusalRecovery(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	states, err := hoststate.CoordinatorStates(t.Context())
+	requireRender(t, err)
+	idx := slices.IndexFunc(states, func(st hoststate.CoordinatorState) bool {
+		return !st.Excluded && st.Overlay.ID == "stock" && st.SessionMode == api.SessionModeAgent &&
+			st.Posture == api.SessionPostureBuild && st.TurnProfile.SurfaceID == "implement_investigate"
+	})
+	if idx < 0 {
+		t.Fatal("no stock Agent coordinator state on implement_investigate")
+	}
+	auth, err := hoststate.FreezeTurnAuthority(t.Context(), states[idx])
+	requireRender(t, err)
+	// Recovery calls are chosen from the tools the turn's request offers.
+	ctx := toolreach.WithRequest(t.Context(), auth.Reach)
+	h, err := oarproducers.NewHarness(r.stock.Catalog, r.stock.Schemas, r.stock.Engine())
+	requireRender(t, err)
+	sess := &api.Session{
+		ID:      "sess-citation-contract",
+		Posture: api.SessionPostureBuild,
+		Mode:    api.SessionModeAgent,
+	}
+	reject, blocked := h.Policy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
+		gc.Session.Surface = "implement_investigate"
+		gc.Grounding.CitationUnverifiable = true
+		gc.PutRejectData(policycode.InvestCitationUnverifiable.String(), guidance.OffenderHintData([]string{"README.md:9"}))
+		return nil
+	})
+	if !blocked || reject == nil {
+		t.Fatalf("FinishBlock for applicable INVEST citation refusal: blocked=%v reject=%v, want blocked non-nil refusal", blocked, reject)
+	}
+	if reject.Code() != policycode.InvestCitationUnverifiable {
+		t.Fatalf("FinishBlock refusal code = %q, want %q", reject.Code(), policycode.InvestCitationUnverifiable)
+	}
+	obs := oarproducers.ObserveDeliveredRefusal(reject)
+	if len(obs.NextCalls) == 0 {
+		t.Fatalf("FinishBlock refusal for %s delivered no structured next_calls", policycode.InvestCitationUnverifiable)
+	}
+	// Controlled non-INVEST / clean turn must not emit the INVEST citation block.
+	cleanReject, cleanBlocked := h.Policy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
+		gc.Session.Surface = "implement_investigate"
+		return nil
+	})
+	if cleanBlocked && cleanReject != nil && cleanReject.Code() == policycode.InvestCitationUnverifiable {
+		t.Fatalf("clean turn unexpectedly emitted %s: %+v", policycode.InvestCitationUnverifiable, cleanReject)
 	}
 }
 
@@ -470,12 +549,15 @@ func (r *renderSuite) rejectCopyNamesOnlySchemaFields(t *testing.T) {
 			}
 			checked++
 			texts := []string{entry.What, entry.Cause, entry.Why, entry.Fix, entry.Instead}
-			for _, sc := range entry.Scenarios {
+			for i, sc := range entry.Scenarios {
 				vars := guidance.ScenarioVars(entry, sc)
 				vars["tool"] = tool
-				if rendered, err := formatter.Format(code, vars); err == nil {
-					texts = append(texts, rendered)
+				rendered, err := formatter.Format(code, vars)
+				if err != nil {
+					t.Errorf("%s scenario %d for %s failed to format: %v", code, i, tool, err)
+					continue
 				}
+				texts = append(texts, rendered)
 			}
 			for _, claim := range toolvocabtest.UnacceptedArgs(s.Names, strings.Join(texts, "\n"), schemaOf) {
 				t.Errorf("%s rendered for %s gives %s argument `%s`, which %s does not accept", code, tool, claim.Tool, claim.Arg, claim.Tool)

@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid
 import type { LycaonClient } from "../../../api/client.ts";
 import type { HistoryProtection, HistoryRetentionPolicy, HistoryRetentionPreview, HistoryRetentionRule, SessionSummary } from "../../../api/types.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { HISTORY_CLASSES, RETENTION_MODES, historyBytes, historyLaneLabel, historyLaneUsage, retentionLosses, retentionRule, retentionValid, type HistoryClass } from "../../../settings/storage/history-storage-model.ts";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -53,68 +54,113 @@ export function HistoryStorageSettingsPanel(props: { client: LycaonClient | null
     setPreview(undefined);
     setMessage(undefined);
   };
-  const request = (policy: HistoryRetentionPolicy) => ({ policy, ...(scope() ? { project_id: scope() } : {}) });
-  const run = async (name: string, operation: (current: () => boolean) => Promise<void>) => {
+  const selectedProjectId = () => scope() || undefined;
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    projectId: selectedProjectId,
+    showInline: setError,
+  });
+  const runWrite = async (
+    name: string,
+    spec: {
+      setting: string;
+      write: (current: () => boolean) => Promise<void>;
+    },
+  ) => {
     if (busy()) return;
-    const started = lifetime; const client = props.client;
+    const started = lifetime;
+    const client = props.client;
     const current = () => lifetime === started && props.client === client;
     setBusy(name); setError(undefined); setMessage(undefined);
-    try { await operation(current); }
-    catch (cause) {
-      if (!current()) return;
-      setPreview(undefined);
-      setError(`${cause instanceof Error ? cause.message : String(cause)} Review a new preview before saving or pruning.`);
-    } finally { if (current()) setBusy(undefined); }
+    await writer.run({
+      setting: spec.setting,
+      isVisible: () => lifetime === started,
+      formatError: (cause) =>
+        `${cause instanceof Error ? cause.message : String(cause)} Review a new preview before saving or pruning.`,
+      write: () => spec.write(current),
+      onError: () => {
+        if (current()) setPreview(undefined);
+      },
+      onFinally: () => {
+        if (current()) setBusy(undefined);
+      },
+    });
   };
-  const review = () => run("preview", async (current) => {
+  const runRead = async (name: string, operation: (current: () => boolean) => Promise<void>) => {
+    if (busy()) return;
+    const started = lifetime;
+    const client = props.client;
+    const current = () => lifetime === started && props.client === client;
+    setBusy(name); setError(undefined); setMessage(undefined);
+    try {
+      await operation(current);
+    } catch (cause) {
+      if (current()) {
+        if (name === "preview") setPreview(undefined);
+        setError(`${cause instanceof Error ? cause.message : String(cause)} Review a new preview before saving or pruning.`);
+      }
+    } finally {
+      if (current()) setBusy(undefined);
+    }
+  };
+  const review = () => runRead("preview", async (current) => {
     const client = props.client; const policy = draft();
     if (!client || !policy || !retentionValid(policy)) return;
-    const reviewed = await client.previewHistoryRetention(request(policy));
+    const reviewed = await client.previewHistoryRetention({ policy }, selectedProjectId());
     if (current()) setPreview(reviewed);
   });
-  const save = () => run("save", async (current) => {
-    const client = props.client; const reviewed = preview(); const policy = draft();
-    if (!client || !reviewed || !policy || scope()) return;
-    const losses = retentionLosses(policy);
-    if (losses && !await confirmDestructive({ title: "Enable automatic history pruning?", okLabel: "Save retention policy", message: `This policy can permanently remove history items each day. Lost capabilities: ${losses}. Task text, audit summaries, usage and cost totals, settings, and credentials remain.` })) return;
-    if (!current()) return;
-    const saved = await client.updateHistoryStorage({ ...request(policy), preview_token: reviewed.token });
-    if (!current()) return;
-    setDraft(saved); setPreview(undefined);
-    await query.refresh();
-    if (current()) setMessage(losses ? "Retention policy saved. Eligible history can now be pruned automatically." : "All history will be kept indefinitely.");
-  });
-  const prune = () => run("prune", async (current) => {
-    const client = props.client; const reviewed = preview(); const policy = draft();
-    if (!client || !reviewed || !policy || reviewed.eligible_count === 0) return;
-    const selection = request(policy);
-    stopPruning = false;
-    if (!await confirmDestructive({ title: "Permanently prune reviewed history?", okLabel: "Prune history", message: `Remove ${reviewed.eligible_count} eligible history items in ${selection.project_id ? "the selected project" : "all projects"}? Lost capabilities: ${retentionLosses(policy)}. Task text, audit summaries, usage and cost totals, settings, and credentials remain. This cannot be undone.` })) return;
-    if (stopPruning || !current()) return;
-    let token = reviewed.token; let count = 0; let bytes = 0; let more = false;
-    do {
-      const result = await client.pruneHistory({ ...selection, preview_token: token });
+  const save = () => runWrite("save", {
+    setting: "History retention policy",
+    write: async (current) => {
+      const client = props.client; const reviewed = preview(); const policy = draft();
+      if (!client || !reviewed || !policy || scope()) return;
+      const losses = retentionLosses(policy);
+      if (losses && !await confirmDestructive({ title: "Enable automatic history pruning?", okLabel: "Save retention policy", message: `This policy can permanently remove history items each day. Lost capabilities: ${losses}. Task text, audit summaries, usage and cost totals, settings, and credentials remain.` })) return;
       if (!current()) return;
-      count += result.removed_count; bytes += result.released_bytes;
-      more = !result.complete && result.preview_token !== undefined;
-      if (result.preview_token !== undefined) token = result.preview_token;
-      setMessage(`Removed ${count} history items; ${historyBytes(bytes)} of history references released.`);
-    } while (more && !stopPruning);
-    setPreview(undefined);
-    await query.refresh();
-    if (current() && more) setMessage(`Stopped after ${count} history items. Review again to continue.`);
+      const saved = await client.updateHistoryStorage({ policy, preview_token: reviewed.token });
+      if (!current()) return;
+      setDraft(saved); setPreview(undefined);
+      await query.refresh();
+      if (current()) setMessage(losses ? "Retention policy saved. Eligible history can now be pruned automatically." : "All history will be kept indefinitely.");
+    },
   });
-  const protect = (protection: HistoryProtection) => run("protect", async (current) => {
-    if (!props.client) return;
-    if (protection.protected) await props.client.createHistoryProtection(protection);
-    else await props.client.deleteHistoryProtection(protection.scope_id);
-    if (!current()) return;
-    setPreview(undefined); await query.refresh();
-    if (current()) setMessage(protection.protected ? "History is protected from pruning." : "History protection removed.");
+  const prune = () => runWrite("prune", {
+    setting: "History pruning",
+    write: async (current) => {
+      const client = props.client; const reviewed = preview(); const policy = draft();
+      if (!client || !reviewed || !policy || reviewed.eligible_count === 0) return;
+      const projectId = selectedProjectId();
+      stopPruning = false;
+      if (!await confirmDestructive({ title: "Permanently prune reviewed history?", okLabel: "Prune history", message: `Remove ${reviewed.eligible_count} eligible history items in ${projectId ? "the selected project" : "all projects"}? Lost capabilities: ${retentionLosses(policy)}. Task text, audit summaries, usage and cost totals, settings, and credentials remain. This cannot be undone.` })) return;
+      if (stopPruning || !current()) return;
+      let token = reviewed.token; let count = 0; let bytes = 0; let more = false;
+      do {
+        const result = await client.pruneHistory({ policy, preview_token: token }, projectId);
+        if (!current()) return;
+        count += result.removed_count; bytes += result.released_bytes;
+        more = !result.complete && result.preview_token !== undefined;
+        if (result.preview_token !== undefined) token = result.preview_token;
+        setMessage(`Removed ${count} history items; ${historyBytes(bytes)} of history references released.`);
+      } while (more && !stopPruning);
+      setPreview(undefined);
+      await query.refresh();
+      if (current() && more) setMessage(`Stopped after ${count} history items. Review again to continue.`);
+    },
+  });
+  const protect = (protection: HistoryProtection) => runWrite("protect", {
+    setting: "History retention policy",
+    write: async (current) => {
+      if (!props.client) return;
+      if (protection.protected) await props.client.createHistoryProtection(protection);
+      else await props.client.deleteHistoryProtection(protection.scope_id);
+      if (!current()) return;
+      setPreview(undefined); await query.refresh();
+      if (current()) setMessage(protection.protected ? "History is protected from pruning." : "History protection removed.");
+    },
   });
   const loadTasks = async (project: string, archivedTasks: boolean, append = false) => {
     const client = props.client; if (!client || !project) return;
-    await run("tasks", async (current) => {
+    await runRead("tasks", async (current) => {
       if (!append) { setTasks([]); setTaskCursor(undefined); }
       const page = await client.listProjectSessions(project, { archived: archivedTasks, limit: 100, ...(append && taskCursor() ? { cursor: taskCursor() } : {}) });
       if (!current()) return;

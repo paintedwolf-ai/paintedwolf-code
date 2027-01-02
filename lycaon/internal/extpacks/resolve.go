@@ -721,15 +721,30 @@ func CanonicalConfigurationValue(value any) string {
 	case string:
 		return "s:" + v
 	case []string:
-		return "l:" + strings.Join(v, "\x1f")
+		return canonicalConfigurationList(v)
 	case []any:
 		parts := make([]string, 0, len(v))
 		for _, member := range v {
 			s, _ := member.(string)
 			parts = append(parts, s)
 		}
-		return "l:" + strings.Join(parts, "\x1f")
+		return canonicalConfigurationList(parts)
 	default:
 		return fmt.Sprintf("?:%v", v)
 	}
+}
+
+// Lengths are byte counts, so empty strings and embedded separators
+// retain their positions regardless of the list's wire representation.
+func canonicalConfigurationList(values []string) string {
+	var out strings.Builder
+	out.WriteString("l:")
+	out.WriteString(strconv.Itoa(len(values)))
+	out.WriteByte(':')
+	for _, value := range values {
+		out.WriteString(strconv.Itoa(len(value)))
+		out.WriteByte(':')
+		out.WriteString(value)
+	}
+	return out.String()
 }

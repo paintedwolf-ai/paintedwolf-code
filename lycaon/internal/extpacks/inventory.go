@@ -173,30 +173,16 @@ func InventoryPack(p Pack, man Manifest) (PackContent, error) {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", at, err)
 			}
-			if spec.UpgradesOAR {
-				upgraded, _, err := oardraft.Upgrade(data)
-				if err != nil {
-					diags = append(diags, Diagnostic{
-						Code: DiagPolicyCandidateRefused, UnitID: id, PackID: p.ID,
-						Message: fmt.Sprintf("%s: %v; run `pw rules upgrade` and finish the rule by hand", at, err),
-					})
-					return nil
-				}
-				data = upgraded
-				identity, _, oar, err := PolicyDocumentIdentity(data)
-				if err != nil {
-					return fmt.Errorf("%s: %w", at, err)
-				}
-				if oar {
-					id = PolicyUnitID(identity)
-				}
+			unit, diag, ok, err := prepareInventoriedUnit(p.ID, id, kind, at, data)
+			if err != nil {
+				return err
 			}
-			units = append(units, InventoriedUnit{
-				ID:      id,
-				Kind:    kind,
-				Path:    at,
-				Content: data,
-			})
+			if diag != nil {
+				diags = append(diags, *diag)
+			}
+			if ok {
+				units = append(units, unit)
+			}
 			return nil
 		})
 		if err != nil {
@@ -210,6 +196,35 @@ func InventoryPack(p Pack, man Manifest) (PackContent, error) {
 	pc.Units = units
 	pc.Diagnostics = diags
 	return pc, nil
+}
+
+// prepareInventoriedUnit upgrades OAR policy candidates and resolves declared
+// policy identity so direct and locked pack readers produce one unit identity.
+func prepareInventoriedUnit(packID, id, kind string, at Source, data []byte) (InventoriedUnit, *Diagnostic, bool, error) {
+	if spec, ok := kindRootByName[kind]; ok && spec.UpgradesOAR {
+		upgraded, _, err := oardraft.Upgrade(data)
+		if err != nil {
+			diag := Diagnostic{
+				Code: DiagPolicyCandidateRefused, UnitID: id, PackID: packID,
+				Message: fmt.Sprintf("%s: %v; run `pw rules upgrade` and finish the rule by hand", at, err),
+			}
+			return InventoriedUnit{}, &diag, false, nil
+		}
+		data = upgraded
+		identity, _, oar, err := PolicyDocumentIdentity(data)
+		if err != nil {
+			return InventoriedUnit{}, nil, false, fmt.Errorf("%s: %w", at, err)
+		}
+		if oar {
+			id = PolicyUnitID(identity)
+		}
+	}
+	return InventoriedUnit{
+		ID:      id,
+		Kind:    kind,
+		Path:    at,
+		Content: data,
+	}, nil, true, nil
 }
 
 func validatePackYAMLConsumption(p Pack) error {

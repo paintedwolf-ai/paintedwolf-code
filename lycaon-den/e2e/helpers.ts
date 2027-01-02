@@ -255,21 +255,33 @@ export async function apiRemoveProject(
     expect(assessed.ok(), JSON.stringify(body)).toBeTruthy();
   }
   const assessment = (await assessed.json()) as ProjectRemovalAssessment;
-  const operationId = crypto.randomUUID();
   const removals = `/v1/projects/${projectId}/removals`;
-  let result = await apiJson<ProjectRemovalResult>(request, "POST", removals, {
-    operation_id: operationId,
-    assessment_token: assessment.assessment_token,
-    remove_extensions: [],
-    force: true,
-  });
-  // The host accepts the removal and reports live progress until it settles.
-  await expect
-    .poll(async () => {
-      result = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operationId}`);
-      return result.progress ?? null;
-    }, { timeout: 60_000 })
-    .toBeNull();
+  const remove = async (dependentsDigest?: string): Promise<ProjectRemovalResult> => {
+    const operationId = crypto.randomUUID();
+    let result = await apiJson<ProjectRemovalResult>(request, "POST", removals, {
+      operation_id: operationId,
+      assessment_token: assessment.assessment_token,
+      remove_extensions: [],
+      force: true,
+      ...(dependentsDigest ? { dependents_digest: dependentsDigest } : {}),
+    });
+    // The host accepts the removal and reports live progress until it settles.
+    await expect
+      .poll(async () => {
+        result = await apiJson<ProjectRemovalResult>(request, "GET", `${removals}/${operationId}`);
+        return result.progress ?? null;
+      }, { timeout: 60_000 })
+      .toBeNull();
+    return result;
+  };
+  // The host names the work still running and stops only that. Work that starts or ends
+  // in between changes the digest, so a refusal with a new one is answered again.
+  let result = await remove();
+  const confirmed = new Set<string>();
+  while (result.failure_code === "root_busy" && result.dependents_digest && !confirmed.has(result.dependents_digest)) {
+    confirmed.add(result.dependents_digest);
+    result = await remove(result.dependents_digest);
+  }
   return result;
 }
 

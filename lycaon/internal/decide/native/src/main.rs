@@ -1,5 +1,6 @@
 //! `bialy`: serve Bialy to the host over stdio.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -31,8 +32,8 @@ struct LoadArgs {
     device: String,
 
     /// Under auto, the slowest reference batch a device may take; 0 keeps the fastest device.
-    #[arg(long, default_value_t = 0)]
-    qualify_ms: u64,
+    #[arg(long, default_value_t = 0.0)]
+    qualify_ms: f64,
 
     /// Where device verdicts and compiled GPU kernels persist across launches.
     #[arg(long, default_value = "")]
@@ -80,12 +81,12 @@ enum Command {
     Bench {
         #[command(flatten)]
         load: LoadArgs,
-        /// Candidates per call.
-        #[arg(long, default_value_t = 48)]
-        candidates: usize,
-        /// Calls to time after one warm-up.
-        #[arg(long, default_value_t = 5)]
-        runs: usize,
+        /// Candidates per call (must be at least 1).
+        #[arg(long, default_value = "48")]
+        candidates: NonZeroUsize,
+        /// Calls to time after one warm-up (must be at least 1).
+        #[arg(long, default_value = "5")]
+        runs: NonZeroUsize,
     },
 }
 
@@ -137,7 +138,8 @@ fn options(args: &LoadArgs) -> Result<EngineOptions, String> {
         dtype: args.dtype.clone(),
         head_max_len: args.head_max_len,
         metallib: optional_path(&args.metallib),
-        qualify: (args.qualify_ms > 0).then(|| Duration::from_millis(args.qualify_ms)),
+        qualify: (args.qualify_ms.is_finite() && args.qualify_ms > 0.0)
+            .then(|| Duration::from_secs_f64(args.qualify_ms / 1000.0)),
         cache_dir: optional_path(&args.cache_dir),
         probe_exe: match device {
             DeviceChoice::Auto => std::env::current_exe().ok(),
@@ -191,6 +193,8 @@ fn run(cli: Cli) -> Result<(), Failure> {
             Ok(())
         }
         Command::Bench { load: args, candidates, runs } => {
+            let candidates = candidates.get();
+            let runs = runs.get();
             let engine = load(&args)?;
             let batch = reference_candidates(candidates);
             engine.rank(HEAD_CODE_RANK, REFERENCE_TASK, &batch)?;
@@ -220,5 +224,18 @@ fn main() -> ExitCode {
             eprintln!("bialy: {}", failure.message);
             ExitCode::from(failure.status)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bench_refuses_zero_runs_and_zero_candidates() {
+        assert!(Cli::try_parse_from(["bialy", "bench", "--model", "/tmp/m", "--runs", "0"]).is_err());
+        assert!(Cli::try_parse_from(["bialy", "bench", "--model", "/tmp/m", "--candidates", "0"]).is_err());
+        let ok = Cli::try_parse_from(["bialy", "bench", "--model", "/tmp/m", "--runs", "1", "--candidates", "1"]);
+        assert!(ok.is_ok());
     }
 }

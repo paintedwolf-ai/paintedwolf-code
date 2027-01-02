@@ -166,18 +166,22 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 			t.Fatalf("installed grants = %d, want 1", len(grants))
 		}
 
-		// Restart requires fresh review (simulated with a fresh gate).
-		rg, _, _ := newPathGateFixture(t)
-		restarted := &Installation{Gate: rg, authorityMu: &sync.Mutex{}}
-		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
-		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
-			t.Fatal("restore unexpectedly succeeded without fresh review")
-		}
-
 		// Rollback removes f, B, and A because all are unchanged.
 		undo()
 		if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
 			t.Fatalf("dir A still exists after rollback: %v", err)
+		}
+
+		// Restart with unoccupied paths still requires fresh review (only the
+		// restore guard can refuse now that dirA/dirB/fileF were removed).
+		rg, _, _ := newPathGateFixture(t)
+		restarted := &Installation{Gate: rg, authorityMu: &sync.Mutex{}}
+		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
+		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
+			t.Fatal("restore unexpectedly succeeded without fresh review on unoccupied paths")
+		}
+		if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
+			t.Fatalf("refused restore created %s: %v", dirA, err)
 		}
 	})
 

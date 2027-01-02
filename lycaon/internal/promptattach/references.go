@@ -29,6 +29,8 @@ const (
 type ReferenceDeps struct {
 	// SessionProjectID scopes every reference.
 	SessionProjectID string
+	// CheckoutName labels cross-checkout selections inside the untrusted fence.
+	CheckoutName string
 	// WorkspaceRootID is the session's active folder; display paths qualify
 	// against it.
 	WorkspaceRootID string
@@ -163,8 +165,8 @@ func IngestReferences(deps ReferenceDeps, previewBudget *TurnPreviewBudget, refs
 }
 
 func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i int, ref api.PromptReferencePathFilePart) (FramedPart, *InlineImage, error) {
-	rawPath := strings.TrimSpace(ref.Path)
-	if rawPath == "" {
+	rawPath := ref.Path
+	if strings.TrimSpace(rawPath) == "" {
 		return FramedPart{}, nil, attacherr.Unsupported(fmt.Sprintf("references[%d]: path required", i))
 	}
 	if deps.ResolvePath == nil {
@@ -178,11 +180,10 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		}
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: %s", i, msg))
 	}
-	rel = strings.TrimSpace(rel)
-	if rel == "" {
+	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	rel = path.Clean(filepath.ToSlash(rel))
 	display := rel
 	if start := ref.StartLine; start >= 1 {
 		end := ref.EndLine
@@ -194,6 +195,9 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 		} else {
 			display = fmt.Sprintf("%s:%d-%d", rel, start, end)
 		}
+	}
+	if deps.CheckoutName != "" {
+		display += fmt.Sprintf(" from checkout %q", deps.CheckoutName)
 	}
 	hint := PathFileHintPrefix + display + "]"
 	name := path.Base(rel)
@@ -251,8 +255,8 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 }
 
 func ingestExternalFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i int, ref api.PromptReferenceExternalFilePart) (FramedPart, *InlineImage, error) {
-	rawPath := strings.TrimSpace(ref.Path)
-	if rawPath == "" {
+	rawPath := ref.Path
+	if strings.TrimSpace(rawPath) == "" {
 		return FramedPart{}, nil, attacherr.Unsupported(fmt.Sprintf("references[%d]: path required", i))
 	}
 	if !filepath.IsAbs(rawPath) {
@@ -378,8 +382,8 @@ func openExternalReferenceFile(path string, protected bool) (*os.File, error) {
 }
 
 func ingestExternalFolderRef(deps ReferenceDeps, i int, ref api.PromptReferenceExternalFolderPart) (FramedPart, error) {
-	rawPath := strings.TrimSpace(ref.Path)
-	if rawPath == "" {
+	rawPath := ref.Path
+	if strings.TrimSpace(rawPath) == "" {
 		return FramedPart{}, attacherr.Unsupported(fmt.Sprintf("references[%d]: path required", i))
 	}
 	if !filepath.IsAbs(rawPath) {
@@ -411,8 +415,8 @@ func ingestExternalFolderRef(deps ReferenceDeps, i int, ref api.PromptReferenceE
 }
 
 func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathFolderPart) (FramedPart, error) {
-	rawPath := strings.TrimSpace(ref.Path)
-	if rawPath == "" {
+	rawPath := ref.Path
+	if strings.TrimSpace(rawPath) == "" {
 		return FramedPart{}, attacherr.Unsupported(fmt.Sprintf("references[%d]: path required", i))
 	}
 	if deps.ResolvePath == nil {
@@ -426,10 +430,10 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 		}
 		return FramedPart{}, attacherr.OutOfJail(fmt.Sprintf("references[%d]: %s", i, msg))
 	}
-	rel = path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))
-	if rel == "" {
+	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
+	rel = path.Clean(filepath.ToSlash(rel))
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
 		name = rel
@@ -451,9 +455,11 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 // active-root literal @-path with "./" so replaying FramedPart.Path through
 // ResolveAbs never confuses it with @label/ syntax.
 func replayableDisplayPath(displayRel, locationPath string) string {
-	loc := strings.TrimSpace(locationPath)
-	if loc != "" {
-		loc = path.Clean(strings.ReplaceAll(loc, "\\", "/"))
+	loc := locationPath
+	if strings.TrimSpace(loc) != "" {
+		loc = path.Clean(filepath.ToSlash(loc))
+	} else {
+		loc = ""
 	}
 	if strings.HasPrefix(displayRel, "@") && displayRel == loc {
 		return "./" + displayRel

@@ -162,10 +162,12 @@ type Mutations struct {
 	Workspace       *Workspace
 	// SyncWindow replaces the one-second synchronous response window for newly
 	// admitted source requests when non-nil; nil uses time.NewTimer(time.Second).
-	SyncWindow func(ctx context.Context) <-chan struct{}
-	background *taskgroup.Group
-	operations Operations
-	responses  *httpio.Responder
+	SyncWindow      func(ctx context.Context) <-chan struct{}
+	background      *taskgroup.Group
+	operations      Operations
+	responses       *httpio.Responder
+	durableMu       sync.RWMutex
+	durableHandlers map[string]durableSourceOperation
 }
 
 type Presentation struct {
@@ -227,7 +229,7 @@ type Watch struct {
 	watches              sourcefeed.WatchLifetime
 	watchWork            workscope.Group
 	watchBindingMu       sync.Mutex
-	suspendedWatches     map[string]int
+	watchStates          map[string]*projectWatchState
 	projectWatchWork     map[string]*workscope.Group
 	drainingWatchWork    map[*drainingProjectWork]struct{}
 	sourceWatchJobs      map[string]*sourceWatchJob

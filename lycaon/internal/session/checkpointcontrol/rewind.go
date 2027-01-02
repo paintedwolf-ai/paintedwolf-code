@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -176,9 +177,10 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 	}
 	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
-	currentDigest, err := rewindPlanDigest(messages, journal.Source)
+	currentDigest, err := rewindPlanDigest(sessionID, anchorMessageID, rewindModeBeforeTurn, messages, journal.Source)
 	if err != nil {
 		_ = journal.Cleanup(cpStore)
 		return 0, err
@@ -193,6 +195,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		CheckpointAnchorIDs: anchorIDs,
 	})
 	if err != nil {
+		_ = journal.Cleanup(cpStore)
 		return 0, err
 	}
 	if err := m.rewindStore.SetRewindPhase(ctx, operationID, store.RewindApplying, ""); err != nil {
@@ -206,11 +209,8 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 			status = store.RewindDiverged
 			detail = rollbackErr.Error()
 		}
-		_ = m.rewindStore.SetRewindPhase(ctx, operationID, status, detail)
-		if rollbackErr != nil {
-			return errors.Join(cause, rollbackErr)
-		}
-		return cause
+		phaseErr := m.rewindStore.SetRewindPhase(ctx, operationID, status, detail)
+		return errors.Join(cause, rollbackErr, phaseErr)
 	}
 	restored, err := applyRewindJournal(journal)
 	if err != nil {
@@ -290,8 +290,8 @@ func (m *Rewinds) resolveOneRewindOperation(ctx context.Context, op store.Rewind
 	checkpoint := sessioncheckpoint.New(m.captures.dataDir, op.ProjectDir, m.captures.references)
 	if checkpoint == nil {
 		err := fmt.Errorf("rewind operation %s names no project root", op.ID)
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
-		return err
+		phaseErr := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
+		return errors.Join(err, phaseErr)
 	}
 	journal, loadErr := sessioncheckpoint.LoadOperationJournal(m.captures.dataDir, op)
 	if loadErr != nil {
@@ -304,8 +304,8 @@ func (m *Rewinds) resolveOneRewindOperation(ctx context.Context, op store.Rewind
 		return m.completeRecoveredRewind(ctx, op, journal, checkpoint)
 	}
 	if err := journal.Rollback(); err != nil {
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
-		return fmt.Errorf("rollback rewind %s: %w", op.ID, err)
+		phaseErr := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
+		return errors.Join(fmt.Errorf("rollback rewind %s: %w", op.ID, err), phaseErr)
 	}
 	if err := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindRolledBack, "recovered interrupted rewind"); err != nil {
 		return fmt.Errorf("resolve rewind %s: %w", op.ID, err)
@@ -319,8 +319,8 @@ func (m *Rewinds) completeRecoveredRewind(ctx context.Context, op store.RewindOp
 		return err
 	}
 	if err := journal.VerifyTargets(); err != nil {
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
-		return fmt.Errorf("verify rewind %s: %w", op.ID, err)
+		phaseErr := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
+		return errors.Join(fmt.Errorf("verify rewind %s: %w", op.ID, err), phaseErr)
 	}
 	if op.Status != store.RewindFilesApplied {
 		if err := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindFilesApplied, ""); err != nil {
@@ -404,9 +404,12 @@ func (m *Rewinds) assertRewindIdle(ctx context.Context, sess *api.Session) error
 	default:
 		return fmt.Errorf("%w: status %s", ErrSessionNotIdle, sess.Status)
 	}
-	state := m.runtime.WorkersInFlight(ctx, sess)
-	if state > 0 {
-		return fmt.Errorf("%w: %d", ErrWorkersInFlight, state)
+	inFlight, unknown := m.runtime.WorkersInFlight(ctx, sess)
+	if unknown {
+		return fmt.Errorf("%w: worker state unknown", ErrSessionNotIdle)
+	}
+	if inFlight > 0 {
+		return fmt.Errorf("%w: %d", ErrWorkersInFlight, inFlight)
 	}
 	return nil
 }
@@ -455,7 +458,13 @@ func (m *Rewinds) publishRewound(ctx context.Context, sessionID string) {
 	if err != nil {
 		return
 	}
-	lastMessage, _ := m.transcriptStore.LastTurnMessageContent(ctx, sessionID)
+	lastMessage, err := m.transcriptStore.LastTurnMessageContent(ctx, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "read last turn message content after rewind failed; publishing without preview", "session_id", sessionID, "error", err)
+		lastMessage = ""
+	}
 	m.events.PublishSession(ctx, sess.ProjectID, sessionID,
 		sess.Status, lastMessage)
+	// The rows below a removed turn also carried worker results the board shows.
+	m.events.PublishBoard(ctx, sess.ProjectID, sessionID)
 }

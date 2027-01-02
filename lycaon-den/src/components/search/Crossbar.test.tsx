@@ -519,6 +519,205 @@ describe("Crossbar", () => {
     expect(closedWhenHandlerRan).toBe(true);
   });
 
+  it("refuses to submit an open command form after the contribution frame changes until reopened", async () => {
+    const baseCommand = {
+      id: "acme/issues:create",
+      provider: "acme/issues",
+      title: "Create issue",
+      category: "Issues",
+      icon: "tool",
+      executor: "host" as const,
+      invocation: "project" as const,
+      action_kind: "mcp_tool" as const,
+      result_treatment: "discard" as const,
+      input: [{ id: "title", title: "Title", type: "string" as const, required: true }],
+    };
+    const updatedCommand = {
+      ...baseCommand,
+      title: "Create issue v2",
+    };
+    const makeFrame = (revision: string, command: typeof baseCommand) => ({
+      frame_revision: revision,
+      commands: [command],
+      menus: [],
+      keybindings: [],
+      binding_defaults: [],
+      editor_actions: [],
+      themes: [],
+      configuration: [],
+      requirements: [],
+      search_sources: [],
+      operations: [],
+      notes: [],
+    });
+    const invokeProjectCommand = vi.fn(async () => ({
+      status: "completed" as const,
+      frame_revision: "frame-2",
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ invokeProjectCommand }));
+    seedContributionFrameForTest(makeFrame("frame-1", baseCommand));
+
+    render(() => (
+      <Crossbar
+        open
+        initialMode="actions"
+        originProjectId="p1"
+        contributionActions={crossbarCommands()}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(await screen.findByText("Create issue"));
+    flush();
+    fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Bug report" } });
+    flush();
+
+    // Extension reloads with a new frame revision for the same command id.
+    seedContributionFrameForTest(makeFrame("frame-2", updatedCommand));
+    flush();
+
+    fireEvent.click(screen.getByTestId("contribution-command-run"));
+    flush();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Returning to the list and reopening picks up the updated command and revision.
+    fireEvent.click(screen.getByTestId("contribution-command-back"));
+    flush();
+    fireEvent.click(await screen.findByText("Create issue v2"));
+    flush();
+    fireEvent.input(screen.getByLabelText("Title *"), { target: { value: "Bug report v2" } });
+    flush();
+    fireEvent.click(screen.getByTestId("contribution-command-run"));
+    flush();
+
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      baseCommand.id,
+      expect.objectContaining({
+        frame_revision: "frame-2",
+        args: { title: "Bug report v2" },
+      }),
+    );
+  });
+
+  it("refuses activating a source search result shown under an older contribution frame", async () => {
+    const makeFrame = (revision: string, commandTitle: string) => ({
+      frame_revision: revision,
+      commands: [{
+        id: "acme/issues:open",
+        provider: "acme/issues",
+        title: commandTitle,
+        category: "Issues",
+        icon: "tool",
+        executor: "host" as const,
+        invocation: "project" as const,
+        action_kind: "mcp_tool" as const,
+        result_treatment: "discard" as const,
+        input: [{ id: "issue_id", title: "Issue ID", type: "string" as const, required: true }],
+      }],
+      menus: [],
+      keybindings: [],
+      binding_defaults: [],
+      editor_actions: [],
+      themes: [],
+      configuration: [],
+      requirements: [],
+      search_sources: [{
+        id: "acme/issues:search",
+        provider: "acme/issues",
+        label: "Issues",
+        prefix: "issues",
+        requirement: "acme/issues:mcp",
+        tool: "search_issues",
+        min_query_length: 2,
+        max_results: 10,
+        ready: true,
+        activation_command: "acme/issues:open",
+      }],
+      operations: [],
+      notes: [],
+    });
+
+    let resolveSecond!: (value: {
+      frame_revision: string;
+      results: Array<{ id: string; title: string; arguments: Record<string, unknown> }>;
+    }) => void;
+    const secondSearch = new Promise<{
+      frame_revision: string;
+      results: Array<{ id: string; title: string; arguments: Record<string, unknown> }>;
+    }>((resolve) => {
+      resolveSecond = resolve;
+    });
+    const searchContributionSource = vi.fn()
+      .mockResolvedValueOnce({
+        frame_revision: "frame-1",
+        results: [{ id: "res-1", title: "Old issue row", arguments: { issue_id: "I-1" } }],
+      })
+      .mockReturnValueOnce(secondSearch);
+    const invokeProjectCommand = vi.fn(async () => ({
+      status: "completed" as const,
+      frame_revision: "frame-2",
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(
+      stubClient({ searchContributionSource, invokeProjectCommand }),
+    );
+    seedContributionFrameForTest(makeFrame("frame-1", "Open issue v1"));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={crossbarCommands()}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "issues:bug" } });
+    const oldRow = await screen.findByText("Old issue row");
+
+    // Extension reloads with a new frame revision keeping the same command id.
+    seedContributionFrameForTest(makeFrame("frame-2", "Open issue v2"));
+    flush();
+
+    fireEvent.click(oldRow);
+    invokeCommand("list.confirm");
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+
+    // Once search results refresh under frame-2, activating the fresh row runs frame-2.
+    await waitFor(() => expect(searchContributionSource).toHaveBeenCalledTimes(2));
+    resolveSecond({
+      frame_revision: "frame-2",
+      results: [{ id: "res-2", title: "Fresh issue row", arguments: { issue_id: "I-2" } }],
+    });
+    const freshRow = await screen.findByText("Fresh issue row");
+    // The Enter on the old row chose nothing in the new list.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+    fireEvent.click(freshRow);
+    flush();
+
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({
+        frame_revision: "frame-2",
+        args: { issue_id: "I-2" },
+      }),
+    );
+  });
+
   it("cycles modes via mode pills", () => {
     render(() => (
       <Crossbar
@@ -1030,8 +1229,10 @@ describe("Crossbar", () => {
 });
 
 describe("source lane keyboard", () => {
-  it("Enter activates the highlighted source result instead of escalating", async () => {
+  it("Enter runs the highlighted source result once, with its own arguments, instead of escalating", async () => {
     const onEscalate = vi.fn();
+    const onClose = vi.fn();
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source" }));
     const activation: ContributionCommand = {
       id: "acme/issues:open",
       provider: "acme/issues",
@@ -1067,6 +1268,7 @@ describe("source lane keyboard", () => {
           { id: "I-2", title: "Fix bug", arguments: { "issue-id": "I-2" } },
         ],
       })),
+      invokeProjectCommand,
       resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
     }));
 
@@ -1075,7 +1277,7 @@ describe("source lane keyboard", () => {
         open
         originProjectId="p1"
         contributionActions={{ phase: "ready", commands: [activation] }}
-        onClose={vi.fn()}
+        onClose={onClose}
         onEscalate={onEscalate}
         onNavigateHit={vi.fn()}
       />
@@ -1091,8 +1293,193 @@ describe("source lane keyboard", () => {
       expect(rows[1]?.classList.contains("den-crossbar__row--active")).toBe(true);
     });
     invokeCommand("list.confirm");
-    await screen.findByTestId("contribution-command-flow");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(invokeProjectCommand.mock.calls).toEqual([
+      ["p1", "acme/issues:open", expect.objectContaining({ frame_revision: "frame-source", args: { "issue-id": "I-2" } })],
+    ]);
     expect(onEscalate).not.toHaveBeenCalled();
+  });
+
+  it("runs a waiting Enter for its own source query only", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      category: "Issues",
+      icon: "tool",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame = (revision: string): ContributionFrameResponse => ({
+      frame_revision: revision,
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    });
+    seedContributionFrameForTest(frame("frame-1"));
+
+    const answers: Array<() => void> = [];
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-2" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string; frame_revision: string }) =>
+      new Promise((resolve) => {
+        const id = `${body.query} ${body.frame_revision}`;
+        answers.push(() => resolve({
+          frame_revision: body.frame_revision,
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id, title: id, arguments: { "issue-id": id } }],
+        }));
+      }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      invokeProjectCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+    const input = screen.getByTestId("crossbar-input");
+    const typeAndConfirm = async (query: string) => {
+      const asked = answers.length;
+      fireEvent.input(input, { target: { value: `issues: ${query}` } });
+      invokeCommand("list.confirm");
+      await waitFor(() => expect(answers).toHaveLength(asked + 1));
+    };
+    const settledWithoutRun = async (row: string) => {
+      await screen.findByText(row);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(invokeProjectCommand).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    };
+
+    // The extension reloads while Enter waits for the first results.
+    await typeAndConfirm("aa");
+    seedContributionFrameForTest(frame("frame-2"));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]?.();
+    await settledWithoutRun("aa frame-2");
+
+    // Enter over the rows of the previous query chooses neither them nor their successors.
+    await typeAndConfirm("bb");
+    answers[2]?.();
+    await settledWithoutRun("bb frame-2");
+
+    // With no row on screen, Enter waits for the first row of the query it was pressed for.
+    fireEvent.input(input, { target: { value: "" } });
+    await waitFor(() => expect(screen.queryByText("bb frame-2")).toBeNull());
+    await typeAndConfirm("cc");
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+    answers[3]?.();
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({ frame_revision: "frame-2", args: { "issue-id": "cc frame-2" } }),
+    );
+  });
+
+  it("ignores clicks on stale source results while a newer source query is pending", async () => {
+    const activation: ContributionCommand = {
+      id: "acme/issues:open",
+      provider: "acme/issues",
+      title: "Open issue",
+      icon: "issue",
+      executor: "host",
+      invocation: "project",
+      action_kind: "mcp_tool",
+      result_treatment: "discard",
+      input: [{ id: "issue-id", title: "Issue", type: "string", required: true }],
+    };
+    const frame: ContributionFrameResponse = {
+      frame_revision: "frame-source-click",
+      commands: [activation],
+      menus: [], keybindings: [], binding_defaults: [], editor_actions: [], themes: [],
+      configuration: [], requirements: [], operations: [], notes: [],
+      search_sources: [{
+        id: "acme/issues:search", provider: "acme/issues", label: "Issues", prefix: "issues",
+        requirement: "acme/issues:tracker", tool: "search", min_query_length: 2,
+        max_results: 20, ready: true, activation_command: activation.id,
+      }],
+    };
+    seedContributionFrameForTest(frame);
+
+    let resolveB!: (value: { frame_revision: string; source_id: string; provider: string; results: Array<{ id: string; title: string; arguments: Record<string, string> }> }) => void;
+    const invokeProjectCommand = vi.fn(async () => ({ status: "completed" as const, frame_revision: "frame-source-click" }));
+    const searchContributionSource = vi.fn((_pid: string, _sourceId: string, body: { query: string }) => {
+      if (body.query === "aa") {
+        return Promise.resolve({
+          frame_revision: "frame-source-click",
+          source_id: "acme/issues:search",
+          provider: "tracker",
+          results: [{ id: "I-A", title: "Old result A", arguments: { "issue-id": "I-A" } }],
+        });
+      }
+      return new Promise((resolve) => { resolveB = resolve; });
+    });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search: vi.fn(async () => ({ hits: [] })),
+      searchContributionSource,
+      invokeProjectCommand,
+      resolveContributionChoices: vi.fn(async () => ({ choices: [] })),
+    }));
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="p1"
+        contributionActions={{ phase: "ready", commands: [activation] }}
+        onClose={vi.fn()}
+        onEscalate={vi.fn()}
+        onNavigateHit={vi.fn()}
+      />
+    ));
+
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "issues: aa" } });
+    const staleRow = await screen.findByText("Old result A");
+
+    // Edit the query to bb and immediately click the still-rendered row from aa.
+    fireEvent.input(input, { target: { value: "issues: bb" } });
+    fireEvent.click(staleRow);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId("contribution-command-flow")).toBeNull();
+    expect(invokeProjectCommand).not.toHaveBeenCalled();
+
+    // Once bb's results arrive, clicking the fresh row works normally.
+    await waitFor(() => expect(resolveB).toBeDefined());
+    resolveB({
+      frame_revision: "frame-source-click",
+      source_id: "acme/issues:search",
+      provider: "tracker",
+      results: [{ id: "I-B", title: "New result B", arguments: { "issue-id": "I-B" } }],
+    });
+    const freshRow = await screen.findByText("New result B");
+    fireEvent.click(freshRow);
+    await waitFor(() => expect(invokeProjectCommand).toHaveBeenCalledOnce());
+    expect(invokeProjectCommand).toHaveBeenCalledWith(
+      "p1",
+      "acme/issues:open",
+      expect.objectContaining({ args: { "issue-id": "I-B" } }),
+    );
   });
 });
 
@@ -1353,5 +1740,151 @@ describe("selection identity across async rows", () => {
       resetProjectFilesForTests();
       resetSourceSymbolsCacheForTests();
     }
+  });
+
+  it("distinguishes stale file revision and unmatched symbol filter from a file with no symbols", async () => {
+    const { openFilesBuffer, resetProjectFilesForTests } = await import("../../files/documents/project-files-buffer-lifecycle.ts");
+    const { applyFilesBufferLoad } = await import("../../files/documents/project-files-buffer-io.ts");
+    const { resetSourceSymbolsCacheForTests } = await import("../../files/source/source-symbols-cache.ts");
+    resetProjectFilesForTests();
+    resetSourceSymbolsCacheForTests();
+
+    const list = vi.fn()
+      .mockResolvedValueOnce({ sha256: "sha-disk-changed", symbols: [{ name: "fn", kind: "function", line: 1 }], truncated: false })
+      .mockResolvedValueOnce({ sha256: "sha-populated", symbols: [{ name: "alphaFn", kind: "function", line: 4 }], truncated: false });
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
+
+    const openFile = (pid: string, path: string, sha256: string) => {
+      const key = openFilesBuffer(pid, { rootId: "r1", rootLabel: "Repo", path, intent: "permanent" });
+      applyFilesBufferLoad(pid, key, {
+        file_id: `f-${pid}`, version_id: "", workspace_id: "ws", workspace_kind: "project",
+        path, content: "export function alphaFn() {}\n", sha256, encoding: "utf-8", writable: true,
+        over_limit: false, binary: false, size_bytes: 29,
+      });
+    };
+
+    try {
+      openFile("proj-ui-stale", "src/stale.ts", "sha-buffer-old");
+      openFile("proj-ui-filter", "src/filter.ts", "sha-populated");
+
+      const [pid, setPid] = createSignal<string | null>("proj-ui-stale");
+      render(() => (
+        <Crossbar
+          open
+          seed="@"
+          originProjectId={pid()}
+          contributionActions={{ phase: "ready", commands: [] }}
+          onClose={vi.fn()}
+          onEscalate={vi.fn()}
+          onNavigateHit={vi.fn()}
+        />
+      ));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("stale");
+      });
+      const staleText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(staleText).not.toBe("No symbols in this file");
+
+      setPid("proj-ui-filter");
+      const input = screen.getByTestId("crossbar-input");
+      fireEvent.input(input, { target: { value: "@zzzz-unmatched" } });
+      await waitFor(() => {
+        expect(screen.getByTestId("crossbar-hit-status").dataset.symbolStatus).toBe("ready");
+      });
+      const filterMissText = screen.getByTestId("crossbar-hit-status").textContent ?? "";
+      expect(filterMissText).not.toBe("No symbols in this file");
+      expect(filterMissText).not.toBe(staleText);
+    } finally {
+      resetProjectFilesForTests();
+      resetSourceSymbolsCacheForTests();
+    }
+  });
+
+  it("opens full search when pressing Enter on the full-search row after a failed search", async () => {
+    const search = vi.fn()
+      .mockResolvedValueOnce({
+        hits: [
+          {
+            hit_id: "h-first",
+            hit_kind: "code",
+            source: "code",
+            project_id: "proj-1",
+            root_id: "r1",
+            path: "src/first.ts",
+            line: 1,
+            title: "first.ts",
+            context: "export const first = 1;",
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("search unavailable"));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ search }));
+
+    const onClose = vi.fn();
+    const onEscalate = vi.fn();
+    const onNavigateHit = vi.fn();
+
+    render(() => (
+      <Crossbar
+        open
+        originProjectId="proj-1"
+        contributionActions={{ phase: "ready", commands: [] }}
+        onClose={onClose}
+        onEscalate={onEscalate}
+        onNavigateHit={onNavigateHit}
+      />
+    ));
+
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "first" } });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("crossbar-hit").length).toBeGreaterThan(0);
+    });
+
+    fireEvent.input(input, { target: { value: "broken" } });
+    await waitFor(() => {
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(screen.queryAllByTestId("crossbar-hit")).toHaveLength(0);
+    });
+
+    const escalateRow = screen.getByTestId("crossbar-escalate");
+    expect(escalateRow.classList.contains("den-crossbar__row--active")).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    flush();
+
+    expect(onNavigateHit).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onEscalate).toHaveBeenCalledWith({
+      query: "broken",
+      originProjectId: "proj-1",
+      mode: "everything",
+    });
+  });
+
+  it("opens the active file with Enter when the content search failed", async () => {
+    const search = vi.fn().mockRejectedValue(new Error("search unavailable"));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search,
+      searchProjectSource: vi.fn(async () => ({
+        state: "ready" as const, revision: 1, refreshing: false, coverage: [],
+        matches: [{ root_id: "r", path: "src/Model.ts", highlights: [] }],
+      })),
+    }));
+    vi.mocked(openSourceLocation).mockClear();
+    render(() => <Crossbar open originProjectId="p1" contributionActions={{ phase: "ready", commands: [] }}
+      onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "Model" } });
+    await screen.findByText("Search could not finish. Try again.");
+    const file = await screen.findByTestId("crossbar-inventory-file");
+    expect(file.classList.contains("den-crossbar__row--active")).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "p1", rootId: "r", path: "src/Model.ts",
+    })));
   });
 });

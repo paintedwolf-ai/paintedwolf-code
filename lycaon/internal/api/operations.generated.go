@@ -53,6 +53,7 @@ var (
 	operationCancelLocalModelTransfer           = generatedOperation{ID: "cancelLocalModelTransfer", Method: "POST", Path: "/v1/providers/{provider_id}/local-model/cancel", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationCancelMcpOAuth                     = generatedOperation{ID: "cancelMcpOAuth", Method: "POST", Path: "/v1/mcp/providers/{provider_id}/oauth/cancel", Params: []string{"provider_id"}}
 	operationCancelProjectPromotion             = generatedOperation{ID: "cancelProjectPromotion", Method: "DELETE", Path: "/v1/projects/{id}/promotion", Params: []string{"id"}, RecordsPersonAction: true}
+	operationCancelProjectRemoval               = generatedOperation{ID: "cancelProjectRemoval", Method: "DELETE", Path: "/v1/projects/{id}/removals/{operation_id}", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
 	operationCancelSourceOperation              = generatedOperation{ID: "cancelSourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/cancel", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
 	operationCancelWatch                        = generatedOperation{ID: "cancelWatch", Method: "POST", Path: "/v1/sessions/{id}/watches/{watch_handle}/cancel", Params: []string{"id", "watch_handle"}, RecordsPersonAction: true}
 	operationCancelWorker                       = generatedOperation{ID: "cancelWorker", Method: "POST", Path: "/v1/workers/{id}/cancel", Params: []string{"id"}, RecordsPersonAction: true}
@@ -101,6 +102,7 @@ var (
 	operationDeleteMcpProvider                  = generatedOperation{ID: "deleteMcpProvider", Method: "DELETE", Path: "/v1/mcp/providers/{provider_id}", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationDeleteProjectArtifact              = generatedOperation{ID: "deleteProjectArtifact", Method: "DELETE", Path: "/v1/projects/{id}/artifacts/{artifact_id}", Params: []string{"id", "artifact_id"}, RecordsPersonAction: true}
 	operationDeleteProjectFindingIgnore         = generatedOperation{ID: "deleteProjectFindingIgnore", Method: "DELETE", Path: "/v1/projects/{id}/findings/ignores/{entry_id}", Params: []string{"id", "entry_id"}, RecordsPersonAction: true}
+	operationDeleteProjectScanners              = generatedOperation{ID: "deleteProjectScanners", Method: "DELETE", Path: "/v1/projects/{id}/scanners", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteProjectSecretIgnore          = generatedOperation{ID: "deleteProjectSecretIgnore", Method: "DELETE", Path: "/v1/projects/{id}/secret-ignores/{entry_id}", Params: []string{"id", "entry_id"}, RecordsPersonAction: true}
 	operationDeleteProjectSource                = generatedOperation{ID: "deleteProjectSource", Method: "DELETE", Path: "/v1/projects/{id}/source", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteProjectSourcePin             = generatedOperation{ID: "deleteProjectSourcePin", Method: "DELETE", Path: "/v1/projects/{id}/source/pins/{pin_id}", Params: []string{"id", "pin_id"}, RecordsPersonAction: true}
@@ -357,6 +359,7 @@ var (
 	operationSearchSourceView                   = generatedOperation{ID: "searchSourceView", Method: "GET", Path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}/search", Params: []string{"id", "view_id", "presentation_id"}}
 	operationSelectLocalModel                   = generatedOperation{ID: "selectLocalModel", Method: "POST", Path: "/v1/providers/{provider_id}/local-model/select", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationSendPrompt                         = generatedOperation{ID: "sendPrompt", Method: "POST", Path: "/v1/sessions/{id}/prompts", Params: []string{"id"}, RecordsPersonAction: true, RateLimit: rateLimitPrompts}
+	operationSkipReviewPath                     = generatedOperation{ID: "skipReviewPath", Method: "POST", Path: "/v1/settings/review/skip-path", RecordsPersonAction: true}
 	operationStartFullScan                      = generatedOperation{ID: "startFullScan", Method: "POST", Path: "/v1/projects/{id}/scans", Params: []string{"id"}, RecordsPersonAction: true}
 	operationStartMcpOAuth                      = generatedOperation{ID: "startMcpOAuth", Method: "POST", Path: "/v1/mcp/providers/{provider_id}/oauth/start", Params: []string{"provider_id"}}
 	operationStartWorkflowRun                   = generatedOperation{ID: "startWorkflowRun", Method: "POST", Path: "/v1/sessions/{id}/workflow-runs", Params: []string{"id"}, RecordsPersonAction: true}
@@ -429,6 +432,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationCancelLocalModelTransfer,
 	operationCancelMcpOAuth,
 	operationCancelProjectPromotion,
+	operationCancelProjectRemoval,
 	operationCancelSourceOperation,
 	operationCancelWatch,
 	operationCancelWorker,
@@ -477,6 +481,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationDeleteMcpProvider,
 	operationDeleteProjectArtifact,
 	operationDeleteProjectFindingIgnore,
+	operationDeleteProjectScanners,
 	operationDeleteProjectSecretIgnore,
 	operationDeleteProjectSource,
 	operationDeleteProjectSourcePin,
@@ -733,6 +738,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationSearchSourceView,
 	operationSelectLocalModel,
 	operationSendPrompt,
+	operationSkipReviewPath,
 	operationStartFullScan,
 	operationStartMcpOAuth,
 	operationStartWorkflowRun,

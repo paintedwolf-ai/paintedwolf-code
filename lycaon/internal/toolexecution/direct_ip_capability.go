@@ -338,6 +338,13 @@ func (e *Capabilities) awaitDirectIPCapability(
 		Detection: detectionOf(approval),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
+		// With networking turned off the action stays contained, so no gate asks and no card can be built.
+		if primaryGate == "" && action.Execution.Contained.Egress == hitl.ContainedEgressDeny {
+			return &toolrejection.ToolReject{
+				Code: policycode.SandboxDirectIpDenied,
+				Data: map[string]any{"reason": "outbound networking is turned off for this action"},
+			}
+		}
 		reject := toolrejection.ApprovalPlanInvalid()
 		reject.Data = map[string]any{"reason": err.Error()}
 		return reject
@@ -394,9 +401,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 		return nil
 	}
 	switch final.Status {
-	case hitl.DecisionStatusPending:
+	case api.CheckpointStatusPending:
 		// A pending checkpoint has no terminal lifecycle event.
-	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
+	case api.CheckpointStatusRejected, api.CheckpointStatusApproved:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
 			SessionID:            action.Scope.SessionID,
@@ -405,7 +412,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceHuman,
 			DeclaredDestinations: declared,
 		})
-	case hitl.DecisionStatusExpired:
+	case api.CheckpointStatusExpired:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
 			SessionID:            action.Scope.SessionID,
@@ -414,7 +421,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceExpiry,
 			DeclaredDestinations: declared,
 		})
-	case hitl.DecisionStatusCanceled:
+	case api.CheckpointStatusCanceled:
 		source := authzledger.AuthorizationSourceUserStop
 		if final.ResolvedBy == authzledger.ResolvedByHostStop {
 			source = authzledger.AuthorizationSourceHostStop

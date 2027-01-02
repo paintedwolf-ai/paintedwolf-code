@@ -122,3 +122,40 @@ func TestProjectObligationsSatisfyOmitsRosterClauseWithoutExtras(t *testing.T) {
 		t.Fatalf("satisfy must keep the reviewer instruction: %v", rows[0].Satisfy)
 	}
 }
+
+func TestFanoutPlannedAsksForThreatModelOnlyWhenRequired(t *testing.T) {
+	catalog, err := feedback.LoadGateFeedbackCatalog()
+	testutil.FailErr(t, "LoadGateFeedbackCatalog", err)
+
+	plainCtx := feedback.GateFeedbackContext(feedback.WorkflowEvaluationContext{
+		AdvanceWhenGateMet: "coordinator",
+	}, nil)
+	plainRendered, err := catalog.RenderGateFeedback(t.Context(), "fanout_planned", plainCtx)
+	testutil.FailErr(t, "RenderGateFeedback without threat model", err)
+	if strings.Contains(strings.ToLower(plainRendered), "threat model") {
+		t.Fatalf("fanout_planned must not ask for a threat model when not required:\n%s", plainRendered)
+	}
+
+	plainRows := catalog.ProjectObligations(t.Context(), []string{"fanout_planned"}, "coordinator", nil)
+	if len(plainRows) != 1 {
+		t.Fatalf("rows = %d want 1", len(plainRows))
+	}
+	if strings.Contains(strings.ToLower(strings.Join(plainRows[0].Satisfy, " ")), "threat model") {
+		t.Fatalf("satisfy_coordinator must not ask for a threat model when not required: %v", plainRows[0].Satisfy)
+	}
+
+	reqExtras := map[string]any{"require_threat_model": true}
+	reqCtx := feedback.GateFeedbackContext(feedback.WorkflowEvaluationContext{
+		AdvanceWhenGateMet: "coordinator",
+	}, reqExtras)
+	reqRendered, err := catalog.RenderGateFeedback(t.Context(), "fanout_planned", reqCtx)
+	testutil.FailErr(t, "RenderGateFeedback with threat model", err)
+	if !strings.Contains(strings.ToLower(reqRendered), "threat model") {
+		t.Fatalf("fanout_planned must ask for a threat model when required:\n%s", reqRendered)
+	}
+
+	reqRows := catalog.ProjectObligations(t.Context(), []string{"fanout_planned"}, "coordinator", reqExtras)
+	if len(reqRows) != 1 || !strings.Contains(strings.ToLower(strings.Join(reqRows[0].Satisfy, " ")), "threat model") {
+		t.Fatalf("satisfy_coordinator must ask for a threat model when required: %+v", reqRows)
+	}
+}

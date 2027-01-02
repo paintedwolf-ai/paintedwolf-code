@@ -259,3 +259,24 @@ func workerHandlesFromConditions(conditions []awaitstore.Condition) []string {
 	}
 	return normalizeProcessHandles(handles)
 }
+
+func cloneConditions(conditions []awaitstore.Condition) []awaitstore.Condition {
+	if len(conditions) == 0 {
+		return nil
+	}
+	out := make([]awaitstore.Condition, len(conditions))
+	for i, c := range conditions {
+		c.Handles = append([]string(nil), c.Handles...)
+		out[i] = c
+	}
+	return out
+}
+
+func hasUnscopedProcessCondition(conditions []awaitstore.Condition) bool {
+	for _, c := range conditions {
+		if c.Kind == string(WaitTriggerProcessDone) && len(c.Handles) == 0 {
+			return true
+		}
+	}
+	return false
+}

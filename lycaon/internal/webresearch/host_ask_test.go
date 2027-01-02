@@ -94,7 +94,7 @@ func TestDoProviderHTTPHostAskSurvivesShortTimeout(t *testing.T) {
 }
 
 func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
-
+	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -103,6 +103,7 @@ func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
 	var canceled atomic.Bool
 	tasks := []fanTask{
 		{run: func() providerOutcome {
+			entered <- struct{}{}
 			select {
 			case <-release:
 				return providerOutcome{hits: []WebHit{{URL: "https://example.com/a"}}}
@@ -112,6 +113,7 @@ func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
 			}
 		}},
 		{run: func() providerOutcome {
+			entered <- struct{}{}
 			select {
 			case <-release:
 				return providerOutcome{hits: []WebHit{{URL: "https://example.com/b"}}}
@@ -126,7 +128,16 @@ func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
 	go func() {
 		done <- runProviderTasks(ctx, cancel, tasks, 10)
 	}()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 
+	testutil.Receive(t, "first provider task entered", entered)
+	testutil.Receive(t, "second provider task entered", entered)
 	if fanOutZeroHitExpired(ctx, time.Hour) {
 		t.Fatal("host-ask attribution must disable the zero-hit cancellation cap")
 	}
@@ -134,13 +145,12 @@ func TestRunProviderTasksSkipsEarlyCancelDuringHostAsk(t *testing.T) {
 		t.Fatal("fan-out canceled providers while host-ask attribution was active")
 	}
 	close(release)
-	select {
-	case outs := <-done:
-		if len(outs) != 2 {
-			t.Fatalf("outcomes = %d", len(outs))
-		}
-	case <-t.Context().Done():
-		t.Fatal("runProviderTasks hung")
+	outs := testutil.Receive(t, "runProviderTasks completed", done)
+	if len(outs) != 2 || len(outs[0].hits) != 1 || len(outs[1].hits) != 1 {
+		t.Fatalf("outcomes = %+v, want 2 outcomes with 1 hit each", outs)
+	}
+	if canceled.Load() {
+		t.Fatal("fan-out canceled providers before release")
 	}
 }
 

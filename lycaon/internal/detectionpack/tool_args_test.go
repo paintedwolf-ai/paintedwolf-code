@@ -2,6 +2,7 @@ package detectionpack
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,19 +46,57 @@ func TestProjectToolArgsDropsOversizeValues(t *testing.T) {
 
 func TestProjectToolArgsBounded(t *testing.T) {
 	t.Parallel()
-	args := make(map[string]any, maxToolArgs*2)
-	for i := range maxToolArgs * 2 {
-		args[fmt.Sprintf("key%02d", i)] = "value"
+	total := maxToolArgs * 2
+	args := make(map[string]any, total)
+	eligible := make(map[string]bool, total)
+	for i := range total {
+		k := fmt.Sprintf("key%02d", i)
+		v := fmt.Sprintf("val%02d", i)
+		args[k] = v
+		eligible[k+"="+v] = true
 	}
-	if got := projectToolArgs(args); len(got) > maxToolArgs {
-		t.Fatalf("len = %d, want <= %d", len(got), maxToolArgs)
+	got := projectToolArgs(args)
+	if len(got) != maxToolArgs {
+		t.Fatalf("len = %d, want %d", len(got), maxToolArgs)
+	}
+	seen := make(map[string]bool, len(got))
+	for _, entry := range got {
+		if !eligible[entry] {
+			t.Fatalf("unexpected projected entry %q", entry)
+		}
+		if seen[entry] {
+			t.Fatalf("duplicate projected entry %q", entry)
+		}
+		seen[entry] = true
+	}
+
+	reversed := make(map[string]any, total)
+	for i := total - 1; i >= 0; i-- {
+		reversed[fmt.Sprintf("key%02d", i)] = fmt.Sprintf("val%02d", i)
+	}
+	if gotReversed := projectToolArgs(reversed); !slices.Equal(got, gotReversed) {
+		t.Fatalf("projection varied by insertion order: %v vs %v", got, gotReversed)
 	}
 }
 
 func TestProjectToolArgsDepthBounded(t *testing.T) {
 	t.Parallel()
-	deep := map[string]any{"a": map[string]any{"b": map[string]any{"c": map[string]any{"d": "buried"}}}}
-	for _, entry := range projectToolArgs(deep) {
+	deep := map[string]any{
+		"shallow": "top",
+		"a": map[string]any{
+			"keep": "visible",
+			"b": map[string]any{
+				"at_cap": "ok",
+				"c":      map[string]any{"d": "buried"},
+			},
+		},
+	}
+	got := projectToolArgs(deep)
+	want := []string{"a.b.at_cap=ok", "a.keep=visible", "shallow=top"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("projectToolArgs(deep) = %v, want %v", got, want)
+	}
+	for _, entry := range got {
 		if strings.Contains(entry, "buried") {
 			t.Fatalf("value past the depth cap projected: %q", entry)
 		}

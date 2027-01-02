@@ -139,6 +139,12 @@ func allocateMigratedRootVariable(label string, occupied map[string]struct{}) st
 	if free(base) {
 		return base
 	}
+	if isReservedMigratedRootVariable(base + "_2") {
+		base = "folder_" + base
+		if free(base) {
+			return base
+		}
+	}
 	for i := 2; ; i++ {
 		candidate := base + "_" + strconv.Itoa(i)
 		if free(candidate) {

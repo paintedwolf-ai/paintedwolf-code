@@ -30,8 +30,8 @@ func (l *LifecycleService) PrepareRetarget(ctx context.Context, p *project.Proje
 	now := time.Now().UTC()
 	intent := &retargetRecord{
 		ID: uuid.NewString(), SourceOperationID: plan.OperationID, ProjectID: p.ID, BranchID: p.BranchForRoot(plan.RootID), RootID: plan.RootID,
-		FromPath: filepath.ToSlash(strings.TrimSpace(plan.From)),
-		ToPath:   filepath.ToSlash(strings.TrimSpace(plan.To)),
+		FromPath: filepath.ToSlash(plan.From),
+		ToPath:   filepath.ToSlash(plan.To),
 	}
 	if rootPath(p, plan.RootID) == "" {
 		return "", ErrRootDetached
@@ -104,11 +104,16 @@ func (r externalReconciler) retargetIntent(ctx context.Context, id string) (*ret
 	return &intent, nil
 }
 
+// pathMatchesOrUnderSQL matches a path equal to or strictly inside a folder
+// using SQLite character lengths so non-ASCII folder names match consistently
+// across immediate and recovered retarget queries.
+const pathMatchesOrUnderSQL = `(path = ? OR substr(path, 1, length(?) + 1) = ? || '/')`
+
 func (r externalReconciler) retargetDocumentsLocked(ctx context.Context, intent *retargetRecord) error {
 	s := r.s
-	rows, err := s.store.db.QueryContext(ctx, `SELECT id, path, revision FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND (path=? OR substr(path, 1, ?) = ?) ORDER BY length(path) DESC`,
+	rows, err := s.store.db.QueryContext(ctx, `SELECT id, path, revision FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND `+pathMatchesOrUnderSQL+` ORDER BY length(path) DESC`,
 		intent.ProjectID, intent.BranchID, intent.RootID,
-		intent.FromPath, len(intent.FromPath)+1, intent.FromPath+"/")
+		intent.FromPath, intent.FromPath, intent.FromPath)
 	if err != nil {
 		return err
 	}

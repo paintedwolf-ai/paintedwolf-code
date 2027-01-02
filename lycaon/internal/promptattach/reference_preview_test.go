@@ -49,6 +49,33 @@ func TestExternalReferenceSelectionStreamsToRequestedLines(t *testing.T) {
 	}
 }
 
+func TestSelectedReferencePreviewPreservesBlankFirstLineAndExactFitLookahead(t *testing.T) {
+	// Blank first line in the selected range must not be dropped.
+	blankFence := selectedReferencePreview(strings.NewReader("header\n\nsecond\nthird\n"), "notes.txt", "text/plain", "hint", 2, 3, 100)
+	if !strings.Contains(blankFence, "hint\n\nsecond") {
+		t.Fatalf("blank first line dropped: %q", blankFence)
+	}
+	if strings.Contains(blankFence, `truncated="true"`) {
+		t.Fatalf("complete selection marked truncated: %q", blankFence)
+	}
+
+	// Exact allowance fit followed by a very long next line must still show the preview,
+	// mark truncation as "more follows", and never invent a total byte count.
+	nextLong := strings.Repeat("z", 500)
+	src := "abcdef\n" + nextLong + "\n"
+	// hint (4) + '\n' (1) + "abcdef" (6) == 11
+	exactFence := selectedReferencePreview(strings.NewReader(src), "notes.txt", "text/plain", "hint", 1, 2, 11)
+	if !strings.Contains(exactFence, "hint\nabcdef") {
+		t.Fatalf("exact-fit preview lost content when next line exceeded limit: %q", exactFence)
+	}
+	if !strings.Contains(exactFence, `truncated="true"`) || !strings.Contains(exactFence, "more follows") {
+		t.Fatalf("exact-fit preview with more lines missing truncation notice: %q", exactFence)
+	}
+	if strings.Contains(exactFence, " of ") {
+		t.Fatalf("unknown-total preview invented a byte ratio: %q", exactFence)
+	}
+}
+
 func TestExternalReferenceRejectsSpecialFile(t *testing.T) {
 	if !filepath.IsAbs(os.DevNull) {
 		return

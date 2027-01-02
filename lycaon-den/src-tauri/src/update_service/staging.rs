@@ -75,6 +75,16 @@ pub fn invalidate_confirmation() -> Result<(), UpdateError> {
     }
     Ok(())
 }
+pub fn invalidate_confirmation_for(release_id: &str) -> Result<(), UpdateError> {
+    let _lock = lock()?;
+    if let Some(mut staged) = read_ready_unlocked()? {
+        if staged.candidate.release_id == release_id && staged.offer_confirmed_at.is_some() {
+            staged.offer_confirmed_at = None;
+            write_ready(&staged)?;
+        }
+    }
+    Ok(())
+}
 pub fn read_ready() -> Result<Option<Staged>, UpdateError> {
     let _lock = lock()?;
     read_ready_unlocked()
@@ -272,22 +282,47 @@ pub fn clean_partials(candidate: &Candidate) -> Result<(), UpdateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
     #[test]
     fn released_ready_record_retains_its_prepared_path_and_confirmation() {
         let root = crate::test_support::TempDir::new("update-ready-migration");
         let target = root.join("App.app");
+        let target_digest = hex::encode(Sha256::digest(target.as_os_str().as_encoded_bytes()));
+        let expected_legacy_path = root.join(format!(
+            ".paintedwolf-update-{target_digest}-50f0fe52e0fd2930b2b5692bb5e4fe17fff809c1012d26facef9b6f95c628de6.app"
+        ));
+        let sentinel = expected_legacy_path.join("Contents").join("MacOS").join("sentinel");
+        fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+        fs::write(&sentinel, b"staged-v1-bundle").unwrap();
+
         let record: ReadyRecord =
             serde_json::from_str(include_str!("fixtures/ready-v1.json")).unwrap();
         let mut staged = record.convert(&target).unwrap();
         assert_eq!(staged.format_version, 2);
         assert_eq!(staged.offer_confirmed_at, Some(20));
+        assert_eq!(staged.prepared_bundle, expected_legacy_path);
         assert_eq!(
-            staged.prepared_bundle,
-            super::super::installer::legacy_prepared_path(&target, &staged.candidate).unwrap()
+            fs::read(staged.prepared_bundle.join("Contents").join("MacOS").join("sentinel"))
+                .unwrap(),
+            b"staged-v1-bundle"
         );
+
+        // Durable write and re-read retains the same prepared_bundle and confirmation state.
+        let persisted = root.join("ready.json");
+        fs::write(&persisted, serde_json::to_vec(&staged).unwrap()).unwrap();
+        let reloaded_disk: ReadyRecord =
+            serde_json::from_slice(&fs::read(&persisted).unwrap()).unwrap();
+        let converted = reloaded_disk.convert(&target).unwrap();
+        assert_eq!(converted.prepared_bundle, expected_legacy_path);
+        assert_eq!(converted.offer_confirmed_at, Some(20));
+
         staged.offer_confirmed_at = None;
-        let reloaded: ReadyRecord =
-            serde_json::from_value(serde_json::to_value(staged).unwrap()).unwrap();
-        assert_eq!(reloaded.convert(&target).unwrap().offer_confirmed_at, None);
+        fs::write(&persisted, serde_json::to_vec(&staged).unwrap()).unwrap();
+        let reloaded_unconfirmed: ReadyRecord =
+            serde_json::from_slice(&fs::read(&persisted).unwrap()).unwrap();
+        let converted_unconfirmed = reloaded_unconfirmed.convert(&target).unwrap();
+        assert_eq!(converted_unconfirmed.prepared_bundle, expected_legacy_path);
+        assert_eq!(converted_unconfirmed.offer_confirmed_at, None);
     }
 }

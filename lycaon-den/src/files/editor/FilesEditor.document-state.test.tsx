@@ -1,6 +1,11 @@
 import { assertNamedControl } from "../../test/controls.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { CODE_SCAN_STATUS, SOURCE_CONTENT_AVAILABILITY, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
+import { createFileRestoration } from "../history/file-restoration-commands.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import {
   setupFilesEditorTests,
+  writeClipboardText,
 } from "./files-editor-test-harness.ts";
 
 import "../../test/document-outbox-fixture.ts";
@@ -40,6 +45,7 @@ import {
   projectFilesState,
   type FileBuffer,
 } from "../documents/files-buffer-state.ts";
+import { createFileDocumentCommands } from "../documents/file-document-commands.ts";
 
 describe("FilesEditor", () => {
   afterEach(() => registerNoticePublisher(null));
@@ -417,7 +423,7 @@ describe("bars above the editor", () => {
     expect(saveAs).toHaveBeenCalledOnce();
   });
 
-  it("renders read-only worker banner and omits replace/version controls for worker files", () => {
+  it("renders read-only worker banner and omits replace/version controls for worker files", async () => {
     const key = openFilesBuffer(PROJECT, {
       rootId: "r1",
       rootLabel: "repo",
@@ -463,7 +469,200 @@ describe("bars above the editor", () => {
     fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
     expect(onOpenCurrent).toHaveBeenCalledOnce();
     // Clicking the toolbar copy button exercises worker Copy path in FilesEditorChrome.
-    const copyBtn = screen.queryByTestId("files-editor-copy-toolbar");
-    if (copyBtn) fireEvent.click(copyBtn);
+    writeClipboardText.mockClear();
+    expect(screen.queryByTestId("file-version-trigger")).toBeNull();
+    expect(document.querySelectorAll("[data-state-action]")).toHaveLength(0);
+    const copyBtn = screen.getByTestId("files-editor-copy");
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeClipboardText).toHaveBeenCalledTimes(1));
+    expect(writeClipboardText).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+  });
+
+  it("shows a truncated findings notice in the editor when scan findings are incomplete", async () => {
+    const buffer = loadedBuffer({ sha256: "sha-trunc-1" });
+    const client = stubClient({
+      listProjectSourceSymbols: vi.fn(async () => ({ sha256: "sha-trunc-1", symbols: [] })),
+      getProjectSourceAttribution: vi.fn(async () => ({
+        head_sha256: "sha-trunc-1",
+        intervals: [],
+      })),
+      listCodeScans: vi.fn(async () => ({
+        scans: [{ id: "scan-trunc-1", status: CODE_SCAN_STATUS.COMPLETE }],
+      })),
+      queryCodeScan: vi.fn(async (_projectId: string, _scanId: string, opts?: { cursor?: string }) => {
+        if (!opts?.cursor) {
+          return {
+            findings: [
+              {
+                fingerprints: { primary: "fp-1" },
+                level: "high" as const,
+                message: "finding one",
+                rule_id: "rule-1",
+                tool: { driver_id: "driver-1", name: "scanner" },
+                locations: [{ path: buffer.path, start_line: 1, end_line: 1 }],
+              },
+            ],
+            next_cursor: "page-2",
+          };
+        }
+        throw new Error("page 2 failed");
+      }),
+    });
+
+    render(() => (
+      <FilesEditor
+        {...editorProps(buffer)}
+        client={client}
+      />
+    ));
+
+    await waitFor(() => {
+      const chip = screen.getByTestId("files-editor-findings-truncated-chip");
+      expect(chip.textContent).toBe("Findings truncated");
+    });
+  });
+
+  it("offers no restore and ignores deleted-file restore for a deleted file outside the project", async () => {
+    recordOutsideRoot(PROJECT, "outside-root");
+    try {
+      const outsideDeleted: FileBuffer = {
+        ...loadedBuffer({ path: "tmp/external.txt" }),
+        key: "outside-root:tmp/external.txt",
+        rootId: "outside-root",
+        fileId: "file-outside-1",
+        sourcePresent: false,
+        absent: false,
+        deleted: {
+          deleted_at: "2026-08-23T10:00:00Z",
+          previous: {
+            version_id: "ver-prev-outside",
+            state: SOURCE_VERSION_STATE.CONTENT,
+            availability: SOURCE_CONTENT_AVAILABILITY.AVAILABLE,
+            sha256: "sha-prev-outside",
+            size_bytes: 20,
+          },
+        },
+      };
+      const onRestoreDeleted = vi.fn();
+      const onRevertFile = vi.fn();
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(outsideDeleted)}
+          onRestoreDeleted={onRestoreDeleted}
+          onRevertFile={onRevertFile}
+        />
+      ));
+
+      expect(screen.getByTestId("file-deletion-document")).toBeTruthy();
+      expect(document.querySelector('[data-state-action="restore-deleted"]')).toBeNull();
+      expect(onRestoreDeleted).not.toHaveBeenCalled();
+
+      const restoreProjectSourceVersion = vi.fn();
+      const setRestoringVersion = vi.fn();
+      const commands = createFileRestoration({
+        projectId: () => PROJECT,
+        client: () => stubClient({ restoreProjectSourceVersion }),
+        sourceSessionId: () => undefined,
+        activeBuffer: () => outsideDeleted,
+        versionHistoryForBuffer: () => ({
+          status: "ready",
+          gitStatus: "ready",
+          current: { state: "absent" },
+          versions: [],
+          commits: [],
+          arrivals: [],
+          gitHistoryState: "available",
+          trackedSince: null,
+          nextVersionsCursor: null,
+          nextGitCursor: null,
+          loadingMore: false,
+        }),
+        restoringVersion: () => false,
+        setRestoringVersion,
+        setSaveError: vi.fn(),
+        returnToCurrent: vi.fn(),
+        reloadBuffer: vi.fn(),
+        refreshScopeMarks: vi.fn(async () => undefined),
+      });
+
+      await commands.runDeletedFileRestore(outsideDeleted, "ver-prev-outside");
+      expect(restoreProjectSourceVersion).not.toHaveBeenCalled();
+      expect(setRestoringVersion).not.toHaveBeenCalled();
+    } finally {
+      clearOutsideRoot(PROJECT);
+    }
+  });
+
+  it("does not offer make-editable or restore-version on an outside tab and makeBufferEditable is a no-op", () => {
+    recordOutsideRoot(PROJECT, "outside-root");
+    try {
+      const key = openFilesBuffer(PROJECT, {
+        rootId: "outside-root",
+        rootLabel: "Outside project",
+        path: "tmp/ro.txt",
+        fileId: "file-outside-ro",
+        intent: "permanent",
+      });
+      applyFilesBufferLoad(PROJECT, key, {
+        ...PROJECT_SOURCE_IDENTITY,
+        file_id: "file-outside-ro",
+        version_id: "v-1",
+        path: "tmp/ro.txt",
+        content: "locked\n",
+        over_limit: false,
+        writable: false,
+        binary: false,
+        size_bytes: 7,
+        sha256: "ro-sha",
+        encoding: "utf-8",
+      });
+      const buf = projectFilesState(PROJECT).byKey[key]!;
+      const { unmount } = render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          onMakeEditable={vi.fn()}
+        />
+      ));
+      expect(screen.queryByTestId("files-editor-make-editable")).toBeNull();
+      unmount();
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          version={{
+            versionId: "v-old",
+            fileId: "file-outside-ro",
+            rootId: "outside-root",
+            path: "tmp/ro.txt",
+            op: "write",
+            ts: "2026-08-23T10:00:00Z",
+            beforeAvailability: "available",
+            sha256: "old-sha",
+            sizeBytes: 5,
+            availability: "available",
+            source: { kind: "text", before: "old\n", after: "older\n" },
+          }}
+        />
+      ));
+      expect(screen.queryByTestId("files-editor-restore-version")).toBeNull();
+
+      const makeEditableSpy = vi.fn();
+      const setSaveError = vi.fn();
+      const docCommands = createFileDocumentCommands({
+        projectId: () => PROJECT,
+        client: () => stubClient({ makeProjectSourceEditable: makeEditableSpy }),
+        sourceSessionId: () => "session-1",
+        state: () => projectFilesState(PROJECT),
+        versionForBuffer: () => null,
+        refreshScopeMarks: async () => undefined,
+        setSaveError,
+      });
+      docCommands.makeBufferEditable(buf);
+      expect(makeEditableSpy).not.toHaveBeenCalled();
+      expect(setSaveError).not.toHaveBeenCalled();
+    } finally {
+      clearOutsideRoot(PROJECT);
+    }
   });
 });

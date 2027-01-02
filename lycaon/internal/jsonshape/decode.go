@@ -59,6 +59,9 @@ func Decode(data []byte, dst any) ([]Issue, error) {
 	if !json.Valid(data) {
 		return nil, ErrNotJSON
 	}
+	if strings.TrimSpace(string(data)) == "null" {
+		return nil, fmt.Errorf("%w: want %s", ErrWrongType, want(v.Elem().Type()))
+	}
 	var d decoder
 	if !d.value(json.RawMessage(data), v.Elem(), location{}) {
 		return nil, fmt.Errorf("%w: want %s", ErrWrongType, want(v.Elem().Type()))

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -108,7 +109,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	s.statements++
 	if s.statements > MaxStatements {
-		return fail(BudgetExceeded, "statement count exceeded")
+		return reached(hardening.BoundStatements, MaxStatements)
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
@@ -132,6 +133,10 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
+			var ref *admit.Refusal
+			if errors.As(err, &ref) && ref.NotAvailable != nil {
+				return s.wrapFailedDatabase(prepareError(toks, err), ref.Database)
+			}
 			return prepareError(toks, err)
 		}
 		return s.executePlan(ctx, p)
@@ -241,6 +246,7 @@ func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proo
 	}
 	if err != nil {
 		if cause := s.records.Failure(); cause != nil {
+			cause = s.wrapFailedDatabase(cause, s.records.FailureAlias())
 			return errors.Join(cause, err)
 		}
 		return err
@@ -256,6 +262,17 @@ func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proo
 		return err
 	}
 	return s.store.authorize(ctx, deps)
+}
+
+func (s *session) wrapFailedDatabase(err error, alias string) error {
+	if err == nil {
+		return nil
+	}
+	var target DatabaseTarget
+	if lease := s.store.leases[alias]; lease != nil {
+		target = DatabaseTarget{Records: lease.Records, RootID: lease.RootID}
+	}
+	return &failedDatabaseError{cause: err, target: target}
 }
 
 func recordReadColumns(policy admit.Policy, p *admit.Plan) map[string]map[string]bool {
@@ -377,7 +394,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		return nil
 	}
 	if len(b) > s.output.room() {
-		return fail(BudgetExceeded, "delivery limit exceeded")
+		return reached(hardening.BoundOutput, maxOutput)
 	}
 	if s.store.tx.dirty {
 		return s.hold(ctx, deps, b, mappings)

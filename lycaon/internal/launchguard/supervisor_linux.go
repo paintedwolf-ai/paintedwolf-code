@@ -295,7 +295,11 @@ func (s *brokerAgent) start(request launchbroker.Request, fds []int) {
 	}
 	s.mu.Unlock()
 	if err != nil {
-		launchbroker.SendEvent(channel, launchbroker.Event{Error: err.Error()})
+		event := launchbroker.Event{Error: err.Error()}
+		if errors.Is(err, errProgramNotFound) {
+			event.ErrorCode = launchbroker.ErrorCodeNotFound
+		}
+		launchbroker.SendEvent(channel, event)
 		_ = unix.Close(channel)
 		return
 	}

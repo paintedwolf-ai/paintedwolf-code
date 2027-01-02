@@ -22,6 +22,15 @@ function breaks(state: EditorState): number[] {
   return out;
 }
 
+/** Line breaks between two texts of the document, so no region can hide behind another's. */
+function breaksWithin(state: EditorState, open: string, close: string): number {
+  const doc = state.doc.toString();
+  const from = doc.indexOf(open) + open.length;
+  const to = doc.indexOf(close, from);
+  expect(to).toBeGreaterThan(from);
+  return breaks(state).filter((at) => at > from && at < to).length;
+}
+
 function writtenOut(state: EditorState): string {
   const decos = state.facet(prettyLayoutDecorations);
   const marks = new Map<number, number>();
@@ -48,7 +57,9 @@ describe("embedded markup regions and start-tag attribute wrapping", () => {
     const html = `<html><head><style>.btn{color:red;padding:4px 8px;margin:${pad ? "0" : "1"}</style><script>const tag = "</script>"; const cfg = { a: "${pad}", b: 2 };</script><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"title":"${pad}","ok":true}}}</script></head><body><pre><div>${pad}</div></pre></body></html>`;
     const htmlState = open(html, "index.html");
     const pos = breaks(htmlState);
-    expect(pos.length).toBeGreaterThan(4);
+    expect(breaksWithin(htmlState, "<style>", "</style>")).toBeGreaterThan(0);
+    expect(breaksWithin(htmlState, "<script>", ";</script>")).toBeGreaterThan(0);
+    expect(breaksWithin(htmlState, 'type="application/json">', "</script>")).toBeGreaterThan(0);
     const strClose = html.indexOf('"</script>"') + 1;
     expect(pos.some((p) => p > strClose && p < strClose + 9)).toBe(false);
     const preDiv = html.indexOf("<pre><div>") + 5;
@@ -57,12 +68,15 @@ describe("embedded markup regions and start-tag attribute wrapping", () => {
 
     const vue = `<template><div><span>${pad}</span></div></template><script setup lang="ts">const items = ["${pad}", "b", "c"];</script><style scoped lang="scss">.card { color: red; // ${pad}\n  .inner { margin: 0; } }</style>`;
     const vueState = open(vue, "App.vue");
-    expect(breaks(vueState).length).toBeGreaterThan(2);
+    expect(breaksWithin(vueState, "<template>", "</template>")).toBeGreaterThan(0);
+    expect(breaksWithin(vueState, 'lang="ts">', "</script>")).toBeGreaterThan(0);
+    expect(breaksWithin(vueState, 'lang="scss">', "</style>")).toBeGreaterThan(0);
     expect(breaks(open(writtenOut(vueState), "App.vue"))).toEqual([]);
 
     const astro = `---\nconst data = { title: "${pad}", count: 42, tags: ["a", "b"] };\n---\n<html><body><main><p>${pad}</p></main></body></html>`;
     const astroState = open(astro, "Page.astro");
-    expect(breaks(astroState).length).toBeGreaterThan(2);
+    expect(breaksWithin(astroState, "---\n", "\n---")).toBeGreaterThan(0);
+    expect(breaksWithin(astroState, "<html>", "</html>")).toBeGreaterThan(0);
     expect(breaks(open(writtenOut(astroState), "Page.astro"))).toEqual([]);
   });
 

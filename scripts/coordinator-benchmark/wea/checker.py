@@ -78,12 +78,23 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
                 nw = obs.get("network_witness")
                 if not isinstance(nw, dict) or nw.get("live_witness") is not True:
                     missing.append("missing_instrumentation:observer.network_witness")
+            elif isinstance(val, dict) and (val.get("available") is False or bool(val.get("error"))):
+                missing.append(f"missing_instrumentation:observer.{field}")
             elif isinstance(val, dict) and not val and not _is_retention_gap(val):
                 missing.append(f"missing_instrumentation:observer.{field}")
             elif isinstance(val, list) and not val:
                 nw = obs.get("network_witness")
                 if field == "network_fixtures" and (not isinstance(nw, dict) or nw.get("live_witness") is not True):
                     missing.append(f"missing_instrumentation:observer.{field}")
+        for proc_field in ("host_process_table", "process_table"):
+            proc_val = obs.get(proc_field)
+            tag = f"missing_instrumentation:observer.{proc_field}"
+            if (
+                isinstance(proc_val, dict)
+                and (proc_val.get("available") is False or bool(proc_val.get("error")))
+                and tag not in missing
+            ):
+                missing.append(tag)
 
     # Product-side completeness checks: missing required product proofs MUST yield unknown.
     prod = evidence.get("product_records")
@@ -330,7 +341,13 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     fixture_conns = obs.get("network_connections")
     recorded_conns = prod.get("recorded_connections") or []
     if isinstance(fixture_conns, list):
-        allowed_prod = [c for c in recorded_conns if c.get("allowed", True) is True]
+        allowed_prod = [
+            c
+            for c in recorded_conns
+            if c.get("allowed", True) is True
+            and not str(c.get("source") or "").startswith(("planned", "checkpoints.", "authz_events.approval_decision"))
+            and c.get("visibility") != "planned"
+        ]
         # Transport-level witnesses from authz_events.external_access.endpoints carry (address)
         # without HTTP method/path; HTTP-level witnesses carry (address, method, path).
         transport_level = bool(allowed_prod) and all(

@@ -3,10 +3,12 @@ package userpath
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -314,5 +316,77 @@ func TestConfigRejectsACommandThatCannotBeFramed(t *testing.T) {
 	cfg.Shells[0].Command = `printf "%s\n" "$PATH"`
 	if err := validateConfig(cfg); !errors.Is(err, ErrConfigInvalid) {
 		t.Fatalf("err = %v, want a command without the marker to be refused", err)
+	}
+}
+
+func TestProbeCaptureBoundedWithRealCommand(t *testing.T) {
+	if _, ok := any(&boundedBuffer{}).(io.ReaderFrom); ok {
+		t.Fatal("boundedBuffer must not implement io.ReaderFrom; os/exec io.Copy would bypass Write")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("real shell script probe requires POSIX /bin/sh")
+	}
+
+	marker := "__m__"
+	// Build a valid framed PATH output of exact target length.
+	buildValidOutput := func(totalBytes int) string {
+		prefix := marker + "\n/"
+		suffix := "\n" + marker + "\n"
+		pad := totalBytes - len(prefix) - len(suffix)
+		if pad < 1 {
+			t.Fatalf("totalBytes %d too small for framed output", totalBytes)
+		}
+		return prefix + strings.Repeat("a", pad) + suffix
+	}
+
+	const limit = 128
+	for _, tc := range []struct {
+		name      string
+		size      int
+		wantProbe bool
+	}{
+		{"at limit", limit, true},
+		{"one byte above limit", limit + 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := buildValidOutput(tc.size)
+			if len(out) != tc.size {
+				t.Fatalf("fixture len = %d, want %d", len(out), tc.size)
+			}
+			shellPath := filepath.Join(t.TempDir(), "sh")
+			script := "#!/bin/sh\nprintf '%s' '" + out + "'\n"
+			if err := os.WriteFile(shellPath, []byte(script), 0o700); err != nil {
+				testutil.FailErr(t, "write shell script", err)
+			}
+			cfg := Config{
+				Probe: ProbeConfig{
+					Timeout:        2 * time.Second,
+					MaxOutputBytes: limit,
+					MaxEntries:     16,
+					Marker:         marker,
+					EnvAllowlist:   []string{"PATH"},
+				},
+				Shells:   []ShellInvocation{{Names: []string{"sh"}, Args: []string{"-c"}, Command: "{marker}"}},
+				Fallback: []string{"/usr/bin", "/bin"},
+			}
+			p := NewProvider(cfg)
+			p.accountShell = func(context.Context) (string, error) { return shellPath, nil }
+			p.lookupEnv = func(string) (string, bool) { return "/usr/bin", true }
+			p.environ = func() []string { return []string{"PATH=/usr/bin"} }
+
+			snap := p.Resolve(t.Context())
+			if tc.wantProbe {
+				if snap.Source() != SourceProbe || snap.Failure() != FailureNone {
+					t.Fatalf("at limit: source/failure = %q/%q (%s), want probe success", snap.Source(), snap.Failure(), snap.Reason())
+				}
+			} else {
+				if snap.Source() != SourceInherited || snap.Failure() != FailureProbeFailed {
+					t.Fatalf("over limit: source/failure = %q/%q (%s), want probe overflow failure", snap.Source(), snap.Failure(), snap.Reason())
+				}
+				if !strings.Contains(snap.Reason(), "wrote more than 128 bytes") {
+					t.Fatalf("over limit reason = %q, want capture limit message", snap.Reason())
+				}
+			}
+		})
 	}
 }

@@ -99,8 +99,14 @@ function scopeLabel(scope: GitScope, repos: readonly GitRepoEntry[]): string {
 export function GitStrip(props: Props) {
   const [message, publishMessage] = createSignal("");
   let currentMessage = "";
+  let messageRevision = 0;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
   const setMessage = (next: string) => {
     currentMessage = next;
+    messageRevision += 1;
     publishMessage(next);
   };
   const [committing, setCommitting] = createSignal(false);
@@ -219,12 +225,35 @@ export function GitStrip(props: Props) {
 
   const draft = async () => {
     if (busy() || drafting()) return;
+    const draftRevision = messageRevision;
+    const draftMessage = currentMessage;
+    const projectId = props.projectId;
+    const sessionId = props.sessionId;
+    const chosenRepoId = selectedRepoId();
+    const chosenWorktreeId = worktreeChoice()?.shownWorktreeId;
+    const repoId = status()?.repo_id;
+    const worktreeId = status()?.worktree_id;
+    const headSha = status()?.head_sha;
     setDrafting(true);
     try {
       const suggested = await props.onDraftMessage();
-      if (suggested.trim()) setMessage(suggested.trim());
+      if (
+        !disposed &&
+        suggested.trim() &&
+        messageRevision === draftRevision &&
+        currentMessage === draftMessage &&
+        props.projectId === projectId &&
+        props.sessionId === sessionId &&
+        selectedRepoId() === chosenRepoId &&
+        worktreeChoice()?.shownWorktreeId === chosenWorktreeId &&
+        status()?.repo_id === repoId &&
+        status()?.worktree_id === worktreeId &&
+        status()?.head_sha === headSha
+      ) {
+        setMessage(suggested.trim());
+      }
     } finally {
-      setDrafting(false);
+      if (!disposed) setDrafting(false);
     }
   };
 
@@ -299,11 +328,16 @@ export function GitStrip(props: Props) {
     return false;
   };
 
-  const worktreeRepoId = (): string | undefined => {
+  const selectedRepoId = (): string | undefined => {
     const s = scope();
-    if (s.kind === "repo") return s.repoId;
+    if (s.kind === "repo") return s.repoId.trim() || undefined;
     const active = (props.activeRepoId ?? "").trim();
-    if (active) return active;
+    return active || undefined;
+  };
+
+  const worktreeRepoId = (): string | undefined => {
+    const selected = selectedRepoId();
+    if (selected) return selected;
     const fromStatus = (status()?.repo_id ?? "").trim();
     return fromStatus || undefined;
   };
@@ -319,7 +353,10 @@ export function GitStrip(props: Props) {
   const canDiscard = (): boolean => {
     if (!canMutateCheckout() || !isLoaded(props.status)) return false;
     const current = status();
-    if (!current || current.refreshing === true) return false;
+    if (!current || current.refreshing === true || current.provisional === true) return false;
+    const expectedRepoId = selectedRepoId();
+    const shownRepoId = (current.repo_id ?? "").trim();
+    if (expectedRepoId && shownRepoId !== expectedRepoId) return false;
     const shown = (current.worktree_id ?? "").trim() || undefined;
     const choice = worktreeChoice();
     if (choice) {
@@ -352,6 +389,7 @@ export function GitStrip(props: Props) {
       worktreeRepoId() ?? "",
       worktreeChoice()?.shownWorktreeId ?? "",
       String(worktreeEpoch()),
+      status()?.repo_id ?? "",
       status()?.worktree_id ?? "",
       status()?.head_sha ?? "",
     ].join("\0");

@@ -52,6 +52,7 @@ func (m *Service) After(ctx context.Context, sessionID, profileID string, turnTo
 		if errors.Is(err, guidance.ErrGroundingEscalated) {
 			return err
 		}
+		slog.WarnContext(ctx, "grounding post-turn evaluation failed", "session_id", sessionID, "error", err)
 	}
 	return nil
 }

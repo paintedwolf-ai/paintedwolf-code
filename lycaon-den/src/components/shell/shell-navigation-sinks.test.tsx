@@ -17,7 +17,7 @@ const seams = vi.hoisted(() => ({
   attachment: null as unknown as Parameters<typeof registerComposerAttachmentSink>[0],
   status: null as Parameters<typeof setStatusChipNavigationSink>[0], notice: null as Parameters<typeof setShellNoticeActionSinks>[0],
   detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
-  revealChicklet: vi.fn((_getContainer: () => HTMLElement | null, _target: unknown) => Promise.resolve(true)),
+  revealChicklet: vi.fn((_getContainer: () => HTMLElement | null, _target: unknown) => Promise.resolve("revealed" as const)),
 }));
 vi.mock("../../chat/transcript/presentation/transcript-reveal.ts", () => ({
   revealChicklet: (getContainer: () => HTMLElement | null, target: unknown) => seams.revealChicklet(getContainer, target),
@@ -54,7 +54,7 @@ describe("shell navigation sink lifetime", () => {
     const shell = createShellStore("connected"); shell.commitStageScope({ projectId: "project", sessionId: "session" });
     const appStore = createAppStore(); appStore.actions.setSidecarStatus("connected");
     const calls = { openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(), revealConversation: vi.fn(async () => true),
-      resumeSession: vi.fn(async () => undefined), openWorkers: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(),
+      resumeSession: vi.fn(async () => undefined), revealWorkerAnchor: vi.fn(async () => true), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(),
       openSettings: vi.fn(), selectContextSection: vi.fn() };
     const view = render(() => {
       installShellNavigationSinks({ shell, appStore, projects: { byId: () => ({ roots: [{ id: "root" }] }) } as never,
@@ -96,8 +96,11 @@ describe("shell navigation sink lifetime", () => {
       action: "reveal",
       intent: "permanent",
     }, { lookup });
+    calls.openStageWithPlacement.mockClear();
     openFilesSurface({ kind: "stage", projectId: "project" });
     expect(calls.openStageWithPlacement).toHaveBeenCalledWith("files", "routed");
+    openFilesSurface({ kind: "stage", projectId: "other-project" });
+    expect(shell.state.activeProjectId).toBe("other-project");
     view.unmount(); expect(seams.status).toBeNull(); expect(seams.notice).toBeNull(); expect(seams.detach).toHaveBeenCalledOnce();
     const stopItems = vi.fn(); const stopWorkspace = vi.fn(); finishItems(stopItems); finishWorkspace(stopWorkspace);
     await Promise.resolve();
@@ -120,7 +123,7 @@ describe("shell navigation sink lifetime", () => {
       status: "running",
       created_at: "2026-12-26T00:00:00Z",
     }]);
-    const openWorkers = vi.fn();
+    const revealWorkerAnchor = vi.fn(async () => true);
     const revealConversation = vi.fn(async () => true);
     const chatStream = document.createElement("div");
     chatStream.className = "den-chat-stream";
@@ -131,34 +134,29 @@ describe("shell navigation sink lifetime", () => {
         activeChat: () => ({ projectId: "project", sessionId: "session" }),
         showNoProviderBanner: () => false,
         openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(),
-        revealConversation, resumeSession: vi.fn(async () => undefined), openWorkers,
+        revealConversation, resumeSession: vi.fn(async () => undefined), revealWorkerAnchor,
         closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(),
         openSettings: vi.fn(), selectContextSection: vi.fn(),
       });
       return null;
     });
     try {
-      // Worker command before the worker pane mounts: waits for .den-worker-transcript-pane, not .den-chat-stream.
+      // Worker command routes through the shared worker anchor reveal helper, not .den-chat-stream.
       revealApprovalOrigin({ toolCallId: "call-worker", sessionId: "worker-session" });
-      expect(openWorkers).toHaveBeenCalledWith("worker-1");
+      expect(revealWorkerAnchor).toHaveBeenCalledWith({
+        parentSessionId: "session",
+        workerId: "worker-1",
+        childSessionId: "worker-session",
+        anchor: { chicklet: "tool", anchorId: "call-worker" },
+      });
       expect(revealConversation).not.toHaveBeenCalled();
-      const workerGetContainer = seams.revealChicklet.mock.calls[0]![0];
-      expect(workerGetContainer()).toBeNull();
+      expect(seams.revealChicklet).not.toHaveBeenCalled();
 
-      const workerPane = document.createElement("div");
-      workerPane.className = "den-worker-transcript-pane";
-      document.body.appendChild(workerPane);
-      try {
-        expect(workerGetContainer()).toBe(workerPane);
-
-        // Main-chat command while the worker pane is open: targets .den-chat-stream, not .den-worker-transcript-pane.
-        revealApprovalOrigin({ toolCallId: "call-main", sessionId: "session" });
-        expect(revealConversation).toHaveBeenCalledOnce();
-        const mainGetContainer = seams.revealChicklet.mock.calls[1]![0];
-        expect(mainGetContainer()).toBe(chatStream);
-      } finally {
-        workerPane.remove();
-      }
+      // Main-chat command targets .den-chat-stream, not the worker reveal helper.
+      revealApprovalOrigin({ toolCallId: "call-main", sessionId: "session" });
+      expect(revealConversation).toHaveBeenCalledOnce();
+      const mainGetContainer = seams.revealChicklet.mock.calls[0]![0];
+      expect(mainGetContainer()).toBe(chatStream);
     } finally {
       view.unmount();
       chatStream.remove();
@@ -182,7 +180,7 @@ it("admits the latest Activity link before publishing focus or changing the shel
       shell, appStore: createAppStore(), projects: { byId: vi.fn() } as never, activeChat: () => null,
       openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(),
       revealConversation: vi.fn(async () => true), resumeSession: vi.fn(async () => undefined),
-      openWorkers: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(), openSettings: vi.fn(),
+      revealWorkerAnchor: vi.fn(async () => true), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(), openSettings: vi.fn(),
       selectContextSection: vi.fn(), showNoProviderBanner: () => false, openRunningForProject: switchProject,
     });
     return null;

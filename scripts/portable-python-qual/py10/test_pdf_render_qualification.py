@@ -127,3 +127,10 @@ class PDFRenderQualificationTest(unittest.TestCase):
             self.run_render("Linux", available=False)
         with self.assertRaisesRegex(SystemExit, "expected 2 rendered pages, got 1"):
             self.run_render("Darwin", pages=1)
+
+    def test_clears_stale_rendered_pages_before_counting(self):
+        stale_dir = self.root / "Linux-out"
+        stale_dir.mkdir(parents=True, exist_ok=True)
+        render_page(stale_dir / "pdf-page-2.png")
+        with self.assertRaisesRegex(SystemExit, "expected 2 rendered pages, got 1"):
+            self.run_render("Linux", pages=1)

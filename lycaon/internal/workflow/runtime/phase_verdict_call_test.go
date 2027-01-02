@@ -25,8 +25,22 @@ func TestFrameLoaderAttachesTheSessionVerdictCall(t *testing.T) {
 	frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), "sess-1", nil)
 	testutil.FailErr(t, "build frame", err)
 	exit := frame.Runtime.PhaseExit
-	if asked != "sess-1" || exit == nil || exit.SubmitVerdictArgsSchema == nil || !strings.Contains(exit.VerdictOutline, "verdict: APPROVED|NEEDS_REVISION}") {
+	if asked != "sess-1" || exit == nil || exit.SubmitVerdictArgsSchema == nil {
 		t.Fatalf("asked %q, phase exit = %+v", asked, exit)
+	}
+	props, _ := exit.SubmitVerdictArgsSchema["properties"].(map[string]any)
+	verdictObj, _ := props["verdict"].(map[string]any)
+	verdictProps, _ := verdictObj["properties"].(map[string]any)
+	verdictField, _ := verdictProps["verdict"].(map[string]any)
+	enumVals, _ := verdictField["enum"].([]any)
+	gotEnum := make([]string, 0, len(enumVals))
+	for _, v := range enumVals {
+		if s, ok := v.(string); ok {
+			gotEnum = append(gotEnum, s)
+		}
+	}
+	if !strings.Contains(strings.Join(gotEnum, "|"), "APPROVED") || !strings.Contains(strings.Join(gotEnum, "|"), "NEEDS_REVISION") {
+		t.Fatalf("verdict schema enum choices = %v, want APPROVED and NEEDS_REVISION", gotEnum)
 	}
 	frame, err = (&workflowruntime.CoordinatorFrames{Runs: mgr.Store.Runs, Resolver: &mgr.Resolver, Snapshots: mgr.Snapshots, Policy: mgr.Policy, Obligations: mgr.Obligations}).BuildCoordinatorTurnFrame(t.Context(), "sess-1", nil)
 	testutil.FailErr(t, "build frame without catalog", err)

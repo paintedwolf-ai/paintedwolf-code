@@ -153,6 +153,10 @@ values:
     status: 409
     comment: >-
       rewind refused while a turn or worker is still running
+  - id: session_background_changed
+    status: 409
+    comment: >-
+      session deletion refused because live background processes differ from the confirmed set
   - id: prompt_recovery_stale
     status: 409
     comment: >-
@@ -615,18 +619,21 @@ values:
     comment: >-
       a project-scope limits patch set limits that only the device setting holds;
       details.fields lists them and nothing was saved
+    groups: [refused_before_write]
   - id: project_spend_looser
     status: 400
     comment: >-
       a project-scope limits patch would loosen the device's spend guardrail
       (a higher or disabled ceiling, or a soft landing the device turned off);
       details.field names the field and nothing was saved
+    groups: [refused_before_write]
   - id: project_spend_ceiling_required
     status: 400
     comment: >-
       a project-scope limits patch changed a spend setting a project holds only
       with its spend ceiling on; details.field names the field and nothing was
       saved
+    groups: [refused_before_write]
   - id: project_approvals_need_repair
     status: 409
     comment: >-
@@ -1612,6 +1619,14 @@ values:
     status: 404
     comment: >-
       project removal operation not found
+  - id: project_removal_failed
+    status: 500
+    comment: >-
+      project removal did not complete and the project was retained
+  - id: project_removal_canceled
+    status: 409
+    comment: >-
+      project removal was canceled before deletion committed
   - id: chat_content_not_found
     status: 404
     comment: >-

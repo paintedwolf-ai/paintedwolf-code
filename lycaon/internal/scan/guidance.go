@@ -65,16 +65,18 @@ func (p *GuidanceProvider) Prepend(ctx context.Context, sessionID string, messag
 		p.mu.Unlock()
 		return messages
 	}
-	if len(p.watermarks) >= maxScanGuidanceWatermarks {
-		p.watermarks = make(map[string]string)
-	}
-	p.watermarks[key] = sig
 	p.mu.Unlock()
 
 	body, err := p.renderGuidance(ctx, sessionID, summaries)
 	if err != nil || body == "" {
 		return messages
 	}
+	p.mu.Lock()
+	if len(p.watermarks) >= maxScanGuidanceWatermarks {
+		p.watermarks = make(map[string]string)
+	}
+	p.watermarks[key] = sig
+	p.mu.Unlock()
 	sys := api.Message{
 		Role:    api.MessageRoleSystem,
 		Content: body,

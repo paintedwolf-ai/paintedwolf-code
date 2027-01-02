@@ -188,10 +188,9 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 				GenerationID:     generationID,
 			}
 			if len(delta.ReasoningDetails) > 0 {
-				before := reasoningAcc.reasoningText()
-				reasoningAcc.merge(delta.ReasoningDetails)
+				added := reasoningAcc.merge(delta.ReasoningDetails)
 				if output.Reasoning == "" {
-					output.Reasoning = strings.TrimPrefix(reasoningAcc.reasoningText(), before)
+					output.Reasoning = added
 				}
 			}
 			if output.Content != "" {
@@ -233,10 +232,10 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		entry, _ := p.ModelEntry(model)
 		maxTokens := p.resolveRequestControls(req, model, controlOpts{}).MaxTokens
 		if len(toolAcc) > 0 {
-			toolCalls, toolDiags := providerwire.CollectToolCallsWithDiagnostics(toolAcc, finishReason == string(openai.FinishReasonLength), true)
+			toolCalls, toolDiags := providerwire.CollectToolCallsWithDiagnostics(toolAcc, failure.IsOutputLimitFinishReason(finishReason), true)
 			var truncErr error
 			if failure.IsOutputLimitFinishReason(finishReason) && modelcall.HasTruncatedToolCall(toolCalls) {
-				truncErr = modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, maxTokens, entry, toolCalls)
+				truncErr = modelcall.NewOutputTruncatedError(p.id, model, finishReason, usage, maxTokens, entry, toolCalls, toolDiags)
 			}
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				ToolCalls:           toolCalls,
@@ -253,7 +252,7 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		}
 		if !sawOutput {
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, finishReason, EmptyCompletionRetryable(finishReason), finishReason != "", usage, maxTokens, entry, nil),
+				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, finishReason, EmptyCompletionRetryable(finishReason), finishReason != "", usage, maxTokens, entry, nil, nil),
 				Usage:         usage,
 				FinishReason:  finishReason,
 				RouteProvider: routeProvider,

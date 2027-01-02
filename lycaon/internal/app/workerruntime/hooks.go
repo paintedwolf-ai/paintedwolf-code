@@ -2,6 +2,7 @@ package workerruntime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -324,7 +325,20 @@ func (r *Runtime) OnPlanCloseout(ctx context.Context, sessionID, workflowRunID s
 	if strings.TrimSpace(workflowRunID) == "" {
 		return
 	}
-	_, _ = r.deps.Workflows.Manager.Phases.TryAutoAdvance(ctx, workflowRunID)
+	advance := func(retryCtx context.Context) error {
+		_, err := r.deps.Workflows.Manager.Phases.TryAutoAdvance(retryCtx, workflowRunID)
+		if errors.Is(err, runstate.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if r.deps.Retry != nil {
+		r.deps.Retry(ctx, "plan_closeout_advance:"+workflowRunID, advance)
+		return
+	}
+	if err := advance(ctx); err != nil {
+		slog.WarnContext(ctx, "auto-advance workflow after plan closeout failed", "workflow_run_id", workflowRunID, "error", err)
+	}
 }
 
 // NotifySettledPlanCloseout advances the active workflow run once every planned worker is settled.

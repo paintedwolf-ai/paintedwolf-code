@@ -62,14 +62,24 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 		w.changes.setAdmitCounter(&lifetime.batchEpoch)
 	}
 	w.changes.holdWhile(w.gitBusy, externalChangeHoldCeiling)
-	// Register the replacement observer before unbinding the previous one so
-	// no change falls between them, then transfer any waiting batch without
-	// invoking an observer under the caller's locks.
-	w.unbind = repochange.RegisterObserver(w.observe)
+	// Keep one stable repochange observer across folder replacements so events
+	// already in delivery reach the replacement watch, and link previous to w
+	// so any concurrent observe or in-flight flush forwards to w.
 	if previous != nil {
-		previous.unbind()
+		w.unbind = previous.unbind
+		previous.replacedBy.Store(w)
+		if previous.lifetime != nil {
+			previous.lifetime.trackRetiring(previous.changes)
+		}
+		if lifetime != nil && lifetime != previous.lifetime {
+			lifetime.trackRetiring(previous.changes)
+		}
 		pending, first := previous.changes.closeWithoutFlush()
 		w.changes.absorb(ctx, remapPendingBatch(pending, cleaned), first)
+	} else {
+		w.unbind = repochange.RegisterObserver(func(evCtx context.Context, event repochange.Event) {
+			observeProjectWatch(key, evCtx, event)
+		})
 	}
 	watchers[key] = w
 	unusedRoots := unusedWatchRootsLocked(previous)

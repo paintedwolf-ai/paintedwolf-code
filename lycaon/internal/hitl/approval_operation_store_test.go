@@ -30,7 +30,7 @@ func TestRecoverApprovalOperationsRollsBackPreparedAuthority(t *testing.T) {
 	store := NewSQLStore(sqlDB)
 	checkpoint := StoredCheckpoint{
 		ID: "checkpoint-1", SessionID: "session-1", ProjectID: testdbseed.DefaultProjectID,
-		Kind: api.CheckpointKindToolApproval, Status: DecisionStatusPending, Type: DecisionTypeApprove,
+		Kind: api.CheckpointKindToolApproval, Status: api.CheckpointStatusPending, Type: DecisionTypeApprove,
 		Title: "Approve", Payload: map[string]any{}, CreatedAt: time.Now().UTC(),
 	}
 	testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), checkpoint))
@@ -55,7 +55,7 @@ func TestRecoverApprovalOperationsRollsBackPreparedAuthority(t *testing.T) {
 	}
 	stored, err := store.Get(t.Context(), checkpoint.ID)
 	testutil.FailErr(t, "get checkpoint", err)
-	if stored.Status != DecisionStatusPending {
+	if stored.Status != api.CheckpointStatusPending {
 		t.Fatalf("checkpoint status = %q", stored.Status)
 	}
 }

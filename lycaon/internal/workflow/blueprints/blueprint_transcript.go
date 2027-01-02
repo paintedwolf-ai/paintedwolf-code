@@ -101,6 +101,25 @@ func findBlueprintTranscriptMessage(msgs []api.Message, blueprintPath string) (a
 	return api.Message{}, false
 }
 
+// findBlueprintTranscriptMessageForRun prefers the run's own card, so a card that
+// another run left at the same path keeps its content.
+func findBlueprintTranscriptMessageForRun(msgs []api.Message, blueprintPath, runID string) (api.Message, bool) {
+	atPath, found := findBlueprintTranscriptMessage(msgs, blueprintPath)
+	runID = strings.TrimSpace(runID)
+	if runID == "" || found && strings.TrimSpace(atPath.WorkflowRunID) == runID {
+		return atPath, found
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if !api.IsBlueprintMessage(msgs[i]) || msgs[i].Blueprint == nil {
+			continue
+		}
+		if strings.TrimSpace(msgs[i].WorkflowRunID) == runID {
+			return msgs[i], true
+		}
+	}
+	return atPath, found
+}
+
 // SyncBlueprintTranscript updates the blueprint proposal message. written
 // reports that the blueprint was just rewritten.
 func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, blueprintPath string, written bool) error {
@@ -153,12 +172,12 @@ func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.Workflow
 	if err != nil {
 		return err
 	}
-	existing, found := findBlueprintTranscriptMessage(msgs, blueprintPath)
+	existing, found := findBlueprintTranscriptMessageForRun(msgs, blueprintPath, active.ID)
 	// A rewrite of a blueprint already offered for approval needs a fresh decision.
-	changed := written && found && existing.Blueprint.CanApprove
+	changed := written && found && existing.Blueprint != nil && existing.Blueprint.CanApprove
 	metaCopy := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changed)
 	if found {
-		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && *existing.Blueprint == metaCopy {
+		if existing.Content == blueprint.Content && existing.Kind == api.MessageKindBlueprint && existing.Blueprint != nil && *existing.Blueprint == metaCopy {
 			return nil
 		}
 		patch := existing

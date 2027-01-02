@@ -270,12 +270,13 @@ def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None,
         execution_seconds = None
         if projected is not None and len(stage_ends) == len(work) and stage_ends:
             execution_seconds = round(max(0.0, max(stage_ends) - projected), 6)
+        observed_ends = [job["end"] for job in work if job.get("end") is not None]
         collection_seconds = None
-        if events and stage_ends:
+        if events and observed_ends:
             lease_rows = events.get(ticket + ".lease", [])
             if lease_rows and lease_rows[-1][1] is None:
                 released_at = lease_rows[-1][0]
-                last_stage_end = max(stage_ends)
+                last_stage_end = max(observed_ends)
                 if released_at >= last_stage_end:
                     collection_seconds = round(released_at - last_stage_end, 6)
         breakdown = wait_breakdown.get(ticket, {})
@@ -373,7 +374,12 @@ def replay_admissions_snapshot(host_record, *, now=None):
             "admissions": [admission],
             "admission": admission,
         })
-    return replay_snapshot(entries, operations, capacity_limit=capacity_limit, now=now)
+    return replay_snapshot(
+        entries, operations, capacity_limit=capacity_limit,
+        paused=bool(host_record.get("paused")),
+        batch_ceiling=host_record["capacity"].get("batches"),
+        now=now,
+    )
 
 
 def compare(path, checkouts):

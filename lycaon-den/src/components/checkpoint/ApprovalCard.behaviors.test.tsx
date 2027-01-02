@@ -300,6 +300,126 @@ describe("ApprovalCard repeat block", () => {
       "Asked 4 times for this reason",
     );
   });
+
+  it("uses asks instead of count when host sends asks and avoids a hardcoded 1 for truncated subjects", () => {
+    const view = render(() => (
+      <ApprovalCard
+        checkpoint={{
+          checkpointId: "cp-repeat-asks",
+          sessionId: "session-1",
+          kind: "tool_approval",
+          status: "pending",
+          tool_approval: toolApprovalFixture({
+            command: "aws s3 rb s3://d",
+            repeat: {
+              reason_key: "authority_misuse:aws-cli/s3-remove-bucket",
+              count: 3,
+              asks: 2,
+              suppressed_count: 1,
+              subjects: ["aws s3 rb s3://a", "aws s3 rb s3://b"],
+              subjects_truncated: true,
+            },
+          }),
+        }}
+        onToolApproval={vi.fn()}
+        onContentApply={noopContent}
+      />
+    ));
+    const summary = view.getByTestId("approval-repeat").textContent ?? "";
+    expect(summary).toContain("Asked 2 times for this reason");
+    expect(summary).not.toContain("Asked 3 times");
+    const text = openedText(view, "Repeated requests in Files");
+    expect(text).toContain("…and more");
+    expect(text).not.toContain("…and 1 more");
+    expect(text).toContain("1 more was blocked without showing a card.");
+  });
+
+  it("gives digit 1 only to Protect on a model secret plan and matches every shown digit to its row", () => {
+    const onToolApproval = vi.fn();
+    const approval = toolApprovalFixture({
+      command: "curl https://api.example.com",
+      recommendedOptionId: "track_and_replace",
+      options: [
+        approvalOptionFixture({
+          id: "track_and_replace",
+          kind: "tracked",
+          rung: "tracked",
+          decision_action: "track",
+          title: "Protect",
+          coverage: "Replace with a tracked placeholder",
+        }),
+        approvalOptionFixture({
+          id: "send_unchanged",
+          kind: "current_action",
+          rung: "unchanged",
+          decision_action: "approve",
+          title: "Send unchanged",
+          coverage: "Send the original value once",
+        }),
+        approvalOptionFixture({
+          id: "allow_day",
+          kind: "lease",
+          rung: "day",
+          decision_action: "approve",
+          title: "Allow for 1 day",
+          coverage: "This secret to Fireworks 1",
+        }),
+        approvalOptionFixture({
+          id: "allow_chat",
+          kind: "lease",
+          rung: "chat",
+          decision_action: "approve",
+          title: "Allow for this chat",
+          coverage: "This secret to Fireworks 1",
+        }),
+        approvalOptionFixture({
+          id: "send_redacted",
+          kind: "redacted",
+          rung: "redacted",
+          decision_action: "redact",
+          title: "Send redacted",
+          coverage: "Replace with [REDACTED]",
+        }),
+      ],
+    });
+    const view = render(() => (
+      <ApprovalCard
+        checkpoint={{
+          checkpointId: "cp-secret-slots",
+          sessionId: "session-1",
+          kind: "tool_approval",
+          status: "pending",
+          tool_approval: approval,
+        }}
+        onToolApproval={onToolApproval}
+        onContentApply={noopContent}
+      />
+    ));
+    const trigger = view.getByTestId("approval-grant-face");
+    fireEvent.click(trigger);
+    flush();
+    const items = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")];
+    const unchangedItem = items.find((el) => el.dataset.offerId === "send_unchanged");
+    expect(unchangedItem).toBeTruthy();
+    expect(unchangedItem?.dataset.slot).toBeUndefined();
+    expect(unchangedItem?.querySelector(".den-approval-grant-slot")).toBeNull();
+
+    // Every menu row that shows a digit must be the exact option picked by pressing that digit.
+    const card = view.getByTestId("tool-approval-card");
+    for (const item of items) {
+      const slot = item.dataset.slot;
+      if (!slot) continue;
+      onToolApproval.mockClear();
+      fireEvent.keyDown(card, { key: slot });
+      expect(onToolApproval).toHaveBeenCalledTimes(1);
+      expect(onToolApproval).toHaveBeenCalledWith("approve", { optionId: item.dataset.offerId });
+    }
+
+    // Pressing 1 picks the recommended Protect option.
+    onToolApproval.mockClear();
+    fireEvent.keyDown(card, { key: "1" });
+    expect(onToolApproval).toHaveBeenCalledWith("approve", { optionId: "track_and_replace" });
+  });
 });
 
 
@@ -503,6 +623,7 @@ describe("held release", () => {
     ));
     const notice = view.getByTestId("approval-held-release");
     expect(notice.textContent).toContain("Deploy key");
+    expect(notice.textContent).toContain("Anything that can read this project's files can read it.");
     const primary = view.getByTestId("approval-approve-primary") as HTMLButtonElement;
     expect(primary.disabled).toBe(true);
     fireEvent.click(primary);

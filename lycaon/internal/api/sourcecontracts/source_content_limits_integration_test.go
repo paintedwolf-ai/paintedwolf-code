@@ -65,7 +65,7 @@ func TestSourceContentRoundTripAtSupportedLimits(t *testing.T) {
 				t.Fatal("reopened document differs from saved draft")
 			}
 			// The direct full-replacement endpoint accepts the same supported content.
-			w = contractfixture.SourceJSONRequest(t, f.Server, http.MethodPut, f.Url+"/source", wire.PutProjectSourceRequest{
+			w = contractfixture.SourceJSONRequest(t, f.Server, http.MethodPut, f.Url+"/source?checkout_target=project", wire.PutProjectSourceRequest{
 				OperationID: uuid.NewString(), Path: "content.txt", RootID: f.Project.Roots[0].ID,
 				Content: serialized, Encoding: wire.SourceEncoding(tc.encoding), BaseSHA256: textfile.SHA256(got),
 			})
@@ -110,7 +110,7 @@ func TestEditorDraftRejectsUnsavableContentWithoutChangingRevision(t *testing.T)
 
 func TestEditorOpenRejectsOversizeFile(t *testing.T) {
 	f := contractfixture.NewSourceContentFixture(t, []byte(strings.Repeat("a", projectsource.SourceReadMaxBytes+1)))
-	w := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents", wire.OpenEditorDocumentRequest{
+	w := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: f.Project.Roots[0].ID, ClientID: "window",
 	})
 	contractfixture.AssertErrorResponse(t, w, http.StatusRequestEntityTooLarge, "source_content_too_large")

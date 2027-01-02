@@ -78,4 +78,15 @@ describe("contributed context menus", () => {
     expect(items.map((item) => item.label)).toEqual(["Ask", command.title]);
     expect(items[0]?.submenu?.map((item) => item.label)).toEqual([other.title, command.title]);
   });
+
+  it("keeps files toggle-pin menu label state-neutral while preserving state-specific labels", () => {
+    seedContributionFrameForTest(STOCK_FRAME);
+    setShellFactState(ALL_SHELL_FACTS);
+    const windowLabels = contributionContextMenuItems(["app_menu.window"]).map((item) => item.label);
+    expect(windowLabels).toContain("Pin or unpin files tab");
+    expect(windowLabels).not.toContain("Pin files tab");
+
+    const viewLabels = contributionContextMenuItems(["app_menu.view"]).map((item) => item.label);
+    expect(viewLabels).toContain("Hide sidebar");
+  });
 });

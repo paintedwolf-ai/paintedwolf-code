@@ -68,8 +68,55 @@ func TestSedGolden(t *testing.T) {
 	})
 }
 
+func TestSedAlternationMarkersAndFoldedBackrefs(t *testing.T) {
+	cases := []struct {
+		name     string
+		cmd      string
+		gnuArgs  []string
+		stdin    string
+		want     string
+		checkGNU bool
+	}{
+		{"word boundary before bar with literal", `sed -E 's/(\b|_)foo/X/g'`, []string{"-E", `s/(\b|_)foo/X/g`}, "foo _foo barfoo\n", "X X barfoo\n", true},
+		{"word boundary after bar with literal", `sed -E 's/(_|\b)foo/X/g'`, []string{"-E", `s/(_|\b)foo/X/g`}, "foo _foo barfoo\n", "X X barfoo\n", true},
+		{"non-word boundary before bar", `sed -E 's/(\B|_)foo/X/g'`, []string{"-E", `s/(\B|_)foo/X/g`}, "barfoo _foo foo\n", "barX X foo\n", true},
+		{"word start before bar with set", `sed -E 's/(\<|[0-9])foo/X/g'`, []string{"-E", `s/(\<|[0-9])foo/X/g`}, "foo 1foo afoo\n", "X X afoo\n", true},
+		{"word end before bar with set", `sed -E 's/foo(\>|[0-9])/X/g'`, []string{"-E", `s/foo(\>|[0-9])/X/g`}, "foo foo1 foob\n", "X X foob\n", true},
+		{"word boundary before bar with dot", `sed -E 's/(\b|.)foo/X/g'`, []string{"-E", `s/(\b|.)foo/X/g`}, "foo afoo\n", "X X\n", true},
+		{"backref before bar with literal", `sed -E 's/(a)(\1|b)/[\1:\2]/g'`, []string{"-E", `s/(a)(\1|b)/[\1:\2]/g`}, "aa ab ac\n", "[a:a] [a:b] ac\n", true},
+		{"backref after bar with literal", `sed -E 's/(a)(b|\1)/[\1:\2]/g'`, []string{"-E", `s/(a)(b|\1)/[\1:\2]/g`}, "aa ab ac\n", "[a:a] [a:b] ac\n", true},
+		{"backref before bar with set", `sed -E 's/(a)(\1|[0-9])/[\1:\2]/g'`, []string{"-E", `s/(a)(\1|[0-9])/[\1:\2]/g`}, "aa a3 az\n", "[a:a] [a:3] az\n", true},
+		{"word boundary before bar folded", `sed -E 's/(\b|_)foo/X/Ig'`, []string{"-E", `s/(\b|_)foo/X/Ig`}, "FOO _FOO barFOO\n", "X X barFOO\n", true},
+		{"backref before bar folded", `sed -E 's/(a)(\1|b)/[\1:\2]/Ig'`, []string{"-E", `s/(a)(\1|b)/[\1:\2]/Ig`}, "aA aB aC\n", "[a:A] [a:B] aC\n", true},
+		{"folded backref Greek final sigma", `sed 's/\(Σ\)\1/X/I'`, nil, "Σς\n", "X\n", false},
+		{"exact backref Greek final sigma", `sed 's/\(Σ\)\1/X/'`, nil, "Σς\n", "Σς\n", false},
+	}
+	hasGNUSed := false
+	if out, err := exec.Command("sed", "--version").CombinedOutput(); err == nil && bytes.Contains(out, []byte("GNU sed")) {
+		hasGNUSed = true
+	}
+	h := sedHarness(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h.goldens(t, []golden{{c.cmd, c.stdin, c.want, 0}})
+			if hasGNUSed && c.checkGNU {
+				cmd := exec.Command("sed", c.gnuArgs...)
+				cmd.Stdin = strings.NewReader(c.stdin)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("GNU sed %v failed: %v (%s)", c.gnuArgs, err, out)
+				}
+				if string(out) != c.want {
+					t.Fatalf("GNU sed %v = %q, want %q", c.gnuArgs, string(out), c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestSedRefusesBeforeReading(t *testing.T) {
 	h := sedHarness(t)
+	h.seed("f", "a\n")
 	for _, c := range []struct{ source, code string }{
 		{"sed 'e date'", "COMMAND_OPTION_UNSUPPORTED"},
 		{"sed 's/a/b/e'", "COMMAND_OPTION_UNSUPPORTED"},
@@ -86,18 +133,38 @@ func TestSedRefusesBeforeReading(t *testing.T) {
 		{"sed 'pq'", "COMMAND_OPERAND_INVALID"},
 		{"sed 'b nowhere'", "COMMAND_OPERAND_INVALID"},
 		{"sed 's/[/x/'", "COMMAND_OPERAND_INVALID"},
-		{"sed 's//x/'", "COMMAND_OPERAND_INVALID"},
-		{"sed ':a;ba'", "COMMAND_LIMIT_EXCEEDED"},
 		{"sed", "COMMAND_OPERAND_INVALID"},
 	} {
-		h.seed("f", "a\n")
-		h.run(c.source, "a\n").expectRefusal(t, c.source, c.code)
+		r := h.run(c.source, "a\n")
+		r.expectRefusal(t, c.source, c.code)
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", c.source, r.stdinReads)
+		}
 	}
 	h.seed("writes.sed", "w out\n")
-	h.run("sed -f writes.sed", "a\n").expectRefusal(t, "w from a script file", "COMMAND_NATIVE_FORM_UNSUPPORTED")
+	if r := h.run("sed -f writes.sed", "a\n"); r.stdinReads != 0 {
+		t.Fatalf("sed -f writes.sed: read stdin %d times before refusal", r.stdinReads)
+	} else {
+		r.expectRefusal(t, "w from a script file", "COMMAND_NATIVE_FORM_UNSUPPORTED")
+	}
 	unwired := newHarness(t)
 	unwired.owners.Regex = nil
-	unwired.run("sed p", "a\n").expectRefusal(t, "no shared engine", "COMMAND_PLATFORM_UNAVAILABLE")
+	if r := unwired.run("sed p", "a\n"); r.stdinReads != 0 {
+		t.Fatalf("unwired sed p: read stdin %d times before refusal", r.stdinReads)
+	} else {
+		r.expectRefusal(t, "no shared engine", "COMMAND_PLATFORM_UNAVAILABLE")
+	}
+	// Runtime refusals are positive controls that must consume input before failing.
+	for _, c := range []struct{ source, code string }{
+		{"sed 's//x/'", "COMMAND_OPERAND_INVALID"},
+		{"sed ':a;ba'", "COMMAND_LIMIT_EXCEEDED"},
+	} {
+		r := h.run(c.source, "a\n")
+		r.expectRefusal(t, c.source, c.code)
+		if r.stdinReads == 0 {
+			t.Fatalf("%s: runtime refusal control did not read stdin", c.source)
+		}
+	}
 }
 
 // GNU forms beyond the POSIX core: script files, separate streams, NUL

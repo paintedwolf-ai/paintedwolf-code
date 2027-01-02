@@ -417,8 +417,12 @@ describe("FileVersionPicker", () => {
     ));
     click(screen.getByTestId("file-version-trigger"));
     expect(screen.queryByRole("status")).toBeNull();
-    vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS);
+    vi.advanceTimersByTime(PRESENTATION_LOADING_GRACE_MS - 1);
     flush();
+    expect(screen.queryByRole("status")).toBeNull();
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(screen.getByRole("status").textContent).toContain("Loading");
     unmount();
 
     mount({
@@ -479,5 +483,45 @@ describe("FileVersionPicker", () => {
     click(screen.getByTestId("file-version-trigger"));
 
     expect(screen.getByTestId("file-version-empty")).toBeTruthy();
+  });
+
+  it("stops Enter and Space on the Restore button from selecting the version or commit row", () => {
+    const onSelect = vi.fn();
+    const onSelectCommit = vi.fn();
+    const onRestoreVersion = vi.fn();
+    const onRestoreCommit = vi.fn();
+    const ver = version("v-1", "write");
+    const cmt = {
+      commit: "abc1234567",
+      subject: "initial",
+      authored_at: "2026-08-25T10:00:00Z",
+      committed_at: "2026-08-25T10:00:00Z",
+      source_path: "src/a.ts",
+      blob_oid: "oid-1",
+    };
+    mount({
+      history: history({ versions: [ver], commits: [cmt] }),
+      onSelect,
+      onSelectCommit,
+      onRestoreVersion,
+      onRestoreCommit,
+      restoreReason: () => null,
+    });
+    click(screen.getByTestId("file-version-trigger"));
+    const restoreButtons = screen.getAllByTestId("file-version-restore-row");
+    expect(restoreButtons).toHaveLength(2);
+
+    fireEvent.keyDown(restoreButtons[0]!, { key: "Enter" });
+    fireEvent.keyDown(restoreButtons[0]!, { key: " " });
+    fireEvent.keyDown(restoreButtons[1]!, { key: "Enter" });
+    fireEvent.keyDown(restoreButtons[1]!, { key: " " });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectCommit).not.toHaveBeenCalled();
+
+    click(restoreButtons[0]!);
+    expect(onRestoreVersion).toHaveBeenCalledExactlyOnceWith(ver);
+    click(screen.getByTestId("file-version-trigger"));
+    click(screen.getAllByTestId("file-version-restore-row")[1]!);
+    expect(onRestoreCommit).toHaveBeenCalledTimes(1);
   });
 });

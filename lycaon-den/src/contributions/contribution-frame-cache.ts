@@ -36,11 +36,37 @@ function hasThemePaint(value: unknown): boolean {
     && hasWindowColors(value.window_colors) && hasAgentColors(value.agent_colors);
 }
 
+function hasConditionShape(value: unknown, depth = 0): boolean {
+  if (depth > 32 || !isRecord(value)) return false;
+  const hasFact = value.fact !== undefined;
+  const hasAll = value.all !== undefined;
+  const hasAny = value.any !== undefined;
+  const hasNot = value.not !== undefined;
+  const branchCount = Number(hasFact) + Number(hasAll) + Number(hasAny) + Number(hasNot);
+  if (branchCount !== 1) return false;
+  if (hasFact) {
+    return typeof value.fact === "string" && value.fact.length > 0
+      && (value.is === undefined || typeof value.is === "string");
+  }
+  if (value.is !== undefined) return false;
+  if (hasAll) {
+    return Array.isArray(value.all) && value.all.length > 0
+      && value.all.every((child) => hasConditionShape(child, depth + 1));
+  }
+  if (hasAny) {
+    return Array.isArray(value.any) && value.any.length > 0
+      && value.any.every((child) => hasConditionShape(child, depth + 1));
+  }
+  return hasConditionShape(value.not, depth + 1);
+}
+
 function hasKeybindingShape(value: unknown): boolean {
   return isRecord(value)
     && typeof value.id === "string"
     && typeof value.command === "string"
     && typeof value.scope === "string"
+    && (value.allow_in_input === undefined || typeof value.allow_in_input === "boolean")
+    && (value.when === undefined || value.when === null || hasConditionShape(value.when))
     && isRecord(value.bindings)
     && Object.values(value.bindings).every(
       (chords) => Array.isArray(chords) && chords.every((chord) => typeof chord === "string"),

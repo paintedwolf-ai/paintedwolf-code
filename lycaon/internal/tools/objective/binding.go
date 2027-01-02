@@ -195,8 +195,10 @@ func GoSuiteObservation(output, selector string) (int, string, bool) {
 			continue
 		}
 		if event.Test == "" {
-			if event.Action == "pass" || event.Action == "fail" {
-				verdict = event.Action
+			if event.Action == "fail" {
+				verdict = "fail"
+			} else if event.Action == "pass" && verdict != "fail" {
+				verdict = "pass"
 			}
 			continue
 		}
@@ -213,7 +215,7 @@ func GoSuiteObservation(output, selector string) (int, string, bool) {
 			delete(running, event.Test)
 			if event.Action == "skip" {
 				skipped++
-			} else {
+			} else if prev, seen := finished[event.Test]; !seen || prev {
 				finished[event.Test] = event.Action == "pass"
 			}
 		}

@@ -588,6 +588,17 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 	if len(denied.Rows) != 0 || denied.TreeWalks != 0 || denied.FilesScanned != 0 {
 		t.Fatalf("denied lookup leaked or walked: rows=%+v walks=%d scanned=%d", denied.Rows, denied.TreeWalks, denied.FilesScanned)
 	}
+	// An unrestricted query on the same warm root must still see both symbols
+	// (a limited/filtered answer never stands for the whole folder).
+	full, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-admits",
+		Root:      root2,
+		Extractor: ext2,
+	})
+	testutil.FailErr(t, "unrestricted lookup after admitted warm", err)
+	if full.Incomplete || len(full.Rows) != 2 {
+		t.Fatalf("unrestricted lookup = incomplete=%v rows=%+v, want 2 rows (AllowedSym + DeniedSym)", full.Incomplete, full.Rows)
+	}
 }
 
 type bulkDeclarationIndex struct {

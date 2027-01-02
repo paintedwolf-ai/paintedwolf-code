@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseAppState } from "../platform/persistence/app-state-parse.ts";
 import {
   compareNumbers,
   compareStrings,
@@ -76,6 +77,27 @@ describe("toSortState", () => {
     expect(toSortState("name", "sideways")).toBeNull();
     expect(toSortState(" name ", "desc")).toEqual({ key: "name", dir: "desc" });
   });
+
+  it("ignores a non-string persisted sort key without dropping sibling list prefs or app state", () => {
+    expect(toSortState(42 as unknown as string, "asc")).toBeNull();
+
+    const state = parseAppState({
+      version: 1,
+      recents: [{ projectId: "p1", sessionId: "s1", title: "Saved chat" }],
+      layout: {
+        navWidthPx: 260,
+        listPanes: {
+          watches: { widthPx: 320, sortKey: 42, sortDir: "asc" },
+        },
+      },
+    });
+
+    expect(state.recents).toEqual([
+      { projectId: "p1", sessionId: "s1", title: "Saved chat" },
+    ]);
+    expect(state.layout?.navWidthPx).toBe(260);
+    expect(state.layout?.listPanes?.watches).toEqual({ widthPx: 320 });
+  });
 });
 
 describe("sortRows", () => {
@@ -103,9 +125,18 @@ describe("sortRows", () => {
   });
 
   it("is stable — equal rows keep their incoming order", () => {
+    const unsorted: Row[] = [
+      { name: "gamma", rank: 1 },
+      { name: "beta", rank: 2 },
+      { name: "delta", rank: 3 },
+      { name: "alpha", rank: 2 },
+    ];
     expect(
-      sortRows(rows, COLUMNS, { key: "rank", dir: "desc" }).map((r) => r.name),
-    ).toEqual(["beta", "alpha", "gamma"]);
+      sortRows(unsorted, COLUMNS, { key: "rank", dir: "desc" }).map((r) => r.name),
+    ).toEqual(["delta", "beta", "alpha", "gamma"]);
+    expect(
+      sortRows(unsorted, COLUMNS, { key: "rank", dir: "asc" }).map((r) => r.name),
+    ).toEqual(["gamma", "beta", "alpha", "delta"]);
   });
 
   it("leaves rows alone for an unsortable or unknown column", () => {

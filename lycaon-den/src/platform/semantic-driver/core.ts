@@ -8,17 +8,16 @@ export function isVisible(el: Element | null): el is Element {
   if (!el || !(el instanceof Element)) return false;
   if (el instanceof HTMLElement) {
     if (el.offsetParent === null && el.getClientRects().length === 0) return false;
-    return true;
+  } else if (el.getClientRects().length === 0) {
+    return false;
   }
-  if (el instanceof SVGElement) {
-    if (el.getClientRects().length === 0) return false;
-    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
-      const style = window.getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden") return false;
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+      return false;
     }
-    return true;
   }
-  return el.getClientRects().length > 0;
+  return true;
 }
 
 /** Set a field value and notify listeners. */
@@ -44,31 +43,41 @@ function cssEscape(value: string): string {
 }
 
 export function byTestid(testid: string): HTMLElement | null {
-  const el = document.querySelector<HTMLElement>(`[data-testid="${cssEscape(testid)}"]`);
-  return isVisible(el) ? el : null;
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-testid="${cssEscape(testid)}"]`)) {
+    if (isVisible(el)) return el;
+  }
+  return null;
 }
 
 export function resolve(testidOrSelector: string): HTMLElement | null {
   const direct = byTestid(testidOrSelector);
   if (direct) return direct;
-  let el: HTMLElement | null = null;
+  let nodes: NodeListOf<HTMLElement>;
   try {
-    el = document.querySelector<HTMLElement>(testidOrSelector);
+    nodes = document.querySelectorAll<HTMLElement>(testidOrSelector);
   } catch {
-    el = null;
+    return null;
   }
-  return isVisible(el) ? el : null;
+  for (const el of nodes) {
+    if (isVisible(el)) return el;
+  }
+  return null;
 }
 
 const INTERACTIVE = "button, [role=button], a, [role=link], input, textarea, select, [data-testid]";
 
-/** Resolve an accessible name. */
-export function accessibleName(el: Element): string {
+const wholeText = (node: Element): string => (node.textContent ?? "").trim();
+
+/** Resolve an accessible name; `textOf` reads an element's text, so a caller can bound it. */
+export function accessibleName(el: Element, textOf: (node: Element) => string = wholeText): string {
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
     const joined = labelledBy
       .split(/\s+/)
-      .map((id) => (document.getElementById(id)?.textContent ?? "").trim())
+      .map((id) => {
+        const label = document.getElementById(id);
+        return label ? textOf(label) : "";
+      })
       .filter(Boolean)
       .join(" ");
     if (joined) return joined;
@@ -78,14 +87,15 @@ export function accessibleName(el: Element): string {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (el.id) {
       const lab = document.querySelector<HTMLLabelElement>(`label[for="${cssEscape(el.id)}"]`);
-      const fromFor = (lab?.textContent ?? "").trim();
+      const fromFor = lab ? textOf(lab) : "";
       if (fromFor) return fromFor;
     }
     const wrap = el.closest("label");
-    const fromWrap = wrap ? (wrap.textContent ?? "").trim() : "";
+    const fromWrap = wrap ? textOf(wrap) : "";
     if (fromWrap) return fromWrap;
     const placeholder = "placeholder" in el ? String(el.placeholder ?? "").trim() : "";
-    if (placeholder) return placeholder;
+    // A field's contents are its value, never its name.
+    return placeholder;
   }
   if (el instanceof SVGElement) {
     const titleEl = el.querySelector("title");
@@ -93,7 +103,7 @@ export function accessibleName(el: Element): string {
       return titleEl.textContent.trim();
     }
   }
-  return (el.textContent ?? "").trim();
+  return textOf(el);
 }
 
 /** Find a control by label text. */

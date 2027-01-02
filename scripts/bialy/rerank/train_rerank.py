@@ -152,7 +152,16 @@ def evaluate(model, loader, device):
             correct += (logits.argmax(-1) == labels).sum().item()
             expected = (F.softmax(logits, -1) * torch.arange(logits.size(-1), device=device)).sum(-1)
             mae += (expected - labels.float()).abs().sum().item()
-    return loss_sum / max(n, 1), correct / max(n, 1), mae / max(n, 1)
+    if n == 0:
+        raise ValueError("validation set has no usable labels")
+    return loss_sum / n, correct / n, mae / n
+
+
+def save_best(out, model, args, epoch, max_len, loss, acc, mae, train_count, val_count):
+    meta = partition.measures(None, epoch, max_len, loss, acc, mae, train_count, val_count)
+    headfile.save(out, model, args.label, args.model, meta)
+    if args.metrics:
+        partition.measures(args.metrics, epoch, max_len, loss, acc, mae, train_count, val_count)
 
 
 def main():
@@ -211,8 +220,7 @@ def main():
         print(f"epoch {epoch}: val loss {loss:.4f} acc {acc:.3f} mae {mae:.3f} ({time.time() - t0:.0f}s)", file=sys.stderr)
         if loss < best:
             best = loss
-            headfile.save(out, model, args.label, args.model, partition.measures(
-                args.metrics, epoch, max_len, loss, acc, mae, len(train_ex), len(val_ex)))
+            save_best(out, model, args, epoch, max_len, loss, acc, mae, len(train_ex), len(val_ex))
             print(f"  saved {out}", file=sys.stderr)
 
 

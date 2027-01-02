@@ -80,6 +80,7 @@ var hostRecipes = map[string]successRecipe{
 	// Settings and grants.
 	"updateTrustSettings":  {stage: stageChange, prepare: hostRecipeUpdateTrust},
 	"updateVerifySettings": {stage: stageChange, prepare: hostRecipeUpdateVerify},
+	"skipReviewPath":       {stage: stageChange, prepare: hostRecipeSkipReviewPath},
 	"createApprovalGrant":  {stage: stageCreate, prepare: hostRecipeCreateGrant},
 	"resolveSocketGrant":   {stage: stageCreate, prepare: hostRecipeResolveSocket},
 
@@ -94,8 +95,9 @@ var hostRecipes = map[string]successRecipe{
 	"updateWebResearchSettings": {stage: stageChange, prepare: hostRecipeUpdateResearchSettings},
 	"updateWebResearchProvider": {stage: stageChange, prepare: hostRecipeUpdateResearchProvider},
 
-	// Project removal read; its create runs in the host-wide stage.
-	"getProjectRemoval": {prepare: hostRecipeGetProjectRemoval},
+	// Project removal read/cancel; its create runs in the host-wide stage.
+	"getProjectRemoval":    {prepare: hostRecipeGetProjectRemoval},
+	"cancelProjectRemoval": {prepare: hostRecipeCancelProjectRemoval},
 }
 
 func hostRecipeT(s *conformanceSweep) (*testing.T, error) {
@@ -948,6 +950,33 @@ func hostRecipeUpdateVerify(context.Context, *conformanceSweep, *conformanceOp) 
 	return successInputs{fields: map[string]any{"test": "go test ./..."}}, nil
 }
 
+// hostRecipeSkipReviewPath adds an exact-path edit review rule to the fixture
+// project so skipReviewPath has a matching owned rule to skip.
+func hostRecipeSkipReviewPath(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	const reviewPath = "conformance-skip-review.txt"
+	query := map[string]string{"project_id": s.fixture.project.ID}
+	if _, err := s.prerequisite(ctx, "updateReviewSettings", successInputs{
+		query: query,
+		fields: map[string]any{
+			"review_paths": []map[string]any{{
+				"path":   reviewPath,
+				"tool":   "edit",
+				"reason": "conformance",
+			}},
+		},
+	}); err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{
+		query: query,
+		fields: map[string]any{
+			"path": reviewPath,
+			"tool": "edit",
+			"mode": "always",
+		},
+	}, nil
+}
+
 func hostRecipeCreateGrant(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	if _, err := hostRecipeT(s); err != nil {
 		return successInputs{}, err
@@ -1089,7 +1118,12 @@ func hostRecipeCreateProjectRemoval(ctx context.Context, s *conformanceSweep, _ 
 	if _, err := hostRecipeT(s); err != nil {
 		return successInputs{}, err
 	}
-	return hostRecipeRemovalRequest(ctx, s, s.fixture.project.ID)
+	in, err := hostRecipeRemovalRequest(ctx, s, s.fixture.project.ID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	in.fields["force"] = false
+	return in, nil
 }
 
 // hostRecipeGetProjectRemoval removes a project of its own once, lets the
@@ -1132,6 +1166,44 @@ func hostRecipeGetProjectRemoval(ctx context.Context, s *conformanceSweep, _ *co
 		return successInputs{}, err
 	}
 	projectID, operationID, _ := strings.Cut(key, "\x00")
+	return successInputs{params: map[string]string{"id": projectID, "operation_id": operationID}}, nil
+}
+
+func hostRecipeCancelProjectRemoval(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	t, err := hostRecipeT(s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	dir := s.host.ProjectDir(t, hostRecipeID("conformance-removal-cancel"))
+	body, err := json.Marshal(map[string]any{"roots": []any{map[string]any{"path": dir}}})
+	if err != nil {
+		return successInputs{}, err
+	}
+	created, err := s.prerequisite(ctx, "createProject", successInputs{body: body, contentType: "application/json"})
+	if err != nil {
+		return successInputs{}, err
+	}
+	projectID, _ := created["id"].(string)
+	in, err := hostRecipeRemovalRequest(ctx, s, projectID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	release, err := s.host.Server.Admin.Project.Removal.MutationGate.BeginRuntime(projectID)
+	if err != nil {
+		return successInputs{}, err
+	}
+	t.Cleanup(release)
+	in.fields["force"] = true
+	body, err = json.Marshal(in.fields)
+	if err != nil {
+		return successInputs{}, err
+	}
+	if _, err := s.prerequisite(ctx, "createProjectRemoval", successInputs{
+		params: in.params, body: body, contentType: "application/json",
+	}); err != nil {
+		return successInputs{}, err
+	}
+	operationID, _ := in.fields["operation_id"].(string)
 	return successInputs{params: map[string]string{"id": projectID, "operation_id": operationID}}, nil
 }
 

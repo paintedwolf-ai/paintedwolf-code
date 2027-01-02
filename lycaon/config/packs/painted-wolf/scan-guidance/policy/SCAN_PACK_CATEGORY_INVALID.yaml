@@ -17,7 +17,7 @@ instead: Branch on Code; fix categories per tool schema — do not invent lint/t
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      detail: bad args
-      path: src/main.go
+      detail: 'unknown scan category "bogus"'
       profile: coordinator
-      tool: read
+      tool: scan_pack
+      valid_categories: 'sca, secret, security'

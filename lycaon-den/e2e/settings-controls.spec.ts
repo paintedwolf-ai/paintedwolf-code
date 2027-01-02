@@ -79,6 +79,9 @@ webE2e("settings budgets keep keyboard focus and persist every numeric field", a
   const baselineResponse = await request.get(endpoint, { headers });
   expect(baselineResponse.ok()).toBeTruthy();
   const baseline = await baselineResponse.json() as Record<string, unknown>;
+  // The API exposes the effective limit. A smaller override must survive a reload.
+  const initialBytes = Number(baseline.max_tool_result_bytes);
+  expect(initialBytes).toBeGreaterThan(1);
   const original = { ...baseline };
   delete original.scope;
   delete original.merged_from;
@@ -96,7 +99,7 @@ webE2e("settings budgets keep keyboard focus and persist every numeric field", a
       ["Warn at (% of ceiling)", "spend_warning_ratio", "75"],
       ["Max iterations per turn", "max_iterations", "512"],
       ["Overlay promote max iterations", "overlay_promote_max_iterations", "151"],
-      ["Max tool result bytes", "max_tool_result_bytes", "524289"],
+      ["Max tool result bytes", "max_tool_result_bytes", String(initialBytes - 1)],
       ["Max coordinator loop cycles", "max_coordinator_loop_cycles", "257"],
       ["LLM turn timeout", "llm_turn_timeout_ms", "14401"],
       ["Coordinator host turn timeout", "coordinator_host_turn_timeout_ms", "86401"],
@@ -130,6 +133,29 @@ webE2e("settings budgets keep keyboard focus and persist every numeric field", a
     for (const [label, , value] of fields) {
       await expect(page.getByRole("spinbutton", { name: label, exact: true })).toHaveValue(value);
     }
+
+    const toolBytes = page.getByTestId("max-tool-result-bytes");
+    const saveBytes = async (bytes: number) => {
+      const [saved] = await Promise.all([
+        page.waitForResponse(response =>
+          response.request().method() === "PATCH" &&
+          new URL(response.url()).pathname.endsWith("/v1/settings/limits") &&
+          response.request().postDataJSON().max_tool_result_bytes === bytes),
+        toolBytes.fill(String(bytes)),
+      ]);
+      expect(saved.ok()).toBeTruthy();
+      const effective = (await saved.json()).max_tool_result_bytes as number;
+      await expect(toolBytes).toHaveValue(String(effective));
+      await expect(toolBytes).toBeFocused();
+      return effective;
+    };
+    // Zero selects the model's ceiling. A larger preference must display that same ceiling.
+    const ceiling = await saveBytes(0);
+    expect(ceiling).toBeGreaterThanOrEqual(initialBytes);
+    expect(await saveBytes(ceiling + 1)).toBe(ceiling);
+    const capped = await request.get(endpoint, { headers });
+    expect(capped.ok()).toBeTruthy();
+    expect((await capped.json()).max_tool_result_bytes).toBe(ceiling);
   } finally {
     const response = await request.patch(endpoint, { headers, data: original });
     expect(response.ok()).toBeTruthy();

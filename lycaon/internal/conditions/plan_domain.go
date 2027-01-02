@@ -1,10 +1,12 @@
 package conditions
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/plantasks"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
@@ -13,34 +15,6 @@ func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	}
 	approved, err := humanApprovalSatisfied(ctx, deps)
 	return !approved && err == nil, err
-}
-
-const (
-	planTasksMarkerStart = "<!-- lycaon:tasks"
-	planTasksMarkerEnd   = "-->"
-)
-
-type planTask struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-}
-
-func extractPlanTasks(content string) []planTask {
-	start := strings.Index(content, planTasksMarkerStart)
-	if start < 0 {
-		return nil
-	}
-	rest := content[start+len(planTasksMarkerStart):]
-	end := strings.Index(rest, planTasksMarkerEnd)
-	if end < 0 {
-		return nil
-	}
-	raw := strings.TrimSpace(rest[:end])
-	var tasks []planTask
-	if err := json.Unmarshal([]byte(raw), &tasks); err != nil {
-		return nil
-	}
-	return tasks
 }
 
 // RegisterPlanDomain registers plan-workflow-only vocabulary evaluators.
@@ -116,7 +90,7 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 	path := strings.TrimSpace(ctx.BlueprintPath)
 	if path != "" && deps.BlueprintContent != nil && strings.TrimSpace(ctx.ProjectDir) != "" {
 		c, err := deps.BlueprintContent(ctx.Ctx, ctx.ProjectDir, path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", false, err
 		}
 		if err == nil && strings.TrimSpace(c) != "" {
@@ -126,13 +100,13 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 	return "", false, nil
 }
 
-func validatePlanTasks(content string) bool {
-	tasks := extractPlanTasks(content)
-	if len(tasks) == 0 {
+func validatePlanTasks(content string, stripTitle func(string) string) bool {
+	legs, err := plantasks.ParseBlueprintLegsApproved(&api.Blueprint{Content: content}, stripTitle)
+	if err != nil || len(legs) == 0 || legs[0].Default {
 		return false
 	}
-	for _, task := range tasks {
-		if strings.TrimSpace(task.ID) == "" || strings.TrimSpace(task.Title) == "" {
+	for _, leg := range legs {
+		if strings.TrimSpace(leg.WorkID) == "" || !leg.HasTitle {
 			return false
 		}
 	}
@@ -150,7 +124,7 @@ func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	if !PlanStubValidText(text) {
 		return false, nil
 	}
-	return validatePlanTasks(text), nil
+	return validatePlanTasks(text, deps.StripTitle), nil
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {

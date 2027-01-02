@@ -48,8 +48,9 @@ func largeSummarizePackContent(t *testing.T) string {
 }
 
 func TestAssembleSealsAgedSummarizePacks(t *testing.T) {
-	pack := largeSummarizePackContent(t)
-	rawTok := tokenest.EstimateDefault(pack)
+	pack1 := largeSummarizePackContent(t) + "\nfirst-aged-pack"
+	pack2 := largeSummarizePackContent(t) + "\nsecond-fresh-pack"
+	rawTok := tokenest.EstimateDefault(pack1)
 	if rawTok < 2000 {
 		t.Fatalf("fixture too small: %d tokens", rawTok)
 	}
@@ -59,11 +60,11 @@ func TestAssembleSealsAgedSummarizePacks(t *testing.T) {
 		{
 			ID:      "t1",
 			Role:    api.MessageRoleTool,
-			Content: pack,
+			Content: pack1,
 			ToolResult: &api.ToolResult{
 				ToolCallID: "tc1",
 				Tool:       "summarize",
-				Content:    pack,
+				Content:    pack1,
 			},
 		},
 		{ID: "a2", Role: api.MessageRoleAssistant, Content: "next steps after pack"},
@@ -72,11 +73,11 @@ func TestAssembleSealsAgedSummarizePacks(t *testing.T) {
 		{
 			ID:      "t2",
 			Role:    api.MessageRoleTool,
-			Content: pack,
+			Content: pack2,
 			ToolResult: &api.ToolResult{
 				ToolCallID: "tc2",
 				Tool:       "summarize",
-				Content:    pack,
+				Content:    pack2,
 			},
 		},
 	}
@@ -91,12 +92,33 @@ func TestAssembleSealsAgedSummarizePacks(t *testing.T) {
 	if containsStrategy(report.Strategies, "diet:aged_summarize") {
 		t.Fatalf("assembly must not rewrite summarize packs: %v", report.Strategies)
 	}
+	wantByID := map[string]struct {
+		callID string
+		body   string
+	}{
+		"t1": {callID: "tc1", body: pack1},
+		"t2": {callID: "tc2", body: pack2},
+	}
+	seenTools := map[string]bool{}
 	for _, msg := range out {
 		if msg.Role != api.MessageRoleTool {
 			continue
 		}
-		if msg.Content != pack {
-			t.Fatalf("tool %s rewritten: %d bytes want %d", msg.ID, len(msg.Content), len(pack))
+		want, ok := wantByID[msg.ID]
+		if !ok {
+			t.Fatalf("unexpected tool message %q", msg.ID)
+		}
+		seenTools[msg.ID] = true
+		if msg.Content != want.body {
+			t.Fatalf("tool %s rewritten: %d bytes want %d", msg.ID, len(msg.Content), len(want.body))
+		}
+		if msg.ToolResult == nil || msg.ToolResult.ToolCallID != want.callID || msg.ToolResult.Content != want.body {
+			t.Fatalf("tool %s ToolResult mismatch: %+v", msg.ID, msg.ToolResult)
+		}
+	}
+	for id := range wantByID {
+		if !seenTools[id] {
+			t.Fatalf("assembled output dropped summarize tool result %q", id)
 		}
 	}
 }
@@ -127,7 +149,7 @@ func TestAssembleDoesNotMutateStoreSummarize(t *testing.T) {
 	if msgs[2].Content != original {
 		t.Fatal("AssemblePromptHistory must not mutate caller/store summarize content")
 	}
-	if msgs[2].ToolResult != nil && msgs[2].ToolResult.Content != pack {
-		t.Fatal("AssemblePromptHistory must not mutate ToolResult.Content")
+	if msgs[2].ToolResult == nil || msgs[2].ToolResult.Content != pack {
+		t.Fatal("AssemblePromptHistory must not mutate or nil out ToolResult.Content")
 	}
 }

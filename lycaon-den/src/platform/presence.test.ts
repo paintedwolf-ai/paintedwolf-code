@@ -89,6 +89,40 @@ describe("resolveCheckpointWithPresence", () => {
       checkpointId: "checkpoint-1",
       optionId: "lease-chat",
     });
+    expect(invoke.mock.calls[0]?.[1]).not.toHaveProperty("pathRungs");
+  });
+
+  it("forwards ordered nonempty path rungs including zero and omits empty or absent selections", async () => {
+    invoke.mockResolvedValue({ id: "checkpoint-1", status: "approved" });
+    const chosen = [2, 0, 1];
+    await expect(
+      resolveCheckpointWithPresence("session-1", "checkpoint-1", "lease-chat", chosen),
+    ).resolves.toMatchObject({
+      status: "approved",
+    });
+    chosen.push(9);
+    expect(invoke).toHaveBeenNthCalledWith(1, "resolve_checkpoint_with_presence", {
+      sessionId: "session-1",
+      checkpointId: "checkpoint-1",
+      optionId: "lease-chat",
+      pathRungs: [2, 0, 1],
+    });
+
+    await resolveCheckpointWithPresence("session-1", "checkpoint-1", "lease-chat", []);
+    expect(invoke).toHaveBeenNthCalledWith(2, "resolve_checkpoint_with_presence", {
+      sessionId: "session-1",
+      checkpointId: "checkpoint-1",
+      optionId: "lease-chat",
+    });
+    expect(invoke.mock.calls[1]?.[1]).not.toHaveProperty("pathRungs");
+
+    await resolveCheckpointWithPresence("session-1", "checkpoint-1", "lease-chat", undefined);
+    expect(invoke).toHaveBeenNthCalledWith(3, "resolve_checkpoint_with_presence", {
+      sessionId: "session-1",
+      checkpointId: "checkpoint-1",
+      optionId: "lease-chat",
+    });
+    expect(invoke.mock.calls[2]?.[1]).not.toHaveProperty("pathRungs");
   });
 
   it("is unavailable outside the installed app", async () => {

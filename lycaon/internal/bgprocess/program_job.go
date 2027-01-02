@@ -114,12 +114,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		cancel(nil)
 		return "", err
 	}
-	r.jobs.mu.Lock()
-	event, publish := r.jobs.indexProjectProcessLocked(proc)
-	r.jobs.mu.Unlock()
-	if publish && r.Output.publishProject != nil {
-		r.Output.publishProject(context.WithoutCancel(ctx), event)
-	}
 	r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	stdout := streamWriter{proc: proc, stream: "stdout", publish: r.Output.publishStream}
 	stderr := streamWriter{proc: proc, stream: "stderr", publish: r.Output.publishStream}

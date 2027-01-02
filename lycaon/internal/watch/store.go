@@ -30,6 +30,10 @@ type ProcessLookup func(ctx context.Context, sessionID, handle string) (ProcessC
 // LeaseWakeFunc notifies runtime delivery when a parked wait lease settles.
 type LeaseWakeFunc func(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition)
 
+// PlainWorkerWakeFunc wakes a parent session through the plain worker-outcome path
+// when a failed watch retry later discovers the watch is no longer waiting.
+type PlainWorkerWakeFunc func(ctx context.Context, parentSessionID, jobID, status string) error
+
 // Store manages durable watch registrations, matches, deliveries and wait selections.
 type Store struct {
 	db                    db.Handle
@@ -44,6 +48,7 @@ type Store struct {
 	coordinatorLookup     CoordinatorStateLookup
 	authority             AuthorityChecker
 	onLeaseWake           LeaseWakeFunc
+	onPlainWorkerWake     PlainWorkerWakeFunc
 	wakeGate              AmbientWakeGate
 	wakes                 wakeWorkers
 	treeStopping          func(sessionID string) bool
@@ -51,6 +56,7 @@ type Store struct {
 	onProcessObserve      func(sessionID, handle string)
 	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
+	deadlines             deadlineDispatcher
 }
 
 // NewStore requires the authority checker that rechecks each owner's grants
@@ -67,11 +73,12 @@ func NewStore(database db.Handle, clock Clock, authority AuthorityChecker) *Stor
 		clock:       clock,
 		authority:   authority,
 		heap:        NewDeadlineHeap(),
-		wakes:       newWakeWorkers(),
 		sampler:     newSampler(),
 		manifests:   newManifestStore(),
 		diagnostics: defaultDiagnostics{},
 	}
+	s.wakes = newWakeWorkers(s)
+	s.deadlines.store = s
 	s.standing = newStandingEngine(s)
 	return s
 }
@@ -126,6 +133,17 @@ func (s *Store) SetCoordinatorStateLookup(fn CoordinatorStateLookup) {
 	s.mu.Unlock()
 }
 
+// SetPlainWorkerWakeHandler installs the plain worker-outcome wake fallback
+// used if a failed watch retry later discovers the watch is no longer waiting.
+func (s *Store) SetPlainWorkerWakeHandler(fn PlainWorkerWakeFunc) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onPlainWorkerWake = fn
+	s.mu.Unlock()
+}
+
 func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, bool, error) {
 	s.mu.RLock()
 	fn := s.coordinatorLookup
@@ -164,7 +182,9 @@ func retireWatchRuntime(s *Store, watchID string) {
 		return
 	}
 	s.heap.Remove(KindWatchExpiry, watchID)
-	s.heap.Remove(KindProducerReplay, watchID)
+	if !s.deadlines.hasPendingWorkerWakes(watchID) {
+		s.heap.Remove(KindProducerReplay, watchID)
+	}
 	s.heap.Remove(KindWatchTimer, watchID)
 	s.heap.Remove(KindStandingTimer, watchID)
 	s.heap.Remove(KindStandingGap, watchID)

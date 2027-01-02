@@ -1,6 +1,7 @@
 package secretcap
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -96,11 +97,16 @@ func TestUseHistoryNeverCarriesTheValueOrItsArgument(t *testing.T) {
 
 	history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, meta.Reference, 0)
 	testutil.FailErr(t, "read uses", err)
-	for _, use := range history.Items {
-		joined := use.ToolName + use.Outcome + use.SessionID + use.ChatSessionID + use.UsedAt
-		if strings.Contains(joined, secret) || strings.Contains(joined, "Authorization") {
-			t.Fatalf("use record carried call material: %+v", use)
-		}
+	if history.Count != 1 || len(history.Items) != 1 {
+		t.Fatalf("history = %+v, want 1 populated use record", history)
+	}
+	use := history.Items[0]
+	if use.ToolName != "command" || use.Outcome != UseResolved || use.SessionID != "root-1" || use.ChatSessionID != "root-1" || use.UsedAt == "" {
+		t.Fatalf("unexpected use record fields: %+v", use)
+	}
+	joined := use.ToolName + use.ToolCallID + use.Outcome + use.Delivery + use.SessionID + use.ChatSessionID + use.UsedAt
+	if strings.Contains(joined, secret) || strings.Contains(joined, "Authorization") {
+		t.Fatalf("use record carried call material: %+v", use)
 	}
 }
 
@@ -111,16 +117,29 @@ func TestUseHistoryStaysBounded(t *testing.T) {
 		Name: "Busy key", Purpose: "used more than the window holds", Value: "entered-value-bounded-1",
 	})
 	testutil.FailErr(t, "create settings secret", err)
+	secretID, err := ParseReference(meta.Reference)
+	testutil.FailErr(t, "parse secret reference", err)
 	for i := 0; i < maxUseHistory+5; i++ {
 		_, err = service.Resolve(t.Context(), map[string]any{"value": meta.Reference}, ResolveContext{
 			ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "root-1",
-			SessionID: "root-1", ToolName: "command",
+			SessionID: "root-1", ToolName: "command", ToolCallID: fmt.Sprintf("bounded-%d", i),
 		})
 		testutil.FailErr(t, "resolve", err)
 	}
-	history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, meta.Reference, 0)
+	var persisted int
+	err = service.repository.handle.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM managed_secret_uses WHERE secret_id = ?`, secretID).Scan(&persisted)
+	testutil.FailErr(t, "count persisted uses", err)
+	if persisted != maxUseHistory {
+		t.Fatalf("persisted uses in sqlite = %d, want %d", persisted, maxUseHistory)
+	}
+	history, err := service.Uses(t.Context(), testdbseed.DefaultProjectID, meta.Reference, maxUseHistory+5)
 	testutil.FailErr(t, "read uses", err)
-	if history.Count != maxUseHistory {
-		t.Fatalf("retained uses = %d, want the window bound %d", history.Count, maxUseHistory)
+	if history.Count != maxUseHistory || len(history.Items) != maxUseHistory {
+		t.Fatalf("retained uses = %d (items=%d), want the window bound %d", history.Count, len(history.Items), maxUseHistory)
+	}
+	if history.Items[0].ToolCallID != fmt.Sprintf("bounded-%d", maxUseHistory+4) ||
+		history.Items[len(history.Items)-1].ToolCallID != "bounded-5" {
+		t.Fatalf("retained window endpoints = [%s .. %s], want [bounded-%d .. bounded-5]",
+			history.Items[0].ToolCallID, history.Items[len(history.Items)-1].ToolCallID, maxUseHistory+4)
 	}
 }

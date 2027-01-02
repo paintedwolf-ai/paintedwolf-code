@@ -14,23 +14,26 @@ import (
 )
 
 // Remove unlinks a file or empty directory without following symlinks.
-func Remove(req RemoveRequest) error {
+func Remove(req RemoveRequest) (PublicationState, error) {
 	parent, err := openParent(req.Location, false, 0)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer parent.close()
 	if err := req.validate(); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	switch req.Kind {
 	case RemoveLink:
-		return removeLinkConditionally(parent, req.LinkSHA256)
+		return removeLinkConditionally(parent, req)
 	case RemoveFolder:
 		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
-			return err
+			return PublicationNotCommitted, err
 		}
-		return fsyncFD(parent.fd)
+		if err := fsyncFD(parent.fd); err != nil {
+			return PublicationReplaced, afterRename(err)
+		}
+		return PublicationDurable, nil
 	default:
 		return removeRegularConditionally(parent, req)
 	}
@@ -41,13 +44,13 @@ var (
 	testHookBeforeLinkVerify func()
 )
 
-func removeLinkConditionally(parent *openedParent, wantSHA string) error {
+func removeLinkConditionally(parent *openedParent, req RemoveRequest) (PublicationState, error) {
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent.fd, parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFLNK {
-		return fmt.Errorf("symbolic link changed before removal")
+		return PublicationNotCommitted, fmt.Errorf("symbolic link changed before removal")
 	}
 	if testHookBeforeLinkStage != nil {
 		testHookBeforeLinkStage()
@@ -68,14 +71,17 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) error {
 			return err
 		}
 		digest := sha256.Sum256([]byte(text))
-		if hex.EncodeToString(digest[:]) != wantSHA {
+		if hex.EncodeToString(digest[:]) != req.LinkSHA256 {
 			return fmt.Errorf("symbolic link changed before removal")
 		}
-		return nil
+		if req.BeforeCommit == nil {
+			return nil
+		}
+		return req.BeforeCommit(targetAt{parent: staged})
 	})
 }
 
-func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
+func removeRegularConditionally(parent *openedParent, req RemoveRequest) (PublicationState, error) {
 	return removeAtQuarantine(parent, "", func(staged *openedParent) error {
 		target := targetAt{parent: staged}
 		info, err := target.Lstat()
@@ -92,17 +98,17 @@ func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
 	})
 }
 
-func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) error {
+func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) (PublicationState, error) {
 	parentFD := parent.fd
 	directory, err := fspath.EntryIdentityAt(parentFD, ".")
 	if err != nil {
-		return fmt.Errorf("identify removal parent: %w", err)
+		return PublicationNotCommitted, fmt.Errorf("identify removal parent: %w", err)
 	}
 	fresh := quarantine == ""
 	if fresh {
 		quarantine, err = unusedRemoveName(parent)
 		if err != nil {
-			return err
+			return PublicationNotCommitted, err
 		}
 	}
 	held := holdStaging(directory, quarantine)
@@ -114,41 +120,53 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	}
 	if err != nil {
 		held.abandon()
-		return fmt.Errorf("stage removal: %w", err)
+		return PublicationNotCommitted, fmt.Errorf("stage removal: %w", err)
 	}
 	defer held.retire()
 	stagedParent := *parent
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
-		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
+			return PublicationUnknown, errors.Join(err, restoreErr)
 		}
-		return err
+		return PublicationNotCommitted, err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("commit removal: %w", err)
+		commitErr := fmt.Errorf("commit removal: %w", err)
+		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
+			return PublicationUnknown, errors.Join(commitErr, restoreErr)
+		}
+		return PublicationNotCommitted, commitErr
 	}
-	return fsyncFD(parentFD)
+	if err := fsyncFD(parentFD); err != nil {
+		return PublicationReplaced, afterRename(err)
+	}
+	return PublicationDurable, nil
 }
 
-func restoreStagedEntry(parentFD int, quarantine, name string) error {
+func restoreStagedEntry(parent *openedParent, quarantine string) error {
+	parentFD, name := parent.fd, parent.name
+	dest := parent.rel
+	if dest == "" {
+		dest = name
+	}
 	var st unix.Stat_t
 	if err := unix.Fstatat(parentFD, quarantine, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, err)
+		return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, err)
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		// Directories cannot be hard-linked; restore atomically only if name is still unoccupied.
 		if restoreErr := renameNoReplace(parentFD, quarantine, parentFD, name); restoreErr != nil {
-			return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+			return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, restoreErr)
 		}
 		return fsyncFD(parentFD)
 	}
 	// A hard-link restore cannot replace a concurrent writer's entry.
 	if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
-		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+		return fmt.Errorf("preserve refused removal of %q at %q: %w", dest, quarantine, restoreErr)
 	}
 	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
-		return fmt.Errorf("finish refused removal restore: %w", unlinkErr)
+		return fmt.Errorf("finish refused removal restore of %q at %q: %w", dest, quarantine, unlinkErr)
 	}
 	return fsyncFD(parentFD)
 }

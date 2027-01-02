@@ -21,6 +21,9 @@ func ResolveAllManifests(raw map[string]Manifest) (map[string]Manifest, error) {
 		if err := ValidatePhaseTargets(eff); err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
+		if err := validateTopologyStageBindings(eff); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
 		resolved[key] = eff
 	}
 	if err := validateUniqueSessionCreateAttach(resolved); err != nil {
@@ -111,8 +114,9 @@ func RegistryFromDirs(projectDir string) (*Registry, error) {
 	return reg, nil
 }
 
-// RegistryFromDirsWithSources is RegistryFromDirs plus a source index keyed by id@version.
-func RegistryFromDirsWithSources(projectDir string) (*Registry, map[string]ManifestSource, error) {
+// LoadRawCatalogWithSources loads unresolved bundled and project overlay
+// manifests along with their source index.
+func LoadRawCatalogWithSources(projectDir string) (map[string]Manifest, map[string]ManifestSource, error) {
 	// Catalog bytes already include device-scope pack resolution.
 	mergedRaw, sources, err := LoadPackManifestsForCatalog(nil)
 	if err != nil {
@@ -132,6 +136,15 @@ func RegistryFromDirsWithSources(projectDir string) (*Registry, map[string]Manif
 		} else if err != nil && !os.IsNotExist(err) {
 			return nil, nil, err
 		}
+	}
+	return mergedRaw, sources, nil
+}
+
+// RegistryFromDirsWithSources is RegistryFromDirs plus a source index keyed by id@version.
+func RegistryFromDirsWithSources(projectDir string) (*Registry, map[string]ManifestSource, error) {
+	mergedRaw, sources, err := LoadRawCatalogWithSources(projectDir)
+	if err != nil {
+		return nil, nil, err
 	}
 	resolved, err := ResolveAllManifests(mergedRaw)
 	if err != nil {

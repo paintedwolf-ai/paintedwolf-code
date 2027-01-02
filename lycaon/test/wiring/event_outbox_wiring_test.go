@@ -44,10 +44,7 @@ func TestOutboxBearingStoresDeliverThroughTheServedHubWiring(t *testing.T) {
 
 	pending := map[wire.EventTopic]bool{wire.EventTopicMessage: true, wire.EventTopicWorker: true}
 	for len(pending) > 0 {
-		env, ok := <-stream
-		if !ok {
-			t.Fatalf("event stream closed with %v undelivered", pending)
-		}
+		env := testutil.Receive(t, "outbox event delivered", stream)
 		delete(pending, env.Topic)
 	}
 }

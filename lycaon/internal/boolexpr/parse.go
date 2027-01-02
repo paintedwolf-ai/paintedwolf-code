@@ -311,32 +311,32 @@ func tokenize(src string) ([]token, error) {
 	var toks []token
 	i := 0
 	for i < len(src) {
-		r := rune(src[i])
+		r, size := utf8.DecodeRuneInString(src[i:])
 		if unicode.IsSpace(r) {
-			i++
+			i += size
 			continue
 		}
 		pos := i
-		switch src[i] {
+		switch r {
 		case '(':
 			toks = append(toks, token{typ: tokLParen, lit: "(", pos: pos})
-			i++
+			i += size
 			continue
 		case ')':
 			toks = append(toks, token{typ: tokRParen, lit: ")", pos: pos})
-			i++
+			i += size
 			continue
 		}
 		j := i
 		for j < len(src) {
-			r, size := utf8.DecodeRuneInString(src[j:])
-			if isDelimiter(r) {
+			next, nextSize := utf8.DecodeRuneInString(src[j:])
+			if isDelimiter(next) {
 				break
 			}
-			j += size
+			j += nextSize
 		}
 		if j == i {
-			return nil, fmt.Errorf("invalid character %q at %d", src[i], pos)
+			return nil, fmt.Errorf("invalid character %q at %d", r, pos)
 		}
 		lit := src[i:j]
 		i = j

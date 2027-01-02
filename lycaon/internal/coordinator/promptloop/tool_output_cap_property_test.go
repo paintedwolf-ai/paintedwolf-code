@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -102,7 +103,7 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 		return "delivered past the cap without a receipt"
 	case !code.IsZero() && len(got.content) > limit:
 		return code.String() + " delivered " + strconv.Itoa(len(got.content)) + " bytes past the cap (including truncation notice)"
-	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, content):
+	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, got.content, content):
 		return "truncated without spilling the whole result; spill files: " + spillFiles(hostDir)
 	}
 	return ""
@@ -130,25 +131,45 @@ func spillFiles(hostDir string) string {
 	return strings.Join(out, ", ")
 }
 
-// spillHolds reports whether a spill file under hostDir holds content whole,
-// as written or in the line-addressable rendering the spill prefers.
-func spillHolds(hostDir, content string) bool {
+// spillHolds reports whether a spill file named in resultContent under hostDir
+// holds content whole, as written or in the line-addressable rendering the spill prefers.
+func spillArtifactOnDiskHolds(hostDir, content string) bool {
 	rendered := tooloutput.LineAddressableToolJSON(content)
-	found := false
-	_ = filepath.WalkDir(hostDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || found {
-			return nil
-		}
-		raw, readErr := os.ReadFile(path)
+	matches, err := filepath.Glob(filepath.Join(hostDir, "tool-output", "*.txt"))
+	if err != nil {
+		return false
+	}
+	for _, diskPath := range matches {
+		raw, readErr := os.ReadFile(diskPath)
 		if readErr != nil {
-			return nil
+			continue
+		}
+		data, decodeErr := zstdcodec.Decompress(raw)
+		if decodeErr == nil && (string(data) == content || string(data) == rendered) {
+			return true
+		}
+	}
+	return false
+}
+
+func spillHolds(hostDir, resultContent, content string) bool {
+	rendered := tooloutput.LineAddressableToolJSON(content)
+	paths := tooloutput.SpillPaths(resultContent)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, rel := range paths {
+		raw, readErr := os.ReadFile(tooloutput.DiskPath(hostDir, rel))
+		if readErr != nil {
+			continue
 		}
 		// Spills are stored compressed.
 		data, decodeErr := zstdcodec.Decompress(raw)
-		found = decodeErr == nil && (string(data) == content || string(data) == rendered)
-		return nil
-	})
-	return found
+		if decodeErr == nil && (string(data) == content || string(data) == rendered) {
+			return true
+		}
+	}
+	return false
 }
 
 func assertValidClosedDatamarkFrame(t *testing.T, framed string) {
@@ -238,8 +259,13 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 					t.Fatalf("emitted framed content len=%d exceeds cap=%d (overhead=%d)", len(msg.Content), maxCap, overhead)
 				}
 				assertValidClosedDatamarkFrame(t, msg.Content)
-				if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), raw) {
-					t.Fatalf("full raw payload was not preserved in spill artifact")
+				hostDir := project.HostDataDir(dataDir, sess.ProjectID)
+				if delta >= 512 {
+					if !spillHolds(hostDir, msg.Content, raw) {
+						t.Fatalf("full raw payload was not preserved in referenced spill artifact")
+					}
+				} else if !spillArtifactOnDiskHolds(hostDir, raw) {
+					t.Fatalf("full raw payload was not preserved in spill artifact on disk")
 				}
 			})
 		}
@@ -266,7 +292,7 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 			t.Fatalf("reframed emitted content len=%d exceeds cap=%d", len(msg.Content), maxCap)
 		}
 		assertValidClosedDatamarkFrame(t, msg.Content)
-		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), inner) {
+		if !spillHolds(project.HostDataDir(dataDir, sess.ProjectID), msg.Content, inner) {
 			t.Fatalf("unwrapped inner payload was not preserved in spill artifact")
 		}
 	})
@@ -585,6 +611,59 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	}
 	if gotCapped, _ := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_SPILL_CAPPED", verboseHint, cappedFacts, tightDeclaredCap); gotCapped != "" {
 		t.Fatalf("capped spill must not downgrade to code-only banner, got %q", gotCapped)
+	}
+}
+
+func TestToolOutputRefitPreservesTruncation(t *testing.T) {
+	const mark = runeclamp.TruncatedSuffix
+	const hint = "spill available"
+	prefix := strings.Repeat("a", 100)
+	sess := &api.Session{ID: "refit-sess", ProjectID: "refit-proj"}
+	for _, notice := range []struct{ name, code string }{
+		{"plain", ""},
+		{"notice", policycode.ToolOutputTruncated.String()},
+	} {
+		banner := guidance.AppendOutputBanner("", notice.code, hint)
+		for _, tc := range []struct {
+			name, body string
+			budget     int
+			want       string
+		}{
+			{"just_over", prefix + mark, len(prefix) + len(mark) - 5, prefix[:95] + mark},
+			{"far_over", prefix + "界" + prefix + mark, len(prefix) + len(mark) + 1, prefix + mark},
+			{"mark_only", prefix + mark, len(mark), mark},
+			{"mark_too_large", "abc" + mark, len(mark) - 1, "abc"},
+			{"marked_fits", prefix + mark, len(prefix) + len(mark), prefix + mark},
+			{"whole_fits", prefix, len(prefix), prefix},
+			{"first_cut", prefix, 50 + len(mark), prefix[:50] + mark},
+		} {
+			input := guidance.AppendOutputBanner(tc.body, notice.code, hint)
+			want := guidance.AppendOutputBanner(tc.want, notice.code, hint)
+			limit := tc.budget + len(input) - len(tc.body)
+			t.Run(notice.name+"/"+tc.name+"/preview", func(t *testing.T) {
+				got, gotBanner := fitTruncatedToolOutputWithBanner(tc.body, "", notice.code, hint, compactSpillFacts{}, limit)
+				if got != want || gotBanner != banner {
+					t.Fatalf("preview = %q, banner = %q, want %q and %q", got, gotBanner, want, banner)
+				}
+			})
+			t.Run(notice.name+"/"+tc.name+"/committed", func(t *testing.T) {
+				msg := api.Message{
+					ID: "m", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
+					Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
+					Content:    input,
+					ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: input, Outcome: api.ToolResultOutcomeCompleted},
+				}
+				wireLimit := limit + toolWireProjectionBytes(msg) - len(input)
+				loop, _ := newFramingBoundaryPromptLoop(t, wireLimit)
+				testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, banner))
+				if msg.Content != want || msg.ToolResult.Content != want || msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
+					t.Fatalf("message = %q, result = %q (%v), want completed %q", msg.Content, msg.ToolResult.Content, msg.ToolResult.Outcome, want)
+				}
+				if got := toolWireProjectionBytes(msg); got > wireLimit {
+					t.Fatalf("projected wire bytes = %d exceed %d", got, wireLimit)
+				}
+			})
+		}
 	}
 }
 

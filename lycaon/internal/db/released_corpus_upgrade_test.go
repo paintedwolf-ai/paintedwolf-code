@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,11 +25,11 @@ const releasedCorpusRoot = "../../testdata/upgrade-corpus"
 // store still has it and through per-root manifests otherwise.
 func snapshotManifestEntries(t *testing.T, database *sql.DB, tables map[string][]string) []string {
 	t.Helper()
-	query := `SELECT r.snapshot_id, r.root_path, e.path, e.sha256 FROM source_snapshot_roots r
+	query := `SELECT r.snapshot_id, r.root_path, e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns FROM source_snapshot_roots r
 JOIN source_manifest_layout l ON l.manifest_id = r.manifest_id
 JOIN source_manifest_entries e ON e.chunk_id = l.chunk_id`
 	if _, bucketed := tables["source_snapshot_chunks"]; bucketed {
-		query = `SELECT c.snapshot_id, e.root_path, e.path, e.sha256 FROM source_snapshot_chunks c
+		query = `SELECT c.snapshot_id, e.root_path, e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns FROM source_snapshot_chunks c
 JOIN source_manifest_entries e ON e.chunk_id = c.chunk_id`
 	}
 	rows, err := database.QueryContext(t.Context(), query)
@@ -36,9 +37,10 @@ JOIN source_manifest_entries e ON e.chunk_id = c.chunk_id`
 	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
-		var snapshot, root, path, sha string
-		testutil.FailErr(t, "scan snapshot manifest entry", rows.Scan(&snapshot, &root, &path, &sha))
-		out = append(out, strings.Join([]string{snapshot, root, path, sha}, "\x00"))
+		var snapshot, root, path, sha, gitOID, identity string
+		var size, mode, modifiedNS int64
+		testutil.FailErr(t, "scan snapshot manifest entry", rows.Scan(&snapshot, &root, &path, &sha, &gitOID, &identity, &size, &mode, &modifiedNS))
+		out = append(out, fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%d", snapshot, root, path, sha, gitOID, identity, size, mode, modifiedNS))
 	}
 	testutil.FailErr(t, "finish snapshot manifest entries", rows.Err())
 	slices.Sort(out)
@@ -321,6 +323,11 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 						if successor == "" {
 							continue
 						}
+						if table == "source_snapshot_chunks" {
+							// Verified below by exact per-snapshot file entries
+							// rather than chunk-layout row count.
+							continue
+						}
 						if got := len(projectedRows(t, reader, successor, upgraded[successor])); got < len(before[table]) {
 							t.Fatalf("%s carries %d rows of %d retired %s rows", successor, got, len(before[table]), table)
 						}
@@ -342,6 +349,11 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 						continue
 					}
 					if _, reshaped := reshapedByRegisteredSteps[table]; reshaped {
+						if table == "source_manifest_chunks" || table == "source_manifest_entries" {
+							// Verified below by exact per-snapshot file entries
+							// rather than raw chunk/entry row count.
+							continue
+						}
 						if got := len(projectedRows(t, reader, table, after)); got != len(before[table]) {
 							t.Fatalf("%s: reshaped table has %d rows, released %d", table, got, len(before[table]))
 						}
@@ -424,22 +436,73 @@ func durableSiblings(t *testing.T, dir string) []string {
 }
 
 func TestUnknownStoreShapesRefuseWithoutMutation(t *testing.T) {
-	newest := releasedCorpusStores(t)
-	latest := newest[len(newest)-1]
-	cases := []struct {
-		name    string
-		current bool
-		alter   string
-	}{
-		{name: "released revision with unregistered table", alter: `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`},
-		{name: "released revision with unregistered column", alter: `ALTER TABLE sessions ADD COLUMN future_column TEXT`},
-		{name: "future revision", alter: `PRAGMA user_version=99`},
-		{name: "current revision with unregistered program column", current: true, alter: `ALTER TABLE invocation_programs ADD COLUMN future_column TEXT`},
-		{name: "current revision with unregistered table", current: true, alter: `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`},
+	versions := releasedCorpusStores(t)
+	type shapeCase struct {
+		name           string
+		version        string
+		current        bool
+		alter          string
+		wantReason     RecoveryReason
+		wantUnsupp     bool
+		expectRevision int
 	}
+	var cases []shapeCase
+	for _, version := range versions {
+		// Read the baseline store's schema revision so every released baseline
+		// is checked by its own registered identity rather than only the last folder.
+		probe := copyReleasedStore(t, version)
+		probeDB, err := sql.Open("sqlite", probe)
+		testutil.FailErr(t, "open baseline "+version, err)
+		var baseRev int
+		testutil.FailErr(t, "read baseline user_version "+version, probeDB.QueryRow(`PRAGMA user_version`).Scan(&baseRev))
+		testutil.FailErr(t, "close baseline "+version, probeDB.Close())
+
+		cases = append(cases,
+			shapeCase{
+				name:           version + "/unregistered_table",
+				version:        version,
+				alter:          `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`,
+				wantReason:     RecoveryReasonSchemaMismatch,
+				expectRevision: baseRev,
+			},
+			shapeCase{
+				name:           version + "/unregistered_column",
+				version:        version,
+				alter:          `ALTER TABLE sessions ADD COLUMN future_column TEXT`,
+				wantReason:     RecoveryReasonSchemaMismatch,
+				expectRevision: baseRev,
+			},
+			shapeCase{
+				name:           version + "/future_revision",
+				version:        version,
+				alter:          `PRAGMA user_version=99`,
+				wantUnsupp:     true,
+				expectRevision: 99,
+			},
+		)
+	}
+	latest := versions[len(versions)-1]
+	cases = append(cases,
+		shapeCase{
+			name:           "current/unregistered_program_column",
+			version:        latest,
+			current:        true,
+			alter:          `ALTER TABLE invocation_programs ADD COLUMN future_column TEXT`,
+			wantReason:     RecoveryReasonSchemaMismatch,
+			expectRevision: SchemaVersion,
+		},
+		shapeCase{
+			name:           "current/unregistered_table",
+			version:        latest,
+			current:        true,
+			alter:          `CREATE TABLE future_shape(id TEXT PRIMARY KEY)`,
+			wantReason:     RecoveryReasonSchemaMismatch,
+			expectRevision: SchemaVersion,
+		},
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := copyReleasedStore(t, latest)
+			path := copyReleasedStore(t, tc.version)
 			if tc.current {
 				testutil.FailErr(t, "upgrade to current", UpgradeStaged(t.Context(), path))
 			}
@@ -456,9 +519,21 @@ func TestUnknownStoreShapesRefuseWithoutMutation(t *testing.T) {
 			if err == nil {
 				t.Fatal("unknown shape was accepted")
 			}
-			var incompatible *StoreIncompatibleError
-			if !errors.Is(err, migrations.ErrUnsupported) && !errors.As(err, &incompatible) {
-				t.Fatalf("unknown shape refused with %v", err)
+			if tc.wantUnsupp {
+				if !errors.Is(err, migrations.ErrUnsupported) {
+					t.Fatalf("future revision refused with %v, want migrations.ErrUnsupported", err)
+				}
+			} else {
+				var incompatible *StoreIncompatibleError
+				if !errors.As(err, &incompatible) {
+					t.Fatalf("unknown shape refused with %v, want *StoreIncompatibleError", err)
+				}
+				if incompatible.Reason != tc.wantReason {
+					t.Fatalf("incompatible reason = %q, want %q (err=%v)", incompatible.Reason, tc.wantReason, err)
+				}
+				if incompatible.StoreSchemaVersion != tc.expectRevision {
+					t.Fatalf("incompatible store schema version = %d, want %d", incompatible.StoreSchemaVersion, tc.expectRevision)
+				}
 			}
 			if got := fileDigest(t, path); got != digest {
 				t.Fatal("refused upgrade mutated the store")

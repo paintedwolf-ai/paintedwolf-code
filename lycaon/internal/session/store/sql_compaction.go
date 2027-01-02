@@ -412,11 +412,14 @@ func readCurrentIntentRowTx(ctx context.Context, qtx *db.Queries, sessionID stri
 	openingID, err := qtx.GetUserTurnOpeningMessageID(ctx, db.GetUserTurnOpeningMessageIDParams{
 		SessionID: sessionID, Turn: turn,
 	})
-	if db.IsNoRows(err) || openingID == "" {
+	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if openingID == "" {
+		return nil, nil
 	}
 	if existing, ok := byID[openingID]; ok {
 		if api.IsUserIntentMessage(existing) {
@@ -462,6 +465,38 @@ func readViewSurvivorRowsTx(ctx context.Context, qtx *db.Queries, sessionID stri
 		survivors[row.ID] = canonRow
 	}
 	return survivors, nil
+}
+
+// TranscriptSeq returns the session's current monotonic transcript sequence.
+func (s *sqlCompaction) TranscriptSeq(ctx context.Context, sessionID string) (int64, error) {
+	return s.core.queries.GetSessionTranscriptSeq(ctx, sessionID)
+}
+
+// CompactionPrefixStable verifies that throughID still occupies throughOrd and
+// no row at or below throughOrd was mutated above sinceSeq, without applying
+// the compaction lag ceiling.
+func (s *sqlCompaction) CompactionPrefixStable(ctx context.Context, sessionID string, throughOrd int64, throughID string, sinceSeq int64) (bool, error) {
+	if throughOrd > 0 {
+		boundary, err := s.core.queries.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{SessionID: sessionID, ID: throughID})
+		if db.IsNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if boundary.Ord != throughOrd {
+			return false, nil
+		}
+	}
+	mutations, err := s.core.queries.CountCompactionSourceMutations(ctx, db.CountCompactionSourceMutationsParams{
+		SessionID: sessionID,
+		Ord:       throughOrd,
+		Seq:       sinceSeq,
+	})
+	if err != nil {
+		return false, err
+	}
+	return mutations == 0, nil
 }
 
 // CompactionViewCurrent detects mutations at or below the view watermark.

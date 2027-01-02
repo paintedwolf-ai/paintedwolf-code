@@ -402,22 +402,75 @@ export async function refreshWalk(
     const needsComparison = Boolean(
       step && (!key || swappedClient || (step.kind === "effect" && comparisonClients.get(id) !== c)),
     );
-    let comparison = !step || step.kind !== "effect" ? null : current.comparison;
+    let loadedComparison: ComparisonSnapshot | null = !step || step.kind !== "effect" ? null : current.comparison;
+    const selectionRequest = selectionRequests.get(id) ?? 0;
     if (needsComparison && step) {
-      const selectionRequest = selectionRequests.get(id) ?? 0;
-      comparison = await loadStepComparison(c, id, current.sessionId, step);
-      if (epochs.get(id) !== epoch || selectionRequests.get(id) !== selectionRequest || !walkState(id).active) {
+      try {
+        loadedComparison = await loadStepComparison(c, id, current.sessionId, step);
+      } catch (err) {
+        const afterFailure = walkState(id);
+        if (epochs.get(id) !== epoch || !afterFailure.active) return afterFailure;
+        const latestTargetStep = walkStepAt(afterFailure.walk, afterFailure.targetAt);
+        if (selectionRequests.get(id) !== selectionRequest && latestTargetStep?.key !== step.key) {
+          loadedComparison = null;
+        } else {
+          throw err;
+        }
+      }
+      if (epochs.get(id) !== epoch || !walkState(id).active) {
         return walkState(id);
       }
     }
-    if (comparison) comparisonClients.set(id, c);
+    const latest = walkState(id);
+    if (selectionRequests.get(id) !== selectionRequest) {
+      // A user selection happened while loading the old step's comparison:
+      // apply the refreshed list onto the latest selection without moving them back.
+      const latestPrevious = walkStepAt(latest.walk, latest.at);
+      const latestKey = latestPrevious?.key;
+      const latestAt = latestPrevious ? stepIndexAfterRefresh(walk, latestPrevious) : walk.steps.length ? 0 : -1;
+      if (latestKey && latestAt < 0) {
+        reportSurfaceFailure(WALK_REFRESH_FAILED, "This step is no longer available.", id);
+        return latest;
+      }
+      const latestTargetStep = walkStepAt(latest.walk, latest.targetAt);
+      const latestTarget = latestTargetStep ? stepIndexAfterRefresh(walk, latestTargetStep) : latestAt;
+      const latestPreviousKeys = new Set(latest.walk.steps.map((row) => row.key));
+      const latestArrivals = new Set(latest.unseenStepKeys);
+      for (const row of walk.steps) {
+        if (!latestPreviousKeys.has(row.key)) latestArrivals.add(row.key);
+      }
+      const resolvedStep = walkStepAt(walk, latestAt);
+      if (resolvedStep) latestArrivals.delete(resolvedStep.key);
+      let nextComparison: ComparisonSnapshot | null;
+      if (!resolvedStep || resolvedStep.kind !== "effect") {
+        nextComparison = null;
+        comparisonClients.delete(id);
+      } else if (comparisonClients.get(id) === c && latest.comparison) {
+        nextComparison = latest.comparison;
+      } else if (step && resolvedStep.key === step.key && loadedComparison) {
+        nextComparison = loadedComparison;
+        comparisonClients.set(id, c);
+      } else {
+        nextComparison = latest.comparison;
+      }
+      return commit(id, {
+        ...latest,
+        walk,
+        at: latestAt,
+        targetAt: latestTarget < 0 ? latestAt : latestTarget,
+        comparison: nextComparison,
+        status: "ready",
+        unseenStepKeys: walk.steps.filter((row) => latestArrivals.has(row.key)).map((row) => row.key),
+      });
+    }
+    if (loadedComparison) comparisonClients.set(id, c);
     else comparisonClients.delete(id);
     return commit(id, {
-      ...current,
+      ...latest,
       walk,
       at,
       targetAt: swappedClient || target < 0 ? at : target,
-      comparison,
+      comparison: loadedComparison,
       status: "ready",
       unseenStepKeys: walk.steps.filter((row) => arrivals.has(row.key)).map((row) => row.key),
     });
@@ -552,6 +605,22 @@ function selectWalkAt(
     (failure: unknown) => {
       const held = walkState(id);
       if (epochs.get(id) !== requestEpoch || selectionRequests.get(id) !== selectionRequest || !held.active) return;
+      const resolved = stepIndexAfterRefresh(held.walk, step);
+      if (resolved >= 0 && held.walk.steps[resolved]!.kind !== "effect") {
+        const resolvedStep = held.walk.steps[resolved]!;
+        comparisonClients.delete(id);
+        commit(id, {
+          ...held,
+          at: resolved,
+          targetAt: resolved,
+          selectionRevision: selectionRequest,
+          focusPending: true,
+          comparison: null,
+          status: "ready",
+          unseenStepKeys: remainingUnseen(held.unseenStepKeys, resolvedStep.key),
+        });
+        return;
+      }
       reportSurfaceFailure(WALK_STEP_UNAVAILABLE, failure instanceof Error ? failure : "Could not load this walk step.", id);
       commit(id, {
         ...held,

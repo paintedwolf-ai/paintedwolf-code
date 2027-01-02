@@ -45,6 +45,10 @@ export type PendingDocumentUpdate = OutboxDocument & {
   replicaId: number;
   epoch: number;
   operationId: string;
+  /** Original operation IDs folded into this update by local batch merging. */
+  mergedOperationIds?: string[];
+  /** Number of individual edits folded into this update by local batch merging. */
+  mergedEditCount?: number;
   update: string;
   acknowledged: boolean;
   attempted?: boolean;

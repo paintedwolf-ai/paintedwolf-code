@@ -72,11 +72,18 @@ if '--resume' not in sys.argv:
     def test_installation_targets_only_its_named_user_service(self):
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory);job=self.job(root)
+            systemd_dir = root / '.config/systemd/user'
+            systemd_dir.mkdir(parents=True)
+            unrelated = systemd_dir / 'other-user.service'
+            unrelated.write_text('[Unit]\nDescription=Other\n')
             with patch.object(service.pathlib.Path,'home',return_value=root), patch.object(service.subprocess,'run') as execute:
                 service.install(job,'linux')
+                named = systemd_dir / (service.service_name(job['out']) + '.service')
+                self.assertTrue(named.is_file())
                 self.assertEqual(execute.call_args.args[0],['systemctl','--user','enable','--now',service.service_name(job['out'])+'.service'])
                 service.uninstall(job,'linux')
-                self.assertFalse(list(root.glob('.config/systemd/user/*.service')))
+                self.assertFalse(named.exists())
+                self.assertTrue(unrelated.is_file())
 
     def test_adoption_retains_the_admitted_interpreter_without_bootstrapping(self):
         import fcntl

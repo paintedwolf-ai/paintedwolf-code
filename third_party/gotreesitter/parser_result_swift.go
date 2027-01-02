@@ -175,9 +175,7 @@ func normalizeSwiftRecoveredTopLevelDeclarations(root *Node, source []byte, p *P
 	}
 	root.children = cloneNodeSliceIfArena(root.ownerArena, recoveredChildren)
 	populateParentNode(root, root.children)
-	if !swiftAnyChildHasError(root) {
-		root.setHasError(false)
-	}
+	clearHasErrorIfRangeCovered(root, source, 0, uint32(len(source)))
 	if len(root.children) > 0 {
 		last := root.children[len(root.children)-1]
 		if last != nil && last.endByte > root.endByte {

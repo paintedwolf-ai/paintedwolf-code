@@ -192,16 +192,24 @@ func collectMutationTools(msgs []api.Message) []string {
 				pending[id] = strings.TrimSpace(tc.Name)
 			}
 		case api.MessageRoleTool:
-			if toolMessageFailed(msg) {
-				pending = map[string]string{}
+			if msg.ToolResult == nil {
 				continue
 			}
-			for _, name := range pending {
-				if toolcontract.ChangesFiles(name) {
-					seen[name] = struct{}{}
-				}
+			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
+			if id == "" {
+				continue
 			}
-			pending = map[string]string{}
+			name, ok := pending[id]
+			if !ok {
+				continue
+			}
+			delete(pending, id)
+			if toolMessageFailed(msg) {
+				continue
+			}
+			if toolcontract.ChangesFiles(name) {
+				seen[name] = struct{}{}
+			}
 		case api.MessageRoleUser, api.MessageRoleSystem:
 		}
 	}
@@ -292,7 +300,7 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 		fmt.Fprintf(&b, "- Remaining risk: %s\n", strings.Join(items, "; "))
 	}
 	if next := strings.TrimSpace(report.SuggestedNextTask); next != "" {
-		next = runeclamp.ClampBytes(next, maxSuggestedNextBytes)
+		next = runeclamp.FitBytes(next, maxSuggestedNextBytes)
 		fmt.Fprintf(&b, "- Suggested next: %s\n", next)
 	}
 	if proof.WorkspaceDirty {
@@ -333,7 +341,7 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 	}
 	summary = strings.TrimSpace(summary)
 	if summary != "" {
-		summary = runeclamp.ClampBytes(summary, maxSummaryExcerptBytes)
+		summary = runeclamp.FitBytes(summary, maxSummaryExcerptBytes)
 		fmt.Fprintf(&b, "- Summary excerpt: %s\n", summary)
 	}
 	return strings.TrimSpace(b.String())

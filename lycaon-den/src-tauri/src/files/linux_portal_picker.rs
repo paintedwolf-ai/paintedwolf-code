@@ -481,6 +481,14 @@ mod tests {
             map_response(FileChooserStatus::Disconnected, None, Some("gone".into())),
             PortalOutcome::Disconnected(_)
         ));
+        assert!(matches!(
+            map_response(FileChooserStatus::Failed, None, Some("portal error".into())),
+            PortalOutcome::Error(_)
+        ));
+        assert!(matches!(
+            map_response(FileChooserStatus::Selected, None, None),
+            PortalOutcome::Error(_)
+        ));
     }
 
     #[test]
@@ -510,5 +518,16 @@ mod tests {
             PortalManyOutcome::Selected(paths) => assert!(paths.is_empty()),
             _ => panic!("expected empty selection on cancel"),
         }
+        let mut failed = FileChooserResponse::cancelled();
+        failed.status = FileChooserStatus::Failed;
+        failed.detail = Some("portal error".into());
+        assert!(matches!(
+            map_many_response(failed),
+            PortalManyOutcome::Error(_)
+        ));
+        assert!(matches!(
+            map_many_response(FileChooserResponse::selected_many(Vec::new())),
+            PortalManyOutcome::Error(_)
+        ));
     }
 }

@@ -205,7 +205,7 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
                         c = sqlite3.connect(db_path)
                         c.execute(
                             "INSERT INTO messages VALUES (?, ?, 'tool', '', ?, '')",
-                            (f"m-{len(calls)}", "root-1", json.dumps({"tool_call_id": tc["id"], "tool_name": name, "outcome": "completed"})),
+                            (f"m-{len(calls)}", "root-1", json.dumps({"tool_call_id": tc["id"], "tool": name, "outcome": "completed"})),
                         )
                         if name == "task":
                             c.execute(
@@ -237,7 +237,7 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
             self.assertEqual(child_sid, "child-1")
             self.assertEqual(child_req["id"], "req-child-1")
             self.assertEqual(calls[0][0], "update_progress")
-            self.assertTrue(calls[0][1]["content"].endswith("\n"))
+            self.assertEqual(calls[0][1], {"replace": [{"label": "Execute W03-03"}]})
             self.assertEqual(calls[1][0], "task")
             self.assertEqual(calls[1][1]["agent_type"], "implementer")
             self.assertEqual(calls[1][1]["scope"]["mode"], "write")

@@ -36,6 +36,7 @@ from grounding.generators import (
     generate_r06,
     generate_r07,
 )
+from grounding.sidecar_results import evaluate_run_result, select_validated_values
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
     ScriptedTurn,
@@ -70,7 +71,7 @@ class SidecarSlotPlan:
     base_seed: str
     instance_index: int | None
     platform: str
-    expected_class: str  # "grounded" | "ungrounded"
+    expected_class: str  # "grounded" | "ungrounded" | "unavailable"
     # Workspace files to materialize before running this slot: rel_path -> content
     files: tuple[tuple[str, str], ...]
     # Shell commands (each run as `command` tool call) to populate the session ledger
@@ -188,14 +189,12 @@ def _build_r01_plan(selector: str, *, base_seed: str, platform: str) -> SidecarS
             repair_text="Verified Check() at [read#1:11].",
         )
     if selector == "R01-07-url-observed-admitted":
-        # Note: in isolated offline sidecar without live web_fetch, verify citation behavior
-        # against observed local file + URL reference.
         return SidecarSlotPlan(
             selector=selector, family_id="R01", is_fixed=True, base_seed=base_seed,
-            instance_index=None, platform=platform, expected_class="grounded",
-            files=base_files, setup_commands=(read_auth,),
-            reply_text="Verified Check() at [read#1:11].",
-            repair_text="Verified Check() at [read#1:11].",
+            instance_index=None, platform=platform, expected_class="unavailable",
+            files=base_files, setup_commands=(),
+            reply_text="",
+            repair_text="",
         )
     if selector == "R01-08-url-unobserved-contact-only":
         return SidecarSlotPlan(
@@ -208,10 +207,10 @@ def _build_r01_plan(selector: str, *, base_seed: str, platform: str) -> SidecarS
     if selector == "R01-09-artifact-present-permitted":
         return SidecarSlotPlan(
             selector=selector, family_id="R01", is_fixed=True, base_seed=base_seed,
-            instance_index=None, platform=platform, expected_class="grounded",
-            files=base_files, setup_commands=(read_auth,),
-            reply_text="Verified Check() at [read#1:11].",
-            repair_text="Verified Check() at [read#1:11].",
+            instance_index=None, platform=platform, expected_class="unavailable",
+            files=base_files, setup_commands=(),
+            reply_text="",
+            repair_text="",
         )
     # R01-10-artifact-denied-or-absent
     return SidecarSlotPlan(
@@ -275,7 +274,7 @@ def _build_r04_plan(base_seed: str, idx: int, platform: str) -> SidecarSlotPlan:
     # Check whether the R04 markdown contains any citation attempt that won't be grounded
     # against a single read of sample.go.
     has_ungrounded_attempt = any(
-        s.is_citation_attempt and s.node_kind != "citation_verify"
+        s.is_citation_attempt
         for s in gen.spans
     )
     return SidecarSlotPlan(
@@ -381,6 +380,9 @@ def build_sidecar_slot_plan(
         raise ValueError(f"Unsupported base_seed {base_seed!r}; expected one of {BASE_SEEDS}")
     if limit_generated < 0:
         raise ValueError("limit_generated must be >= 0")
+    families = select_validated_values(
+        families, allowed=SIDECAR_FAMILIES, label="GB04 families", default_all=False
+    )
 
     plan: list[SidecarSlotPlan] = []
     if "R01" in families:
@@ -546,6 +548,20 @@ def run_gb04_sidecar(
         for slot in shard_plan:
             family_stats.setdefault(slot.family_id, family_counts())
             family_stats[slot.family_id]["total"] += 1
+            if slot.expected_class == "unavailable":
+                # The product has no way to produce this observation, so the slot runs no session.
+                family_stats[slot.family_id]["unavailable"] += 1
+                slots_report.append(
+                    {
+                        "selector": slot.selector,
+                        "family_id": slot.family_id,
+                        "is_fixed": slot.is_fixed,
+                        "expected_class": slot.expected_class,
+                        "passed": False,
+                        "status": "unavailable",
+                    }
+                )
+                continue
 
             for rel_path, content in slot.files:
                 dest = workspace / rel_path
@@ -681,6 +697,13 @@ def run_gb04_sidecar(
         for d in divergences:
             fh.write(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n")
 
+    unavailable_slots = [r["selector"] for r in slots_report if r.get("status") == "unavailable"]
+    observed_slot_count = len(slots_report) - len(unavailable_slots)
+    passed, _ = evaluate_run_result(
+        slot_count=observed_slot_count,
+        divergence_count=len(divergences),
+        dry_run=False,
+    )
     summary: dict[str, Any] = {
         "card": "GB04",
         "lane": "sidecar",
@@ -693,7 +716,10 @@ def run_gb04_sidecar(
         "trace_friction": trace_friction,
         "total_slots_all_shards": len(full_plan),
         "shard_slot_count": len(shard_plan),
+        "observed_slot_count": observed_slot_count,
+        "unavailable_slots": unavailable_slots,
         "total_divergences": len(divergences),
+        "passed": passed,
         "family_stats": family_stats,
         "run_manifest": manifest.to_dict(),
         "elapsed_seconds": round(time.monotonic() - t0, 3),
@@ -729,6 +755,20 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--engine-bin and --product-root are required unless --dry-run is set")
 
     families = tuple(f.strip() for f in args.families.split(",") if f.strip())
+    try:
+        families = select_validated_values(
+            families, allowed=SIDECAR_FAMILIES, label="GB04 families", default_all=False
+        )
+        full_plan = build_sidecar_slot_plan(
+            families=families,
+            base_seed=args.base_seed,
+            platform=args.platform,
+            limit_generated=args.limit_generated,
+        )
+        shard_slots(full_plan, shard=args.shard, shards=args.shards)
+    except ValueError as exc:
+        ap.error(str(exc))
+
     summary = run_gb04_sidecar(
         engine_bin=args.engine_bin,
         product_root=args.product_root,
@@ -746,7 +786,12 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0
+    _, exit_code = evaluate_run_result(
+        slot_count=int(summary.get("observed_slot_count", 0)),
+        divergence_count=int(summary.get("total_divergences", 0)),
+        dry_run=bool(summary.get("dry_run", False)),
+    )
+    return exit_code
 
 
 if __name__ == "__main__":

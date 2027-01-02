@@ -18,10 +18,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RecoveryConflictNotice reports that interrupted extension recovery kept
+// a modified file rather than overwriting it and closed the journal entry.
+type RecoveryConflictNotice struct {
+	OperationID string
+	Scope       Scope
+	Path        string
+}
+
 // SQLJournal persists extension operations in extension_operations.
 type SQLJournal struct {
-	db db.Handle
-	mu sync.Mutex
+	db         db.Handle
+	mu         sync.Mutex
+	OnConflict func(ctx context.Context, notice RecoveryConflictNotice)
+}
+
+func (j *SQLJournal) notifyConflict(ctx context.Context, notice RecoveryConflictNotice) {
+	j.mu.Lock()
+	handler := j.OnConflict
+	j.mu.Unlock()
+	if handler != nil {
+		handler(ctx, notice)
+	}
 }
 
 // NewSQLJournal wraps the store handle.
@@ -138,13 +156,48 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 		return err
 	}
 	if row.Status == journalPrepared && !published {
-		// Restore the recorded source state.
-		desiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
+		// Verify both files before writing either: restore only when each file
+		// still matches either the recorded previous state or the staged bytes.
+		// Read both files before declaring a conflict so a read error keeps the
+		// journal entry open and propagates to the caller.
+		desiredOK, desiredErr := fileMatchesPrevOrNext(op.DesiredPath, op.PrevDesired, op.PrevDesiredGone, op.NextDesired)
+		lockOK := true
 		var lockErr error
 		if strings.TrimSpace(op.LockPath) != "" {
-			lockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
+			lockOK, lockErr = fileMatchesPrevOrNext(op.LockPath, op.PrevLock, op.PrevLockGone, op.NextLock)
 		}
 		if err := errors.Join(desiredErr, lockErr); err != nil {
+			return err
+		}
+		if !desiredOK {
+			if err := j.Finish(ctx, row.ID); err != nil {
+				return err
+			}
+			j.notifyConflict(ctx, RecoveryConflictNotice{
+				OperationID: row.ID,
+				Scope:       scope,
+				Path:        op.DesiredPath,
+			})
+			return nil
+		}
+		if !lockOK {
+			if err := j.Finish(ctx, row.ID); err != nil {
+				return err
+			}
+			j.notifyConflict(ctx, RecoveryConflictNotice{
+				OperationID: row.ID,
+				Scope:       scope,
+				Path:        op.LockPath,
+			})
+			return nil
+		}
+		// Restore the recorded source state.
+		restoreDesiredErr := restoreStateFile(op.DesiredPath, stateFile{Bytes: op.PrevDesired, Missing: op.PrevDesiredGone})
+		var restoreLockErr error
+		if strings.TrimSpace(op.LockPath) != "" {
+			restoreLockErr = restoreStateFile(op.LockPath, stateFile{Bytes: op.PrevLock, Missing: op.PrevLockGone})
+		}
+		if err := errors.Join(restoreDesiredErr, restoreLockErr); err != nil {
 			return err
 		}
 		return j.Finish(ctx, row.ID)
@@ -164,31 +217,58 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	return nil
 }
 
-// filesMatch reports whether both state files hold the staged replacements.
-func filesMatch(op Operation) (bool, error) {
-	desired, err := readCommitted(op.DesiredPath)
+func fileMatchesPrevOrNext(path string, prev []byte, prevGone bool, next []byte) (bool, error) {
+	data, missing, err := readCommittedState(path)
 	if err != nil {
 		return false, err
 	}
-	lock := []byte(nil)
-	if strings.TrimSpace(op.LockPath) != "" {
-		lock, err = readCommitted(op.LockPath)
-		if err != nil {
-			return false, err
-		}
+	if prevGone && missing {
+		return true, nil
 	}
-	return bytes.Equal(desired, op.NextDesired) && bytes.Equal(lock, op.NextLock), nil
+	if !prevGone && !missing && bytes.Equal(data, prev) {
+		return true, nil
+	}
+	if !missing && bytes.Equal(data, next) {
+		return true, nil
+	}
+	return false, nil
 }
 
-func readCommitted(path string) ([]byte, error) {
+// filesMatch reports whether both state files hold the staged replacements.
+// Both files are read before comparing so a read error on the lock file is not
+// masked by a mismatch on the desired file.
+func filesMatch(op Operation) (bool, error) {
+	desired, desiredMissing, desiredErr := readCommittedState(op.DesiredPath)
+	var (
+		lock        []byte
+		lockMissing bool
+		lockErr     error
+	)
+	hasLock := strings.TrimSpace(op.LockPath) != ""
+	if hasLock {
+		lock, lockMissing, lockErr = readCommittedState(op.LockPath)
+	}
+	if err := errors.Join(desiredErr, lockErr); err != nil {
+		return false, err
+	}
+	if desiredMissing || !bytes.Equal(desired, op.NextDesired) {
+		return false, nil
+	}
+	if hasLock && (lockMissing || !bytes.Equal(lock, op.NextLock)) {
+		return false, nil
+	}
+	return true, nil
+}
+
+func readCommittedState(path string) ([]byte, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, true, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return data, nil
+	return data, false, nil
 }
 
 //go:embed pending_operations.sql

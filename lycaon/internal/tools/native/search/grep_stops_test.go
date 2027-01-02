@@ -106,3 +106,28 @@ func checkGrepSingleInputStop(t *testing.T, h *harness) {
 		t.Fatalf("single input recorded a stop: %+v", searches)
 	}
 }
+
+func TestGrepStopWithMissingAndMatchingFileReportsOnlyObservedCounts(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"stopped.txt": "x2y\n" + "x" + strings.Repeat("7", 200000) + "\nx3y\n",
+		"match.txt":   "x4y\n",
+	})
+	h.owners.regex.WorkSteps = 20000
+	h.tc.Effects.GrepStops = &tools.GrepStops{}
+
+	r := h.exec("", "grep", "-n", "x[0-9]*y", "stopped.txt", "missing.txt", "match.txt")
+	if r.err != nil || r.result.Status != 2 {
+		t.Fatalf("grep with stopped + missing + match: status=%d stdout=%q stderr=%q err=%v", r.result.Status, r.stdout, r.stderr, r.err)
+	}
+	if !strings.Contains(r.stderr, "missing.txt") {
+		t.Fatalf("expected missing.txt error in stderr, got %q", r.stderr)
+	}
+	searches := h.tc.Effects.GrepStops.Searches()
+	if len(searches) != 1 {
+		t.Fatalf("searches = %+v, want 1", searches)
+	}
+	got := searches[0]
+	if len(got.Stopped) != 1 || got.Stopped[0].Path != "stopped.txt" || got.SearchedFiles != 2 || got.MatchedFiles != 2 {
+		t.Fatalf("observed grep counts = %+v, want stopped=[stopped.txt] searched=2 matched=2", got)
+	}
+}

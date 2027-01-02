@@ -153,7 +153,7 @@ func TestUlimitUtilityErrorsKeepBashStatus(t *testing.T) {
 			if err != nil || stderr.String() != tc.stderr {
 				t.Fatalf("err=%v stderr=%q; want %q", err, stderr.String(), tc.stderr)
 			}
-			if got := burnLimits(t, f.log); len(got) != 1 || fmt.Sprint(got[0]) == "[{nofile 2048 1024}]" {
+			if got := burnLimits(t, f.log); len(got) != 1 || len(got[0]) != 0 {
 				t.Fatalf("burn limits = %v; a refused value must not apply", got)
 			}
 			if out.Children[len(out.Children)-2].Result.Status != tc.status {

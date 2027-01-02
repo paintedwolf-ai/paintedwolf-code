@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,10 @@ func main() {
 }
 
 func run(args []string) error {
+	return runWithOutput(args, os.Stdout)
+}
+
+func runWithOutput(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("portable-python-artifact", flag.ContinueOnError)
 	mode := fs.String("mode", "stage", "select, fetch, stage, verify, stage-image, verify-image, stage-bundle, verify-bundle, identity, or resolve")
 	manifestPath := fs.String("manifest", "", "path to bundled-manifest.yaml (defaults to embedded)")
@@ -170,7 +175,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(encoded)
+		if _, err := fmt.Fprintln(stdout, encoded); err != nil {
+			return err
+		}
 		return nil
 
 	default:
@@ -194,16 +201,27 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	if outCache == "" {
 		return fmt.Errorf("-cache-dir is required for stage-bundle mode")
 	}
-	// 1. Stage and verify checked-hash CPython 3.12 .pyc image (fail closed).
-	imgDir, err := pythonruntime.StageImageArtifact(ctx, m, opts.imageSource, opts.root, opts.artifactDir, nil)
-	if err != nil {
-		return err
-	}
-	// 2. Obtain, stage, and verify native AOT engine shared library (fail closed).
 	art, err := m.ArtifactForPlatform(resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}
+	parentDir := filepath.Join(opts.root, "portable-python")
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { //nolint:gosec // The bundle ships with the app; every account reads it.
+		return fmt.Errorf("create bundle stage parent dir %s: %w", parentDir, err)
+	}
+	stagingRoot, err := os.MkdirTemp(parentDir, ".bundle-staging-*")
+	if err != nil {
+		return fmt.Errorf("create bundle staging temp dir: %w", err)
+	}
+	defer func() {
+		_ = os.RemoveAll(stagingRoot)
+	}()
+
+	// 1. Prepare and verify checked-hash CPython 3.12 .pyc image in stagingRoot.
+	if _, err := pythonruntime.StageImageArtifact(ctx, m, opts.imageSource, stagingRoot, opts.artifactDir, nil); err != nil {
+		return err
+	}
+	// 2. Obtain, prepare, and verify native AOT engine shared library in stagingRoot.
 	engineSrc := outCache
 	if _, statErr := os.Stat(filepath.Join(engineSrc, art.LibraryName)); statErr != nil {
 		platformDir := filepath.Join(outCache, m.Engine.Version, resolvedGOOS+"-"+resolvedGOARCH)
@@ -212,7 +230,23 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 			return err
 		}
 	}
-	libPath, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, opts.root, resolvedGOOS, resolvedGOARCH)
+	if _, err := pythonruntime.StageEngineArtifact(ctx, m, engineSrc, stagingRoot, resolvedGOOS, resolvedGOARCH); err != nil {
+		return err
+	}
+	// 3. Commit both verified directories together so a failed fetch or verification never leaves a mixed pair.
+	stagingRel := filepath.Base(stagingRoot)
+	if err := pythonruntime.ReplaceBundlePairAtomic(
+		opts.root,
+		filepath.Join(stagingRel, "portable-python", "image"),
+		filepath.Join(stagingRel, "portable-python", "engine"),
+	); err != nil {
+		return err
+	}
+	imgDir, err := pythonruntime.VerifyStagedImageArtifact(m, opts.root)
+	if err != nil {
+		return err
+	}
+	libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, opts.root, resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}

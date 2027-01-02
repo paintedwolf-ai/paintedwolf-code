@@ -3,6 +3,7 @@ package invariants_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 )
 
@@ -93,6 +94,10 @@ func probe(db *sql.DB) { $.QueryContext(nil, "SELECT 1") }
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			if name == "runtime" {
+				tc.checkID(t, sqlschema.Family, invariants.ID{Call: "string_value", Finding: "not_constant", Key: tc.file + ":probe"})
+				return
+			}
 			tc.checkFamily(t, sqlschema.Family)
 		})
 	}

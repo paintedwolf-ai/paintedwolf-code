@@ -258,6 +258,7 @@ func verdictFromGuidance(guidance []api.ScanGuidanceSummary, blockOn []string) e
 	return evidence.GateVerdictPassed
 }
 
+// evidenceTypeFor maps scan categories to the evidence gate type recorded on ingest.
 func evidenceTypeFor(categories []api.ScanCategory) evidence.GateType {
 	for _, cat := range categories {
 		switch cat {

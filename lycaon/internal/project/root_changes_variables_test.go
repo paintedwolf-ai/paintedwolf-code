@@ -1,13 +1,18 @@
 package project_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -100,7 +105,10 @@ func TestFP02NeighborStabilityAndRetiredVariableAvoidance(t *testing.T) {
 func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedCommits(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := t.Context()
-	reg := projecttest.NewRegistry(t)
+	store := testdbfixture.Open(t, "root-retirement.db")
+	reg := project.NewSQLRegistry(store)
+	outbox := &failableProjectOutbox{Outbox: eventoutbox.New(store, events.NewMemoryHub())}
+	reg.SetEventOutbox(outbox)
 	// Intentionally do NOT call SetRootHistory or EnqueueRootsChangedKick:
 	// SQLRegistry's own retiredVars protects the interval between
 	// commit and next allocation.
@@ -119,10 +127,36 @@ func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedComm
 	if _, err := reg.PatchRoot(ctx, created.ID, created.Roots[0].ID, project.PatchRootParams{Label: &dup}); err == nil {
 		t.Fatal("expected duplicate-label rename to fail")
 	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("duplicate-label rename unexpectedly retired my_app")
+	}
+
+	// A late commit failure on PatchRoot (after variable allocation and SQL
+	// update, failing at outbox enqueue before tx.Commit) must NOT retire $my_app.
+	outbox.fail = errors.New("outbox unavailable")
+	renamed := "portal"
+	if _, err := reg.PatchRoot(ctx, created.ID, created.Roots[0].ID, project.PatchRootParams{Label: &renamed}); !errors.Is(err, outbox.fail) {
+		t.Fatalf("late-failing rename error = %v, want %v", err, outbox.fail)
+	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("uncommitted PatchRoot retired my_app before commit")
+	}
+
+	// A late commit failure on DetachRoot must also NOT retire $my_app.
+	if _, err := reg.DetachRoot(ctx, created.ID, created.Roots[0].ID); !errors.Is(err, outbox.fail) {
+		t.Fatalf("late-failing detach error = %v, want %v", err, outbox.fail)
+	}
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; retired {
+		t.Fatal("uncommitted DetachRoot retired my_app before commit")
+	}
+	outbox.fail = nil
 
 	// Detach my.app without calling History.Record; next attach must still skip $my_app.
 	_, err = reg.DetachRoot(ctx, created.ID, created.Roots[0].ID)
 	testutil.FailErr(t, "detach my.app", err)
+	if _, retired := reg.RetiredVariables(created.ID)["my_app"]; !retired {
+		t.Fatal("committed DetachRoot did not retire my_app")
+	}
 	attached, err := reg.AttachRoot(ctx, created.ID, project.AttachRootParams{
 		Path:  dir3,
 		Label: "my_app",
@@ -156,5 +190,115 @@ func TestFP02RegistrySerializesRetirementWithoutExternalKickAndIgnoresFailedComm
 	}
 	if afterPromo.Added.Variable != "draft_2" {
 		t.Fatalf("variable after promotion = %q; want draft_2", afterPromo.Added.Variable)
+	}
+}
+
+func runWithDeadline[T any](t *testing.T, label string, fn func() (T, error)) (T, error) {
+	t.Helper()
+	type result struct {
+		val T
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := fn()
+		done <- result{val: v, err: err}
+	}()
+	select {
+	case res := <-done:
+		return res.val, res.err
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s did not finish within 2s", label)
+		var zero T
+		return zero, nil
+	}
+}
+
+func TestSQLRegistryReservedPrefixCollisionsDetachAndRename(t *testing.T) {
+	prefixes := []string{"git", "lycaon", "ld", "dyld", "lc"}
+	for _, prefix := range prefixes {
+		t.Run(prefix+"/two_folders", func(t *testing.T) {
+			ctx := t.Context()
+			reg := projecttest.NewRegistry(t)
+			created, err := runWithDeadline(t, "create colliding "+prefix+" roots", func() (*project.Project, error) {
+				return reg.Create(ctx, project.CreateParams{
+					Roots: []project.AttachRootParams{
+						{Path: t.TempDir(), Label: prefix},
+						{Path: t.TempDir(), Label: "." + prefix},
+					},
+				})
+			})
+			testutil.FailErr(t, "create colliding "+prefix+" roots", err)
+			if created.Roots[0].Variable != prefix || created.Roots[1].Variable != "folder_"+prefix {
+				t.Fatalf("initial variables for %s = %q, %q; want %q, %q", prefix, created.Roots[0].Variable, created.Roots[1].Variable, prefix, "folder_"+prefix)
+			}
+
+			third, err := runWithDeadline(t, "attach third "+prefix+" root", func() (*project.RootChange, error) {
+				return reg.AttachRoot(ctx, created.ID, project.AttachRootParams{
+					Path:  t.TempDir(),
+					Label: prefix + "-",
+				})
+			})
+			testutil.FailErr(t, "attach third "+prefix+" root", err)
+			if third.Added.Variable != "folder_"+prefix+"_2" {
+				t.Fatalf("third %s variable = %q, want %q", prefix, third.Added.Variable, "folder_"+prefix+"_2")
+			}
+		})
+
+		t.Run(prefix+"/detach_and_reattach", func(t *testing.T) {
+			ctx := t.Context()
+			reg := projecttest.NewRegistry(t)
+			created, err := reg.Create(ctx, project.CreateParams{
+				Roots: []project.AttachRootParams{
+					{Path: t.TempDir(), Label: prefix},
+					{Path: t.TempDir(), Label: "keep"},
+				},
+			})
+			testutil.FailErr(t, "create project for "+prefix, err)
+			if created.Roots[0].Variable != prefix {
+				t.Fatalf("initial %s variable = %q, want %q", prefix, created.Roots[0].Variable, prefix)
+			}
+
+			_, err = reg.DetachRoot(ctx, created.ID, created.Roots[0].ID)
+			testutil.FailErr(t, "detach "+prefix, err)
+
+			reattached, err := runWithDeadline(t, "reattach "+prefix, func() (*project.RootChange, error) {
+				return reg.AttachRoot(ctx, created.ID, project.AttachRootParams{
+					Path:  t.TempDir(),
+					Label: prefix,
+				})
+			})
+			testutil.FailErr(t, "reattach "+prefix, err)
+			if reattached.Added.Variable != "folder_"+prefix {
+				t.Fatalf("reattached %s variable = %q, want %q", prefix, reattached.Added.Variable, "folder_"+prefix)
+			}
+		})
+
+		t.Run(prefix+"/rename", func(t *testing.T) {
+			ctx := t.Context()
+			reg := projecttest.NewRegistry(t)
+			created, err := reg.Create(ctx, project.CreateParams{
+				Roots: []project.AttachRootParams{
+					{Path: t.TempDir(), Label: prefix},
+					{Path: t.TempDir(), Label: "other"},
+				},
+			})
+			testutil.FailErr(t, "create project for rename "+prefix, err)
+
+			targetLabel := "." + prefix
+			renamed, err := runWithDeadline(t, "rename to ."+prefix, func() (*project.RootChange, error) {
+				return reg.PatchRoot(ctx, created.ID, created.Roots[1].ID, project.PatchRootParams{Label: &targetLabel})
+			})
+			testutil.FailErr(t, "rename to ."+prefix, err)
+			var got string
+			for _, r := range renamed.After.Roots {
+				if r.ID == created.Roots[1].ID {
+					got = r.Variable
+				}
+			}
+			if got != "folder_"+prefix {
+				t.Fatalf("renamed %s variable = %q, want %q", prefix, got, "folder_"+prefix)
+			}
+		})
 	}
 }

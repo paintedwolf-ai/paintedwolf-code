@@ -2,16 +2,17 @@ package call_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/workerrecords"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testutil"
-
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 func openCallTestDB(t *testing.T) *db.Store {
@@ -136,5 +137,153 @@ func TestReserveLetsAWorkerKeepItsPathsAcrossRounds(t *testing.T) {
 	testutil.FailErr(t, "reserve another worker", err)
 	if len(out.Blocked) != 1 {
 		t.Fatalf("another worker was not blocked: %#v", out)
+	}
+}
+
+func TestReserveAndReleaseAreAtomicAcrossPaths(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCallTestDB(t)
+	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
+		if id == "sess-a" || id == "sess-b" {
+			return "/tmp/a", nil
+		}
+		return "", call.ErrSessionNotFound
+	}}
+	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	// A later invalid path must not leave earlier paths reserved.
+	if _, err := mgr.Reserve(ctx, "sess-a", []string{"src/good.go", "../escape.go"}, "job-a"); err == nil {
+		t.Fatal("expected error for invalid later path")
+	}
+	active, err := mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after failed reserve", err)
+	if len(active) != 0 {
+		t.Fatalf("partial reservation leaked after error: %+v", active)
+	}
+
+	// A write failure on the second path must roll back the first inserted row.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_reserve BEFORE INSERT ON call_reservations
+		WHEN NEW.path = 'src/fail.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject reserve failure');
+		END
+	`)
+	testutil.FailErr(t, "install reserve failure trigger", err)
+	if _, err := mgr.Reserve(ctx, "sess-a", []string{"src/first.go", "src/fail.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation insert fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_reserve`)
+	testutil.FailErr(t, "drop reserve failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed reserve", err)
+	if len(active) != 0 {
+		t.Fatalf("first reservation was not rolled back after second write failed: %+v", active)
+	}
+
+	// Seed two valid reservations, then fail a multi-path release on a later invalid path.
+	out, err := mgr.Reserve(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a")
+	testutil.FailErr(t, "seed reservations", err)
+	if len(out.Reserved) != 2 {
+		t.Fatalf("seeded = %+v", out)
+	}
+	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "../escape.go"}, "job-a"); err == nil {
+		t.Fatal("expected error for invalid later release path")
+	}
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after failed release", err)
+	if len(active) != 2 {
+		t.Fatalf("partial release leaked after error: %+v", active)
+	}
+
+	// A delete failure on the second path must roll back the first delete.
+	_, err = sqlDB.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_release BEFORE DELETE ON call_reservations
+		WHEN OLD.path = 'src/b.go'
+		BEGIN
+			SELECT RAISE(ABORT, 'inject release failure');
+		END
+	`)
+	testutil.FailErr(t, "install release failure trigger", err)
+	if err := mgr.Release(ctx, "sess-a", []string{"src/a.go", "src/b.go"}, "job-a"); err == nil {
+		t.Fatal("expected error when second reservation delete fails")
+	}
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER fail_second_release`)
+	testutil.FailErr(t, "drop release failure trigger", err)
+	active, err = mgr.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "list after mid-tx failed release", err)
+	if len(active) != 2 {
+		t.Fatalf("first release was not rolled back after second delete failed: %+v", active)
+	}
+}
+
+func TestConcurrentReserveOnlyOneAgentWinsPath(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCallTestDB(t)
+	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
+		if id == "sess-a" || id == "sess-b" {
+			return "/tmp/a", nil
+		}
+		return "", call.ErrSessionNotFound
+	}}
+	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	for i := range 20 {
+		path := fmt.Sprintf("src/contended-%d.go", i)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		results := make([]*call.ReservationResult, 2)
+		errs := make([]error, 2)
+		agents := []struct{ session, agent string }{
+			{"sess-a", "job-a"},
+			{"sess-b", "job-b"},
+		}
+		for idx, a := range agents {
+			wg.Add(1)
+			go func(idx int, session, agent string) {
+				defer wg.Done()
+				<-start
+				results[idx], errs[idx] = mgr.Reserve(ctx, session, []string{path}, agent)
+			}(idx, a.session, a.agent)
+		}
+		close(start)
+		wg.Wait()
+		for idx, err := range errs {
+			testutil.FailErr(t, fmt.Sprintf("iter %d agent %d reserve", i, idx), err)
+		}
+		reservedCount := len(results[0].Reserved) + len(results[1].Reserved)
+		blockedCount := len(results[0].Blocked) + len(results[1].Blocked)
+		if reservedCount != 1 || blockedCount != 1 {
+			t.Fatalf("iter %d: reservedCount=%d blockedCount=%d (r0=%+v r1=%+v)",
+				i, reservedCount, blockedCount, results[0], results[1])
+		}
+	}
+}
+
+func TestReservePreservesExactPathSpaces(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCallTestDB(t)
+	lookup := call.StoreSessionLookup{Get: func(_ context.Context, id string) (string, error) {
+		if id == "sess-a" || id == "sess-b" {
+			return "/tmp/a", nil
+		}
+		return "", call.ErrSessionNotFound
+	}}
+	mgr := call.NewSQLManager(sqlDB, lookup)
+
+	outA, err := mgr.Reserve(ctx, " sess-a ", []string{"x"}, " job-a ")
+	testutil.FailErr(t, "reserve x", err)
+	if len(outA.Reserved) != 1 || outA.Reserved[0] != "x" {
+		t.Fatalf("outA = %+v", outA)
+	}
+	outB, err := mgr.Reserve(ctx, "sess-b", []string{"x "}, "job-b")
+	testutil.FailErr(t, "reserve trailing-space x", err)
+	if len(outB.Reserved) != 1 || outB.Reserved[0] != "x " || len(outB.Blocked) != 0 {
+		t.Fatalf("trailing-space path collided with x: %+v", outB)
+	}
+	active, err := mgr.ListActiveReservations(ctx, "sess-b")
+	testutil.FailErr(t, "list trailing-space reservation", err)
+	if len(active) != 1 || active[0].Path != "x " || active[0].Agent != "job-b" {
+		t.Fatalf("active = %+v, want exact path \"x \"", active)
 	}
 }

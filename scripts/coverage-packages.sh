@@ -16,53 +16,41 @@ cd "${ROOT}/lycaon"
 MIN="$(python3 "$ROOT/scripts/coverage_policy.py" "${COVERAGE_PKG_MIN-$(python3 "$ROOT/scripts/coverage_policy.py" get go.package)}")"
 ENFORCE="${COVERAGE_PKG_ENFORCE:-0}"
 [[ "$ENFORCE" == 0 || "$ENFORCE" == 1 ]] || { echo "COVERAGE_PKG_ENFORCE must be 0 or 1" >&2; exit 2; }
-EXEMPT_FILE="${ROOT}/lycaon/coverage-exempt.txt"
+EXEMPT_FILE="${COVERAGE_EXEMPT_FILE:-${ROOT}/lycaon/coverage-exempt.txt}"
 
 profile="${COVERAGE_PROFILE:-}"
 if [[ -z "${profile}" ]]; then
+  baseline="$(mktemp -t lycaon-coverage-pkg-base.XXXXXX)"
   profile="$(mktemp -t lycaon-coverage-pkg.XXXXXX)"
-  trap 'rm -f "${profile}"' EXIT
+  trap 'rm -f "${baseline}" "${profile}"' EXIT
 
-  echo "Running go test -short -coverprofile on ./internal/..."
-  bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage:packages -- -coverprofile="${profile}" ./internal/...
+  echo "Running go test -short -covermode=atomic -coverprofile on ./internal/..."
+  bash "$ROOT/scripts/go-test-digest.sh" --name check:coverage:packages -- -covermode=atomic -coverprofile="${baseline}" ./internal/...
+
+  echo "Measuring linked Snib invariant binaries into internal/* profile"
+  python3 "$ROOT/scripts/verification_lifecycle/snib_coverage.py" measure-internal --baseline "${baseline}" --output "${profile}" --name check:coverage:packages
 fi
 [[ -s "${profile}" ]] || { echo "coverage-packages: empty profile" >&2; exit 1; }
 
-# Exemptions are import-path suffixes; comments and blanks are ignored.
+# Exemptions are validated exact Go package import paths.
 declare -a exempt=()
 if [[ -f "${EXEMPT_FILE}" ]]; then
+  exempt_raw="$(python3 "$ROOT/scripts/coverage_policy.py" exempt-packages --go-dir "${ROOT}/lycaon" --exempt-file "${EXEMPT_FILE}")"
   while IFS= read -r line; do
-    line="${line%%#*}"
-    line="$(printf '%s' "${line}" | tr -d '[:space:]')"
     [[ -n "${line}" ]] && exempt+=("${line}")
-  done <"${EXEMPT_FILE}"
+  done <<<"${exempt_raw}"
 fi
 
 is_exempt() {
   local pkg="$1" e
   for e in "${exempt[@]+"${exempt[@]}"}"; do
-    [[ "${pkg}" == "${e}" || "${pkg}" == */"${e}" ]] && return 0
+    [[ "${pkg}" == "${e}" ]] && return 0
   done
   return 1
 }
 
-# Aggregate cover-profile statement ranges by package.
-report="$(awk '
-  NR == 1 { next }
-  {
-    split($1, location, ":")
-    file = location[1]
-    sub(/\/[^\/]+$/, "", file)
-    statements = $2 + 0
-    total[file] += statements
-    if (($3 + 0) > 0) covered[file] += statements
-  }
-  END {
-    for (pkg in total) {
-      if (total[pkg] > 0) printf "%s %.17g\n", pkg, (covered[pkg] * 100.0) / total[pkg]
-    }
-  }
-' "${profile}" | sort)"
+# Aggregate cover-profile statement ranges by package using the shared strict reader.
+report="$(python3 "$ROOT/scripts/coverage_policy.py" profile-packages "${profile}")"
 
 [[ -n "${report}" ]] || { echo "coverage-packages: no packages in profile" >&2; exit 1; }
 

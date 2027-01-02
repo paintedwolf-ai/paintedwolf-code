@@ -92,9 +92,15 @@ func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 				args["capability_request"] = map[string]any{"socket_paths": []string{"/run/service.sock"}}
 			}
 			gc.ObserveToolCall(tool, args)
-			gc.ObservationData = map[string]any{"refused_socket_paths": []string{"/run/service.sock"}, "supports_socket_paths": true}
-			_ = oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, mustActivation(t, gc))
-			_ = tool == "command" || tool == "verify"
+			gc.Refusals.RefusedSocketPaths = []string{"/run/service.sock"}
+			fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, mustActivation(t, gc)))
+			want := tool == "command" || tool == "verify"
+			if want && (fix == "" || !strings.Contains(fix, "/run/service.sock")) {
+				t.Fatalf("tool=%s declared=%v lost socket endpoint guidance: %q", tool, declared, fix)
+			}
+			if !want && fix != "" {
+				t.Fatalf("tool=%s declared=%v emitted unexpected socket guidance: %q", tool, declared, fix)
+			}
 		}
 	}
 }
@@ -134,7 +140,14 @@ func TestArgumentRepairCannotCrossReceivingToolIdentity(t *testing.T) {
 			"replacement_args_json":        `{"path":"input"}`,
 			"argument_schema_matches_tool": true,
 		}
-		_ = oarcore.RenderCopy(hints.HintCodes["TOOL_ARGS_INVALID"].Fix, mustActivation(t, gc))
+		fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["TOOL_ARGS_INVALID"].Fix, mustActivation(t, gc)))
+		if schemaTool == "command" {
+			if fix == "" || !strings.Contains(fix, `{"path":"input"}`) {
+				t.Fatalf("matching schemaTool=%q lost replacement args: %q", schemaTool, fix)
+			}
+		} else if strings.Contains(fix, `{"path":"input"}`) {
+			t.Fatalf("mismatched schemaTool=%q leaked replacement args across receiving tool identity: %q", schemaTool, fix)
+		}
 	}
 }
 

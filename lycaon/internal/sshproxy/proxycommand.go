@@ -78,23 +78,28 @@ func relayClientStdio(ctx context.Context, conn net.Conn, in io.Reader, out io.W
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 
-	errCh := make(chan error, 2)
+	inDone := make(chan error, 1)
+	outDone := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(touchWriter{w: conn, touch: touch}, in)
 		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
-		errCh <- err
+		inDone <- err
 	}()
 	go func() {
 		_, err := io.Copy(out, touchReader{r: conn, touch: touch})
-		errCh <- err
+		outDone <- err
 	}()
 	var first error
-	for range 2 {
-		err := <-errCh
-		if first == nil && err != nil {
-			first = err
+	select {
+	case outErr := <-outDone:
+		first = outErr
+	case inErr := <-inDone:
+		first = inErr
+		outErr := <-outDone
+		if first == nil {
+			first = outErr
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {

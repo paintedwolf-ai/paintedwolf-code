@@ -245,6 +245,21 @@ linters:
       - path: '^pkg/api/.*_test\.go'
         linters:
           - funlen
+      # One table that lists every anchored evidence kind.
+      - path: '^internal/inspector/anchors_matrix_test\.go$'
+        source: '^func TestEvidenceAnchoredMatrix\('
+        linters:
+          - funlen
+      # One table that lists every phase exit kind.
+      - path: '^internal/prompts/phase_exit_render_test\.go$'
+        source: '^func TestPhaseExitRendersEveryKind\('
+        linters:
+          - funlen
+      # One table of the ways a worker can change a folder.
+      - path: '^internal/layeredfs/recovery/reconstruct_entry_test\.go$'
+        source: '^func TestRecordedCheckpointRebuildsTheSameInEveryView\('
+        linters:
+          - funlen
       # Executes sandboxed subprocesses.
       - path: '^internal/exec/exec\.go'
         linters:

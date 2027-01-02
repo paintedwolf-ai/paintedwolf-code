@@ -28,7 +28,7 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 	var cells []oarproducers.AuthCell
 	for _, cell := range all {
 		key := fmt.Sprint(cell.Role, cell.Mode)
-		for _, tool := range []string{"command", "scan_compare", "scan_query", "scan_summary", "scan_list"} {
+		for _, tool := range []string{"command", "scan_compare", "scan_pack", "scan_query", "scan_summary", "scan_list"} {
 			key += fmt.Sprint("/", cell.Reach.Status(tool))
 		}
 		if !seen[key] {

@@ -104,6 +104,15 @@ describe("files-selection-to-chat", () => {
       empty: false,
     });
     view.destroy();
+
+    // Selecting line 1 up to its trailing newline (0..2) must attach only line 1, not line 2.
+    const singleLine = makeView("a\nb\nc\n", 0, 2);
+    expect(editorSelectionRange(singleLine)).toEqual({
+      startLine: 1,
+      endLine: 1,
+      empty: false,
+    });
+    singleLine.destroy();
   });
 
   it.each([

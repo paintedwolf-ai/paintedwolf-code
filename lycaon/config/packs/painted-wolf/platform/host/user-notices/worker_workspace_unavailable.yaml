@@ -9,6 +9,9 @@ message: >-
   {%- elif reason == "inspection_failed" -%}
   Painted Wolf Code could not check the worker’s files for changes.
   The files remain in {{ folder }} without a new checkpoint.
+  {%- elif reason == "inspection_folder_unavailable" -%}
+  Painted Wolf Code could not check the worker’s files for changes.
+  The worker’s last known folder at {{ folder }} could not be checked.
   {%- elif reason == "save_failed" -%}
   Painted Wolf Code could not save the worker’s changes in a checkpoint.
   The edited files remain in {{ folder }}.
@@ -26,6 +29,8 @@ message: >-
 suggested_action: >-
   {% if reason == "missing_repository" or reason == "inspection_failed" or reason == "save_failed" -%}
   Copy the files you need and continue with a new worker.
+  {%- elif reason == "inspection_folder_unavailable" -%}
+  Check whether {{ folder }} is still available, or continue with a new worker.
   {%- elif reason == "borrowed_objects" -%}
   Attach the folder that holds {{ folder }} to the project so the coordinator
   can instruct the worker again.
@@ -55,6 +60,10 @@ scenarios:
   - id: inspection_failed
     vars:
       reason: inspection_failed
+      folder: /work/worker
+  - id: inspection_folder_unavailable
+    vars:
+      reason: inspection_folder_unavailable
       folder: /work/worker
   - id: save_failed
     vars:

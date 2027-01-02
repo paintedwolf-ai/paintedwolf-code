@@ -24,8 +24,11 @@ def partition(train_rows, validation_rows, fraction, rng, limit=0):
 
 def examples(args, rng, read, label):
     """Labelled training and validation examples from the dumps the arguments name."""
+    val_rows = [row for path in args.val_dump for row in read(path)]
+    if args.val_dump and not val_rows:
+        raise ValueError("explicit --val-dump produced no rows")
     train, validation = partition([row for path in args.dump for row in read(path)],
-                                  [row for path in args.val_dump for row in read(path)], args.val_fraction, rng, args.max_rows)
+                                  val_rows, args.val_fraction, rng, args.max_rows)
     train_ex, val_ex = label(train, rng), label(validation, rng)
     print(f"rows {len(train) + len(validation)}: {len(train_ex)} train examples, {len(val_ex)} validation examples", file=sys.stderr)
     return train_ex, val_ex

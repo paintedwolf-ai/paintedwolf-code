@@ -1,6 +1,8 @@
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { For, Show, createSignal, snapshot } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import type {
   PricingSourceMeta,
   SettingsPricing,
@@ -43,47 +45,99 @@ function metaFor(
   );
 }
 
+type PricingSaveState = {
+  saves: Promise<void>;
+  saveOp: LatestOperation;
+  pendingSaves: number;
+  confirmed: SettingsPricingResponse | undefined;
+  /** Errors shown by a choice and by a feed refresh; each operation clears only its own. */
+  lastError: string | undefined;
+  refreshError: string | undefined;
+};
+
+const pricingSaveStates = new WeakMap<SettingsStore, PricingSaveState>();
+
+function pricingSaveStateFor(store: SettingsStore): PricingSaveState {
+  let state = pricingSaveStates.get(store);
+  if (!state) {
+    state = {
+      saves: Promise.resolve(),
+      saveOp: new LatestOperation(),
+      pendingSaves: 0,
+      confirmed: undefined,
+      lastError: undefined,
+      refreshError: undefined,
+    };
+    pricingSaveStates.set(store, state);
+  }
+  return state;
+}
+
 /**
  * Settings → Cost. Main toggle plus one selected pricing feed; estimates only.
  * Choices apply immediately and save in order; the host fetches feeds in the
  * background and reports progress through `refreshing`.
  */
 export function CostSourcesPanel(props: Props) {
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => {
+      pricingSaveStateFor(props.settingsStore).lastError = m;
+      props.settingsStore.actions.setError(m);
+    },
+    formatError: (err) => (err instanceof Error ? err.message : C.saveError),
+  });
   const [refreshingId, setRefreshingId] = createSignal<string | undefined>();
   const [needsSource, setNeedsSource] = createSignal(false);
 
   const pricing = () => props.settingsStore.state.pricing;
 
-  let saves: Promise<void> = Promise.resolve();
-  let latestSave = 0;
-  let pendingSaves = 0;
-  let confirmed: SettingsPricingResponse | undefined;
+  const clearOwnError = (saveState: PricingSaveState, owner: "lastError" | "refreshError") => {
+    if (
+      saveState[owner] !== undefined &&
+      props.settingsStore.state.error === saveState[owner]
+    ) {
+      props.settingsStore.actions.setError(undefined);
+    }
+    saveState[owner] = undefined;
+  };
 
   const save = (next: SettingsPricing) => {
     const cur = pricing();
     if (!cur) return;
+    const saveState = pricingSaveStateFor(props.settingsStore);
     // The store reconciles in place, so a snapshot must not alias its objects.
-    if (pendingSaves === 0) confirmed = snapshot(cur);
-    pendingSaves++;
-    const mine = ++latestSave;
+    if (saveState.pendingSaves === 0) saveState.confirmed = snapshot(cur);
+    saveState.pendingSaves++;
+    const token = saveState.saveOp.begin();
     setNeedsSource(false);
-    props.settingsStore.actions.setError(undefined);
-    props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
-    saves = saves.then(async () => {
-      try {
-        const updated = await props.client.updatePricingSettings(next);
-        confirmed = structuredClone(updated);
-        if (mine === latestSave) props.settingsStore.actions.setPricing(updated);
-      } catch (err) {
-        if (mine === latestSave && confirmed) {
-          props.settingsStore.actions.setPricing(confirmed);
-        }
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : C.saveError,
-        );
-      } finally {
-        pendingSaves--;
-      }
+    clearOwnError(saveState, "lastError");
+    // A choice not yet saved is no host read, so it does not outdate a running refresh.
+    props.settingsStore.capture().setPricing(withPendingPricing(cur, next));
+    saveState.saves = saveState.saves.then(async () => {
+      const answer = props.settingsStore.capture();
+      await writer.run({
+        setting: "Pricing source",
+        isSuperseded: () => !token.isCurrent(),
+        write: ({ client: c }) => c.updatePricingSettings(next),
+        onSuccess: (updated) => {
+          saveState.confirmed = structuredClone(updated);
+          if (token.isCurrent()) {
+            answer.setPricing(updated);
+            clearOwnError(saveState, "lastError");
+          }
+        },
+        rollback: () => {
+          if (token.isCurrent() && saveState.confirmed) {
+            answer.setPricing(saveState.confirmed);
+          }
+        },
+        onFinally: () => {
+          token.finish();
+          saveState.pendingSaves--;
+        },
+      });
     });
   };
 
@@ -109,25 +163,35 @@ export function CostSourcesPanel(props: Props) {
   };
 
   const onRefresh = async (id: string) => {
+    const saveState = pricingSaveStateFor(props.settingsStore);
+    const withMeta = (base: SettingsPricingResponse, meta: PricingSourceMeta) => ({
+      ...base,
+      available_sources: base.available_sources.map((s) => (s.id === id ? meta : s)),
+    });
     setRefreshingId(id);
-    props.settingsStore.actions.setError(undefined);
-    try {
-      const meta = await props.client.refreshPricingSource(id);
-      const cur = pricing();
-      if (!cur) return;
-      props.settingsStore.actions.setPricing({
-        ...cur,
-        available_sources: cur.available_sources.map((s) =>
-          s.id === id ? meta : s,
-        ),
+    clearOwnError(saveState, "refreshError");
+    // Refreshes and choices answer with the same source rows, so they run in one order.
+    saveState.saves = saveState.saves.then(async () => {
+      const answer = props.settingsStore.capture();
+      await writer.run({
+        setting: "Pricing source refresh",
+        write: ({ client: c }) => c.refreshPricingSource(id),
+        showInline: (m) => {
+          saveState.refreshError = m;
+          props.settingsStore.actions.setError(m);
+        },
+        onSuccess: (meta) => {
+          // A later choice that fails goes back to the confirmed state; keep the new row there too.
+          if (saveState.confirmed) saveState.confirmed = withMeta(saveState.confirmed, meta);
+          const cur = pricing();
+          if (cur) answer.setPricing(withMeta(snapshot(cur), meta));
+        },
+        onFinally: () => {
+          setRefreshingId((cur) => (cur === id ? undefined : cur));
+        },
       });
-    } catch (err) {
-      props.settingsStore.actions.setError(
-        err instanceof Error ? err.message : C.saveError,
-      );
-    } finally {
-      setRefreshingId(undefined);
-    }
+    });
+    await saveState.saves;
   };
 
   return (

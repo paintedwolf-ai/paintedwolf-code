@@ -330,8 +330,8 @@ func TestServiceCacheRefreshHostComposedScheduledFlow(t *testing.T) {
 	req2.Tools = []tools.ToolMeta{{Name: "read", Description: "read", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}}}
 	c2, err := fg.Complete(ctx, req2)
 	testutil.FailErr(t, "foreground warm resume", err)
-	if c2.Usage.CacheReadInputTokens == 0 {
-		t.Fatalf("expected warm 5m history cache READ after scheduled refresh, got %+v", c2.Usage)
+	if c2.Usage.CacheReadInputTokens < c1.Usage.CacheCreationInputTokens {
+		t.Fatalf("expected warm 5m history cache READ >= turn 1 cache write (%d), got %+v", c1.Usage.CacheCreationInputTokens, c2.Usage)
 	}
 }
 
@@ -367,7 +367,9 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 	feed, err := modelfeed.New(modelfeed.Options{
 		CacheDir: t.TempDir(),
-		GetBytes: func(context.Context, string) ([]byte, error) { return []byte(`{}`), nil },
+		GetBytes: func(context.Context, string) ([]byte, error) {
+			return []byte(`{"anthropic":{"models":{"` + parkedIdentityModel + `":{}}}}`), nil
+		},
 	})
 	testutil.FailErr(t, "open model feed", err)
 	registry.SetModelFeed(t.Context(), feed)
@@ -454,7 +456,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			if !ok {
 				t.Fatal("parked provider missing")
 			}
-			entry := providerEntryOf(current)
+			entry := ProviderEntryOf(current)
 			edit(&entry)
 			testutil.FailErr(t, "put provider", s.Catalog.Put(entry))
 		}
@@ -474,7 +476,7 @@ func TestParkedCacheEndsWhenTheProviderIdentityChanges(t *testing.T) {
 			testutil.FailErr(t, "remove provider", err)
 			testutil.FailErr(t, "rebuild without provider", s.Registry.Reload(t.Context()))
 			setKey(t, s)
-			testutil.FailErr(t, "add provider", s.Catalog.Put(providerEntryOf(entry)))
+			testutil.FailErr(t, "add provider", s.Catalog.Put(ProviderEntryOf(entry)))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

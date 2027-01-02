@@ -4,7 +4,8 @@ This fork serves the Bialy decision runner. Its crates.io source digest and
 the shared MLX 0.32.4 archives and Metal patch are pinned in
 `third_party/mlx/pin.json`. The local build uses those disconnected inputs.
 The C wrapper supplies the new optional gather argument with its default
-value to preserve the behavior of the Rust binding. Native generation uses
+value to preserve the behavior of the Rust binding. A safe function waits for
+the default stream, which mlx-rs does not offer. Native generation uses
 the separate 0.6 fork. Vendored documentation has minor whitespace and
 heading-format adjustments.
 

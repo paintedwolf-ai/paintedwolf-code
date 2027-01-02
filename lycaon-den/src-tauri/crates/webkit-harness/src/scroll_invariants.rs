@@ -57,11 +57,21 @@ struct Geometry {
 }
 
 /// One overflow node of WebKit's scrolling tree.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ScrollingNode {
     area: (f64, f64),
     content_height: f64,
     position_y: f64,
+}
+
+impl ScrollingNode {
+    fn unobserved() -> Self {
+        Self {
+            area: (f64::NAN, f64::NAN),
+            content_height: f64::NAN,
+            position_y: f64::NAN,
+        }
+    }
 }
 
 pub fn run(url: &str) -> i32 {
@@ -95,34 +105,54 @@ pub fn run(url: &str) -> i32 {
         check_in_sync(&den, &format!("steady tail {round}: glide into the tail"), &mut failures);
     }
 
-    den.eval("__scrollThread.flapTail(true)");
+    require_js_true(&den, "__scrollThread.flapTail(true)", "arm flapTail", &mut failures);
+    let mut saw_remeasure_change = false;
     for round in 0..ROUNDS {
         flick(&den, 8, 1);
-        check_in_sync(&den, &format!("re-measuring tail {round}: glide up"), &mut failures);
+        let j1 = check_in_sync(&den, &format!("re-measuring tail {round}: glide up"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        check_in_sync(&den, &format!("re-measuring tail {round}: glide into the tail"), &mut failures);
+        let j2 = check_in_sync(&den, &format!("re-measuring tail {round}: glide into the tail"), &mut failures);
+        saw_remeasure_change |= j1.text.contains("range-change") || j2.text.contains("range-change");
     }
     den.eval("__scrollThread.flapTail(false)");
+    if !saw_remeasure_change {
+        failures.push("re-measuring tail: no scroll range change was observed during movement".into());
+    }
 
+    let mut saw_stream_change = false;
     for round in 0..ROUNDS {
         flick(&den, 8, 1);
         check_in_sync(&den, &format!("streaming tail {round}: glide up"), &mut failures);
         // The reply streams in while the glide lands on it and the chat resumes following.
-        den.eval("__scrollThread.streamTail(1500)");
+        require_js_true(&den, "__scrollThread.streamTail(1500)", &format!("streaming tail {round}: start"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        check_in_sync(&den, &format!("streaming tail {round}: glide into the tail"), &mut failures);
+        let j = check_in_sync(&den, &format!("streaming tail {round}: glide into the tail"), &mut failures);
+        saw_stream_change |= j.text.contains("range-change");
+    }
+    if !saw_stream_change {
+        failures.push("streaming tail: no scroll range change was observed during streaming movement".into());
     }
 
     for (name, delta) in [("shorter", -SETTLE_ABOVE_PX), ("taller", SETTLE_ABOVE_PX)] {
+        let mut saw_settle_change = false;
         for round in 0..ROUNDS {
             // Armed at rest, so only the settles under the glide move the reader.
-            den.eval(&format!("__scrollThread.settleAbove({delta})"));
+            require_js_true(
+                &den,
+                &format!("__scrollThread.settleAbove({delta})"),
+                &format!("rows above settling {name} {round}: arm"),
+                &mut failures,
+            );
             check_in_sync(&den, &format!("rows above settling {name} {round}: armed"), &mut failures);
             flick(&den, 12, 1);
-            check_in_sync(&den, &format!("rows above settling {name} {round}: glide up"), &mut failures);
+            let j = check_in_sync(&den, &format!("rows above settling {name} {round}: glide up"), &mut failures);
+            saw_settle_change |= j.text.contains("range-change");
             den.eval("__scrollThread.settleAbove(0)");
             flick(&den, FLICK_NOTCHES, -1);
             check_in_sync(&den, &format!("rows above settling {name} {round}: glide into the tail"), &mut failures);
+        }
+        if !saw_settle_change {
+            failures.push(format!("rows above settling {name}: no scroll range change was observed during movement"));
         }
     }
 
@@ -145,10 +175,12 @@ pub fn run(url: &str) -> i32 {
 
     for round in 0..ROUNDS / 2 {
         flick(&den, FLICK_NOTCHES, -1);
-        let pressed = den.eval("__scrollThread.pressNewestDisclosure()").unwrap_or_default();
+        let raw = den.eval_async("__scrollThread.pressNewestDisclosure()", Duration::from_secs(5));
+        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: open"), raw.as_deref().ok(), &mut failures);
         check_in_sync(&den, &format!("disclosure at the tail {round}: open {pressed}"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        let pressed = den.eval("__scrollThread.pressNewestDisclosure()").unwrap_or_default();
+        let raw = den.eval_async("__scrollThread.pressNewestDisclosure()", Duration::from_secs(5));
+        let pressed = check_disclosure_press(&format!("disclosure at the tail {round}: close"), raw.as_deref().ok(), &mut failures);
         check_in_sync(&den, &format!("disclosure at the tail {round}: close {pressed}"), &mut failures);
     }
 
@@ -262,14 +294,15 @@ fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
         den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
         den.send_click(at, Duration::from_millis(60));
         let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
-        let still_open = den
-            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
-            .unwrap_or_default();
-        if still_open.contains("true") {
-            failures.push(format!(
-                "close under a resting pointer pad={pad}: real click at ({x:.0},{y:.0}) did not close section (hover={hovered})"
-            ));
-        }
+        let still_open = den.eval("JSON.stringify(__scrollThread.sectionPoint()?.open)");
+        check_section_closed(
+            &format!("close under a resting pointer pad={pad}"),
+            still_open.as_deref(),
+            x,
+            y,
+            &hovered,
+            failures,
+        );
         println!(
             "  resting-pointer journal pad={pad}:\n    {}",
             journal.text.replace('\n', "\n    ")
@@ -496,20 +529,7 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> Scrol
         "{label}: scrolling thread at {:.0} of {:.0}, main thread at {:.0} of {:.0}",
         node.position_y, node.content_height, g.top, g.height
     );
-    if (node.position_y - g.top).abs() > 1.0 {
-        failures.push(format!(
-            "{label}: painted at offset {:.0} but hit testing at {:.0}; clicks land {:.0}px from the pointer",
-            node.position_y,
-            g.top,
-            node.position_y - g.top
-        ));
-    }
-    if (node.content_height - g.height).abs() > 1.0 {
-        failures.push(format!(
-            "{label}: scrolling thread holds extent {:.0}, main thread {:.0}",
-            node.content_height, g.height
-        ));
-    }
+    check_node_sync(label, &node, &g, failures);
     if failures.len() > failed_before {
         println!(
             "  main thread since the previous check:\n    {}",
@@ -517,6 +537,85 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> Scrol
         );
     }
     journal
+}
+
+fn require_js_true(den: &Driver, expr: &str, label: &str, failures: &mut Vec<String>) {
+    let got = den.eval(&format!("JSON.stringify({expr})"));
+    if got.as_deref().map(str::trim) != Some("true") {
+        failures.push(format!("{label}: {expr} returned {got:?}, expected true"));
+    }
+}
+
+#[derive(Deserialize)]
+struct DisclosurePressResult {
+    pressed: bool,
+    #[serde(default)]
+    label: String,
+    changed: bool,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    after: Option<String>,
+}
+
+fn check_disclosure_press(label: &str, raw: Option<&str>, failures: &mut Vec<String>) -> String {
+    let Some(raw) = raw else {
+        failures.push(format!("{label}: disclosure press returned no result"));
+        return "none".into();
+    };
+    let Ok(result) = serde_json::from_str::<DisclosurePressResult>(raw) else {
+        failures.push(format!("{label}: disclosure press returned unreadable result {raw:?}"));
+        return "none".into();
+    };
+    if !result.pressed || !result.changed {
+        failures.push(format!(
+            "{label}: disclosure press did not change state (pressed={}, changed={}, before={:?}, after={:?}, label={:?})",
+            result.pressed, result.changed, result.before, result.after, result.label
+        ));
+    }
+    result.label
+}
+
+fn check_section_closed(
+    label: &str,
+    raw: Option<&str>,
+    x: f64,
+    y: f64,
+    hovered: &str,
+    failures: &mut Vec<String>,
+) {
+    if raw.map(str::trim) != Some("false") {
+        failures.push(format!(
+            "{label}: real click at ({x:.0},{y:.0}) did not observe closed section (open={raw:?}, hover={hovered})"
+        ));
+    }
+}
+
+fn check_node_sync(label: &str, node: &ScrollingNode, g: &Geometry, failures: &mut Vec<String>) {
+    if !node.position_y.is_finite() || !g.top.is_finite() {
+        failures.push(format!(
+            "{label}: non-finite scroll offset (scrolling thread {}, main thread {})",
+            node.position_y, g.top
+        ));
+    } else if (node.position_y - g.top).abs() > 1.0 {
+        failures.push(format!(
+            "{label}: painted at offset {:.0} but hit testing at {:.0}; clicks land {:.0}px from the pointer",
+            node.position_y,
+            g.top,
+            node.position_y - g.top
+        ));
+    }
+    if !node.content_height.is_finite() || !g.height.is_finite() {
+        failures.push(format!(
+            "{label}: non-finite content extent (scrolling thread {}, main thread {})",
+            node.content_height, g.height
+        ));
+    } else if (node.content_height - g.height).abs() > 1.0 {
+        failures.push(format!(
+            "{label}: scrolling thread holds extent {:.0}, main thread {:.0}",
+            node.content_height, g.height
+        ));
+    }
 }
 
 /// The overflow node whose scrollable area is the chat viewport.
@@ -537,7 +636,7 @@ fn parse_overflow_nodes(tree: &str) -> Vec<ScrollingNode> {
     for line in tree.lines().map(str::trim) {
         if line.starts_with("(overflow scrolling node") {
             nodes.extend(current.take());
-            current = Some(ScrollingNode::default());
+            current = Some(ScrollingNode::unobserved());
             continue;
         }
         let Some(node) = current.as_mut() else { continue };
@@ -609,5 +708,65 @@ mod tests {
         };
         let node = chat_node(TREE, &g).expect("chat node");
         assert_eq!(node.position_y, 1832.0);
+    }
+
+    #[test]
+    fn check_node_sync_rejects_non_finite_or_missing_geometry() {
+        let g = Geometry {
+            top: 1832.0,
+            height: 2387.0,
+            client: 600.0,
+            width: 786.0,
+            left: 0.0,
+            rect_top: 0.0,
+            rect_width: 786.0,
+            rect_height: 600.0,
+        };
+        let bad_tree = "(scrolling tree
+  (overflow scrolling node
+    (scrollable area size width=786 height=600)
+    (total content size width=786 height=bad)
+    (scroll position (0,bad))))";
+        let node = chat_node(bad_tree, &g).expect("area matches");
+        let mut failures = Vec::new();
+        check_node_sync("bad geometry", &node, &g, &mut failures);
+        assert_eq!(failures.len(), 2, "expected offset and extent failures: {failures:?}");
+
+        let missing_tree = "(scrolling tree
+  (overflow scrolling node
+    (scrollable area size width=786 height=600)))";
+        let missing = chat_node(missing_tree, &g).expect("area matches");
+        let mut missing_failures = Vec::new();
+        check_node_sync("missing fields", &missing, &g, &mut missing_failures);
+        assert_eq!(missing_failures.len(), 2, "omitted offset/extent must fail: {missing_failures:?}");
+
+        let valid = chat_node(TREE, &g).expect("valid node");
+        let mut valid_failures = Vec::new();
+        check_node_sync("valid", &valid, &g, &mut valid_failures);
+        assert!(valid_failures.is_empty(), "valid matching node must pass: {valid_failures:?}");
+    }
+
+    #[test]
+    fn disclosure_and_section_checks_require_observed_state_change() {
+        let mut failures = Vec::new();
+        check_disclosure_press("missing", None, &mut failures);
+        check_disclosure_press("none", Some(r#"{"pressed":false,"label":"none","changed":false}"#), &mut failures);
+        check_disclosure_press("unchanged", Some(r#"{"pressed":true,"label":"Tools","changed":false,"before":"false","after":"false"}"#), &mut failures);
+        assert_eq!(failures.len(), 3, "unobserved disclosure presses must fail: {failures:?}");
+
+        let mut ok_failures = Vec::new();
+        let label = check_disclosure_press("toggled", Some(r#"{"pressed":true,"label":"Tools","changed":true,"before":"false","after":"true"}"#), &mut ok_failures);
+        assert_eq!(label, "Tools");
+        assert!(ok_failures.is_empty(), "changed disclosure must pass: {ok_failures:?}");
+
+        let mut close_failures = Vec::new();
+        for raw in [None, Some(""), Some("undefined"), Some("null"), Some("true")] {
+            check_section_closed("close", raw, 10.0, 20.0, "button", &mut close_failures);
+        }
+        assert_eq!(close_failures.len(), 5, "non-false open states must fail: {close_failures:?}");
+
+        let mut closed_ok = Vec::new();
+        check_section_closed("close", Some("false"), 10.0, 20.0, "button", &mut closed_ok);
+        assert!(closed_ok.is_empty(), "explicit false must pass: {closed_ok:?}");
     }
 }

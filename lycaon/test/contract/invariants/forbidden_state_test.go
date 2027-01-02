@@ -1,8 +1,10 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
@@ -48,6 +50,24 @@ func TestWriteBoundaries(t *testing.T) {
 			"O_WRONLY", "O_RDONLY", 3, policyPackages("fseffect"),
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
+	})
+	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
+		t.Parallel()
+		tc := argumentCase{
+			"durable-writes-go-through-one-door", "cmd/codegen-detection-packs/structured_cloud.go",
+			"package main\nimport \"os\"\nfunc generateStructuredCloudPacksWithCatalog() { _ = os.Rename$ }\n",
+			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, policyPackages("fseffect"),
+		}
+		// The fixture holds one file, so only that file's exemptions can match.
+		rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
+		var own []invariants.Exemption
+		for _, exemption := range rule.Exempt {
+			if strings.HasPrefix(exemption.Key, tc.file) {
+				own = append(own, exemption)
+			}
+		}
+		rule.Exempt = own
+		tc.checkRule(t, rule, tc.file+":generateStructuredCloudPacksWithCatalog")
 	})
 	t.Run("run-vars-written-by-the-primitive", func(t *testing.T) {
 		t.Parallel()

@@ -43,14 +43,14 @@ func TestWriteCheckoutMutationErrorMappings(t *testing.T) {
 	for _, tc := range cases {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/git/repos/r/commit", nil)
-		writeCheckoutMutationError(h, w, req, wire.ApiErrorCodeGitCommitFailed, "commit failed", tc.err)
+		writeCheckoutMutationError(h, w, req, wire.ApiErrorCodeGitCommitFailed, nil, "commit failed", tc.err)
 		if w.Code != tc.wantStatus {
 			t.Fatalf("err=%v status=%d want=%d body=%s", tc.err, w.Code, tc.wantStatus, w.Body.String())
 		}
 	}
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/git/repos/r/commit", nil)
-	writeCheckoutMutationError(h, w, req, wire.ApiErrorCodeGitCommitFailed, "commit failed", errors.New("boom"))
+	writeCheckoutMutationError(h, w, req, wire.ApiErrorCodeGitCommitFailed, nil, "commit failed", errors.New("boom"))
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("fallback status=%d want=422 body=%s", w.Code, w.Body.String())
 	}

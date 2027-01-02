@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { KeyedLatestOperation } from "../../shared/latest-operation.ts";
 import type {
   PreviewActionOverlay,
   PreviewAttachment,
@@ -33,7 +34,7 @@ export type LivePreviewSnapshot = {
 const bySession = new Map<string, Map<string, LivePreviewSnapshot>>();
 const pageInvocation = new Map<string, string>();
 const pageSeq = new Map<string, number>();
-const refreshTokens = new Map<string, symbol>();
+const refreshOps = new KeyedLatestOperation<string>();
 const listeners = new Set<() => void>();
 let revision = 0;
 
@@ -50,7 +51,7 @@ function touchSession(sessionId: string): void {
   bySession.set(sessionId, map);
 }
 
-function evictSession(sessionId: string): void {
+function evictSession(sessionId: string, retireWatches = false): void {
   bySession.delete(sessionId);
   for (const [presentationId, map] of bySession) {
     for (const [key, snapshot] of map) {
@@ -65,10 +66,17 @@ function evictSession(sessionId: string): void {
   for (const key of pageSeq.keys()) {
     if (key.startsWith(prefix)) pageSeq.delete(key);
   }
-  for (const key of watchHolds.keys()) {
-    if (key.startsWith(prefix)) watchHolds.delete(key);
+  if (retireWatches) {
+    // Only actual session retirement drains host watches; cache-pressure
+    // trimming in trimSessions() drops snapshots without killing active watches.
+    for (const [key, state] of [...watchStates]) {
+      if (!key.startsWith(prefix)) continue;
+      state.holds.clear();
+      state.version += 1;
+      reconcilePreviewWatch(key, sessionId, key.slice(prefix.length));
+    }
   }
-  refreshTokens.delete(sessionId);
+  refreshOps.invalidate(sessionId);
 }
 
 function trimSessions(): void {
@@ -301,21 +309,87 @@ export async function refreshLivePreviewSnapshots(
 ): Promise<void> {
   const sid = sessionId.trim();
   if (!sid) return;
-  const token = Symbol(sid);
-  refreshTokens.set(sid, token);
+  const token = refreshOps.begin(sid);
   try {
     const attachments = await client.listSessionPreviews(sid);
-    if (refreshTokens.get(sid) !== token) return;
+    if (!token.isCurrent()) return;
     for (const attachment of attachments) applyPreviewAttachment(attachment);
+    resyncPreviewWatches(sid);
   } finally {
-    if (refreshTokens.get(sid) === token) refreshTokens.delete(sid);
+    token.finish();
+  }
+}
+
+function resyncPreviewWatches(sessionId: string): void {
+  const prefix = `${sessionId}\u0000`;
+  for (const [key, state] of watchStates) {
+    if (!key.startsWith(prefix) || state.holds.size === 0) continue;
+    state.synced = undefined;
+    state.version += 1;
+    reconcilePreviewWatch(key, sessionId, key.slice(prefix.length));
   }
 }
 
 type PreviewWatchClient = Pick<LycaonClient, "watchPreview">;
-const watchHolds = new Map<string, Set<symbol>>();
 
-/** Refcount one visible page watch; concurrent held pages remain independent. */
+type WatchSyncState = {
+  holds: Set<symbol>;
+  /** The client that asked last; it speaks for every hold. */
+  client: PreviewWatchClient;
+  inFlight: Set<PreviewWatchClient>;
+  /** Requests of two clients overlapped, so the host may have applied them in either order. */
+  overlapped: boolean;
+  synced: boolean | undefined;
+  version: number;
+};
+
+/** The host keeps one watch per chat and page, whichever client asked for it. */
+const watchStates = new Map<string, WatchSyncState>();
+
+function reconcilePreviewWatch(key: string, sid: string, pid: string): void {
+  const state = watchStates.get(key);
+  // A replaced client may never answer, so it does not hold back its successor.
+  if (!state || state.inFlight.has(state.client)) return;
+  const desired = state.holds.size > 0;
+  if (state.synced === desired) {
+    if (!desired && state.inFlight.size === 0) watchStates.delete(key);
+    return;
+  }
+  const { client } = state;
+  if (state.inFlight.size > 0) state.overlapped = true;
+  state.inFlight.add(client);
+  const attemptVersion = state.version;
+  /** Records the outcome and reports whether the last word must be repeated. */
+  const settle = (synced: boolean | undefined): boolean => {
+    state.inFlight.delete(client);
+    if (state.client === client) state.synced = synced;
+    if (!state.overlapped || state.inFlight.size > 0) return false;
+    state.overlapped = false;
+    state.synced = undefined;
+    return true;
+  };
+  void client
+    .watchPreview(sid, { watching: desired, page_id: pid })
+    .then(
+      () => {
+        settle(desired);
+        if (watchStates.get(key) === state) reconcilePreviewWatch(key, sid, pid);
+      },
+      () => {
+        const repeat = settle(undefined);
+        if (watchStates.get(key) !== state) return;
+        // If hold state changed while the failed request was pending, converge
+        // toward the latest intention; otherwise stop and let the next hold retry.
+        if (repeat || state.version !== attemptVersion) {
+          reconcilePreviewWatch(key, sid, pid);
+        } else if (state.holds.size === 0 && state.inFlight.size === 0) {
+          watchStates.delete(key);
+        }
+      },
+    );
+}
+
+/** Refcount one visible page watch across clients; concurrent pages remain independent. */
 export function acquirePreviewWatch(
   client: PreviewWatchClient,
   sessionId: string,
@@ -325,35 +399,31 @@ export function acquirePreviewWatch(
   const pid = pageId.trim();
   if (!sid || !pid) return () => {};
   const key = `${sid}\u0000${pid}`;
-  let holds = watchHolds.get(key);
-  if (!holds) {
-    holds = new Set();
-    watchHolds.set(key, holds);
+  let state = watchStates.get(key);
+  if (!state) {
+    state = { holds: new Set(), client, inFlight: new Set(), overlapped: false, synced: undefined, version: 0 };
+    watchStates.set(key, state);
+  } else if (state.client !== client) {
+    state.client = client;
+    state.synced = undefined;
   }
   const token = Symbol("preview-watch");
-  holds.add(token);
-  if (holds.size === 1) {
-    void client
-      .watchPreview(sid, { watching: true, page_id: pid })
-      .catch(() => undefined);
-  }
+  state.holds.add(token);
+  state.version += 1;
+  reconcilePreviewWatch(key, sid, pid);
   return () => {
-    const set = watchHolds.get(key);
-    if (!set?.delete(token)) return;
-    if (set.size === 0) {
-      watchHolds.delete(key);
-      void client
-        .watchPreview(sid, { watching: false, page_id: pid })
-        .catch(() => undefined);
-    }
+    const current = watchStates.get(key);
+    if (!current?.holds.delete(token)) return;
+    current.version += 1;
+    reconcilePreviewWatch(key, sid, pid);
   };
 }
 
-/** Forget projections associated with a retired session. */
+/** Forget projections and drain active watches associated with a retired session. */
 export function forgetLivePreviewSession(sessionId: string): void {
   const sid = sessionId.trim();
   if (!sid) return;
-  evictSession(sid);
+  evictSession(sid, true);
   notify();
 }
 
@@ -362,8 +432,8 @@ export function resetLivePreviewStoreForTests(): void {
   pageInvocation.clear();
   pageSeq.clear();
   listeners.clear();
-  watchHolds.clear();
-  refreshTokens.clear();
+  watchStates.clear();
+  refreshOps.invalidateAll();
   revision = 0;
 }
 

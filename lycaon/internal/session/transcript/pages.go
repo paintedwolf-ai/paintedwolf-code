@@ -28,11 +28,11 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	stamped := m.Streams.StampMessages(id, page.Messages)
-	origins, err := m.missingCallOrigins(ctx, id, stamped)
+	origins, err := missingCallOrigins(ctx, m.transcriptStore, id, stamped)
 	if err != nil {
 		return page, err
 	}
-	summaries, err := m.missingWorkerSummaries(ctx, id, stamped)
+	summaries, err := missingWorkerSummaries(ctx, m.transcriptStore, id, stamped)
 	if err != nil {
 		return page, err
 	}
@@ -48,15 +48,15 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 
 // missingCallOrigins resolves the owning assistant message's origin for any
 // tool result whose call sits on an earlier transcript page in one batched query.
-func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) (map[string]api.MessageOrigin, error) {
-	if m == nil || m.transcriptStore == nil {
+func missingCallOrigins(ctx context.Context, transcript Transcript, sessionID string, msgs []api.Message) (map[string]api.MessageOrigin, error) {
+	if transcript == nil {
 		return nil, nil
 	}
 	missing := missingCallOwners(msgs)
 	if len(missing) == 0 {
 		return nil, nil
 	}
-	return m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
+	return transcript.MessageOrigins(ctx, sessionID, missing)
 }
 
 // missingCallOwners lists the assistant messages that own a result in msgs and
@@ -88,15 +88,15 @@ func missingCallOwners(msgs []api.Message) []string {
 // SourceContext for any dispatch tool result on the page via the bounded typed
 // transcript store lookup so newer summaries on later pages always win over
 // older in-page summaries.
-func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) (map[string]messageview.WorkerSummaryProjection, error) {
-	if m == nil || m.transcriptStore == nil {
+func missingWorkerSummaries(ctx context.Context, transcript Transcript, sessionID string, msgs []api.Message) (map[string]messageview.WorkerSummaryProjection, error) {
+	if transcript == nil {
 		return nil, nil
 	}
 	jobIDs := missingSummaryJobs(msgs)
 	if len(jobIDs) == 0 {
 		return nil, nil
 	}
-	return m.transcriptStore.LatestWorkerSummaries(ctx, sessionID, jobIDs)
+	return transcript.LatestWorkerSummaries(ctx, sessionID, jobIDs)
 }
 
 // missingSummaryJobs lists the workers whose dispatch results in msgs carry no

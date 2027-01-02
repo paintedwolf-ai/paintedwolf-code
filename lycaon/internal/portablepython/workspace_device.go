@@ -35,6 +35,8 @@ type workspaceDevice struct {
 	mu      sync.Mutex
 	active  *workspaceFile
 	closed  bool
+	// unsettled marks access that had ended, or could not be closed, at the end.
+	unsettled bool
 }
 
 // attachWorkspace mounts the session's databases into inv, or returns nil when
@@ -118,6 +120,7 @@ func (d *workspaceDevice) close() error {
 	s := d.session
 	_ = s.closeReader()
 	if s.failed || s.usage.Requests != 0 && !s.valid() {
+		d.unsettled = true
 		return errWorkspace
 	}
 	return nil

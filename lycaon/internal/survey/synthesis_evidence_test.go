@@ -12,18 +12,33 @@ import (
 )
 
 type countingCurator struct {
-	calls int
+	calls        int
+	lastSnapshot evidence.Ledger
+	lastFocus    llm.CurationFocus
+	lastBudget   int
 }
 
-func (c *countingCurator) Curate(_ context.Context, _ evidence.Ledger, _ llm.CurationFocus, _ int) (llm.CurationResult, error) {
+func (c *countingCurator) Curate(_ context.Context, snapshot evidence.Ledger, focus llm.CurationFocus, budget int) (llm.CurationResult, error) {
 	c.calls++
+	c.lastSnapshot = snapshot
+	c.lastFocus = focus
+	c.lastBudget = budget
+	handles := sortedLedgerHandles(snapshot)
+	var selections []llm.MaterializedSelection
+	for _, handle := range handles {
+		rec := snapshot.Handles[handle]
+		if rec.Kind == "worker_report" && len(rec.Body) > 0 && strings.HasPrefix(rec.Body[0], "objective: ") {
+			selections = append(selections, llm.MaterializedSelection{
+				Triple:     evidence.Triple{Path: rec.Path, Line: 1, Excerpt: rec.Body[0]},
+				Resolution: evidence.Resolution{Handle: handle, Path: rec.Path, Line: 1},
+				Lines:      append([]string(nil), rec.Body...),
+			})
+			break
+		}
+	}
 	return llm.CurationResult{
-		Selections: []llm.MaterializedSelection{{
-			Triple:     evidence.Triple{Path: "a.go", Line: 1, Excerpt: "x"},
-			Resolution: evidence.Resolution{Handle: "grep#1", Path: "a.go", Line: 1},
-			Lines:      []string{"x"},
-		}},
-		Report: llm.CurationReport{Selected: 1, Total: 1},
+		Selections: selections,
+		Report:     llm.CurationReport{Selected: len(selections), Total: len(handles)},
 	}, nil
 }
 
@@ -66,7 +81,7 @@ func TestMaybeCurateSynthesisEvidencePassthroughUnderBudget(t *testing.T) {
 
 func TestMaybeCurateSynthesisEvidenceOneCurateOverBudget(t *testing.T) {
 	cur := &countingCurator{}
-	block := strings.Repeat("x", SynthesisEvidenceBudget+1)
+	block := "route-map-body:" + strings.Repeat("x", SynthesisEvidenceBudget+1)
 	out, err := MaybeCurateSynthesisEvidence(EvidenceInput{
 		Ctx:             context.Background(),
 		ParentSessionID: "parent",
@@ -84,11 +99,38 @@ func TestMaybeCurateSynthesisEvidenceOneCurateOverBudget(t *testing.T) {
 		TopologyOutput: block,
 	})
 	testutil.FailErr(t, "curate synthesis evidence", err)
-	if !out.Curated || !strings.Contains(out.EvidenceDigest, "Evidence digest (curated)") {
-		t.Fatalf("expected digest: %+v", out)
-	}
 	if cur.calls != 1 {
 		t.Fatalf("Curate calls = %d want 1", cur.calls)
+	}
+	if cur.lastBudget != SynthesisCurateBudget {
+		t.Fatalf("Curate budget = %d want %d", cur.lastBudget, SynthesisCurateBudget)
+	}
+	if cur.lastFocus.Tool != "synthesis" || cur.lastFocus.View != "batch" || cur.lastFocus.Target != "parent" {
+		t.Fatalf("unexpected focus header: %+v", cur.lastFocus)
+	}
+	if !strings.Contains(cur.lastFocus.Task, "mapped routes") {
+		t.Fatalf("focus task missing worker objective: %q", cur.lastFocus.Task)
+	}
+	bodyRec, ok := cur.lastSnapshot.Handles["worker-j1-body"]
+	if !ok || len(bodyRec.Body) == 0 || !strings.HasPrefix(bodyRec.Body[0], "body: route-map-body:") {
+		t.Fatalf("snapshot missing worker-j1-body with worker text: %+v", bodyRec)
+	}
+	objRec, ok := cur.lastSnapshot.Handles["worker-j1-objective-1"]
+	if !ok || len(objRec.Body) == 0 || objRec.Body[0] != "objective: mapped routes" {
+		t.Fatalf("snapshot missing worker-j1-objective-1: %+v", objRec)
+	}
+	if !out.Curated {
+		t.Fatalf("expected curated output: %+v", out)
+	}
+	for _, want := range []string{
+		"## Evidence digest (curated)",
+		"Workers: scout/j1",
+		"[worker-j1-objective-1] — objective: mapped routes",
+		"selected/total: 1/2",
+	} {
+		if !strings.Contains(out.EvidenceDigest, want) {
+			t.Fatalf("evidence digest missing %q:\n%s", want, out.EvidenceDigest)
+		}
 	}
 	if len(out.TopologyOutput) > SynthesisTopologyTailBytes+32 {
 		t.Fatalf("topology tail not truncated: len=%d", len(out.TopologyOutput))

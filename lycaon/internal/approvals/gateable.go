@@ -28,7 +28,7 @@ func GateableKeys() []string {
 		}
 	}
 	for _, tool := range settings.ApprovalRecoverableIDs() {
-		if tool == "command" {
+		if settings.IsCommandToolName(tool) {
 			continue
 		}
 		add(tool)

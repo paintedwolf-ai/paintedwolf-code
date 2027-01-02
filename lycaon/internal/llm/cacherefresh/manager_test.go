@@ -459,17 +459,21 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 
 	t.Run("blocked agent A does not starve due agent B and Stop exits idle scheduler", func(t *testing.T) {
 		clk := newManualClock(t0)
-		aBlocked := make(chan struct{})
-		releaseA := make(chan struct{})
-		bDone := make(chan struct{})
+		aEntered := make(chan struct{})
+		bEntered := make(chan struct{})
+		releaseBoth := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(releaseBoth) }) }
+		t.Cleanup(unblock)
 
 		hooks := completeHooks(nil, func(_ context.Context, req modelcall.CompletionRequest) DispatchResult {
 			switch req.Debug.SessionID {
 			case "sess-A":
-				close(aBlocked)
-				<-releaseA
+				close(aEntered)
+				<-releaseBoth
 			case "sess-B":
-				close(bDone)
+				close(bEntered)
+				<-releaseBoth
 			}
 			return DispatchResult{Accepted: true, Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10100, CacheReadInputTokens: 10000}}
 		})
@@ -484,20 +488,29 @@ func TestCacheRefreshPreservesExactInt64AndReasoningAndConcurrentSchedulerStop(t
 		m.TransferToPark(Lease{SessionID: "sess-B", AgentID: "coord", LeaseID: "LB", Triggers: []WaitTriggerKind{TriggerLocalProcess}})
 
 		clk.Advance(4*time.Minute + 30*time.Second)
-		go m.RunDue(context.Background())
+		runCtx, cancelRun := context.WithCancel(context.Background())
+		ticks := make(chan time.Time, 1)
+		runDone := m.StartScheduler(runCtx, ticks)
+		ticks <- clk.Now()
 
+		// Both A and B must enter dispatch concurrently before either returns.
 		select {
-		case <-aBlocked:
+		case <-aEntered:
 		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for agent A to enter dispatch")
 		}
-		// B MUST complete even while A is still blocked!
 		select {
-		case <-bDone:
+		case <-bEntered:
 		case <-time.After(3 * time.Second):
-			t.Fatal("blocked agent A starved due agent B")
+			t.Fatal("blocked agent A prevented concurrent dispatch of due agent B")
 		}
-		close(releaseA)
+		unblock()
+		cancelRun()
+		select {
+		case <-runDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("scheduler did not exit after cancel")
+		}
 
 		// Stop must exit StartScheduler promptly even when tickCh never sends.
 		idleTicks := make(chan time.Time)

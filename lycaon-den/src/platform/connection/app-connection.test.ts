@@ -237,6 +237,8 @@ describe("app connection cache", () => {
     const mod = await loadModule();
     await mod.connectAppBackend(appStore);
     mod.subscribeProjectEvents(appStore, "proj-1");
+    reconcileActiveScope.mockClear();
+    reconcileRecentsWithStores.mockClear();
 
     lastSubscribeOptions?.onOpen?.("reconnect");
 
@@ -343,6 +345,19 @@ describe("app connection cache", () => {
     listProjects.mockClear();
     await mod.connectAppBackend(appStore);
     expect(listProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears loading and marks sidecar disconnected when project sync fails", async () => {
+    const appStore = createFixtureApp();
+    const client = {
+      listProjects: vi.fn().mockRejectedValue(new Error("project sync failed")),
+    };
+    createLycaonClient.mockReturnValue(client);
+
+    const mod = await loadModule();
+    await expect(mod.connectAppBackend(appStore)).rejects.toThrow("project sync failed");
+    expect(appStore.state.isLoading).toBe(false);
+    expect(appStore.state.sidecarStatus).toBe("disconnected");
   });
 
 });

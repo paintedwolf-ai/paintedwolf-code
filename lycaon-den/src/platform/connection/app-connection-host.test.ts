@@ -178,7 +178,7 @@ describe("app connection host", () => {
     expect(refreshPreflight).toHaveBeenCalledTimes(afterConnect);
 
     lastSubscribeOptions?.onOpen?.("reconnect");
-    expect(refreshPreflight).toHaveBeenCalledTimes(afterConnect + 1);
+    await vi.waitFor(() => expect(refreshPreflight).toHaveBeenCalledTimes(afterConnect + 1));
   });
 
   // CriticalStop renders connectivity failures.

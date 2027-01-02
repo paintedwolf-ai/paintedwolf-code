@@ -52,6 +52,24 @@ func runForms(t *testing.T, cases []formCase) {
 	}
 }
 
+func TestGrepAlternationMarkersAndFoldedBackrefs(t *testing.T) {
+	runForms(t, []formCase{
+		{name: "word boundary before bar with literal", argv: []string{"grep", "-E", "-o", `(\b|_)foo`}, stdin: "foo _foo barfoo\n", stdout: "foo\n_foo\n"},
+		{name: "word boundary after bar with literal", argv: []string{"grep", "-E", "-o", `(_|\b)foo`}, stdin: "foo _foo barfoo\n", stdout: "foo\n_foo\n"},
+		{name: "word boundary before bar with set", argv: []string{"grep", "-E", "-o", `(\b|[0-9])foo`}, stdin: "foo 7foo barfoo\n", stdout: "foo\n7foo\n"},
+		{name: "word boundary before bar with dot", argv: []string{"grep", "-E", "-o", `(\b|.)foo`}, stdin: "foo xfoo\n", stdout: "foo\nxfoo\n"},
+		{name: "non-word boundary before bar", argv: []string{"grep", "-E", "-o", `(\B|-)foo`}, stdin: "barfoo -foo foo\n", stdout: "foo\n-foo\n"},
+		{name: "word start before bar", argv: []string{"grep", "-E", "-o", `(\<|-)foo`}, stdin: "foo -foo barfoo\n", stdout: "foo\n-foo\n"},
+		{name: "word end before bar", argv: []string{"grep", "-E", "-o", `foo(\>|-)`}, stdin: "foo foo- foobar\n", stdout: "foo\nfoo-\n"},
+		{name: "backref before bar with literal", argv: []string{"grep", "-E", "-o", `(a)(\1|b)`}, stdin: "aa ab ac\n", stdout: "aa\nab\n"},
+		{name: "backref after bar with literal", argv: []string{"grep", "-E", "-o", `(a)(b|\1)`}, stdin: "aa ab ac\n", stdout: "aa\nab\n"},
+		{name: "backref before bar folded", argv: []string{"grep", "-E", "-i", "-o", `(a)(\1|b)`}, stdin: "aA aB aC\n", stdout: "aA\naB\n"},
+		{name: "word boundary before bar folded", argv: []string{"grep", "-E", "-i", "-o", `(\b|_)foo`}, stdin: "FOO _FOO barFOO\n", stdout: "FOO\n_FOO\n"},
+		{name: "folded backref Greek final sigma", argv: []string{"grep", "-i", "-o", `\(Σ\)\1`}, stdin: "Σς\n", stdout: "Σς\n"},
+		{name: "exact backref Greek final sigma no match", argv: []string{"grep", "-o", `\(Σ\)\1`}, stdin: "Σς\n", status: 1},
+	})
+}
+
 func TestGrepFormsProduceExactBytes(t *testing.T) {
 	runForms(t, []formCase{
 		{name: "catalog example", argv: []string{"grep", "-n", "--", "alpha", "./input"}, stdout: "1:alpha\n"},
@@ -102,6 +120,11 @@ func TestGrepFormsProduceExactBytes(t *testing.T) {
 		{name: "invalid UTF-8 line is binary", argv: []string{"grep", "alpha", "bad.txt"}, stderr: "grep: bad.txt: binary file matches\n"},
 		{name: "no match is status one", argv: []string{"grep", "zzz", "a.txt"}, status: 1},
 		{name: "missing file", argv: []string{"grep", "alpha", "missing", "input"}, stdout: "input:alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "missing file after a match", argv: []string{"grep", "alpha", "input", "missing"}, stdout: "input:alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "listing goes on past a missing file", argv: []string{"grep", "-l", "alpha", "missing", "a.txt"}, stdout: "a.txt\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "listing reports a later missing file", argv: []string{"grep", "-l", "alpha", "a.txt", "missing"}, stdout: "a.txt\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "max count goes on past a missing file", argv: []string{"grep", "-m", "1", "alpha", "missing", "a.txt"}, stdout: "a.txt:two alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
+		{name: "max count reports a later missing file", argv: []string{"grep", "-m", "1", "alpha", "a.txt", "missing"}, stdout: "a.txt:two alpha\n", stderr: "grep: missing: No such file or directory\n", status: 2},
 		{name: "missing file suppressed", argv: []string{"grep", "-s", "alpha", "missing"}, status: 2},
 		{name: "directory without recursion", argv: []string{"grep", "alpha", "sub"}, stderr: "grep: sub: Is a directory\n", status: 2},
 		{name: "quiet match outranks error", argv: []string{"grep", "-q", "alpha", "missing", "a.txt"}, stderr: "grep: missing: No such file or directory\n"},
@@ -362,4 +385,18 @@ func TestTraversalVisitsCatalogCeilingAtBoundaryAndOnePast(t *testing.T) {
 	if reject == nil || reject.Data["limit_id"] != "traversal_visits" || reject.Data["maximum"] != maximum || reject.Data["observed"] != maximum+1 {
 		t.Fatalf("unexpected refusal data: %+v", reject)
 	}
+}
+
+func TestRgSmartCaseFixedRecognizesUppercaseAfterBackslash(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"ascii.txt":     "\\A\n\\a\n",
+		"multibyte.txt": "\\Ä\n\\ä\n",
+		"regex.txt":     "A\na\n",
+	})
+	h.exec("", "rg", "-S", "-F", `\A`, "ascii.txt").expect(t, "fixed smart-case operand uppercase after backslash", "\\A\n", "", 0)
+	h.exec("", "rg", "-S", "-F", "-e", `\A`, "ascii.txt").expect(t, "fixed smart-case -e uppercase after backslash", "\\A\n", "", 0)
+	h.exec("", "rg", "-S", "-F", `\Ä`, "multibyte.txt").expect(t, "fixed smart-case multibyte uppercase after backslash", "\\Ä\n", "", 0)
+	h.exec("", "rg", "-S", "-F", `\a`, "ascii.txt").expect(t, "fixed smart-case lowercase stays case-insensitive", "\\A\n\\a\n", "", 0)
+	h.exec("", "rg", "-S", "-F", "-s", `\a`, "ascii.txt").expect(t, "trailing -s forces case-sensitive", "\\a\n", "", 0)
+	h.exec("", "rg", "-S", `\Aa`, "regex.txt").expect(t, "regex smart-case ignores escape sequence \\A", "A\na\n", "", 0)
 }

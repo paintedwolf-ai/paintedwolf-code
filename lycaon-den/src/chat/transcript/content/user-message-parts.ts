@@ -5,6 +5,7 @@ import type { ComposerPendingKind } from "../../composer/composer-attachments.ts
 import { attachmentKindGlyph, formatAttachmentBytes } from "../../composer/composer-attachments.ts";
 import { normalizeLineRange } from "../../composer/path-file-ref.ts";
 import { CONTENT_AUTHORITY, MESSAGE_ORIGIN, MESSAGE_REFERENCE_KIND } from "../../../api/vocab.generated.ts";
+import { slashPath } from "../../../platform/files/reveal-in-file-manager.ts";
 
 export type TranscriptAttachmentChip = {
   id: string;
@@ -73,7 +74,7 @@ export type UserMessageProjection = {
 };
 
 function basename(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  const parts = slashPath(path).split("/").filter(Boolean);
   return parts[parts.length - 1] || path || "file";
 }
 

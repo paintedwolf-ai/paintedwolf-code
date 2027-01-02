@@ -63,7 +63,7 @@ func provenanceURL(raw string) string {
 func mergedPaths(repoRoot string, paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if p = strings.TrimSpace(p); p != "" {
+		if p != "" {
 			out = append(out, filepath.Join(repoRoot, filepath.FromSlash(p)))
 		}
 	}

@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"testing"
 
@@ -29,9 +30,9 @@ type identityCoalescer struct {
 	called bool
 }
 
-func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, error) {
+func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, uint64, error) {
 	c.called = true
-	return approvalstate.ToolApprovalCoalesceMint, "", nil
+	return approvalstate.ToolApprovalCoalesceMint, "", 0, nil
 }
 
 func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
@@ -82,12 +83,12 @@ func (c *chatScopeSpyCheckpoints) ApprovalReviewSuppressed(context.Context, stri
 
 func (c *chatScopeSpyCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.requestCalls++
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 func (c *chatScopeSpyCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
 	c.pollCalls++
-	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 // For each blank or whitespace chat session, an approval is refused at the
@@ -130,7 +131,7 @@ func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
 				Scope:      hitl.ActionScope{SessionID: "chat-1"},
 			}
 			response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: validAction})
-			if err != nil || response == nil || response.Status != hitl.DecisionStatusApproved {
+			if err != nil || response == nil || response.Status != api.CheckpointStatusApproved {
 				t.Fatalf("valid chat: response=%+v err=%v, want approved", response, err)
 			}
 			if validSpy.requestCalls != 1 {
@@ -272,5 +273,125 @@ func TestLoopbackDenialCodeFollowsWhoRefused(t *testing.T) {
 		if !errors.As(err, &reject) || reject.Code.String() != tc2.code {
 			t.Errorf("result %+v: err = %v, want %s", tc2.result, err, tc2.code)
 		}
+	}
+}
+
+type outcomeCheckpointStub struct {
+	hitl.CheckpointManager
+	suppressed   bool
+	pollResponse *hitl.CheckpointResponse
+	requested    int
+}
+
+func (s *outcomeCheckpointStub) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	s.requested++
+	return &hitl.CheckpointResponse{
+		CheckpointID: "chk-outcome",
+		Status:       api.CheckpointStatusPending,
+	}, nil
+}
+
+func (s *outcomeCheckpointStub) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	resp := *s.pollResponse
+	resp.CheckpointID = checkpointID
+	return &resp, nil
+}
+
+func (s *outcomeCheckpointStub) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return s.suppressed, nil
+}
+
+func TestRaiseToolApprovalReviewSuppressedReturnsRejected(t *testing.T) {
+	mgr := &outcomeCheckpointStub{suppressed: true}
+	approvals := &Approvals{checkpointMgr: mgr}
+	action := hitl.ProposedAction{
+		Scope:      hitl.ActionScope{SessionID: "sess-suppressed"},
+		Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "echo hi"}},
+	}
+
+	resp, err := approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{
+		Action:     action,
+		Title:      "Run command",
+		ToolCallID: "tc-suppressed",
+		ReviewKeys: []string{"review-key-1"},
+	})
+	if err != nil {
+		t.Fatalf("raiseAndWaitToolApproval returned error: %v", err)
+	}
+	if resp == nil || resp.Status != api.CheckpointStatusRejected {
+		t.Fatalf("resp = %+v, want status %q", resp, api.CheckpointStatusRejected)
+	}
+	if mgr.requested != 0 {
+		t.Fatalf("expected suppressed review not to request checkpoint, got %d", mgr.requested)
+	}
+}
+
+func TestRaiseToolApprovalHeldReleaseTracksRejection(t *testing.T) {
+	cases := []struct {
+		name         string
+		status       api.CheckpointStatus
+		approved     bool
+		wantStatus   api.CheckpointStatus
+		wantRefusals int
+	}{
+		{
+			name:         "rejected held release",
+			status:       api.CheckpointStatusRejected,
+			approved:     false,
+			wantStatus:   api.CheckpointStatusRejected,
+			wantRefusals: 1,
+		},
+		{
+			name:         "approved held release",
+			status:       api.CheckpointStatusApproved,
+			approved:     true,
+			wantStatus:   api.CheckpointStatusApproved,
+			wantRefusals: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := &outcomeCheckpointStub{
+				pollResponse: &hitl.CheckpointResponse{
+					Status: tc.status,
+					Result: &hitl.DecisionResult{Approved: tc.approved},
+				},
+			}
+			secrets := &Secrets{}
+			approvals := &Approvals{
+				checkpointMgr: mgr,
+				Secrets:       secrets,
+			}
+			action := hitl.ProposedAction{
+				Scope:      hitl.ActionScope{SessionID: "sess-held"},
+				Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "curl example.com"}},
+			}
+
+			resp, err := approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{
+				Action:     action,
+				Title:      "Release secret",
+				ToolCallID: "tc-held",
+				Payload: &hitl.SecretScreen{
+					Held: &hitl.HeldRelease{
+						ChatSessionID: "sess-held",
+						UnlockOnly:    false,
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("raiseAndWaitToolApproval returned error: %v", err)
+			}
+			if resp == nil || resp.Status != tc.wantStatus {
+				t.Fatalf("resp = %+v, want status %q", resp, tc.wantStatus)
+			}
+			if mgr.requested != 1 {
+				t.Fatalf("requested = %d, want 1", mgr.requested)
+			}
+			pending, refusals := secrets.heldAsks.state("sess-held")
+			if pending || refusals != tc.wantRefusals {
+				t.Fatalf("heldAsks.state(sess-held) = (pending=%v, refusals=%d), want (false, %d)", pending, refusals, tc.wantRefusals)
+			}
+		})
 	}
 }

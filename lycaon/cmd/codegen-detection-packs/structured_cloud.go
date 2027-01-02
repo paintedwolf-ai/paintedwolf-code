@@ -69,6 +69,14 @@ const structuredOperationKeyPattern = `(.*[.])?(action|api_action|operation|oper
 
 var ruleNamespace = uuid.MustParse("a1950003-1953-4000-8000-000000000001")
 
+type plannedStructuredCloudPack struct {
+	provider       structuredCloudProvider
+	packDir        string
+	rules          []structuredCloudResolvedRule
+	files          map[string]string
+	operationCount int
+}
+
 func generateStructuredCloudPacks(catalogPath, outRoot string) ([]bridgeGenerationResult, error) {
 	catalog, err := loadStructuredCloudCatalog(catalogPath)
 	if err != nil {
@@ -78,15 +86,258 @@ func generateStructuredCloudPacks(catalogPath, outRoot string) ([]bridgeGenerati
 	if err != nil {
 		return nil, fmt.Errorf("load reviewed CLI packs: %w", err)
 	}
-	results := make([]bridgeGenerationResult, 0, len(catalog.Providers))
+	return generateStructuredCloudPacksWithCatalog(catalog, loaded, outRoot)
+}
+
+func generateStructuredCloudPacksWithCatalog(catalog structuredCloudCatalog, loaded *detectionpack.Catalog, outRoot string) ([]bridgeGenerationResult, error) {
+	planned, err := planStructuredCloudPacks(catalog, loaded, outRoot)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]bridgeGenerationResult, 0, len(planned))
+	for _, plan := range planned {
+		if err := writePlannedStructuredCloudPack(plan, os.Rename, os.RemoveAll); err != nil {
+			return nil, fmt.Errorf("%s: %w", plan.provider.ID, err)
+		}
+		results = append(results, bridgeGenerationResult{
+			PackID:         plan.provider.OutputPack,
+			RuleCount:      len(plan.rules),
+			OperationCount: plan.operationCount,
+		})
+	}
+	return results, nil
+}
+
+func planStructuredCloudPacks(catalog structuredCloudCatalog, loaded *detectionpack.Catalog, outRoot string) ([]plannedStructuredCloudPack, error) {
+	if err := preflightStructuredCloudDestinations(catalog, loaded, outRoot); err != nil {
+		return nil, err
+	}
+	packsBase := filepath.Join(outRoot, "config", "packs", "painted-wolf", "security", "host", "detection-packs")
+	planned := make([]plannedStructuredCloudPack, 0, len(catalog.Providers))
 	for _, provider := range catalog.Providers {
-		result, err := generateStructuredCloudPack(provider, loaded, outRoot)
+		sourcePack, ok := loaded.PackByID(provider.SourcePack)
+		if !ok {
+			return nil, fmt.Errorf("%s: reviewed source pack %q is missing", provider.ID, provider.SourcePack)
+		}
+		rules, err := resolveStructuredCloudRules(provider, sourcePack)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", provider.ID, err)
 		}
-		results = append(results, result)
+		files := make(map[string]string, len(rules)+2)
+		files["pack.yaml"] = renderStructuredCloudPack(provider)
+		operationCount := 0
+		for _, resolved := range rules {
+			for _, variant := range resolved.Mapping.Variants {
+				operationCount += len(variant.Operations)
+			}
+			files[filepath.Join("rules", resolved.Source.Slug+".yml")] = renderStructuredCloudRule(provider, resolved)
+		}
+		files["fixtures.yaml"] = renderStructuredCloudFixtures(provider, rules)
+		planned = append(planned, plannedStructuredCloudPack{
+			provider:       provider,
+			packDir:        filepath.Join(packsBase, provider.OutputPack),
+			rules:          rules,
+			files:          files,
+			operationCount: operationCount,
+		})
 	}
-	return results, nil
+	return planned, nil
+}
+
+func preflightStructuredCloudDestinations(catalog structuredCloudCatalog, loaded *detectionpack.Catalog, outRoot string) error {
+	packsBase := filepath.Join(outRoot, "config", "packs", "painted-wolf", "security", "host", "detection-packs")
+	cleanBase := filepath.Clean(packsBase)
+
+	// Collect all source pack IDs and all reviewed (non-generated) pack IDs, folded for case-insensitive filesystems.
+	protected := map[string]string{}
+	for _, p := range catalog.Providers {
+		protected[strings.ToLower(p.SourcePack)] = p.SourcePack
+	}
+	if loaded != nil {
+		for _, p := range loaded.Packs {
+			if p.Source != "generated" {
+				protected[strings.ToLower(p.ID)] = p.ID
+			}
+		}
+	}
+
+	type seenDir struct {
+		out  string
+		info os.FileInfo
+	}
+	seenFolded := map[string]string{}
+	var seenDirs []seenDir
+	for _, provider := range catalog.Providers {
+		out := provider.OutputPack
+		if out == "" || out == "." || out == ".." || filepath.Base(out) != out || strings.ContainsAny(out, `/\`) {
+			return fmt.Errorf("%s: invalid output pack name %q", provider.ID, out)
+		}
+		folded := strings.ToLower(out)
+		if prev, dup := seenFolded[folded]; dup {
+			return fmt.Errorf("%s: output pack %q aliases %q on case-insensitive filesystems", provider.ID, out, prev)
+		}
+		seenFolded[folded] = out
+		if src, conflict := protected[folded]; conflict {
+			return fmt.Errorf("%s: output pack %q collides with reviewed source pack %q", provider.ID, out, src)
+		}
+
+		packDir := filepath.Join(cleanBase, out)
+		if filepath.Dir(packDir) != cleanBase {
+			return fmt.Errorf("%s: output pack %q escapes detection-packs root", provider.ID, out)
+		}
+		info, err := os.Lstat(packDir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("%s: inspect destination %q: %w", provider.ID, packDir, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s: refusing to overwrite symlinked output directory %q", provider.ID, packDir)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s: destination %q is not a directory", provider.ID, packDir)
+		}
+		for _, prev := range seenDirs {
+			if os.SameFile(prev.info, info) {
+				return fmt.Errorf("%s: output pack %q resolves to same directory as %q", provider.ID, out, prev.out)
+			}
+		}
+		seenDirs = append(seenDirs, seenDir{out: out, info: info})
+		if err := verifyOwnedGeneratedPackDir(packDir, expectedGeneratedPackFiles(provider)); err != nil {
+			return fmt.Errorf("%s: %w", provider.ID, err)
+		}
+	}
+	return nil
+}
+
+// expectedGeneratedPackFiles returns the exact set of relative file paths
+// owned and replaceable for provider. Any other file in the output directory,
+// even one carrying generatedHeader, is refused instead of silently deleted.
+func expectedGeneratedPackFiles(provider structuredCloudProvider) map[string]bool {
+	allowed := map[string]bool{
+		"pack.yaml":     true,
+		"fixtures.yaml": true,
+	}
+	for _, rule := range provider.Rules {
+		if slug := strings.TrimSpace(rule.SourceRule); slug != "" {
+			allowed["rules/"+slug+".yml"] = true
+		}
+	}
+	return allowed
+}
+
+func verifyOwnedGeneratedPackDir(packDir string, allowedFiles map[string]bool) error {
+	packYAMLPath := filepath.Join(packDir, "pack.yaml")
+	packYAMLInfo, err := os.Lstat(packYAMLPath)
+	if err != nil {
+		return fmt.Errorf("destination %q is not an owned generated pack (missing pack.yaml): %w", packDir, err)
+	}
+	if packYAMLInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to follow symlinked pack.yaml at %q", packYAMLPath)
+	}
+	data, err := os.ReadFile(packYAMLPath) // #nosec G304 -- validated destination path
+	if err != nil {
+		return fmt.Errorf("destination %q is not an owned generated pack (unreadable pack.yaml): %w", packDir, err)
+	}
+	if !strings.HasPrefix(string(data), generatedHeader) || !strings.Contains(string(data), "\nsource: generated\n") {
+		return fmt.Errorf("refusing to overwrite non-generated pack at %q", packDir)
+	}
+	root, err := os.OpenRoot(packDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return filepath.WalkDir(packDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to remove symlink %q inside destination", path)
+		}
+		rel, relErr := filepath.Rel(packDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		relSlash := filepath.ToSlash(rel)
+		if entry.IsDir() {
+			if relSlash != "." && relSlash != "rules" {
+				return fmt.Errorf("refusing to remove unexpected directory %q inside destination", path)
+			}
+			return nil
+		}
+		if !allowedFiles[relSlash] {
+			return fmt.Errorf("refusing to remove unexpected file %q outside planned generated outputs; delete the old file manually before regenerating", path)
+		}
+		body, readErr := root.ReadFile(rel)
+		if readErr != nil {
+			return readErr
+		}
+		if !strings.HasPrefix(string(body), generatedHeader) {
+			return fmt.Errorf("refusing to overwrite unrelated non-generated file %q", path)
+		}
+		return nil
+	})
+}
+
+func plannedPackFiles(plan plannedStructuredCloudPack) map[string]bool {
+	allowed := make(map[string]bool, len(plan.files))
+	for rel := range plan.files {
+		allowed[filepath.ToSlash(rel)] = true
+	}
+	return allowed
+}
+
+func writePlannedStructuredCloudPack(
+	plan plannedStructuredCloudPack,
+	rename func(string, string) error,
+	removeBackup func(string) error,
+) error {
+	parent := filepath.Dir(plan.packDir)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return err
+	}
+	stagingDir, err := os.MkdirTemp(parent, ".staging-"+plan.provider.OutputPack+"-*")
+	if err != nil {
+		return err
+	}
+	cleanupStaging := true
+	defer func() {
+		if cleanupStaging {
+			_ = os.RemoveAll(stagingDir)
+		}
+	}()
+	for rel, body := range plan.files {
+		if err := writeGeneratedFile(filepath.Join(stagingDir, rel), body); err != nil {
+			return err
+		}
+	}
+
+	var backupDir string
+	if _, err := os.Lstat(plan.packDir); err == nil {
+		backupDir = stagingDir + ".prev"
+		if err := rename(plan.packDir, backupDir); err != nil {
+			return err
+		}
+	}
+	if err := rename(stagingDir, plan.packDir); err != nil {
+		if backupDir != "" {
+			if restoreErr := rename(backupDir, plan.packDir); restoreErr != nil {
+				return fmt.Errorf("publish %q failed: %w; restore previous pack from backup %q also failed: %w", plan.packDir, err, backupDir, restoreErr)
+			}
+		}
+		return err
+	}
+	cleanupStaging = false
+	if backupDir != "" {
+		if err := verifyOwnedGeneratedPackDir(backupDir, plannedPackFiles(plan)); err != nil {
+			return fmt.Errorf("published %q but kept previous pack at %q: %w", plan.packDir, backupDir, err)
+		}
+		if err := removeBackup(backupDir); err != nil {
+			return fmt.Errorf("published %q but could not remove previous pack at %q: %w", plan.packDir, backupDir, err)
+		}
+	}
+	return nil
 }
 
 func loadStructuredCloudCatalog(path string) (structuredCloudCatalog, error) {
@@ -181,38 +432,6 @@ func validateStructuredRegex(pattern string) error {
 		return err
 	}
 	return nil
-}
-
-func generateStructuredCloudPack(provider structuredCloudProvider, catalog *detectionpack.Catalog, outRoot string) (bridgeGenerationResult, error) {
-	sourcePack, ok := catalog.PackByID(provider.SourcePack)
-	if !ok {
-		return bridgeGenerationResult{}, fmt.Errorf("reviewed source pack %q is missing", provider.SourcePack)
-	}
-	rules, err := resolveStructuredCloudRules(provider, sourcePack)
-	if err != nil {
-		return bridgeGenerationResult{}, err
-	}
-	packDir := filepath.Join(outRoot, "config", "packs", "painted-wolf", "security", "host", "detection-packs", provider.OutputPack)
-	if err := os.RemoveAll(packDir); err != nil {
-		return bridgeGenerationResult{}, err
-	}
-	if err := writeGeneratedFile(filepath.Join(packDir, "pack.yaml"), renderStructuredCloudPack(provider)); err != nil {
-		return bridgeGenerationResult{}, err
-	}
-	operationCount := 0
-	for _, resolved := range rules {
-		for _, variant := range resolved.Mapping.Variants {
-			operationCount += len(variant.Operations)
-		}
-		body := renderStructuredCloudRule(provider, resolved)
-		if err := writeGeneratedFile(filepath.Join(packDir, "rules", resolved.Source.Slug+".yml"), body); err != nil {
-			return bridgeGenerationResult{}, err
-		}
-	}
-	if err := writeGeneratedFile(filepath.Join(packDir, "fixtures.yaml"), renderStructuredCloudFixtures(provider, rules)); err != nil {
-		return bridgeGenerationResult{}, err
-	}
-	return bridgeGenerationResult{PackID: provider.OutputPack, RuleCount: len(rules), OperationCount: operationCount}, nil
 }
 
 func resolveStructuredCloudRules(provider structuredCloudProvider, sourcePack detectionpack.Pack) ([]structuredCloudResolvedRule, error) {
@@ -327,17 +546,21 @@ func renderStructuredCloudFixtures(provider structuredCloudProvider, rules []str
 	b.WriteString(generatedHeader)
 	b.WriteString("fixtures:\n")
 	for _, resolved := range rules {
-		variant := resolved.Mapping.Variants[0]
-		operation := variant.Operations[0]
 		b.WriteString("  - rule: " + resolved.Source.Slug + "\n")
 		b.WriteString("    positive:\n")
-		writeCloudFixture(&b, provider, operation, variant.FixtureArgs)
+		for _, variant := range resolved.Mapping.Variants {
+			writeCloudFixture(&b, provider, variant.Operations[0], variant.FixtureArgs)
+		}
 		b.WriteString("    negative:\n")
 		writeCloudFixture(&b, provider, provider.ReadOperation, nil)
-		writeCloudFixture(&b, provider, operation, mergeFixtureArgs(variant.FixtureArgs, map[string]string{"dry_run": "true"}))
-		writeCloudFixture(&b, provider, operation, mergeFixtureArgs(variant.FixtureArgs, map[string]string{"endpoint_url": "http://127.0.0.1:4566"}))
-		if len(variant.RequireAll) > 0 {
-			writeCloudFixture(&b, provider, operation, nil)
+		first := resolved.Mapping.Variants[0]
+		firstOp := first.Operations[0]
+		writeCloudFixture(&b, provider, firstOp, mergeFixtureArgs(first.FixtureArgs, map[string]string{"dry_run": "true"}))
+		writeCloudFixture(&b, provider, firstOp, mergeFixtureArgs(first.FixtureArgs, map[string]string{"endpoint_url": "http://127.0.0.1:4566"}))
+		for _, variant := range resolved.Mapping.Variants {
+			if len(variant.RequireAll) > 0 {
+				writeCloudFixture(&b, provider, variant.Operations[0], nil)
+			}
 		}
 	}
 	return b.String()

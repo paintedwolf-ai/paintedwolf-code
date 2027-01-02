@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ import (
 func TestCapabilityDenialRequiresExactInvocationIdentity(t *testing.T) {
 	executor := NewExecutor(nil, nil, "")
 	denied := &hitl.CheckpointResponse{
-		Status: hitl.DecisionStatusRejected,
+		Status: api.CheckpointStatusRejected,
 		Result: &hitl.DecisionResult{Comments: "Use the local fixture instead."},
 	}
 
@@ -46,7 +47,7 @@ func TestCapabilityDenialRequiresExactInvocationIdentity(t *testing.T) {
 
 func TestCapabilityDenialCannotBeConsumedBySiblingChild(t *testing.T) {
 	executor := NewExecutor(nil, nil, "")
-	executor.Rejections.rememberCapabilityDenial("session", "model-call", "first-child", &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected})
+	executor.Rejections.rememberCapabilityDenial("session", "model-call", "first-child", &hitl.CheckpointResponse{Status: api.CheckpointStatusRejected})
 	if executor.Rejections.takeCapabilityDenial("session", "model-call", "second-child") || executor.Rejections.takeCapabilityDenial("session", "model-call", "") {
 		t.Fatal("denial crossed child execution identity")
 	}
@@ -60,9 +61,9 @@ func TestCapabilityDenialCannotBeConsumedBySiblingChild(t *testing.T) {
 func TestCapabilityDenialRecordsOnlyRejection(t *testing.T) {
 	executor := NewExecutor(nil, nil, "")
 	for _, response := range []*hitl.CheckpointResponse{
-		{Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Comments: "approved note"}},
-		{Status: hitl.DecisionStatusExpired, Result: &hitl.DecisionResult{Comments: "system expiry"}},
-		{Status: hitl.DecisionStatusCanceled},
+		{Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Comments: "approved note"}},
+		{Status: api.CheckpointStatusExpired, Result: &hitl.DecisionResult{Comments: "system expiry"}},
+		{Status: api.CheckpointStatusCanceled},
 	} {
 		executor.Rejections.rememberCapabilityDenial("session", "call", "call", response)
 	}
@@ -76,7 +77,7 @@ func TestCapabilityDenialRecordsOnlyRejection(t *testing.T) {
 func TestCapabilityDenialRecordedWithoutGuidanceOrError(t *testing.T) {
 	executor := NewExecutor(nil, nil, "")
 	executor.Rejections.rememberCapabilityDenial("session", "call", "call", &hitl.CheckpointResponse{
-		Status: hitl.DecisionStatusRejected,
+		Status: api.CheckpointStatusRejected,
 		Result: &hitl.DecisionResult{Comments: "   "},
 	})
 	if !executor.Rejections.takeCapabilityDenial("session", "call", "call") {
@@ -98,7 +99,7 @@ func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
 
 func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t *testing.T) {
 	denied := isolationCheckpointReject(policycode.SandboxDirectIpDenied, &hitl.CheckpointResponse{
-		Status: hitl.DecisionStatusRejected,
+		Status: api.CheckpointStatusRejected,
 		Result: &hitl.DecisionResult{Comments: "Use mediated egress."},
 	})
 	if denied.Code != policycode.SandboxDirectIpDenied || denied.Data[toolrejection.UserGuidanceKey] != "Use mediated egress." {
@@ -106,9 +107,9 @@ func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t
 	}
 	for name, response := range map[string]*hitl.CheckpointResponse{
 		"missing":  nil,
-		"expired":  {Status: hitl.DecisionStatusExpired},
-		"canceled": {Status: hitl.DecisionStatusCanceled},
-		"pending":  {Status: hitl.DecisionStatusPending},
+		"expired":  {Status: api.CheckpointStatusExpired},
+		"canceled": {Status: api.CheckpointStatusCanceled},
+		"pending":  {Status: api.CheckpointStatusPending},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reject := isolationCheckpointReject(policycode.SandboxDirectIpDenied, response)

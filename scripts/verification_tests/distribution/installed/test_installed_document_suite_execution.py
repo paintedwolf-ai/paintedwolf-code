@@ -8,6 +8,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
+import zlib
 
 from linux_release.installed_cases.document_suite import formats, raster, recovery, session, turn
 
@@ -75,12 +76,38 @@ class RasterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ui = SimpleNamespace(workspace=Path(directory))
             cases=[]
-            with patch.object(raster, "observe_raster", side_effect=lambda path,*args: {"fixture":path.stem,"passed":True}), \
-                    patch.object(raster,"read_image", side_effect=[{"passed":True,"text":""},{"passed":True,"text":"Summer meadow"}]), \
-                    patch.object(raster,"expect_png_rejection",side_effect=lambda t,p,n,c: {"fixture":n,"passed":True}):
-                raster.verify(ui,None,{},PROFILE,cases,None)
-            self.assertEqual(len(cases),24)
-            self.assertEqual(len(list(Path(directory).glob("language-*.png"))),8)
+            rejection_codes = iter(["IMAGE_CORRUPTED", "IMAGE_CORRUPTED", "IMAGE_DIMENSIONS_EXCEEDED"])
+
+            def fake_submit(_turn, _provider, _tool, _args):
+                return (dict(FACTS, outcome="rejected", codes=[next(rejection_codes)]), {})
+
+            def fake_read_image(_turn, _provider, path, size):
+                if path.name == "blank.png":
+                    return {"passed": True, "text": ""}
+                if path.name == "rotation-0.png":
+                    return {"passed": True, "text": raster.LANGUAGES["eng"]}
+                lang = path.stem.split("-")[-1] if path.stem.startswith("language-") else "eng"
+                return {"passed": True, "text": raster.LANGUAGES.get(lang, raster.LANGUAGES["eng"])}
+
+            last_text = [raster.LANGUAGES["eng"]]
+
+            def fake_recognize(_binding, _pgm, _size, language):
+                if language in raster.LANGUAGES:
+                    last_text[0] = raster.LANGUAGES[language]
+                text = last_text[0]
+                return {"language": language, "words": [{"text": text}], "text": text}
+
+            def fake_decode(raw):
+                width, height = struct.unpack(">II", raw[16:24])
+                return f"P5\n{width} {height}\n255\n".encode() + bytes(width * height)
+
+            with patch.object(recovery, "submit", side_effect=fake_submit), \
+                    patch.object(raster, "read_image", side_effect=fake_read_image), \
+                    patch.object(raster, "recognize", side_effect=fake_recognize):
+                raster.verify(ui, None, {}, PROFILE, cases, fake_decode)
+            self.assertEqual(len(cases), 24)
+            self.assertEqual([row.get("fixture") for row in cases], raster.EXPECTED_FIXTURES)
+            self.assertEqual(len(list(Path(directory).glob("language-*.png"))), 8)
             self.assertTrue(all(row["passed"] for row in cases))
 
     def test_host_image_requires_completed_png_of_expected_size(self):
@@ -117,7 +144,19 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(cases[-1]["marker"],cases[-2]["marker"])
             self.assertIn("Document(",cases[-1]["code"])
             self.assertIn("except MemoryError", next(r["code"] for r in cases if r["label"]=="memory"))
-            self.assertEqual(struct.unpack(">II",(project/"oversized-document.png").read_bytes()[16:24]),(4097,1))
+            png_bytes = (project / "oversized-document.png").read_bytes()
+            self.assertEqual(png_bytes[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", png_bytes[16:24]), (4097, 1))
+            offset, idat = 8, bytearray()
+            while offset < len(png_bytes):
+                length, kind = struct.unpack(">I4s", png_bytes[offset:offset + 8])
+                chunk = png_bytes[offset + 8:offset + 8 + length]
+                crc, = struct.unpack(">I", png_bytes[offset + 8 + length:offset + 12 + length])
+                self.assertEqual(crc, zlib.crc32(kind + chunk) & 0xFFFFFFFF)
+                if kind == b"IDAT":
+                    idat.extend(chunk)
+                offset += 12 + length
+            self.assertEqual(len(zlib.decompress(bytes(idat))), 1 + (4097 + 7) // 8)
             manifest.write_text('{"engine_tag":""}')
             with self.assertRaises(ValueError):
                 recovery.verify(ui,None,{"install_root":root},[])
@@ -167,26 +206,27 @@ class TurnTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def exercise(self, fail=False, diagnostic=None):
+    def exercise(self, fail=False, diagnostic=None, format_count=16, raster_count=24, health_status=200, provider_errors=()):
         app=MagicMock()
         app.observations={"capture_complete":True}
         app.streams.return_value={"stdout":b"stream"}
-        app.request.return_value={"status":200}
+        app.request.return_value={"status":health_status}
         provider=MagicMock()
-        provider.__enter__.return_value.errors=[]
+        provider.__enter__.return_value.errors=list(provider_errors)
         def formats_ok(_, __, *, binding, cases):
             if fail:
                 raise ValueError("format unavailable")
-            cases.extend([{"passed":True}]*16)
+            cases.extend([{"passed":True}]*format_count)
         def raster_ok(_, __, *, binding, combined, decode, cases):
-            cases.extend([{"passed":True}]*24)
+            cases.extend([{"fixture": name, "passed": True} for name in raster.EXPECTED_FIXTURES[:raster_count]])
         with patch.object(session,"InstalledApp",return_value=app), \
                 patch.object(session.DocumentProvider,"gui",return_value=provider), \
                 patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \
                 patch.object(raster,"verify",side_effect=raster_ok):
             result, streams=session.qualify({}, f"(languages: {PROFILE})".encode() if diagnostic is None else diagnostic, None)
         self.assertEqual(streams,{"document-stdout":b"stream"})
-        self.assertEqual(result["raster_and_recovery"]["passed"], diagnostic is None)
+        if diagnostic is not None:
+            self.assertFalse(result["raster_and_recovery"]["passed"])
         return result
 
     def test_actual_count_health_and_later_family_survive_a_failure(self):
@@ -194,6 +234,12 @@ class SessionTests(unittest.TestCase):
         result=self.exercise(fail=True)
         self.assertFalse(result["passed"])
         self.assertEqual(result["formats_and_recovery"]["error"], "format unavailable")
+
+    def test_short_case_list_bad_health_and_provider_errors_fail_session(self):
+        self.assertFalse(self.exercise(format_count=15)["passed"])
+        self.assertFalse(self.exercise(raster_count=23)["passed"])
+        self.assertFalse(self.exercise(health_status=500)["passed"])
+        self.assertFalse(self.exercise(provider_errors=["unexpected request"])["passed"])
 
 
     def test_unavailable_ocr_profile_preserves_successful_python_format_evidence(self):

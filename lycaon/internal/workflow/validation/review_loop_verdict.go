@@ -63,6 +63,7 @@ type VerdictRules struct {
 // ParseVerdictClaims decodes the stored JSON arrays for claim fields.
 func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string) (map[string][]VerdictClaim, error) {
 	var out map[string][]VerdictClaim
+	seen := map[string]struct{}{}
 	for field, kind := range def.VerdictSchema {
 		if field == workflowdef.VerdictDecisionKey || strings.TrimSpace(kind) != workflowdef.VerdictClaimsType {
 			continue
@@ -82,22 +83,23 @@ func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string
 			return nil, fmt.Errorf("%s: verdict field %q must contain exactly one JSON array",
 				policycode.SubmitVerdictInvalid, field)
 		}
-		seen := map[string]struct{}{}
 		words := def.StatusWords()
 		for i, c := range claims {
 			if strings.TrimSpace(c.Status) == "" && len(words) == 1 {
 				// One declared status word is the only valid value.
 				claims[i].Status = words[0]
 			}
-			if strings.TrimSpace(c.ID) == "" || strings.TrimSpace(c.Statement) == "" {
+			id := strings.TrimSpace(c.ID)
+			if id == "" || strings.TrimSpace(c.Statement) == "" {
 				return nil, fmt.Errorf("%s: verdict field %q claim %d requires id and statement",
 					policycode.SubmitVerdictInvalid, field, i)
 			}
-			if _, dup := seen[c.ID]; dup {
+			if _, dup := seen[id]; dup {
 				return nil, fmt.Errorf("%s: verdict field %q repeats claim id %q",
-					policycode.SubmitVerdictInvalid, field, c.ID)
+					policycode.SubmitVerdictInvalid, field, id)
 			}
-			seen[c.ID] = struct{}{}
+			seen[id] = struct{}{}
+			claims[i].ID = id
 			for j, ce := range c.CitedEvidence {
 				if strings.TrimSpace(ce.Handle) == "" && strings.TrimSpace(ce.Path) == "" {
 					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] requires handle or path",

@@ -1,9 +1,10 @@
 package promptcachesim
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
+	"io"
 )
 
 type vertexWireRequest struct {
@@ -196,18 +197,63 @@ func ParseOllamaRequest(rawJSON []byte, profile ResolvedProfile, counter UnitCou
 }
 
 func checkNoRawCacheMarkers(parsed *ParsedRequest, rawJSON []byte) {
-	body := string(rawJSON)
-	for _, forbidden := range []string{
-		`"cache_control"`,
-		`"cachePoint"`,
-		`"prompt_cache_breakpoint"`,
-		`"prompt_cache_key"`,
-		`"prompt_cache_retention"`,
+	dec := json.NewDecoder(bytes.NewReader(rawJSON))
+	dec.UseNumber()
+	var root any
+	if err := dec.Decode(&root); err != nil {
+		parsed.Violations = append(parsed.Violations, WireViolation{
+			Code:     "unreadable_wire_body",
+			Message:  fmt.Sprintf("marker-free grammar %s wire body could not be decoded: %v", parsed.Grammar, err),
+			Position: -1,
+			Blocking: true,
+		})
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		parsed.Violations = append(parsed.Violations, WireViolation{
+			Code:     "unreadable_wire_body",
+			Message:  fmt.Sprintf("marker-free grammar %s wire body has trailing data after JSON root", parsed.Grammar),
+			Position: -1,
+			Blocking: true,
+		})
+		return
+	}
+	forbidden := map[string]bool{
+		"cache_control":           true,
+		"cachePoint":              true,
+		"prompt_cache_breakpoint": true,
+		"prompt_cache_key":        true,
+		"prompt_cache_retention":  true,
+	}
+	found := map[string]bool{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			for k, child := range node {
+				if forbidden[k] {
+					found[k] = true
+				}
+				walk(child)
+			}
+		case []any:
+			for _, elem := range node {
+				walk(elem)
+			}
+		}
+	}
+	walk(root)
+	for _, name := range []string{
+		"cache_control",
+		"cachePoint",
+		"prompt_cache_breakpoint",
+		"prompt_cache_key",
+		"prompt_cache_retention",
 	} {
-		if strings.Contains(body, forbidden) {
+		if found[name] {
 			parsed.Violations = append(parsed.Violations, WireViolation{
 				Code:     "unexpected_marker",
-				Message:  fmt.Sprintf("marker-free grammar %s emitted forbidden field %s", parsed.Grammar, forbidden),
+				Message:  fmt.Sprintf("marker-free grammar %s emitted forbidden field %q", parsed.Grammar, name),
 				Position: -1,
 				Blocking: true,
 			})

@@ -315,7 +315,7 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 		defer wg.Done()
 		narrowSnap, narrowErr = store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Scope: narrowScope})
 	}()
-	// Deliver an edit while blocked so post-wait freshness recheck is exercised too.
+	// An edit during both captures reaches both snapshots.
 	writeSource(t, root, "public2.go", "package pub\n")
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root,
@@ -335,8 +335,56 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	}
 	for _, snap := range []Snapshot{fullSnap, narrowSnap} {
 		if _, ok := entryPaths(t, store, snap)["public2.go"]; !ok {
-			t.Fatal("post-wait freshness missed overlapping public2.go edit")
+			t.Fatal("a capture missed the overlapping public2.go edit")
 		}
+	}
+}
+
+// A caller that joined another capture reads again when the source changed after
+// that capture ended.
+func TestJoinedCaptureOlderThanTheLastChangeIsReadAgain(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	coverControlledRoots(t, root)
+	writeSource(t, root, "main.go", "package main // v1\n")
+	req := Request{Roots: normalizeRoots([]Root{{Path: root}})}
+	req.Verify = req.Verify.Normalized()
+	joined, coveredUpTo, exact, err := store.converge(t.Context(), req, nil)
+	testutil.FailErr(t, "capture for the first caller", err)
+	if !exact {
+		t.Fatal("the first capture is not exact")
+	}
+
+	writeSource(t, root, "main.go", "package main // v2, changed\n")
+	notifyChange(root, "main.go")
+
+	// The first caller's job has ended. It leaves the table while the second
+	// caller asks whether its result is still current.
+	key := rootsKey(req.Roots) + "\x00" + string(req.Verify) + "\x00" + requestScopeKey(t.Context(), store, req)
+	done := make(chan struct{})
+	close(done)
+	store.mu.Lock()
+	store.jobs[key] = &buildJob{done: done, snapshot: joined, coveredUpTo: coveredUpTo, exact: exact}
+	store.mu.Unlock()
+	watcher := *store.watcher
+	asked := false
+	store.watcher.complete = func(path string) bool {
+		asked = true
+		store.mu.Lock()
+		if job := store.jobs[key]; job != nil && job.done == done {
+			delete(store.jobs, key)
+		}
+		store.mu.Unlock()
+		return watcher.complete(path)
+	}
+
+	got, err := store.Ensure(t.Context(), req)
+	testutil.FailErr(t, "capture for the joined caller", err)
+	if !asked {
+		t.Fatal("the second caller did not join the first capture")
+	}
+	if got.ID == joined.ID {
+		t.Fatal("the joined caller received a capture older than the last change")
 	}
 }
 
@@ -348,4 +396,53 @@ func lookupRootEntry(t *testing.T, store *Store, snapshot Snapshot, rootPath, re
 		t.Fatalf("snapshot %s missing %s:%s", snapshot.ID, rootPath, relPath)
 	}
 	return found
+}
+
+func TestJoinedConsumerRejectsStaleCompletedCapture(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	coverControlledRoots(t, root)
+	writeSource(t, root, "a.go", "package a // v1\n")
+
+	req := Request{Roots: []Root{{Path: root}}, Verify: VerifyStat}
+	started, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+
+	var first atomic.Bool
+	store.onSurvey = func(string) {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			<-release
+		}
+	}
+
+	var wg sync.WaitGroup
+	var snap1, snap2 Snapshot
+	var err1, err2 error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		snap1, err1 = store.Ensure(t.Context(), req)
+	}()
+	testutil.AwaitClosed(t, "first capture entered survey", started)
+	go func() {
+		defer wg.Done()
+		snap2, err2 = store.Ensure(t.Context(), req)
+	}()
+
+	writeSource(t, root, "a.go", "package a // v2\n")
+	notifyChange(root, "a.go")
+	releaseOnce()
+	wg.Wait()
+	testutil.FailErr(t, "first capture", err1)
+	testutil.FailErr(t, "joined capture", err2)
+
+	wantID := "git:" + sourceblob.ContentGitOIDs([]byte("package a // v2\n")).SHA1
+	for i, snap := range []Snapshot{snap1, snap2} {
+		entry := lookupRootEntry(t, store, snap, root, "a.go")
+		if entry.ContentID() != wantID {
+			t.Fatalf("consumer %d got stale content id %q, want %q", i+1, entry.ContentID(), wantID)
+		}
+	}
 }

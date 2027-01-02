@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestRecursiveWatchObservesWritesInUnseededDirectories(t *testing.T) {
 			return
 		}
 		for _, p := range ev.Paths {
-			if p == "src/generated/nested/artifact.bin" {
+			if strings.HasPrefix(p, "src/generated/nested/artifact-") {
 				seen.Store(true)
 			}
 		}
@@ -99,12 +100,13 @@ func TestRecursiveWatchObservesWritesInUnseededDirectories(t *testing.T) {
 	reg := newBudgetedRegistry(0)
 	t.Cleanup(reg.CloseAll)
 	reg.Ensure(t.Context(), root)
-	testutil.FailErr(t, "write artifact",
-		os.WriteFile(filepath.Join(deep, "artifact.bin"), []byte("x"), 0o644))
-	testutil.WaitFor(t, "a write three directories below an unseeded root reaches the epoch", func() bool {
+	AwaitReport(t, "a write three directories below an unseeded root reaches the epoch", func(attempt int) {
+		testutil.FailErr(t, "write artifact",
+			os.WriteFile(filepath.Join(deep, fmt.Sprintf("artifact-%d.bin", attempt)), []byte("x"), 0o644))
+	}, func() bool {
 		ResetDebouncerForTest(t.Context())
 		return seen.Load()
-	})
+	}, func() string { return fmt.Sprintf("coverage=%+v", reg.Coverage(root)) })
 	// The event's directory was never registered; under a recursive stream
 	// that is not a shortfall and must not be counted as one.
 	if coverage := reg.Coverage(root); !coverage.Complete || coverage.Truncated != 0 {

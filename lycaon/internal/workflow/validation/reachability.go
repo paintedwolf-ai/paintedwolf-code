@@ -28,13 +28,19 @@ func ValidatePhaseReachability(m workflowdef.Manifest) []api.ComposeValidationEr
 	}
 	var out []api.ComposeValidationError
 	for _, d := range defs {
-		if d.Next == "" {
-			continue
+		if n := strings.TrimSpace(d.Next); n != "" {
+			if _, ok := byID[n]; !ok {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_dangling_next"),
+					fmt.Sprintf("phases[%s].next", d.ID),
+					map[string]any{"phase": d.ID, "next": n}))
+			}
 		}
-		if _, ok := byID[d.Next]; !ok {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_dangling_next"),
-				fmt.Sprintf("phases[%s].next", d.ID),
-				map[string]any{"phase": d.ID, "next": d.Next}))
+		if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+			if _, ok := byID[cn]; !ok {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_dangling_next"),
+					fmt.Sprintf("phases[%s].child_next", d.ID),
+					map[string]any{"phase": d.ID, "next": cn}))
+			}
 		}
 	}
 	start := firstPhaseID(m)
@@ -46,22 +52,56 @@ func ValidatePhaseReachability(m workflowdef.Manifest) []api.ComposeValidationEr
 			map[string]any{"phase": start}))
 		return out
 	}
-	// Cycle detection walks next: only (choice leaves may form cycles).
-	reachableNext := map[string]bool{}
-	cur := start
-	for cur != "" {
-		if reachableNext[cur] {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_cycle"),
-				fmt.Sprintf("phases[%s].next", cur),
-				map[string]any{"phase": cur}))
-			return out
+	// Cycle detection walks parent next: links from the entry phase, and
+	// child_next (falling back to next) links from the entry phase and every
+	// child_next target (choice transitions may legitimately form cycles).
+	walkCycle := func(entries []string, step func(workflowdef.PhaseDef) string) {
+		globallyVisited := map[string]bool{}
+		for _, entry := range entries {
+			if globallyVisited[entry] {
+				continue
+			}
+			pathVisited := map[string]bool{}
+			cur := entry
+			for cur != "" {
+				if pathVisited[cur] {
+					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_cycle"),
+						fmt.Sprintf("phases[%s].next", cur),
+						map[string]any{"phase": cur}))
+					break
+				}
+				if globallyVisited[cur] {
+					break
+				}
+				pathVisited[cur] = true
+				globallyVisited[cur] = true
+				next := strings.TrimSpace(step(byID[cur]))
+				if next == cur {
+					break
+				}
+				if _, exists := byID[next]; !exists {
+					break
+				}
+				cur = next
+			}
 		}
-		reachableNext[cur] = true
-		next := byID[cur].Next
-		if next == cur {
-			break
+	}
+	walkCycle([]string{start}, func(d workflowdef.PhaseDef) string { return d.Next })
+	var childEntries []string
+	for _, d := range defs {
+		if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+			if _, ok := byID[cn]; ok {
+				childEntries = append(childEntries, cn)
+			}
 		}
-		cur = next
+	}
+	if len(childEntries) > 0 {
+		walkCycle(append([]string{start}, childEntries...), func(d workflowdef.PhaseDef) string {
+			if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+				return cn
+			}
+			return d.Next
+		})
 	}
 	reachable := workflowdef.ReachablePhaseIDs(defs)
 	for id, def := range byID {
@@ -79,7 +119,7 @@ func ValidatePhaseReachability(m workflowdef.Manifest) []api.ComposeValidationEr
 }
 
 func validateAmbientReachability(m workflowdef.Manifest) []api.ComposeValidationError {
-	// Ambient system manifests may use a sparse graph; still reject dangling next.
+	// Ambient system manifests may use a sparse graph; still reject dangling next/child_next.
 	byID := map[string]struct{}{}
 	for _, d := range m.PhaseDefs {
 		byID[d.ID] = struct{}{}
@@ -91,6 +131,13 @@ func validateAmbientReachability(m workflowdef.Manifest) []api.ComposeValidation
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_dangling_next"),
 					fmt.Sprintf("phases[%s].next", d.ID),
 					map[string]any{"phase": d.ID, "next": n}))
+			}
+		}
+		if cn := strings.TrimSpace(d.ChildNext); cn != "" {
+			if _, ok := byID[cn]; !ok {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("phase_dangling_next"),
+					fmt.Sprintf("phases[%s].child_next", d.ID),
+					map[string]any{"phase": d.ID, "next": cn}))
 			}
 		}
 	}

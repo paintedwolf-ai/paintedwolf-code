@@ -17,7 +17,10 @@ import (
 // Pinning it keeps golden bytes stable across environments.
 const PDFProducer = "painted-wolf-report"
 
-var enableCatalogSortOnce sync.Once
+var (
+	enableCatalogSortOnce sync.Once
+	modDateMu             sync.Mutex
+)
 
 // Render turns ReportInput into a deterministic, byte-identical PDF. Pure Go; no network I/O.
 func Render(input ReportInput) ([]byte, error) {
@@ -29,9 +32,6 @@ func Render(input ReportInput) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// maroto sets CreationDate from config but leaves ModDate as wall-clock;
-	// pin the gofpdf default so both timestamps match CompletedAt.
-	gofpdf.SetDefaultModificationDate(createdAt)
 
 	ms, err := newMeasurer()
 	if err != nil {
@@ -41,6 +41,13 @@ func Render(input ReportInput) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// maroto sets CreationDate from config but leaves ModDate as wall-clock;
+	// pin the gofpdf default under a lock so concurrent renders with different
+	// timestamps cannot race or stamp each other's ModDate.
+	modDateMu.Lock()
+	defer modDateMu.Unlock()
+	gofpdf.SetDefaultModificationDate(createdAt)
 
 	m := maroto.New(cfg)
 	d := &docBuilder{m: m}

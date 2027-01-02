@@ -28,6 +28,7 @@ export type JumpDeps = {
   liveResolve: LiveResolve;
   waitForIdle: (timeoutMs?: number) => Promise<Json>;
   sendPrompt: (text: string) => Promise<Json>;
+  llmAuto?: () => Promise<Json>;
   llmManual: () => Promise<Json>;
   llmRespond: (reply: {
     text?: string;
@@ -36,7 +37,33 @@ export type JumpDeps = {
 };
 
 async function harnessFetch(path: string, init?: RequestInit): Promise<Json> {
-  return harnessControlFetch(path, init) as Promise<Json>;
+  try {
+    return (await harnessControlFetch(path, init)) as Json;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function seedFailure(
+  deps: JumpDeps,
+  scenario: string,
+  seeded: Json,
+): Json | null {
+  if (seeded.ok !== false) return null;
+  const message =
+    typeof seeded.error === "string" && seeded.error.trim()
+      ? seeded.error
+      : `${scenario} seed failed`;
+  return {
+    ok: false,
+    scenario,
+    error: message,
+    seeded,
+    state: deps.readState(),
+  };
 }
 
 function sessionIdFromState(state: Json): string {
@@ -304,6 +331,99 @@ async function seedHugeTranscript(sessionId: string, count = 200): Promise<Json>
   });
 }
 
+async function enterHeldCompletionScenario(
+  deps: JumpDeps,
+  scenario: string,
+  expectedSessionId: string,
+  prompt: string,
+  note?: string,
+): Promise<Json> {
+  const manual = await deps.llmManual();
+  if (!manual?.ok) {
+    return { ok: false, scenario, manual, state: deps.readState() };
+  }
+  const activeBeforeSend = sessionIdFromState(deps.readState());
+  if (activeBeforeSend !== expectedSessionId) {
+    const restored = await deps.llmAuto?.();
+    return {
+      ok: false,
+      scenario,
+      error: "active session changed during manual LLM setup",
+      manual,
+      ...(restored !== undefined ? { restored } : {}),
+      state: deps.readState(),
+    };
+  }
+  const sent = await deps.sendPrompt(prompt);
+  if (!sent.ok) {
+    const restored = await deps.llmAuto?.();
+    return {
+      ok: false,
+      scenario,
+      sent,
+      ...(restored !== undefined ? { restored } : {}),
+      state: deps.readState(),
+    };
+  }
+  const sid = sessionIdFromState(deps.readState());
+  if (!sid || sid !== expectedSessionId) {
+    return {
+      ok: false,
+      scenario,
+      sent,
+      error: !sid
+        ? "no active session for pending LLM lookup"
+        : "active session changed while awaiting pending LLM completion",
+      state: deps.readState(),
+    };
+  }
+  const pending = await harnessFetch(
+    `/harness/llm/pending?wait=15000&session_id=${encodeURIComponent(sid)}`,
+  );
+  if (pending.ok === false) {
+    return {
+      ok: false,
+      scenario,
+      error: "pending LLM lookup failed",
+      sent,
+      pending,
+      state: deps.readState(),
+    };
+  }
+  const pendingId = typeof pending.id === "string" ? pending.id.trim() : "";
+  const pendingSessionId =
+    typeof pending.session_id === "string" ? pending.session_id.trim() : "";
+  if (pending.pending !== true || !pendingId) {
+    return {
+      ok: false,
+      scenario,
+      error: "no pending LLM completion held for session",
+      sent,
+      pending,
+      state: deps.readState(),
+    };
+  }
+  if (pendingSessionId !== sid) {
+    return {
+      ok: false,
+      scenario,
+      error: "pending LLM completion belongs to another session",
+      sent,
+      pending,
+      state: deps.readState(),
+    };
+  }
+  return {
+    ok: true,
+    scenario,
+    ...(note ? { note } : {}),
+    sent,
+    pending,
+    pendingId,
+    state: deps.readState(),
+  };
+}
+
 export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promise<Json> {
   const name = String(scenario ?? "").trim();
   const options = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
@@ -330,6 +450,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
     case "huge-transcript": {
       const count = typeof options.count === "number" ? options.count : 200;
       const seeded = await seedHugeTranscript(sessionId, count);
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "checkpoint-held": {
@@ -344,10 +466,18 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify(body),
       });
-      await waitUntil(
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
+      const waited = await waitUntil(
         () => !!(deps.liveByTestid("tool-approval-card") ?? byTestid("tool-approval-card")),
-        { timeoutMs: 15_000, label: "tool-approval-card" },
+        {
+          timeoutMs: typeof options.timeoutMs === "number" ? options.timeoutMs : 15_000,
+          label: "tool-approval-card",
+        },
       );
+      if (!waited.ok) {
+        return { ...waited, ok: false, scenario: name, seeded, state: deps.readState() };
+      }
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "ask-user": {
@@ -359,6 +489,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
           ...(typeof options === "object" ? options : {}),
         }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "untrusted-content": {
@@ -366,6 +498,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "review-verdict": {
@@ -373,6 +507,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId, ...(typeof options === "object" ? options : {}) }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "visual-fixture": {
@@ -380,6 +516,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId, ...(typeof options === "object" ? options : {}) }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "spend-ceiling": {
@@ -399,32 +537,22 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
       );
       return { ok: true, scenario: name, state: deps.readState() };
     }
-    case "mid-stream": {
-      await deps.llmManual();
-      const sent = await deps.sendPrompt(
+    case "mid-stream":
+      return enterHeldCompletionScenario(
+        deps,
+        name,
+        sessionId,
         typeof options.prompt === "string" ? options.prompt : "hold this turn for mid-stream",
       );
-      if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
-      const pending = await harnessFetch("/harness/llm/pending?wait=15000");
-      return { ok: true, scenario: name, sent, pending, state: deps.readState() };
-    }
-    case "plan-awaiting": {
+    case "plan-awaiting":
       // Holds the plan prompt mid-completion for a manual response.
-      await deps.llmManual();
-      const sent = await deps.sendPrompt(
+      return enterHeldCompletionScenario(
+        deps,
+        name,
+        sessionId,
         typeof options.prompt === "string" ? options.prompt : "/plan harness jump",
+        "completion held — respond with plan text or use workflow API seed",
       );
-      if (!sent.ok) return { ok: false, scenario: name, sent, state: deps.readState() };
-      const pending = await harnessFetch("/harness/llm/pending?wait=15000");
-      return {
-        ok: true,
-        scenario: name,
-        note: "completion held — respond with plan text or use workflow API seed",
-        sent,
-        pending,
-        state: deps.readState(),
-      };
-    }
     default:
       return {
         ok: false,

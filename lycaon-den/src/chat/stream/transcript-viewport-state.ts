@@ -14,7 +14,29 @@ const TRANSCRIPT_VIEWPORT_WINDOW_CAP = 8;
 const TRANSCRIPT_VIEWPORT_SESSION_CAP = 24;
 const TRANSCRIPT_VIEWPORT_DISCLOSURE_CAP = 128;
 
+type TranscriptViewportRetirement = { sessionId?: string; projectId?: string };
+const retirementListeners = new Set<(target: TranscriptViewportRetirement) => void>();
+
+/** Observes session and project retirements so open views do not re-save on close. */
+export function onTranscriptViewportRetired(
+  listener: (target: TranscriptViewportRetirement) => void,
+): () => void {
+  retirementListeners.add(listener);
+  return () => retirementListeners.delete(listener);
+}
+
+function notifyViewportRetirement(target: TranscriptViewportRetirement): void {
+  for (const listener of [...retirementListeners]) listener(target);
+}
+
 let windowLabel = "main";
+let lastTouchedAt = 0;
+
+function nextTouchedAt(): number {
+  const now = Date.now();
+  lastTouchedAt = now > lastTouchedAt ? now : lastTouchedAt + 1;
+  return lastTouchedAt;
+}
 
 export async function resolveTranscriptViewportWindowLabel(): Promise<void> {
   if (!isTauriRuntime()) {
@@ -67,8 +89,13 @@ function parseSnapshot(value: unknown): DenTranscriptViewportSnapshot | null {
     return null;
   }
   const row = value as Record<string, unknown>;
+  const projectId =
+    typeof row.projectId === "string" && row.projectId.trim()
+      ? row.projectId.trim()
+      : undefined;
   const position = parsePosition(row.position);
   return {
+    ...(projectId ? { projectId } : {}),
     ...(position ? { position } : {}),
     openKeys: cleanOpenKeys(row.openKeys),
     touchedAt:
@@ -160,6 +187,9 @@ function sameSnapshot(
   next: Omit<DenTranscriptViewportSnapshot, "touchedAt">,
 ): boolean {
   if (!current) return false;
+  if ((current.projectId ?? "") !== (next.projectId ?? "")) {
+    return false;
+  }
   if ((current.position?.rowKey ?? "") !== (next.position?.rowKey ?? "")) {
     return false;
   }
@@ -178,8 +208,10 @@ function sameSnapshot(
 /** A deleted chat keeps no saved position in any window. */
 export function forgetTranscriptViewport(sessionId: string): void {
   const id = sessionId.trim();
+  if (!id) return;
+  notifyViewportRetirement({ sessionId: id });
   const current = getAppStateSnapshot().transcriptViewport;
-  if (!id || !current) return;
+  if (!current) return;
   let changed = false;
   const byWindow: DenTranscriptViewportState["byWindow"] = {};
   for (const [label, row] of Object.entries(current.byWindow)) {
@@ -199,6 +231,33 @@ export function forgetTranscriptViewport(sessionId: string): void {
   });
 }
 
+/** A deleted project keeps no saved chat scroll positions in any window. */
+export function forgetTranscriptViewportsForProject(projectId: string): void {
+  const id = projectId.trim();
+  if (!id) return;
+  notifyViewportRetirement({ projectId: id });
+  const current = getAppStateSnapshot().transcriptViewport;
+  if (!current) return;
+  let changed = false;
+  const byWindow: DenTranscriptViewportState["byWindow"] = {};
+  for (const [label, row] of Object.entries(current.byWindow)) {
+    const entries = Object.entries(row.bySession);
+    const kept = entries.filter(([, snapshot]) => snapshot.projectId !== id);
+    if (kept.length === entries.length) {
+      byWindow[label] = row;
+      continue;
+    }
+    changed = true;
+    if (kept.length > 0) {
+      byWindow[label] = { ...row, bySession: Object.fromEntries(kept) };
+    }
+  }
+  if (!changed) return;
+  void persistAppStateInBackground({
+    transcriptViewport: Object.keys(byWindow).length > 0 ? { byWindow } : undefined,
+  });
+}
+
 export function persistTranscriptViewportSnapshot(
   sessionId: string,
   snapshot: Omit<DenTranscriptViewportSnapshot, "touchedAt">,
@@ -206,8 +265,10 @@ export function persistTranscriptViewportSnapshot(
   const id = sessionId.trim();
   if (!id) return;
   const current = getAppStateSnapshot().transcriptViewport;
+  const projectId = snapshot.projectId?.trim() || undefined;
   const cleanedSnapshot = {
-    ...snapshot,
+    ...(projectId ? { projectId } : {}),
+    ...(snapshot.position ? { position: snapshot.position } : {}),
     openKeys: cleanOpenKeys(snapshot.openKeys),
   };
   if (
@@ -215,7 +276,7 @@ export function persistTranscriptViewportSnapshot(
   ) {
     return;
   }
-  const touchedAt = Date.now();
+  const touchedAt = nextTouchedAt();
   const bySession = newest(
     {
       ...(current?.byWindow[windowLabel]?.bySession ?? {}),

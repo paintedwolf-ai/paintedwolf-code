@@ -61,18 +61,68 @@ func TestAwkRefusesUnsafeAndRE2OnlyConstructsBeforeReading(t *testing.T) {
 		`awk '/(?i)a/'`,
 		`awk '/a+?/'`,
 	} {
-		h.run(source, "never read\n").expectRefusal(t, source, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+		r := h.run(source, "never read\n")
+		r.expectRefusal(t, source, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", source, r.stdinReads)
+		}
 	}
 	for _, source := range []string{`awk '{print'`, `awk -v 1x=2 '{}'`, `awk -v novalue '{}'`, "awk"} {
-		h.run(source, "").expectRefusal(t, source, "COMMAND_OPERAND_INVALID")
+		r := h.run(source, "never read\n")
+		r.expectRefusal(t, source, "COMMAND_OPERAND_INVALID")
+		if r.stdinReads != 0 {
+			t.Fatalf("%s: read stdin %d times before refusal", source, r.stdinReads)
+		}
 	}
 	r := h.run(`awk '{print 1/0}'`, "a\n")
 	r.expectOutput(t, "runtime error", "", 2)
+	if r.stdinReads == 0 {
+		t.Fatal("runtime error control did not read stdin")
+	}
 	if !strings.Contains(r.stderr, "division by zero") {
 		t.Fatalf("stderr %q", r.stderr)
 	}
 	if r := h.run(`awk 'BEGIN{print ENVIRON["HOME"] "|"}'`, ""); r.stdout != "|\n" {
 		t.Fatalf("ENVIRON leaked %q", r.stdout)
+	}
+}
+
+func TestAwkRefusalReportsExactPatternAndSourceOrderPositions(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		name       string
+		source     string
+		wantLine   int
+		wantColumn int
+	}{
+		{
+			name:       "pattern alone",
+			source:     "awk '  /a+?/'",
+			wantLine:   1,
+			wantColumn: 3,
+		},
+		{
+			name:       "pattern after BEGIN",
+			source:     "awk 'BEGIN { x = 1 }\n  /a+?/'",
+			wantLine:   2,
+			wantColumn: 3,
+		},
+		{
+			name:       "function before BEGIN",
+			source:     "awk 'function g() { print >> \"f\" }\nBEGIN { system(\"x\") }'",
+			wantLine:   1,
+			wantColumn: 16,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reject := h.run(tc.source, "never read\n").expectRefusal(t, tc.name, "COMMAND_NATIVE_FORM_UNSUPPORTED")
+			if gotLine := reject.Data["program_line"]; gotLine != tc.wantLine {
+				t.Fatalf("program_line = %v, want %d (data=%+v)", gotLine, tc.wantLine, reject.Data)
+			}
+			if gotCol := reject.Data["program_column"]; gotCol != tc.wantColumn {
+				t.Fatalf("program_column = %v, want %d (data=%+v)", gotCol, tc.wantColumn, reject.Data)
+			}
+		})
 	}
 }
 
@@ -127,23 +177,30 @@ func TestAwkLiveValuesReleaseTransientStorage(t *testing.T) {
 	input := strings.Repeat(strings.Repeat("x", 1000)+"\n", 1000)
 	r := h.run(`awk '{ x=toupper($0) } END {print length(x), NR}'`, input)
 	r.expectOutput(t, "transient transforms", "1000 1000\n", 0)
+	rejected := h.run(`awk '{ saved = saved $0 } END {print length(saved)}'`, input).expectRefusal(t, "retained scalar", "COMMAND_LIMIT_EXCEEDED")
+	if rejected.Data["limit_id"] != "evaluation_memory_bytes" {
+		t.Fatalf("wrong memory refusal: %+v", rejected.Data)
+	}
+
+	// Keep the entry count fixed (100 entries => 19,200 bytes of fixed entry
+	// overhead, well under the 64 KiB cap) so only the retained text or backing
+	// record pushes the large-record twin over evaluation_memory_bytes.
+	h.owners.limits["evaluation_memory_bytes"] = 64 << 10
+	const entries = 100
+	var smallRecords, largeRecords strings.Builder
+	for i := 0; i < entries; i++ {
+		fmt.Fprintf(&smallRecords, "%04d x\n", i)
+		fmt.Fprintf(&largeRecords, "%04d%s\n", i, strings.Repeat("x", 995))
+	}
 	for _, program := range []string{
-		`awk '{ saved = saved $0 } END {print length(saved)}'`,
 		`awk '{ a[NR] = $0 } END {print length(a)}'`,
 		`awk '{ a[NR] = substr($0,1,1) } END {print length(a)}'`,
 		`awk '{ a[$0]++ } END {print length(a)}'`,
 	} {
-		data := input
-		if strings.Contains(program, "a[$0]") {
-			var unique strings.Builder
-			for i := 0; i < 1000; i++ {
-				fmt.Fprintf(&unique, "%04d%s\n", i, strings.Repeat("x", 996))
-			}
-			data = unique.String()
-		}
-		rejected := h.run(program, data).expectRefusal(t, "retained values", "COMMAND_LIMIT_EXCEEDED")
+		h.run(program, smallRecords.String()).expectOutput(t, "small kept text "+program, "100\n", 0)
+		rejected := h.run(program, largeRecords.String()).expectRefusal(t, "large kept text "+program, "COMMAND_LIMIT_EXCEEDED")
 		if rejected.Data["limit_id"] != "evaluation_memory_bytes" {
-			t.Fatalf("wrong memory refusal: %+v", rejected.Data)
+			t.Fatalf("wrong memory refusal for %s: %+v", program, rejected.Data)
 		}
 	}
 }

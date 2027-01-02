@@ -4,6 +4,7 @@ package scanstress
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,28 +38,20 @@ func startVictimReaper(t *testing.T) {
 }
 
 // TestShutdownVictimScan is the host under test in the shutdown cases. It runs
-// only when its parent asks for it, and it never asserts anything itself. Like
-// the sidecar (cmd/lycaon/main.go), it starts the process reaper before any
-// scan. When asked, it also installs the sidecar's signal handling, which
-// notifies a context on SIGINT and SIGTERM, so the graceful case exercises the
-// shipped shutdown path rather than Go's default terminate-on-signal.
+// only when its parent asks for it. Like the sidecar, it starts the process
+// reaper before scanning. A graceful exit requires the scanner to return
+// cancellation from the signal context.
 func TestShutdownVictimScan(t *testing.T) {
 	if os.Getenv(envVictim) == "" {
 		t.Skip("victim runs only when a shutdown case starts it")
 	}
 	startVictimReaper(t)
 	ctx := t.Context()
-	if os.Getenv(envVictimHandler) != "" {
-		signalled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	handler := os.Getenv(envVictimHandler) != ""
+	if handler {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(context.Background())
-		defer cancel()
-		go func() {
-			<-signalled.Done()
-			fmt.Fprintf(os.Stderr, "victim-signal received\n")
-			cancel()
-		}()
 	}
 	scanner := newScanner(t, "stress-victim", scancatalog.RuntimePolicy{})
 	project := writeCorpus(t, corpusSpec{Files: corpusFiles(), VulnPerFile: 3})
@@ -67,15 +60,9 @@ func TestShutdownVictimScan(t *testing.T) {
 		ProjectDir: project,
 		Categories: []api.ScanCategory{api.ScanCategorySAST},
 	})
-	fmt.Fprintf(os.Stderr, "victim-done err=%v\n", err)
-}
-
-// pidAlive reports whether a pid is still in the process table. Observation
-// only: nothing outside this test's own victim tree is ever signalled.
-func pidAlive(t *testing.T, pid int) bool {
-	t.Helper()
-	_, ok := processTable(t)[pid]
-	return ok
+	if handler && (ctx.Err() != context.Canceled || !errors.Is(err, context.Canceled)) {
+		t.Fatalf("graceful shutdown: signal context = %v, scanner returned %v, want cancellation from both", ctx.Err(), err)
+	}
 }
 
 // runShutdownCase starts a victim process, waits until it owns live engine
@@ -101,15 +88,13 @@ func runShutdownCase(t *testing.T, sig syscall.Signal, handler bool) {
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()
 	reaped := false
-	t.Cleanup(func() {
-		// Only ever this test's own victim pid.
-		if pidAlive(t, victim) {
-			_ = cmd.Process.Kill()
-		}
+	// Reap before the test context closes, even if setup fails.
+	defer func() {
 		if !reaped {
-			<-waitErr
+			_ = cmd.Process.Kill()
+			testutil.Receive(t, "reap shutdown victim after test failure", waitErr)
 		}
-	})
+	}()
 
 	var engine []procRow
 	testutil.WaitFor(t, fmt.Sprintf("victim %d starts an engine", victim), func() bool {
@@ -136,13 +121,23 @@ func runShutdownCase(t *testing.T, sig syscall.Signal, handler bool) {
 	if err := syscall.Kill(victim, sig); err != nil {
 		t.Fatalf("signal victim %d: %v", victim, err)
 	}
-	select {
-	case <-waitErr:
-		reaped = true
-	case <-t.Context().Done():
-		t.Fatalf("victim %d did not exit within 90s of %s", victim, sig)
-	}
+	exitErr := testutil.Receive(t, fmt.Sprintf("victim %d exits after %s", victim, sig), waitErr)
+	reaped = true
 	hostGone := time.Since(killAt)
+	if handler {
+		if exitErr != nil {
+			t.Fatalf("graceful victim %d exited with %v, want exit 0 (output=%s)", victim, exitErr, stderr.String())
+		}
+	} else {
+		var exit *exec.ExitError
+		if !errors.As(exitErr, &exit) {
+			t.Fatalf("victim %d exited with %v, want termination by %s", victim, exitErr, sig)
+		}
+		status, ok := exit.Sys().(syscall.WaitStatus)
+		if !ok || !status.Signaled() || status.Signal() != sig {
+			t.Fatalf("victim %d exited with %v, want termination by %s", victim, exitErr, sig)
+		}
+	}
 
 	// Poll only the engine pids and run directories this victim owned. After an
 	// abrupt exit the reaper removes the directories once the engine is gone.

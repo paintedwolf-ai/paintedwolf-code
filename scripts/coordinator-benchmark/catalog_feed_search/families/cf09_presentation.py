@@ -575,10 +575,11 @@ def native_slots(slots: list[str] | None) -> list[str]:
 
 def native_presentation_passed(report_path: Path, slots: list[str]) -> bool:
     report = json.loads(report_path.read_text(encoding="utf-8"))
+    platform = report.get("platform")
     verdicts = report["verdicts"]
     observed = {f"{item['surface']}:{item['state']}" for item in verdicts}
-    return (len(verdicts) == len(slots) and observed == set(slots)
-            and all(item["verdict"] == "PASS" for item in verdicts))
+    return (bool(platform) and len(verdicts) == len(slots) and observed == set(slots)
+            and all(item["verdict"] == "PASS" and item.get("platform") == platform for item in verdicts))
 
 
 def write_presentation_evidence(

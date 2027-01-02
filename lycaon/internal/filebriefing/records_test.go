@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,7 +26,9 @@ func TestCompletedSummaryIsRecordedWithItsMaterial(t *testing.T) {
 	enabled := &memoryEnablement{}
 	enabled.enabled.Store(true)
 	service := NewService(t.Context(), Dependencies{Config: cfg, Store: NewSQL(database), Settings: enabled, Records: records,
-		Generator: generationFunc(func(context.Context, GenerationRequest, func(string)) (string, error) { return recordedSummary, nil })})
+		Generator: generationFunc(func(context.Context, GenerationRequest, func(llm.StreamEvent)) (string, error) {
+			return recordedSummary, nil
+		})})
 	t.Cleanup(func() {
 		service.Stop()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)

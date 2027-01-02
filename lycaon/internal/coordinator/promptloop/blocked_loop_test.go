@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -314,13 +315,28 @@ func TestBlockedLoopStreakResetsOnProgress(t *testing.T) {
 	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	// No doom-loop guard: every batch runs, so the streak never advances and the
-	// turn ends on its own prose rather than a blocked-loop closeout.
-	client := &sequentialLLMClient{completions: []*modelcall.Completion{
-		{ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.md"}}}},
-		{ToolCalls: []api.ToolCall{{ID: "tc2", Name: "read", Args: map[string]any{"path": "b.md"}}}},
-		{Content: "Read both files."},
-	}}
+	// Bracket real progress between two refusal runs whose sum reaches
+	// BlockedLoopRejectCap so removing streak reset on progress trips the cap.
+	halfCap := (promptloop.BlockedLoopRejectCap + 1) / 2
+	var completions []*modelcall.Completion
+	for i := range halfCap {
+		completions = append(completions, &modelcall.Completion{
+			ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("r1-%d", i), Name: "command", Args: map[string]any{"n": i}}},
+		})
+	}
+	completions = append(completions, &modelcall.Completion{
+		ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.md"}}},
+	})
+	for i := range halfCap {
+		completions = append(completions, &modelcall.Completion{
+			ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("r2-%d", i), Name: "command", Args: map[string]any{"n": 100 + i}}},
+		})
+	}
+	completions = append(completions,
+		&modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "tc2", Name: "read", Args: map[string]any{"path": "b.md"}}}},
+		&modelcall.Completion{Content: "Read both files."},
+	)
+	client := &sequentialLLMClient{completions: completions}
 	deps := promptloop.StoreDeps(msgStore)
 	deps.Model.LLM = client
 	reg := toolstest.NewRegistry()
@@ -330,6 +346,12 @@ func TestBlockedLoopStreakResetsOnProgress(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Context.LoadedTools = workersLoaded
+	deps.Tools.BeforeToolRun = func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
+		if tool == "command" {
+			return "", false, guidance.NewRefusal(policycode.ProgressReconciliationRequired, "Rejected: reconcile the checklist first")
+		}
+		return "", false, nil
+	}
 
 	loop := promptloop.NewPromptLoopForTest(deps)
 	res, err := loop.Run(ctx, promptloop.PromptRunInput{

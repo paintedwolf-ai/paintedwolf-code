@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -127,8 +129,9 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 	if err != nil {
 		return ProgramSurface{}, err
 	}
-	table := &frozenProgramTable{build: func(ctx context.Context) (*toolreach.ProgramTable, error) {
-		return e.ProgramTable(ctx, filter)
+	frozenFilter := filter
+	table := &frozenProgramTable{build: func(context.Context) (*toolreach.ProgramTable, error) {
+		return e.ProgramTable(frozen, frozenFilter)
 	}}
 	return ProgramSurface{selection: selection, allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID), table: table}, nil
 }
@@ -159,17 +162,26 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	return table, nil
 }
 
+// recordRelationAuthorizer asks the profile boundary only when a relation is
+// offered. The answer then matches what a query may read at that moment, and
+// building a frozen table does not look up the live profile again.
 func recordRelationAuthorizer(ctx context.Context, policy any, filter platform.ToolFilter) toolreach.RecordRelations {
-	checker, ok := policy.(interface {
-		RecordRelationReachable(ctx context.Context, profileID, relation, rootID string) (bool, error)
-	})
+	source, ok := policy.(recordsPolicy)
 	if !ok {
 		return nil
 	}
-	profileID := filter.ProfileID
+	sessionID := sandbox.SessionIDFromContext(ctx)
 	return func(relation, rootID string) bool {
-		allowed, err := checker.RecordRelationReachable(ctx, profileID, relation, rootID)
-		return err == nil && allowed
+		relation = strings.TrimSpace(relation)
+		if _, isRecord := recordrelations.Lookup(relation); !isRecord {
+			return false
+		}
+		reach, ok := source.ProfileRecordsReach(ctx, sessionID, filter.ProfileID, recordrelations.Topology{SessionID: sessionID})
+		if !ok {
+			return false
+		}
+		allowed, _ := reach.CanReadObject(relation, strings.TrimSpace(rootID) != "")
+		return allowed
 	}
 }
 

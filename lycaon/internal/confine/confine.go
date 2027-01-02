@@ -706,13 +706,19 @@ func pathUnder(path, root string) (string, bool) {
 	return "", false
 }
 
-// sbplString renders a Scheme string literal for SBPL, escaping backslashes and quotes.
+// sbplString renders a Scheme string literal for SBPL, escaping backslashes,
+// quotes, control characters, and Seatbelt ${ variable prefixes.
 func sbplString(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
 	s = strings.ReplaceAll(s, "\n", `\n`)
 	s = strings.ReplaceAll(s, "\r", `\r`)
 	s = strings.ReplaceAll(s, "\t", `\t`)
+	// Seatbelt parses ${...} inside filter strings as variable references,
+	// rejecting malformed names and failing to match literal paths for valid
+	// names such as ${HOME}. Emitting \\${ yields \${ after Scheme string
+	// decoding, which Seatbelt treats as literal ${.
+	s = strings.ReplaceAll(s, "${", `\\${`)
 	return `"` + s + `"`
 }
 

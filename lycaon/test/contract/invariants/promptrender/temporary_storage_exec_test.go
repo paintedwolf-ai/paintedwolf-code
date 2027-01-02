@@ -45,8 +45,8 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 	claims := slices.SortedFunc(maps.Keys(sum.TemporaryStorageClaims), func(a, b TemporaryStorageClaim) int {
 		return strings.Compare(claimKey(a), claimKey(b))
 	})
@@ -57,6 +57,25 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	}
 	if !external || !python || !empty || !listed {
 		t.Fatalf("matrix claims miss a host state: external=%t python=%t empty-list=%t listed=%t", external, python, empty, listed)
+	}
+	// Compare observed matrix claims against this test's own probe table in
+	// both directions before guest execution (so a dropped or unlisted program
+	// fails even when the optional bundled Python image is not staged).
+	observedPrograms := map[string]bool{}
+	for _, c := range claims {
+		for _, program := range c.ProgramList() {
+			observedPrograms[program] = true
+		}
+	}
+	for program := range privateTemporaryProbes {
+		if !observedPrograms[program] {
+			t.Fatalf("expected Portable Python program %q was never observed in matrix claims", program)
+		}
+	}
+	for program := range observedPrograms {
+		if _, ok := privateTemporaryProbes[program]; !ok {
+			t.Fatalf("matrix claims listed Portable Python program %q without an independent guest probe", program)
+		}
 	}
 	requireEmptyProgramListOmitted(t, stock)
 	f := programtest.New(t, programtest.Options{})
@@ -84,6 +103,25 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 			code := map[string]any{"code": printTemporary}
 			resp := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: code}, nil)
 			requireTemporary(t, "read-only python tool", resp, sessionTemp, false)
+			// Verify private temporary folders are isolated across consecutive runs.
+			markerWrite := map[string]any{"code": `import os, pathlib
+p = pathlib.Path(os.environ["TMPDIR"]) / "private-run-marker.txt"
+p.write_text("from-run-1", encoding="utf-8")
+print("pw-temp " + os.environ["TMPDIR"])
+`}
+			respRun1 := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: markerWrite}, nil)
+			if !respRun1.CleanCompletion || respRun1.ExitCode != 0 {
+				t.Fatalf("private temp run 1 failed: exit=%d stderr=%q", respRun1.ExitCode, respRun1.Stderr)
+			}
+			markerCheck := map[string]any{"code": `import os, pathlib
+p = pathlib.Path(os.environ["TMPDIR"]) / "private-run-marker.txt"
+assert not p.exists(), f"leaked private temp marker: {p}"
+print("pw-temp " + os.environ["TMPDIR"])
+`}
+			respRun2 := runGuest(t, svc, portablepython.ToolRequest{ReadOnly: true, RawArgs: markerCheck}, nil)
+			if !respRun2.CleanCompletion || respRun2.ExitCode != 0 {
+				t.Fatalf("private temp isolation run 2 failed: exit=%d stderr=%q", respRun2.ExitCode, respRun2.Stderr)
+			}
 			resp = runGuest(t, svc, portablepython.ToolRequest{
 				RawArgs:    code,
 				TempLayout: portablepython.TempLayoutConfig{AllowSharedTemp: true, SharedTempDir: filepath.ToSlash(sessionTemp)},
@@ -104,10 +142,19 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 				if !resp.CleanCompletion || resp.ExitCode != 0 {
 					t.Fatalf("%s did not run in the guest: exit=%d stderr=%q", program, resp.ExitCode, resp.Stderr)
 				}
+				if program == "markdown-it" && !strings.Contains(resp.Stdout, "<h1>Temporary</h1>") {
+					t.Fatalf("markdown-it stdout = %q, want rendered heading <h1>Temporary</h1>", resp.Stdout)
+				}
 				t.Logf("%s runs no caller code; executed in the guest bootstrap that sets the private folder", program)
 				continue
 			}
 			requireTemporary(t, program, resp, sessionTemp, false)
+		}
+	}
+	// Every program in this test's probe table must have been executed in the guest.
+	for program := range privateTemporaryProbes {
+		if !ran[program] {
+			t.Fatalf("expected Portable Python program %q was never observed in matrix claims or executed", program)
 		}
 	}
 }
@@ -130,16 +177,28 @@ func requireEmptyProgramListOmitted(t *testing.T, stock *Stock) {
 	emptyText, err := engine.Render(ctx, "partials/temporary-storage.md", emptyVars)
 	contractcheck.FailErr(t, "render empty private_tmp_programs", err)
 
-	const probe = "__private_tmp_probe__"
+	actualNames := make([]string, 0, len(privateTemporaryProbes))
+	for name := range privateTemporaryProbes {
+		actualNames = append(actualNames, name)
+	}
+	slices.Sort(actualNames)
 	oneVars := maps.Clone(base)
-	oneVars["private_tmp_programs"] = []string{probe}
+	oneVars["private_tmp_programs"] = actualNames
 	oneText, err := engine.Render(ctx, "partials/temporary-storage.md", oneVars)
 	contractcheck.FailErr(t, "render populated private_tmp_programs", err)
 
 	if emptyText == oneText {
 		t.Fatalf("private_tmp_programs had no effect on temporary-storage.md render: %q", emptyText)
 	}
-	if strings.ReplaceAll(oneText, "`"+probe+"`", "") == emptyText || strings.ReplaceAll(oneText, probe, "") == emptyText {
+	stripped := oneText
+	for _, name := range actualNames {
+		if !strings.Contains(oneText, name) {
+			t.Fatalf("populated temporary-storage.md omitted program %q: %q", name, oneText)
+		}
+		stripped = strings.ReplaceAll(stripped, "`"+name+"`", "")
+		stripped = strings.ReplaceAll(stripped, name, "")
+	}
+	if stripped == emptyText {
 		t.Fatalf("temporary-storage.md rendered the private-temporary-folder sentence with an empty list: %q", emptyText)
 	}
 }

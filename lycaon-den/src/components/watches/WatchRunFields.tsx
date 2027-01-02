@@ -1,8 +1,9 @@
 import { Show } from "solid-js";
 import { WATCH_CONDITION_KIND, WATCH_GATE_KIND } from "../../api/vocab.generated.ts";
 import {
-  NANO_USD_PER_CENT, RUN_LIMITS, draftLimits, targetProblem, type WatchDraft,
+  RUN_LIMITS, draftLimits, targetProblem, type WatchDraft,
 } from "../../watches/watch-draft.ts";
+import type { StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { SCHEMA_CONSTANTS } from "../../api/schema-bounds.generated.ts";
 import { formatNanoUsdShort } from "../../watches/watch-format.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -29,6 +30,7 @@ type Props = {
   fields: WatchFields;
   hasPrimaryRoot: boolean | undefined;
   draft: WatchDraft;
+  seed: StandingWatchEditorSeed;
   change: (patch: Partial<WatchDraft>) => void;
   workflows: readonly string[];
   workflowError?: string;
@@ -46,9 +48,9 @@ export function WatchRunFields(props: Props) {
   const { id, describedBy } = props.fields;
   const estimate = () => {
     if (props.draft.allowUnpriced) return "No daily spend limit";
-    const limits = draftLimits(props.draft);
+    const limits = draftLimits(props.draft, props.seed);
     if ("field" in limits) return "";
-    return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.cents * NANO_USD_PER_CENT) + " a day";
+    return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.spendNanoUsd) + " a day";
   };
   const timerOnly = () => props.draft.conditions.every(c => c.kind === WATCH_CONDITION_KIND.TIMER);
   const gateOptions = () => gates.map(gate => ({ ...gate, disabled: !!gate.value && !timerOnly() }));

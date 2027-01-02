@@ -189,6 +189,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Type and press Enter BEFORE initial hold: true settles!
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "updated text";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
     // Still only 1 in-flight transport call for sess-1 (update + release queued behind hold).
     expect(fixture.pending).toHaveLength(1);
@@ -254,6 +255,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "after blur";
+    fireEvent.input(input);
     flush(() => fireEvent.blur(input));
 
     await waitFor(() => expect(fixture.state("sess-1").revision).toBe(4));
@@ -319,6 +321,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "failed edit";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
 
     // Explicit error surfaced, no silent retry on conflict, and hold stays true so stale original is NOT sent!
@@ -328,12 +331,85 @@ describe("QueuePopover arrangement mutation serialization", () => {
     expect(fixture.state("sess-1").hold).toBe(true);
     expect(fixture.state("sess-1").queue_items[0]?.text).toBe("original");
 
-    // User can recover by editing again and saving cleanly.
+    // User can recover by editing again and saving cleanly, and the transient hold releases.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered edit";
+    fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.state("sess-1").queue_items[0]?.text).toBe("recovered edit"));
+    await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+  });
+
+  it("releases transient hold on Escape after a failed save while preserving an intentional pause", async () => {
+    for (const initialPaused of [false, true]) {
+      const appStore = createAppStore();
+      appStore.actions.setCurrentSession(makeSession("sess-1"));
+      const initial: QueueDraft = {
+        revision: 1,
+        hold: initialPaused,
+        sending: false,
+        queue_items: [makeItem("item-1", "original")],
+      };
+      appStore.actions.setQueueDraft("sess-1", appStore.state.sessionViewEpoch, initial);
+      const fixture = createStatefulQueueFixture({ "sess-1": initial });
+      fixture.setFailNextUpdate((_sid, body) =>
+        body.op === "update"
+          ? new LycaonApiError("Revision conflict", 409, "queue_revision_conflict")
+          : null,
+      );
+      setLycaonClientForTest(fixture.client);
+      const notices = createNoticeStore();
+      registerNoticePublisher(notices);
+
+      const [sessionId] = createSignal("sess-1");
+      const { unmount } = render(() => {
+        const controller = createQueueController({ appStore, sessionId });
+        return (
+          <QueuePopover
+            items={appStore.state.queueDraft?.queue_items ?? []}
+            running
+            paused={appStore.state.queueDraft?.hold ?? false}
+            sending={false}
+            arranging={controller.arranging()}
+            onBeginArrange={controller.beginArrange}
+            onEndArrange={controller.endArrange}
+            onSetPaused={controller.setPaused}
+            onFireNow={controller.fireNow}
+            onRemove={controller.remove}
+            onUpdate={controller.update}
+            onReorder={controller.reorder}
+            onLink={controller.link}
+            onUnlink={controller.unlink}
+            onSend={controller.send}
+            onCancelSend={controller.cancelSend}
+            sendWaitingOnApproval={false}
+          />
+        );
+      });
+
+      flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+      const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
+      input.value = "failed edit";
+      fireEvent.input(input);
+      flush(() => fireEvent.keyDown(input, { key: "Enter" }));
+
+      await waitFor(() => expect([...notices.index().values()].flat().length).toBe(1));
+      expect(fixture.state("sess-1").hold).toBe(true);
+      expect(screen.getByTestId("queue-edit-input")).toBeTruthy();
+
+      flush(() => fireEvent.keyDown(screen.getByTestId("queue-edit-input"), { key: "Escape" }));
+      expect(screen.queryByTestId("queue-edit-input")).toBeNull();
+      if (initialPaused) {
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fixture.state("sess-1").hold).toBe(true);
+        expect(fixture.calls.filter((c) => c.body.op === "hold" && c.body.hold === false)).toHaveLength(0);
+      } else {
+        await waitFor(() => expect(fixture.state("sess-1").hold).toBe(false));
+      }
+      unmount();
+    }
   });
 
   it("preserves intentional pause during arrange and isolates session changes with independent progress", async () => {
@@ -374,7 +450,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => setSessionId("sess-2"));
 
     // 3. sess-2 mutation progresses independently without waiting for sess-1!
-    flush(() => controller.update("item-2", "s2 updated"));
+    void flush(() => controller.update("item-2", "s2 updated"));
     expect(fixture.pending).toHaveLength(2);
     expect(fixture.pending[1]!.sessionId).toBe("sess-2");
     expect(fixture.pending[1]!.body).toEqual({
@@ -460,6 +536,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Fast Enter before initial hold settles -> queues update + release behind initial hold.
     const input = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     input.value = "stale-race edit";
+    fireEvent.input(input);
     flush(() => fireEvent.keyDown(input, { key: "Enter" }));
     expect(fixture.pending).toHaveLength(1);
 
@@ -479,6 +556,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
     const retryInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     retryInput.value = "recovered after conflict";
+    fireEvent.input(retryInput);
     flush(() => fireEvent.keyDown(retryInput, { key: "Enter" }));
 
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
@@ -538,6 +616,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     const firstInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     firstInput.value = "first";
+    fireEvent.input(firstInput);
     flush(() => fireEvent.keyDown(firstInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual({
@@ -562,6 +641,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
     // Finish Cycle 2: save "second" (5 -> 6) and release hold: false (6 -> 7).
     const secondInput = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     secondInput.value = "second";
+    fireEvent.input(secondInput);
     flush(() => fireEvent.keyDown(secondInput, { key: "Enter" }));
     await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual({

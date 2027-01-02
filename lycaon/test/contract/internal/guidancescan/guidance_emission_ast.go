@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -105,15 +106,45 @@ func recordFormatCall(out *guidanceEmissionScan, fset *token.FileSet, rel string
 	out.FormatCalls[code] = guidanceAppendUnique(out.FormatCalls[code], site)
 }
 
+var (
+	coordinatorNudgeCodeArgIdx = singleStringParamIndex(reflect.TypeOf(guidance.FormatCoordinatorNudge), 0)
+	rejectFormatterCodeArgIdx  = singleStringParamIndex(reflect.TypeOf((*guidance.StaticRejectFormatter).Format), 1)
+)
+
+// singleStringParamIndex returns the call-site argument index of the unique
+// string parameter of fnType, skipping skipLeading leading parameters (such as
+// a method receiver).
+func singleStringParamIndex(fnType reflect.Type, skipLeading int) int {
+	if fnType == nil || fnType.Kind() != reflect.Func {
+		panic("guidancescan: expected function type")
+	}
+	found := -1
+	for i := skipLeading; i < fnType.NumIn(); i++ {
+		if fnType.In(i).Kind() == reflect.String {
+			if found >= 0 {
+				panic("guidancescan: ambiguous string parameters in " + fnType.String())
+			}
+			found = i - skipLeading
+		}
+	}
+	if found < 0 {
+		panic("guidancescan: no string parameter in " + fnType.String())
+	}
+	return found
+}
+
 func formatCallHintCode(call *ast.CallExpr) (string, bool) {
+	var argIdx int
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
 		switch fn.Sel.Name {
 		case "FormatCoordinatorNudge":
+			argIdx = coordinatorNudgeCodeArgIdx
 		case "Format":
 			if !isRejectFormatterSelector(fn.X) {
 				return "", false
 			}
+			argIdx = rejectFormatterCodeArgIdx
 		default:
 			return "", false
 		}
@@ -121,13 +152,14 @@ func formatCallHintCode(call *ast.CallExpr) (string, bool) {
 		if fn.Name != "FormatCoordinatorNudge" {
 			return "", false
 		}
+		argIdx = coordinatorNudgeCodeArgIdx
 	default:
 		return "", false
 	}
-	if len(call.Args) == 0 {
+	if argIdx < 0 || len(call.Args) <= argIdx {
 		return "", false
 	}
-	code := contractcheck.AstStringLit(call.Args[0])
+	code := contractcheck.AstStringLit(call.Args[argIdx])
 	if !HintCodeShape.MatchString(code) {
 		return "", false
 	}

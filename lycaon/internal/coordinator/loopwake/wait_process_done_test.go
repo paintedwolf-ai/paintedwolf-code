@@ -251,7 +251,7 @@ func TestWaitResumePreservesExactProcessHandles(t *testing.T) {
 		context.Background(), "s1", deadline, "waiting for command",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"command-3"}, SleepMoverHost, SleepHoldExplicitWait,
 	)
-	loop.Waits.breakSleep(t.Context(), "s1", "process.finished", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "process.finished", true)
 	reg := tools.NewDefaultRegistry()
 	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)

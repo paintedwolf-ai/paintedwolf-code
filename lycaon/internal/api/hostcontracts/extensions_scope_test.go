@@ -129,22 +129,33 @@ func TestExtensionsMutationsStayOpenWhenSuggestionsOff(t *testing.T) {
 		projectcontrib.SurfaceExtensionSuggestions: false,
 	}))
 
-	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/extensions", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("catalog with suggestions off status=%d, want 200", w.Code)
-	}
+	// The scan guidance pack owns an inject that the vocabulary check names.
+	for _, pack := range []string{"painted-wolf/plan", "painted-wolf/scan-guidance"} {
+		req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/extensions", nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("catalog with suggestions off status=%d, want 200", w.Code)
+		}
+		var catalog struct {
+			Revision string `json:"revision"`
+		}
+		testutil.FailErr(t, "decode extensions catalog", json.Unmarshal(w.Body.Bytes(), &catalog))
+		if catalog.Revision == "" {
+			t.Fatalf("catalog missing revision: %s", w.Body.String())
+		}
 
-	body := `{"enabled":false,"expected_revision":"not-a-revision"}`
-	patch := contractfixture.NewAuthedRequest(http.MethodPatch,
-		"/v1/extensions/packs/"+url.PathEscape("painted-wolf/plan"),
-		bytes.NewReader([]byte(body)))
-	patch.Header.Set("Content-Type", "application/json")
-	resp := httptest.NewRecorder()
-	srv.ServeHTTP(resp, patch)
-	if resp.Code == http.StatusServiceUnavailable {
-		t.Fatalf("suggestion switch off refused a catalog mutation: %s", resp.Body.String())
+		body, err := json.Marshal(map[string]any{"enabled": false, "expected_revision": catalog.Revision})
+		testutil.FailErr(t, "marshal patch body", err)
+		patch := contractfixture.NewAuthedRequest(http.MethodPatch,
+			"/v1/extensions/packs/"+url.PathEscape(pack),
+			bytes.NewReader(body))
+		patch.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		srv.ServeHTTP(resp, patch)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("suggestion switch off refused or failed disabling %s: status=%d body=%s", pack, resp.Code, resp.Body.String())
+		}
 	}
 }
 

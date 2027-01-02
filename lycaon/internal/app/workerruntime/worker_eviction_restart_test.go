@@ -91,7 +91,7 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 	if kind == "copy" {
 		testbaseline.StageCopyEviction(t, f.engine.Workspace, root)
 	} else {
-		testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+		testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil).Report())
 	}
 	meta := enginepaths.MetaDirForBranchRoot(root)
 	removing := filepath.Join(meta, enginepaths.WorkerRemoving.Name())

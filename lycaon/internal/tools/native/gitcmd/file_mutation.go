@@ -28,6 +28,7 @@ type fileMutation struct {
 	out          *meteredOutput
 	stderr       io.Writer
 	index        []trackedEntry
+	stageScope   []git.ExpectedIndexEntry
 	indexHash    string
 	blobs        map[string][]byte
 	headSnap     string
@@ -89,6 +90,16 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 	if err == nil {
 		r.indexHash = currentIndexHash(repo)
 		r.index, err = trackedEntries(ctx, p, repo.Root, operands, p.command.spec.Name == "git mv")
+	}
+	if err == nil {
+		scopePaths := make([]string, 0, len(r.index)+len(operands))
+		for _, entry := range r.index {
+			scopePaths = append(scopePaths, entry.path)
+		}
+		if p.command.spec.Name == "git mv" {
+			scopePaths = append(scopePaths, operands...)
+		}
+		r.stageScope, err = git.ReadStageScope(ctx, repo.Root, scopePaths...)
 	}
 	if err == nil {
 		if p.command.spec.Name == "git rm" {
@@ -168,19 +179,27 @@ func (r *fileMutation) stage(entries []git.IndexEntry, expected map[string]track
 	for i, entry := range entries {
 		paths[i] = entry.Path
 	}
-	result, err := (native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}).Operate(r.ctx, r.reviewContext(expected, check), git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
+	result, err := (native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}).Operate(r.ctx, r.reviewContext(expected, check), git.OperationRequest{
+		Kind:            "stage",
+		Entries:         entries,
+		Paths:           paths,
+		ExpectedEntries: r.stageScope,
+	})
 	if result.Attempted && !result.AfterObserved {
 		r.indexUnknown = true
 	}
 	changed := result.Attempted && result.AfterObserved && result.Before.Index != result.After.Index
 	r.indexChanged = r.indexChanged || changed
-	if changed {
-		recordStaged(r.p.owners, r.tc.ChatSessionID(), r.repo.Root, paths)
-	}
 	if err != nil {
+		if r.effects {
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
+		}
 		return err
 	}
-	if result.Status == git.OperationFailed {
+	if !result.Status.Succeeded() {
+		if r.effects {
+			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
+		}
 		r.fail(max(result.ExitCode, 1), "%s", result.Diagnostics)
 		return nil
 	}

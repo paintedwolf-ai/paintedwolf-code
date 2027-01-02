@@ -7,10 +7,13 @@ import {
 } from "../settings/settings-invalidation.ts";
 import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
+import { wireProject } from "../api/mocks/project-fixture.ts";
+import { createLycaonClient } from "../api/client-impl.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
   ApprovalConfigResponse,
   ModelPolicy,
+  ReviewSettingsResponse,
   SettingsLimitsResponse,
   SettingsPricingResponse,
 } from "../api/types.ts";
@@ -37,7 +40,7 @@ describe("scoped settings projections", () => {
     });
     try {
       flush();
-      project.actions.setModelPolicy(policy("overlay"), policy("effective"));
+      project.actions.setModelPolicy(policy("overlay"), "project", policy("effective"));
       expect(readPolicies()).toEqual(["overlay", "effective"]);
       flush();
       expect(policies.mock.calls).toEqual([
@@ -57,11 +60,56 @@ describe("scoped settings projections", () => {
     }
   });
 
+  it("keeps what the host was read for during a save over the save's older answer", async () => {
+    const store = createSettingsStore();
+    const review = (revision: string): ReviewSettingsResponse => ({
+      scope: "project",
+      review_paths: [],
+      owned_review_paths: [],
+      inherited_review_paths: [],
+      revision,
+      merged_from: ["project"],
+    });
+    store.actions.setReview(review("before"), "project");
+
+    const overtaken = store.capture();
+    await store.load({}, "edit-review", async () => ({ review: review("other window"), reviewProjectId: "project" }));
+    overtaken.setReview(review("save"), "project");
+    expect(store.state.review?.revision).toBe("other window");
+
+    // Saves that overlap only each other store their answers in the order they arrive.
+    const first = store.capture();
+    const second = store.capture();
+    first.setReview(review("first"), "project");
+    second.setReview(review("second"), "project");
+    expect(store.state.review?.revision).toBe("second");
+  });
+
   it("settles unresolved project scope as a retryable panel error", async () => {
     const store = createSettingsStore();
-    const client = stubClient();
+    const policy: ModelPolicy = {
+      coordinator: { provider_id: "local", model: "resolved" },
+      lite: { provider_id: "local", model: "resolved" },
+      agent_pool: { selection: "round_robin", models: [] },
+    };
+    const client = stubClient({
+      listProviders: vi.fn(async () => ({ providers: [], model_rule_warnings: [] })),
+      listProviderKinds: vi.fn(async () => ({ kinds: [] })),
+      listModelRuleWarnings: vi.fn(async () => []),
+      getModelPolicySettings: vi.fn(async () => policy),
+    });
     await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
     expect(store.panelReady(client, "providers")).toBe(true);
+    expect(store.panelError(client, "providers")).toBeTruthy();
+
+    // Retrying with a resolvable project scope clears the error and loads the panel.
+    await loadSettingsPanel(store, client, [wireProject("/tmp/missing", "proj-1")], "providers", "/tmp/missing", {
+      alwaysProjectScope: true,
+      projectId: "proj-1",
+      bypassSharedRead: true,
+    });
+    expect(store.panelError(client, "providers")).toBeUndefined();
+    expect(store.state.modelPolicy?.coordinator?.model).toBe("resolved");
   });
 
   it("keeps project policy separate while sharing device providers", async () => {
@@ -136,7 +184,7 @@ describe("settings invalidation", () => {
     await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
     expect(listProviders).toHaveBeenCalledOnce();
     expect(getModelPolicySettings).toHaveBeenCalledTimes(2);
-    expect(getModelPolicySettings).toHaveBeenCalledWith(undefined, true);
+    expect(getModelPolicySettings).toHaveBeenCalledWith(undefined, true, { bypassSharedRead: true });
 
     scheduler.cancel();
     vi.useRealTimers();
@@ -276,7 +324,7 @@ describe("setModelPolicy", () => {
         ],
       },
     };
-    settingsStore.actions.setModelPolicy(withTwoWorkers);
+    settingsStore.actions.setModelPolicy(withTwoWorkers, undefined);
     expect(settingsStore.state.modelPolicy?.agent_pool.models).toHaveLength(2);
 
     const withOneWorker: ModelPolicy = {
@@ -287,7 +335,7 @@ describe("setModelPolicy", () => {
         models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
       },
     };
-    settingsStore.actions.setModelPolicy(withOneWorker);
+    settingsStore.actions.setModelPolicy(withOneWorker, undefined);
 
     expect(settingsStore.state.modelPolicy?.lite).toEqual({
       provider_id: "ollama",
@@ -314,7 +362,7 @@ describe("effective limits invalidation", () => {
       await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
       expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(5000000000);
       expect(store.state.effectiveLimits).toMatchObject({ projectId: "project-a", limits: { session_spend_ceiling_nano_usd: 1240000000 } });
-      expect(getLimitsSettings).toHaveBeenCalledWith("project-a");
+      expect(getLimitsSettings).toHaveBeenCalledWith("project-a", { bypassSharedRead: true });
       scheduler.cancel();
     } finally { vi.useRealTimers(); }
   });
@@ -343,8 +391,105 @@ describe("effective limits invalidation", () => {
     const store = createSettingsStore();
     const getLimitsSettings = vi.fn(async () => limitsFixture({ scope: "global" }));
     await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), [], ["limits"]);
-    expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith();
+    expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith(undefined, { bypassSharedRead: true });
     expect(store.state.effectiveLimits).toBeUndefined();
+  });
+
+  it("observes fresh settings across real client layers when store-driven pre-mutation loads complete late", async () => {
+    vi.useFakeTimers();
+    try {
+      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "settings-token" };
+      const client = createLycaonClient(connection);
+      const store = createSettingsStore();
+      const otherStore = createSettingsStore();
+      store.actions.setEffectiveLimits("project-a", limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 50 }));
+
+      let resolvePanel!: (res: Response) => void;
+      let resolveEffective!: (res: Response) => void;
+      let globalCalls = 0;
+      let effectiveCalls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("project_id=project-a")) {
+          effectiveCalls += 1;
+          if (effectiveCalls === 1) return new Promise<Response>((resolve) => { resolveEffective = resolve; });
+          return new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 200 })), { status: 200 });
+        }
+        globalCalls += 1;
+        if (globalCalls === 1) return new Promise<Response>((resolve) => { resolvePanel = resolve; });
+        return new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 250 })), { status: 200 });
+      }));
+
+      // Drive pre-mutation reads through actual store writers (panel load on store + otherStore, effective refresh on store).
+      const pendingPanel = loadSettingsPanel(store, client, [], "budgets");
+      const pendingOtherPanel = loadSettingsPanel(otherStore, client, [], "budgets");
+      await Promise.resolve();
+      // Ordinary same-generation panel loads share one transport fetch.
+      expect(globalCalls).toBe(1);
+
+      const pendingEffective = refreshSettingsSlices(store, client, [], ["limits"]);
+      await Promise.resolve();
+      expect(effectiveCalls).toBe(1);
+
+      // Post-mutation invalidation fires while both pre-mutation store loads are still in flight.
+      const scheduler = createSettingsInvalidationScheduler(store, () => client, () => [], () => undefined);
+      scheduler.schedule(["limits"]);
+      await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
+
+      // Effective limits immediately bypassed client-impl getFlights and installed fresh 200.
+      expect(effectiveCalls).toBe(2);
+      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
+
+      // Deliver stale pre-mutation responses AFTER invalidation: late completions must not install/overwrite fresh state.
+      resolveEffective(new Response(JSON.stringify(limitsFixture({ scope: "project", session_spend_ceiling_nano_usd: 100 })), { status: 200 }));
+      resolvePanel(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 150 })), { status: 200 }));
+      await Promise.all([pendingPanel, pendingOtherPanel, pendingEffective]);
+
+      expect(globalCalls).toBe(2);
+      expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(250);
+      expect(store.state.effectiveLimits?.limits.session_spend_ceiling_nano_usd).toBe(200);
+      scheduler.cancel();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("bypasses shared HTTP reads across separate clients while the first client's panel read is still in flight", async () => {
+    try {
+      const connection = { baseUrl: "http://127.0.0.1:8787", apiToken: "settings-token" };
+      const clientA = createLycaonClient(connection);
+      const clientB = createLycaonClient(connection);
+      const storeA = createSettingsStore();
+      const storeB = createSettingsStore();
+
+      let resolveA!: (res: Response) => void;
+      let calls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) return new Promise<Response>((resolve) => { resolveA = resolve; });
+        return new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 300 })), { status: 200 });
+      }));
+
+      // Client A starts an actual store panel load, populating http.ts sharedReads (not yet evicted).
+      const pendingA = loadSettingsPanel(storeA, clientA, [], "budgets");
+      await Promise.resolve();
+      expect(calls).toBe(1);
+
+      // While Client A's original shared read is STILL in flight, Client B refreshes after invalidation.
+      await refreshSettingsSlices(storeB, clientB, [], ["limits"]);
+      expect(calls).toBe(2);
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(300);
+
+      // Resolving Client A's stale read afterwards leaves storeB untouched.
+      resolveA(new Response(JSON.stringify(limitsFixture({ scope: "global", session_spend_ceiling_nano_usd: 100 })), { status: 200 }));
+      await pendingA;
+      expect(storeB.state.limits?.session_spend_ceiling_nano_usd).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -359,10 +504,10 @@ describe("effective model policy", () => {
     const store = createSettingsStore();
     const overlay = policy("");
     const effective = policy("included");
-    store.actions.setModelPolicy(overlay, effective);
+    store.actions.setModelPolicy(overlay, undefined, effective);
     expect(store.state.modelPolicy).toEqual(overlay);
     expect(store.state.effectiveModelPolicy).toEqual(effective);
-    store.actions.setModelPolicy(policy("external"));
+    store.actions.setModelPolicy(policy("external"), undefined);
     expect(store.state.effectiveModelPolicy).toBeUndefined();
     expect(store.state.modelPolicy).toEqual(policy("external"));
   });

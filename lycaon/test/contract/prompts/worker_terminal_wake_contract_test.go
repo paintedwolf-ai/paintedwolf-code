@@ -27,8 +27,8 @@ type wakeCounter struct {
 	closureArm atomic.Int32
 }
 
-func (w *wakeCounter) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true
+func (w *wakeCounter) ReadTask(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true, nil
 }
 func (*wakeCounter) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
 	return r.Status, nil
@@ -132,7 +132,7 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	testutil.FailErr(t, "create parent", err)
 	services := worker.NewSQLServices(sqlDB, 3)
 	queue := services.Queue
-	log := outcomeLog{events: make(chan outcomeEvent, 3)}
+	log := outcomeLog{events: make(chan outcomeEvent, 16)}
 	cfg := worker.DefaultWorkersConfig()
 	poller := worker.NewLocalWorkerPoller(queue, services.Tasks, terminalExecutor{}, cfg, log)
 
@@ -151,17 +151,52 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(runCtx) }()
+
 	got := map[string]outcomeEvent{}
+	var runErr error
+	stoppedEarly := false
 	for len(got) < len(want) {
-		ev := <-log.events
-		if _, dup := got[ev.jobID]; dup {
-			t.Fatalf("outcome for %s published twice", ev.jobID)
+		select {
+		case ev := <-log.events:
+			if _, dup := got[ev.jobID]; dup {
+				stop()
+				<-done
+				t.Fatalf("outcome for %s published twice", ev.jobID)
+			}
+			got[ev.jobID] = ev
+		case runErr = <-done:
+			stoppedEarly = true
 		}
-		got[ev.jobID] = ev
+		if stoppedEarly {
+			break
+		}
 	}
 	stop()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("poller stopped with %v", err)
+	if !stoppedEarly {
+		runErr = <-done
+	}
+	// Drain any remaining events published before Run exited so duplicate
+	// deliveries of the final outcome are never missed.
+	for {
+		select {
+		case ev := <-log.events:
+			if _, dup := got[ev.jobID]; dup {
+				t.Fatalf("outcome for %s published twice", ev.jobID)
+			}
+			got[ev.jobID] = ev
+		default:
+			goto drained
+		}
+	}
+drained:
+	if stoppedEarly {
+		t.Fatalf("poller exited early with %v after %d/%d outcomes", runErr, len(got), len(want))
+	}
+	if !errors.Is(runErr, context.Canceled) {
+		t.Fatalf("poller stopped with %v", runErr)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("observed %d outcomes, want %d (%+v)", len(got), len(want), got)
 	}
 	for id, w := range want {
 		if got[id] != w {

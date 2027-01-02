@@ -9,6 +9,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from portable_command.harness import resolve_case, run_case
+from portable_command.reporting import classify_case_disposition
 from portable_command.suite_runner import probe_command_envelope, run_suite
 
 
@@ -61,16 +62,33 @@ def main(argv=None, *, runner=run_case, suite_runner=run_suite, envelope_prober=
     target = args.case or args.replay
     case = resolve_case(target)
     result = runner(case, args.out, export_dir=args.export, **extra)
+    audit = result.get('audit') or {}
+    used_sibling = any(
+        isinstance(tb, dict) and tb.get('envelope_mode') == 'sibling_update_progress'
+        for tb in (audit.get('turn_batches') or ())
+    )
+    case_rec = {
+        'qualification': result['grade']['qualification'],
+        'passed': result['grade']['passed'],
+        'observation_gaps': list(audit.get('observation_gaps', [])),
+        'attempt': 'measured',
+    }
+    if used_sibling:
+        case_rec['envelope_mode'] = 'sibling_update_progress'
+        case_rec['native_envelope_qualified'] = False
+    disposition = classify_case_disposition(case_rec, engine_provenance=result.get('engine_provenance'))
     summary = {
         'mode': 'replay' if args.replay else 'run',
         'case_id': result['case_id'],
         'session_id': result['session_id'],
         'qualification': result['grade']['qualification'],
+        'disposition': disposition['disposition'],
+        'qualified_pass': disposition['qualified_pass'],
         'passed': result['grade']['passed'],
         'dimensions': result['grade']['dimensions'],
     }
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if result['grade']['passed'] else 1
+    return 0 if disposition['qualified_pass'] else 1
 
 
 if __name__ == '__main__':

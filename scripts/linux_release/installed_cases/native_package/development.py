@@ -133,7 +133,11 @@ def native_store_facts(store_path: str, observed: dict) -> bool:
     if observed.get("store_exit_code") != 0 or not isinstance(rows, dict):
         return False
     entry = rows.get(store_path)
-    return isinstance(entry, dict) and isinstance(entry.get("narHash"), str) and entry["narHash"].startswith("sha256-")
+    nar_hash = entry.get("narHash") if isinstance(entry, dict) else None
+    if not isinstance(nar_hash, str) or not nar_hash.startswith("sha256-"):
+        return False
+    digest_value = nar_hash.removeprefix("sha256-")
+    return bool(digest_value) and all(ch.isalnum() or ch in "+/=" for ch in digest_value)
 
 
 def _host_pid_namespace() -> int:

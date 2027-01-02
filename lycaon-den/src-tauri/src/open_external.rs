@@ -176,6 +176,34 @@ fn spawn_preset_editor(preset: &str, path: &str, line: &str) -> Result<(), Prese
     spawn_preset_editor_entry(entry, preset, path, line).map_err(PresetEditorError::LaunchFailed)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn launch_windows_editor_with<F>(
+    entry: &crate::detect_editors::catalog::EditorCatalogEntry,
+    local_app_data: Option<&str>,
+    probe: &impl crate::detect_editors::EditorProbe,
+    mut spawn: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
+    let targets = crate::detect_editors::windows_editor_targets_with(entry, local_app_data, probe);
+    if targets.is_empty() {
+        return Err(format!("no {} installation found", entry.display_name));
+    }
+    let mut last_err = None;
+    for target in targets {
+        let program = match &target {
+            crate::detect_editors::WindowsEditorTarget::Cli(cli) => *cli,
+            crate::detect_editors::WindowsEditorTarget::Executable(path) => path.as_str(),
+        };
+        match spawn(program) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| format!("no {} installation found", entry.display_name)))
+}
+
 #[allow(unused_variables)]
 fn spawn_preset_editor_entry(
     entry: &crate::detect_editors::catalog::EditorCatalogEntry,
@@ -194,15 +222,13 @@ fn spawn_preset_editor_entry(
 
     #[cfg(target_os = "windows")]
     {
-        for cli in entry.windows_clis {
-            if spawn_argv_owned(cli, &cli_args).is_ok() {
-                return Ok(());
-            }
-        }
-        return Err(format!(
-            "no {} command-line tool found on PATH",
-            entry.display_name
-        ));
+        let local = std::env::var("LOCALAPPDATA").ok();
+        launch_windows_editor_with(
+            entry,
+            local.as_deref(),
+            &crate::detect_editors::SystemProbe,
+            |program| spawn_argv_owned(program, &cli_args),
+        )
     }
     #[cfg(target_os = "macos")]
     {
@@ -442,5 +468,122 @@ mod tests {
         {
             assert!(spawn_safari("https://example.com").is_err());
         }
+    }
+
+    struct StaticEditorProbe<'a> {
+        paths: &'a [&'a str],
+        clis: &'a [&'a str],
+    }
+
+    impl crate::detect_editors::EditorProbe for StaticEditorProbe<'_> {
+        fn path_exists(&self, path: &str) -> bool {
+            self.paths.contains(&path)
+        }
+        fn cli_on_path(&self, cli: &str) -> bool {
+            self.clis.contains(&cli)
+        }
+    }
+
+    #[test]
+    fn windows_editor_launch_uses_local_app_data_install_when_off_path() {
+        let cursor = crate::detect_editors::catalog::catalog()
+            .iter()
+            .find(|entry| entry.id == "cursor")
+            .expect("cursor catalog entry");
+        let installed = format!(
+            "C:\\Users\\chris\\AppData\\Local\\Programs\\{}",
+            cursor.windows_install_rel
+        );
+        let probe = StaticEditorProbe {
+            paths: &[installed.as_str()],
+            clis: &[],
+        };
+        let mut attempted = Vec::new();
+        launch_windows_editor_with(
+            cursor,
+            Some("C:\\Users\\chris\\AppData\\Local"),
+            &probe,
+            |program| {
+                attempted.push(program.to_string());
+                Ok(())
+            },
+        )
+        .expect("cursor install under LOCALAPPDATA should launch");
+        assert_eq!(attempted, vec![installed]);
+    }
+
+    #[test]
+    fn windows_editor_launch_falls_back_to_installed_exe_when_path_cli_fails() {
+        let cursor = crate::detect_editors::catalog::catalog()
+            .iter()
+            .find(|entry| entry.id == "cursor")
+            .expect("cursor catalog entry");
+        let installed = format!(
+            "C:\\Users\\chris\\AppData\\Local\\Programs\\{}",
+            cursor.windows_install_rel
+        );
+        let probe = StaticEditorProbe {
+            paths: &[installed.as_str()],
+            clis: &["cursor.cmd"],
+        };
+        let mut attempted = Vec::new();
+        launch_windows_editor_with(
+            cursor,
+            Some("C:\\Users\\chris\\AppData\\Local"),
+            &probe,
+            |program| {
+                attempted.push(program.to_string());
+                if program == "cursor.cmd" {
+                    Err("cursor.cmd failed to start".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .expect("launch should fall back to Cursor.exe when cursor.cmd fails");
+        assert_eq!(attempted, vec!["cursor.cmd".to_string(), installed]);
+    }
+
+    #[test]
+    fn windows_editor_launch_prefers_path_cli_and_reports_missing_install() {
+        let cursor = crate::detect_editors::catalog::catalog()
+            .iter()
+            .find(|entry| entry.id == "cursor")
+            .expect("cursor catalog entry");
+        let installed = format!(
+            "C:\\Users\\chris\\AppData\\Local\\Programs\\{}",
+            cursor.windows_install_rel
+        );
+        let cli = cursor.windows_clis.first().expect("cursor windows cli");
+        let on_path = StaticEditorProbe {
+            paths: &[installed.as_str()],
+            clis: &[cli],
+        };
+        let mut attempted = Vec::new();
+        launch_windows_editor_with(
+            cursor,
+            Some("C:\\Users\\chris\\AppData\\Local"),
+            &on_path,
+            |program| {
+                attempted.push(program.to_string());
+                Ok(())
+            },
+        )
+        .expect("PATH cli should launch");
+        assert_eq!(attempted, vec![cli.to_string()]);
+
+        let missing = StaticEditorProbe {
+            paths: &[],
+            clis: &[],
+        };
+        assert!(
+            launch_windows_editor_with(
+                cursor,
+                Some("C:\\Users\\chris\\AppData\\Local"),
+                &missing,
+                |_| Ok(()),
+            )
+            .is_err()
+        );
     }
 }

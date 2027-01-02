@@ -340,7 +340,7 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 	if len(excludeDirs) > 0 {
 		excluded := make([]string, 0, len(excludeDirs))
 		for _, dir := range excludeDirs {
-			dir = strings.Trim(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/")
+			dir = strings.Trim(filepath.ToSlash(strings.TrimSpace(dir)), "/")
 			if dir != "" {
 				excluded = append(excluded, dir)
 			}

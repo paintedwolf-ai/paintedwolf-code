@@ -124,6 +124,35 @@ func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
 					if draft := drafts.Snapshot(sess.ID); draft.Hold || draft.Sending || len(draft.QueueItems) > 0 {
 						t.Errorf("the draft is %+v, want it empty and free", draft)
 					}
+
+					msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
+					testutil.FailErr(t, "read stored transcript", err)
+					var userMsgs []api.Message
+					for _, msg := range msgs {
+						if msg.Role == api.MessageRoleUser && msg.Kind == "" {
+							userMsgs = append(userMsgs, msg)
+						}
+					}
+					if len(userMsgs) != 3 || userMsgs[0].Content != "/plan split the parser" || userMsgs[1].Content != exit || userMsgs[2].Content != next {
+						t.Fatalf("stored user requests = %+v, want [/plan split the parser, %s, %s]", userMsgs, exit, next)
+					}
+					// The next request opens the chat's ambient workflow.
+					exited := userMsgs[1].WorkflowRunID
+					if exited == "" || userMsgs[0].WorkflowRunID != exited || userMsgs[2].WorkflowRunID == exited {
+						t.Errorf("requests ran in workflows %q, %q and %q, want the first two in one and the next request outside it", userMsgs[0].WorkflowRunID, exited, userMsgs[2].WorkflowRunID)
+					}
+					switch name {
+					case "a file":
+						parts := userMsgs[2].ContentParts
+						if len(parts) != 2 || parts[0].Content != next || parts[0].Origin != api.MessageOriginUser || parts[1].Content != "attached" || parts[1].Origin != api.MessageOriginAttachment {
+							t.Errorf("next request content parts = %+v, want [%q (user), %q (attachment)]", parts, next, "attached")
+						}
+					case "a place":
+						sc := userMsgs[2].SourceContext
+						if sc == nil || len(sc.Locations) != 1 || sc.Locations[0].ProjectID != sess.ProjectID || sc.Locations[0].RootID == "" || sc.Locations[0].Path != "main.go" || sc.Locations[0].EntryKind != api.NavigationEntryKindFile {
+							t.Errorf("next request source context = %+v, want main.go in project %s", sc, sess.ProjectID)
+						}
+					}
 				})
 			}
 		}

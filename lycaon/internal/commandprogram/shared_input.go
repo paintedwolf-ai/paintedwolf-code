@@ -6,10 +6,17 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+const closeScopeWait = 50 * time.Millisecond
+
+type readDeadliner interface {
+	SetReadDeadline(time.Time) error
+}
 
 // OSFileInput is a scope-held input that can materialize a shared OS pipe read
 // descriptor for external processes launched within that scope.
@@ -212,9 +219,12 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 		}()
 		var buf [32 << 10]byte
 		for {
-			if copyCtx.Err() != nil {
+			s.mu.Lock()
+			if s.closed || copyCtx.Err() != nil {
+				s.mu.Unlock()
 				return
 			}
+			s.mu.Unlock()
 			n, rerr := readContext(copyCtx, src, buf[:])
 			if n > 0 {
 				if _, werr := writeAll(w, buf[:n]); werr != nil {
@@ -246,8 +256,10 @@ func (s *sharedInput) sourceErr() error {
 
 // closeScope ends the scope's input: cancels any copier, closes both ends of
 // the OS pipe (waking any blocked write even if a surviving descendant holds
-// the read end open), and closes the underlying source only once no active
-// reader remains. It never waits on a silent producer.
+// the read end open), wakes a blocked source read via deadline when supported,
+// and waits briefly for the copier to finish and close the source. Only a
+// source whose blocked read cannot be woken by context cancellation or read
+// deadline is left to close when its read later returns.
 func (s *sharedInput) closeScope() error {
 	s.mu.Lock()
 	if s.closed {
@@ -258,6 +270,7 @@ func (s *sharedInput) closeScope() error {
 	osRead := s.osRead
 	cancel := s.cancel
 	copierDone := s.copierDone
+	src := s.src
 	closeNow := s.activeReads == 0 && !s.srcClosed
 	var closeSrc func() error
 	if closeNow {
@@ -281,7 +294,17 @@ func (s *sharedInput) closeScope() error {
 		return err
 	}
 	if copierDone != nil {
-		<-copierDone
+		if d, ok := src.(readDeadliner); ok {
+			_ = d.SetReadDeadline(time.Unix(1, 0))
+		}
+		timer := time.NewTimer(closeScopeWait)
+		select {
+		case <-copierDone:
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
+		}
 	}
 	s.mu.Lock()
 	srcErr := s.srcCloseErr

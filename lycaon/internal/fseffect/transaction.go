@@ -100,7 +100,7 @@ func (r RemoveRequest) validate() error {
 			return nil
 		}
 	case RemoveLink:
-		if r.BeforeCommit == nil && r.LinkSHA256 != "" {
+		if r.LinkSHA256 != "" {
 			return nil
 		}
 	}
@@ -108,7 +108,7 @@ func (r RemoveRequest) validate() error {
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
-// BeforeCommit verifies the selected regular file.
+// BeforeCommit verifies the selected regular file or, after its text, the link.
 type RemoveRequest struct {
 	Kind RemovalKind
 	Location
@@ -127,7 +127,7 @@ type LinkRequest struct {
 }
 
 // Link creates or atomically replaces a symbolic link through a held parent.
-func Link(req LinkRequest) error { return platformLink(req) }
+func Link(req LinkRequest) (PublicationState, error) { return platformLink(req) }
 
 // ModeUpdateRequest describes a guarded permission change on one held entry.
 

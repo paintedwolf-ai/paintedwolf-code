@@ -48,7 +48,8 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 			gate.PostureBalanced, hoststate.TempScratchOnly, hoststate.MCPNone,
 			2, 0, 1, 1, 0, 0, 0,
 		), i)
-		if cRep, cErr := executeFuzzRecipientCase(t.Context(), env, cSeed, t.TempDir()); cErr != nil || !cRep.PropertyExecuted {
+		cRep, cErr := executeFuzzRecipientCase(t.Context(), env, cSeed, t.TempDir())
+		if cErr != nil || !cRep.PropertyExecuted {
 			t.Errorf("coordinator %s: rep=%+v err=%v", r.Qualified(), cRep, cErr)
 		}
 		wSeed := withItemSel16(encodeWorkerFuzzBytes(
@@ -56,8 +57,55 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 			hoststate.BranchIsolatedWorker, hoststate.WorkerLoadingAllLoaded,
 			2, 0, 0, 0, 0,
 		), i)
-		if wRep, wErr := executeFuzzRecipientCase(t.Context(), env, wSeed, t.TempDir()); wErr != nil || !wRep.PropertyExecuted {
+		wRep, wErr := executeFuzzRecipientCase(t.Context(), env, wSeed, t.TempDir())
+		if wErr != nil || !wRep.PropertyExecuted {
 			t.Errorf("worker %s: rep=%+v err=%v", r.Qualified(), wRep, wErr)
+		}
+		wantContrib := "oar:tool.rejected:" + r.Qualified()
+		matched := func(rep FuzzCaseReport) bool {
+			return rep.OAROutcome == "matched_selected_rule" && rep.MatchedContribution == wantContrib
+		}
+		wantsCoord := len(r.Audience) == 0 || slices.Contains(r.Audience, "coordinator")
+		wantsWorker := len(r.Audience) == 0 || slices.Contains(r.Audience, "worker")
+		coordMatched := matched(cRep)
+		if wantsCoord && !coordMatched {
+			for _, extra := range []struct {
+				surfaceID string
+				loading   hoststate.LoadingMode
+			}{
+				{"implement_overlay_promote", hoststate.LoadingAllLoaded},
+				{"recon_reconcile", hoststate.LoadingFloorOnly},
+				{"workflow_compose", hoststate.LoadingFloorOnly},
+			} {
+				extraSeed := withItemSel16(encodeCoordinatorFuzzBytes(
+					t, d, "stock", api.SessionPostureBuild, api.SessionModeAgent, extra.surfaceID,
+					hoststate.RootsSingleGit, extra.loading, hoststate.WorkflowActivePhase,
+					gate.PostureBalanced, hoststate.TempScratchOnly, hoststate.MCPNone,
+					2, 0, 1, 1, 0, 0, 0,
+				), i)
+				eRep, eErr := executeFuzzRecipientCase(t.Context(), env, extraSeed, t.TempDir())
+				if eErr != nil || !eRep.PropertyExecuted {
+					t.Errorf("coordinator(%s) %s: rep=%+v err=%v", extra.surfaceID, r.Qualified(), eRep, eErr)
+					continue
+				}
+				if matched(eRep) {
+					coordMatched = true
+					break
+				}
+			}
+		}
+		workerMatched := matched(wRep)
+		if wantsCoord && !coordMatched && cRep.OAROutcome != "tool_unavailable" {
+			t.Errorf("coordinator-applicable rule %s did not match coordinator (%s, %s) or fallback coordinator surfaces",
+				r.Qualified(), cRep.OAROutcome, cRep.MatchedContribution)
+		}
+		if wantsWorker && !workerMatched && wRep.OAROutcome != "tool_unavailable" {
+			t.Errorf("worker-applicable rule %s did not match worker (%s, %s)",
+				r.Qualified(), wRep.OAROutcome, wRep.MatchedContribution)
+		}
+		if !coordMatched && !workerMatched {
+			t.Errorf("rule %s matched neither coordinator (%s, %s) nor worker (%s, %s) nor fallback coordinator surfaces",
+				r.Qualified(), cRep.OAROutcome, cRep.MatchedContribution, wRep.OAROutcome, wRep.MatchedContribution)
 		}
 	}
 

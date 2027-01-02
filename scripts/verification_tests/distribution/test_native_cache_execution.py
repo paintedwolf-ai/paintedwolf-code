@@ -216,3 +216,52 @@ target.mkdir(parents=True, exist_ok=True)
             (asset_dir / metal.name).write_bytes(b"different release kernels")
             with self.assertRaisesRegex(ValueError, "did not match"):
                 decide_sidecar.check(asset_dir, key, "mlx")
+
+    def test_decide_test_stops_before_cargo_on_feature_selector_failure_and_allows_empty_features(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = Path(__file__).resolve().parents[2]
+            scripts = root / "scripts"
+            (scripts / "toolchain").mkdir(parents=True)
+            for name in ("artifact-paths.sh", "artifact_paths.py"):
+                shutil.copyfile(source / name, scripts / name)
+            shutil.copytree(source / "toolchain", scripts / "toolchain", dirs_exist_ok=True)
+            floor = root / "lycaon/internal/platformfloor/macos_floor.txt"
+            floor.parent.mkdir(parents=True)
+            floor.write_text("14.0\n")
+            tools = root / "tools"
+            tools.mkdir()
+            cargo = tools / "cargo"
+            cargo.write_text('''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["NATIVE_CALLS"], "a") as output:
+    output.write(json.dumps(sys.argv[1:]) + "\\n")
+''')
+            cargo.chmod(0o755)
+            calls = root / "calls"
+            env = {
+                **os.environ,
+                "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                "PW_COMPILER_CACHE_DIR": str(root / "compiler"),
+                "PW_ARTIFACT_ROOT": str(root / "artifacts"),
+                "NATIVE_CALLS": str(calls),
+            }
+
+            (scripts / "decide-features.sh").write_text("#!/bin/bash\necho selector failed >&2\nexit 42\n")
+            failed = subprocess.run(
+                ["bash", str(scripts / "toolchain/decide-test.sh"), "--no-run"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(failed.returncode, 42, failed.stderr)
+            self.assertFalse(calls.exists(), "cargo must not run when decide-features.sh fails")
+
+            (scripts / "decide-features.sh").write_text("#!/bin/bash\nexit 0\n")
+            empty = subprocess.run(
+                ["bash", str(scripts / "toolchain/decide-test.sh"), "--no-run"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(empty.returncode, 0, empty.stderr)
+            recorded = [json.loads(line) for line in calls.read_text().splitlines()]
+            self.assertEqual(len(recorded), 1)
+            self.assertIn("--no-run", recorded[0])
+            self.assertNotIn("--features", recorded[0])

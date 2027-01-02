@@ -3,9 +3,9 @@ package search
 import (
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -222,12 +222,7 @@ func truncateSnippet(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	// Preserve a valid UTF-8 boundary.
-	cut := max
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
+	return runeclamp.CutBytes(s, max)
 }
 
 func markRowsUntrusted(rows []IndexRow, toolName string) []IndexRow {

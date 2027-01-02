@@ -742,11 +742,15 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                         observation_channel = "app_copy_readback"
 
                 observations["composer_text_length"] = len(observed_text)
-                observations["primary_marker_observed"] = primary_matched
+                primary_count = observed_text.count(primary_marker)
+                observations["primary_marker_count"] = primary_count
+                observations["primary_marker_observed"] = primary_matched and primary_count == 1
                 observations["observation_channel"] = observation_channel
                 observations["clipboard_marker_leaked_into_composer"] = clip_marker in observed_text
                 if not primary_matched:
                     raise CaseFailed("installed app composer did not paste X11 PRIMARY selection on middle-click")
+                if primary_count != 1:
+                    raise CaseFailed(f"installed app composer pasted X11 PRIMARY selection {primary_count} times instead of once")
                 if clip_marker in observed_text:
                     raise CaseFailed("middle-click pasted CLIPBOARD marker instead of isolated PRIMARY selection")
 

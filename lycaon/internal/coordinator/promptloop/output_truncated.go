@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,12 +55,14 @@ func emptyOrTruncatedCompletionError(
 	finishReason := ""
 	var usage modelcall.TokenUsage
 	var calls []api.ToolCall
+	var diags map[string]toolcontract.ToolCallArgsDiagnostic
 	if completion != nil {
 		finishReason = completion.FinishReason
 		usage = completion.Usage
 		calls = completion.ToolCalls
+		diags = completion.ToolArgsDiagnostics
 	}
-	return modelcall.EmptyOrTruncatedOutputError(providerID, model, finishReason, false, finishReason != "", usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), calls)
+	return modelcall.EmptyOrTruncatedOutputError(providerID, model, finishReason, false, finishReason != "", usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), calls, diags)
 }
 
 func handleStreamCollectError(
@@ -101,7 +104,7 @@ func truncatedCompletionFault(
 		return nil
 	}
 	l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
-	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
+	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls, completion.ToolArgsDiagnostics)
 	if len(completion.ToolCalls) > 0 && !truncated.ToolCallTruncated {
 		// Some services finalize an open argument as a parsed call on a length stop.
 		// There is no wire proof of its closure or of which call was incomplete.

@@ -24,12 +24,13 @@ When rendering isolated SVG icons or compact chrome components, avoid full deskt
 - **Search bar / Command palette**: use `viewport: { width: 640, height: 320 }`.
 - **Window header / Dock**: use `viewport: { width: 500, height: 180 }`.
 
-Always supply `handle: "<name>"` so the rendered canvas is preserved in session memory for rapid patching.
+Always supply `handle: "<name>"` so the rendered canvas is preserved in session memory for rapid patching. Set raster resolution on `render_view` via `viewport.scale` (for example `2.0` for 2× pixel inspection).
 
 ```json
 {
-  "markup": "<div class=\"kit-surface\" style=\"padding:16px; display:inline-flex\">...</div>",
-  "viewport": { "width": 320, "height": 200 },
+  "mime": "html",
+  "markup": "<div class=\"kit-surface\" style=\"padding:16px; display:inline-flex; align-items:center; gap:8px\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/></svg><span>Search commands…</span></div>",
+  "viewport": { "width": 320, "height": 200, "scale": 2.0 },
   "theme": "dark",
   "handle": "cmd-palette-chrome"
 }
@@ -39,12 +40,11 @@ Always supply `handle: "<name>"` so the rendered canvas is preserved in session 
 
 ### Step 2: Inspect raster output with `view_image`
 
-Call `view_image` directly on the session handle returned by `render_view`:
+Call `view_image` directly on the session handle returned by `render_view` (raster scale was already applied by `render_view` via `viewport.scale`, not on the cached handle view):
 
 ```json
 {
-  "handle": "cmd-palette-chrome",
-  "scale": 2.0
+  "handle": "cmd-palette-chrome"
 }
 ```
 

@@ -47,8 +47,11 @@ var systemDylibPrefixes = []string{
 // buildPathPrefix starts an absolute local source path.
 const buildPathPrefix = "/Users/"
 
-// goSourceSuffix distinguishes source paths from embedded content.
-const goSourceSuffix = ".go"
+// Source file suffixes distinguishing leaked build paths from embedded content.
+const (
+	goSourceSuffix   = ".go"
+	rustSourceSuffix = ".rs"
+)
 
 // Options configures one audit.
 type Options struct {
@@ -209,7 +212,12 @@ func checkGitengineWeight(appPath string, walkDir func(string, fs.WalkDirFunc) e
 
 	var findings []Finding
 	status := filepath.Join(root, "libexec", "git-core", "git-status")
-	if st, err := os.Lstat(status); err == nil && st.Mode().IsRegular() && st.Size() > 1024*1024 {
+	st, err := os.Lstat(status)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("bundleverify: lstat %s: %w", filepath.Join(engineGitRelPath, "libexec/git-core/git-status"), err)
+		}
+	} else if st.Mode().IsRegular() && st.Size() > 1024*1024 {
 		findings = append(findings, Finding{
 			Code:     CodeGitengineBloated,
 			Severity: SeverityError,
@@ -227,6 +235,8 @@ func checkGitengineWeight(appPath string, walkDir func(string, fs.WalkDirFunc) e
 			Path:     filepath.Join(engineGitRelPath, "libexec/git-core/libclrgc.dylib"),
 			Detail:   map[string]string{"reason": "GCM residue"},
 		})
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("bundleverify: lstat %s: %w", filepath.Join(engineGitRelPath, "libexec/git-core/libclrgc.dylib"), err)
 	}
 
 	var total int64
@@ -351,7 +361,7 @@ func isSystemDylib(path string) bool {
 
 func checkBuildPathLeak(appPath string) []Finding {
 	var findings []Finding
-	for _, rel := range []string{sidecarRelPath, logsCLIRelPath, decideEngineRelPath} {
+	for _, rel := range []string{sidecarRelPath, logsCLIRelPath, documentCoreRelPath, decideEngineRelPath} {
 		data, err := os.ReadFile(filepath.Join(appPath, rel)) // #nosec G304 -- bundle-relative path from closed layout constants
 		if err != nil {
 			// Layout validation reports missing binaries.
@@ -378,11 +388,45 @@ func findBuildPathLeak(data string) (string, bool) {
 		}
 		start := offset + idx
 		candidate := data[start : start+pathRunLen(data[start:])]
-		if strings.HasSuffix(candidate, goSourceSuffix) {
-			return candidate, true
+		if leak, ok := matchSourceFilePath(candidate); ok {
+			return leak, true
 		}
 		offset = start + len(buildPathPrefix)
 	}
+}
+
+// matchSourceFilePath extracts a local source file path from a path-shaped run.
+// Go stores filenames with a terminator, so .go must end the run; Rust string
+// data in .rodata is not NUL-terminated, so .rs may be followed directly by
+// adjacent printable bytes.
+func matchSourceFilePath(candidate string) (string, bool) {
+	if strings.HasSuffix(candidate, goSourceSuffix) &&
+		len(candidate) > len(buildPathPrefix)+len(goSourceSuffix) &&
+		candidate[len(candidate)-len(goSourceSuffix)-1] != '/' {
+		return candidate, true
+	}
+	for search := 0; search < len(candidate); {
+		rel := strings.Index(candidate[search:], rustSourceSuffix)
+		if rel < 0 {
+			break
+		}
+		idx := search + rel
+		end := idx + len(rustSourceSuffix)
+		if idx > len(buildPathPrefix) && candidate[idx-1] != '/' &&
+			!isRstDocumentationPath(candidate, end) &&
+			(end == len(candidate) || (candidate[end] != '/' && candidate[end] != '.')) {
+			return candidate[:end], true
+		}
+		search = end
+	}
+	return "", false
+}
+
+func isRstDocumentationPath(candidate string, end int) bool {
+	if end >= len(candidate) || candidate[end] != 't' {
+		return false
+	}
+	return end+1 == len(candidate) || candidate[end+1] == '/' || candidate[end+1] == '.'
 }
 
 // pathRunLen is the length of the filesystem-path-shaped run at the head of s.

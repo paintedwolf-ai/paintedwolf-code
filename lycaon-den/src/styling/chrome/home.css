@@ -106,30 +106,6 @@
   font-size: var(--text-den-caption);
   color: var(--den-text-muted);
 }
-.peer-view-switcher__item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.peer-view-switcher__item .recent-switcher__row {
-  flex: 1;
-  min-width: 0;
-}
-.peer-view-switcher__close {
-  flex-shrink: 0;
-  border: 0;
-  background: transparent;
-  color: var(--den-text-muted);
-  font: inherit;
-  font-size: var(--text-den-hint);
-  padding: 6px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.peer-view-switcher__close:hover {
-  color: var(--den-text);
-  background: color-mix(in srgb, var(--den-accent-text) 10%, transparent);
-}
 
 /* Cross-project attention uses a quiet accent card. */
 .attention-band {

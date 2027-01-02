@@ -200,12 +200,28 @@ class CachePublicationTests(unittest.TestCase):
         self.store.created["recent.nar.xz"] = dt.datetime.now(dt.timezone.utc)
         garbage = collect(request, dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc), authorize=lambda *args: True, backend_factory=self.factory)
         self.assertEqual(garbage, ["nar/orphan.nar.xz"])
+        self.assertIsNone(self.store.read("nar/orphan.nar.xz"))
+        self.assertIsNotNone(self.store.read("nar/recent.nar.xz"))
         self.assertIsNotNone(self.store.read("nar/content.nar.xz"))
         with self.assertRaises(ValueError):
             self.publish()
         (self.store.root / "nar/content.nar.xz").unlink()
         with self.assertRaises(ValueError):
             collect(request, dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc), authorize=lambda *args: True, backend_factory=self.factory)
+
+    def test_narinfo_reference_alone_protects_its_nar_object_during_gc(self):
+        self.publish()
+        request = self.report["request"]
+        # Remove publication plan and release record so only the narinfo references nar/content.nar.xz.
+        for pattern in ("publication-plans/*", "release-records/**/*"):
+            for path in self.store.root.glob(pattern):
+                if path.is_file():
+                    path.unlink()
+        self.store.put_bytes("nar/orphan.nar.xz", b"orphan")
+        removed = collect(request, dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc),
+                          authorize=lambda *args: True, backend_factory=self.factory)
+        self.assertEqual(removed, ["nar/orphan.nar.xz"])
+        self.assertIsNotNone(self.store.read("nar/content.nar.xz"))
 
     def test_interrupted_plan_roots_objects_before_a_metadata_write_can_finish(self):
         self.store.fail = "nar/content.nar.xz"

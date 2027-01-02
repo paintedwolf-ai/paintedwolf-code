@@ -6,10 +6,20 @@ import (
 )
 
 func TestSourceViewCreateRejectsCrossKindFields(t *testing.T) {
+	// Control: text comparison with explicit before:null and no foreign fields is accepted.
+	validText := `{"kind":"comparison","source":{"kind":"text","path":"a.go","before":null,"after":"text"}}`
+	var accepted SourceViewCreate
+	if err := json.Unmarshal([]byte(validText), &accepted); err != nil {
+		t.Fatalf("expected valid text comparison with explicit before:null to decode: %v", err)
+	}
+	if accepted.Comparison == nil || accepted.Comparison.Source.Text == nil || accepted.Comparison.Source.Text.Before != nil || accepted.Comparison.Source.Text.After == nil || *accepted.Comparison.Source.Text.After != "text" {
+		t.Fatalf("decoded valid text comparison unexpectedly: %+v", accepted)
+	}
+
 	for _, raw := range []string{
 		`{"kind":"tree","source":{"kind":"effect","effect_id":"effect"}}`,
 		`{"kind":"comparison","workspace_id":"workspace"}`,
-		`{"kind":"comparison","source":{"kind":"text","path":"a.go","after":"text","effect_id":"effect"}}`,
+		`{"kind":"comparison","source":{"kind":"text","path":"a.go","before":null,"after":"text","effect_id":"effect"}}`,
 		`{"kind":"comparison","source":{"kind":"unknown"}}`,
 		`{"kind":"unknown"}`,
 	} {

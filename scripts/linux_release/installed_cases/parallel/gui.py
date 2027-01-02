@@ -143,6 +143,19 @@ class AtspiSurface:
             return None
         return sum(1 for child in self._showing(container) if str(child.getRoleName()) == 'list item')
 
+    def items_within(self, name: str) -> list[list[str]]:
+        container = self._container(name)
+        if container is None:
+            return []
+        items: list[list[str]] = []
+        for child in self._showing(container):
+            if str(child.getRoleName()) != 'list item':
+                continue
+            item_labels = [label for node in self._showing(child) if (label := self._label(node, True))]
+            if item_labels:
+                items.append(item_labels)
+        return items
+
 
 def parallel_samples_gui(binding: dict) -> dict:
     """Open a 2,000-file project in the installed app and run the shared workload through its UI."""

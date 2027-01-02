@@ -11,13 +11,29 @@ import (
 // ResolveManifestChain merges extends ancestors into a single effective manifest.
 func ResolveManifestChain(m Manifest, catalog map[string]Manifest) (Manifest, error) {
 	visited := map[string]struct{}{}
-	return resolveManifest(m, catalog, 0, visited)
+	return resolveManifest(m, catalog, 0, visited, true)
 }
 
-func resolveManifest(m Manifest, catalog map[string]Manifest, depth int, visited map[string]struct{}) (Manifest, error) {
+// ResolveManifestChainUnpruned merges extends ancestors without pruning
+// unreachable phases so validation can inspect every declared phase.
+func ResolveManifestChainUnpruned(m Manifest, catalog map[string]Manifest) (Manifest, error) {
+	visited := map[string]struct{}{}
+	return resolveManifest(m, catalog, 0, visited, false)
+}
+
+func resolveManifest(m Manifest, catalog map[string]Manifest, depth int, visited map[string]struct{}, prune bool) (Manifest, error) {
+	finalize := func(in Manifest) Manifest {
+		if prune {
+			return FinalizeManifest(in)
+		}
+		if len(in.PhaseDefs) > 0 {
+			in.Phases = rebuildPhaseOrder(in.PhaseDefs)
+		}
+		return in
+	}
 	ext := strings.TrimSpace(m.Extends)
 	if ext == "" {
-		return FinalizeManifest(m), nil
+		return finalize(m), nil
 	}
 	if depth >= maxExtendsDepth {
 		return Manifest{}, &ExtendsError{
@@ -36,14 +52,18 @@ func resolveManifest(m Manifest, catalog map[string]Manifest, depth int, visited
 		return Manifest{}, &ExtendsError{Kind: ExtendsErrorUnknown, Ref: ext, ManifestID: m.ID, ManifestVersion: m.Version}
 	}
 	visited[ext] = struct{}{}
-	parentResolved, err := resolveManifest(parent, catalog, depth+1, visited)
+	parentResolved, err := resolveManifest(parent, catalog, depth+1, visited, prune)
 	delete(visited, ext)
 	if err != nil {
 		return Manifest{}, err
 	}
 	merged := mergeManifest(parentResolved, m)
 	merged.Extends = ""
-	return FinalizeManifest(merged), nil
+	finalized := finalize(merged)
+	if err := validateTopologyStageBindings(finalized); err != nil {
+		return Manifest{}, err
+	}
+	return finalized, nil
 }
 
 func mergeManifest(parent, child Manifest) Manifest {

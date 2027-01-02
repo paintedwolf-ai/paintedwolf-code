@@ -139,6 +139,17 @@ type Page struct {
 // count and byte budget, always delivering at least one message when unread
 // messages exist so oversized bodies never stall delivery.
 func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
+	return s.openPage(ctx, actor, workerID, generation, limit, maxBytes, true)
+}
+
+// OpenPageFitting opens or replays an undelivered page only when it fits within
+// maxBytes without an oversized single-message exception. When unread messages
+// exist but the first exceeds maxBytes, it leaves the page unopened and sets More.
+func (s *Store) OpenPageFitting(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int) (Page, error) {
+	return s.openPage(ctx, actor, workerID, generation, limit, maxBytes, false)
+}
+
+func (s *Store) openPage(ctx context.Context, actor Actor, workerID string, generation int64, limit, maxBytes int, allowOversized bool) (Page, error) {
 	if err := actor.check(); err != nil {
 		return Page{}, err
 	}
@@ -168,6 +179,7 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 	// missed its round stays undelivered and is reported as not applied.
 	var round sql.NullInt64
 	after := int64(0)
+	deliveryGen := generation
 	if recipient == RoleWorker {
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
@@ -177,8 +189,9 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 			return Page{}, err
 		}
 		round, after = sql.NullInt64{Int64: r.Ordinal, Valid: true}, r.InstructionLastSeq.Int64
+		deliveryGen = workerDeliveryGeneration(r.Ordinal, generation)
 	}
-	key := db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation}
+	key := db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen}
 	state, err := q.GetWorkerMessageDelivery(ctx, key)
 	if err != nil && !db.IsNoRows(err) {
 		return Page{}, err
@@ -194,6 +207,15 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		msgs, more, err := pageMessages(ctx, q, w.ID, recipient, round, state.PageFirstSeq.Int64-1, state.PageLastSeq.Int64)
 		if err != nil {
 			return Page{}, err
+		}
+		if !allowOversized {
+			totalBytes := 0
+			for _, m := range msgs {
+				totalBytes += messageByteLen(m)
+			}
+			if totalBytes > maxBytes {
+				return Page{More: true}, nil
+			}
 		}
 		return Page{ID: state.PageID, Messages: msgs, More: more}, tx.Commit()
 	}
@@ -216,21 +238,30 @@ func (s *Store) OpenPageBounded(ctx context.Context, actor Actor, workerID strin
 		}
 		m := messageFromRow(row)
 		msgBytes := messageByteLen(m)
-		if len(page.Messages) > 0 && usedBytes+msgBytes > maxBytes {
+		if (len(page.Messages) > 0 || !allowOversized) && usedBytes+msgBytes > maxBytes {
 			page.More = true
 			break
 		}
 		page.Messages = append(page.Messages, m)
 		usedBytes += msgBytes
 	}
+	if len(page.Messages) == 0 {
+		return Page{More: page.More}, nil
+	}
 	lastSeq := page.Messages[len(page.Messages)-1].Seq
 	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{
-		WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: page.ID,
+		WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen, PageID: page.ID,
 		PageFirstSeq: nullInt(rows[0].Seq), PageLastSeq: nullInt(lastSeq), UpdatedAt: s.stamp(),
 	}); err != nil {
 		return Page{}, err
 	}
 	return page, tx.Commit()
+}
+
+const workerDeliveryRoundStride int64 = 1 << 32
+
+func workerDeliveryGeneration(roundOrdinal, generation int64) int64 {
+	return roundOrdinal*workerDeliveryRoundStride + generation
 }
 
 func pageMessages(ctx context.Context, q *db.Queries, workerID string, recipient Role, round sql.NullInt64, after, last int64) ([]Message, bool, error) {
@@ -268,18 +299,29 @@ func (s *Store) CommitPage(ctx context.Context, actor Actor, workerID string, ge
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, _, err := loadWorker(ctx, q, actor, workerID)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return err
 	}
+	deliveryGen := generation
+	if sd == sideWorker {
+		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
+		if db.IsNoRows(err) {
+			return ErrPageStale
+		}
+		if err != nil {
+			return err
+		}
+		deliveryGen = workerDeliveryGeneration(r.Ordinal, generation)
+	}
 	n, err := q.CommitWorkerMessagePage(ctx, db.CommitWorkerMessagePageParams{
-		UpdatedAt: s.stamp(), WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: strings.TrimSpace(pageID),
+		UpdatedAt: s.stamp(), WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen, PageID: strings.TrimSpace(pageID),
 	})
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		state, err := q.GetWorkerMessageDelivery(ctx, db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation})
+		state, err := q.GetWorkerMessageDelivery(ctx, db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen})
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}

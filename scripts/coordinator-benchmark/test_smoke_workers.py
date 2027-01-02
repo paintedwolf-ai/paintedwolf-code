@@ -230,38 +230,6 @@ class CompletionWakeTests(unittest.TestCase):
         self.assertEqual(sent['item_ids'], ['item-1'])
         self.assertEqual(sent['reconciliation_token'], tok)
 
-    def test_progress_args_attaches_latest_revision_and_aligned_item_ids(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            config_directory(root).mkdir()
-            with sqlite3.connect(ledger_path(root)) as db:
-                db.execute('CREATE TABLE messages(session_id,ord,tool_result_json)')
-                snapshot = {
-                    'revision': 'a' * 64,
-                    'content': '## Progress\n- [ ] First leg\n- [ ] Second leg\n',
-                    'item_ids': ['item-1', 'item-2'],
-                }
-                result = {
-                    'outcome': 'completed',
-                    'invocation': {'tool': 'update_progress'},
-                    'content': json.dumps({'status': 'updated', 'snapshot': snapshot}),
-                }
-                db.execute('INSERT INTO messages VALUES(?,?,?)', ('sess', 1, json.dumps(result)))
-            app = Mock(directory=root)
-            token = 'b' * 64
-            request = {'messages': [{'role': 'system', 'content': json.dumps({'reconciliation': {'token': token}})}]}
-            updated = smoke_workers.progress_args(
-                app,
-                'sess',
-                {'content': '## Progress\n- [x] First leg\n- [ ] Second leg\n'},
-                request=request,
-            )
-            self.assertEqual(updated['expected_revision'], 'a' * 64)
-            self.assertEqual(updated['item_ids'], ['item-1', 'item-2'])
-            self.assertEqual(updated['reconciliation_token'], token)
-            fresh = smoke_workers.progress_args(app, 'other-sess', {'content': '- [ ] New\n'})
-            self.assertEqual(fresh, {'content': '- [ ] New\n'})
-
 
 class OutcomeControlTests(unittest.TestCase):
     def test_every_control_executes_in_the_pinned_runtime(self):
@@ -275,6 +243,10 @@ class OutcomeControlTests(unittest.TestCase):
             return unittest.TestResult()
 
         case = sorted(test_fixture_contracts.CONTRACTS)[0]
+        expected_count = (
+            unittest.defaultTestLoader.loadTestsFromTestCase(test_focused_outcomes.FocusedOutcomeControls).countTestCases()
+            + 1
+        )
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(smoke, 'artifact_root', return_value=pathlib.Path(temporary)), \
                 patch.object(test_focused_outcomes, 'local_execute'), \
@@ -285,7 +257,9 @@ class OutcomeControlTests(unittest.TestCase):
             self.assertEqual(seen['tempdir'], str(pathlib.Path(temporary) / 'coordinator-oracle-controls'))
         self.assertIs(seen['focused'], execute)
         self.assertIs(seen['fixture'], execute)
-        self.assertEqual(count, seen['cases'])
+        self.assertGreater(expected_count, 1)
+        self.assertEqual(count, expected_count)
+        self.assertEqual(seen['cases'], expected_count)
 
 
 class WorkerDecisionRoutingTests(unittest.TestCase):

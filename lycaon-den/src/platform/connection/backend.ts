@@ -32,6 +32,7 @@ const DEV_PROBE_ATTEMPTS = 10;
 const DEV_PROBE_INTERVAL_MS = 500;
 
 let cachedConnection: BackendConnection | null = null;
+let connectionEpoch = 0;
 
 function mapSidecarInfo(info: SidecarInfo): BackendConnection {
   const connection: BackendConnection = {
@@ -190,10 +191,12 @@ export function getBackendConnection(): BackendConnection | null {
 
 /** Register a known connection without spawning (peer views, tests). */
 export function setBackendConnection(connection: BackendConnection): void {
+  connectionEpoch++;
   cachedConnection = connection;
 }
 
 export function clearBackendConnection(): void {
+  connectionEpoch++;
   cachedConnection = null;
 }
 
@@ -212,12 +215,15 @@ export async function readSidecarInfo(): Promise<BackendConnection | null> {
 /** Kill and respawn sidecar; rotates bearer in bundled path. */
 export async function restartBackend(): Promise<BackendConnection> {
   clearBackendConnection();
+  const attempt = connectionEpoch;
   if (!isTauriRuntime()) {
     return discoverDevBackend();
   }
   const info = await invokeManagedSidecar("restart_sidecar");
   const connection = mapSidecarInfo(info);
-  cachedConnection = connection;
+  if (connectionEpoch === attempt) {
+    cachedConnection = connection;
+  }
   return connection;
 }
 

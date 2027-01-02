@@ -19,6 +19,7 @@ from scripts.linux_release import (
     repository_remote,
     repository_remote as pacman_installation,
 )
+from scripts.linux_release.native_package_records import PACMAN_FIXTURE_CASES
 from scripts.linux_release.r2_objects import ImmutableObjectConflict
 from scripts.linux_release.repository_remote import PacmanCommandFailure
 from scripts.release_storage import s3 as release_s3
@@ -54,8 +55,9 @@ class PacmanRepositoryCliAndSignatureTests(unittest.TestCase):
              patch.object(pacman_repository, "sign"), \
              patch.object(pacman_repository, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
              patch.object(pacman_repository, "run", side_effect=lambda cmd, _h: Path(cmd[cmd.index("--output") + 1]).write_bytes(b"sig")), \
-             patch.object(pacman_repository, "verify"):
+             patch.object(pacman_repository, "verify") as verify_mock:
             pacman_repository.binary_signature(subject, sig_out, self.catalog, self.work / "priv.asc", True)
+        verify_mock.assert_called_once()
         self.assertEqual(sig_out.read_bytes(), b"sig")
 
         dest = self.work / "assembled"
@@ -108,7 +110,12 @@ class PacmanInstallationContractTests(unittest.TestCase):
              patch.object(pacman_installation.subprocess, "run"), \
              patch.object(pacman_installation.subprocess, "check_output", return_value=PACKAGE + "\n"):
             pacman_installation.install(pkg, root, self.work / "cat", PACKAGE)
+            local_conf = (root / "pacman.conf").read_text()
+            self.assertIn("SigLevel = Required DatabaseRequired", local_conf)
+            self.assertIn("LocalFileSigLevel = Required", local_conf)
             pacman_installation.install(pkg, root, self.work / "cat", PACKAGE, self.work / "repo")
+            repo_conf = (root / "pacman.conf").read_text()
+            self.assertIn("SigLevel = Required DatabaseRequired", repo_conf)
         with patch.object(pacman_installation, "selection", return_value=({"fingerprint": "F" * 40}, self.work / "pub.asc")), \
              patch.object(pacman_installation, "keyring", side_effect=lambda *_a: fake_keyring(self.work)), \
              patch.object(pacman_installation, "run"), \
@@ -129,13 +136,34 @@ class PacmanRehearsalContractTests(unittest.TestCase):
     def test_repository_remote_transfers_bundle_and_validates_receipt(self):
         receipt = self.work / "remote-receipt.json"
         remote_dir = "/tmp/paintedwolf-repository-check.AbCd1234"
-        remote_json = json.dumps({"rehearsal": True, "application_qualified": False}).encode()
+        remote_json = json.dumps({
+            "format_version": 1,
+            "rehearsal": True,
+            "application_qualified": False,
+            "cases": [*PACMAN_FIXTURE_CASES],
+            "generations": [{"version": "0.0.1"}],
+        }).encode()
+
+        known_hosts = self.work / "kh"
+        remote_commands: list[str] = []
+        rehearsal_error: list[Exception] = []
+
+        def record_ssh(cmd):
+            self.assertEqual(cmd[0], "ssh")
+            self.assertEqual(cmd[-2], "host.example")
+            options: dict[str, str] = {}
+            for flag, value in zip(cmd, cmd[1:]):
+                if flag == "-o":
+                    # OpenSSH uses the first value given for an option.
+                    options.setdefault(*value.split("=", 1))
+            self.assertEqual(options.get("StrictHostKeyChecking"), "yes")
+            self.assertEqual(options.get("UserKnownHostsFile"), str(known_hosts))
+            remote_commands.append(cmd[-1])
 
         def check_out(cmd, **_kwargs):
-            if "mktemp" in cmd[-1]:
-                return remote_dir + "\n"
-            if cmd[-1].startswith("cat "):
-                return remote_json
+            if cmd[0] == "ssh":
+                record_ssh(cmd)
+                return remote_dir + "\n" if "mktemp" in cmd[-1] else remote_json
             if cmd[:2] == ["git", "status"]:
                 return ""
             return "f" * 40 + "\n"
@@ -143,11 +171,14 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         transferred: list[bytes] = []
 
         def fake_run(cmd, **kwargs):
+            record_ssh(cmd)
             if "tar -xzf -" in cmd[-1] and kwargs.get("stdin") is not None:
                 transferred.append(kwargs["stdin"].read())
+            if "pacman_rehearsal" in cmd[-1] and rehearsal_error:
+                raise rehearsal_error[0]
 
         argv = ["repository_remote", "--receipt", str(receipt), "--ssh-host", "host.example",
-                "--ssh-port", "22", "--ssh-identity", str(self.work / "id"), "--ssh-known-hosts", str(self.work / "kh")]
+                "--ssh-port", "22", "--ssh-identity", str(self.work / "id"), "--ssh-known-hosts", str(known_hosts)]
         with patch.object(sys, "argv", argv), \
              patch.object(repository_remote.subprocess, "check_output", side_effect=check_out), \
              patch.object(repository_remote.subprocess, "run", side_effect=fake_run), \
@@ -155,6 +186,22 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             repository_remote.main()
         self.assertTrue(json.loads(receipt.read_text())["rehearsal"])
         self.assertEqual(len(transferred), 1)
+        rehearsal = (f"cd {remote_dir} && python3 -m scripts.linux_release.pacman_rehearsal"
+                     " fixtures --receipt result.json")
+        cleanup = f"rm -rf -- {remote_dir}"
+        self.assertEqual(remote_commands[2:], [rehearsal, f"cat {remote_dir}/result.json", cleanup])
+
+        # A failed remote rehearsal fails the caller and still removes the remote directory.
+        remote_commands.clear()
+        rehearsal_error.append(subprocess.CalledProcessError(1, "ssh"))
+        with patch.object(sys, "argv", argv), \
+             patch.object(repository_remote.subprocess, "check_output", side_effect=check_out), \
+             patch.object(repository_remote.subprocess, "run", side_effect=fake_run), \
+             patch.object(sys, "stderr", new_callable=StringIO):
+            with self.assertRaises(SystemExit):
+                repository_remote.main()
+        self.assertEqual(remote_commands[2:], [rehearsal, cleanup])
+
         extracted = self.work / "relocated-remote-bundle"
         extracted.mkdir()
         with tarfile.open(fileobj=BytesIO(transferred[0]), mode="r:gz") as archive:
@@ -188,6 +235,37 @@ class PacmanRehearsalContractTests(unittest.TestCase):
              patch.object(sys, "stderr", new_callable=StringIO):
             with self.assertRaises(SystemExit):
                 repository_remote.main()
+
+    def test_rehearsal_preserves_caller_signing_key_env(self):
+        seen_during = []
+
+        def fake_ephemeral(_path):
+            seen_during.append("LINUX_PACKAGE_SIGNING_KEY" in os.environ)
+            raise RuntimeError("stop after env check")
+
+        with patch.dict(os.environ, {"LINUX_PACKAGE_SIGNING_KEY": "caller-key-value"}), \
+             patch.object(pacman_rehearsal, "ephemeral", side_effect=fake_ephemeral):
+            with self.assertRaisesRegex(RuntimeError, "stop after env check"):
+                pacman_rehearsal._rehearse_with_prefix(self.work, None, "release-system-tests/env-check")
+            self.assertEqual(seen_during, [False])
+            self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), "caller-key-value")
+
+    def test_r2_objects_put_s3_passes_operation_key_and_source_file(self):
+        src = self.work / "payload.txt"
+        src.write_text("fixture", encoding="utf-8")
+        commands = []
+
+        def fake_run(cmd, **_kwargs):
+            commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+             patch.object(r2_objects.subprocess, "run", side_effect=fake_run):
+            r2_objects.put("prefix/immutable.pkg", src, mutable=False)
+            r2_objects.put("prefix/current.json", src, mutable=True)
+        self.assertEqual(len(commands), 2)
+        self.assertEqual(commands[0][2:5], ["immutable", "prefix/immutable.pkg", str(src)])
+        self.assertEqual(commands[1][2:5], ["put", "prefix/current.json", str(src)])
 
     def test_pacman_rehearsal_runs_local_and_r2_lifecycle(self):
         with self.assertRaisesRegex(ValueError, "invalid pacman generation"):

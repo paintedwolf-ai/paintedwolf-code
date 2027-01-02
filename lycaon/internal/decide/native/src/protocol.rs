@@ -373,6 +373,8 @@ mod tests {
             "not json\n",
             r#"{"id": 7, "method": "rank", "head": "bogus", "task": "hello", "candidates": ["world"]}"#,
             "\n",
+            r#"{"id": 8, "method": "hello"}"#,
+            "\n",
         );
         let mut out = Vec::new();
         serve(&engine, input.as_bytes(), &mut out).unwrap();
@@ -381,7 +383,11 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
-        assert_eq!(replies.len(), 7);
+        assert_eq!(replies.len(), 8);
+        assert_eq!(
+            replies.iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 0, 7, 8]
+        );
         assert_eq!(replies[0]["id"], 1);
         assert_eq!(replies[0]["engine"]["name"], "Bialy");
         assert_eq!(replies[0]["engine"]["model"], "tiny/model");
@@ -390,14 +396,96 @@ mod tests {
         assert_eq!(replies[1]["id"], 2);
         assert_eq!(replies[1]["answers"]["q"]["type"], "noul");
         assert!(replies[1]["answers"]["q"]["noul"].is_number());
+        assert_eq!(replies[2]["id"], 3);
         assert_eq!(replies[2]["scores"].as_array().unwrap().len(), 2);
+        assert_eq!(replies[3]["id"], 4);
+        assert_eq!(replies[3]["error_code"], "protocol_error");
         assert!(replies[3]["error"].as_str().unwrap().contains("bogus"));
         // A choice with no options is a per-request fault, not a dead engine.
         assert_eq!(replies[4]["id"], 5);
+        assert_eq!(replies[4]["error_code"], "invalid_question");
         assert!(replies[4]["error"].as_str().unwrap().contains("criteria"));
         assert_eq!(replies[5]["id"], 0);
         assert_eq!(replies[5]["error_code"], "unreadable_request");
         assert_eq!(replies[6]["id"], 7);
+        assert_eq!(replies[6]["error_code"], "protocol_error");
         assert!(replies[6]["error"].as_str().unwrap().contains("bogus"));
+        // Engine remains healthy after recoverable per-request faults.
+        assert_eq!(replies[7]["id"], 8);
+        assert_eq!(replies[7]["engine"]["name"], "Bialy");
+    }
+
+    #[test]
+    fn shared_protocol_parity_table_matches_rust_wire_and_exit_codes() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../testdata/protocol-parity.json"))
+                .expect("parse shared protocol-parity.json");
+        assert_eq!(
+            fixture["exit_codes"]["no_capable_device"].as_u64(),
+            Some(u64::from(EXIT_NO_CAPABLE_DEVICE))
+        );
+        assert_eq!(
+            fixture["exit_codes"]["no_gpu"].as_u64(),
+            Some(u64::from(EXIT_NO_GPU))
+        );
+        let exchanges = fixture["exchanges"].as_array().expect("exchanges array");
+        assert!(!exchanges.is_empty());
+        let engine = engine();
+        for ex in exchanges {
+            let name = ex["name"].as_str().expect("exchange name");
+            let req_line = ex["request"].as_str().expect("request line");
+            let want: Value = serde_json::from_str(ex["response"].as_str().expect("response line"))
+                .expect("parse recorded response");
+            let mut out = Vec::new();
+            serve(&engine, format!("{req_line}\n").as_bytes(), &mut out)
+                .unwrap_or_else(|e| panic!("{name}: serve failed: {e}"));
+            let mut got: Value = serde_json::from_str(
+                String::from_utf8(out).expect("utf8 reply").trim(),
+            )
+            .unwrap_or_else(|e| panic!("{name}: parse reply failed: {e}"));
+            // write_tiny_checkpoint initializes random weights per run, so only the
+            // model-computed scalar floats (answers.q.{noul,confidence} and scores[*])
+            // vary; every key, type, length, and deterministic field must match exactly.
+            match name {
+                "decide_noul" => {
+                    let Some(q) = got
+                        .pointer_mut("/answers/q")
+                        .and_then(Value::as_object_mut)
+                    else {
+                        panic!("{name}: missing answers.q object: {got}");
+                    };
+                    for field in ["noul", "confidence"] {
+                        let v = q
+                            .get(field)
+                            .and_then(Value::as_f64)
+                            .unwrap_or_else(|| panic!("{name}: answers.q.{field} not a number: {q:?}"));
+                        assert!(
+                            (0.0..=1.0).contains(&v),
+                            "{name}: answers.q.{field} out of [0,1]: {v}"
+                        );
+                        q.insert(field.to_string(), want["answers"]["q"][field].clone());
+                    }
+                }
+                "rank" => {
+                    let want_scores = want["scores"].as_array().expect("want scores array");
+                    let Some(got_scores) = got
+                        .get_mut("scores")
+                        .and_then(Value::as_array_mut)
+                    else {
+                        panic!("{name}: missing scores array: {got}");
+                    };
+                    assert_eq!(got_scores.len(), want_scores.len(), "{name}: scores len");
+                    for (i, score) in got_scores.iter().enumerate() {
+                        let v = score
+                            .as_f64()
+                            .unwrap_or_else(|| panic!("{name}: scores[{i}] not a number: {score}"));
+                        assert!(v.is_finite(), "{name}: scores[{i}] not finite: {v}");
+                    }
+                    *got_scores = want_scores.clone();
+                }
+                _ => {}
+            }
+            assert_eq!(got, want, "{name}: response mismatch");
+        }
     }
 }

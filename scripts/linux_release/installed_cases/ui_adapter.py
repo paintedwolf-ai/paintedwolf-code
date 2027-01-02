@@ -427,16 +427,36 @@ def select_discovered_model_via_ui(app, label: str, model: str, provider_id: str
     raise ValueError('selected default model did not persist in model-policy.yaml')
 
 
-def remove_provider_via_ui(app, label: str) -> bool:
-    """Remove a fixture provider through ordinary AT-SPI UI controls if present."""
+def remove_provider_via_ui(app, label: str, timeout: float = 10.0) -> bool:
+    """Remove a fixture provider through ordinary AT-SPI UI controls and observe its disappearance."""
+    specific = f'Remove {label}'
     with DesktopUI(app) as ui:
-        for button in (f'Remove {label}', 'Remove provider', 'Delete provider'):
+        clicked: str | None = None
+        for button in (specific, 'Remove provider', 'Delete provider'):
             try:
                 ui.click(button)
-                return True
+                clicked = button
+                break
             except CaseUnavailable:
                 continue
-    return False
+        if clicked is None:
+            return False
+        deadline = time.monotonic() + timeout
+        check_labels = (specific,) if clicked == specific else (specific, clicked)
+        while True:
+            still_present = False
+            for check_label in check_labels:
+                try:
+                    ui.find(ui.api.ROLE_PUSH_BUTTON, check_label)
+                    still_present = True
+                    break
+                except CaseUnavailable:
+                    continue
+            if not still_present:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
 
 
 def approve_redacted_send_via_ui(app, timeout: float = 30.0) -> dict:
@@ -497,9 +517,16 @@ class GuiToolTurn:
         self._record_provider_obs_start()
         label, witness, nav = add_litellm_provider_via_ui(self.app, self.provider)
         self.provider_label = label
-        sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
-        self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
-        return self.open_project()
+        try:
+            sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
+            self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
+            return self.open_project()
+        except BaseException:
+            try:
+                remove_provider_via_ui(self.app, self.provider_label)
+            finally:
+                self.provider_label = None
+            raise
 
     def open_project(self):
         """Open the owned project using the currently selected desktop model."""

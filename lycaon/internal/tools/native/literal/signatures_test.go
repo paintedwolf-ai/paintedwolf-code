@@ -1,15 +1,33 @@
 package literal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+func expectedShortFallback(data []byte) identification {
+	if len(data) == 0 {
+		return identifyEmpty
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return identifyData
+	}
+	for _, b := range data {
+		if b >= utf8.RuneSelf {
+			return identifyText
+		}
+	}
+	return identifyASCII
+}
 
 // TestFileIdentifiesTheVersionedCorpus runs every corpus fixture: complete
 // headers identify, truncated headers never fabricate their format.
@@ -32,25 +50,50 @@ func TestFileIdentifiesTheVersionedCorpus(t *testing.T) {
 	if len(raw.FileSignatures.Fixtures) < 20 {
 		t.Fatalf("corpus fixtures = %d", len(raw.FileSignatures.Fixtures))
 	}
+	headers := map[string]bool{}
+	shorts := map[string]bool{}
+	shortDataCount, shortTextCount := 0, 0
 	for _, fixture := range raw.FileSignatures.Fixtures {
 		data, err := hex.DecodeString(fixture.InputHex)
 		testutil.FailErr(t, fixture.ID, err)
 		got := owners.signatures.identify(data)
 		switch {
 		case fixture.Description != "":
+			if stem, ok := strings.CutSuffix(fixture.ID, "-header"); ok {
+				headers[stem] = true
+			}
 			if got.description != fixture.Description || got.mime != fixture.MIME {
 				t.Errorf("%s = %+v, want %s / %s", fixture.ID, got, fixture.Description, fixture.MIME)
 			}
 		case strings.HasPrefix(fixture.Expected, "data/application/octet-stream"):
-			want := identifyData
-			if got == identifyText || got == identifyASCII {
-				want = got
+			if stem, ok := strings.CutSuffix(fixture.ID, "-short"); ok {
+				shorts[stem] = true
+			}
+			want := expectedShortFallback(data)
+			switch want {
+			case identifyData:
+				shortDataCount++
+			case identifyASCII, identifyText:
+				shortTextCount++
 			}
 			if got != want {
-				t.Errorf("%s truncated header identified as %+v", fixture.ID, got)
+				t.Errorf("%s truncated header = %+v, want %+v", fixture.ID, got, want)
 			}
 		default:
 			t.Errorf("%s has no expectation", fixture.ID)
+		}
+	}
+	if shortDataCount == 0 || shortTextCount == 0 {
+		t.Fatalf("short corpus fixtures must cover both binary (%d) and text (%d) fallbacks", shortDataCount, shortTextCount)
+	}
+	for stem := range headers {
+		if !shorts[stem] {
+			t.Errorf("header fixture %s-header has no paired %s-short fixture", stem, stem)
+		}
+	}
+	for stem := range shorts {
+		if !headers[stem] {
+			t.Errorf("short fixture %s-short has no paired %s-header fixture", stem, stem)
 		}
 	}
 }
@@ -119,4 +162,66 @@ func itoa8(n int) string {
 		n /= 8
 	}
 	return string(out)
+}
+
+func TestHelpAndContractLimitsMatchProgramConstants(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "catalog", err)
+
+	// P3197: PE header offset limit in signatures.json matches FileHeaderBytes (64 KiB)
+	// and peExecutable enforces that same ceiling even on larger slices.
+	var sigContract struct {
+		FileSignatures struct {
+			StructuralValidation string `json:"structural_validation"`
+		} `json:"file_signatures"`
+	}
+	testutil.FailErr(t, "decode signatures contract", json.Unmarshal(catalog.Contracts["signatures"], &sigContract))
+	wantPELimit := fmt.Sprintf("<=%dKiB", FileHeaderBytes>>10)
+	if !strings.Contains(sigContract.FileSignatures.StructuralValidation, wantPELimit) {
+		t.Fatalf("signatures structural_validation = %q, want %q", sigContract.FileSignatures.StructuralValidation, wantPELimit)
+	}
+
+	peAtLimit := make([]byte, FileHeaderBytes)
+	copy(peAtLimit, "MZ")
+	atOff := uint32(FileHeaderBytes - 24)
+	binary.LittleEndian.PutUint32(peAtLimit[0x3c:], atOff)
+	copy(peAtLimit[atOff:], "PE\x00\x00")
+	if !peExecutable(peAtLimit) {
+		t.Fatalf("peExecutable rejected PE header ending at FileHeaderBytes (%d)", FileHeaderBytes)
+	}
+
+	peOverLimit := make([]byte, FileHeaderBytes+64)
+	copy(peOverLimit, "MZ")
+	overOff := uint32(FileHeaderBytes - 23)
+	binary.LittleEndian.PutUint32(peOverLimit[0x3c:], overOff)
+	copy(peOverLimit[overOff:], "PE\x00\x00")
+	if peExecutable(peOverLimit) {
+		t.Fatalf("peExecutable accepted PE header past FileHeaderBytes (%d)", FileHeaderBytes)
+	}
+
+	// P3191: archive command notes state the real language.json extract caps.
+	var maxEntries, maxBytes int64
+	for _, lim := range catalog.Language.Limits {
+		switch lim.ID {
+		case "archive_extract_entries":
+			maxEntries = lim.Maximum
+		case "archive_extract_bytes":
+			maxBytes = lim.Maximum
+		}
+	}
+	wantCaps := fmt.Sprintf("%d entries/%d MiB", maxEntries, maxBytes>>20)
+	archiveCmds := map[string]bool{"tar": true, "unzip": true, "zip": true, "gzip": true, "gunzip": true, "zcat": true}
+	checked := 0
+	for _, cmd := range catalog.Commands {
+		if !archiveCmds[cmd.Name] {
+			continue
+		}
+		checked++
+		if !strings.Contains(cmd.Notes, wantCaps) {
+			t.Errorf("command %q notes missing real extract caps %q: %s", cmd.Name, wantCaps, cmd.Notes)
+		}
+	}
+	if checked != len(archiveCmds) {
+		t.Fatalf("checked %d archive commands, want %d", checked, len(archiveCmds))
+	}
 }

@@ -7,8 +7,10 @@ import (
 )
 
 type oneCallWant struct {
-	budgetOK bool
-	gaps     bool
+	budgetOK   bool
+	gaps       bool
+	wantPath   string
+	wantAnchor bool
 }
 
 type oneCallCase struct {
@@ -51,7 +53,7 @@ func oneCallFileCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain file", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "pkg/a.go", wantAnchor: true},
 		},
 		{
 			name: "large_file_cache_miss",
@@ -60,6 +62,12 @@ func oneCallFileCases() []oneCallCase {
 				structure := structureCandidates(1, 500)
 				structure[0].RelPath = "pkg/big.go"
 				structure[0].ContentHash = "miss-hash"
+				structure[0].Head = strings.Repeat("func bigHandlerLine() { /* body */ }\n", 500)
+				structure[0].StartLine = 1
+				structure[0].Symbols = []StructureSymbol{
+					{Kind: "func", Name: "BigInit", Line: 1},
+					{Kind: "func", Name: "BigProcess", Line: 250},
+				}
 				eng := NewEngine(fakeGather{GatherResult{
 					Mode: ModeRepo, Structure: structure,
 					Stats: GatherStats{Mode: ModeRepo, Candidates: 1, PathIsFile: true, UseStructure: true},
@@ -67,7 +75,7 @@ func oneCallFileCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain big", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "pkg/big.go", wantAnchor: true},
 		},
 	}
 }
@@ -86,7 +94,7 @@ func oneCallDirCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain dir", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "pkg/f0.go", wantAnchor: true},
 		},
 		{
 			name: "large_directory_budget",
@@ -106,7 +114,7 @@ func oneCallDirCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain large dir", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true, gaps: true},
+			want: oneCallWant{budgetOK: true, gaps: true, wantPath: "pkg/f0.go"},
 		},
 		{
 			name: "multi_path",
@@ -120,7 +128,7 @@ func oneCallDirCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain paths", Paths: []string{"pkg/f0.go", "pkg/f1.go", "pkg/f2.go"}, MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "pkg/f0.go", wantAnchor: true},
 		},
 	}
 }
@@ -139,7 +147,7 @@ func oneCallMiscCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "find matches", Pattern: "func Main", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "pkg/f0.go", wantAnchor: true},
 		},
 		{
 			name: "inline_parseable",
@@ -158,7 +166,7 @@ func oneCallMiscCases() []oneCallCase {
 				return eng, caps
 			},
 			req:  Request{Task: "explain snippet", Content: "package main\nfunc main() {}\n", MaxAnchors: 12},
-			want: oneCallWant{budgetOK: true},
+			want: oneCallWant{budgetOK: true, wantPath: "inline", wantAnchor: true},
 		},
 	}
 }
@@ -172,13 +180,55 @@ func assertOneCallCase(t *testing.T, tc oneCallCase) {
 	}
 	if tc.want.budgetOK {
 		est := caps.EstimatePackTokens(res.Pack)
+		if est <= 0 {
+			t.Fatalf("populated gather shape produced empty pack (est_tokens=%d): %+v", est, res.Pack)
+		}
 		if est > caps.Pack.InputBudgetTokens {
 			t.Fatalf("pack est_tokens %d exceeds budget %d", est, caps.Pack.InputBudgetTokens)
+		}
+	}
+	// Pasted content is not a source file.
+	if tc.req.Content == "" && res.Coverage.FilesRepresented <= 0 {
+		t.Fatalf("expected represented source files > 0, got coverage=%+v", res.Coverage)
+	}
+	if tc.want.wantPath != "" && !packRepresentsPath(res.Pack, tc.want.wantPath) {
+		t.Fatalf("expected pack to represent %q, got identity=%+v skeleton=%+v substance=%+v",
+			tc.want.wantPath, res.Pack.Identity, res.Pack.Skeleton, res.Pack.Substance)
+	}
+	if tc.want.wantAnchor {
+		foundAnchor := false
+		for _, a := range res.Anchors {
+			if a.Path == tc.want.wantPath {
+				foundAnchor = true
+				break
+			}
+		}
+		if !foundAnchor {
+			t.Fatalf("expected anchor for %q, got anchors=%+v", tc.want.wantPath, res.Anchors)
 		}
 	}
 	if tc.want.gaps {
 		assertOneCallGaps(t, res)
 	}
+}
+
+func packRepresentsPath(pack ContextPack, want string) bool {
+	for _, id := range pack.Identity {
+		if id.Path == want {
+			return true
+		}
+	}
+	for _, sk := range pack.Skeleton {
+		if !sk.Rollup && sk.Path == want {
+			return true
+		}
+	}
+	for _, w := range pack.Substance {
+		if w.Path == want {
+			return true
+		}
+	}
+	return false
 }
 
 func assertOneCallGaps(t *testing.T, res Result) {

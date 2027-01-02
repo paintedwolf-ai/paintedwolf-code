@@ -23,7 +23,12 @@ function fixture() {
   } as const;
   store.actions.setCurrentSession(session);
   const client = stubClient({
-    sendPrompt: vi.fn<LycaonClient["sendPrompt"]>().mockResolvedValue({ status: "queued", operation_id: "submission", message_id: "m-1", session_revision: 7 }),
+    sendPrompt: vi.fn<LycaonClient["sendPrompt"]>(async (_sessionId, req) => ({
+      status: "queued",
+      operation_id: req.operation_id,
+      message_id: "m-1",
+      session_revision: 7,
+    })),
     getSession: vi.fn().mockResolvedValue(session),
     abortSession: vi.fn().mockResolvedValue(session),
     getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
@@ -46,9 +51,9 @@ describe("prompt submission order", () => {
       if (phase === "preparation") await gate.promise;
       return client;
     });
-    if (phase === "acceptance") vi.mocked(client.sendPrompt).mockImplementationOnce(async () => {
+    if (phase === "acceptance") vi.mocked(client.sendPrompt).mockImplementationOnce(async (_sessionId, req) => {
       await gate.promise;
-      return { status: "queued", submission_id: "first", session_revision: 7 };
+      return { status: "queued", operation_id: req.operation_id, message_id: "m-1", session_revision: 7 };
     });
     const first = send("first", prepare);
     const secondPrepare = vi.fn(async () => client);
@@ -100,15 +105,16 @@ describe("prompt submission order", () => {
     const second = send("second").catch((error: unknown) => error);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     await stopChatActivity(store, client, "session", "project", "/tmp/project", []);
+    // Later sends must progress immediately after cancellation without waiting for old gated work.
+    await send("after stop");
+    expect(client.sendPrompt).toHaveBeenCalledWith("session", expect.objectContaining({ text: "after stop" }));
     gate.resolve();
     for (const result of await Promise.all([first, second])) {
       expect(result).toBeInstanceOf(DOMException);
       expect((result as DOMException).name).toBe("AbortError");
     }
-    expect(client.sendPrompt).not.toHaveBeenCalled();
-    expect(store.state.pendingSends.session).toBeUndefined();
-    await send("after stop");
-    expect(client.sendPrompt).toHaveBeenCalledWith("session", expect.objectContaining({ text: "after stop" }));
+    expect(client.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(store.state.pendingSends.session?.map((entry) => entry.text)).toEqual(["after stop"]);
   });
 
   it("does not submit optimistic entries removed while preparation waits", async () => {

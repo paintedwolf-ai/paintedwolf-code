@@ -22,9 +22,9 @@ type Store struct {
 	screen      ScreenCommand
 
 	mu sync.Mutex
-	// owed holds the ends the database refused. Each is written, as it was seen,
-	// before the next write of any run, before a read of the runs, and when the
-	// app closes.
+	// owed holds the ends the database refused. Each write is retried, as it was
+	// seen, before the next write of any run, before a read of the runs, and when
+	// the app closes.
 	owed map[Run]End
 }
 
@@ -48,6 +48,12 @@ func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	return run, nil
 }
 
+// End attempts to persist the terminal outcome for run. If SQLite refuses the
+// write, the end is held in the process-local owed map so live readers still
+// observe it via Unrecorded and subsequent writes or WriteOwed can commit it.
+// That fallback lasts only for the lifetime of this Store: if the host
+// restarts before a retry succeeds, the persisted row stays unended and the
+// next boot's RecoverLost marks it lost with ReasonEndUnknown.
 func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
 	_ = s.WriteOwed(ctx)

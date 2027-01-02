@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+const rewindModeBeforeTurn = "before_turn"
+
 var ErrRewindPlanChanged = errors.New("rewind plan changed; review the updated preview")
 
 func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string) (*api.RewindPreviewResponse, error) {
@@ -52,7 +54,7 @@ func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string)
 	}
 	source, err := m.sourceRewinds.Prepare(ctx, p, sessionID, eligibleAnchorIDsFrom(messages, anchorID))
 	if err == nil {
-		err = sessioncheckpoint.CheckCoverage(ctx, m.captures.references, p, sessiontree.RootID(ctx, m.sessionStore, sessionID), eligibleAnchorIDsFrom(messages, anchorID), source)
+		err = sessioncheckpoint.CheckCoverage(ctx, m.captures.dataDir, m.captures.references, p, sessiontree.RootID(ctx, m.sessionStore, sessionID), eligibleAnchorIDsFrom(messages, anchorID), source)
 	}
 	var blocked *sourceledger.RewindBlockedError
 	if errors.As(err, &blocked) {
@@ -77,7 +79,7 @@ func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string)
 		out.Files = append(out.Files, api.RewindPreviewFile{RootID: file.Expected.RootID, Path: file.Expected.Path, TargetPath: file.Target.Path})
 	}
 	if len(out.Issues) == 0 {
-		out.PlanDigest, err = rewindPlanDigest(messages, source)
+		out.PlanDigest, err = rewindPlanDigest(sessionID, anchorID, rewindModeBeforeTurn, messages, source)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +87,7 @@ func (m *Rewinds) PreviewRewind(ctx context.Context, sessionID, anchorID string)
 	return out, nil
 }
 
-func rewindPlanDigest(messages []api.Message, source *sourcerewind.Operation) (string, error) {
+func rewindPlanDigest(sessionID, anchorMessageID, mode string, messages []api.Message, source *sourcerewind.Operation) (string, error) {
 	type row struct {
 		ID  string
 		Seq int64
@@ -96,9 +98,12 @@ func rewindPlanDigest(messages []api.Message, source *sourcerewind.Operation) (s
 	}
 	// Attempt and actor identities are allocated on execution, not preview.
 	raw, err := json.Marshal(struct {
-		Messages []row
-		Files    []sourcerewind.File
-	}{rows, source.Files})
+		SessionID       string
+		AnchorMessageID string
+		Mode            string
+		Messages        []row
+		Files           []sourcerewind.File
+	}{sessionID, anchorMessageID, mode, rows, source.Files})
 	if err != nil {
 		return "", err
 	}

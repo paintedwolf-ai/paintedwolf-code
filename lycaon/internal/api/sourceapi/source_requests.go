@@ -35,8 +35,48 @@ func publishSourceRequest(hub events.ReplayHub, request fileops.Request) {
 
 type sourceRequestProjectKey struct{}
 
+type durableSourceOperation struct {
+	operation Operation
+	handler   http.HandlerFunc
+}
+
+// SourceRequestHandler wraps a durable source mutation handler for HTTP
+// registration and records the operation-to-handler mapping for retry dispatch.
 func (s *Mutations) SourceRequestHandler(operation Operation, next http.HandlerFunc) http.HandlerFunc {
+	s.registerDurableOperation(operation, next)
 	return func(w http.ResponseWriter, r *http.Request) { s.startSourceRequest(w, r, operation, next, false) }
+}
+
+func (s *Mutations) registerDurableOperation(operation Operation, handler http.HandlerFunc) {
+	if operation.ID == "" || handler == nil {
+		panic("sourceapi: durable source operation requires an operation ID and handler")
+	}
+	if !s.isDurableOperation(operation) {
+		panic(fmt.Sprintf("sourceapi: operation %+v is not a declared durable source operation", operation))
+	}
+	s.durableMu.Lock()
+	defer s.durableMu.Unlock()
+	if s.durableHandlers == nil {
+		s.durableHandlers = make(map[string]durableSourceOperation)
+	}
+	if _, exists := s.durableHandlers[operation.ID]; exists {
+		panic(fmt.Sprintf("sourceapi: durable source operation %q is already registered", operation.ID))
+	}
+	s.durableHandlers[operation.ID] = durableSourceOperation{operation: operation, handler: handler}
+}
+
+func (s *Mutations) isDurableOperation(operation Operation) bool {
+	switch operation {
+	case s.operations.CreateProjectSourceEntry,
+		s.operations.DeleteProjectSource,
+		s.operations.UndoProjectSourceHistory,
+		s.operations.RedoProjectSourceHistory,
+		s.operations.RenameProjectSource,
+		s.operations.CopyProjectSource:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, operation Operation, next http.HandlerFunc, retry bool) {
@@ -157,20 +197,21 @@ func recordTerminalFirstAnswer(ctx context.Context, run *fileops.Run) (fileops.F
 	return run.RecordFirstAnswer(ctx, fileops.FirstAnswerResult)
 }
 
-// sourceRequestBody is the request body a journaled operation carries, for
-// strict decoding before admission; a bodyless delete carries none.
-func (s *Mutations) sourceRequestBody(operationID string) (any, bool) {
+// sourceRequestBody is the request body a journaled operation carries, along
+// with its admission byte limit, for strict decoding before admission; a
+// bodyless delete carries none.
+func (s *Mutations) sourceRequestBody(operationID string) (any, int64, bool) {
 	switch operationID {
 	case s.operations.CreateProjectSourceEntry.ID:
-		return new(wire.CreateProjectSourceEntryRequest), true
+		return new(wire.CreateProjectSourceEntryRequest), httpio.SourceJSONBodyLimit(), true
 	case s.operations.RenameProjectSource.ID:
-		return new(wire.RenameProjectSourceRequest), true
+		return new(wire.RenameProjectSourceRequest), httpio.MaxJSONBody, true
 	case s.operations.CopyProjectSource.ID:
-		return new(wire.CopyProjectSourceRequest), true
+		return new(wire.CopyProjectSourceRequest), httpio.MaxJSONBody, true
 	case s.operations.UndoProjectSourceHistory.ID, s.operations.RedoProjectSourceHistory.ID:
-		return new(wire.SourceHistoryMutationRequest), true
+		return new(wire.SourceHistoryMutationRequest), httpio.MaxJSONBody, true
 	default:
-		return nil, false
+		return nil, 0, false
 	}
 }
 
@@ -178,7 +219,7 @@ func (s *Mutations) sourceRequestBody(operationID string) (any, bool) {
 // journals: its body strictly against the operation's schema, and its
 // operation_id, from the body or, for a bodyless delete, the query.
 func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Request, operation Operation) ([]byte, string, bool) {
-	dst, carriesBody := s.sourceRequestBody(operation.ID)
+	dst, limit, carriesBody := s.sourceRequestBody(operation.ID)
 	if !carriesBody {
 		id, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("operation_id")))
 		if err != nil {
@@ -191,7 +232,7 @@ func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Reques
 		s.responses.DecodeError(w, r, err)
 		return nil, "", false
 	}
-	body, err := httpio.ReadAllBody(w, r)
+	body, err := httpio.ReadAllBodyLimit(w, r, limit)
 	if err != nil {
 		s.responses.DecodeError(w, r, err)
 		return nil, "", false
@@ -253,22 +294,13 @@ func (w *sourceResponse) Write(body []byte) (int, error) {
 }
 
 func (s *Mutations) sourceRequestOperation(id string) (Operation, http.HandlerFunc, bool) {
-	switch id {
-	case s.operations.DeleteProjectSource.ID:
-		return s.operations.DeleteProjectSource, s.HandleDeleteProjectSource, true
-	case s.operations.RenameProjectSource.ID:
-		return s.operations.RenameProjectSource, s.HandleRenameProjectSource, true
-	case s.operations.CopyProjectSource.ID:
-		return s.operations.CopyProjectSource, s.HandleCopyProjectSource, true
-	case s.operations.CreateProjectSourceEntry.ID:
-		return s.operations.CreateProjectSourceEntry, s.HandleCreateProjectSourceEntry, true
-	case s.operations.UndoProjectSourceHistory.ID:
-		return s.operations.UndoProjectSourceHistory, s.HandleUndoProjectSourceHistory, true
-	case s.operations.RedoProjectSourceHistory.ID:
-		return s.operations.RedoProjectSourceHistory, s.HandleRedoProjectSourceHistory, true
-	default:
+	s.durableMu.RLock()
+	entry, ok := s.durableHandlers[id]
+	s.durableMu.RUnlock()
+	if !ok {
 		return Operation{}, nil, false
 	}
+	return entry.operation, entry.handler, true
 }
 
 func (s *Mutations) writeSourceRequestError(w http.ResponseWriter, r *http.Request, err error) {
@@ -317,11 +349,11 @@ func (s *Mutations) committedFileOutcome(job fileops.Request, raw json.RawMessag
 	case s.operations.DeleteProjectSource.ID:
 		return fileops.Outcome{Status: http.StatusNoContent}, nil
 	case s.operations.CreateProjectSourceEntry.ID:
-		var value struct{ Path string }
+		var value projectsource.SourceEntryCreateResult
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return fileops.Outcome{}, err
 		}
-		result = wire.ProjectSourceEntryCreatedResponse{Path: value.Path}
+		result = projectSourceEntryCreatedResponse(value)
 		status = http.StatusCreated
 	case s.operations.CopyProjectSource.ID, s.operations.RenameProjectSource.ID:
 		var value projectsource.SourceLifecycleResult

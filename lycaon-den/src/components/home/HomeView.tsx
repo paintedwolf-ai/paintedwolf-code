@@ -209,14 +209,27 @@ export function HomeView(props: Props) {
   // Re-measure after the stage becomes visible.
   createEffect(() => [idea(), boot.ready()], () => autoGrowIdea(ideaRef), { schedule: true });
 
+  let disposed = false;
+  let clearEpoch = 0;
   // Serialized so a burst of drops sees the caps it actually lands against.
   let intakeQueue: Promise<void> = Promise.resolve();
   const appendDroppedItems = (items: readonly DroppedItem[]) => {
     if (items.length === 0) return;
-    intakeQueue = intakeQueue.then(async () => {
-      const added = await intakeHomeIdeaDrop(items, ideaAttachments());
-      if (added.length > 0) setIdeaAttachments((prev) => [...prev, ...added]);
-    });
+    const targetCompositionId = untrack(composition.id);
+    const targetClearEpoch = clearEpoch;
+    intakeQueue = intakeQueue
+      .then(async () => {
+        if (disposed || untrack(composition.id) !== targetCompositionId || clearEpoch !== targetClearEpoch) {
+          return;
+        }
+        const added = await intakeHomeIdeaDrop(items, untrack(ideaAttachments));
+        if (disposed || untrack(composition.id) !== targetCompositionId || clearEpoch !== targetClearEpoch) {
+          for (const item of added) revokeHomeIdeaAttachment(item);
+          return;
+        }
+        if (added.length > 0) setIdeaAttachments((prev) => [...prev, ...added]);
+      })
+      .catch(() => undefined);
   };
 
   const removeIdeaAttachment = (id: string) => {
@@ -230,7 +243,10 @@ export function HomeView(props: Props) {
     if (!hasIdeaDraft()) ideaMode.clear();
   };
 
-  const clearIdeaAttachments = composition.clearAttachments;
+  const clearIdeaAttachments = () => {
+    clearEpoch += 1;
+    composition.clearAttachments();
+  };
 
   // Home stays mounted while hidden; it takes window drops only while presented.
   createEffect(residentPresence, (presence) => {
@@ -250,7 +266,8 @@ export function HomeView(props: Props) {
   });
 
   onCleanup(() => {
-    for (const item of ideaAttachments()) revokeHomeIdeaAttachment(item);
+    disposed = true;
+    for (const item of untrack(ideaAttachments)) revokeHomeIdeaAttachment(item);
   });
 
   // A rejected chip travels with the idea; the chat asks for it to be fixed.
@@ -308,18 +325,34 @@ export function HomeView(props: Props) {
     for (const id of selected()) props.onToggleStar(id, starred);
   };
 
+  let bulkDeleting = false;
+
   const bulkDelete = async () => {
+    if (bulkDeleting) return;
     const ids = [...selected()];
     const firstId = ids[0];
     if (ids.length === 1 && firstId !== undefined) {
       props.onDelete(firstId);
-      clearSelection();
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.delete(firstId);
+        return next;
+      });
       return;
     }
     if (ids.length === 0) return;
-    if (!(await confirmBulkDelete(ids.length))) return;
-    for (const id of ids) props.onDelete(id, { confirmed: true });
-    clearSelection();
+    bulkDeleting = true;
+    try {
+      if (!(await confirmBulkDelete(ids.length))) return;
+      for (const id of ids) props.onDelete(id, { confirmed: true });
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    } finally {
+      bulkDeleting = false;
+    }
   };
 
   return (

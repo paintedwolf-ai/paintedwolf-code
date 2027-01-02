@@ -273,12 +273,75 @@ describe("shortcut-prefs", () => {
     const expected = platform === "linux" ? "Mod+Shift+; D" : "Mod+; D";
     await saveShortcutOverride("nav.leader", "Mod+'");
     await saveShortcutOverride(stockBindingId("go-chat"), "Mod+' D");
-    await clearShortcutOverride("nav.leader");
+    const result = await clearShortcutOverride("nav.leader");
 
+    expect(result).toEqual({ ok: true });
     // Stored child sequences follow the active leader.
     expect(shortcutOverrides()).toEqual({ [stockBindingId("go-chat")]: expected });
     expect(
       resolveKeymap(shortcutOverrides(), liveKeymapSource(platform)).byCommand.get(stockId("go-chat")),
     ).toEqual([expected]);
+  });
+
+  it.each(["macos", "windows", "linux"] as const)(
+    "refuses to reset the %s leader when a custom shortcut uses the default leader chord",
+    async (platform) => {
+      setShortcutPlatformForTests(platform);
+      const defaultLeader = platform === "linux" ? "Mod+Shift+;" : "Mod+;";
+      const searchId = stockBindingId("search-open");
+      await saveShortcutOverride("nav.leader", "Mod+'");
+      expect(await saveShortcutOverride(searchId, defaultLeader)).toEqual({ ok: true });
+
+      const result = await clearShortcutOverride("nav.leader");
+      expect(result).toEqual({
+        ok: false,
+        reason: expect.stringContaining("already used"),
+      });
+      expect(shortcutOverrides()).toEqual({
+        "nav.leader": "Mod+'",
+        [searchId]: defaultLeader,
+      });
+      expect(
+        resolveKeymap(shortcutOverrides(), liveKeymapSource(platform)).byCommand.get(
+          stockId("search-open"),
+        ),
+      ).toEqual([defaultLeader]);
+    },
+  );
+
+  it("refuses to reset a shortcut when another custom shortcut took its default chord", async () => {
+    const searchId = stockBindingId("search-open");
+    const newSessionId = stockBindingId("session-new");
+    const defaultSearch = resolveKeymap({}, liveKeymapSource("macos")).byDeclaration.get(searchId)![0]!;
+    expect(await saveShortcutOverride(searchId, "Mod+Shift+F9")).toEqual({ ok: true });
+    expect(await saveShortcutOverride(newSessionId, defaultSearch)).toEqual({ ok: true });
+
+    const result = await clearShortcutOverride(searchId);
+    expect(result).toEqual({
+      ok: false,
+      reason: expect.stringContaining("already used"),
+    });
+    expect(shortcutOverrides()).toEqual({
+      [searchId]: "Mod+Shift+F9",
+      [newSessionId]: defaultSearch,
+    });
+  });
+
+  it("refuses to reset a sequence shortcut when another custom shortcut took its default sequence", async () => {
+    const goChatId = stockBindingId("go-chat");
+    const searchId = stockBindingId("search-open");
+    const defaultGoChat = resolveKeymap({}, liveKeymapSource("macos")).byDeclaration.get(goChatId)![0]!;
+    expect(await saveShortcutOverride(goChatId, "Mod+; Z")).toEqual({ ok: true });
+    expect(await saveShortcutOverride(searchId, defaultGoChat)).toEqual({ ok: true });
+
+    const result = await clearShortcutOverride(goChatId);
+    expect(result).toEqual({
+      ok: false,
+      reason: expect.stringContaining("already used"),
+    });
+    expect(shortcutOverrides()).toEqual({
+      [goChatId]: "Mod+; Z",
+      [searchId]: defaultGoChat,
+    });
   });
 });

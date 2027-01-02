@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -105,21 +106,23 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 }
 
 func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
-	fixtures := []struct{ file, language, source, wantName string }{
-		{"a.go", "go", "package p\nfunc AlphaRun() {}\n", "AlphaRun"},
-		{"b.py", "python", "def beta_run():\n    return 1\n", "beta_run"},
-		{"c.ts", "typescript", "export function gammaRun() { return 1; }\n", "gammaRun"},
+	fixtures := []struct{ file, language, sourceFmt, wantFmt string }{
+		{"a.go", "go", "package p\nfunc AlphaRun%d() {}\n", "AlphaRun%d"},
+		{"b.py", "python", "def beta_run_%d():\n    return 1\n", "beta_run_%d"},
+		{"c.ts", "typescript", "export function gammaRun%d() { return 1; }\n", "gammaRun%d"},
 	}
 	var wg sync.WaitGroup
-	for range 8 {
+	for iter := range 8 {
 		for _, fixture := range fixtures {
 			wg.Add(1)
-			go func() {
+			go func(iter int) {
 				defer wg.Done()
+				source := fmt.Sprintf(fixture.sourceFmt, iter)
+				wantName := fmt.Sprintf(fixture.wantFmt, iter)
 				parsesOp := uuid.NewString()
 				ctx := workcount.Operation(t.Context(), parsesOp)
 				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
+				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(source), entry)
 				if tree == nil {
 					t.Errorf("expected retained tree for %s", fixture.language)
 					return
@@ -130,15 +133,16 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 				}
 				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
 					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)
+					return
 				}
-				if outcome.Tags[0].Name != fixture.wantName {
-					t.Errorf("concurrent %s tag name = %q, want %q", fixture.language, outcome.Tags[0].Name, fixture.wantName)
+				if outcome.Tags[0].Name != wantName {
+					t.Errorf("concurrent %s iter %d tag name = %q, want %q", fixture.language, iter, outcome.Tags[0].Name, wantName)
 				}
 				// Verify retained tree remains intact after subsequent calls on the same language.
-				if string(tree.Source()) != fixture.source || tree.RootNode() == nil {
-					t.Errorf("retained tree corrupted for %s", fixture.language)
+				if string(tree.Source()) != source || tree.RootNode() == nil {
+					t.Errorf("retained tree corrupted for %s iter %d", fixture.language, iter)
 				}
-			}()
+			}(iter)
 		}
 	}
 	wg.Wait()

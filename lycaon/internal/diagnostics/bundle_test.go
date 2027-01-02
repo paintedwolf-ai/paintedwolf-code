@@ -136,13 +136,52 @@ func TestBundleHealthInheritsPreviousAppVersion(t *testing.T) {
 }
 
 func TestBundleLeaksNoSecretAnywhere(t *testing.T) {
-	_, raw := buildTestBundle(t)
+	entries, raw := buildTestBundle(t)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, fakeToken)
+}
 
-	for _, secret := range []string{fakeKey, fakeToken} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("bundle bytes contain a secret (%s…)", secret[:12])
-		}
+func TestBundleRedactsSecretHiddenByDeflateCompression(t *testing.T) {
+	var logBody strings.Builder
+	for range 200 {
+		logBody.WriteString("2026-01-01T00:00:00Z info worker heartbeat status=ok queue=0\n")
 	}
+	logBody.WriteString("2026-01-01T00:00:01Z error auth failed OPENAI_API_KEY=" + fakeKey + "\n")
+	for range 200 {
+		logBody.WriteString("2026-01-01T00:00:02Z info worker heartbeat status=ok queue=0\n")
+	}
+
+	// Prove that deflate compression hides the unredacted secret from a raw-byte scan.
+	var unredactedZip bytes.Buffer
+	zw := zip.NewWriter(&unredactedZip)
+	fw, err := zw.Create("logs/repeated.log")
+	testutil.FailErr(t, "create unredacted zip entry", err)
+	_, err = fw.Write([]byte(logBody.String()))
+	testutil.FailErr(t, "write unredacted zip entry", err)
+	testutil.FailErr(t, "close unredacted zip", zw.Close())
+	if bytes.Contains(unredactedZip.Bytes(), []byte(fakeKey)) {
+		t.Fatal("fixture secret was still visible in raw deflate bytes")
+	}
+
+	logDir := t.TempDir()
+	testutil.FailErr(t, "write repeated log", os.WriteFile(filepath.Join(logDir, "repeated.log"), []byte(logBody.String()), 0o600))
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build redactor", err)
+	raw, err := Build(t.Context(), Input{
+		LogDir:      logDir,
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle", err)
+
+	entries := bundleEntries(t, raw)
+	gotLog, ok := entries["logs/repeated.log"]
+	if !ok || strings.TrimSpace(gotLog) == "" {
+		t.Fatalf("bundle missing or empty logs/repeated.log: %v", entries)
+	}
+	if !strings.Contains(gotLog, "[REDACTED]") {
+		t.Fatalf("logs/repeated.log did not record a redaction: %s", gotLog)
+	}
+	assertNoSecretInBundle(t, entries, raw, fakeKey)
 }
 
 func TestBundleRedactsInlineSecretsInConfigAndLogs(t *testing.T) {
@@ -262,24 +301,9 @@ func TestBuildStartupUsesTheUsualRedactedBundleShape(t *testing.T) {
 
 	raw, err := BuildStartup(t.Context(), dir, fixedTime())
 	testutil.FailErr(t, "build startup bundle", err)
-	for _, secret := range []string{fakeKey, startupProviderSecret, "should-not-be-in-the-archive"} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("startup bundle leaked a secret (%q)", secret)
-		}
-	}
 
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	testutil.FailErr(t, "open startup bundle", err)
-	entries := make(map[string]string, len(zr.File))
-	for _, f := range zr.File {
-		rc, openErr := f.Open()
-		testutil.FailErr(t, "open startup entry "+f.Name, openErr)
-		var buf bytes.Buffer
-		_, readErr := buf.ReadFrom(rc)
-		_ = rc.Close()
-		testutil.FailErr(t, "read startup entry "+f.Name, readErr)
-		entries[f.Name] = buf.String()
-	}
+	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, fakeKey, startupProviderSecret, "should-not-be-in-the-archive")
 
 	for _, want := range []string{"manifest.json", "health.json", "preflight.json", "config/settings.yaml", "logs/engine.log.1"} {
 		if _, ok := entries[want]; !ok {
@@ -345,15 +369,31 @@ func TestBundleRedactsCatalogCredentialsFromStructuredEntries(t *testing.T) {
 		Redactor:    redactor,
 	})
 	testutil.FailErr(t, "build structured diagnostics bundle", err)
-	for _, secret := range []string{healthSecret, preflightSecret} {
-		if bytes.Contains(raw, []byte(secret)) {
-			t.Fatalf("structured diagnostics entry leaked %q", secret)
-		}
-	}
 	entries := bundleEntries(t, raw)
+	assertNoSecretInBundle(t, entries, raw, healthSecret, preflightSecret)
 	for _, name := range []string{"health.json", "preflight.json"} {
 		if !strings.Contains(entries[name], "[REDACTED]") {
 			t.Fatalf("%s did not record a redaction: %s", name, entries[name])
+		}
+	}
+}
+
+func assertNoSecretInBundle(t *testing.T, entries map[string]string, raw []byte, secrets ...string) {
+	t.Helper()
+	if len(entries) == 0 {
+		t.Fatal("diagnostics bundle has no entries to inspect")
+	}
+	for _, secret := range secrets {
+		for name, content := range entries {
+			if strings.Contains(name, secret) {
+				t.Fatalf("diagnostics archive entry name %q leaked secret", name)
+			}
+			if strings.Contains(content, secret) {
+				t.Fatalf("diagnostics archive entry %q leaked secret (%q)", name, secret)
+			}
+		}
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("diagnostics archive raw bytes leaked secret (%q)", secret)
 		}
 	}
 }
@@ -418,9 +458,7 @@ func TestDiagnosticsSecretCanaryExclusion(t *testing.T) {
 		if _, ok := entries["config/"+name]; ok {
 			t.Errorf("diagnostics bundle contains excluded config file %s", name)
 		}
-		if bytes.Contains(raw, []byte(canary)) {
-			t.Errorf("diagnostics bundle leaked the contents of %s", name)
-		}
+		assertNoSecretInBundle(t, entries, raw, canary)
 	}
 }
 
@@ -435,5 +473,153 @@ func TestBundleIncludesResolvedBoundaryOverrides(t *testing.T) {
 	testutil.FailErr(t, "decode boundary overrides", json.Unmarshal([]byte(entries["boundary-overrides.json"]), &overrides))
 	if !overrides.ControlPlaneReadsAllowed || len(overrides.AdditionalWriteRoots) != 1 {
 		t.Fatalf("boundary overrides = %+v", overrides)
+	}
+}
+
+func TestBundleJSONEntriesRemainValidJSONAndRedactEscapedQuotes(t *testing.T) {
+	const (
+		secretHead = "made-up-secret-head-9911"
+		secretTail = "made-up-secret-tail-8822"
+		geminiVal  = "made-up-gemini-val-7733"
+		logHead    = "made-up-log-head-6644"
+		logTail    = "made-up-log-tail-5555"
+	)
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build diagnostics redactor", err)
+	logDir := t.TempDir()
+	testutil.FailErr(t, "write escaped-quote log", os.WriteFile(
+		filepath.Join(logDir, "sidecar.log"),
+		[]byte(`OPENAI_API_KEY="`+logHead+`\"`+logTail+`" ok`+"\n"),
+		0o600,
+	))
+
+	raw, err := Build(t.Context(), Input{
+		Health: map[string]any{
+			"status":         "ok",
+			"version":        "1.2.3",
+			"OPENAI_API_KEY": secretHead + `"` + secretTail,
+			"nested": map[string]any{
+				"keep":           "normal-value",
+				"GEMINI_API_KEY": geminiVal,
+			},
+		},
+		Preflight: map[string]any{
+			"overall":        "ok",
+			"OPENAI_API_KEY": secretHead + `"` + secretTail,
+			"probes": []any{
+				map[string]any{"id": "git_engine", "status": "ok"},
+			},
+		},
+		LogDir:      logDir,
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle", err)
+
+	entries := bundleEntries(t, raw)
+	for _, required := range []string{"health.json", "preflight.json", "logs/sidecar.log"} {
+		if _, ok := entries[required]; !ok {
+			t.Fatalf("bundle missing required entry %q", required)
+		}
+	}
+	for name, body := range entries {
+		for _, leaked := range []string{secretHead, secretTail, geminiVal, logHead, logTail} {
+			if strings.Contains(body, leaked) {
+				t.Fatalf("bundle entry %s leaked secret fragment %q:\n%s", name, leaked, body)
+			}
+		}
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+			t.Fatalf("%s is not valid JSON after redaction: %v\n%s", name, err, body)
+		}
+	}
+
+	sidecarLog := entries["logs/sidecar.log"]
+	if !strings.Contains(sidecarLog, "[REDACTED]") || !strings.Contains(sidecarLog, "ok") {
+		t.Fatalf("logs/sidecar.log did not redact escaped-quote secret while preserving context: %q", sidecarLog)
+	}
+
+	var health map[string]any
+	testutil.FailErr(t, "decode health.json", json.Unmarshal([]byte(entries["health.json"]), &health))
+	if health["status"] != "ok" || health["version"] != "1.2.3" {
+		t.Fatalf("health.json lost normal fields: %+v", health)
+	}
+	if health["OPENAI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("health.json OPENAI_API_KEY = %#v, want [REDACTED]", health["OPENAI_API_KEY"])
+	}
+	nested, ok := health["nested"].(map[string]any)
+	if !ok || nested["keep"] != "normal-value" || nested["GEMINI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("health.json nested = %#v", health["nested"])
+	}
+
+	var preflight map[string]any
+	testutil.FailErr(t, "decode preflight.json", json.Unmarshal([]byte(entries["preflight.json"]), &preflight))
+	if preflight["overall"] != "ok" || preflight["OPENAI_API_KEY"] != "[REDACTED]" {
+		t.Fatalf("preflight.json = %#v", preflight)
+	}
+}
+
+func TestBundleRedactsSecretsInJSONFieldNamesAndPreservesCollisions(t *testing.T) {
+	const (
+		keySecretA = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+		keySecretB = "ghp_R4t5Y6u7I8o9P0a1S2d3F4g5H6j7K8l9Z0xO"
+	)
+	redactor, err := NewRedactor()
+	testutil.FailErr(t, "build diagnostics redactor", err)
+
+	raw, err := Build(t.Context(), Input{
+		Health: map[string]any{
+			"status": "ok",
+			"map": map[string]any{
+				"entry " + keySecretA: "first-entry-value",
+				"entry " + keySecretB: "second-entry-value",
+			},
+		},
+		Preflight:   map[string]any{"overall": "ok"},
+		GeneratedAt: fixedTime(),
+		Redactor:    redactor,
+	})
+	testutil.FailErr(t, "build bundle with secret keys", err)
+
+	for _, leaked := range []string{keySecretA, keySecretB} {
+		if bytes.Contains(raw, []byte(leaked)) {
+			t.Fatalf("bundle leaked secret from field name (%s…)", leaked[:12])
+		}
+	}
+
+	entries := bundleEntries(t, raw)
+	for name, body := range entries {
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+			t.Fatalf("%s is not valid JSON after field-name redaction: %v\n%s", name, err, body)
+		}
+	}
+
+	var health map[string]any
+	testutil.FailErr(t, "decode health.json", json.Unmarshal([]byte(entries["health.json"]), &health))
+	m, ok := health["map"].(map[string]any)
+	if !ok {
+		t.Fatalf("health.json map = %#v", health["map"])
+	}
+	if len(m) != 2 {
+		t.Fatalf("colliding redacted keys dropped an entry: got %d entries (%#v), want 2", len(m), m)
+	}
+	seen := map[string]bool{}
+	for k, v := range m {
+		if strings.Contains(k, keySecretA) || strings.Contains(k, keySecretB) {
+			t.Fatalf("field name still contains secret: %q", k)
+		}
+		if s, ok := v.(string); ok {
+			seen[s] = true
+		}
+	}
+	if !seen["first-entry-value"] || !seen["second-entry-value"] {
+		t.Fatalf("preserved values = %#v, want both first-entry-value and second-entry-value", m)
 	}
 }

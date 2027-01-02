@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestFilterProviderPromptHistoryProjectsHistoricalKicksAndWaitsWithoutMutation(t *testing.T) {
 	kickMsg := Message{
@@ -436,12 +439,20 @@ func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testin
 		wake,
 		legacyWorkerKick,
 	}
-	// First exposure and retry produce identical stable history and identical live wake tail;
-	// legacy untagged worker data is never elevated to tail instructions.
+	// First exposure and retry after durable JSON reload produce identical stable history
+	// and identical live wake tail; legacy untagged worker data is never elevated.
+	reloadedRaw, err := json.Marshal(beforeReply)
+	if err != nil {
+		t.Fatalf("marshal beforeReply: %v", err)
+	}
+	var reloadedBeforeReply []Message
+	if err := json.Unmarshal(reloadedRaw, &reloadedBeforeReply); err != nil {
+		t.Fatalf("unmarshal beforeReply: %v", err)
+	}
 	hist1 := FilterProviderPromptHistory(beforeReply)
-	histRetry := FilterProviderPromptHistory(beforeReply)
+	histRetry := FilterProviderPromptHistory(reloadedBeforeReply)
 	tail1 := LiveHostSignalTailMessages(beforeReply)
-	tailRetry := LiveHostSignalTailMessages(beforeReply)
+	tailRetry := LiveHostSignalTailMessages(reloadedBeforeReply)
 	if len(hist1) != 4 || len(histRetry) != 4 || hist1[2].Authority != ContentAuthorityNone ||
 		len(hist1[2].ContentParts) != 1 || hist1[2].ContentParts[0].Source != ContentSourceHistoricalWaitEvent ||
 		hist1[2].ContentParts[0].Content != histRetry[2].ContentParts[0].Content {
@@ -451,9 +462,14 @@ func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testin
 		hist1[3].ContentParts[0].Source != ContentSourceWorkerResultData {
 		t.Fatalf("legacy worker kick history = %+v, want none-authority worker_result_data", hist1[3])
 	}
-	if len(tail1) != 1 || len(tailRetry) != 1 || tail1[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
-		tail1[0].Authority != ContentAuthoritySystem || tail1[0].Content != wake.Content {
-		t.Fatalf("live tail = %+v, want only wake-live (never elevating worker data)", tail1)
+	if len(tail1) != 1 || len(tailRetry) != 1 ||
+		tail1[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
+		tail1[0].Authority != ContentAuthoritySystem ||
+		tail1[0].Content != wake.Content ||
+		tailRetry[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
+		tailRetry[0].Authority != ContentAuthoritySystem ||
+		tailRetry[0].Content != wake.Content {
+		t.Fatalf("live tail = %+v / retry = %+v, want only wake-live with preserved identity, authority, and content", tail1, tailRetry)
 	}
 
 	// After assistant replies, wake history row is byte-for-byte identical while live tail expires.

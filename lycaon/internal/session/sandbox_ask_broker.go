@@ -232,7 +232,7 @@ func checkpointTerminal(ctx context.Context, checkpoints hitl.CheckpointManager,
 	if err != nil {
 		return false
 	}
-	return resp == nil || resp.Status != hitl.DecisionStatusPending
+	return resp == nil || resp.Status != api.CheckpointStatusPending
 }
 
 // settleSandboxAsk clears the guard only for the minting request.
@@ -252,7 +252,7 @@ func settleSandboxAsk(ctx context.Context, req sandboxAskRequest, checkpointID s
 
 func sandboxAskAnswer(final *hitl.CheckpointResponse) sandboxAskResolution {
 	authorized := hitl.CheckpointAuthorizes(final)
-	rejected := final != nil && final.Status == hitl.DecisionStatusRejected
+	rejected := final != nil && final.Status == api.CheckpointStatusRejected
 	humanDeclined := rejected && final.ResolvedBy == authzledger.ResolvedByHuman
 	cause, resolvedBy := isolation.PathDenialNone, ""
 	switch {

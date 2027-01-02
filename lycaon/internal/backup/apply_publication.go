@@ -18,49 +18,53 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-func ensureDirectoryPath(root, leaf string) error {
+// walkFolders visits every name from below root down to leaf. info is nil for a
+// missing name. Only top-down can a file or a link in place of an upper folder
+// be told from an error: a look below it fails or leaves the root.
+func walkFolders(root, leaf string, visit func(path string, info os.FileInfo) error) error {
 	root = filepath.Clean(root)
 	rel, err := filepath.Rel(root, filepath.Clean(leaf))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("directory %s is outside restore root %s", leaf, root)
 	}
-	current := root
 	if rel == "." {
 		return nil
 	}
+	current := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
 		current = filepath.Join(current, part)
-		info, statErr := os.Lstat(current)
-		switch {
-		case os.IsNotExist(statErr):
-			if err := os.Mkdir(current, 0o700); err != nil {
-				return err
-			}
-			if err := syncDirectory(filepath.Dir(current)); err != nil {
-				return err
-			}
-		case statErr != nil:
-			return statErr
-		case info.IsDir() && info.Mode()&os.ModeSymlink == 0:
-			if info.Mode().Perm()&0o200 == 0 {
-				if err := os.Chmod(current, info.Mode().Perm()|0o700); err != nil {
-					return err
-				}
-			}
-			continue
-		default:
-			if err := os.RemoveAll(current); err != nil {
-				return err
-			}
-			if err := os.Mkdir(current, 0o700); err != nil {
-				return err
-			}
-			if err := syncDirectory(filepath.Dir(current)); err != nil {
-				return err
-			}
+		info, err := os.Lstat(current)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err != nil {
+			info = nil
+		}
+		if err := visit(current, info); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func ensureDirectoryPath(root, leaf string) error {
+	return walkFolders(root, leaf, func(current string, info os.FileInfo) error {
+		if info != nil && info.IsDir() {
+			if info.Mode().Perm()&0o700 != 0o700 {
+				return os.Chmod(current, info.Mode().Perm()|0o700)
+			}
+			return nil
+		}
+		if info != nil {
+			if err := os.RemoveAll(current); err != nil {
+				return err
+			}
+		}
+		if err := os.Mkdir(current, 0o700); err != nil {
+			return err
+		}
+		return syncDirectory(filepath.Dir(current))
+	})
 }
 
 // clearSQLiteSidecars removes journals beside an installed database.

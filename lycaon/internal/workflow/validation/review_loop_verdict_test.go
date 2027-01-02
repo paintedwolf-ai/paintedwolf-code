@@ -34,7 +34,7 @@ var reviewLoopFixtures = []reviewLoopFixture{
 	{"options", "1.0.1", "judge", "options_judge", "options_judge.json"},
 	{"security-survey", "2.0.1", "claims", "survey_claims", "survey_claims.json"},
 	{"security-survey", "2.0.1", "challenge", "survey_challenged", "survey_challenged.json"},
-	{"plan", "1.0.0", "review", "plan_review", "plan_review.json"},
+	{"plan", "1.0.1", "review", "plan_review", "plan_review.json"},
 }
 
 func reviewLoopDef(t *testing.T, f reviewLoopFixture) workflowdef.ReviewLoopDef {
@@ -51,6 +51,24 @@ func reviewLoopDef(t *testing.T, f reviewLoopFixture) workflowdef.ReviewLoopDef 
 		t.Fatalf("%s.%s evidence_key = %q want %q", f.workflowID, f.phaseID, phase.ReviewLoop.EvidenceKey, f.key)
 	}
 	return *phase.ReviewLoop
+}
+
+func TestParseVerdictClaimsRejectsDuplicateClaimIDAcrossFields(t *testing.T) {
+	def := workflowdef.ReviewLoopDef{
+		VerdictSchema: map[string]string{
+			workflowdef.VerdictDecisionKey: "enum",
+			"verified_claims":              workflowdef.VerdictClaimsType,
+			"disputed_claims":              workflowdef.VerdictClaimsType,
+		},
+	}
+	verdict := map[string]string{
+		workflowdef.VerdictDecisionKey: "revise",
+		"verified_claims":              `[{"id":"C1","statement":"verified","status":"verified"}]`,
+		"disputed_claims":              `[{"id":"C1","statement":"disputed","status":"disputed"}]`,
+	}
+	if _, err := workflowvalidation.ParseVerdictClaims(def, verdict); err == nil {
+		t.Fatal("ParseVerdictClaims accepted duplicate claim id C1 across two claim fields")
+	}
 }
 
 // reviewLoopRules are the run rules a fixture's workflow applies: its declared
@@ -466,6 +484,12 @@ func TestOfferedVerdictAcceptsHostFactIDsAndNestedCitations(t *testing.T) {
 	schema := offeredVerdictSchema(t, f)
 	facts := reviewcoverage.Facts{Obligations: []reviewcoverage.Fact{{ID: "execute/leg-1"}, {ID: "ingest/scans"}}, Gaps: []reviewcoverage.Fact{{ID: "gap/123"}, {ID: "question/claim-1"}, {ID: "worker/job-1/scope"}}}
 	testutil.FailErr(t, "host ids fit offered schema", verdictcall.CheckCoverageIDs(schema, loop, facts))
+	bad := []reviewcoverage.Fact{{ID: ""}}
+	for name, facts := range map[string]reviewcoverage.Facts{"obligation": {Obligations: bad}, "gap": {Gaps: bad}} {
+		if err := verdictcall.CheckCoverageIDs(schema, loop, facts); err == nil {
+			t.Fatalf("CheckCoverageIDs accepted a bad %s ID", name)
+		}
+	}
 	call := verdictCall(t, loop, loadVerdictFixture(t, f.fixture))
 	verdict := call["verdict"].(map[string]any)
 	coverage := verdict["coverage"].(map[string]any)
@@ -474,5 +498,28 @@ func TestOfferedVerdictAcceptsHostFactIDsAndNestedCitations(t *testing.T) {
 	coverage["assessments"].([]any)[0].(map[string]any)["cited_evidence"] = []any{map[string]any{"evidence": "read#1"}}
 	if tools.ValidateToolArgs(schema, call) == nil {
 		t.Fatal("nested citation bypassed shared schema")
+	}
+}
+
+func TestParseVerdictClaimsRefusesWhitespaceDuplicateIDs(t *testing.T) {
+	def := workflowdef.ReviewLoopDef{
+		VerdictSchema: map[string]string{
+			workflowdef.VerdictDecisionKey: "approved|needs_changes",
+			"claims":                       workflowdef.VerdictClaimsType,
+		},
+		ClaimStatuses: map[string]workflowdef.ClaimClass{
+			"open": workflowdef.ClaimOpen,
+		},
+	}
+	verdict := map[string]string{
+		workflowdef.VerdictDecisionKey: "approved",
+		"claims":                       `[{"id":"C1","statement":"first","status":"open"},{"id":" C1 ","statement":"second","status":"open"}]`,
+	}
+	_, err := workflowvalidation.ParseVerdictClaims(def, verdict)
+	if err == nil {
+		t.Fatal("expected duplicate claim id after trimming whitespace to be refused")
+	}
+	if !strings.Contains(err.Error(), "repeats claim id") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

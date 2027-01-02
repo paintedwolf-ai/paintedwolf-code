@@ -65,4 +65,11 @@ describe("action-format worker facts and outcomes", () => {
     };
     expect(formatActionRow(cancelRequested)).toBe("Cancellation requested");
   });
+
+  it("carries rounded seconds into the next minute without producing 60s", () => {
+    expect(formatFact({ kind: "took", duration_ms: 119_600 })).toBe("2m 0s");
+    expect(formatFact({ kind: "took", duration_ms: 59_600 })).toBe("1m 0s");
+    expect(formatFact({ kind: "took", duration_ms: 125_400 })).toBe("2m 5s");
+    expect(formatFact({ kind: "took", duration_ms: 59_400 })).toBe("59 s");
+  });
 });

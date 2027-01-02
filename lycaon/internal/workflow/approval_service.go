@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -52,6 +53,9 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	digest := workflowdef.HashBlueprintContent(bp.Content)
 	if strings.TrimSpace(expectedDigest) == "" || digest != strings.TrimSpace(expectedDigest) {
 		return nil, runstate.ErrBlueprintApprovalConflict
+	}
+	if _, err := workerplan.ParseBlueprintLegs(bp); err != nil {
+		return nil, err
 	}
 	matched, err := m.Records.BlueprintApprovalMatches(ctx, target.ProjectID, target.BlueprintPath, target.ID, expectedRevision, digest)
 	if err != nil {

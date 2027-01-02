@@ -1,6 +1,7 @@
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
-import { invokeCommand } from "../shortcuts/dispatcher.ts";
+import { invokeCommand, shortcutMatchesEvent } from "../shortcuts/dispatcher.ts";
 import { tipWithShortcut } from "../shortcuts/display-binding-for.ts";
+import { isImeComposition } from "../platform/interaction/ime-composition.ts";
 import {
   registerFocusRegion,
   releaseFocusRegion,
@@ -10,6 +11,7 @@ import { FIND_BAR_ID } from "./command-bar-disclosure.ts";
 import { DenCheckboxControl } from "../components/primitives/DenCheckbox.tsx";
 import { ThemeIcon } from "../components/primitives/ThemeIcon.tsx";
 import {
+  applyFindHistoryQuery,
   closeFind,
   findController,
   findHistoryDown,
@@ -63,6 +65,7 @@ export function FindBar() {
     void findController.matches();
     void findController.activeIndex();
     void findController.collapsedCount();
+    void findController.incomplete();
     return formatFindCountLabel(findMatchCount());
   });
 
@@ -77,7 +80,9 @@ export function FindBar() {
   );
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (isImeComposition(e) || shortcutMatchesEvent(e)) return;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const el = e.currentTarget as HTMLInputElement;
       const cur = el.value;
       const next =
@@ -85,10 +90,11 @@ export function FindBar() {
       if (next == null) return;
       e.preventDefault();
       e.stopPropagation();
-      setFindQuery(next);
+      applyFindHistoryQuery(next);
       return;
     }
     if (e.key === "Enter") {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.shiftKey) findPrev();
@@ -194,7 +200,16 @@ export function FindBar() {
               data-testid="find-bar-replacement"
               onInput={(e) => setFindReplacement(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key !== "Enter") return;
+                if (isImeComposition(e) || shortcutMatchesEvent(e)) return;
+                if (
+                  e.key !== "Enter" ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.altKey ||
+                  e.shiftKey
+                ) {
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 replaceCurrentFindMatch();

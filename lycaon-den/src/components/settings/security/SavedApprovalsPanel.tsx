@@ -38,6 +38,7 @@ import {
   GRANT_KIND_LABELS,
   SAVED_APPROVALS_COPY,
 } from "../../../settings/security/saved-approvals-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { BrowseChrome } from "../../browse/BrowseChrome.tsx";
 import { BrowseOverflowMenu } from "../../browse/BrowseOverflowMenu.tsx";
 import type { ContextMenuItem } from "../../ContextMenu.tsx";
@@ -84,6 +85,10 @@ export function SavedApprovalsPanel(props: Props) {
   const [summaryError, setSummaryError] = createSignal(false);
   const [summaryRevision, setSummaryRevision] = createSignal(0);
   const [actionNotice, setActionNotice] = createSignal<string>();
+  let socketInputGeneration = 0;
+  let projectsGeneration = 0;
+  let resolvedForGeneration = -1;
+  let resolvedForPath = "";
   let summaryGeneration = 0;
   let summarySessionId: string | undefined;
   // Changes to the saved list may follow a revocation in another window.
@@ -183,30 +188,37 @@ export function SavedApprovalsPanel(props: Props) {
 
   usePresentationParticipant("saved-approvals", () => !loading());
   const actionsDisabled = () => loading() || revokeBusy() || createBusy();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    projectId: () => projectId(),
+    showInline: setActionError,
+  });
 
   const bulkRevoke = async (ids: string[]) => {
     if (ids.length === 0) return;
     setRevokeBusy(true);
     setActionError(undefined);
-    try {
-      const res = await props.client.revokeApprovalGrants({ ids });
-      const revoked = res.results.filter((r) => r.revoked).map((r) => r.id);
-      if (revoked.length > 0) revokeGrantsOptimistic(revoked);
-      const failed = res.results.length - revoked.length;
-      if (failed > 0) {
-        setActionError(
-          SAVED_APPROVALS_COPY.revokeSomeFailed(failed, res.results.length),
-        );
-      } else if (revoked.length > 0) {
-        setActionNotice(SAVED_APPROVALS_COPY.revokedNotice);
-      }
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : SAVED_APPROVALS_COPY.revokeError,
-      );
-    } finally {
-      setRevokeBusy(false);
-    }
+    await writer.run({
+      setting: "Saved approvals",
+      write: async ({ client: c, markAnswered }) => {
+        const res = await c.revokeApprovalGrants({ ids });
+        const revoked = res.results.filter((r) => r.revoked).map((r) => r.id);
+        if (revoked.length > 0) revokeGrantsOptimistic(revoked);
+        const failed = res.results.length - revoked.length;
+        if (failed > 0) {
+          markAnswered();
+          throw new Error(SAVED_APPROVALS_COPY.revokeSomeFailed(failed, res.results.length));
+        }
+        return revoked.length;
+      },
+      formatError: (err) => (err instanceof Error ? err.message : SAVED_APPROVALS_COPY.revokeError),
+      onSuccess: (revokedCount) => {
+        if (revokedCount > 0) setActionNotice(SAVED_APPROVALS_COPY.revokedNotice);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setRevokeBusy(false);
+      },
+    });
   };
 
   const revokeElevated = async () => {
@@ -216,23 +228,36 @@ export function SavedApprovalsPanel(props: Props) {
       message: SAVED_APPROVALS_COPY.revokeElevatedConfirm,
       okLabel: SAVED_APPROVALS_COPY.revokeButton,
     }))) return;
+    const sessionId = props.sessionId;
     setRevokeBusy(true);
     setActionError(undefined);
     setActionNotice(undefined);
-    try {
-      const response = await props.client.revokeElevatedAccess(props.sessionId);
-      const removed = response.results.filter((result) => result.disposition !== "failed").map((result) => result.id);
-      revokeGrantsOptimistic(removed);
-      if (response.results.some((result) => result.disposition === "failed")) {
-        setActionError(SAVED_APPROVALS_COPY.revokeElevatedPartial);
-      } else {
+    let partialFailure = false;
+    await writer.run({
+      setting: "Elevated access",
+      write: async ({ client: c, markAnswered }) => {
+        const response = await c.revokeElevatedAccess(sessionId);
+        const removed = response.results
+          .filter((result) => result.disposition !== "failed")
+          .map((result) => result.id);
+        revokeGrantsOptimistic(removed);
+        if (response.results.some((result) => result.disposition === "failed")) {
+          partialFailure = true;
+          markAnswered();
+          throw new Error(SAVED_APPROVALS_COPY.revokeElevatedPartial);
+        }
+      },
+      formatError: () =>
+        partialFailure
+          ? SAVED_APPROVALS_COPY.revokeElevatedPartial
+          : SAVED_APPROVALS_COPY.revokeError,
+      onSuccess: () => {
         setActionNotice(SAVED_APPROVALS_COPY.revokeElevatedSuccess);
-      }
-    } catch {
-      setActionError(SAVED_APPROVALS_COPY.revokeError);
-    } finally {
-      setRevokeBusy(false);
-    }
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setRevokeBusy(false);
+      },
+    });
   };
 
   const revokeOne = async (grant: ApprovalGrant) => {
@@ -301,66 +326,113 @@ export function SavedApprovalsPanel(props: Props) {
   };
 
   const openCreate = () => {
+    socketInputGeneration += 1;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setCreateOpen(true);
+    setResolveBusy(false);
     setActionError(undefined);
+    setResolved(undefined);
+    const generation = ++projectsGeneration;
     void props.client
       .listProjects()
       .then((list) => {
+        if (generation !== projectsGeneration || !createOpen()) return;
         setProjects(list);
         if (!projectId() && list[0]) setProjectId(list[0].id);
       })
-      .catch(() => setProjects([]));
+      .catch(() => {
+        if (generation === projectsGeneration) setProjects([]);
+      });
   };
 
   const closeCreate = () => {
+    socketInputGeneration += 1;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setCreateOpen(false);
+    setResolveBusy(false);
     setSocketPath("");
     setResolved(undefined);
   };
 
   const resolveSocket = async () => {
+    const requestedPath = socketPath().trim();
+    if (!requestedPath) return;
+    const generation = ++socketInputGeneration;
+    resolvedForGeneration = -1;
+    resolvedForPath = "";
     setResolveBusy(true);
     setActionError(undefined);
     setResolved(undefined);
     try {
       const res = await props.client.resolveSocketGrant({
-        socket_path: socketPath().trim(),
+        socket_path: requestedPath,
       });
+      if (
+        generation !== socketInputGeneration ||
+        !createOpen() ||
+        socketPath().trim() !== requestedPath
+      ) {
+        return;
+      }
+      resolvedForGeneration = generation;
+      resolvedForPath = requestedPath;
       setResolved(res);
     } catch (err) {
+      if (generation !== socketInputGeneration || !createOpen()) return;
       setActionError(
         err instanceof Error ? err.message : SAVED_APPROVALS_COPY.socketResolveError,
       );
     } finally {
-      setResolveBusy(false);
+      if (generation === socketInputGeneration) {
+        setResolveBusy(false);
+      }
     }
   };
 
   const createSocketGrant = async () => {
     const preview = resolved();
-    if (!preview) return;
+    const currentPath = socketPath().trim();
+    const generation = socketInputGeneration;
+    if (
+      !preview ||
+      !createOpen() ||
+      resolvedForGeneration !== generation ||
+      resolvedForPath !== currentPath
+    ) {
+      return;
+    }
     if (socketScope() === "project" && !projectId()) {
       setActionError(SAVED_APPROVALS_COPY.socketProjectMissing);
       return;
     }
     setCreateBusy(true);
     setActionError(undefined);
-    try {
-      await props.client.createApprovalGrant({
-        category: "socket_path",
-        scope: socketScope(),
-        socket_path: preview.approved_path,
-        project_id: socketScope() === "project" ? projectId() : undefined,
-      });
-      closeCreate();
-      refreshApprovalGrantsCache();
-    } catch (err) {
-      setActionError(
+    await writer.run({
+      setting: "Socket approval grant",
+      write: ({ client: c, projectId: startProjectId }) =>
+        c.createApprovalGrant({
+          category: "socket_path",
+          scope: socketScope(),
+          socket_path: preview.approved_path,
+          project_id:
+            socketScope() === "project" && typeof startProjectId === "string"
+              ? startProjectId
+              : undefined,
+        }),
+      formatError: (err) =>
         err instanceof Error ? err.message : SAVED_APPROVALS_COPY.socketCreateError,
-      );
-    } finally {
-      setCreateBusy(false);
-    }
+      onSuccess: () => {
+        if (generation === socketInputGeneration && createOpen()) {
+          closeCreate();
+        }
+        refreshApprovalGrantsCache();
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setCreateBusy(false);
+      },
+    });
   };
 
   const overflowItems = (): ContextMenuItem[] => {
@@ -475,6 +547,10 @@ export function SavedApprovalsPanel(props: Props) {
         <SavedApprovalSocketCreateSection
           socketPath={socketPath()}
           onSocketPathInput={(value) => {
+            socketInputGeneration += 1;
+            resolvedForGeneration = -1;
+            resolvedForPath = "";
+            setResolveBusy(false);
             setSocketPath(value);
             setResolved(undefined);
           }}

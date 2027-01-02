@@ -78,3 +78,37 @@ func TestWriteFloorTracksCallbacksThroughRequestFields(t *testing.T) {
 		t.Fatal("registered captured dependency lost its write floor")
 	}
 }
+
+// When a root reaches a shared helper first through a shorter reading wrapper
+// and later through a longer writing wrapper, the writing callback arriving on
+// the longer path must still be followed to the write floor.
+func TestWriteFloorRevisitsSharedHelperWhenLongerPathAddsCallback(t *testing.T) {
+	const source = `package fixture
+func floor() {}
+func shared(cb func()) { cb() }
+func readShort() { shared(func() {}) }
+func writeStep2(cb func()) { shared(cb) }
+func writeStep1() { writeStep2(func() { floor() }) }
+func mixedRoot() {
+	readShort()
+	writeStep1()
+}
+func readOnlyRoot() {
+	readShort()
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fixture.go", source, 0)
+	contractcheck.FailErr(t, "parse multi-path fixture", err)
+	pkg, _, err := ssautil.BuildPackage(&types.Config{}, fset, types.NewPackage("fixture", "fixture"), []*ast.File{file}, ssa.SanityCheckFunctions)
+	contractcheck.FailErr(t, "build multi-path fixture", err)
+	graph := vta.CallGraph(ssautil.AllFunctions(pkg.Prog), cha.CallGraph(pkg.Prog))
+	program := &writeFloorProgram{graph: graph, floor: pkg.Func("floor"), valueCache: map[*ssa.Function]map[*ssa.Function]bool{}}
+
+	if chain := program.pathToFloor(pkg.Func("mixedRoot")); chain == nil {
+		t.Fatal("mixedRoot lost its writing callback after visiting shared helper via shorter readShort path")
+	}
+	if chain := program.pathToFloor(pkg.Func("readOnlyRoot")); chain != nil {
+		t.Fatalf("readOnlyRoot unexpectedly reached write floor: %v", chain)
+	}
+}

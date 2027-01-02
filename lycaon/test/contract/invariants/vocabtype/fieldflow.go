@@ -71,7 +71,7 @@ func checkFieldProducersMeetConsumers(r *invariants.Run) {
 					continue
 				}
 				key := fieldKey(field, owners) + "=" + production.member
-				r.ReportAt(production.pos, key, "%s receives %s %q, which the fail-closed %s at %s refuses",
+				r.ReportAt(production.pos, invariants.ID{Call: "check", Finding: "violation", Key: key}, "%s receives %s %q, which the fail-closed %s at %s refuses",
 					fieldKey(field, owners), flow.vt.Name, production.member, consumer.what, r.Go().Position(consumer.pos))
 			}
 		}
@@ -84,17 +84,23 @@ func scanFieldFlows(prog *invariants.Program, reg *Registry, pkg *invariants.Typ
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.CompositeLit:
-			for _, elt := range node.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
+			var structType *types.Struct
+			if tv, ok := pkg.Info.Types[node]; ok && tv.Type != nil {
+				structType, _ = types.Unalias(tv.Type).Underlying().(*types.Struct)
+			}
+			for i, elt := range node.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					key, ok := kv.Key.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					if field, ok := pkg.Info.Uses[key].(*types.Var); ok && field.IsField() {
+						recordProduction(pkg, reg, flows, field, kv.Value)
+					}
 					continue
 				}
-				key, ok := kv.Key.(*ast.Ident)
-				if !ok {
-					continue
-				}
-				if field, ok := pkg.Info.Uses[key].(*types.Var); ok && field.IsField() {
-					recordProduction(pkg, reg, flows, field, kv.Value)
+				if structType != nil && i < structType.NumFields() {
+					recordProduction(pkg, reg, flows, structType.Field(i), elt)
 				}
 			}
 		case *ast.AssignStmt:
@@ -209,7 +215,7 @@ func vocabField(pkg *invariants.TypedPackage, reg *Registry, expr ast.Expr) (*ty
 }
 
 func fieldVocab(reg *Registry, field *types.Var) (*VocabType, bool) {
-	named, ok := field.Type().(*types.Named)
+	named, ok := types.Unalias(field.Type()).(*types.Named)
 	if !ok {
 		return nil, false
 	}

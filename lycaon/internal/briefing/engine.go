@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,6 +21,37 @@ type Engine struct {
 	scheduler *Scheduler
 	logger    *slog.Logger
 	flights   flightGroup
+	admitMu   sync.Mutex
+	admit     map[string]*targetLock
+}
+
+type targetLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (e *Engine) lockTarget(key string) func() {
+	e.admitMu.Lock()
+	if e.admit == nil {
+		e.admit = map[string]*targetLock{}
+	}
+	tl := e.admit[key]
+	if tl == nil {
+		tl = &targetLock{}
+		e.admit[key] = tl
+	}
+	tl.refs++
+	e.admitMu.Unlock()
+	tl.mu.Lock()
+	return func() {
+		tl.mu.Unlock()
+		e.admitMu.Lock()
+		tl.refs--
+		if tl.refs == 0 {
+			delete(e.admit, key)
+		}
+		e.admitMu.Unlock()
+	}
 }
 
 func NewEngine(scheduler *Scheduler, store Store, generator Generator, publisher Publisher, logger *slog.Logger) *Engine {
@@ -152,12 +184,15 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 		}
 		return snap, err
 	}
+	unlock := e.lockTarget(request.ProjectID + "\x00" + request.ProfileID + "\x00" + request.TargetKey)
 	started, err := e.store.StartAttempt(ctx, request, r.epoch, r.hashes)
 	if err != nil {
+		unlock()
 		return Snapshot{}, err
 	}
 	attempt := started.ID
 	if started.Cooling != nil {
+		unlock()
 		snap := r.snapshot(StatusFailed, attempt, "", started.Revision, stored)
 		snap.ErrorCode, snap.Error = started.Cooling.Code, started.Cooling.Message
 		snap.SectionFailures = started.Cooling.Sections
@@ -170,6 +205,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	if started.Joined && !e.scheduler.Has(jobKey(request, attempt)) {
 		// No run holds the attempt, so it can never settle: end it and start anew.
 		e.fail(ctx, r, attempt, Failure{Code: CodeInterrupted})
+		unlock()
 		again, err := e.resolve(ctx, request)
 		if err != nil {
 			return Snapshot{}, err
@@ -181,6 +217,7 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 		if request.Manual {
 			e.scheduler.Promote(jobKey(request, attempt))
 		}
+		unlock()
 		return snap, nil
 	}
 	// The job fills in results while the caller still reads its own resolution.
@@ -198,8 +235,10 @@ func (e *Engine) request(ctx context.Context, r resolved) (Snapshot, error) {
 	if _, err := e.scheduler.Submit(ctx, job); err != nil {
 		failure := attemptStageFailure(r, CodeAdmissionRefused, api.BriefingFailureStageAdmission, api.BriefingFailureKindSlotBusy, "admission failed")
 		e.fail(context.WithoutCancel(ctx), r, attempt, failure)
+		unlock()
 		return Snapshot{}, err
 	}
+	unlock()
 	return snap, nil
 }
 

@@ -1,0 +1,19 @@
+surfaces: [preflight]
+notification: { tier: non_catastrophic, scope: app }
+title: Extension file kept after interrupted change
+message: >-
+  An interrupted extension change could not be rolled back because
+  {% if file %}{{ file }}{% else %}an extension file{% endif %} was edited in
+  the meantime. Painted Wolf Code kept your file as-is so no edits were lost.
+suggested_action: >-
+  Review {% if file %}{{ file }}{% else %}your extension files{% endif %} to
+  confirm the current settings. Further extension changes can proceed normally.
+context_schema:
+  optional:
+    - file
+scenarios:
+  - id: default
+    vars: {}
+  - id: kept_file
+    vars:
+      file: ~/project/extensions.yaml

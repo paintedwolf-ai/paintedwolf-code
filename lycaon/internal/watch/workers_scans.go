@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -315,12 +316,17 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	handle := nonEmptyHandle(workerHandle, jobID)
 	occ := DecisionOccurrenceID(jobID, req)
 	claimedAny := false
+	var errs []error
 
 	for _, reg := range regs {
 		for _, cond := range reg.Conditions {
@@ -330,7 +336,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				continue
 			}
-			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
+			_, outcome, rErr := recordObservationOutcome(ctx, s, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
 				Outcome:      awaitstore.OutcomeNeedsDecision,
@@ -345,21 +351,27 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 				},
 			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, &PresentationDecision{})
 			if rErr != nil {
-				return claimedAny, rErr
+				s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+				errs = append(errs, rErr)
+				break
 			}
-			if ok {
+			if outcome == observationRecorded || outcome == observationAlreadyRecorded {
 				claimedAny = true
 			}
 			break
 		}
 	}
-	return claimedAny, nil
+	return claimedAny, errors.Join(errs...)
 }
 
 // RecordWorkerDecisionClosed updates the observed decision status (closed or retried) on matching watches
 // so Inspect and subsequent batch deliveries report the current status.
 func (s *Store) RecordWorkerDecisionClosed(ctx context.Context, parentSessionID, workerHandle, jobID, status string) error {
-	return recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
+	err := recordWorkerDecisionClosed(ctx, s, parentSessionID, workerHandle, jobID, status)
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
+	}
+	return err
 }
 
 func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, workerHandle, jobID, status string) error {
@@ -367,7 +379,7 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 		return nil
 	}
 	if strings.TrimSpace(status) == "" {
-		return fmt.Errorf("watch: worker decision close status required")
+		return fmt.Errorf("%w: watch: worker decision close status required", ErrNonRetryable)
 	}
 	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
 }
@@ -378,8 +390,12 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, parentSessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, parentSessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	handle := nonEmptyHandle(ev.WorkerHandle, ev.JobID)
 	occ := strings.TrimSpace(ev.OccurrenceID)
@@ -387,8 +403,10 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		occ = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
 	}
 	claimed := false
+	var errs []error
 
 	for _, reg := range regs {
+		var regErr error
 		for altIdx, cond := range reg.Conditions {
 			switch cond.Kind {
 			case "next_worker_done":
@@ -396,9 +414,10 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
 					if outcome == "" {
-						return false, fmt.Errorf("watch: worker event outcome required for %s", occ)
+						errs = append(errs, fmt.Errorf("%w: watch: worker event outcome required for %s", ErrNonRetryable, occ))
+						continue
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					input := MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
@@ -410,9 +429,25 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"status":  ev.Status,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
-						return claimed, err
-					} else if ok {
+					}
+					obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, input)
+					if rErr != nil {
+						claimed = true
+						if ev.Kind == watchkind.WorkerEventNotice || ev.Kind == watchkind.WorkerEventMessage {
+							s.deadlines.scheduleWorkerNoticeRetry(ctx, reg.WatchID, input, rErr)
+							errs = append(errs, rErr)
+						} else {
+							if ev.Kind == watchkind.WorkerEventTerminal {
+								s.deadlines.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+									parentSessionID: parentSessionID,
+									jobID:           ev.JobID,
+									status:          ev.Status,
+									occurrenceID:    input.OccurrenceID,
+								})
+							}
+							regErr = errors.Join(regErr, rErr)
+						}
+					} else if obs == observationRecorded || obs == observationAlreadyRecorded {
 						claimed = true
 					}
 				}
@@ -423,7 +458,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      awaitstore.OutcomeFailed,
@@ -433,16 +468,27 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"job_id":  ev.JobID,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
-						return claimed, err
-					} else if ok {
+					})
+					if rErr != nil {
+						claimed = true
+						if ev.Kind == watchkind.WorkerEventTerminal {
+							s.deadlines.recordPendingWorkerWake(reg.WatchID, pendingWorkerWake{
+								parentSessionID: parentSessionID,
+								jobID:           ev.JobID,
+								status:          ev.Status,
+								occurrenceID:    failOcc,
+							})
+						}
+						regErr = errors.Join(regErr, rErr)
+					} else if obs == observationRecorded || obs == observationAlreadyRecorded {
 						claimed = true
 					}
 				}
 			case "all_workers_idle":
 				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
-					return claimed, err
+					regErr = errors.Join(regErr, err)
+					continue
 				}
 				if ok {
 					claimed = true
@@ -450,15 +496,20 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "overlay_promote_pending":
 				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
 				if err != nil {
-					return claimed, err
+					regErr = errors.Join(regErr, err)
+					continue
 				}
 				if ok {
 					claimed = true
 				}
 			}
 		}
+		if regErr != nil {
+			s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, regErr)
+			errs = append(errs, regErr)
+		}
 	}
-	return claimed, nil
+	return claimed, errors.Join(errs...)
 }
 
 func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, altIdx int, kind string, satisfied bool) (bool, error) {
@@ -467,7 +518,9 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	armed := reg.Cursors[armedKey] != "false"
 	if !satisfied {
 		if !armed {
-			_ = updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
+			if err := updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true"); err != nil {
+				return false, err
+			}
 		}
 		return false, nil
 	}
@@ -489,9 +542,9 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
-	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
-	return ok, err
+func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (observationOutcome, error) {
+	_, outcome, err := recordObservationOutcome(ctx, s, watchID, input, nil, &PresentationDecision{})
+	return outcome, err
 }
 
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.
@@ -500,11 +553,16 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		return false, nil
 	}
 	regs, err := liveSessionWatches(s, ctx, sessionID)
-	if err != nil || len(regs) == 0 {
+	if err != nil {
+		s.ScheduleSessionReplay(ctx, sessionID, err)
 		return false, err
+	}
+	if len(regs) == 0 {
+		return false, nil
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
 	claimed := false
+	var errs []error
 	for _, reg := range regs {
 		hasScan := false
 		for _, c := range reg.Conditions {
@@ -516,7 +574,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		obs, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      awaitstore.OutcomeSatisfied,
@@ -529,13 +587,15 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 			},
 		})
 		if rErr != nil {
-			return claimed, rErr
+			s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, rErr)
+			errs = append(errs, rErr)
+			continue
 		}
-		if ok {
+		if obs == observationRecorded || obs == observationAlreadyRecorded {
 			claimed = true
 		}
 	}
-	return claimed, nil
+	return claimed, errors.Join(errs...)
 }
 
 // LiveScanWatchSessions lists distinct coordinator sessions with a live scan_done watch.

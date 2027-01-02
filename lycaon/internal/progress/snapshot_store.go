@@ -54,7 +54,16 @@ func (s *SQLStore) Snapshot(ctx context.Context, sessionID string) (Snapshot, er
 	if s == nil || s.queries == nil {
 		return Snapshot{}, fmt.Errorf("progress store not configured")
 	}
-	return querySnapshot(ctx, s.queries, normalizeKey(sessionID))
+	key := normalizeKey(sessionID)
+	if s.database == nil {
+		return querySnapshot(ctx, s.queries, key)
+	}
+	tx, err := db.BeginReadSnapshot(ctx, s.database)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return querySnapshot(ctx, s.queries.WithTx(tx), key)
 }
 
 func nextSnapshotTime(previous string) time.Time {

@@ -142,3 +142,55 @@ func TestReporterRequiresFailureCode(t *testing.T) {
 		t.Fatal("empty startup failure code accepted")
 	}
 }
+
+func TestReporterPreservesMonotonicClock(t *testing.T) {
+	var protocol bytes.Buffer
+	reporter, err := newReporter(&protocol, nil, time.Hour)
+	testutil.FailErr(t, "create startup reporter", err)
+	defer reporter.Close()
+
+	if !strings.Contains(reporter.started.String(), "m=") {
+		t.Fatalf("started time %q dropped monotonic clock reading", reporter.started.String())
+	}
+	testutil.FailErr(t, "publish store phase", reporter.Phase(PhaseStore))
+	testutil.FailErr(t, "publish ready", reporter.Ready(43123))
+	reporter.Close()
+
+	for i, record := range decodeEvents(t, protocol.String()) {
+		if record.ElapsedMS < 0 {
+			t.Fatalf("event[%d] elapsed_ms = %d, want >= 0", i, record.ElapsedMS)
+		}
+	}
+}
+
+func TestReporterHeartbeatCarriesCurrentPhase(t *testing.T) {
+	protocol := notifyingBuffer{writes: make(chan struct{}, 16)}
+	reporter, err := newReporter(&protocol, nil, time.Millisecond)
+	testutil.FailErr(t, "create startup reporter", err)
+	defer reporter.Close()
+
+	testutil.FailErr(t, "publish provider phase", reporter.Phase(PhaseProviders))
+	seenHeartbeatAfterPhase := false
+	for !seenHeartbeatAfterPhase {
+		select {
+		case <-protocol.writes:
+			events := decodeEvents(t, protocol.String())
+			sawProviders := false
+			for _, record := range events {
+				if record.Kind == kindPhase && record.Phase == PhaseProviders {
+					sawProviders = true
+					continue
+				}
+				if sawProviders && record.Kind == kindHeartbeat {
+					if record.Phase != PhaseProviders {
+						t.Fatalf("heartbeat after %q carried phase %q", PhaseProviders, record.Phase)
+					}
+					seenHeartbeatAfterPhase = true
+					break
+				}
+			}
+		case <-t.Context().Done():
+			t.Fatalf("heartbeat for phase %q was not published: %s", PhaseProviders, protocol.String())
+		}
+	}
+}

@@ -27,7 +27,7 @@ import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { createHeldOrder, type HeldEntry } from "./held-order.ts";
 import { pinnedDragOffset, pinnedDropIndex, pinnedRowShift } from "./pinned-reorder.ts";
 import { createRowTravel, travelKey } from "./row-travel.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { exportSessionTranscript } from "../../settings/storage/data-backup-actions.ts";
 import { useNow } from "../../time/now.ts";
@@ -39,12 +39,13 @@ import {
 import { sessionLifecycleMenuItems } from "../../session/session-lifecycle-menu.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { webkitAtspiWorkaroundActive } from "../../platform/desktop/webkit-atspi-workaround.ts";
+import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 
 type ActiveChat = { projectId: string; sessionId: string | null };
 type Group = "pinned" | "chats";
 
-const SESSION_TITLE_MAX = 80;
+const SESSION_TITLE_MAX = SCHEMA_BOUNDS.UpdateSessionRequest.title.maxLength;
 /** Past this distance a press on a row is a drag, not a click. */
 const DRAG_THRESHOLD_PX = 4;
 /** Leaving the list by this much pulls the chat into its own window. */
@@ -179,9 +180,14 @@ export function FocusedSessionList(props: Props) {
   const togglePin = (row: SidebarChatRow) => applyNow(() => props.onTogglePin(row, row.pinRank == null));
   const movePin = (row: SidebarChatRow, position: number) => applyNow(() => props.onMovePin(row, position));
 
+  let activeGestureTeardown: (() => void) | null = null;
+  onCleanup(() => activeGestureTeardown?.());
+
   /** Drag direction selects pin reordering or window detachment. */
   const startRowGesture = (row: SidebarChatRow, rowGroup: Group, e: PointerEvent) => {
     if (e.button !== 0) return;
+    activeGestureTeardown?.();
+    const pointerId = e.pointerId;
     const startX = e.clientX;
     const startY = e.clientY;
     const listEl = (e.currentTarget as HTMLElement).closest("ul");
@@ -205,12 +211,17 @@ export function FocusedSessionList(props: Props) {
     const teardown = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("keydown", escape, true);
+      if (activeGestureTeardown === cancel) activeGestureTeardown = null;
     };
     const cancel = () => {
       teardown();
       setDrag(null);
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      cancel();
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !drag()) return;
@@ -219,6 +230,7 @@ export function FocusedSessionList(props: Props) {
       cancel();
     };
     const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
       const outside =
@@ -245,7 +257,8 @@ export function FocusedSessionList(props: Props) {
         count: rows.length,
       });
     };
-    const finish = () => {
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
       teardown();
       const settled = drag();
       setDrag(null);
@@ -256,9 +269,10 @@ export function FocusedSessionList(props: Props) {
         movePin(row, settled.to + 1);
       }
     };
+    activeGestureTeardown = cancel;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("keydown", escape, true);
   };
 
@@ -492,11 +506,11 @@ export function FocusedSessionList(props: Props) {
     items.push(
       contextAction("copyTitle", {
         testId: "session-menu-copy-title",
-        onSelect: () => copyTextToClipboard(row.title),
+        onSelect: () => copyToClipboard(row.title),
       }),
       contextAction("copySessionID", {
         testId: "session-menu-copy-id",
-        onSelect: () => copyTextToClipboard(row.sessionId),
+        onSelect: () => copyToClipboard(row.sessionId),
       }),
       ...sessionLifecycleMenuItems({
         archived: false,

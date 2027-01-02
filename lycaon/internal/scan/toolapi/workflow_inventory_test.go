@@ -53,7 +53,7 @@ func TestWorkflowInventoryPaginationUsesTheSameGroupsAsScanQuery(t *testing.T) {
 		{ID: "empty", Status: api.CodeScanStatusComplete},
 		{ID: "failed", Status: api.CodeScanStatusFailed},
 	}}
-	raw, err := scanbase.WorkflowAdvisoryInventory(t.Context(), ledger, "run")
+	raw, err := scanbase.WorkflowAdvisoryInventory(t.Context(), ledger, nil, "run")
 	testutil.FailErr(t, "inventory", err)
 	var first struct {
 		ScanIDs     []string `json:"scan_ids"`

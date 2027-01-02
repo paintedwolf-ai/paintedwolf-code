@@ -7,11 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -63,6 +60,8 @@ type pathCall struct {
 	Notification uint64 `json:"notification,omitempty"`
 	// Caller is the calling process, echoed back so a refusal names it.
 	Caller int `json:"caller,omitempty"`
+	// Thread is the calling thread as the sandbox's PID namespace numbers it.
+	Thread int `json:"thread,omitempty"`
 }
 
 // slots places the received directories at the positions of the call's
@@ -115,6 +114,8 @@ type pathResult struct {
 	Refusal *Refusal `json:"refusal,omitempty"`
 	// Caller echoes the call's caller.
 	Caller int `json:"caller,omitempty"`
+	// waiting is an open held until its pipe's other end is opened.
+	waiting *pipeOpen
 }
 
 // maxPathMessage bounds one request: two paths, a symlink target, and fields.
@@ -234,7 +235,18 @@ func servePathCalls(fd int) error {
 	floors := newCreationFloors(fs)
 	listener := -1
 	oob := make([]byte, unix.CmsgSpace(4*2))
+	var held []*pipeOpen
 	for {
+		if len(held) > 0 {
+			var ok bool
+			if held, ok = settleHeld(fd, listener, held); !ok {
+				return nil
+			}
+			next := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			if n, _ := unix.Poll(next, int(pipeRetry.Milliseconds())); n <= 0 {
+				continue
+			}
+		}
 		n, oobn, ok := recvPathCall(fd, buf, oob)
 		if !ok {
 			return nil
@@ -256,23 +268,47 @@ func servePathCalls(fd int) error {
 			_ = unix.Close(dir)
 		}
 		result.Caller, result.Notification = call.Caller, call.Notification
-		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
-			if !answerKernel(listener, call, result, opened) {
-				undoInterruptedCreate(call, opened)
+		if result.waiting != nil {
+			if call.Notification != 0 && listener >= 0 {
+				result.waiting.call = call
+				held = append(held, result.waiting)
+				continue
 			}
+			// Without the listener nothing tells when the caller ends.
+			result.waiting.close()
+			result.Errno = int(unix.ENXIO)
+		}
+		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
+			answerKernel(listener, call, result, opened)
 			if opened >= 0 {
 				_ = unix.Close(opened)
 				opened = -1
 			}
 		}
-		reply, err := json.Marshal(result)
-		if err != nil {
-			return fmt.Errorf("performer reply: %w", err)
-		}
-		if !sendPathReply(fd, reply, opened) {
+		if !replyPath(fd, result, opened) {
 			return nil
 		}
 	}
+}
+
+// settleHeld tries every held open again and keeps those that still wait. It
+// reports false once the supervisor closed fd.
+func settleHeld(fd, listener int, held []*pipeOpen) ([]*pipeOpen, bool) {
+	var waiting []*pipeOpen
+	for _, open := range held {
+		if !open.settle(listener) {
+			waiting = append(waiting, open)
+		} else if !replyPath(fd, pathResult{Notification: open.call.Notification, Caller: open.call.Caller}, -1) {
+			return nil, false
+		}
+	}
+	return waiting, true
+}
+
+// replyPath tells the supervisor a call is over.
+func replyPath(fd int, result pathResult, opened int) bool {
+	reply, err := json.Marshal(result)
+	return err == nil && sendPathReply(fd, reply, opened)
 }
 
 func recvPathCall(fd int, buf, oob []byte) (int, int, bool) {
@@ -303,9 +339,8 @@ func sendPathReply(fd int, reply []byte, opened int) bool {
 // answerKernel completes the pending call: an opened descriptor is installed
 // in the caller before sending its number as the call's result, so a signal
 // interrupting the descriptor wait can retry without completing the call early
-// with descriptor zero. It reports false when the call ended meanwhile, which
-// the caller restarts as a new call.
-func answerKernel(listener int, call pathCall, result pathResult, opened int) bool {
+// with descriptor zero. A call that ended meanwhile takes no answer.
+func answerKernel(listener int, call pathCall, result pathResult, opened int) {
 	resp := seccompNotifResp{ID: call.Notification}
 	if opened >= 0 {
 		var newFlags uint32
@@ -315,7 +350,7 @@ func answerKernel(listener int, call pathCall, result pathResult, opened int) bo
 		add := seccompNotifAddfd{ID: call.Notification, SrcFD: uint32(opened), NewFDFlags: newFlags}
 		remoteFD, err := ioctlAddFD(listener, &add)
 		if errors.Is(err, unix.ENOENT) {
-			return false
+			return
 		}
 		if err != nil {
 			resp.Error = -int32(errnoOf(err, unix.EACCES))
@@ -328,25 +363,7 @@ func answerKernel(listener int, call pathCall, result pathResult, opened int) bo
 	} else if result.Errno != 0 {
 		resp.Error = -int32(result.Errno)
 	}
-	return !errors.Is(ioctlPtr(listener, unix.SECCOMP_IOCTL_NOTIF_SEND, unsafe.Pointer(&resp)), unix.ENOENT)
-}
-
-// undoInterruptedCreate removes the file an exclusive open created for a call
-// that ended before its answer: the restarted call must find the name free.
-// The name is removed only while it still holds the created file.
-func undoInterruptedCreate(call pathCall, opened int) {
-	if call.Op != callOpen || opened < 0 || call.Flags&(unix.O_CREAT|unix.O_EXCL) != unix.O_CREAT|unix.O_EXCL {
-		return
-	}
-	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(opened))
-	if err != nil || !filepath.IsAbs(path) {
-		return
-	}
-	var held, named unix.Stat_t
-	if unix.Fstat(opened, &held) != nil || unix.Lstat(path, &named) != nil || held.Dev != named.Dev || held.Ino != named.Ino {
-		return
-	}
-	_ = unix.Unlink(path)
+	_ = ioctlPtr(listener, unix.SECCOMP_IOCTL_NOTIF_SEND, unsafe.Pointer(&resp))
 }
 
 func receivedFDs(oob []byte) []int {

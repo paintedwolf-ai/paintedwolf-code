@@ -17,10 +17,14 @@ import (
 // errBinaryStop ends one binary file's output after its notice.
 var errBinaryStop = errors.New("binary file matched")
 
+// errBinaryWithoutMatch ends a binary input silently under -I / --binary-files=without-match.
+var errBinaryWithoutMatch = errors.New("binary file without match")
+
 type nullTrackingReader struct {
-	r         io.Reader
-	offset    int
-	firstNull *int
+	r          io.Reader
+	offset     int
+	firstNull  *int
+	stopOnNull bool
 }
 
 // binaryRecordReader treats NUL as a record boundary while selecting a binary
@@ -47,6 +51,9 @@ func (n *nullTrackingReader) Read(p []byte) (int, error) {
 	if read > 0 && *n.firstNull < 0 {
 		if idx := bytes.IndexByte(p[:read], 0); idx >= 0 {
 			*n.firstNull = n.offset + idx
+			if n.stopOnNull {
+				return 0, errBinaryWithoutMatch
+			}
 		}
 	}
 	n.offset += read
@@ -100,16 +107,12 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		}
 		return r.jsonContent(label, content)
 	}
-	if r.binaryMode == "without-match" && firstNull >= 0 {
-		reader = bytes.NewReader(nil)
-		firstNull = -1
-	}
 	r.numberWidth = len(strconv.Itoa(totalBytes))
 	if !r.scan.NullData && r.binaryMode != "text" {
 		if r.binaryMode == "without-match" && firstNull >= 0 {
 			reader, firstNull = bytes.NewReader(nil), -1
 		} else if firstNull < 0 {
-			reader = &nullTrackingReader{r: reader, firstNull: &firstNull}
+			reader = &nullTrackingReader{r: reader, firstNull: &firstNull, stopOnNull: r.binaryMode == "without-match"}
 		} else {
 			reader = binaryRecordReader{r: reader}
 		}
@@ -118,6 +121,7 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 	separator := false
 	emitted := false
 	selectedHere, linesEmitted := 0, 0
+	prevSelected := r.selected
 	scan := r.scan
 	if r.mode == modeFilesWith || r.mode == modeFilesWithout || r.mode == modeQuiet {
 		scan.MaxSelected, scan.Before, scan.After = 1, 0, 0
@@ -129,6 +133,11 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		return tools.CommandLimitExceeded("stream_throughput_bytes", maximum, observed)
 	}
 	n, err := textsearch.ScanReader(inv.ctx, reader, maxBytes, onExceed, r.matcher, scan, func(line textsearch.Line) error {
+		record := line.Text
+		binary := !r.scan.NullData && r.binaryMode != "text" && firstNull >= 0
+		if r.binaryMode == "without-match" && binary {
+			return errBinaryWithoutMatch
+		}
 		if line.Kind == textsearch.SelectedLine {
 			selectedHere++
 			r.selected, r.hit = true, true
@@ -139,11 +148,13 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		if listing {
 			return nil
 		}
-		record := line.Text
-		binary := !r.scan.NullData && r.binaryMode != "text" && firstNull >= 0
-		if binary || (r.binaryMode != "text" && line.Kind == textsearch.SelectedLine && !utf8.Valid(record)) {
+		invalidUTF8 := r.binaryMode != "text" && line.Kind == textsearch.SelectedLine && !utf8.Valid(record)
+		if binary || invalidUTF8 {
 			if line.Kind != textsearch.SelectedLine {
 				return nil
+			}
+			if r.binaryMode == "without-match" {
+				return errBinaryStop
 			}
 			offset := firstNull
 			if offset < 0 {
@@ -171,6 +182,13 @@ func (r *grepRun) selectRecords(label string, reader io.Reader, maxBytes int64, 
 		}
 		return err
 	})
+	if errors.Is(err, errBinaryWithoutMatch) {
+		err = nil
+		n = 0
+		selectedHere = 0
+		r.selected = prevSelected
+		r.hit = false
+	}
 	if errors.Is(err, errBinaryStop) {
 		err = nil
 	}

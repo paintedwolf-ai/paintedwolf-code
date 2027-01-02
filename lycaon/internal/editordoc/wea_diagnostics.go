@@ -21,6 +21,7 @@ type editDiagRef struct {
 	branchID    sourcebranch.ID
 	fileID      string
 	operationID string
+	mutationID  string
 	heldVerID   string
 	path        string
 }
@@ -94,8 +95,10 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 			authorID = strings.TrimSpace(d.authorship.sessionID)
 		}
 		authorKind := ""
+		mutationID := ""
 		if item.mutation != nil {
 			authorKind = string(api.SourceChangeOriginAgent)
+			mutationID = strings.TrimSpace(item.mutation.ID)
 		}
 
 		opID := strings.TrimSpace(in.OperationID)
@@ -119,6 +122,7 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 			branchID:    d.BranchID,
 			fileID:      strings.TrimSpace(d.FileID),
 			operationID: opID,
+			mutationID:  mutationID,
 			heldVerID:   heldVerID,
 			path:        d.Path,
 		})
@@ -159,7 +163,7 @@ func (a *AgentService) observeAcceptedAgentEditsWEA(batch []*agentAcceptance, re
 			obs := baseObs
 			versions := retainedEditVersionFacts(ctx, history, refs)
 			obs.FileVersions = versions
-			if len(versions) == 0 {
+			if len(versions) < len(refs) {
 				obs.VersionWitnessUnavailable = true
 			}
 			return cmddiag.WrapWEAObservation(obs), nil
@@ -181,12 +185,10 @@ func retainedEditVersionFacts(ctx context.Context, history *sourceledger.History
 		for i := range page.Versions {
 			ver := &page.Versions[i]
 			if (ref.heldVerID != "" && ver.ID == ref.heldVerID) ||
-				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.EffectID == ref.operationID)) {
+				(ref.mutationID != "" && (ver.OperationID == ref.mutationID || ver.OperationKey == ref.mutationID || ver.EffectID == ref.mutationID)) ||
+				(ref.operationID != "" && (ver.OperationID == ref.operationID || ver.OperationKey == ref.operationID || ver.EffectID == ref.operationID)) {
 				matched = ver
 				break
-			}
-			if matched == nil && (ref.branchID == "" || ver.BranchID == ref.branchID) {
-				matched = ver
 			}
 		}
 		if matched != nil {

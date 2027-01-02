@@ -2,6 +2,7 @@ package sourcecontracts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,8 @@ func TestProjectSourceLifecycleHistoryRoutes(t *testing.T) {
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
+	never := make(chan struct{})
+	srv.Sources.Mutations.SyncWindow = func(context.Context) <-chan struct{} { return never }
 	root := t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
@@ -37,7 +40,7 @@ func TestProjectSourceLifecycleHistoryRoutes(t *testing.T) {
 		OperationID: renameID, RootID: p.Roots[0].ID, From: "note.txt", To: "archive/note.txt",
 	})
 	testutil.FailErr(t, "encode rename", err)
-	request := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename", bytes.NewReader(renameBody))
+	request := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename?checkout_target=project", bytes.NewReader(renameBody))
 	response := httptest.NewRecorder()
 	srv.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -60,7 +63,7 @@ func TestProjectSourceLifecycleHistoryRoutes(t *testing.T) {
 		OperationID: uuid.NewString(), ExpectedEntryID: renameID,
 	})
 	testutil.FailErr(t, "encode undo", err)
-	request = contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/history/undo", bytes.NewReader(undoBody))
+	request = contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/history/undo?checkout_target=project", bytes.NewReader(undoBody))
 	response = httptest.NewRecorder()
 	srv.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {

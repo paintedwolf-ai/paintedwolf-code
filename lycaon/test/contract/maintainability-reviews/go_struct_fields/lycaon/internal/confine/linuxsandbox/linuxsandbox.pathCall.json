@@ -4,11 +4,11 @@
   "kind": "data_record",
   "workstream": "linux-performer-lifetime",
   "disposition": "retain",
-  "reason": "The 13 fields describe one notified name-creating syscall and its directory descriptors, caller identity, umask and notification identity. Keep the record intact at 13 fields so encoding and syscall argument contracts preserve one request boundary; completion tracking belongs to the client rather than expanding this request.",
-  "reviewed_commit": "2bb1adc4d459f2b84936265cf9e8bbf004c1b670",
-  "ceiling": 13,
-  "reviewed_shape": "4b1da107bf1b0a178c18a35b096765605bd568ea6f90270d2c93a7f1acb586f7",
+  "reason": "The 14 fields describe one notified name-creating syscall and its directory descriptors, the calling process and thread, umask and notification identity. Keep the record intact at 14 fields so encoding and syscall argument contracts preserve one request boundary; completion tracking belongs to the client rather than expanding this request.",
+  "reviewed_commit": "9dc34e0fdc1972a5322d71cfea205e8535c05084",
+  "ceiling": 14,
+  "reviewed_shape": "2e6bb3b688d67b2f3af5bb52aebb69e31f11791db92565e4bbb43c49829ff27b",
   "boundaries": {
-    "lycaon/internal/confine/linuxsandbox/performer_linux_test.go": "a3020f8b1a5f4d937d29447e0ae68b1789e28f35581fee0389e50e77156fbc0f"
+    "lycaon/internal/confine/linuxsandbox/performer_linux_test.go": "122edfdd980180261c6bfcdf22514e5e211b274821370a4f2cdbff9893b0db7a"
   }
 }

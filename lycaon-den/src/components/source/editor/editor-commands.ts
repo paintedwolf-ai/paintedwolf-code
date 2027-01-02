@@ -22,7 +22,7 @@ function apply(
   dispatch(state.update(spec));
 }
 
-export const EDITOR_EDITING_COMMAND_IDS = [
+export const EDITOR_SELECTION_COMMAND_IDS = [
   "editor.addCursorAbove",
   "editor.addCursorBelow",
   "editor.splitSelectionIntoLines",
@@ -30,6 +30,9 @@ export const EDITOR_EDITING_COMMAND_IDS = [
   "editor.skipAndSelectNextOccurrence",
   "editor.selectAllOccurrences",
   "editor.undoSelection",
+] as const;
+
+export const EDITOR_MUTATION_COMMAND_IDS = [
   "editor.joinLines",
   "editor.sortSelectedLines",
   "editor.duplicateSelection",
@@ -37,7 +40,17 @@ export const EDITOR_EDITING_COMMAND_IDS = [
   "editor.toLowerCase",
 ] as const;
 
-type EditorEditingCommandId = (typeof EDITOR_EDITING_COMMAND_IDS)[number];
+type EditorEditingCommandId =
+  | (typeof EDITOR_SELECTION_COMMAND_IDS)[number]
+  | (typeof EDITOR_MUTATION_COMMAND_IDS)[number];
+
+const EDITOR_MUTATING_COMMAND_SET: ReadonlySet<EditorEditingCommandId> = new Set(
+  EDITOR_MUTATION_COMMAND_IDS,
+);
+
+export function editorCommandMutatesDocument(id: EditorEditingCommandId): boolean {
+  return EDITOR_MUTATING_COMMAND_SET.has(id);
+}
 
 function goalColumnFor(state: import("@codemirror/state").EditorState): number {
   const main = state.selection.main;
@@ -330,49 +343,105 @@ function wordAround(
 function mapCase(upper: boolean): StateCommand {
   return ({ state, dispatch }) => {
     if (state.readOnly) return false;
-    const changes: ChangeSpec[] = [];
-    const nextRanges: import("@codemirror/state").SelectionRange[] = [];
-    let any = false;
-    let offset = 0;
+    type CaseTarget = {
+      from: number;
+      to: number;
+      mappedFrom: number;
+      mappedTo: number;
+      selectionIndex: number;
+    };
+    const targets: CaseTarget[] = [];
+    const expanded: Array<{ from: number; to: number; refIndex: number }> = [];
+    const rangeRefs: Array<
+      | { kind: "cursor"; pos: number }
+      | { kind: "target"; target: CaseTarget; reversed: boolean }
+    > = [];
     for (const range of state.selection.ranges) {
       let from = range.from;
       let to = range.to;
       if (range.empty) {
         const word = wordAround(state, range.head);
         if (!word) {
-          nextRanges.push(EditorSelection.cursor(range.head + offset));
+          rangeRefs.push({ kind: "cursor", pos: range.head });
           continue;
         }
         from = word.from;
         to = word.to;
       }
-      const text = state.doc.sliceString(from, to);
-      const mapped = upper ? text.toUpperCase() : text.toLowerCase();
-      const mappedFrom = from + offset;
-      const mappedTo = mappedFrom + mapped.length;
-      if (mapped === text) {
-        nextRanges.push(
-          range.anchor > range.head
-            ? EditorSelection.range(mappedTo, mappedFrom)
-            : EditorSelection.range(mappedFrom, mappedTo),
-        );
-        continue;
+      const refIndex = rangeRefs.length;
+      rangeRefs.push({
+        kind: "target",
+        target: null as unknown as CaseTarget,
+        reversed: range.anchor > range.head,
+      });
+      expanded.push({ from, to, refIndex });
+    }
+    expanded.sort((a, b) => a.from - b.from || a.to - b.to);
+    for (const item of expanded) {
+      const last = targets[targets.length - 1];
+      let target: CaseTarget;
+      if (last && item.from <= last.to) {
+        last.to = Math.max(last.to, item.to);
+        target = last;
+      } else {
+        target = {
+          from: item.from,
+          to: item.to,
+          mappedFrom: 0,
+          mappedTo: 0,
+          selectionIndex: -1,
+        };
+        targets.push(target);
       }
-      changes.push({ from, to, insert: mapped });
-      nextRanges.push(
-        range.anchor > range.head
-          ? EditorSelection.range(mappedTo, mappedFrom)
-          : EditorSelection.range(mappedFrom, mappedTo),
-      );
-      offset += mapped.length - (to - from);
-      any = true;
+      const ref = rangeRefs[item.refIndex];
+      if (ref && ref.kind === "target") {
+        ref.target = target;
+      }
+    }
+
+    const changes: ChangeSpec[] = [];
+    let any = false;
+    let offset = 0;
+    for (const target of targets) {
+      const text = state.doc.sliceString(target.from, target.to);
+      const mapped = upper ? text.toUpperCase() : text.toLowerCase();
+      target.mappedFrom = target.from + offset;
+      target.mappedTo = target.mappedFrom + mapped.length;
+      if (mapped !== text) {
+        changes.push({ from: target.from, to: target.to, insert: mapped });
+        offset += mapped.length - (target.to - target.from);
+        any = true;
+      }
     }
     if (!any) return false;
+
+    const changeSet = state.changes(changes);
+    const nextRanges: import("@codemirror/state").SelectionRange[] = [];
+    let nextMainIndex = 0;
+    for (let i = 0; i < rangeRefs.length; i++) {
+      const ref = rangeRefs[i]!;
+      if (ref.kind === "cursor") {
+        if (i === state.selection.mainIndex) nextMainIndex = nextRanges.length;
+        nextRanges.push(EditorSelection.cursor(changeSet.mapPos(ref.pos, 1)));
+      } else {
+        if (ref.target.selectionIndex === -1) {
+          ref.target.selectionIndex = nextRanges.length;
+          nextRanges.push(
+            ref.reversed
+              ? EditorSelection.range(ref.target.mappedTo, ref.target.mappedFrom)
+              : EditorSelection.range(ref.target.mappedFrom, ref.target.mappedTo),
+          );
+        }
+        if (i === state.selection.mainIndex) {
+          nextMainIndex = ref.target.selectionIndex;
+        }
+      }
+    }
     apply(state, dispatch, {
-      changes,
+      changes: changeSet,
       selection: EditorSelection.create(
         nextRanges,
-        Math.min(state.selection.mainIndex, nextRanges.length - 1),
+        Math.min(nextMainIndex, nextRanges.length - 1),
       ),
       userEvent: "input",
     });

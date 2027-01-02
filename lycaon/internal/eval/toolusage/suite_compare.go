@@ -37,6 +37,25 @@ func LoadSuiteReport(path string) (SuiteReport, error) {
 	return report, nil
 }
 
+func validateFinishedCaseOutcome(c CaseReport) error {
+	switch c.Status {
+	case "passed", "partial", "blocked", "failed", "interaction_exhausted", "error":
+		return nil
+	case "review_required":
+		if c.Review != nil {
+			switch c.Review.Outcome {
+			case "passed", "partial", "blocked", "failed":
+				return nil
+			default:
+				return fmt.Errorf("case %s has invalid review outcome %q", c.ID, c.Review.Outcome)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("case %s is not finished (status %q); only finished runs can be compared", c.ID, c.Status)
+	}
+}
+
 // CompareSuites reports outcomes before costs and refuses mismatched test inputs.
 func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 	if len(baseline.Cases) == 0 || len(candidate.Cases) == 0 {
@@ -45,21 +64,48 @@ func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 	if baseline.SuiteSHA256 == "" || baseline.SuiteSHA256 != candidate.SuiteSHA256 {
 		return fmt.Errorf("suite definitions differ; results are not a paired comparison")
 	}
-	inputs := map[string]string{}
+	type caseInput struct {
+		id     string
+		digest string
+	}
+	baselineInputs := map[caseInput]int{}
 	baselineCounts := map[string]int{}
 	for _, c := range baseline.Cases {
-		inputs[c.ID] = c.FixtureSHA256
-		baselineCounts[c.ID]++
-	}
-	candidateCounts := map[string]int{}
-	for _, c := range candidate.Cases {
-		if inputs[c.ID] == "" || inputs[c.ID] != c.FixtureSHA256 {
+		if err := validateFinishedCaseOutcome(c); err != nil {
+			return err
+		}
+		if c.FixtureSHA256 == "" {
 			return fmt.Errorf("fixture or case differs for %s", c.ID)
 		}
+		baselineInputs[caseInput{id: c.ID, digest: c.FixtureSHA256}]++
+		baselineCounts[c.ID]++
+	}
+	candidateInputs := map[caseInput]int{}
+	candidateCounts := map[string]int{}
+	for _, c := range candidate.Cases {
+		if err := validateFinishedCaseOutcome(c); err != nil {
+			return err
+		}
+		if c.FixtureSHA256 == "" {
+			return fmt.Errorf("fixture or case differs for %s", c.ID)
+		}
+		candidateInputs[caseInput{id: c.ID, digest: c.FixtureSHA256}]++
 		candidateCounts[c.ID]++
 	}
 	if !maps.Equal(baselineCounts, candidateCounts) {
 		return fmt.Errorf("case sets or repetition counts differ; select equal-sized samples before comparing totals")
+	}
+	if !maps.Equal(baselineInputs, candidateInputs) {
+		for k := range candidateInputs {
+			if baselineInputs[k] != candidateInputs[k] {
+				return fmt.Errorf("fixture or case differs for %s", k.id)
+			}
+		}
+		for k := range baselineInputs {
+			if baselineInputs[k] != candidateInputs[k] {
+				return fmt.Errorf("fixture or case differs for %s", k.id)
+			}
+		}
 	}
 	for _, report := range []SuiteReport{baseline, candidate} {
 		counts := map[string]int{}
@@ -76,8 +122,8 @@ func CompareSuites(w io.Writer, baseline, candidate SuiteReport) error {
 				missingUsage += c.Profile.TokenSpend.MissingUsageCalls
 			}
 		}
-		fmt.Fprintf(w, "%s (%s): cases=%d passed=%d partial=%d blocked=%d failed=%d errors=%d unreviewed=%d; prompt_tokens=%d wall=%.1fs\n",
-			report.Label, report.ExpectedModel, len(report.Cases), counts["passed"], counts["partial"], counts["blocked"], counts["failed"], counts["error"], counts["review_required"], report.PromptTokens, float64(elapsed)/1000)
+		fmt.Fprintf(w, "%s (%s): cases=%d passed=%d partial=%d blocked=%d failed=%d exhausted=%d errors=%d unreviewed=%d; prompt_tokens=%d wall=%.1fs\n",
+			report.Label, report.ExpectedModel, len(report.Cases), counts["passed"], counts["partial"], counts["blocked"], counts["failed"], counts["interaction_exhausted"], counts["error"], counts["review_required"], report.PromptTokens, float64(elapsed)/1000)
 		if missingUsage > 0 {
 			fmt.Fprintf(w, "  Usage missing for %d captured calls; token totals are a lower bound, not a complete cost comparison.\n", missingUsage)
 		}

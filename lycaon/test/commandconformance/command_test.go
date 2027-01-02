@@ -40,7 +40,7 @@ func TestCommandReportsUsageErrors(t *testing.T) {
 		return nil, nil
 	}
 	captureFixtureRoot(t, "{}")
-	for _, args := range [][]string{nil, {"record"}, {"capture", "-unknown"}, {"capture", "no-such-case"}} {
+	for _, args := range [][]string{nil, {"record"}, {"capture", "-unknown"}, {"capture", "no-such-case"}, {"capture", Cases()[0].ID, Cases()[0].ID}} {
 		var stderr bytes.Buffer
 		if got := runCommand(t.Context(), args, &bytes.Buffer{}, &stderr, never); got != exitUsage || stderr.Len() == 0 {
 			t.Errorf("args %q: status %d, stderr %q", args, got, stderr.String())
@@ -109,5 +109,38 @@ func TestCaptureStoresSnapshotsFromTheRunnersImages(t *testing.T) {
 	images.err = errors.New("lost the daemon")
 	if got := runCommand(t.Context(), []string{"capture", "-git-seed"}, &stdout, &stderr, open); got != exitFailed {
 		t.Fatalf("failed capture exited %d", got)
+	}
+}
+
+func TestCaptureRefusesDuplicateCaseIDsAndDefersGitSeedWriteUntilCaptureSucceeds(t *testing.T) {
+	manifest, err := referenceuserland.LoadManifest()
+	testutil.FailErr(t, "load the manifest", err)
+
+	// Duplicate case IDs with length equal to len(Cases()) must be rejected.
+	dups := make([]string, len(Cases()))
+	for i := range dups {
+		dups[i] = Cases()[0].ID
+	}
+	if _, err := selectCases(Cases(), dups); err == nil || !strings.Contains(err.Error(), "duplicate case") {
+		t.Fatalf("selectCases with duplicate IDs = %v, want duplicate error", err)
+	}
+
+	// Failing capture with -git-seed must not overwrite git-seed.json on disk.
+	root := captureFixtureRoot(t, `{"userlands": {}, "cases": {}}`)
+	origSeed := `{"sentinel": {"mode": "-rw-r--r--", "data": "keep"}}` + "\n"
+	testutil.FailErr(t, "write sentinel seed", os.WriteFile(filepath.Join(root, GitSeedPath), []byte(origSeed), 0o644))
+	images := &fakeImages{fakeReferences: fakeReferences{answer: echoProgram}, manifest: manifest}
+	open := func(context.Context) (imageRunner, error) { return images, nil }
+	var stderr bytes.Buffer
+	if got := runCommand(t.Context(), []string{"capture", "-git-seed", Cases()[0].ID}, &bytes.Buffer{}, &stderr, open); got != exitFailed {
+		t.Fatalf("partial capture over mismatched images with -git-seed exited %d, want %d", got, exitFailed)
+	}
+	gotSeed, err := os.ReadFile(filepath.Join(root, GitSeedPath))
+	testutil.FailErr(t, "read sentinel seed", err)
+	if string(gotSeed) != origSeed {
+		t.Fatalf("git-seed.json was overwritten on failed capture: got %q, want %q", string(gotSeed), origSeed)
+	}
+	if !strings.Contains(gitSeedProgram, "set -euo pipefail") || !strings.Contains(gitSeedProgram, "git rev-parse --verify HEAD") {
+		t.Fatalf("gitSeedProgram must fail fast and verify HEAD commit: %q", gitSeedProgram)
 	}
 }

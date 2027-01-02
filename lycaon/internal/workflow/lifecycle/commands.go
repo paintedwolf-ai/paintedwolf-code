@@ -206,7 +206,7 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 		m.Cleanup.Converge(hostCtx)
 		m.Publication.PublishSession(hostCtx, target)
 	} else {
-		target, err = m.cancelTree(ctx, target, reason)
+		target, err = m.cancelTree(ctx, target, expectedRevision, reason)
 		if err != nil {
 			return nil, err
 		}
@@ -359,13 +359,37 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 
 // cancelTree terminates target together with any active child runs under it
 // and runs post-cancellation cleanup for every canceled run.
-func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reason string) (*api.WorkflowRun, error) {
+func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, expectedRevision int64, reason string) (*api.WorkflowRun, error) {
 	posture := m.BaselinePosture(ctx, target, api.SessionPostureSpec)
 	teardowns, err := m.Cleanup.ForSession(ctx, target.SessionID, reason)
 	if err != nil {
 		return nil, err
 	}
-	runs, err := m.Trees.CancelActiveTree(ctx, target, reason, posture, teardowns)
+	if expectedRevision > 0 {
+		ctx = runstate.WithExpectedRevision(ctx, expectedRevision)
+	}
+	unlock := m.Vars.LockSessionOnce(target.SessionID)
+	fresh, err := m.Runs.Get(ctx, target.ID)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	if err := runstate.VerifyExpectedRevision(ctx, fresh); err != nil {
+		unlock()
+		return nil, err
+	}
+	if fresh.Status.IsTerminal() {
+		unlock()
+		if fresh.Status == api.WorkflowRunStatusCanceled {
+			hostCtx := runstate.FollowUpContext(ctx)
+			m.Cleanup.Converge(hostCtx)
+			m.Publication.PublishSession(hostCtx, fresh)
+			return fresh, nil
+		}
+		return nil, &runstate.NotRunnableError{RunID: fresh.ID, Status: fresh.Status, Reason: string(fresh.Status)}
+	}
+	runs, err := m.Trees.CancelActiveTree(ctx, fresh, reason, posture, teardowns)
+	unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +397,7 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reas
 	for i := range runs {
 		m.AfterCanceled(hostCtx, &runs[i], reason)
 	}
-	return m.Runs.Get(hostCtx, target.ID)
+	return m.Runs.Get(hostCtx, fresh.ID)
 }
 
 // Cancel terminates a run and scopes worker/delegation teardown.
@@ -428,7 +452,7 @@ func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.Workf
 		m.Publication.PublishSession(hostCtx, target)
 		return target, nil
 	}
-	return m.cancelTree(ctx, target, reason)
+	return m.cancelTree(ctx, target, 0, reason)
 }
 
 // Fail settles a host-held run after its topology machinery cannot continue.

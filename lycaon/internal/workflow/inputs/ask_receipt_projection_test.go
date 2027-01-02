@@ -70,11 +70,11 @@ func TestDeferredBlueprintLaunchIsConsumedOnceWithoutLosingScaffold(t *testing.T
 	if err := service.SetPendingBlueprintLaunchPath(t.Context(), "session", "plans/launch.md"); err != nil {
 		t.Fatalf("record deferred path: %v", err)
 	}
-	if path := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); path != "plans/launch.md" {
-		t.Fatalf("deferred path=%q", path)
+	if path, err := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); err != nil || path != "plans/launch.md" {
+		t.Fatalf("deferred path=%q err=%v", path, err)
 	}
-	if path := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); path != "" {
-		t.Fatalf("deferred path replay=%q", path)
+	if path, err := service.TakePendingBlueprintLaunchPath(t.Context(), "session"); err != nil || path != "" {
+		t.Fatalf("deferred path replay=%q err=%v", path, err)
 	}
 	service.ClearStartState(t.Context(), "session")
 	if store.vars["retained"] != "fact" {

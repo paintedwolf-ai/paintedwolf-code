@@ -5,15 +5,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -304,11 +312,44 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 					docs.mu.Unlock()
 				}
 
-				if _, err := overlay.Settle(ctx, true); err == nil {
+				report, err := overlay.Settle(ctx, true)
+				if err == nil {
 					t.Fatal("expected settlement error")
+				}
+				if tcCase.conflict {
+					var conflictErr *pythondocuments.RevisionConflictError
+					if !errors.As(err, &conflictErr) {
+						t.Fatalf("expected typed RevisionConflictError, got %T: %v", err, err)
+					}
+					if conflictErr.Conflict.Target.RootID != "r1" || conflictErr.Conflict.Target.RelPath != "draft.txt" ||
+						!strings.HasPrefix(conflictErr.Conflict.ExpectedRevision, "doc=doc-draft|rev=3|sha256=") ||
+						!strings.HasPrefix(conflictErr.Conflict.ActualRevision, "doc=doc-draft|rev=4|sha256=") {
+						t.Fatalf("conflict identity/revisions mismatch: %+v", conflictErr.Conflict)
+					}
+					if report == nil || len(report.Conflicts) != 1 || report.Conflicts[0] != conflictErr.Conflict {
+						t.Fatalf("expected 1 matching settlement conflict, got report=%+v want=%+v", report, conflictErr.Conflict)
+					}
+				}
+				if tcCase.pubErr != nil && !errors.Is(err, tcCase.pubErr) {
+					t.Fatalf("expected publication error %v, got %v", tcCase.pubErr, err)
 				}
 				if len(out.FileEdits) != 0 {
 					t.Fatalf("recorded edits on failed editor publish: %+v", out.FileEdits)
+				}
+				wantLive := "user-v1\n"
+				if tcCase.conflict {
+					wantLive = "user-v2\n"
+				}
+				docs.mu.Lock()
+				gotLive := docs.docs["r1/draft.txt"].Text
+				docs.mu.Unlock()
+				if gotLive != wantLive {
+					t.Fatalf("live editor text = %q, want %q", gotLive, wantLive)
+				}
+				diskBytes, readErr := os.ReadFile(filepath.Join(dir, "draft.txt"))
+				testutil.FailErr(t, "read disk draft.txt after failed settle", readErr)
+				if string(diskBytes) != "saved\n" {
+					t.Fatalf("disk draft.txt modified on failed settle: %q", string(diskBytes))
 				}
 			})
 		}
@@ -361,4 +402,272 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 	if edit.RootID != "r1" || edit.Path != "notes.txt" || edit.Before == nil || *edit.Before != "before-pytest\n" || edit.After != "edited-by-pytest\n" || edit.Deleted {
 		t.Fatalf("command file edit = %+v", edit)
 	}
+}
+
+type realEditorRoots struct{ p *project.Project }
+
+func (r realEditorRoots) Get(context.Context, string) (*project.Project, error) { return r.p, nil }
+
+type realEditorDocuments struct {
+	service *editordoc.Service
+}
+
+func (a realEditorDocuments) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d, ok, err := a.service.OpenText(ctx, projectID, branch, rootID, path)
+	if err != nil || !ok {
+		return tools.EditorDocumentText{}, false, err
+	}
+	sha, err := d.DraftSHA256()
+	if err != nil {
+		return tools.EditorDocumentText{}, false, err
+	}
+	base := d.BaseSHA256
+	if d.Absent {
+		base = ""
+	}
+	return tools.EditorDocumentText{
+		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
+		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: base,
+		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
+	}, true, nil
+}
+
+func (a realEditorDocuments) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	var pin *editordoc.ExecutionPin
+	if edit.Pin != nil {
+		pin = &editordoc.ExecutionPin{Revision: edit.Pin.Revision, DiskSHA256: edit.Pin.BaseSHA256, Absent: edit.Pin.Absent}
+	}
+	res, err := a.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision,
+		ReviewedRevision: edit.ReviewedRevision, Content: edit.Content, OperationID: edit.OperationID,
+		SessionID: edit.SessionID, Turn: edit.Turn, ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: pin,
+	})
+	if err != nil {
+		var changed *editordoc.ExecutionConflict
+		switch {
+		case errors.As(err, &changed):
+			return tools.EditorDocumentApplied{}, &tools.EditorFileChanged{
+				RootID: changed.RootID, Path: changed.Path,
+				BaseSHA256: changed.Pinned.DiskSHA256, BaseAbsent: changed.Pinned.Absent,
+				DiskSHA256: changed.Current.DiskSHA256, DiskAbsent: changed.Current.Absent,
+			}
+		case errors.Is(err, editordoc.ErrRevisionConflict):
+			return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+		default:
+			return tools.EditorDocumentApplied{}, err
+		}
+	}
+	sha, err := res.Document.DraftSHA256()
+	if err != nil {
+		return tools.EditorDocumentApplied{}, err
+	}
+	return tools.EditorDocumentApplied{
+		Document: tools.EditorDocumentText{
+			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
+			Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256,
+			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent, ReadWhole: true,
+		},
+		Saved: res.Saved, HeldVersionID: res.HeldVersionID, PublicationError: res.PublicationError,
+	}, nil
+}
+
+func (realEditorDocuments) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+	return nil
+}
+func (realEditorDocuments) RememberAgentRead(string, string, tools.EditorDocumentText) {}
+func (realEditorDocuments) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
+}
+func (realEditorDocuments) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
+}
+func (realEditorDocuments) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
+}
+func (realEditorDocuments) AgentReadBase(context.Context, string, string, string, *tools.AgentReadBases) (tools.EditorDocumentText, error) {
+	return tools.EditorDocumentText{}, tools.ErrEditorReadRequired
+}
+func (realEditorDocuments) PreviewAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	return nil, nil
+}
+func (realEditorDocuments) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
+	return nil, nil
+}
+func (realEditorDocuments) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+	return nil
+}
+func (realEditorDocuments) RetainRevision(context.Context, string, string, int64) error { return nil }
+func (realEditorDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+func (realEditorDocuments) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	return tools.EditorLaunchSave{}, nil
+}
+func (realEditorDocuments) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
+	return nil, nil
+}
+func (realEditorDocuments) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
+func newRealEditorOverlayFixture(t *testing.T) (*editordoc.Service, *project.Project, string, string, *pythondocuments.OverlayAdapter, *tools.ToolInvocationOut, pythondocuments.EditorBridge) {
+	t.Helper()
+	sqlDB := testdbfixture.Open(t, "real-editor-bridge.db")
+	dir := t.TempDir()
+	projectID, rootID := testdbseed.DefaultProjectID, uuid.NewString()
+	testdbseed.InsertProjectRootWithID(t, sqlDB, projectID, rootID, dir)
+	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: dir, IsPrimary: true}}}
+	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
+	service := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, realEditorRoots{p: p}, documentcore.New)
+
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: "sess-real-editor", UserTurn: 1, ToolCallID: "call-real-editor"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ActiveRootID:        rootID,
+			Roots:               []projectroot.RootRef{{ID: rootID, Label: "workspace", Path: dir}},
+			EditorDocuments:     realEditorDocuments{service: service},
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	roots := []pythondocuments.HostRootConfig{{ID: rootID, Dir: dir}}
+	bridge := newEditorDocumentsBridge(tc)
+	store := pythondocuments.NewHostDocumentStore(roots, bridge, native.NewPythonMutationDoor(tc, roots))
+	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+		ExecutionID: "exec-real-editor",
+		Store:       store,
+		Roots:       []pythondocuments.RootSpec{{ID: rootID, Label: "workspace", Default: true}},
+	})
+	return service, p, rootID, dir, overlay, out, bridge
+}
+
+func TestEditorBridgeRealServiceAbsentCreateConflictsWhenUserCreatesFile(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("user creates file on disk before settlement", func(t *testing.T) {
+		service, p, rootID, dir, overlay, out, _ := newRealEditorOverlayFixture(t)
+		openAndWriteOverlay(t, ctx, overlay, "notes.txt", []byte("python-version\n"))
+
+		testutil.FailErr(t, "user creates notes.txt", os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("user-version\n"), 0o644))
+
+		report, err := overlay.Settle(ctx, true)
+		var conflictErr *pythondocuments.RevisionConflictError
+		if !errors.As(err, &conflictErr) {
+			t.Fatalf("expected RevisionConflictError when user creates file before settlement, got %T: %v", err, err)
+		}
+		if report == nil || len(report.Conflicts) != 1 || len(report.Published) != 0 || len(out.FileEdits) != 0 {
+			t.Fatalf("unexpected settlement state: report=%+v edits=%+v", report, out.FileEdits)
+		}
+		disk, readErr := os.ReadFile(filepath.Join(dir, "notes.txt"))
+		testutil.FailErr(t, "read disk notes.txt", readErr)
+		if string(disk) != "user-version\n" {
+			t.Fatalf("disk text overwritten: got %q, want %q", string(disk), "user-version\n")
+		}
+		doc, ok, openErr := service.OpenText(ctx, p.ID, p.SourceBranch, rootID, "notes.txt")
+		testutil.FailErr(t, "open editor notes.txt", openErr)
+		if !ok || doc.Draft != "user-version\n" {
+			t.Fatalf("editor document overwritten: ok=%v doc=%+v", ok, doc)
+		}
+	})
+
+	t.Run("user creates file with unsaved draft in editor before settlement", func(t *testing.T) {
+		service, p, rootID, dir, overlay, out, _ := newRealEditorOverlayFixture(t)
+		openAndWriteOverlay(t, ctx, overlay, "draft.txt", []byte("python-version\n"))
+
+		testutil.FailErr(t, "user creates draft.txt", os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("user-saved\n"), 0o644))
+		opened, openErr := service.Open(ctx, p, "draft.txt", rootID, "", "window", nil)
+		testutil.FailErr(t, "user opens draft.txt", openErr)
+		_, typeErr := service.ReplaceSnapshot(ctx, opened.ID, p.ID, editordoc.SnapshotReplacement{
+			DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+			Content:         "user-unsaved-draft\n",
+			EOL:             "lf",
+		})
+		testutil.FailErr(t, "user edits unsaved draft", typeErr)
+
+		report, err := overlay.Settle(ctx, true)
+		var conflictErr *pythondocuments.RevisionConflictError
+		if !errors.As(err, &conflictErr) {
+			t.Fatalf("expected RevisionConflictError when user has unsaved draft, got %T: %v", err, err)
+		}
+		if report == nil || len(report.Conflicts) != 1 || len(report.Published) != 0 || len(out.FileEdits) != 0 {
+			t.Fatalf("unexpected settlement state: report=%+v edits=%+v", report, out.FileEdits)
+		}
+		disk, readErr := os.ReadFile(filepath.Join(dir, "draft.txt"))
+		testutil.FailErr(t, "read disk draft.txt", readErr)
+		if string(disk) != "user-saved\n" {
+			t.Fatalf("disk text overwritten: got %q, want %q", string(disk), "user-saved\n")
+		}
+		doc, ok, docErr := service.OpenText(ctx, p.ID, p.SourceBranch, rootID, "draft.txt")
+		testutil.FailErr(t, "open editor draft.txt", docErr)
+		if !ok || !doc.Dirty || doc.Draft != "user-unsaved-draft\n" {
+			t.Fatalf("unsaved editor draft lost: ok=%v doc=%+v", ok, doc)
+		}
+	})
+
+	t.Run("user creates empty file before settlement", func(t *testing.T) {
+		service, p, rootID, dir, overlay, out, _ := newRealEditorOverlayFixture(t)
+		openAndWriteOverlay(t, ctx, overlay, "empty.txt", []byte("python-version\n"))
+
+		testutil.FailErr(t, "user creates empty.txt", os.WriteFile(filepath.Join(dir, "empty.txt"), nil, 0o644))
+
+		report, err := overlay.Settle(ctx, true)
+		var conflictErr *pythondocuments.RevisionConflictError
+		if !errors.As(err, &conflictErr) {
+			t.Fatalf("expected RevisionConflictError when user creates empty file, got %T: %v", err, err)
+		}
+		if report == nil || len(report.Conflicts) != 1 || len(report.Published) != 0 || len(out.FileEdits) != 0 {
+			t.Fatalf("unexpected settlement state: report=%+v edits=%+v", report, out.FileEdits)
+		}
+		disk, readErr := os.ReadFile(filepath.Join(dir, "empty.txt"))
+		testutil.FailErr(t, "read disk empty.txt", readErr)
+		if len(disk) != 0 {
+			t.Fatalf("empty disk file overwritten: got %q", string(disk))
+		}
+		doc, ok, docErr := service.OpenText(ctx, p.ID, p.SourceBranch, rootID, "empty.txt")
+		testutil.FailErr(t, "open editor empty.txt", docErr)
+		if !ok || doc.Draft != "" {
+			t.Fatalf("empty editor document overwritten: ok=%v doc=%+v", ok, doc)
+		}
+	})
+
+	t.Run("control still absent at end writes cleanly", func(t *testing.T) {
+		_, _, _, dir, overlay, out, _ := newRealEditorOverlayFixture(t)
+		openAndWriteOverlay(t, ctx, overlay, "fresh.txt", []byte("python-fresh\n"))
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle absent control", err)
+		if report == nil || !report.CleanCompletion || len(report.Published) != 1 {
+			t.Fatalf("unexpected settlement report: %+v", report)
+		}
+		disk, readErr := os.ReadFile(filepath.Join(dir, "fresh.txt"))
+		testutil.FailErr(t, "read disk fresh.txt", readErr)
+		if string(disk) != "python-fresh\n" {
+			t.Fatalf("fresh.txt = %q, want %q", string(disk), "python-fresh\n")
+		}
+		if len(out.FileEdits) != 1 || out.FileEdits[0].Before != nil || out.FileEdits[0].After != "python-fresh\n" {
+			t.Fatalf("unexpected file edits: %+v", out.FileEdits)
+		}
+	})
+
+	t.Run("base without revision refuses existing document", func(t *testing.T) {
+		service, p, rootID, dir, _, out, bridge := newRealEditorOverlayFixture(t)
+		testutil.FailErr(t, "seed existing.txt", os.WriteFile(filepath.Join(dir, "existing.txt"), []byte("user-existing\n"), 0o644))
+
+		for _, rev := range []string{"", "disk:deadbeef"} {
+			_, handled, err := bridge.PublishDraft(ctx, rootID, "", "existing.txt", pythondocuments.DocumentRevision{
+				RootID:           rootID,
+				DocumentRevision: rev,
+			}, []byte("python-overwrite\n"))
+			var conflictErr *pythondocuments.RevisionConflictError
+			if !handled || !errors.As(err, &conflictErr) {
+				t.Fatalf("rev=%q: expected handled RevisionConflictError, got handled=%v err=%v", rev, handled, err)
+			}
+		}
+		if len(out.FileEdits) != 0 {
+			t.Fatalf("unexpected edits recorded: %+v", out.FileEdits)
+		}
+		doc, ok, docErr := service.OpenText(ctx, p.ID, p.SourceBranch, rootID, "existing.txt")
+		testutil.FailErr(t, "open existing.txt", docErr)
+		if !ok || doc.Draft != "user-existing\n" {
+			t.Fatalf("existing document overwritten: ok=%v doc=%+v", ok, doc)
+		}
+	})
 }

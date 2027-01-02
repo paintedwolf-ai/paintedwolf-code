@@ -111,7 +111,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 
 	coreRoots, primaryRoot, denyPaths, err := normalizeRootGrants(narrowed)
 	if err != nil {
-		_ = os.RemoveAll(runtimeViewDir)
+		_ = a.removeRuntimeDir(runtimeViewDir)
 		return nil, err
 	}
 	for i := range coreRoots {
@@ -128,22 +128,39 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		ObservationSink: req.ObservationSink,
 	})
 	if err != nil {
-		_ = os.RemoveAll(runtimeViewDir)
+		_ = a.removeRuntimeDir(runtimeViewDir)
 		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: err.Error(), Cause: err}
 	}
 
 	mounts := make(map[string]*rootMount, len(narrowed))
 	preparedRoots := make([]adapter.PreparedRoot, 0, len(narrowed))
-	rollback := func() {
+	rollback := func() error {
+		var errs []error
 		for _, m := range mounts {
-			_ = a.unmountOwnedRoot(context.WithoutCancel(ctx), m, true)
+			if uErr := a.unmountOwnedRoot(context.WithoutCancel(ctx), m, true); uErr != nil {
+				errs = append(errs, uErr)
+			}
 			if m.server != nil {
 				_ = m.server.Close()
 			}
 		}
 		_ = core.ReleaseView()
 		// A mount that could not be detached keeps its record, so startup recovery can still settle it.
-		_ = a.removeRuntimeDir(runtimeViewDir)
+		// The records name each mount by the resolved path the kernel lists.
+		recorded, checkErr := adapter.LoadRecordedConnections(runtimeViewDir)
+		attempted := make([]string, 0, len(recorded))
+		for _, rec := range recorded {
+			attempted = append(attempted, rec.MountPath)
+		}
+		active, tableErr := anyMountPathActive(attempted)
+		if checkErr = errors.Join(checkErr, tableErr); checkErr != nil {
+			errs = append(errs, checkErr)
+		} else if len(errs) == 0 && !active {
+			if rmErr := a.removeRuntimeDir(runtimeViewDir); rmErr != nil {
+				errs = append(errs, rmErr)
+			}
+		}
+		return errors.Join(errs...)
 	}
 
 	for _, g := range narrowed {
@@ -153,8 +170,7 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		}
 		rm, mErr := a.mountSingleRoot(ctx, req.ViewID, runtimeViewDir, g, mountDir, absBacking, core)
 		if mErr != nil {
-			rollback()
-			return nil, mErr
+			return nil, errors.Join(mErr, rollback())
 		}
 		mounts[g.RootID] = rm
 		preparedRoots = append(preparedRoots, adapter.PreparedRoot{
@@ -199,8 +215,8 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 	a.mu.Unlock()
 
 	if err := a.bindGit(req, st); err != nil {
-		_, _ = a.Release(context.WithoutCancel(ctx), req.ViewID)
-		return nil, err
+		_, relErr := a.Release(context.WithoutCancel(ctx), req.ViewID)
+		return nil, errors.Join(err, relErr)
 	}
 	return prepView, nil
 }
@@ -270,43 +286,41 @@ func (a *Adapter) mountSingleRoot(
 		return nil, errors.Join(err, a.detachUnserved(ctx, canonMount, fsName))
 	}
 
+	cleanupMount := func(baseErr error) error {
+		_ = srv.Close()
+		uErr := runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
+		return errors.Join(baseErr, uErr)
+	}
+
 	mountedDev, dErr := statDeviceID(canonMount)
 	if dErr != nil || mountedDev == 0 || mountedDev == parentDev {
-		_ = srv.Close()
-		_ = runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
-		return nil, &adapter.AdapterError{
+		return nil, cleanupMount(&adapter.AdapterError{
 			AdapterID:  adapter.AdapterFUSELinux,
 			Op:         "prepare",
 			ReasonCode: adapter.ReasonFUSEMountDenied,
 			Diagnostic: fmt.Sprintf("fusermount3 did not change st_dev on %s (parent=%d mounted=%d err=%v)", canonMount, parentDev, mountedDev, dErr),
-		}
+		})
 	}
 
 	mInfo, mErr := verifyKernelMountInfo(canonMount, fsName, uid, gid)
 	if mErr != nil {
-		_ = srv.Close()
-		_ = runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
-		return nil, &adapter.AdapterError{
+		return nil, cleanupMount(&adapter.AdapterError{
 			AdapterID:  adapter.AdapterFUSELinux,
 			Op:         "prepare",
 			ReasonCode: adapter.ReasonFUSEMountDenied,
 			Diagnostic: mErr.Error(),
 			Cause:      mErr,
-		}
+		})
 	}
 
 	if pErr := srv.poll.optOutOfFUSEPoll(canonMount); pErr != nil {
-		_ = srv.Close()
-		_ = runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: pErr.Error(), Cause: pErr}
+		return nil, cleanupMount(&adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: pErr.Error(), Cause: pErr})
 	}
 
 	// The stat above completed only after FUSE_INIT, so the exchange is recorded by now.
 	protocol := srv.NegotiatedProtocol()
 	if protocol == nil {
-		_ = srv.Close()
-		_ = runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "FUSE_INIT did not complete on " + canonMount}
+		return nil, cleanupMount(&adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: "FUSE_INIT did not complete on " + canonMount})
 	}
 	facts := MountFacts{
 		ViewID: viewID, RootID: grant.RootID,
@@ -328,9 +342,7 @@ func (a *Adapter) mountSingleRoot(
 	}
 	recordMountFacts(&record, facts)
 	if err := adapter.WriteRecordedConnection(runtimeViewDir, record); err != nil {
-		_ = srv.Close()
-		_ = runFusermountUnmount(context.WithoutCancel(ctx), a.cfg.FusermountBin, canonMount, true)
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: err.Error(), Cause: err}
+		return nil, cleanupMount(&adapter.AdapterError{AdapterID: adapter.AdapterFUSELinux, Op: "prepare", ReasonCode: adapter.ReasonFUSEMountDenied, Diagnostic: err.Error(), Cause: err})
 	}
 	return &rootMount{grant: grant, mountPath: canonMount, server: srv, facts: facts}, nil
 }

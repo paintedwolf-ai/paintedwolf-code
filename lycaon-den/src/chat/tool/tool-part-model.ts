@@ -48,6 +48,7 @@ import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
   hasHydratedBackgroundProcesses,
+  isBackgroundProcessAbsentAfterRead,
 } from "./background-process-store.ts";
 import { ACTION_FACT_KIND, BACKGROUND_PROCESS_TERMINATION_REASON, INVOCATION_STATUS } from "../../api/vocab.generated.ts";
 
@@ -210,8 +211,15 @@ export function toolPartDisplayStatus(
   if (part.status === "error") return part.status;
   const job = part.commandActivity?.fact.job_handle;
   if (job && sessionId) {
-    const snapshot = getBackgroundProcessSnapshot(sessionId, job);
-    return snapshot ? processDisplayStatus(snapshot) : part.status;
+    const sid = sessionId.trim();
+    if (sid) {
+      const snapshot = getBackgroundProcessSnapshot(sid, job);
+      if (snapshot) return processDisplayStatus(snapshot);
+      if (isBackgroundProcessAbsentAfterRead(sid, job)) {
+        return part.status === "running" ? "completed" : part.status;
+      }
+    }
+    return part.status;
   }
   const live = liveToolProcess(part);
   if (!live) return part.status;
@@ -394,7 +402,6 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host === "::1" ||
       host === "[::1]" ||
       host.endsWith(".localhost") ||
-      host.endsWith(".local") ||
       /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {

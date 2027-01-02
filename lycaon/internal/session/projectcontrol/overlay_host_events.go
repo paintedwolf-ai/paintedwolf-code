@@ -3,6 +3,7 @@ package projectcontrol
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -33,9 +34,11 @@ func (m *Service) PromoteOverlay(ctx context.Context, sessionID, overlayID strin
 	}
 	// Attribute host-initiated promotions to the active user turn.
 	if in.UserTurn == 0 {
-		if turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sessionID, 0); err == nil {
-			in.UserTurn = turnSource.Number
+		turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sessionID, 0)
+		if err != nil {
+			return api.WorkerMergeResult{}, fmt.Errorf("read the turn that lands %s: %w", overlayID, err)
 		}
+		in.UserTurn = turnSource.Number
 	}
 	m.batch.Reconcile(ctx, sessionID)
 	out, err := m.overlayPromoter.PromoteOverlay(ctx, sessionID, overlayID, in)

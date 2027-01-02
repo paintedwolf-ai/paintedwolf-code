@@ -2,16 +2,18 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"go/format"
 	"os"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/releasecontract"
 )
 
 // denialCatalog is internal/vocabulary/denied_terms.yaml.
@@ -55,12 +57,16 @@ func parseDenials(raw []byte) (denialCatalog, error) {
 	}
 	compiled := make([]*regexp.Regexp, 0, len(catalog.Patterns))
 	for _, p := range catalog.Patterns {
-		if !strings.HasPrefix(p.Pattern, "^") || !strings.HasSuffix(p.Pattern, "$") {
-			return denialCatalog{}, fmt.Errorf("denied pattern %q must be anchored with ^ and $", p.Pattern)
-		}
 		re, err := regexp.Compile(p.Pattern)
 		if err != nil {
 			return denialCatalog{}, fmt.Errorf("denied pattern %q: %w", p.Pattern, err)
+		}
+		anchored, err := matchesWholeTerm(p.Pattern)
+		if err != nil {
+			return denialCatalog{}, fmt.Errorf("denied pattern %q: %w", p.Pattern, err)
+		}
+		if !anchored {
+			return denialCatalog{}, fmt.Errorf("denied pattern %q must be anchored with ^ and $ around the whole pattern", p.Pattern)
 		}
 		compiled = append(compiled, re)
 	}
@@ -88,6 +94,18 @@ func parseDenials(raw []byte) (denialCatalog, error) {
 	return catalog, nil
 }
 
+// matchesWholeTerm reports whether ^ and $ enclose the whole pattern. In
+// ^a|b$ each anchor binds one alternative only; ^(a|b)$ is anchored.
+func matchesWholeTerm(pattern string) (bool, error) {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return false, err
+	}
+	return parsed.Op == syntax.OpConcat &&
+		parsed.Sub[0].Op == syntax.OpBeginText &&
+		parsed.Sub[len(parsed.Sub)-1].Op == syntax.OpEndText, nil
+}
+
 // loadRetiredWorkflowTerms reads the workflow_terms vocabulary of the
 // retirement catalog: each retired term with its successors.
 func loadRetiredWorkflowTerms(path string) (map[string][]string, error) {
@@ -101,7 +119,7 @@ func loadRetiredWorkflowTerms(path string) (map[string][]string, error) {
 			WorkflowTerms map[string][]string `json:"workflow_terms"`
 		} `json:"vocabularies"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := releasecontract.DecodeUniqueJSON(raw, &doc); err != nil {
 		return nil, fmt.Errorf("decode retirements: %w", err)
 	}
 	for term, successors := range doc.Vocabularies.WorkflowTerms {

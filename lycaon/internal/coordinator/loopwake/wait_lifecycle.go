@@ -85,11 +85,14 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	if cr := l.cacheRefreshManager(); cr != nil {
 		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
-	l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
+	_, interruptErr := l.Subscriptions.interruptParkedProgram(ctx, sessionID, true)
 	l.Subscriptions.interruptUnownedLeases(ctx, sessionID, "interrupted", cause)
 	l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
-	l.breakSleep(ctx, sessionID, cause, false)
+	l.BreakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
+	if interruptErr != nil {
+		l.Subscriptions.deferParkedProgramSettleRetry(ctx, sessionID, interruptErr)
+	}
 }
 func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
 	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover, holdKind: kind})
@@ -142,7 +145,9 @@ func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string,
 	}
 	return false
 }
-func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
+
+// BreakSleep clears the runtime sleep projection for a session.
+func (l *Waits) BreakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
 	if l == nil {
 		return
 	}
@@ -228,7 +233,7 @@ func (l *Waits) HasInterruptedWait(sessionID string) bool {
 	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
 }
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
-	l.breakSleep(ctx, sessionID, "workflow_complete", false)
+	l.BreakSleep(ctx, sessionID, "workflow_complete", false)
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
 	st.waitThisTurn = false
@@ -303,7 +308,11 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 		ProcessHandles: append([]string(nil), state.processHandles...),
 		WorkerHandles:  append([]string(nil), state.workerHandles...),
 	}
-	subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	if len(state.conditions) > 0 {
+		subscription.Conditions = cloneConditions(state.conditions)
+	} else {
+		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
+	}
 	return subscription, true
 }
 func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
@@ -341,6 +350,9 @@ func (l *Waits) SessionsSleepingOn(trigger WaitTrigger) []string {
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {
 		return false
+	}
+	if conditions := l.sleep.activeConditions(sessionID); len(conditions) > 0 {
+		return conditionsMatchHandle(conditions, WaitTriggerProcessDone, handle)
 	}
 	triggers := l.Triggers(sessionID)
 	if !waitSubscribesProcessDone(triggers) {
@@ -395,6 +407,9 @@ func (l *Waits) StopSleepTimers() {
 	l.sleep.mu.Lock()
 	l.sleep.stopTimers()
 	l.sleep.mu.Unlock()
+	if l.Nudges != nil {
+		l.Nudges.stopRetryTimers()
+	}
 }
 func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	if l == nil {

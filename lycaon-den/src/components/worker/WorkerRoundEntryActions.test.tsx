@@ -9,7 +9,14 @@ import type {
   WorkerTask,
 } from "../../api/types.ts";
 import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
+import {
+  BRIEFING_DEBOUNCE_MS,
+  resetBriefingLiveForTests,
+  setBriefingClient,
+  setBriefingClockForTests,
+} from "../../briefing/briefing-live.ts";
 import { workerEvidenceSectionId } from "../../chat/worker/worker-evidence-model.ts";
+import { ChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import {
@@ -19,9 +26,14 @@ import {
 } from "../../platform/navigation/open-source.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 
+vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
+  fileSummariesEnabled: () => true,
+  fileSummariesSettingKnown: () => true,
+}));
+
 const copyMock = vi.fn().mockResolvedValue(true);
 vi.mock("../../utils/clipboard.ts", () => ({
-  copyTextToClipboard: (...args: unknown[]) => copyMock(...args),
+  copyToClipboard: (...args: unknown[]) => copyMock(...args),
 }));
 
 const addToChatSpy = vi.fn().mockResolvedValue({ status: "added" });
@@ -96,13 +108,15 @@ function liveWorker(job: WorkerHistoryRound, fields: Partial<WorkerTask> = {}): 
 function renderDrawer(worker: WorkerTask, response: WorkerHistoryResponse) {
   setLycaonClientForTest({ getWorkerHistory: vi.fn().mockResolvedValue(response) } as never);
   return render(() => (
-    <WorkerTranscript
-      workerId={worker.id}
-      workers={[worker]}
-      appStore={createAppStore()}
-      projectDir="/repo"
-      rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
-    />
+    <ChatDestinationScope destination={{ projectId: "proj-other", sessionId: "other-active-chat" }}>
+      <WorkerTranscript
+        workerId={worker.id}
+        workers={[worker]}
+        appStore={createAppStore()}
+        projectDir="/repo"
+        rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
+      />
+    </ChatDestinationScope>
   ));
 }
 
@@ -112,6 +126,7 @@ const roundEntry = (jobId: string) =>
 describe("History round entry actions", () => {
   afterEach(() => {
     setLycaonClientForTest(null);
+    resetBriefingLiveForTests();
     resetOpenSourceForTests();
     copyMock.mockClear();
     addToChatSpy.mockClear();
@@ -177,9 +192,14 @@ describe("History round entry actions", () => {
 
     const landedEntry = roundEntry(landed.worker_id);
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-add-to-chat"));
+    expect(addToChatSpy).toHaveBeenCalledTimes(1);
     expect(addToChatSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "path-file", projectId: "proj-1", rootId: "root-1", path: "src/config.ts" }),
+      { kind: "path-file", projectId: "proj-1", rootId: "root-1", path: "src/config.ts", name: "config.ts" },
+      { destination: { projectId: "proj-1", sessionId: "sess-1" } },
+    );
+    expect(addToChatSpy).not.toHaveBeenCalledWith(
       expect.anything(),
+      { destination: { projectId: "proj-other", sessionId: "other-active-chat" } },
     );
     fireEvent.click(within(landedEntry).getByTestId("worker-changed-path-open-merged"));
     await waitFor(() => {
@@ -187,14 +207,106 @@ describe("History round entry actions", () => {
     });
   });
 
-  it("offers the reviewed checkpoint on a reviewer's round entry", async () => {
-    const reviewed = "00000000-0000-4000-8000-0000000000a1";
-    const job = round(1, { review_of: reviewed });
-    renderDrawer(liveWorker(job, { agent_type: "reviewer", review_of: reviewed, workspace_kind: "reviewed_state" }), history([job], "reviewer"));
-    const toggle = await waitFor(() => within(roundEntry(job.worker_id)).getByTestId("worker-open-reviewed-checkpoint"));
+  it("offers the reviewed checkpoint per round with distinct live vs historical job IDs and settles in one mount", async () => {
+    let time = 0;
+    const timers = new Map<number, { at: number; run: () => void }>();
+    let nextTimer = 1;
+    setBriefingClockForTests({
+      now: () => time,
+      setTimeout: (run, delay) => {
+        const id = nextTimer++;
+        timers.set(id, { at: time + delay, run });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimeout: (id) => {
+        timers.delete(id as unknown as number);
+      },
+    });
+    const oldReviewed = "00000000-0000-4000-8000-0000000000a1";
+    const liveReviewed = "00000000-0000-4000-8000-0000000000a3";
+    const settledBriefing = {
+      profile_id: "worker_result" as const,
+      profile_version: "1",
+      target_key: oldReviewed,
+      scope_fingerprint: "fp",
+      target: { result_handle: oldReviewed },
+      cache_epoch: "1",
+      revision: "1",
+      status: "idle" as const,
+      pending_sections: [],
+      outcome: { state: "succeeded" as const },
+      section_failures: [],
+      error_code: "",
+      error_message: "",
+      result: {
+        summary: [
+          {
+            section_id: "summary",
+            text: "Contribution: Historical reviewed checkpoint summary.",
+            manifest_hash: "c".repeat(64),
+            source: "summarizer" as const,
+            reused: false,
+            provider_id: "p",
+            model: "m",
+            evidence_quality: [],
+            created_at: "2026-12-01T00:05:00Z",
+          },
+        ],
+        evidence_ref: { project_id: "proj-1", record_id: "e".repeat(64) },
+      },
+    };
+    let resolveBriefing!: (value: typeof settledBriefing) => void;
+    const requestBriefing = vi.fn(
+      () =>
+        new Promise<typeof settledBriefing>((resolve) => {
+          resolveBriefing = resolve;
+        }),
+    );
+    setBriefingClient(() => ({
+      requestBriefing,
+      getBriefingRecord: async () => {
+        throw new Error("unused");
+      },
+    }));
+
+    const historicalWithReview = round(1, { review_of: oldReviewed });
+    const historicalWithoutReview = round(2);
+    const liveJob = round(3, { review_of: liveReviewed });
+
+    renderDrawer(
+      liveWorker(liveJob, { agent_type: "reviewer", review_of: liveReviewed, workspace_kind: "reviewed_state" }),
+      history([historicalWithReview, historicalWithoutReview, liveJob], "reviewer"),
+    );
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(3));
+    // Historical round without its own review_of must not inherit the live job's review_of.
+    expect(within(roundEntry(historicalWithoutReview.worker_id)).queryByTestId("worker-open-reviewed-checkpoint")).toBeNull();
+
+    const oldEntry = roundEntry(historicalWithReview.worker_id);
+    const toggle = within(oldEntry).getByTestId("worker-open-reviewed-checkpoint");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain(oldReviewed);
+
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+    time += BRIEFING_DEBOUNCE_MS;
+    for (const [id, timer] of [...timers]) {
+      if (timer.at <= time) {
+        timers.delete(id);
+        timer.run();
+      }
+    }
+    await waitFor(() =>
+      expect(requestBriefing).toHaveBeenCalledWith("proj-1", {
+        profile_id: "worker_result",
+        target_ref: { result_handle: oldReviewed },
+        trigger: "automatic",
+      }),
+    );
+    // Pending before resolution, then settles to the reviewed checkpoint summary in the same mount.
+    expect(within(oldEntry).queryByText(/Historical reviewed checkpoint summary\./)).toBeNull();
+    resolveBriefing(settledBriefing);
+    expect(await within(oldEntry).findByText(/Historical reviewed checkpoint summary\./)).toBeTruthy();
   });
 
   it("renders identical workspace actions from GET list and live SSE stream across all workspace kinds and scopes", async () => {

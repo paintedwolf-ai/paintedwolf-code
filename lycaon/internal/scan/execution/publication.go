@@ -39,19 +39,34 @@ func (r *Runner) publishWarming(ctx context.Context) {
 			continue
 		}
 		r.clearPublishAttempts(id)
-		if rec, getErr := r.reads.Get(ctx, id); getErr == nil && rec != nil {
-			message := fmt.Sprintf("publish source snapshot: %v", err)
-			won, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
-			if markErr != nil || !won {
-				continue
-			}
-			rec.Status = api.CodeScanStatusFailed
-			rec.Error = message
-			now := time.Now().UTC()
-			rec.CompletedAt = &now
-			r.notifyTerminal(ctx, rec)
+		rec, getErr := r.readScan(ctx, id)
+		if getErr != nil || rec == nil {
+			continue
 		}
+		message := fmt.Sprintf("publish source snapshot: %v", err)
+		committed, markErr := r.runs.FinalizePendingFailure(ctx, id, scanbase.FailureSourceUnavailable, message)
+		if markErr != nil || !committed.Won {
+			continue
+		}
+		if stored, readErr := r.readScan(ctx, id); readErr == nil && stored != nil {
+			r.notifyTerminal(ctx, stored)
+			continue
+		}
+		completedAt := committed.CompletedAt
+		rec.Status = committed.Status
+		rec.FailureCode = committed.FailureCode
+		rec.Error = committed.Error
+		rec.CoverageStatus = committed.CoverageStatus
+		rec.CompletedAt = &completedAt
+		r.notifyTerminal(ctx, rec)
 	}
+}
+
+func (r *Runner) readScan(ctx context.Context, id string) (*api.CodeScan, error) {
+	if r.getScanForNotify != nil {
+		return r.getScanForNotify(ctx, id)
+	}
+	return r.reads.Get(ctx, id)
 }
 
 func (r *Runner) notePublishFailure(id string) int {

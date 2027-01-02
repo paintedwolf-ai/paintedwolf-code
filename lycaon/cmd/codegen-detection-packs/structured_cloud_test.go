@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestStructuredCloudCatalogCoversEveryReviewedRule(t *testing.T) {
@@ -127,6 +128,130 @@ func TestStructuredCloudOperationRequiresOperationBearingKey(t *testing.T) {
 	base.ToolArgs = []string{"note=iam.serviceAccountKeys.create"}
 	if rule.Matches(detectionpack.NewEvent(base)) {
 		t.Fatal("unrelated argument value matched structured operation")
+	}
+}
+
+func TestStructuredCloudFixturesCoverEveryDeclaredVariantGroup(t *testing.T) {
+	t.Parallel()
+	paths, err := resolveModulePaths(filepath.Join("..", ".."))
+	testutil.FailErr(t, "resolve module paths", err)
+	catalog, err := loadStructuredCloudCatalog(paths.structuredCloudMap)
+	testutil.FailErr(t, "load structured cloud catalog", err)
+	tmp := t.TempDir()
+	_, err = generateStructuredCloudPacks(paths.structuredCloudMap, tmp)
+	testutil.FailErr(t, "generate structured cloud packs", err)
+
+	for _, provider := range catalog.Providers {
+		fixturesPath := filepath.Join(tmp, "config", "packs", "painted-wolf", "security", "host", "detection-packs", provider.OutputPack, "fixtures.yaml")
+		raw, readErr := readFile(fixturesPath)
+		testutil.FailErr(t, "read emitted fixtures "+provider.OutputPack, readErr)
+		assertFixturesReconcileVariantGroups(t, provider.ID, provider.Rules, raw)
+	}
+}
+
+func TestStructuredCloudSyntheticMultiVariantFixtureInventory(t *testing.T) {
+	t.Parallel()
+	provider := structuredCloudProvider{
+		ID:             "synthetic",
+		SourcePack:     "synthetic-cli",
+		OutputPack:     "synthetic-structured-actions",
+		FixtureTool:    "mcp_synth_call",
+		FixtureSubject: "synth.call",
+		ReadOperation:  "synth.items.get",
+		Rules: []structuredCloudRule{
+			{
+				SourceRule: "multi-variant-control",
+				Variants: []structuredCloudVariant{
+					{
+						Operations:  []string{"synth.alpha.write", "synth.alpha.replace"},
+						RequireAll:  []structuredCloudRequirement{{Any: []string{`(?i)^scope=wide$`}}},
+						FixtureArgs: map[string]string{"scope": "wide"},
+					},
+					{
+						Operations:  []string{"synth.beta.write"},
+						RequireAll:  []structuredCloudRequirement{{Any: []string{`(?i)^mode=open$`}}},
+						FixtureArgs: map[string]string{"mode": "open"},
+					},
+				},
+			},
+		},
+	}
+	resolved := []structuredCloudResolvedRule{{
+		Source:  detectionpack.Rule{Slug: "multi-variant-control"},
+		Mapping: provider.Rules[0],
+	}}
+	emitted := renderStructuredCloudFixtures(provider, resolved)
+	assertFixturesReconcileVariantGroups(t, provider.ID, provider.Rules, []byte(emitted))
+}
+
+func assertFixturesReconcileVariantGroups(t *testing.T, providerID string, declaredRules []structuredCloudRule, rawFixtures []byte) {
+	t.Helper()
+	var doc struct {
+		Fixtures []struct {
+			Rule     string                      `yaml:"rule"`
+			Positive []detectionpack.FixtureCase `yaml:"positive"`
+			Negative []detectionpack.FixtureCase `yaml:"negative"`
+		} `yaml:"fixtures"`
+	}
+	testutil.FailErr(t, "parse emitted fixtures YAML for "+providerID, yaml.Unmarshal(rawFixtures, &doc))
+
+	emittedByRule := make(map[string]struct {
+		positive []detectionpack.FixtureCase
+		negative []detectionpack.FixtureCase
+	}, len(doc.Fixtures))
+	for _, entry := range doc.Fixtures {
+		emittedByRule[entry.Rule] = struct {
+			positive []detectionpack.FixtureCase
+			negative []detectionpack.FixtureCase
+		}{positive: entry.Positive, negative: entry.Negative}
+	}
+
+	if len(emittedByRule) != len(declaredRules) {
+		t.Fatalf("%s emitted fixture rules=%d want %d", providerID, len(emittedByRule), len(declaredRules))
+	}
+
+	for _, rule := range declaredRules {
+		emitted, ok := emittedByRule[rule.SourceRule]
+		if !ok {
+			t.Fatalf("%s missing fixture entry for rule %q", providerID, rule.SourceRule)
+		}
+		// Map each declared operation to its stable variant-group index independently of emitter order.
+		opToGroup := map[string]int{}
+		for groupIdx, variant := range rule.Variants {
+			for _, op := range variant.Operations {
+				opToGroup[op] = groupIdx
+			}
+		}
+		coveredPosGroups := map[int]int{}
+		for _, pos := range emitted.positive {
+			action, _ := pos.Args["action"].(string)
+			groupIdx, known := opToGroup[action]
+			if !known {
+				t.Fatalf("%s/%s emitted positive action %q not in any declared variant group", providerID, rule.SourceRule, action)
+			}
+			coveredPosGroups[groupIdx]++
+		}
+		for groupIdx := range rule.Variants {
+			if coveredPosGroups[groupIdx] != 1 {
+				t.Fatalf("%s/%s variant group %d positive fixture count=%d want 1", providerID, rule.SourceRule, groupIdx, coveredPosGroups[groupIdx])
+			}
+		}
+		// Verify every variant group with RequireAll has a missing-context negative fixture.
+		missingCtxNegGroups := map[int]int{}
+		for _, neg := range emitted.negative {
+			if len(neg.Args) != 1 {
+				continue
+			}
+			action, _ := neg.Args["action"].(string)
+			if groupIdx, known := opToGroup[action]; known {
+				missingCtxNegGroups[groupIdx]++
+			}
+		}
+		for groupIdx, variant := range rule.Variants {
+			if len(variant.RequireAll) > 0 && missingCtxNegGroups[groupIdx] < 1 {
+				t.Fatalf("%s/%s variant group %d requires context but lacks missing-context negative fixture", providerID, rule.SourceRule, groupIdx)
+			}
+		}
 	}
 }
 

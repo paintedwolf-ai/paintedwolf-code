@@ -10,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,28 +41,48 @@ func TestBatchRejectionsEscalateOnlyAcrossResponses(t *testing.T) {
 			refusal := func() error {
 				return guidance.NewRefusal(policycode.ToolNotOffered, "schema not loaded").WithCause(&toolrejection.ToolReject{Code: policycode.ToolNotOffered, FailureClass: api.FailureClassPolicyRejection})
 			}
+			var hookCalls, handlerCalls int
 			if beforeInvoke {
+				testutil.FailErr(t, "register command tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					handlerCalls++
+					return "ok", nil
+				}))
 				deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+					hookCalls++
 					return "", false, refusal()
 				}
 			} else {
-				testutil.FailErr(t, "register rejecting tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", refusal() }))
+				testutil.FailErr(t, "register rejecting tool", deps.Context.Tools.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					handlerCalls++
+					return "", refusal()
+				}))
 			}
 			var mu sync.Mutex
 			var counts []int
+			var codes []policycode.Code
 			deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
 				count := guard.CodeRejectResponses(sessionID, tool, original.Code().String())
 				mu.Lock()
 				counts = append(counts, count)
+				codes = append(codes, original.Code())
 				mu.Unlock()
 				return nil
 			}
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("inspect portraits"), ProfileID: "coordinator", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}})
 			testutil.FailErr(t, "run batched rejections", err)
+			if beforeInvoke && (hookCalls != 15 || handlerCalls != 0) {
+				t.Fatalf("pre-invoke hookCalls=%d handlerCalls=%d, want 15 and 0", hookCalls, handlerCalls)
+			}
+			if !beforeInvoke && handlerCalls != 15 {
+				t.Fatalf("invoked handlerCalls=%d, want 15", handlerCalls)
+			}
 			if len(counts) != 15 {
 				t.Fatalf("recorded counts = %v, want 15 rejected calls", counts)
 			}
 			for i, count := range counts {
+				if codes[i] != policycode.ToolNotOffered {
+					t.Fatalf("call %d: code = %s, want %s", i, codes[i], policycode.ToolNotOffered)
+				}
 				if want := i/5 + 1; count != want {
 					t.Fatalf("call %d: responses = %d, want %d", i, count, want)
 				}
@@ -93,6 +115,126 @@ func TestOfferedSchemaResolvesEarlierLoadingRejections(t *testing.T) {
 	if invoked != 1 {
 		t.Fatalf("loaded tool invoked %d times, want once", invoked)
 	}
+}
+
+type scriptedToolSequenceClient struct {
+	turns [][]api.ToolCall
+	index int
+}
+
+func (c *scriptedToolSequenceClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !req.ToolsCallable() || c.index >= len(c.turns) {
+		return &modelcall.Completion{Content: "Done checking terminal."}, nil
+	}
+	calls := c.turns[c.index]
+	c.index++
+	return &modelcall.Completion{ToolCalls: calls}, nil
+}
+
+func (c *scriptedToolSequenceClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	ch := make(chan modelcall.StreamChunk, 1)
+	comp, err := c.Complete(ctx, req)
+	if err != nil {
+		close(ch)
+		return ch, err
+	}
+	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
+	close(ch)
+	return ch, nil
+}
+
+func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
+	runScenario := func(t *testing.T, sendInput bool) (readsInvoked, sendsInvoked, doomRejects int) {
+		t.Helper()
+		ctx := t.Context()
+		guard := loopguard.NewMemoryDoomLoopGuard()
+		messages := storetest.New(t, testdbseed.DefaultProjectID)
+		sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		reg := toolstest.NewRegistry()
+		readArgs := map[string]any{"session_id": "term-1"}
+		sendArgs := map[string]any{"session_id": "term-1", "keys": []any{"Enter"}}
+		testutil.FailErr(t, "register terminal_read", reg.Register("terminal_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			readsInvoked++
+			return "prompt> ", nil
+		}))
+		testutil.FailErr(t, "register terminal_send", reg.Register("terminal_send", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			sendsInvoked++
+			return "sent", nil
+		}))
+
+		var turns [][]api.ToolCall
+		for i := range loopguard.DoomLoopMaxAttempts {
+			turns = append(turns, []api.ToolCall{{
+				ID:   fmt.Sprintf("read-%d", i+1),
+				Name: "terminal_read",
+				Args: readArgs,
+			}})
+		}
+		if sendInput {
+			turns = append(turns, []api.ToolCall{{
+				ID:   "send-1",
+				Name: "terminal_send",
+				Args: sendArgs,
+			}})
+		}
+		turns = append(turns, []api.ToolCall{{
+			ID:   "read-final",
+			Name: "terminal_read",
+			Args: readArgs,
+		}})
+
+		deps := promptloop.StoreDeps(messages)
+		deps.Model.LLM = &scriptedToolSequenceClient{turns: turns}
+		deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+			lim := settings.DefaultSessionLimits()
+			lim.MaxIterations = loopguard.DoomLoopMaxAttempts + 8
+			return lim
+		}
+		deps.Context.Tools = reg
+		deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{
+			{Name: "terminal_read", ArgsSchema: map[string]any{"type": "object"}},
+			{Name: "terminal_send", ArgsSchema: map[string]any{"type": "object"}},
+		}}
+		deps.Context.LoadedTools = func(string) map[string]bool {
+			return map[string]bool{"terminal_read": true, "terminal_send": true}
+		}
+		deps.Nudges.DoomLoop = guard
+		deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, _ string) (*guidance.Refusal, error) {
+			doomRejects++
+			return guidance.NewRefusal(policycode.DoomLoopRepeat, fmt.Sprintf("repeated %s %d times", tool, count)), nil
+		}
+
+		_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
+			SessionID: sess.ID,
+			Session:   sess,
+			History:   userHistory("interact with terminal"),
+			ProfileID: "coordinator",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
+		})
+		testutil.FailErr(t, "run terminal prompt loop", err)
+		return readsInvoked, sendsInvoked, doomRejects
+	}
+
+	t.Run("blocked without terminal_send", func(t *testing.T) {
+		reads, sends, rejects := runScenario(t, false)
+		if sends != 0 || reads != loopguard.DoomLoopMaxAttempts || rejects != 1 {
+			t.Fatalf("without terminal_send: reads=%d sends=%d rejects=%d, want reads=%d sends=0 rejects=1",
+				reads, sends, rejects, loopguard.DoomLoopMaxAttempts)
+		}
+	})
+
+	t.Run("reset by successful terminal_send", func(t *testing.T) {
+		reads, sends, rejects := runScenario(t, true)
+		if sends != 1 || reads != loopguard.DoomLoopMaxAttempts+1 || rejects != 0 {
+			t.Fatalf("with terminal_send: reads=%d sends=%d rejects=%d, want reads=%d sends=1 rejects=0",
+				reads, sends, rejects, loopguard.DoomLoopMaxAttempts+1)
+		}
+	})
 }
 
 type retryReadDocuments struct {

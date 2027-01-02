@@ -42,36 +42,45 @@ func TestSessionScopedToolsCompileAndRejectByCode(t *testing.T) {
 			continue
 		}
 		worker := scope == string(toolcontract.SessionScopeWorkerChild)
-		if contract.AdmitsSession(worker) == contract.AdmitsSession(!worker) {
-			t.Errorf("%s: scope %q admits both session shapes", tool, scope)
+		if !contract.AdmitsSession(worker) {
+			t.Errorf("%s: scope %q refuses its declared session shape (worker=%v)", tool, scope, worker)
+		}
+		if contract.AdmitsSession(!worker) {
+			t.Errorf("%s: scope %q admits the opposite session shape (worker=%v)", tool, scope, !worker)
 		}
 		if !outOfScopeRejectSelects(hints, tool, scope) {
-			t.Errorf("%s: no registered reject code names it; an out-of-scope call would "+
+			t.Errorf("%s: out-of-scope reject code does not select it; an out-of-scope call would "+
 				"refuse with a bare error and no branch", tool)
 		}
 	}
 }
 
-// outOfScopeRejectSelects reports whether a registered reject card renders for
-// the tool's out-of-scope call: native operations declared for addressed
-// sessions share one refusal; worker-scoped tools refuse with their own code.
+// outOfScopeRejectSelects reports whether the exact reject card the product
+// emits for an out-of-scope call selects tool.
 func outOfScopeRejectSelects(hints *guidance.HintConfig, tool, scope string) bool {
 	if hints == nil {
 		return false
 	}
-	if scope == string(toolcontract.SessionScopeAddressed) {
-		code := policycode.OperationAddressedSessionOnly.String()
-		entry, ok := hints.HintCodes[code]
-		return ok && entry.Selects(code, tool, "") == nil
-	}
-	for _, entry := range hints.HintCodes {
-		for _, selected := range append(append([]string(nil), entry.Tools...), entry.Operations()...) {
-			if selected == tool {
-				return true
-			}
+	var code string
+	switch scope {
+	case string(toolcontract.SessionScopeAddressed):
+		code = policycode.OperationAddressedSessionOnly.String()
+	case string(toolcontract.SessionScopeWorkerChild):
+		switch tool {
+		case "complete_leg":
+			code = policycode.CompleteLegAddressedSession.String()
+		case "request_decision":
+			code = policycode.RequestDecisionAddressedSession.String()
+		case "message_coordinator":
+			code = policycode.MessageCoordinatorAddressedSession.String()
+		default:
+			return false
 		}
+	default:
+		return false
 	}
-	return false
+	entry, ok := hints.HintCodes[code]
+	return ok && entry.Selects(code, tool, "") == nil
 }
 
 // A grant only bites in sessions the profile actually runs in. Granting a

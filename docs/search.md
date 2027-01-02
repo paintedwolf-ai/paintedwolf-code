@@ -64,9 +64,7 @@ A saved declaration inventory answers first, but only when it is already warm an
 
 ## Search utilities in programs
 
-`rg`, `find`, `fzf` and `readtags` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` keeps filenames that hold a newline; add `--print0` when the matches go on to `xargs -0`. `readtags --project-tags -p -ne - Name` queries the project's generated declarations; `-t` reads a tags file, or stdin with `-t -`.
-
-`fzf` options that act on the host (listening, clipboard, popup, preview, callbacks, history writes) go through host-owned ports and refuse without a grant. `--listen` on TCP works on macOS, Linux and Windows under the ordinary listen authorization. On a Unix socket it needs Linux's held directory descriptors, and refuses elsewhere with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`.
+`grep`, `rg`, `find`, and `tree` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. The compiled [portable command language catalog](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) and `internal/tools/native/search` own the exact supported search commands and flags.
 
 ## Federation and the store projection
 

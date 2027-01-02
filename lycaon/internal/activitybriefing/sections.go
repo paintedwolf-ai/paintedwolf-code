@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -221,7 +222,8 @@ func outcomeSection(ev evidence, choice decision) briefing.SectionPlan {
 	return briefing.SectionPlan{ID: "outcome", Mode: briefing.Deterministic, Manifest: manifest, Text: text}
 }
 
-// outcomeText states each activity's settled state and exit status.
+// outcomeText states settled activity outcomes grouped by state and exit status,
+// staying within briefing.OneSentence.MaxRunes.
 func outcomeText(ev evidence) string {
 	if !ev.facts.command {
 		if result := ev.cause.Call.Result; result != nil && result.Outcome != "" {
@@ -229,14 +231,60 @@ func outcomeText(ev evidence) string {
 		}
 		return "Running"
 	}
-	parts := make([]string, 0, len(ev.facts.activities))
+	type outcomeKey struct {
+		state   string
+		hasExit bool
+		exit    int
+	}
+	var order []outcomeKey
+	counts := map[outcomeKey]int{}
 	for _, activity := range ev.facts.activities {
-		state := string(activity.State)
-		part := strings.ToUpper(state[:min(1, len(state))]) + state[min(1, len(state)):]
+		key := outcomeKey{state: string(activity.State)}
 		if activity.StatusCode != nil {
-			part += fmt.Sprintf(", exit %d", *activity.StatusCode)
+			key.hasExit = true
+			key.exit = *activity.StatusCode
+		}
+		if counts[key] == 0 {
+			order = append(order, key)
+		}
+		counts[key]++
+	}
+	parts := make([]string, 0, len(order))
+	for _, key := range order {
+		count := counts[key]
+		var part string
+		if count == 1 {
+			part = strings.ToUpper(key.state[:min(1, len(key.state))]) + key.state[min(1, len(key.state)):]
+		} else {
+			part = fmt.Sprintf("%d %s", count, key.state)
+		}
+		if key.hasExit {
+			part += fmt.Sprintf(", exit %d", key.exit)
 		}
 		parts = append(parts, part)
 	}
-	return strings.Join(parts, "; ")
+	joined := strings.Join(parts, "; ")
+	if utf8.RuneCountInString(joined) <= briefing.OneSentence.MaxRunes {
+		return joined
+	}
+	var kept []string
+	used := 0
+	for i, part := range parts {
+		remaining := 0
+		for _, k := range order[i:] {
+			remaining += counts[k]
+		}
+		suffix := fmt.Sprintf("; +%d more", remaining)
+		sep := 0
+		if len(kept) > 0 {
+			sep = 2
+		}
+		nextLen := used + sep + utf8.RuneCountInString(part)
+		if nextLen+utf8.RuneCountInString(suffix) > briefing.OneSentence.MaxRunes && len(kept) > 0 {
+			return strings.Join(kept, "; ") + suffix
+		}
+		kept = append(kept, part)
+		used = nextLen
+	}
+	return strings.Join(kept, "; ")
 }

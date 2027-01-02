@@ -90,6 +90,7 @@ export class SourceViewSession<K extends Kind> {
   private pendingComparisonEvent?: SourceViewEvent;
   private timer?: ReturnType<typeof setTimeout>;
   private refreshDue = 0;
+  private retryNotBefore = 0;
   private subscribedId?: string;
   private errorValue?: unknown;
   /** Keeps painted rows available while replacement frames arrive. */
@@ -222,7 +223,13 @@ export class SourceViewSession<K extends Kind> {
     const first = this.active++ === 0;
     if (!this.mutating) this.frames.attach();
     if (first && this.leaseLapsed()) this.dirty = true;
-    void (first && this.dirty ? this.refresh() : this.open()).catch(error => this.report(error));
+    if (first && this.dirty) {
+      if (Date.now() < this.retryNotBefore) this.scheduleRefresh();
+      else void this.refresh().catch(error => this.report(error));
+    } else {
+      void this.open().catch(error => this.report(error));
+    }
+    if (first && this.value && !this.dirty) this.scheduleRefresh();
     let attached = true;
     return () => {
       if (!attached) return;
@@ -637,6 +644,7 @@ export class SourceViewSession<K extends Kind> {
     }
     traceSourceViewState(checked, "installed");
     this.errorValue = undefined;
+    this.retryNotBefore = 0;
     if (this.subscribedId !== state.id) {
       this.unsubscribeEvents();
       let listeners = eventListeners.get(state.id);
@@ -663,9 +671,11 @@ export class SourceViewSession<K extends Kind> {
   /** Host events carry every change; the idle read renews the lease. */
   private scheduleRefresh(): void {
     if (!this.active || this.closed || this.errorValue) return;
-    const delay = this.dirty ? 250 : this.value?.state === SOURCE_VIEW_STATE.PREPARING ? PREPARING_REFRESH_MS : LEASE_RENEWAL_MS;
-    const due = Date.now() + delay;
-    if (this.timer && this.refreshDue <= due) return;
+    const now = Date.now();
+    const baseDelay = this.dirty ? 250 : this.value?.state === SOURCE_VIEW_STATE.PREPARING ? PREPARING_REFRESH_MS : LEASE_RENEWAL_MS;
+    const delay = Math.max(baseDelay, this.retryNotBefore - now);
+    const due = now + delay;
+    if (this.timer && this.refreshDue <= due && this.refreshDue >= this.retryNotBefore) return;
     clearTimeout(this.timer);
     this.refreshDue = due;
     this.timer = setTimeout(() => {
@@ -675,7 +685,14 @@ export class SourceViewSession<K extends Kind> {
   }
   private report(error: unknown): void {
     // Admission refusal is not a view failure; the next refresh asks again.
-    if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.RATE_LIMITED) { this.dirty = true; this.scheduleRefresh(); return; }
+    if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.RATE_LIMITED) {
+      this.dirty = true;
+      if (error.retryAfterMs && error.retryAfterMs > 0) {
+        this.retryNotBefore = Math.max(this.retryNotBefore, Date.now() + error.retryAfterMs);
+      }
+      this.scheduleRefresh();
+      return;
+    }
     this.dirty = false;
     clearTimeout(this.timer);
     this.timer = undefined;

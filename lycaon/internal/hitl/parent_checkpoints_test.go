@@ -70,7 +70,7 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 		}
 		testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), hitl.StoredCheckpoint{
 			ID: "cp-" + id, ProjectID: projectID, SessionID: id,
-			Kind: api.CheckpointKindContentApply, Status: hitl.DecisionStatusPending,
+			Kind: api.CheckpointKindContentApply, Status: api.CheckpointStatusPending,
 			CreatedAt: oldest.Add(time.Duration(i) * time.Minute),
 		}))
 	}
@@ -106,7 +106,7 @@ func TestParentCheckpointQueryIncludesDescendantsAndIsolatesSiblings(t *testing.
 	for i, id := range []string{"root", "grandchild", "sibling", "other"} {
 		testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), hitl.StoredCheckpoint{
 			ID: "cp-" + id, ProjectID: "p", SessionID: id,
-			Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending,
+			Kind: api.CheckpointKindToolApproval, Status: api.CheckpointStatusPending,
 			Type: hitl.DecisionTypeApprove, CreatedAt: base.Add(time.Duration(i) * time.Second),
 		}))
 	}

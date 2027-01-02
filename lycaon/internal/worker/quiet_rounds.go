@@ -29,8 +29,9 @@ type QuietRounds struct {
 	After  time.Duration
 	Now    func() time.Time
 
-	started  time.Time
-	lastPass time.Time
+	started    time.Time
+	lastPass   time.Time
+	openWindow map[string]time.Time
 }
 
 // Check raises a notice for each working round whose quiet time crossed the
@@ -56,14 +57,37 @@ func (q *QuietRounds) Check(ctx context.Context) {
 		return
 	}
 	q.lastPass = now
+	active := make(map[string]struct{}, len(jobs))
 	for i := range jobs {
 		task := &jobs[i]
+		active[task.ID] = struct{}{}
 		if !q.working(ctx, task) {
+			delete(q.openWindow, task.ID)
 			continue
 		}
-		since := q.quietSince(ctx, task)
-		if spawn.ThresholdCrossed(int64(prev.Sub(since)), int64(now.Sub(since)), int64(after)) {
+		since, err := q.quietSince(ctx, task)
+		if err != nil {
+			workerPollerLog.Warn("read worker progress for quiet notice", "job_id", task.ID, "error", err)
+			if q.openWindow == nil {
+				q.openWindow = make(map[string]time.Time)
+			}
+			if _, exists := q.openWindow[task.ID]; !exists {
+				q.openWindow[task.ID] = prev
+			}
+			continue
+		}
+		jobPrev := prev
+		if earlier, ok := q.openWindow[task.ID]; ok {
+			jobPrev = earlier
+			delete(q.openWindow, task.ID)
+		}
+		if spawn.ThresholdCrossed(int64(jobPrev.Sub(since)), int64(now.Sub(since)), int64(after)) {
 			q.Notify(ctx, task.ParentSessionID, quietFacts(task, now, now.Sub(since)))
+		}
+	}
+	for id := range q.openWindow {
+		if _, ok := active[id]; !ok {
+			delete(q.openWindow, id)
 		}
 	}
 }
@@ -89,8 +113,10 @@ func (q *QuietRounds) working(ctx context.Context, task *api.WorkerTask) bool {
 
 // quietSince is the later of the round's latest durable progress, its start,
 // the end of its run's latest pause and this host's start, so time the host was
-// down or the run was paused does not count.
-func (q *QuietRounds) quietSince(ctx context.Context, task *api.WorkerTask) time.Time {
+// down or the run was paused does not count. When latest progress cannot be
+// read, it returns the error so the caller skips this round and keeps its
+// threshold window open.
+func (q *QuietRounds) quietSince(ctx context.Context, task *api.WorkerTask) (time.Time, error) {
 	since := q.started
 	if started := roundStartTime(task); started.After(since) {
 		since = started
@@ -101,11 +127,15 @@ func (q *QuietRounds) quietSince(ctx context.Context, task *api.WorkerTask) time
 		}
 	}
 	if child := strings.TrimSpace(task.ChildSessionID); child != "" && q.Progress != nil {
-		if progressed, err := q.Progress(ctx, child); err == nil && progressed.After(since) {
+		progressed, err := q.Progress(ctx, child)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if progressed.After(since) {
 			since = progressed
 		}
 	}
-	return since
+	return since, nil
 }
 
 func (q *QuietRounds) now() time.Time {

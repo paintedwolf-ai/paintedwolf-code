@@ -96,4 +96,91 @@ describe("createFilesTabMeasurements", () => {
       scroller.remove();
     }
   });
+
+  it("cancels an earlier tab glide when switching to a tab that is already visible", () => {
+    vi.useFakeTimers();
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+    const flushFrame = (now: number) => {
+      const batch = [...rafCallbacks.entries()];
+      rafCallbacks.clear();
+      for (const [, cb] of batch) cb(now);
+    };
+
+    const scroller = document.createElement("div");
+    const tablist = document.createElement("div");
+    const visibleKey = "root::visible.ts" as FileBufferKey;
+    const farKey = "root::far.ts" as FileBufferKey;
+    const visibleTab = document.createElement("button");
+    visibleTab.className = "den-files-tab";
+    visibleTab.dataset.key = visibleKey;
+    const farTab = document.createElement("button");
+    farTab.className = "den-files-tab";
+    farTab.dataset.key = farKey;
+    tablist.append(visibleTab, farTab);
+    scroller.appendChild(tablist);
+    document.body.appendChild(scroller);
+
+    scroller.scrollLeft = 0;
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 32));
+    vi.spyOn(visibleTab, "getBoundingClientRect").mockImplementation(() => new DOMRect(10, 0, 80, 32));
+    vi.spyOn(farTab, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(500 - scroller.scrollLeft, 0, 100, 32),
+    );
+
+    const [aimedKey, setAimedKey] = createSignal<FileBufferKey | null>(farKey);
+    const [state] = createSignal<ProjectFilesState>({
+      ...emptyFilesState(),
+      order: [visibleKey, farKey],
+      activeKey: farKey,
+    });
+    let scrollActiveTabIntoView!: () => void;
+    const dispose = createRoot((end) => {
+      const measured = createFilesTabMeasurements({
+        state,
+        aimedKey,
+        stripOrder: () => [visibleKey, farKey],
+        previousVersionForBuffer: () => false,
+        tabsElement: () => tablist,
+        scrollerElement: () => scroller,
+        tabStripMountEpoch: () => 1,
+        setRovingTabKey: () => {},
+        setHiddenTabCount: () => {},
+        setShowLeadingFade: () => {},
+        setShowTrailingFade: () => {},
+      });
+      scrollActiveTabIntoView = measured.scrollActiveTabIntoView;
+      return end;
+    });
+    flush();
+
+    try {
+      scrollActiveTabIntoView();
+      flushFrame(16);
+      flushFrame(32);
+      flushFrame(64);
+      const midGlide = scroller.scrollLeft;
+      expect(midGlide).toBeGreaterThan(0);
+
+      // Choosing an already-visible tab (delta === 0) must cancel the in-flight glide.
+      setAimedKey(visibleKey);
+      flush();
+      scrollActiveTabIntoView();
+      flushFrame(80);
+      flushFrame(120);
+      flushFrame(300);
+      expect(scroller.scrollLeft).toBe(midGlide);
+    } finally {
+      dispose();
+      scroller.remove();
+    }
+  });
 });

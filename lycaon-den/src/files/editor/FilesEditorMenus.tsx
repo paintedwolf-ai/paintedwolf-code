@@ -61,9 +61,15 @@ export function createFilesEditorMenus(
   );
   onCleanup(() => options.onInnerLayerChange(false));
   createEffect(options.version, (version) => { if (!version) setVersionComparisonMenu(null); });
+  createEffect(() => [options.projectId(), options.buffer().key] as const, () => {
+    setToolbarMenu(null);
+    setIndentMenu(null);
+    setEolMenu(null);
+    setVersionComparisonMenu(null);
+  });
 
   const toolbarMenus = createEditorToolbarMenus({
-    setToolbarMenu, roots: options.roots, buffer: options.buffer,
+    projectId: options.projectId, setToolbarMenu, roots: options.roots, buffer: options.buffer,
     activeReaderHandle: options.activeReaderHandle, activeEditorView: options.activeEditorView,
   });
 
@@ -263,6 +269,7 @@ export function FilesEditorStatusDetails(props: {
   historicalActive: boolean;
   buffer: FileBuffer;
   secretScreenGap: "not_screened" | "truncated" | null;
+  findingsTruncated?: boolean;
 }) {
   return (
     <>
@@ -295,6 +302,15 @@ export function FilesEditorStatusDetails(props: {
             {gap === "truncated" ? SECRET_SPAN_COPY.chipTruncated : SECRET_SPAN_COPY.chipNotScreened}
           </span>
         )}
+      </Show>
+      <Show when={!props.historicalActive && props.findingsTruncated}>
+        <span
+          class="den-files-editor__status-detail"
+          data-testid="files-editor-findings-truncated-chip"
+          role="status"
+        >
+          Findings truncated
+        </span>
       </Show>
     </>
   );

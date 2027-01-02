@@ -89,7 +89,24 @@ func (m *Snapshots) Project(
 		break
 	}
 	var currentGates []workflowpresentation.PhaseGateSnapshot
+	phaseIDs := make([]string, 0, len(manifest.PhaseDefs))
+	seenPhases := make(map[string]struct{}, len(manifest.PhaseDefs))
 	for _, id := range manifest.Phases {
+		if _, dup := seenPhases[id]; !dup {
+			seenPhases[id] = struct{}{}
+			phaseIDs = append(phaseIDs, id)
+		}
+	}
+	for _, def := range manifest.PhaseDefs {
+		if def.ID == "" {
+			continue
+		}
+		if _, dup := seenPhases[def.ID]; !dup {
+			seenPhases[def.ID] = struct{}{}
+			phaseIDs = append(phaseIDs, def.ID)
+		}
+	}
+	for _, id := range phaseIDs {
 		def, ok := manifest.PhaseForRun(active, id)
 		if !ok {
 			continue
@@ -125,6 +142,7 @@ func (m *Snapshots) Project(
 		snap.ReportDocumentEnabled = manifest.ReportEnabled() && snap.PhaseOwesReport
 		snap.CloseoutRetries = def.CloseoutRetries
 		snap.PhaseHumanApproval = def.HumanApproval != nil
+		snap.PhaseRequireThreatModel = def.Fanout.RequireThreatModel
 		if brief := manifest.ReportBrief(); snap.ReportDocumentEnabled && brief != nil {
 			snap.ReportRating = &inject.ReportRatingView{Question: brief.Question, Levels: strings.Join(brief.LevelLabels(), ", "), Dimensions: brief.DimensionIDs(), Questions: brief.PromptText()}
 		}

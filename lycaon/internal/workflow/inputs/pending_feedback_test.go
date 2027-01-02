@@ -74,3 +74,90 @@ func TestPendingFeedbackFromVarsTextResponseType(t *testing.T) {
 		t.Fatalf("text ask projection = %+v want response_type=text, no options", pf)
 	}
 }
+
+func TestPendingFeedbackProjectsDeclaredDecisionOptionsAndCardinality(t *testing.T) {
+	mgr, _, _, _ := testManagerWithRegistry(t)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID: "decision-proj", Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "pick-multi", ActivityLabel: "Picking options",
+				Next: "pick-single",
+				OnEnter: workflowdef.PhaseOnEnter{
+					RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
+						Prompt:       "Select targets",
+						ResponseType: api.FeedbackResponseMultiChoice,
+						Options:      []string{"linux", "macos", "windows"},
+						AllowOther:   true,
+					},
+				},
+			},
+			{
+				ID: "pick-single", ActivityLabel: "Choosing mode",
+				OnEnter: workflowdef.PhaseOnEnter{
+					RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
+						Prompt:       "Choose one mode",
+						ResponseType: api.FeedbackResponseSingleChoice,
+						Options:      []string{"fast", "thorough"},
+						AllowOther:   false,
+					},
+				},
+			},
+		},
+	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"decision-proj@1.0.0": manifest,
+	})
+	ctx := context.Background()
+	run, err := startRun(ctx, mgr, "sess-1", "decision-proj", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	// 1. Direct PendingFeedbackFromVars preserves options stored by SetDecisionPending.
+	vars := runstate.SetDecisionPending(map[string]any{}, "pick-single", "Choose one mode", []string{"fast", "thorough"})
+	pf, ok := runstate.PendingFeedbackFromVars(vars)
+	if !ok || pf.PhaseID != "pick-single" || len(pf.Options) != 2 || pf.Options[0] != "fast" || pf.Options[1] != "thorough" {
+		t.Fatalf("PendingFeedbackFromVars(user_decision) = %+v ok=%v", pf, ok)
+	}
+
+	// 2. ComputeRunUI projects multi_choice cardinality, effective options, and allow_other
+	// even without a transcript announcement.
+	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, cur map[string]any) (map[string]any, bool, error) {
+		return runstate.SetDecisionPending(cur, "pick-multi", "Select targets", []string{"linux", "macos", "windows"}), true, nil
+	})
+	testutil.FailErr(t, "stamp pick-multi", err)
+	ui, err := mgr.Presentation.ComputeRunUI(ctx, run)
+	testutil.FailErr(t, "ComputeRunUI pick-multi", err)
+	if ui == nil || ui.PendingFeedback == nil {
+		t.Fatalf("expected ui.PendingFeedback for pick-multi, got %+v", ui)
+	}
+	if ui.PendingFeedback.ResponseType != api.FeedbackResponseMultiChoice || !ui.PendingFeedback.AllowOther {
+		t.Fatalf("pick-multi projection = %+v want multi_choice allow_other=true", ui.PendingFeedback)
+	}
+	if len(ui.PendingFeedback.Options) != 3 || ui.PendingFeedback.Options[0] != "linux" || ui.PendingFeedback.Options[2] != "windows" {
+		t.Fatalf("pick-multi options = %v want [linux macos windows]", ui.PendingFeedback.Options)
+	}
+
+	// 3. Existing stored run whose user_decision vars omit options still projects declared options and allow_other=false.
+	_, err = mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, cur map[string]any) (map[string]any, bool, error) {
+		next := runstate.CloneAskVars(cur)
+		next["user_decision"] = map[string]any{
+			"pick-single": map[string]any{
+				"prompt":  "Choose one mode",
+				"pending": true,
+			},
+		}
+		return next, true, nil
+	})
+	testutil.FailErr(t, "stamp legacy pick-single", err)
+	uiLegacy, err := mgr.Presentation.ComputeRunUI(ctx, run)
+	testutil.FailErr(t, "ComputeRunUI legacy pick-single", err)
+	if uiLegacy == nil || uiLegacy.PendingFeedback == nil {
+		t.Fatalf("expected ui.PendingFeedback for legacy pick-single, got %+v", uiLegacy)
+	}
+	if uiLegacy.PendingFeedback.ResponseType != api.FeedbackResponseSingleChoice || uiLegacy.PendingFeedback.AllowOther {
+		t.Fatalf("legacy pick-single projection = %+v want single_choice allow_other=false", uiLegacy.PendingFeedback)
+	}
+	if len(uiLegacy.PendingFeedback.Options) != 2 || uiLegacy.PendingFeedback.Options[0] != "fast" || uiLegacy.PendingFeedback.Options[1] != "thorough" {
+		t.Fatalf("legacy pick-single options = %v want [fast thorough]", uiLegacy.PendingFeedback.Options)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectignore"
+	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,5 +29,29 @@ func TestSecretExceptionRequiresEveryValueBehindFinding(t *testing.T) {
 	active, ignored = partitionSecretIgnores(result, result.Findings, decisions)
 	if len(active) != 0 || len(ignored) != 2 || len(result.Findings) != 2 {
 		t.Fatal("classification lost raw findings or required a duplicate finding rule")
+	}
+}
+
+func TestIgnoreEntryKeyPreservesSpacesInPathIdentity(t *testing.T) {
+	trimmed := scanignore.IgnoreRule{
+		Source:      scanignore.IgnoreSourceProject,
+		IgnoreEntry: scanignore.IgnoreEntry{Path: "src/notes", Reason: "trimmed"},
+	}
+	spaced := scanignore.IgnoreRule{
+		Source:      scanignore.IgnoreSourceProject,
+		IgnoreEntry: scanignore.IgnoreEntry{Path: "src/notes ", Reason: "spaced"},
+	}
+	if got := IgnoreEntryKey(spaced); got != "project:path: src/notes " {
+		t.Fatalf("IgnoreEntryKey(spaced) = %q, want %q", got, "project:path: src/notes ")
+	}
+	if IgnoreEntryKey(spaced) == IgnoreEntryKey(trimmed) {
+		t.Fatalf("IgnoreEntryKey collapsed %q and %q to %q", spaced.Path, trimmed.Path, IgnoreEntryKey(spaced))
+	}
+	idRule := scanignore.IgnoreRule{
+		Source:      scanignore.IgnoreSourceProject,
+		IgnoreEntry: scanignore.IgnoreEntry{ID: "entry ", Path: "src/a", Reason: "with id"},
+	}
+	if got := IgnoreEntryKey(idRule); got != "entry " {
+		t.Fatalf("IgnoreEntryKey(idRule) = %q, want %q", got, "entry ")
 	}
 }

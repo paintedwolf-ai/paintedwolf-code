@@ -279,6 +279,20 @@ class TestGB04GeneratedFamilies(unittest.TestCase):
             for span in c0.spans:
                 self.assertEqual(c0.markdown[span.start : span.end], span.text)
 
+    def test_r04_catalog_names_only_generated_citation_forms(self) -> None:
+        r04_spec = next(spec for spec in GB04_GENERATED_SPECS if spec.family_id == "R04")
+        observed_kinds: set[str] = set()
+        for idx in range(200):
+            case = build_r04_instance(BASE_SEEDS[0], idx)
+            observed_kinds.update(span.node_kind for span in case.spans)
+        catalog_citation_forms = {
+            name for name in r04_spec.variations_or_mutations if name.startswith("citation_")
+        }
+        self.assertTrue(
+            catalog_citation_forms <= observed_kinds,
+            f"R04 catalog names ungenerated citation forms: {sorted(catalog_citation_forms - observed_kinds)}",
+        )
+
     def test_r06_all_8_variations_grounded_on_darwin_and_linux(self) -> None:
         for base_seed in BASE_SEEDS:
             for platform in ("darwin", "linux"):
@@ -365,6 +379,7 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
                         "outcome": "grounded",
                         "verdict": "matched",
                         "grounded": True,
+                        "resolved_handle": "read#1",
                         "parser": {
                             "occurrence_count": 1, "kind": "citation",
                             "citation": {"Handle": "read#1", "Path": "", "Line": 11, "EndLine": 0, "Excerpt": ""},
@@ -435,6 +450,61 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
             self.assertTrue(plan_path.is_file())
             loaded = json.loads(plan_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["shard_slot_count"], 10)
+
+    def test_build_sidecar_slot_plan_rejects_unknown_empty_and_duplicate_families(self) -> None:
+        from grounding.suites.gb04_resolution.sidecar_runner import build_sidecar_slot_plan
+
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=("R01", "UNKNOWN"))
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=())
+        with self.assertRaises(ValueError):
+            build_sidecar_slot_plan(families=("R01", "R01"))
+
+    def test_main_rejects_bad_selections_before_out_dir_and_exits_by_result(self) -> None:
+        import pathlib
+        import tempfile
+        from unittest import mock
+        from grounding.suites.gb04_resolution import sidecar_runner as gb04_runner
+
+        with tempfile.TemporaryDirectory() as td:
+            bad_out = pathlib.Path(td) / "gb04-bad-out"
+            for bad_families in ("R01,UNKNOWN", "R01,R01", ""):
+                with self.assertRaises(SystemExit) as ctx:
+                    gb04_runner.main(
+                        [
+                            "--out-dir", str(bad_out),
+                            "--dry-run",
+                            "--families", bad_families,
+                        ]
+                    )
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertFalse(bad_out.exists(), f"out_dir created on bad --families={bad_families!r}")
+
+            argv = [
+                "--engine-bin", "/bin/true",
+                "--product-root", td,
+                "--out-dir", str(pathlib.Path(td) / "gb04-ok-out"),
+                "--families", "R01",
+            ]
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"observed_slot_count": 2, "total_divergences": 0, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 0)
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"observed_slot_count": 2, "total_divergences": 1, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 1)
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"observed_slot_count": 0, "total_divergences": 0, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 1)
 
 
 if __name__ == "__main__":

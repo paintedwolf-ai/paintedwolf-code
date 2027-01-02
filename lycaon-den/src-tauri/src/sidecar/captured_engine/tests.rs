@@ -162,6 +162,37 @@ fn changed_open_engine_and_invalid_manifest_are_refused() {
 }
 
 #[test]
+fn manifest_size_boundaries_follow_shared_sixteen_mib_limit() {
+    let (root, desktop) = fixture();
+    let valid = std::fs::read(root.join("manifest.json")).unwrap();
+    assert!((valid.len() as u64) < (1 << 20));
+
+    let pad_to = |target: usize| {
+        let mut padded = valid.clone();
+        padded.resize(target, b' ');
+        padded
+    };
+
+    for accepted_size in [(1usize << 20) + 1, MANIFEST_LIMIT as usize] {
+        std::fs::write(root.join("manifest.json"), pad_to(accepted_size)).unwrap();
+        assert!(
+            capture(&root, &desktop, false).is_ok(),
+            "valid manifest padded to {accepted_size} bytes must be accepted"
+        );
+    }
+
+    std::fs::write(
+        root.join("manifest.json"),
+        pad_to(MANIFEST_LIMIT as usize + 1),
+    )
+    .unwrap();
+    assert!(matches!(
+        capture(&root, &desktop, false),
+        Err(AdmissionError::ManifestUnavailable)
+    ));
+}
+
+#[test]
 fn duplicate_identity_rows_and_unsafe_permissions_are_refused() {
     let (root, desktop) = fixture();
     let mut manifest: serde_json::Value =

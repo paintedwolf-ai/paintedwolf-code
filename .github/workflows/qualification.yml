@@ -190,9 +190,13 @@ jobs:
           mkdir -p "$release/compiled"
           tar -xf "$RUNNER_TEMP/prepared/compiled.tar" -C "$release/compiled"
           cp "$release/compiled/lycaon-den/src-tauri/binaries/pw-aarch64-apple-darwin" "$release/pw"
+          (cd lycaon && go test -tags=paintedwolf_release -count=1 ./cmd/lycaon/testdata/macosreleaseprobe)
           (cd lycaon && go build -tags=paintedwolf_release -o "$release/macosreleaseprobe" ./cmd/lycaon/testdata/macosreleaseprobe)
+          export PW_ARTIFACT_ROOT
+          PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/custody-refusal.XXXXXX")
           PW_UNSIGNED_RELEASE_DIR="$release" ./task test:digest -- ./cmd/lycaon \
             -run '^TestMacOSUnsignedReleaseCustodyRefusalPreservesLegacyFilesAndRefusesTokenPrint$' -count=1
+          jq -es 'any(.[]; .Package == "github.com/lycaon/lycaon/cmd/lycaon" and .Test == "TestMacOSUnsignedReleaseCustodyRefusalPreservesLegacyFilesAndRefusesTokenPrint" and .Action == "pass")' "$PW_ARTIFACT_ROOT/last-run/go-test.json"
 
       - name: Verify the versioned corpus with the prepared release engine
         run: ./task release:preflight -- --require-corpus --sidecar "$RUNNER_TEMP/unsigned-release/pw"

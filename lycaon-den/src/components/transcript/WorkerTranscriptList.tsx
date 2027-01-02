@@ -1,14 +1,22 @@
-import { Show, createMemo, onCleanup, type Accessor } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { Message } from "../../api/types.ts";
+import { commitStreamScroll } from "../../chat/stream/stream-scroll.ts";
+import {
+  registerTranscriptViewport,
+  useTranscriptViewport,
+} from "../../chat/stream/transcript-viewport.tsx";
 import { TOOL_CONTENT_REVEAL_EVENT } from "../../chat/tool/tool-part-find.ts";
+import { findController } from "../../find/find-controller.ts";
+import type { VirtualListMatch } from "../../find/virtual-list-find.ts";
 import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import {
   createTranscriptDisclosureStore,
   TranscriptDisclosureProvider,
 } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import type { reviewTurnsByAssistant } from "../../chat/transcript/presentation/review-turns.ts";
+import type { TranscriptRevealAnchor } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { ArtifactDedupProvider } from "../../chat/visual/artifact-dedup-context.tsx";
 import type { CanonicalArtifactPlacements } from "../../chat/visual/visual-artifact-canonical.ts";
@@ -46,6 +54,7 @@ export type WorkerTranscriptListProps = {
   visibleTurnActive: boolean;
   recovery?: MessageRecoveryHandlers;
   workerRounds?: WorkerRoundJoin;
+  ensureAnchorLoaded?: (anchor: TranscriptRevealAnchor) => Promise<void>;
 };
 
 export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
@@ -64,7 +73,75 @@ export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
 }
 
 function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
-  const disclosures = createTranscriptDisclosureStore();
+  const viewport = useTranscriptViewport();
+  const disclosures = viewport?.disclosures ?? createTranscriptDisclosureStore();
+  const [revealKey, setRevealKey] = createSignal<((key: string) => void) | undefined>();
+  const [pendingFindReveal, setPendingFindReveal] = createSignal<{
+    key: string;
+    kind: DisplayTranscriptItem["kind"];
+    match: VirtualListMatch;
+  } | null>(null);
+  createEffect(
+    () => [findController.isOpen(), findController.query()] as const,
+    () => {
+      setPendingFindReveal(null);
+    },
+  );
+  const dispatchFindReveal = (
+    key: string,
+    kind: DisplayTranscriptItem["kind"],
+    match: VirtualListMatch,
+  ): boolean => {
+    if (!match.toolCallId) return true;
+    const row = document.querySelector<HTMLElement>(
+      `[data-worker-item-key="${CSS.escape(key)}"]`,
+    );
+    const tool =
+      kind === "activity_group"
+        ? row?.querySelector<HTMLElement>(".den-activity-span")
+        : row?.querySelector<HTMLElement>(
+            `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
+          );
+    if (!tool) return false;
+    tool.dispatchEvent(
+      new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match }),
+    );
+    return true;
+  };
+  createEffect(
+    () => props.sessionId?.trim() ?? "",
+    () => {
+      if (!viewport) return;
+      const detachView = untrack(
+        () =>
+          viewport.attachVirtualWindow({
+            measureOrigin: () => {},
+            items: () => props.items,
+            readingPosition: () => null,
+            offsetForPosition: () => null,
+            scrollToIndex: (index) => {
+              const item = props.items[index];
+              if (item) revealKey()?.(item.key);
+            },
+            scrollToOffset: (offset, opts) => {
+              const target = viewport.stream();
+              if (target) commitStreamScroll(target, offset, "reveal", { glide: opts.glide });
+            },
+            ensureAnchorLoaded: async (anchor) => {
+              await props.ensureAnchorLoaded?.(anchor);
+            },
+            ensureRowLoaded: async () => {},
+            readingDay: () => null,
+          }),
+        false,
+      );
+      const unregister = untrack(() => registerTranscriptViewport(viewport), false);
+      return () => {
+        unregister();
+        detachView();
+      };
+    },
+  );
   onCleanup(() => props.workerListRef?.(undefined));
   return (
     <TranscriptDisclosureProvider value={disclosures}>
@@ -82,6 +159,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
             estimateSize={120}
             scroll="ancestor"
             keepReadingPosition
+            onReveal={(reveal) => setRevealKey(() => reveal)}
             externalFind={workerItemHasExternalFind}
             search={(item, query, sensitive, signal) =>
               searchWorkerItem(
@@ -94,19 +172,11 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
             }
             onFindReveal={(item, match) => {
               if (!match.toolCallId) return;
-              const row = document.querySelector<HTMLElement>(
-                `[data-worker-item-key="${CSS.escape(item.key)}"]`,
-              );
-              const tool =
-                item.kind === "activity_group"
-                  ? row?.querySelector<HTMLElement>(".den-activity-span")
-                  : row?.querySelector<HTMLElement>(
-                      `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
-                    );
-              if (!tool) return;
-              tool.dispatchEvent(
-                new CustomEvent(TOOL_CONTENT_REVEAL_EVENT, { detail: match }),
-              );
+              if (dispatchFindReveal(item.key, item.kind, match)) {
+                setPendingFindReveal(null);
+              } else {
+                setPendingFindReveal({ key: item.key, kind: item.kind, match });
+              }
             }}
           >
             {(item) => (
@@ -115,6 +185,20 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
                 class="den-seam"
                 data-worker-item-key={item().key}
                 data-seam={props.seamForItem(item().key)}
+                ref={() => {
+                  const key = item().key;
+                  if (pendingFindReveal()?.key !== key) return;
+                  queueMicrotask(() => {
+                    const pending = pendingFindReveal();
+                    if (
+                      pending &&
+                      pending.key === key &&
+                      dispatchFindReveal(pending.key, pending.kind, pending.match)
+                    ) {
+                      setPendingFindReveal(null);
+                    }
+                  });
+                }}
               >
                 <TranscriptItemRow {...props} item={item} />
               </div>

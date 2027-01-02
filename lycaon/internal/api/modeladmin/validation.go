@@ -13,8 +13,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Provider labels use the project label limit.
-const maxProviderDisplayLabelRunes = 64
+// Provider labels use the OpenAPI UpdateProviderRequest.label maxLength bound.
+const maxProviderDisplayLabelRunes = wire.UpdateProviderRequestLabelMaxLength
 
 func validateProviderBaseURL(style llm.EndpointStyle, raw string) error {
 	raw = strings.TrimSpace(raw)
@@ -134,6 +134,7 @@ func providerModelUpdate(update wire.ProviderModelConfig, capabilities modelinfo
 			model.MaxTokens = prior.MaxTokens
 			model.ProviderMaxTokens = prior.ProviderMaxTokens
 			model.Temperature = prior.Temperature
+			model.ContinuationPolicy = prior.ContinuationPolicy
 			break
 		}
 	}

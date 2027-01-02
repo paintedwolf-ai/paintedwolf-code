@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import type { FileTabTransferSettled, FileTabWindowDrag } from "../../platform/windows/item-windows.ts";
 import { createShellPeerWindows } from "../../components/shell/shell-peer-windows.ts";
 import { createFilesTabTransfers } from "./files-tab-transfer.ts";
 import { createFilesTabDrag } from "./files-tab-drag.ts";
 import { applyFilesBufferDraft, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { filesBufferText } from "../documents/files-buffer-state.ts";
-import { openFilesBuffer, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { filesBufferText, projectFilesState, suspendFilesBufferContent } from "../documents/files-buffer-state.ts";
+import { closeFilesBuffer, openFilesBuffer, resetProjectFilesForTests, type FilesBufferRelease } from "../documents/project-files-buffer-lifecycle.ts";
 import { scheduleFilesDraftSync } from "../documents/files-draft-sync.ts";
+import { publishProjectFolders } from "../../test/project-checkout-fixture.ts";
 import { required } from "../../test/at.ts";
 
 const shell = vi.hoisted(() => {
@@ -77,6 +77,7 @@ function fixture() {
 beforeEach(() => {
   vi.clearAllMocks();
   resetProjectFilesForTests();
+  publishProjectFolders(PROJECT, "root");
   effects.publish.mockResolvedValue(true);
 });
 afterEach(() => {
@@ -151,6 +152,52 @@ function coordinateDrag(f: ReturnType<typeof fixture>, controller: FileTabWindow
 }
 
 describe("coordinate tab handoff", () => {
+  it.each(["window", "coordinate", "compositor"])("retains the draft if release rejects after a %s handoff", async mode => {
+    const f = fixture();
+    const failure = new Error("release failed");
+    const debug = vi.spyOn(console, "debug");
+    const controller = {
+      begin: vi.fn(async () => "window"), move: vi.fn(async () => true),
+      finish: vi.fn(async () => true), cancel: vi.fn(async () => true),
+    };
+    f.close.mockRejectedValueOnce(failure);
+    const stop = await f.transfers.observe();
+    try {
+      if (mode === "compositor") {
+        f.transfers.start(async () => "transfer", f.key);
+        await vi.waitFor(() => expect(shell.ready).toHaveBeenCalledWith("transfer"));
+        shell.settle({ token: "transfer", outcome: "committed" });
+      } else if (mode === "coordinate") {
+        coordinateDrag(f, controller)();
+      } else {
+        const open = vi.fn(async () => undefined);
+        const drag = createFilesTabDrag({
+          projectId: () => PROJECT, state: () => projectFilesState(PROJECT), filesRoots: () => [],
+          tabsElement: () => undefined, scrollerElement: () => undefined, closeBuffer: f.close,
+          fileTabWindowDrag: () => undefined, openInNewWindow: () => open, onFileTabMovedOut: () => f.moved,
+        });
+        drag.pullOffWithoutNativeDrag(f.key);
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(effects.publish).toHaveBeenCalledBefore(open);
+      }
+      await vi.waitFor(() => expect(debug.mock.calls.some(args => args.includes(failure))).toBe(true));
+      expect(f.close).toHaveBeenCalledExactlyOnceWith(f.key);
+      expect(effects.publish).toHaveBeenCalledBefore(f.close);
+      if (mode === "coordinate") {
+        expect(controller.finish).toHaveBeenCalledBefore(f.close);
+        expect(controller.cancel).not.toHaveBeenCalled();
+      }
+      const source = required(projectFilesState(PROJECT).byKey[f.key]);
+      expect(source.dirty).toBe(true);
+      expect(filesBufferText(source)).toBe("latest draft");
+      expect(effects.persist).not.toHaveBeenCalled();
+      expect(f.moved).not.toHaveBeenCalled();
+    } finally {
+      debug.mockRestore();
+      stop();
+    }
+  });
+
   it("waits for publication and outstanding movement before committing and releasing", async () => {
     const f = fixture();
     const publication = deferred<boolean>();
@@ -216,8 +263,176 @@ describe("coordinate tab handoff", () => {
     expect(shell.beginTransfer).toHaveBeenCalledWith({
       projectId: PROJECT,
       rootId: "root",
+      branchId: "",
       path: "draft.txt",
       title: "draft.txt",
     });
+  });
+
+  it("keeps tab moves working after observeDrops reruns when the tab strip mounts", async () => {
+    const f = fixture();
+    const [scroller, setScroller] = createSignal<HTMLDivElement | undefined>(undefined);
+    const controller = {
+      begin: vi.fn(async () => "window-after-mount"),
+      move: vi.fn(async () => true),
+      finish: vi.fn(async () => true),
+      cancel: vi.fn(async () => true),
+    };
+    let drag!: ReturnType<typeof createFilesTabDrag>;
+    const dispose = createRoot((stop) => {
+      drag = createFilesTabDrag({
+        projectId: () => PROJECT,
+        state: () => projectFilesState(PROJECT),
+        filesRoots: () => [],
+        tabsElement: scroller,
+        scrollerElement: scroller,
+        closeBuffer: f.close,
+        fileTabWindowDrag: () => controller,
+        openInNewWindow: () => undefined,
+        onFileTabMovedOut: () => f.moved,
+      });
+      drag.observeDrops();
+      return stop;
+    });
+    try {
+      flush();
+      // Mount the tab strip after initial empty render, triggering observeDrops cleanup and rerun.
+      const strip = document.createElement("div");
+      strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
+      const tab = document.createElement("div");
+      Object.assign(tab, { setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} });
+      strip.append(tab);
+      document.body.append(strip);
+      setScroller(strip);
+      flush();
+
+      tab.addEventListener("pointerdown", (event) => drag.onTabPointerDown(f.key, event));
+      tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, clientX: 10, clientY: 10 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+
+      await vi.waitFor(() => expect(f.moved).toHaveBeenCalledWith(f.key));
+      expect(f.close).toHaveBeenCalledWith(f.key);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("does not close a reopened tab when a tokenless coordinate or openInNewWindow move finishes", async () => {
+    // 1. Tokenless coordinate pull-off: close and reopen while controller.finish is pending.
+    const f = fixture();
+    const finishing = deferred<boolean>();
+    const controller = {
+      begin: vi.fn(async () => "window-reopen"),
+      move: vi.fn(async () => true),
+      finish: vi.fn(() => finishing.promise),
+      cancel: vi.fn(async () => true),
+    };
+    const finish = coordinateDrag(f, controller);
+    finish();
+    await vi.waitFor(() => expect(controller.finish).toHaveBeenCalledOnce());
+
+    await closeFilesBuffer(PROJECT, f.key, { discardDraft: true });
+    expect(projectFilesState(PROJECT).byKey[f.key]).toBeUndefined();
+    const reopenedKey = openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", path: "draft.txt", intent: "permanent" });
+    expect(reopenedKey).toBe(f.key);
+
+    finishing.resolve(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.moved).not.toHaveBeenCalled();
+
+    // 2. openInNewWindow pull-off: close and reopen while openInNewWindow is pending.
+    const opening = deferred<void>();
+    const close2 = vi.fn(async (): Promise<FilesBufferRelease> => "released");
+    const moved2 = vi.fn();
+    const strip = document.createElement("div");
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
+    const tab = document.createElement("div");
+    Object.assign(tab, { setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} });
+    strip.append(tab);
+    document.body.append(strip);
+    const drag = createFilesTabDrag({
+      projectId: () => PROJECT,
+      state: () => projectFilesState(PROJECT),
+      filesRoots: () => [],
+      tabsElement: () => strip,
+      scrollerElement: () => strip,
+      closeBuffer: close2,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => () => opening.promise,
+      onFileTabMovedOut: () => moved2,
+    });
+    tab.addEventListener("pointerdown", (event) => drag.onTabPointerDown(reopenedKey, event));
+    tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 2, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 2, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+
+    await closeFilesBuffer(PROJECT, reopenedKey, { discardDraft: true });
+    expect(projectFilesState(PROJECT).byKey[reopenedKey]).toBeUndefined();
+    openFilesBuffer(PROJECT, { rootId: "root", rootLabel: "Root", path: "draft.txt", intent: "permanent" });
+    opening.resolve(undefined);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(close2).not.toHaveBeenCalled();
+    expect(moved2).not.toHaveBeenCalled();
+  });
+
+  it("still closes the original tab after a successful move when its content was suspended", async () => {
+    const f = fixture();
+    const finishing = deferred<boolean>();
+    const controller = {
+      begin: vi.fn(async () => "window-suspended"),
+      move: vi.fn(async () => true),
+      finish: vi.fn(() => finishing.promise),
+      cancel: vi.fn(async () => true),
+    };
+    const finish = coordinateDrag(f, controller);
+    finish();
+    await vi.waitFor(() => expect(controller.finish).toHaveBeenCalledOnce());
+
+    // Suspending changes payloadGeneration without changing the tab's opening identity.
+    suspendFilesBufferContent(PROJECT, f.key);
+    finishing.resolve(true);
+
+    await vi.waitFor(() => expect(f.moved).toHaveBeenCalledWith(f.key));
+    expect(f.close).toHaveBeenCalledWith(f.key);
+  });
+
+  it("keeps the tab open when pull-off has no openInNewWindow callback", async () => {
+    const f = fixture();
+    applyFilesBufferDraft(PROJECT, f.key, "latest draft");
+    const strip = document.createElement("div");
+    strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 30);
+    const tab = document.createElement("div");
+    Object.assign(tab, { setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {} });
+    strip.append(tab);
+    document.body.append(strip);
+    const drag = createFilesTabDrag({
+      projectId: () => PROJECT,
+      state: () => projectFilesState(PROJECT),
+      filesRoots: () => [],
+      tabsElement: () => strip,
+      scrollerElement: () => strip,
+      closeBuffer: f.close,
+      fileTabWindowDrag: () => undefined,
+      openInNewWindow: () => undefined,
+      onFileTabMovedOut: () => f.moved,
+    });
+    tab.addEventListener("pointerdown", (event) => drag.onTabPointerDown(f.key, event));
+    tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 3, clientX: 10, clientY: 10 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 3, clientX: 10, clientY: 100, screenX: 20, screenY: 200 }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.moved).not.toHaveBeenCalled();
+    const source = required(projectFilesState(PROJECT).byKey[f.key]);
+    expect(source.dirty).toBe(true);
+    expect(filesBufferText(source)).toBe("latest draft");
   });
 });

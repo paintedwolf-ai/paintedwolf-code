@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ManagedSecret } from "../../api/types.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { ManagedSecretsPanel, SECRETS_PAGE_SIZE } from "./ManagedSecretsPanel.tsx";
 
 const revealManagedSecret = vi.hoisted(() => vi.fn());
@@ -20,13 +21,14 @@ const clipboard = vi.hoisted(() => ({
     | { readable: false }),
   write: vi.fn(async () => 1),
   clear: vi.fn(async (_copy: number) => {}),
-  copy: vi.fn(async () => {}),
 }));
-vi.mock("../../utils/clipboard.ts", () => ({
-  readClipboardText: clipboard.read,
-  writeClipboardText: clipboard.write,
-  copyTextToClipboard: clipboard.copy,
-}));
+vi.mock("../../utils/clipboard.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../utils/clipboard.ts")>();
+  return {
+    ...original,
+    readClipboardText: clipboard.read,
+  };
+});
 
 vi.mock("../../utils/secret-clipboard.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../utils/secret-clipboard.ts")>();
@@ -37,6 +39,13 @@ const REVEALED = "native-authenticated-value";
 
 beforeEach(() => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn(async () => undefined) },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 function revealResolves(seconds = 30) {
@@ -113,7 +122,6 @@ afterEach(() => {
   clipboard.write.mockReset();
   clipboard.write.mockResolvedValue(1);
   clipboard.clear.mockClear();
-  clipboard.copy.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -123,6 +131,12 @@ async function revealValue() {
   await openDetail(SECRET_ID);
   fireEvent.click(screen.getByTestId("managed-secret-reveal-button"));
   await screen.findByText(REVEALED);
+}
+
+/** Lets the panel handle every settled copy and render the outcome. Needs the elapsable clock. */
+async function settleCopies() {
+  await vi.advanceTimersByTimeAsync(0);
+  flush();
 }
 
 describe("ManagedSecretsPanel", () => {
@@ -362,6 +376,7 @@ describe("ManagedSecretsPanel", () => {
   });
 
   it("does not attribute an old clipboard completion to a newer reveal", async () => {
+    startElapsableClock();
     revealResolves();
     let finishCopy: () => void = () => { throw new Error("copy promise is not initialized"); };
     clipboard.write.mockReturnValueOnce(new Promise<number>((resolve) => { finishCopy = () => resolve(1); }));
@@ -374,7 +389,7 @@ describe("ManagedSecretsPanel", () => {
     flush();
     await screen.findByText(REVEALED);
     finishCopy();
-    await Promise.resolve();
+    await settleCopies();
     expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Copy value");
   });
 
@@ -430,9 +445,8 @@ describe("ManagedSecretsPanel", () => {
     await waitFor(() => expect(copyBtn.textContent).toBe("Value copied"));
 
     rejectFirst(new Error("stale refusal"));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(copyBtn.textContent).toBe("Value copied");
+    await settleCopies();
+    expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Value copied");
 
     // Teardown/remask still expires receipt 2 without reading clipboard contents.
     fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
@@ -481,21 +495,53 @@ describe("ManagedSecretsPanel", () => {
     expect(clipboard.write).not.toHaveBeenCalled();
   });
 
-  it("copies only the highlighted characters, not the whole value", async () => {
+  it("copies only a real selection inside the revealed value and ignores empty or outside selections", async () => {
     revealResolves();
     await revealValue();
 
-    vi.spyOn(document, "getSelection").mockReturnValue({
-      toString: () => "nat",
-    } as unknown as Selection);
-    fireEvent.copy(screen.getByTestId("managed-secret-revealed-value"));
-    flush();
+    const code = screen.getByTestId("managed-secret-revealed-value");
+    const copyButton = screen.getByTestId("managed-secret-copy-value");
+    const selection = document.getSelection()!;
 
-    // The copy event already contains the selection.
+    // 1. Empty selection: must NOT copy the whole secret or show "Value copied".
+    selection.removeAllRanges();
+    fireEvent.copy(code);
+    flush();
     expect(clipboard.write).not.toHaveBeenCalled();
-    expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe(
-      "Value copied",
-    );
+    expect(copyButton.textContent).not.toBe("Value copied");
+
+    // 2. Selection outside the revealed value: must NOT show "Value copied" or copy secret.
+    const outside = document.createElement("span");
+    outside.textContent = "unrelated text";
+    document.body.appendChild(outside);
+    try {
+      const outsideRange = document.createRange();
+      outsideRange.setStart(outside.firstChild!, 0);
+      outsideRange.setEnd(outside.firstChild!, 9);
+      selection.removeAllRanges();
+      selection.addRange(outsideRange);
+      fireEvent.copy(code);
+      flush();
+      expect(clipboard.write).not.toHaveBeenCalled();
+      expect(copyButton.textContent).not.toBe("Value copied");
+    } finally {
+      outside.remove();
+    }
+
+    // 3. Real selection inside the revealed value: reports "Value copied" without overwriting clipboard with full value.
+    const insideRange = document.createRange();
+    insideRange.setStart(code.firstChild!, 0);
+    insideRange.setEnd(code.firstChild!, 3);
+    selection.removeAllRanges();
+    selection.addRange(insideRange);
+    fireEvent.copy(code);
+    flush();
+    expect(clipboard.write).not.toHaveBeenCalled();
+    expect(copyButton.textContent).toBe("Value copied");
+
+    // 4. Only the Copy value button copies the whole value.
+    fireEvent.click(copyButton);
+    await waitFor(() => expect(clipboard.write).toHaveBeenCalledWith(REVEALED));
   });
 
   it("stores an entered value and never asks for it back", async () => {
@@ -852,6 +898,21 @@ describe("ManagedSecretsPanel", () => {
     expect(screen.getAllByText("Revoked webhook key").length).toBeGreaterThan(0);
   });
 
+  it("cancels revocation when confirmation is declined", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const client = clientWith([secret], {
+      revokeProjectManagedSecret: vi.fn(),
+    });
+
+    renderPanel(client);
+    await openDetail(SECRET_ID);
+    const revokeBtn = await screen.findByTestId(`managed-secret-revoke-${SECRET_ID}`);
+    fireEvent.click(revokeBtn);
+
+    expect(client.revokeProjectManagedSecret).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`managed-secret-revoke-${SECRET_ID}`)).toBeTruthy();
+  });
+
   it("shows what the host did with a reference, refusals included", async () => {
     const client = clientWith([secret], {
       listProjectManagedSecretUses: vi.fn(async () => ({
@@ -880,6 +941,8 @@ describe("ManagedSecretsPanel", () => {
 
     expect(await screen.findByText("http_request")).toBeTruthy();
     expect(screen.getByText("call-history")).toBeTruthy();
+    // Assert both history outcomes: the resolved delivery and the refused/expired attempt.
+    expect(screen.getByText("command")).toBeTruthy();
     expect(client.listProjectManagedSecretUses).toHaveBeenCalledWith(
       "project-1",
       SECRET_ID,
@@ -961,5 +1024,45 @@ describe("ManagedSecretsPanel", () => {
         `${SECRETS_PAGE_SIZE + 1}–${items.length} of ${items.length}`,
       ),
     );
+  });
+
+  it("does not say Copied and publishes a notice when copying a reference or variable is refused", async () => {
+    const store = createNoticeStore();
+    registerNoticePublisher(store);
+    const writeText = vi.fn(async (): Promise<void> => {
+      throw new Error("clipboard refused");
+    });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const withVariable: ManagedSecret = { ...secret, variable: "WEBHOOK_SIGNING_KEY" };
+    const client = clientWith([withVariable]);
+    try {
+      renderPanel(client);
+      const row = await screen.findByText(withVariable.name);
+      fireEvent.click(row);
+      const copyRef = await screen.findByTestId("managed-secret-copy");
+      const copyVar = await screen.findByTestId("managed-secret-copy-variable");
+
+      fireEvent.click(copyRef);
+      fireEvent.click(copyVar);
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      await Promise.resolve();
+
+      expect(copyRef.textContent).not.toContain("Copied");
+      expect(copyVar.textContent).not.toContain("Copied");
+      const notices = [...store.index().values()].flat();
+      expect(notices.length).toBeGreaterThanOrEqual(1);
+      expect(notices[0]?.title).toBe("Copy failed");
+
+      writeText.mockResolvedValue(undefined);
+      fireEvent.click(copyRef);
+      fireEvent.click(copyVar);
+      await waitFor(() => {
+        expect(copyRef.textContent).toContain("Copied");
+        expect(copyVar.textContent).toContain("Copied");
+      });
+    } finally {
+      registerNoticePublisher(null);
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -320,8 +320,8 @@ func (s *Store) UpdateText(sessionID string, expectedRevision uint64, itemID, te
 }
 
 // MoveFront moves items to the front without changing their relative order.
-func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []string) (api.QueueDraft, error) {
-	return s.mutate(sessionID, expectedRevision, false, func(d *draft) error {
+func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []string, commit func() error) (api.QueueDraft, error) {
+	return s.mutateCommitted(sessionID, expectedRevision, false, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
 		}
@@ -346,7 +346,7 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 		d.items = append(front, rest...) //nolint:gocritic // Both slices have independent backing arrays.
 		d.normalizeGroups()
 		return nil
-	})
+	}, commit)
 }
 
 // SetHold toggles the drain-hold flag, suppressing round-end draining while the user edits.

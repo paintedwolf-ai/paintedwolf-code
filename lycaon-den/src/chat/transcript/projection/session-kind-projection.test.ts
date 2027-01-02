@@ -131,6 +131,11 @@ describe("check-in notes", () => {
       const items = project(messages, false);
       expect(items.some((item) => item.kind === "assistant" && item.note)).toBe(false);
       expect(items.map((item) => item.kind)).toEqual(["user", "activity_group"]);
+      const group = items[1]!;
+      expect(
+        group.kind === "activity_group" &&
+        group.entries.some((entry) => entry.kind === "tool" && entry.part.tool === tool.tool),
+      ).toBe(true);
     });
   }
 });

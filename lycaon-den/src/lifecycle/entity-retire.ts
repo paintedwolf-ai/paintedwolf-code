@@ -1,6 +1,10 @@
 import { clearComposerDrafts } from "../chat/composer/composer-drafts.ts";
 import { retireComposerDocumentForSession } from "../chat/composer/composer-document-store.ts";
 import { sharedComposerSessionIdsForProject } from "../chat/composer/shared-composer-document.ts";
+import {
+  clearUnfinishedRewind,
+  clearUnfinishedRewindsForProject,
+} from "../chat/recovery/session-recovery.ts";
 import { dropFilesBuffersForProject } from "../files/documents/project-files-buffer-lifecycle.ts";
 import { clearDraftVersionCache } from "../chat/draft/draft-version-cache.ts";
 import {
@@ -9,7 +13,10 @@ import {
 } from "../chat/session/session-chat-cache.ts";
 import { forgetPersistedLastSessionSnapshot } from "../chat/session/session-chat-persist.ts";
 import type { SessionChatScope } from "../chat/session/session-chat-snapshot.ts";
-import { forgetTranscriptViewport } from "../chat/stream/transcript-viewport-state.ts";
+import {
+  forgetTranscriptViewport,
+  forgetTranscriptViewportsForProject,
+} from "../chat/stream/transcript-viewport-state.ts";
 import { dropPersistedTranscriptRowHeights } from "../chat/transcript/layout/transcript-row-heights-persist.ts";
 import { cancelNotificationsForSessions } from "../platform/desktop/notifications.ts";
 import { forgetBackgroundProcessSession } from "../chat/tool/background-process-store.ts";
@@ -65,6 +72,8 @@ export function createEntityRetire(deps: EntityRetireDeps): EntityRetire {
       deps.attention.dropProject(id);
       dropFilesBuffersForProject(id);
       dropSessionChatCacheForProject(id);
+      forgetTranscriptViewportsForProject(id);
+      clearUnfinishedRewindsForProject(id);
       for (const sessionId of sessionIds) retireChat({ projectId: id, sessionId }, true);
       void cancelNotificationsForSessions(sessionIds);
     },
@@ -76,6 +85,9 @@ function retireSessionMemory(scope: SessionChatScope, confirmedDeletion: boolean
   if (confirmedDeletion && projectId) {
     retireComposerDocumentForSession(scope);
     clearComposerDrafts([sessionId]);
+  }
+  if (confirmedDeletion) {
+    clearUnfinishedRewind(sessionId);
   }
   clearDraftVersionCache(sessionId);
 

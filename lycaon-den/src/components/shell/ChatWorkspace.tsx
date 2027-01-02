@@ -145,15 +145,19 @@ export function ChatWorkspace(props: Props) {
       props.settingsStore.state.effectiveLimits?.projectId === chat.projectId
         ? props.settingsStore.state.effectiveLimits.limits
         : props.settingsStore.state.limits ?? null;
-    const updateSpendLimits = (client: LycaonClient, update: import("../../settings/budgets/spend-ceiling-actions.ts").SpendCeilingUpdate) => {
-      if (update.scope === "project") {
-        props.settingsStore.actions.setEffectiveLimits(chat.projectId, update.limits);
-        return;
-      }
-      props.settingsStore.actions.setLimits(update.limits);
-      void client.getLimitsSettings(chat.projectId).then((limits) => {
-        props.settingsStore.actions.setEffectiveLimits(chat.projectId, limits);
-      });
+    /** The nudges read this prop when a raise starts, which is when the answer's place is captured. */
+    const updateSpendLimits = (client: LycaonClient) => {
+      const answer = props.settingsStore.capture();
+      return (update: import("../../settings/budgets/spend-ceiling-actions.ts").SpendCeilingUpdate) => {
+        if (update.scope === "project") {
+          answer.setEffectiveLimits(chat.projectId, update.limits);
+          return;
+        }
+        answer.setLimits(update.limits);
+        void client.getLimitsSettings(chat.projectId).then((limits) => {
+          props.settingsStore.actions.setEffectiveLimits(chat.projectId, limits);
+        });
+      };
     };
     const verify = createVerifyTestSuggestion({
       client: connectedClient,
@@ -204,7 +208,7 @@ export function ChatWorkspace(props: Props) {
                     hasUnsentContent={hasSpendRecoveryDraft(chat.sessionId)}
                     onOpenBudgets={openBudgetsSettings}
                     onResume={() => resumeSpendLimitedChat(chat)}
-                    onLimitsUpdated={(update) => updateSpendLimits(client, update)}
+                    onLimitsUpdated={updateSpendLimits(client)}
                   />
                   <SpendCeilingApproachingNudge
                     client={client}
@@ -212,7 +216,7 @@ export function ChatWorkspace(props: Props) {
                     projectId={chat.projectId}
                     summary={props.costStore.state.session}
                     limits={spendLimits()}
-                    onLimitsUpdated={(update) => updateSpendLimits(client, update)}
+                    onLimitsUpdated={updateSpendLimits(client)}
                     onOpenBudgets={openBudgetsSettings}
                   />
                 </>

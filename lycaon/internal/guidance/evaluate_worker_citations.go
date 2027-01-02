@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -231,16 +232,49 @@ func resolveWorkerFindingCitations(
 	return resolved, unverifiable, surveyAdvisories, surfaceUngrounded, pageMeasure
 }
 
-// isPageMeasureUngrounded reports a layout number cited against a page capture
-// that the capture does not contain. Unrelated geometry records elsewhere in
-// the ledger do not ground the claim.
+var (
+	pageMeasureUnitRE      = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?(?:\s*%|in\b|\s*(?:px|rem|em|vh|vw|vmin|vmax|pt|cm|mm)\b)`)
+	pageMeasurePropertyRE  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:width|height|top|left|right|bottom|rect|bounding|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|font-?size|line-?height|font-?weight|font-?family|color|background(?:-?color)?|border(?:-[a-z]+)?|opacity|z-?index|display|position|overflow|visibility|flex|grid|transform|box-?shadow|border-?radius|scroll(?:width|height|top|left)|client(?:width|height)|offset(?:width|height|top|left))["']?\s*[:=]`)
+	pageMeasureFuncColorRE = regexp.MustCompile(`(?i)\b(?:rgba?|hsla?)\s*\(`)
+	pageMeasureHexColorRE  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])#([0-9a-f]{3,8})\b`)
+)
+
+func hasPageMeasureColor(excerpt string) bool {
+	if pageMeasureFuncColorRE.MatchString(excerpt) {
+		return true
+	}
+	for _, match := range pageMeasureHexColorRE.FindAllStringSubmatch(excerpt, -1) {
+		hex := match[1]
+		switch len(hex) {
+		case 6, 8:
+			return true
+		case 3, 4:
+			for i := 0; i < len(hex); i++ {
+				if (hex[i] >= 'a' && hex[i] <= 'f') || (hex[i] >= 'A' && hex[i] <= 'F') {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func looksLikePageMeasureClaim(excerpt string) bool {
+	return pageMeasureUnitRE.MatchString(excerpt) ||
+		pageMeasurePropertyRE.MatchString(excerpt) ||
+		hasPageMeasureColor(excerpt)
+}
+
+// isPageMeasureUngrounded reports a size or style claim cited against a page
+// capture that the capture does not contain. Ordinary text or non-page surface
+// snapshots (such as terminal captures) fall through to the ordinary refusal.
 func isPageMeasureUngrounded(finding WorkerFindingInput, ev evidence.Ledger, excerpt string) bool {
 	excerpt = strings.TrimSpace(excerpt)
-	if excerpt == "" {
+	if excerpt == "" || !looksLikePageMeasureClaim(excerpt) {
 		return false
 	}
 	rec, ok := resolveCitedRecord(finding, ev)
-	if !ok || evidence.RecordShape(rec) != evidence.ShapeSurfaceSnapshot {
+	if !ok || evidence.RecordShape(rec) != evidence.ShapeSurfaceSnapshot || rec.Surface != evidence.SurfaceDOM {
 		return false
 	}
 	if ok, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: excerpt}); ok {
@@ -403,14 +437,14 @@ func resolveWorkerFindingCitationExact(
 			Verdict: evidence.VerdictUnverifiable,
 		}
 	}
-	if strings.TrimSpace(rec.Path) == "" {
+	if rec.PrimaryLedgerPath() == "" {
 		return resolveHandleOnlyCitation(ev, handle, line, excerpt)
 	}
 	res := evidence.Resolve(roots, evidence.Triple{
-		Path: rec.Path, Line: line, Excerpt: excerpt,
+		Path: rec.PrimaryLedgerPath(), Line: line, Excerpt: excerpt,
 	}, ev, handle)
 	if strings.TrimSpace(res.Path) == "" {
-		res.Path = rec.Path
+		res.Path = rec.PrimaryLedgerPath()
 	}
 	return res
 }
@@ -421,13 +455,9 @@ func resolveBareHandleCitation(roots evidence.CitationRoots, ev evidence.Ledger,
 	if !ok {
 		return evidence.Resolution{Handle: handle, Path: path, Verdict: evidence.VerdictUnverifiable}, false
 	}
-	resolvedPath := strings.TrimSpace(rec.Path)
+	resolvedPath := rec.PrimaryLedgerPath()
 	if path != "" {
-		paths := make(map[string][]string)
-		for _, p := range evidence.IndexedPathsForRecord(rec) {
-			paths[p] = []string{handle}
-		}
-		matched := evidence.LedgerPathKey(roots, path, paths)
+		matched := evidence.ObservationPathKey(roots, ev, rec, path)
 		if matched == "" {
 			return evidence.Resolution{Handle: handle, Path: evidence.NormalizeResolvePath(roots, path), Verdict: evidence.VerdictUnverifiable}, false
 		}
@@ -448,8 +478,8 @@ func resolveHandleOnlyCitation(ev evidence.Ledger, handle string, line int, exce
 	}
 	var path string
 	if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-		path = rec.Path
-		out.Path = rec.Path
+		path = rec.PrimaryLedgerPath()
+		out.Path = rec.PrimaryLedgerPath()
 	}
 	if evidence.ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 		out.Verdict = evidence.VerdictMatched
@@ -474,7 +504,7 @@ func excerptMatchesOtherHandle(ev evidence.Ledger, citedHandle string, line int,
 		}
 		var otherPath string
 		if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-			otherPath = rec.Path
+			otherPath = rec.PrimaryLedgerPath()
 		}
 		if evidence.ExcerptMatchesHandle(ev, handle, otherPath, line, excerpt) {
 			return true
@@ -582,9 +612,10 @@ func GroundingHintData(offenders []string, ev evidence.Ledger) map[string]any {
 func OffenderHintData(offenders []string) map[string]any {
 	report := FormatOffenderReport(offenders)
 	return map[string]any{
-		"offender_count":    report.Count,
-		"offenders_sample":  report.Sample,
-		"offenders_omitted": report.Omitted,
+		"offender_count":         report.Count,
+		"offenders_sample":       report.Sample,
+		"offenders_omitted":      report.Omitted,
+		offenderIdentityKeyField: offenderIdentityKey(offenders),
 	}
 }
 

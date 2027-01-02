@@ -70,3 +70,42 @@ func TestEnsureInventoryRetiresSupersededGenerationAtCancelableBoundary(t *testi
 		t.Fatalf("unexpected inventory state after retirement: gen=%d files=%d", state.CompletedGeneration, state.FileCount)
 	}
 }
+
+func TestForcedOlderGenerationDoesNotOverwriteNewerReadyInventory(t *testing.T) {
+	st, ctx := openLedger(t)
+	testdbseed.InsertProject(t, st.sqlDB, "proj-stale-force")
+	root := t.TempDir()
+
+	st.Inventory.inventoryReconcile = func(_ context.Context, _ string, _ []RootSpec) (int, error) {
+		return 15, nil
+	}
+
+	testutil.FailErr(t, "complete generation 2", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "proj-stale-force",
+		RootsGeneration: 2,
+		Roots:           []RootSpec{{ID: "r2", Path: root}},
+		Force:           true,
+		Wait:            true,
+	}))
+	before, err := st.Inventory.InventoryState(ctx, "proj-stale-force", sourcebranch.Trunk, 2)
+	testutil.FailErr(t, "state after gen 2", err)
+	if before.Phase != InventoryReady || !before.Complete || before.CompletedGeneration != 2 {
+		t.Fatalf("expected gen 2 ready before stale request, got %+v", before)
+	}
+
+	// A forced request carrying an older root generation must not regress the
+	// newer finished state back to queued.
+	testutil.FailErr(t, "older forced runInventoryGeneration", st.Inventory.runInventoryGeneration(ctx, InventoryRequest{
+		ProjectID:       "proj-stale-force",
+		RootsGeneration: 1,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+		Force:           true,
+		requestedEpoch:  "older-epoch",
+	}, nil))
+
+	after, err := st.Inventory.InventoryState(ctx, "proj-stale-force", sourcebranch.Trunk, 2)
+	testutil.FailErr(t, "state after older forced generation", err)
+	if after.Phase != InventoryReady || !after.Complete || after.CompletedGeneration != 2 {
+		t.Fatalf("newer finished state was overwritten by older generation: %+v", after)
+	}
+}

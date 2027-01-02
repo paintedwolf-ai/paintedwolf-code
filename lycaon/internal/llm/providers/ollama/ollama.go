@@ -107,18 +107,6 @@ func (p *Provider) WithEffectiveModels(models []modelinfo.Entry) *Provider {
 	return next
 }
 
-// resolveControls applies sampling and completion limits.
-func (p *Provider) resolveControls(req modelcall.CompletionRequest, model string) (temperature *float64, numPredict int) {
-	if entry, ok := p.ModelEntry(model); ok {
-		if entry.Temperature != nil {
-			t := *entry.Temperature
-			temperature = &t
-		}
-	}
-	entry, _ := p.ModelEntry(model)
-	return p.resolveControlsWith(providerprofile.ActiveCatalogRules(), req, model, temperature, entry)
-}
-
 func (p *Provider) resolveControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string, temperature *float64, entry modelinfo.Entry) (*float64, int) {
 	think := p.resolveThinkWith(rules, req, model)
 	reducedReq := req
@@ -444,7 +432,7 @@ func (p *Provider) outputTruncatedError(payload Request, reason string, usage mo
 		ContextTokens:    payload.Options.NumCtx,
 		MaxTokens:        payload.Options.NumPredict,
 	}
-	modelcall.RecordToolCalls(truncated, calls)
+	modelcall.RecordToolCalls(truncated, calls, nil)
 	return truncated
 }
 

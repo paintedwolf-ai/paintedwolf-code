@@ -13,6 +13,7 @@ import {
   GROUNDING_SOURCE_PREFIX,
 } from "../../chat/grounding/grounding-copy.ts";
 import {
+  evidenceRecordCountLabel,
   evidenceRecordDetailLines,
   evidenceShapeLabel,
   renderEvidenceRecordSummary,
@@ -534,6 +535,21 @@ export function CitationGroundingPanel(props: Props) {
         )}
       </Show>
       <Show when={view().evidenceRecords.length > 0}>
+        <Show
+          when={evidenceRecordCountLabel(
+            view().evidenceRecords.length,
+            view().evidenceRecordCount,
+          )}
+        >
+          {(label) => (
+            <p
+              class="den-citation-grounding-context"
+              data-testid="citation-grounding-records-count"
+            >
+              {label()}
+            </p>
+          )}
+        </Show>
         <ul class="den-citation-grounding-records">
           <For each={view().evidenceRecords}>
             {(record) => (

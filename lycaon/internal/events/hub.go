@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -123,9 +124,15 @@ const PublishRefusalSessionRevisionMissing PublishRefusal = "session_revision_mi
 
 func (r PublishRefusal) Error() string { return "event publish refused: " + string(r) }
 
-// ValidatePublishScope rejects a key that lacks the scope its topic requires.
+// ValidatePublishScope rejects a key that lacks the scope its topic requires
+// or carries a non-UUID event ID.
 // The durable outbox applies it at insert time as well as publish time.
 func ValidatePublishScope(topic api.EventTopic, key PublishKey) error {
+	if id := strings.TrimSpace(key.EventID); id != "" {
+		if err := uuid.Validate(id); err != nil {
+			return fmt.Errorf("event topic %q requires a UUID event ID: %w", topic, err)
+		}
+	}
 	if topic == api.EventTopicSession && key.EntityRevision == 0 {
 		return PublishRefusalSessionRevisionMissing
 	}

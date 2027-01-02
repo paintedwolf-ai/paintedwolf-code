@@ -336,7 +336,7 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if runErr != nil {
 		return runErr
 	}
-	if p.result.Status == "failed" {
+	if p.result.Status == OperationFailed {
 		return nil
 	}
 	indexAfter, err := readOperationIndex(ctx, scratch, hermeticOpts(0))

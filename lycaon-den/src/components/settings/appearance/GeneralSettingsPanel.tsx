@@ -3,7 +3,9 @@ import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
-import { For, Show, createEffect, createSignal, untrack } from "solid-js";
+import { createSettingsWriter } from "../settings-write-error.ts";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { LatestOperation } from "../../../shared/latest-operation.ts";
 import {
   diffCollapsedPref,
   diffWordWrapPref,
@@ -101,6 +103,10 @@ export function GeneralSettingsPanel(props: Props) {
   const [initialized, setInitialized] = createSignal(false);
   usePresentationParticipant("display-preferences", () => initialized());
   const [fileSummariesError, setFileSummariesError] = createSignal<string | null>(null);
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setFileSummariesError,
+  });
   usePresentationParticipant("file-summary-setting", () => !props.client || fileSummariesSettingKnown() || fileSummariesError() != null);
   const [tab, setTab] = createSignal<GeneralSettingsTab>(
     untrack(() => props.initialTab) ?? DEFAULT_GENERAL_SETTINGS_TAB,
@@ -140,6 +146,30 @@ export function GeneralSettingsPanel(props: Props) {
     syncLayoutFromSnapshot();
     setInitialized(true);
   });
+
+  const testNotificationOp = new LatestOperation();
+  onCleanup(() => testNotificationOp.invalidate());
+
+  const runTestNotification = async () => {
+    const token = testNotificationOp.begin();
+    try {
+      const permission = await ensureNotificationPermission();
+      if (!token.isCurrent()) return;
+      recordNotificationPermission(permission);
+      if (permission !== "granted") {
+        recordNotificationDelivery(null);
+        return;
+      }
+      const outcome = await sendNotification({
+        title: NOTIFICATION_PRODUCT_TITLE,
+        body: "Finished — test notification",
+      });
+      if (!token.isCurrent()) return;
+      recordNotificationDelivery(outcome);
+    } finally {
+      token.finish();
+    }
+  };
 
   return (
     <div class="den-settings-editor" data-testid="general-settings-panel">
@@ -252,16 +282,16 @@ export function GeneralSettingsPanel(props: Props) {
                 disabled={!props.client || !fileSummariesSettingKnown()}
                 data-testid="display-file-summaries"
                 onChange={(e) => {
-                  const client = props.client;
-                  if (!client) return;
+                  const enabled = e.currentTarget.checked;
+                  if (!props.client) return;
                   setFileSummariesError(null);
-                  void saveFileSummariesEnabled(client, e.currentTarget.checked).catch(
-                    (error) => {
-                      setFileSummariesError(
-                        error instanceof Error ? error.message : String(error),
-                      );
+                  void writer.run({
+                    setting: "File summaries",
+                    write: async ({ client }) => {
+                      if (!client) return;
+                      await saveFileSummariesEnabled(client, enabled);
                     },
-                  );
+                  });
                 }}
               >
                 <span class="sr-only">{settingLabel("file-summaries")}</span>
@@ -538,19 +568,7 @@ export function GeneralSettingsPanel(props: Props) {
             data-testid="notifications-send-test"
             disabled={!initialized()}
             onClick={() => {
-              void (async () => {
-                const permission = await ensureNotificationPermission();
-                recordNotificationPermission(permission);
-                if (permission !== "granted") {
-                  recordNotificationDelivery(null);
-                  return;
-                }
-                const outcome = await sendNotification({
-                  title: NOTIFICATION_PRODUCT_TITLE,
-                  body: "Finished — test notification",
-                });
-                recordNotificationDelivery(outcome);
-              })();
+              void runTestNotification();
             }}
           >
             {settingLabel("test-notification")}

@@ -606,4 +606,34 @@ describe("FindController", () => {
     unregister();
     view.destroy();
   });
+
+  it("selectAllFindMatches with zero matches returns false, keeps Find open, and preserves selection", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: "alpha beta gamma",
+        extensions: [search(), EditorState.allowMultipleSelections.of(true)],
+      }),
+      parent: host,
+    });
+    const unregister = registerFindableView({
+      id: "files-editor:no-matches",
+      rootEl: () => host,
+      scrollMatchIntoView: () => {},
+      provider: "codemirror",
+      getEditorView: () => view,
+    });
+    setPrimaryFindableView("files-editor:no-matches");
+    view.dispatch({ selection: EditorSelection.range(0, 5) });
+    openFind();
+    setFindQuery("nonexistent-token");
+    expect(selectAllFindMatches()).toBe(false);
+    expect(findController.isOpen()).toBe(true);
+    expect(view.state.selection.ranges).toHaveLength(1);
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe(5);
+    unregister();
+    view.destroy();
+  });
 });

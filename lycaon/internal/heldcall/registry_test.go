@@ -3,6 +3,7 @@ package heldcall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -283,11 +284,20 @@ func TestSettledResultsAreRetainedUpToTheBound(t *testing.T) {
 		handles = append(handles, outcome.Handle)
 		waitSettled(t, registry, outcome.Handle)
 	}
-	if _, err := registry.Status("s", handles[0]); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("oldest result error = %v, want it evicted", err)
+	for i := range 3 {
+		if _, err := registry.Status("s", handles[i]); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("evicted result %d error = %v, want ErrNotFound", i, err)
+		}
 	}
-	if _, err := registry.Status("s", handles[len(handles)-1]); err != nil {
-		testutil.FailErr(t, "newest result", err)
+	for i := 3; i < len(handles); i++ {
+		want := string(rune('a' + i))
+		st, err := registry.Status("s", handles[i])
+		if err != nil {
+			t.Fatalf("retained result %d (%s) error = %v", i, want, err)
+		}
+		if st.Running || st.Settled == nil || st.Settled.Outcome != api.ToolResultOutcomeCompleted || st.Settled.Content != want {
+			t.Fatalf("retained result %d = %+v, want completed with content %q", i, st, want)
+		}
 	}
 }
 
@@ -313,5 +323,179 @@ func TestDisposeSessionCancelsAndForgetsHeldCalls(t *testing.T) {
 	}
 	if err := registry.Close(t.Context()); err != nil {
 		testutil.FailErr(t, "close", err)
+	}
+}
+
+func TestTenQuickCallsRunConcurrentlyWithoutHittingHeldCap(t *testing.T) {
+	registry := New(nil, nil)
+	const count = 10
+	started := make(chan struct{}, count)
+	release := make(chan struct{})
+	errs := make(chan error, count)
+
+	for i := range count {
+		digest := string(rune('a' + i))
+		go func() {
+			out, err := registry.Run(t.Context(), spec("find", digest, 5*time.Second), func(ctx context.Context) Settled {
+				started <- struct{}{}
+				<-release
+				return Settled{Content: digest, Outcome: api.ToolResultOutcomeCompleted}
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if out.Settled == nil || out.Handle != "" {
+				errs <- fmt.Errorf("quick call promoted unexpectedly: %+v", out)
+				return
+			}
+			errs <- nil
+		}()
+	}
+
+	for range count {
+		<-started
+	}
+	close(release)
+	for range count {
+		if err := <-errs; err != nil {
+			t.Fatalf("quick call failed: %v", err)
+		}
+	}
+}
+
+func TestTwoSlowCallsCompetingForLastBackgroundSlotNeverExceedCap(t *testing.T) {
+	registry := New(nil, nil)
+	releaseHeld := make(chan struct{})
+	defer close(releaseHeld)
+
+	// Fill 3 of the 4 background slots.
+	for i := range MaxRunningPerSession - 1 {
+		outcome, err := registry.Run(t.Context(), spec("find", string(rune('a'+i)), 5*time.Millisecond), blocked(releaseHeld))
+		testutil.FailErr(t, "seed held call", err)
+		if outcome.Handle == "" {
+			t.Fatalf("seed %d did not hold", i)
+		}
+	}
+
+	// Start 2 slow calls concurrently for the 1 remaining background slot.
+	// Only 1 may promote to the background (4 total); the 2nd stays in the foreground
+	// until it finishes, never pushing running held calls to 5.
+	bothStarted := make(chan struct{}, 2)
+	releaseByDigest := map[string]chan struct{}{
+		"x": make(chan struct{}),
+		"y": make(chan struct{}),
+	}
+	type runRes struct {
+		digest  string
+		outcome Outcome
+		err     error
+	}
+	results := make(chan runRes, 2)
+	for _, digest := range []string{"x", "y"} {
+		d := digest
+		ch := releaseByDigest[d]
+		go func() {
+			out, err := registry.Run(t.Context(), spec("grep", d, 10*time.Millisecond), func(ctx context.Context) Settled {
+				bothStarted <- struct{}{}
+				<-ch
+				return Settled{Content: "done-" + d, Outcome: api.ToolResultOutcomeCompleted}
+			})
+			results <- runRes{digest: d, outcome: out, err: err}
+		}()
+	}
+	<-bothStarted
+	<-bothStarted
+
+	// Exactly one of the two promotes to become the 4th background call.
+	first := <-results
+	testutil.FailErr(t, "promoted fourth call", first.err)
+	if first.outcome.Handle == "" {
+		t.Fatalf("expected one call to promote to background, got %+v", first.outcome)
+	}
+	defer close(releaseByDigest[first.digest])
+
+	// Verify active held count is capped at MaxRunningPerSession (4).
+	runningHeld := 0
+	for _, h := range registry.List("s") {
+		if h.Running {
+			runningHeld++
+		}
+	}
+	if runningHeld != MaxRunningPerSession {
+		t.Fatalf("running held calls = %d, want %d", runningHeld, MaxRunningPerSession)
+	}
+
+	// A new call started while 4 are in background is still refused at start.
+	var capErr *CapacityError
+	if _, err := registry.Run(t.Context(), spec("grep", "sixth", time.Second), done("no")); !errors.As(err, &capErr) {
+		t.Fatalf("start while 4 held err = %v, want CapacityError", err)
+	}
+
+	// Keep the 4th background call running while releasing ONLY the 5th call:
+	// it must finish inline without promoting.
+	otherDigest := "y"
+	if first.digest == "y" {
+		otherDigest = "x"
+	}
+	close(releaseByDigest[otherDigest])
+	second := <-results
+	testutil.FailErr(t, "foreground fifth call", second.err)
+	if second.outcome.Settled == nil || second.outcome.Handle != "" {
+		t.Fatalf("second competing call outcome = %+v, want inline settled", second.outcome)
+	}
+}
+
+// A call that finds every background place taken waits in the foreground. It
+// moves to the background when a place frees, and ends when its turn is canceled.
+func TestCallWaitingForABackgroundPlace(t *testing.T) {
+	for name, freed := range map[string]bool{"a place frees": true, "the turn is canceled": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				registry := New(nil, nil)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				waiting := make(chan Outcome, 1)
+				// The waiting call starts first and runs out of its budget last.
+				go func() {
+					out, err := registry.Run(ctx, spec("grep", "waiting", time.Minute), blocked(release))
+					if err != nil {
+						t.Errorf("waiting call: %v", err)
+					}
+					waiting <- out
+				}()
+				synctest.Wait()
+				var held []string
+				for i := range MaxRunningPerSession {
+					out, err := registry.Run(t.Context(), spec("find", string(rune('a'+i)), time.Second), blocked(release))
+					testutil.FailErr(t, "fill a background place", err)
+					held = append(held, out.Handle)
+				}
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				select {
+				case out := <-waiting:
+					t.Fatalf("the call returned %+v while every place was taken", out)
+				default:
+				}
+
+				if freed {
+					_, err := registry.Stop("s", held[0])
+					testutil.FailErr(t, "stop a held call", err)
+				} else {
+					cancel()
+				}
+				out := <-waiting
+				if freed && (out.Handle == "" || !registry.HasRunningHandles("s", []string{out.Handle})) {
+					t.Fatalf("outcome = %+v, want a running background call", out)
+				}
+				if !freed && (out.Settled == nil || out.Settled.Content != "canceled") {
+					t.Fatalf("outcome = %+v, want the canceled result", out)
+				}
+				close(release)
+				synctest.Wait()
+			})
+		})
 	}
 }

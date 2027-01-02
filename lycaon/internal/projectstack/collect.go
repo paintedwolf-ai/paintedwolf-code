@@ -45,9 +45,10 @@ func Collect(ctx context.Context, root string, repo repoinfo.Provider) (StackSig
 	if err != nil {
 		return StackSignals{}, err
 	}
-	deps := depsFromManifests(root, manifests)
+	snapshots := readManifestSnapshots(root, manifests)
+	deps := depsFromManifestSnapshots(snapshots)
 	docURLs := docURLsFromRoot(root)
-	fp := fingerprint(root, langs, manifests, docURLs)
+	fp := fingerprint(root, langs, snapshots, docURLs)
 	return StackSignals{
 		Languages:   langs,
 		Deps:        deps,
@@ -90,19 +91,15 @@ func seedQueryTerms(s StackSignals) []string {
 	return out
 }
 
-func fingerprint(root string, langs, manifestRels, docURLs []string) string {
+func fingerprint(root string, langs []string, manifests []manifestSnapshot, docURLs []string) string {
 	h := sha256.New()
 	if len(langs) > 0 {
 		h.Write([]byte("langs:"))
 		h.Write([]byte(strings.Join(langs, ",")))
 	}
-	for _, rel := range manifestRels {
-		data, err := os.ReadFile(manifestAbs(root, rel)) // #nosec G703 -- rel from discover under user root
-		if err != nil {
-			continue
-		}
-		h.Write([]byte(rel))
-		h.Write(data)
+	for _, m := range manifests {
+		h.Write([]byte(m.rel))
+		h.Write(m.data)
 	}
 	if len(docURLs) > 0 {
 		sorted := append([]string(nil), docURLs...)

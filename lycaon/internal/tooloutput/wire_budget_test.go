@@ -33,6 +33,48 @@ func TestFitWireJSONPreservesFactsWithinBudget(t *testing.T) {
 	}
 }
 
+// At every budget a worker's history names its worker and results in full, or
+// is not fitted at all; only message text is cut.
+func TestFitWireJSONKeepsWorkerNamesOrRefuses(t *testing.T) {
+	worker, overlay, text := strings.Repeat("worker-", 12)+"end", strings.Repeat("overlay-", 10)+"end", strings.Repeat("m", 3000)
+	raw, err := json.Marshal(map[string]any{
+		"worker": worker, "rounds": []any{map[string]any{"round": 1, "overlay_id": overlay}},
+		"messages": []any{map[string]any{"seq": 1, "from": "worker", "text": text}},
+	})
+	testutil.FailErr(t, "marshal history", err)
+	var cut, refused bool
+	for budget := len(raw) - 1; budget > 0; budget -= 20 {
+		out, changed := FitWireJSON(string(raw), budget)
+		if !changed {
+			refused = true
+			if out != string(raw) {
+				t.Fatalf("budget %d: refused fitting changed the content", budget)
+			}
+			continue
+		}
+		var got struct {
+			Worker string
+			Rounds []struct {
+				Overlay string `json:"overlay_id"`
+			}
+			Messages []struct{ From, Text string }
+		}
+		testutil.FailErr(t, "decode history", json.Unmarshal([]byte(out), &got))
+		if got.Worker != worker || (len(got.Rounds) == 1 && got.Rounds[0].Overlay != overlay) {
+			t.Fatalf("budget %d cut a name: %s", budget, out)
+		}
+		if len(got.Messages) == 1 {
+			cut = cut || got.Messages[0].Text != text
+			if got.Messages[0].From != "worker" || !strings.HasPrefix(text, got.Messages[0].Text) {
+				t.Fatalf("budget %d changed a message: %s", budget, out)
+			}
+		}
+	}
+	if !cut || !refused {
+		t.Fatalf("message text cut=%v, fitting refused=%v, want both", cut, refused)
+	}
+}
+
 func TestFitWireJSONBoundsCommitPathsAndKeepsExactNumbers(t *testing.T) {
 	paths := make([]string, 300)
 	for i := range paths {

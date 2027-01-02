@@ -89,6 +89,26 @@ describe("buildFileHistoryRows", () => {
     expect(row.commits.map((c) => c.commit)).toEqual(["aaaa1111bbbb"]);
   });
 
+  it("shows a commit whose matching older version is not yet loaded, then folds it once when loaded", () => {
+    const pendingCommit = commit({ commit: "cccc3333dddd", matches_version_id: "v-older" });
+    const before = buildFileHistoryRows(history({
+      versions: [version("v-newer")],
+      commits: [pendingCommit],
+    }));
+    expect(before.rows.some((r) => r.kind === "commit" && r.entry.commit.commit === "cccc3333dddd")).toBe(true);
+
+    const after = buildFileHistoryRows(history({
+      versions: [version("v-newer"), version("v-older")],
+      commits: [pendingCommit],
+    }));
+    const commitAppearances = after.rows.filter((r) =>
+      (r.kind === "commit" && r.entry.commit.commit === "cccc3333dddd") ||
+      (r.kind === "version" && r.commits.some((c) => c.commit === "cccc3333dddd")),
+    );
+    expect(commitAppearances).toHaveLength(1);
+    expect(commitAppearances[0]?.kind).toBe("version");
+  });
+
   it("places an arrival group under the version its movement produced", () => {
     const caused = version("v-git", {
       git_change: { ...movement, id: "t-pull" },

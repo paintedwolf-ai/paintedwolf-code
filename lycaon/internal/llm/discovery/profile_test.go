@@ -159,6 +159,73 @@ func TestOpenRouterTextOnlyInputIsPositiveVisionUnsupportedEvidence(t *testing.T
 	}
 }
 
+func TestDecodeDiscoveryOpenRouterPreservesEmptyVsMissingLists(t *testing.T) {
+	raw := `{
+		"data": [
+			{
+				"id": "vendor/empty",
+				"architecture": {
+					"input_modalities": [],
+					"output_modalities": []
+				},
+				"supported_parameters": []
+			},
+			{
+				"id": "vendor/missing",
+				"architecture": {}
+			},
+			{
+				"id": "vendor/non-empty",
+				"architecture": {
+					"input_modalities": ["text"],
+					"output_modalities": ["text"]
+				},
+				"supported_parameters": ["temperature"]
+			}
+		]
+	}`
+	recs, err := decodeDiscoveryOpenRouterRecords(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decodeDiscoveryOpenRouterRecords failed: %v", err)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("len(recs) = %d, want 3", len(recs))
+	}
+
+	empty := recs[0]
+	if empty.InputModalities == nil || len(empty.InputModalities) != 0 {
+		t.Errorf("empty InputModalities = %#v, want non-nil empty slice", empty.InputModalities)
+	}
+	if empty.OutputModalities == nil || len(empty.OutputModalities) != 0 {
+		t.Errorf("empty OutputModalities = %#v, want non-nil empty slice", empty.OutputModalities)
+	}
+	if empty.SupportedParameters == nil || len(empty.SupportedParameters) != 0 {
+		t.Errorf("empty SupportedParameters = %#v, want non-nil empty slice", empty.SupportedParameters)
+	}
+
+	missing := recs[1]
+	if missing.InputModalities != nil {
+		t.Errorf("missing InputModalities = %#v, want nil", missing.InputModalities)
+	}
+	if missing.OutputModalities != nil {
+		t.Errorf("missing OutputModalities = %#v, want nil", missing.OutputModalities)
+	}
+	if missing.SupportedParameters != nil {
+		t.Errorf("missing SupportedParameters = %#v, want nil", missing.SupportedParameters)
+	}
+
+	nonEmpty := recs[2]
+	if ListAnyEvidence(nonEmpty.SupportedParameters, "tools") != modelinfo.CapabilityUnsupported {
+		t.Errorf("non-empty without tools = %v, want unsupported", ListAnyEvidence(nonEmpty.SupportedParameters, "tools"))
+	}
+	if ListAnyEvidence(empty.SupportedParameters, "tools") != modelinfo.CapabilityUnsupported {
+		t.Errorf("empty SupportedParameters tools = %v, want unsupported", ListAnyEvidence(empty.SupportedParameters, "tools"))
+	}
+	if ListAnyEvidence(missing.SupportedParameters, "tools") != modelinfo.CapabilityUnknown {
+		t.Errorf("missing SupportedParameters tools = %v, want unknown", ListAnyEvidence(missing.SupportedParameters, "tools"))
+	}
+}
+
 func TestOpenRouterPricePer1K(t *testing.T) {
 	in, ok := discoveryPricePer1KFromToken("0.00003")
 	if !ok || !floatNear(in, 0.03) {

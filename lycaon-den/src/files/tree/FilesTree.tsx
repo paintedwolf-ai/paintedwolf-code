@@ -69,6 +69,7 @@ export function FilesTree(props: FilesTreeProps) {
     displayModel: () => displayModel(),
     disclose: (rootId, dir, open) => disclose(rootId, dir, open),
     projectId: () => props.projectId,
+    workspaceId: () => props.workspaceId,
     createEntry: (kind, rootId, path) => props.createEntry(kind, rootId, path),
     confirmSourceChange: (change) => confirmSourceChange(change),
     openFile: (selection, intent) => openFile(selection, intent),
@@ -614,6 +615,10 @@ export function FilesTree(props: FilesTreeProps) {
     navigationGeneration: () => treeSource.navigationGeneration(),
     cancelTreeReveal, cancelScrollbarNavigation, setNavigatingViewport, cancelRebase,
     clearViewport: () => viewportReader()?.clear(), scrollToDisplayIndex, reportTreeError,
+    collapseFolder: (rootId, dir, workspaceKey) => {
+      beginSourceNavigation();
+      void disclose(rootId, dir, false, false, workspaceKey).catch(reportTreeError);
+    },
     openRowMenuAt,
   });
   const activateStickyFolder = (

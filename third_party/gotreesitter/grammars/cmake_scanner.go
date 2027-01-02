@@ -192,6 +192,8 @@ func cmakeParseBracketedContent(lexer *gotreesitter.ExternalLexer, level uint32)
 			if eqCount == level && lexer.Lookahead() == ']' {
 				break
 			}
+			lexer.MarkEnd()
+			continue
 		}
 
 		lexer.Advance(false)

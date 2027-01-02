@@ -167,21 +167,89 @@ func (t *WorkflowTemplate) Expand(params map[string]any) ([]byte, error) {
 			}
 		}
 	}
-	expanded := templateParamRef.ReplaceAllStringFunc(t.ManifestRaw, func(match string) string {
-		sub := templateParamRef.FindStringSubmatch(match)
-		if len(sub) != 2 {
-			return match
-		}
-		v, ok := resolved[sub[1]]
-		if !ok {
-			return match
-		}
-		return fmt.Sprint(v)
-	})
-	if strings.Contains(expanded, "${params.") {
-		return nil, fmt.Errorf("unresolved template parameter placeholder")
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(t.ManifestRaw), &doc); err != nil {
+		return nil, fmt.Errorf("parse template manifest: %w", err)
 	}
-	return []byte(expanded), nil
+	if err := expandTemplateNode(&doc, resolved); err != nil {
+		return nil, err
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return nil, fmt.Errorf("marshal expanded template manifest: %w", err)
+	}
+	return out, nil
+}
+
+func expandTemplateNode(node *yaml.Node, resolved map[string]any) error {
+	if node == nil {
+		return nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode, yaml.MappingNode, yaml.SequenceNode:
+		for _, child := range node.Content {
+			if err := expandTemplateNode(child, resolved); err != nil {
+				return err
+			}
+		}
+		return nil
+	case yaml.ScalarNode:
+		return expandTemplateScalar(node, resolved)
+	default:
+		return nil
+	}
+}
+
+func expandTemplateScalar(node *yaml.Node, resolved map[string]any) error {
+	raw := node.Value
+	if !strings.Contains(raw, "${params.") {
+		return nil
+	}
+	matches := templateParamRef.FindAllStringSubmatchIndex(raw, -1)
+	if len(matches) == 1 && matches[0][0] == 0 && matches[0][1] == len(raw) {
+		name := raw[matches[0][2]:matches[0][3]]
+		v, ok := resolved[name]
+		if !ok {
+			return fmt.Errorf("unresolved template parameter placeholder %q", raw)
+		}
+		if s, isString := v.(string); isString {
+			node.Value = s
+			node.Tag = "!!str"
+			node.Style = 0
+			return nil
+		}
+		var encoded yaml.Node
+		if err := encoded.Encode(v); err != nil {
+			return fmt.Errorf("encode template parameter %q: %w", name, err)
+		}
+		*node = encoded
+		return nil
+	}
+	var b strings.Builder
+	cursor := 0
+	for _, m := range matches {
+		literal := raw[cursor:m[0]]
+		if strings.Contains(literal, "${params.") {
+			return fmt.Errorf("unresolved template parameter placeholder")
+		}
+		b.WriteString(literal)
+		name := raw[m[2]:m[3]]
+		v, ok := resolved[name]
+		if !ok {
+			return fmt.Errorf("unresolved template parameter placeholder %q", raw[m[0]:m[1]])
+		}
+		fmt.Fprint(&b, v)
+		cursor = m[1]
+	}
+	tail := raw[cursor:]
+	if strings.Contains(tail, "${params.") {
+		return fmt.Errorf("unresolved template parameter placeholder")
+	}
+	b.WriteString(tail)
+	node.Value = b.String()
+	node.Tag = "!!str"
+	node.Style = 0
+	return nil
 }
 
 // ComposeFromTemplateRequest is input to template-based compose.

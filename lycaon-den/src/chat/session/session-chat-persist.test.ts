@@ -229,9 +229,35 @@ describe("session-chat-persist", () => {
 
   it("rejects snapshots whose session names another project or session", () => {
     const persisted = trimSnapshotForPersist(sampleSnapshot());
+    expect(parsePersistedSessionSnapshot(persisted)?.scope).toEqual(persisted.scope);
     for (const session of [
       { ...persisted.session, project_id: "p-other" },
       { ...persisted.session, id: "s-other" },
+      { ...persisted.session, project_id: undefined },
+      { ...persisted.session, project_id: null },
+      { ...persisted.session, project_id: "" },
+      { ...persisted.session, project_id: "   " },
+      { ...persisted.session, project_id: 123 },
+    ]) {
+      expect(parsePersistedSessionSnapshot({ ...persisted, session })).toBeNull();
+    }
+  });
+
+  it("returns null without throwing when persisted session.project_id is missing, null, non-string, or blank", () => {
+    const persisted = trimSnapshotForPersist(sampleSnapshot());
+    // Valid neighboring control parses normally.
+    expect(parsePersistedSessionSnapshot(persisted)?.scope).toEqual({
+      projectId: "p1",
+      sessionId: "s1",
+    });
+
+    const { project_id: _omitted, ...withoutProjectId } = persisted.session;
+    for (const session of [
+      withoutProjectId,
+      { ...persisted.session, project_id: null },
+      { ...persisted.session, project_id: 123 },
+      { ...persisted.session, project_id: { id: "p1" } },
+      { ...persisted.session, project_id: "   " },
     ]) {
       expect(parsePersistedSessionSnapshot({ ...persisted, session })).toBeNull();
     }
@@ -362,7 +388,23 @@ describe("persisted snapshot size", () => {
           tail: [{ ...row("bad-kind", 1), kind: 123 }],
         },
       },
+      ...[
+        { content: "body", origin: "attachment", authority: "user", source: 5 },
+        { content: "body", origin: "attachment", authority: "user", path: { rel: "a.ts" } },
+        { origin: "attachment", authority: "user" },
+      ].map((part) => ({
+        ...valid,
+        transcript: { ...valid.transcript, tail: [{ ...row("bad-part", 1), content_parts: [part] }] },
+      })),
     ];
+    const withPart = {
+      ...valid,
+      transcript: {
+        ...valid.transcript,
+        tail: [{ ...row("part", 1), content_parts: [{ content: "body", origin: "attachment", authority: "user", source: "notes.txt" }] }],
+      },
+    };
+    expect(parsePersistedSessionSnapshot(withPart)).not.toBeNull();
 
     for (const raw of malformedCases) {
       expect(parsePersistedSessionSnapshot(raw)).toBeNull();

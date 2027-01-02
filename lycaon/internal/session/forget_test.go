@@ -89,8 +89,15 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	progress.TurnStarted(sid)
+	m.Runner.SubmissionState.LeaveOpen(sid, "receipt", func(context.Context) error { return context.DeadlineExceeded })
+	if _, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); err == nil {
+		t.Fatal("a receipt that cannot close was not reported before disposal")
+	}
 
 	m.Resources.Dispose(t.Context(), sid)
+	if open, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); open || err != nil {
+		t.Errorf("a left open receipt survived disposal: open %v, err %v", open, err)
+	}
 
 	m.Chats.Captures.Capture.RecordPath(t.Context(), checkpoints, sid, "", "after.go")
 	manifest, err := checkpoints.Load(t.Context(), sid, "anchor")

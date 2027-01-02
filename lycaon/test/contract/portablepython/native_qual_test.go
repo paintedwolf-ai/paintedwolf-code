@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,14 +117,19 @@ func newNativeQualService(t *testing.T, receiptDir string) *portablepython.Servi
 }
 
 type qualEditorBridge struct {
-	mu     sync.Mutex
-	drafts map[string]pythondocuments.EditorDraft
+	mu        sync.Mutex
+	drafts    map[string]pythondocuments.EditorDraft
+	onCapture func(relPath string)
 }
 
 func (e *qualEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string) (pythondocuments.EditorDraft, bool, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	cb := e.onCapture
 	d, ok := e.drafts[relPath]
+	e.mu.Unlock()
+	if cb != nil {
+		cb(relPath)
+	}
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
@@ -291,8 +297,22 @@ func TestNativeQual_SixFrozenWorkloads(t *testing.T) {
 		contractcheck.FailErr(t, "reopen FileReceiptStore", err)
 		recs, err := reopened.LoadExecutions()
 		contractcheck.FailErr(t, "load persisted executions", err)
-		if len(recs) == 0 {
-			t.Fatal("expected persisted execution receipt after reopening store")
+		var found bool
+		for _, rec := range recs {
+			if rec.ExecutionID != resp.ExecutionID {
+				continue
+			}
+			found = true
+			if rec.CallID != "call-worker-editor" || rec.SessionID != "sess-resumed" || rec.View != "worker-qual-1" {
+				t.Fatalf("persisted receipt metadata mismatch: got call=%q session=%q view=%q", rec.CallID, rec.SessionID, rec.View)
+			}
+			if !rec.CleanCompletion || rec.ExitCode != 0 || rec.CompletedAt.IsZero() {
+				t.Fatalf("persisted receipt end state mismatch: clean=%v exit=%d completed_at=%v stop=%+v", rec.CleanCompletion, rec.ExitCode, rec.CompletedAt, rec.Stop)
+			}
+			break
+		}
+		if !found {
+			t.Fatalf("persisted execution receipt %q not found after reopening store (%d records)", resp.ExecutionID, len(recs))
 		}
 	})
 }
@@ -496,20 +516,24 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 
 	t.Run("interleaved_concurrent_guests_isolation_and_recovery", func(t *testing.T) {
 		var wg sync.WaitGroup
+		dirs := make([]string, 4)
+		for i := range dirs {
+			dirs[i] = t.TempDir()
+		}
 		errs := make(chan string, 4)
 		for i := 0; i < 4; i++ {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
-				dir := t.TempDir()
-				roots := []pythondocuments.HostRootConfig{{ID: "ws-conc", Dir: dir}}
-				code := "open('ok.txt','w').write('guest')\nprint('OK')\n"
+				dir := dirs[idx]
+				roots := []pythondocuments.HostRootConfig{{ID: fmt.Sprintf("ws-conc-%d", idx), Dir: dir}}
+				code := fmt.Sprintf("open('ok.txt','w').write('guest-%d-payload')\nprint('OK-%d')\n", idx, idx)
 				if idx == 3 {
-					code = "open('trap.txt','w').write('bad')\nraise ValueError('trap')\n"
+					code = "open('trap.txt','w').write('bad-3')\nraise ValueError('trap')\n"
 				}
 				resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 					RawArgs: map[string]any{"code": code},
-					CallID:  "call-conc", Actor: "coordinator", View: "primary", Surface: "agent",
+					CallID:  fmt.Sprintf("call-conc-%d", idx), Actor: "coordinator", View: "primary", Surface: "agent",
 					Roots: roots, MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 					Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 				})
@@ -517,8 +541,11 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 					errs <- err.Error()
 					return
 				}
-				if idx < 3 && (!resp.CleanCompletion || resp.ExitCode != 0) {
-					errs <- "good concurrent guest failed"
+				if idx < 3 {
+					wantOut := fmt.Sprintf("OK-%d", idx)
+					if !resp.CleanCompletion || resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != wantOut {
+						errs <- fmt.Sprintf("good concurrent guest %d failed: clean=%v exit=%d stdout=%q", idx, resp.CleanCompletion, resp.ExitCode, resp.Stdout)
+					}
 				}
 				if idx == 3 && resp.CleanCompletion {
 					errs <- "trapping concurrent guest unexpectedly succeeded"
@@ -534,6 +561,25 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 		sort.Strings(msgs)
 		if len(msgs) > 0 {
 			t.Fatalf("concurrent guest failures: %v", msgs)
+		}
+		for idx, dir := range dirs {
+			if idx < 3 {
+				want := fmt.Sprintf("guest-%d-payload", idx)
+				body, err := os.ReadFile(filepath.Join(dir, "ok.txt"))
+				if err != nil || string(body) != want {
+					t.Fatalf("guest %d ok.txt = %q (err=%v), want %q", idx, string(body), err, want)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "trap.txt")); !os.IsNotExist(statErr) {
+					t.Fatalf("guest %d unexpectedly contains trap.txt (statErr=%v)", idx, statErr)
+				}
+			} else {
+				if _, statErr := os.Stat(filepath.Join(dir, "trap.txt")); !os.IsNotExist(statErr) {
+					t.Fatalf("failing guest left trap.txt behind (statErr=%v)", statErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "ok.txt")); !os.IsNotExist(statErr) {
+					t.Fatalf("failing guest unexpectedly contains ok.txt (statErr=%v)", statErr)
+				}
+			}
 		}
 		// Subsequent guest must succeed cleanly after interleaved trap.
 		afterDir := t.TempDir()

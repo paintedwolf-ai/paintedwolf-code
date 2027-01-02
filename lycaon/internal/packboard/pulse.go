@@ -78,10 +78,13 @@ func orientationRootsSig(roots []api.BoardOrientationRoot) string {
 
 // PulseFingerprint hashes fast-changing board facts (clock day, workers, scans, reservations).
 func PulseFingerprint(snap api.BoardSnapshot, now time.Time) string {
+	tasks := WorkerTasksFromSnapshot(snap)
 	return strings.Join([]string{
 		OrientationDayKey(now),
-		WorkerPulseSig(WorkerTasksFromSnapshot(snap), now),
+		WorkerPulseSig(tasks, now),
 		NamedWorkerPulseSig(NamedWorkersFromSnapshot(snap)),
+		FormatBranchMergeLine(tasks),
+		FormatOverlayMergePlanLine(OverlayMergePlanFromSnapshot(snap)),
 		PromotePathPulseSig(PromotePathsFromSnapshot(snap)),
 		ScanPulseSig(snap.Scans),
 		StandingFlagsPulseSig(StandingFlagsFromSnapshot(snap)),

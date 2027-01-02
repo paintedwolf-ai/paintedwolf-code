@@ -26,20 +26,20 @@ import (
 func TestRestoreVersionWithExplicitVersionID(t *testing.T) {
 	dir := t.TempDir()
 	v1Content := "package main\n\nfunc main() {}\n"
-	writeProvenanceFile(t, dir, "main.go", "package main\n\nfunc broken() {\n")
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n\nfunc broken() {\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte(v1Content)},
 			"v2": {ID: "v2", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte("package main\n\nfunc broken() {\n")},
 		},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path":       "main.go",
@@ -61,26 +61,26 @@ func TestRestoreVersionWithExplicitVersionID(t *testing.T) {
 func TestRestoreVersionDefaultsToPredecessor(t *testing.T) {
 	dir := t.TempDir()
 	v1Content := "hello world\n"
-	writeProvenanceFile(t, dir, "hello.txt", "hello mutated\n")
+	nativefixture.WriteFile(t, dir, "hello.txt", "hello mutated\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/hello.txt": {FileID: "f_hello", VersionID: "v2", State: "content"},
 		},
-		fileVersions: map[string][]sourceledger.Version{
+		FileVersions: map[string][]sourceledger.Version{
 			"f_hello": {
 				{ID: "v2", FileID: "f_hello"},
 				{ID: "v1", FileID: "f_hello"},
 			},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f_hello", ProjectID: "p1", RootID: "r1", Path: "hello.txt", State: "content", Content: []byte(v1Content)},
 			"v2": {ID: "v2", FileID: "f_hello", ProjectID: "p1", RootID: "r1", Path: "hello.txt", State: "content", Content: []byte("hello mutated\n")},
 		},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path": "hello.txt",
@@ -100,19 +100,19 @@ func TestRestoreVersionDefaultsToPredecessor(t *testing.T) {
 
 func TestRestoreVersionBaseMismatchRejected(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte("v1")},
 		},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	_, err := tool.Run(context.Background(), map[string]any{
 		"path":            "main.go",
@@ -131,17 +131,17 @@ func TestRestoreVersionBaseMismatchRejected(t *testing.T) {
 
 func TestRestoreVersionNotFoundRejected(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v1", State: "content"},
 		},
-		versions: map[string]sourceledger.RestorableVersion{},
+		Versions: map[string]sourceledger.RestorableVersion{},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	_, err := tool.Run(context.Background(), map[string]any{
 		"path":       "main.go",
@@ -159,13 +159,13 @@ func TestRestoreVersionNotFoundRejected(t *testing.T) {
 
 func TestRestoreVersionNoPredecessorRejected(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "main.go", "package main\n")
+	nativefixture.WriteFile(t, dir, "main.go", "package main\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v1", State: "content"},
 		},
-		fileVersions: map[string][]sourceledger.Version{
+		FileVersions: map[string][]sourceledger.Version{
 			"f1": {
 				{ID: "v1", FileID: "f1"},
 			},
@@ -173,7 +173,7 @@ func TestRestoreVersionNoPredecessorRejected(t *testing.T) {
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	_, err := tool.Run(context.Background(), map[string]any{
 		"path": "main.go",
@@ -206,13 +206,13 @@ func TestRestoreVersionRejectsStateWhetherThePlanOffersSourceHistory(t *testing.
 		for _, tc := range rejects {
 			t.Run(fmt.Sprintf("%s offered %v", tc.code, offered), func(t *testing.T) {
 				dir := t.TempDir()
-				writeProvenanceFile(t, dir, "main.go", "package main\n")
-				ledger := &fakeSourceLedger{
-					heads:        map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
-					versions:     map[string]sourceledger.RestorableVersion{"v1": version},
-					fileVersions: map[string][]sourceledger.Version{"f1": {{ID: "v2", FileID: "f1"}}},
+				nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+				ledger := &nativefixture.SourceLedger{
+					Heads:        map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+					Versions:     map[string]sourceledger.RestorableVersion{"v1": version},
+					FileVersions: map[string][]sourceledger.Version{"f1": {{ID: "v2", FileID: "f1"}}},
 				}
-				tctx := provenanceCtx(dir, ledger)
+				tctx := nativefixture.LedgerContext(dir, ledger)
 				tctx.Identity.Agent = "holds"
 				tctx.Turn.TurnToolPlan = toolsurface.Compile([]string{"restore_version"}, nil)
 				if offered {
@@ -230,26 +230,26 @@ func TestRestoreVersionRejectsStateWhetherThePlanOffersSourceHistory(t *testing.
 
 func TestRestoreVersionRestoresAbsentState(t *testing.T) {
 	dir := t.TempDir()
-	writeProvenanceFile(t, dir, "newfile.txt", "created in turn\n")
+	nativefixture.WriteFile(t, dir, "newfile.txt", "created in turn\n")
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/newfile.txt": {FileID: "f_new", VersionID: "v2", State: "content"},
 		},
-		fileVersions: map[string][]sourceledger.Version{
+		FileVersions: map[string][]sourceledger.Version{
 			"f_new": {
 				{ID: "v2", FileID: "f_new"},
 				{ID: "v1", FileID: "f_new"},
 			},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f_new", ProjectID: "p1", RootID: "r1", Path: "newfile.txt", State: "absent"},
 			"v2": {ID: "v2", FileID: "f_new", ProjectID: "p1", RootID: "r1", Path: "newfile.txt", State: "content", Content: []byte("created in turn\n")},
 		},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 
 	out, err := tool.Run(context.Background(), map[string]any{
@@ -276,18 +276,18 @@ func TestRestoreVersionRecreatesDeletedFile(t *testing.T) {
 	v1Content := "this file was deleted earlier\n"
 	// deleted.txt is intentionally absent from disk to simulate prior deletion.
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/deleted.txt": {FileID: "f_del", VersionID: "v2", State: "absent"},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f_del", ProjectID: "p1", RootID: "r1", Path: "deleted.txt", State: "content", Content: []byte(v1Content)},
 			"v2": {ID: "v2", FileID: "f_del", ProjectID: "p1", RootID: "r1", Path: "deleted.txt", State: "absent"},
 		},
 	}
 
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 
 	out, err := tool.Run(context.Background(), map[string]any{
 		"path":       "deleted.txt",
@@ -309,15 +309,15 @@ func TestRestoreVersionRecreatesDeletedFile(t *testing.T) {
 // A deleted file has no live head; its history is found through the deletion.
 func TestRestoreVersionDefaultsToTheContentBeforeADeletion(t *testing.T) {
 	dir := t.TempDir()
-	ledger := &fakeSourceLedger{
-		deleted:      map[string]sourceledger.DeletedPath{"r1/gone.txt": {FileID: "f_gone", VersionID: "v2"}},
-		fileVersions: map[string][]sourceledger.Version{"f_gone": {{ID: "v2"}, {ID: "v1"}}},
-		versions: map[string]sourceledger.RestorableVersion{
+	ledger := &nativefixture.SourceLedger{
+		Deleted:      map[string]sourceledger.DeletedPath{"r1/gone.txt": {FileID: "f_gone", VersionID: "v2"}},
+		FileVersions: map[string][]sourceledger.Version{"f_gone": {{ID: "v2"}, {ID: "v1"}}},
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f_gone", ProjectID: "p1", RootID: "r1", Path: "gone.txt", State: "content", Content: []byte("kept\n")},
 			"v2": {ID: "v2", FileID: "f_gone", ProjectID: "p1", RootID: "r1", Path: "gone.txt", State: "absent"},
 		},
 	}
-	_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{"path": "gone.txt"}, provenanceCtx(dir, ledger))
+	_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), map[string]any{"path": "gone.txt"}, nativefixture.LedgerContext(dir, ledger))
 	testutil.FailErr(t, "restore deleted file", err)
 	data, err := os.ReadFile(filepath.Join(dir, "gone.txt"))
 	testutil.FailErr(t, "read restored file", err)
@@ -336,7 +336,7 @@ func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
 	tctx.Source.History = tools.SourceHistory{Files: st.History, Comparison: st.Comparisons, Git: st.Git, Authorship: st.Walk}
 	tctx.Source.Commands, tctx.Source.Observations, tctx.Source.GitMutations = st.Commands, st.Inventory, st.Git
 	const body = "package main\n"
-	writeProvenanceFile(t, dir, "a.go", body)
+	nativefixture.WriteFile(t, dir, "a.go", body)
 	testutil.FailErr(t, "record baseline", st.Record(t.Context(), sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.go"}, ProjectID: "p1",
 		Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, SessionID: "s0", Turn: 1,
@@ -373,30 +373,30 @@ func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
 // refuses with its code and leaves the file as it was.
 func TestRestoreVersionRefusesWithoutRestorableText(t *testing.T) {
 	const saved = "package main\n"
-	binary := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
-		versions: map[string]sourceledger.RestorableVersion{
+	binary := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte{0, 0xff, 0xfe, 0}},
 		},
 	}
 	for _, tc := range []struct {
 		name   string
-		ledger *fakeSourceLedger
+		ledger *nativefixture.SourceLedger
 		args   map[string]any
 		code   policycode.Code
 	}{
 		{"no ledger", nil, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
-		{"no history", &fakeSourceLedger{}, map[string]any{"path": "main.go"}, policycode.SourceVersionNotFound},
+		{"no history", &nativefixture.SourceLedger{}, map[string]any{"path": "main.go"}, policycode.SourceVersionNotFound},
 		{"binary version", binary, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeProvenanceFile(t, dir, "main.go", saved)
-			tctx := provenanceCtx(dir, &fakeSourceLedger{})
+			nativefixture.WriteFile(t, dir, "main.go", saved)
+			tctx := nativefixture.LedgerContext(dir, &nativefixture.SourceLedger{})
 			if tc.ledger == nil {
 				tctx.Source.History.Files = nil
 			} else {
-				tctx = provenanceCtx(dir, tc.ledger)
+				tctx = nativefixture.LedgerContext(dir, tc.ledger)
 			}
 			_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), tc.args, tctx)
 			var reject *toolrejection.ToolReject

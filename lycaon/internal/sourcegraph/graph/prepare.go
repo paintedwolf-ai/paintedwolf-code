@@ -46,12 +46,14 @@ type liveAction uint8
 
 const (
 	liveKeep liveAction = iota
+	liveExtend
 	liveTrim
 	liveDrop
 )
 
-// liveReuse decides whether the current live analysis can serve (want, prefix),
-// must be trimmed back to liveMark, or must be dropped without rollback.
+// liveReuse decides whether the current live analysis already answers
+// (want, prefix), can be extended in place, must be trimmed back to liveMark,
+// or must be dropped without rollback.
 func (s *Source) liveReuse(want demand, prefix string) liveAction {
 	if s.live == nil || s.live.answers(want, prefix) {
 		return liveKeep
@@ -62,7 +64,7 @@ func (s *Source) liveReuse(want demand, prefix string) liveAction {
 	case s.live.prefix != prefix:
 		return liveDrop
 	default:
-		return liveKeep
+		return liveExtend
 	}
 }
 
@@ -84,7 +86,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	// A differently scoped analysis spends the budget differently, so
 	// reusing it would make one statement's rows depend on earlier ones.
 	switch s.liveReuse(want, prefix) {
-	case liveKeep:
+	case liveKeep, liveExtend:
 	case liveTrim:
 		s.live = nil
 		s.rollback(s.liveMark)
@@ -253,14 +255,12 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		inputs[ord].entry = nil
 		u := e.data
 		var summary *declarationSummary
-		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
 			summary = reader.declarations(e, f, a.moduleIndex.knownModuleNames(f)[0])
-			if summary != nil {
-				cost = 4096 + int64(len(summary.items))*512
-			}
 		}
-		if err := s.charge(ctx, cost); err != nil {
+		// A summary left by an earlier statement saves work, not room: charging
+		// less for it would keep files that a fresh session leaves out.
+		if err := s.charge(ctx, a.request.estimate(u)); err != nil {
 			s.cache.unpin(e)
 			if errors.Is(err, ErrLimit) {
 				a.omit(f, "resource_limit")

@@ -574,3 +574,23 @@ func TestHighestGlibcVersionComparesNumerically(t *testing.T) {
 		t.Fatalf("highestGlibcVersion without numeric versions = %q, want none", got)
 	}
 }
+
+func TestExtensionRecoveryProbe(t *testing.T) {
+	if got := run(t, extensionRecoveryProbe{}, Env{}); got.Status != StatusOK || got.Code != "" {
+		t.Fatalf("unwired probe = %+v, want ok", got)
+	}
+	if got := run(t, extensionRecoveryProbe{}, Env{
+		ExtensionRecoveryConflicts: func() []string { return nil },
+	}); got.Status != StatusOK || got.Code != "" {
+		t.Fatalf("empty conflicts = %+v, want ok", got)
+	}
+	got := run(t, extensionRecoveryProbe{}, Env{
+		ExtensionRecoveryConflicts: func() []string { return []string{"/tmp/proj/extensions.yaml"} },
+	})
+	if got.Status != StatusDegraded || got.Code != CodeExtensionRecoveryConflict {
+		t.Fatalf("conflict probe = %+v, want degraded/%s", got, CodeExtensionRecoveryConflict)
+	}
+	if got.Detail["file"] != "/tmp/proj/extensions.yaml" {
+		t.Fatalf("detail[file] = %q, want /tmp/proj/extensions.yaml", got.Detail["file"])
+	}
+}

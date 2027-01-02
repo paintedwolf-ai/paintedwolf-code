@@ -159,19 +159,72 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		withheld = withheld || dropped
 	}
 
+	if scoped.Delta != nil {
+		deltaCopy := *scoped.Delta
+		if len(deltaCopy.UnavailablePaths) > 0 {
+			kept := folder.Inventory.PathsReadable(deltaCopy.UnavailablePaths)
+			if len(kept) < len(deltaCopy.UnavailablePaths) {
+				withheld = true
+			}
+			deltaCopy.UnavailablePaths = kept
+		}
+		scoped.Delta = &deltaCopy
+	}
+
 	if !counts.Known {
 		scoped.Findings = nil
 		scoped.FindingsCount = 0
-		scoped.FindingsStored = 0
+		scoped.FindingsStored = nil
 		scoped.FindingsByLevel = nil
+		scoped.FindingsByKind = nil
+		scoped.UnmappedCount = 0
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
+	} else if withheld || folder.Inventory.Limited() {
+		if len(scoped.Findings) > 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		} else {
+			scoped.FindingsByKind = nil
+			scoped.UnmappedCount = 0
+		}
+	} else if len(scoped.Findings) > 0 {
+		if len(scoped.FindingsByKind) == 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		}
+		if scoped.UnmappedCount == 0 {
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		}
+	}
+	if withheld || folder.Inventory.Limited() || !counts.Known {
+		scoped.FindingsMerged = 0
+		if scoped.Delta != nil {
+			scoped.Delta.Counts = nil
+		}
+	}
+	if counts.Unchecked || (scoped.Status == api.CodeScanStatusComplete && !counts.Known) {
+		scoped.DetailsUnavailable = true
 	}
 	if withheld || !counts.Known {
 		// Never expose raw unscoped result JSON alongside narrowed or unverified data.
 		scoped.Result = nil
 	}
 	return scoped, counts, withheld
+}
+
+// NarrowFixedFindings applies folder's compiled path policy to resolved
+// findings so restricted callers never see fixed findings outside readable paths.
+func (s CallerScope) NarrowFixedFindings(fixed []api.SecurityFinding, folder AuthorizedFolder) []api.SecurityFinding {
+	if !s.Enforced || len(fixed) == 0 {
+		return fixed
+	}
+	if folder.Inventory.Readable != nil {
+		return folder.Inventory.Findings(fixed)
+	}
+	if folder.Inventory.Limited() {
+		return nil
+	}
+	return fixed
 }
 
 func narrowGuidance(guidance []api.ScanGuidanceSummary, visibleFindings []api.SecurityFinding, inv scanfindings.InventoryScope, hadFindings bool) ([]api.ScanGuidanceSummary, bool) {
@@ -242,38 +295,6 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 	return scoped, omitted, acceptedByPath
 }
 
-func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-	filtered := scanbase.FilterAndDedupeFindings(scoped.Findings, req)
-	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(filtered))
-	if err != nil {
-		return nil, err
-	}
-	page := filtered[start:end]
-	pageRules := make(map[string]bool, len(page))
-	for _, f := range page {
-		if f.RuleID != "" {
-			pageRules[f.RuleID] = true
-		}
-	}
-	guidance := make([]api.ScanGuidanceSummary, 0, len(scoped.Guidance))
-	for _, g := range scoped.Guidance {
-		if len(page) == 0 {
-			continue
-		}
-		if g.RuleID == "" || pageRules[g.RuleID] {
-			guidance = append(guidance, g)
-		}
-	}
-	return &api.ScanQueryResponse{
-		ScanID:     scoped.ID,
-		Findings:   page,
-		Guidance:   guidance,
-		TotalMatch: len(filtered),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
-	}, nil
-}
-
 func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.RequiredRoot, omitted bool) api.ScanCoverageStatus {
 	if omitted {
 		return api.ScanCoveragePartial
@@ -286,7 +307,7 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 	if len(records) == 0 {
 		return ""
 	}
-	cov := api.ScanCoverageComplete
+	partial, bounded := false, false
 	for _, rec := range records {
 		if rec == nil {
 			continue
@@ -296,12 +317,16 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 		case api.ScanCoverageUnavailable:
 			return api.ScanCoverageUnavailable
 		case api.ScanCoveragePartial, "":
-			cov = api.ScanCoveragePartial
+			partial = true
 		case api.ScanCoverageBounded:
-			if cov == api.ScanCoverageComplete {
-				cov = api.ScanCoverageBounded
-			}
+			bounded = true
 		}
 	}
-	return cov
+	switch {
+	case partial:
+		return api.ScanCoveragePartial
+	case bounded:
+		return api.ScanCoverageBounded
+	}
+	return api.ScanCoverageComplete
 }

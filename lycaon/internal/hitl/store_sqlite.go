@@ -137,7 +137,7 @@ func carriesGuidance(result *DecisionResult, content *ContentApplyResolve) int64
 
 // resolveCheckpoint commits a checkpoint, its transcript stamp, and the ledger
 // seal in one transaction: no outcome resolves that the ledger does not record.
-func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status DecisionStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error) {
+func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status api.CheckpointStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -160,7 +160,7 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 		ResolvedByPersonID: db.NullString(resolution.PersonID),
 		ID:                 row.ID,
 		SessionID:          row.SessionID,
-		ExpectedStatus:     string(DecisionStatusPending),
+		ExpectedStatus:     string(api.CheckpointStatusPending),
 	})
 	if err != nil {
 		return false, fmt.Errorf("update checkpoint: %w", err)
@@ -205,7 +205,7 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 }
 
 // ListBySession returns checkpoints for a session filtered by status and optional kind.
-func (s *SQLStore) ListBySession(ctx context.Context, sessionID string, status DecisionStatus, kind *api.CheckpointKind) ([]StoredCheckpoint, error) {
+func (s *SQLStore) ListBySession(ctx context.Context, sessionID string, status api.CheckpointStatus, kind *api.CheckpointKind) ([]StoredCheckpoint, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -346,7 +346,7 @@ func (s *SQLStore) mutatePendingPayload(ctx context.Context, checkpointID, op st
 	if err != nil {
 		return false, fmt.Errorf("load checkpoint for %s: %w", op, err)
 	}
-	if DecisionStatus(current.Status) != DecisionStatusPending || current.Kind != string(api.CheckpointKindToolApproval) {
+	if api.CheckpointStatus(current.Status) != api.CheckpointStatusPending || current.Kind != string(api.CheckpointKindToolApproval) {
 		return false, nil
 	}
 	payload := map[string]any{}
@@ -366,7 +366,7 @@ func (s *SQLStore) mutatePendingPayload(ctx context.Context, checkpointID, op st
 	n, err := qtx.UpdatePendingCheckpointPayload(ctx, db.UpdatePendingCheckpointPayloadParams{
 		PayloadJson: outJSON,
 		ID:          checkpointID,
-		Status:      string(DecisionStatusPending),
+		Status:      string(api.CheckpointStatusPending),
 	})
 	if err != nil {
 		return false, fmt.Errorf("update for %s: %w", op, err)
@@ -397,7 +397,7 @@ func checkpointFromRow(r db.GetCheckpointRow) (*StoredCheckpoint, error) {
 		ProjectID:   r.ProjectID,
 		ProjectDir:  r.ProjectDir,
 		Kind:        api.CheckpointKind(r.Kind),
-		Status:      DecisionStatus(r.Status),
+		Status:      api.CheckpointStatus(r.Status),
 		Type:        DecisionType(r.Type),
 		Title:       r.Title,
 		Description: r.Description,

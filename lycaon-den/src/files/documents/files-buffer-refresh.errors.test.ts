@@ -21,6 +21,16 @@ it.each(["observe", "evict"] as const)("reports current document %s failure with
     versionForBuffer: () => null, reloadFormatSettings: vi.fn(), flashUpdatedNote: vi.fn(), shouldApply: () => true });
   refresh(f.state().byKey[key]!);
   await vi.waitFor(() => expect(setSaveError).toHaveBeenCalledWith(expect.stringContaining(`${boundary} failed`)));
-  if (boundary === "observe") { expect(observeEditorDocument).toHaveBeenCalledWith(f.projectId, f.state().byKey[key]); expect(filesBufferText(f.state().byKey[key]!)).toBe("original"); }
-  else expect(evictEditorDocument).toHaveBeenCalledWith("document");
+  if (boundary === "observe") {
+    expect(observeEditorDocument).toHaveBeenCalledWith(f.projectId, f.state().byKey[key]);
+    expect(filesBufferText(f.state().byKey[key]!)).toBe("original");
+
+    vi.mocked(editorReplica).mockReturnValueOnce(undefined);
+    vi.mocked(f.client.getProjectSource).mockResolvedValueOnce(controllerSource("recovered", { sha256: "sha-recovered" }));
+    refresh(f.state().byKey[key]!);
+    await vi.waitFor(() => expect(filesBufferText(f.state().byKey[key]!)).toBe("recovered"));
+  } else {
+    expect(evictEditorDocument).toHaveBeenCalledWith("document");
+    expect(f.state().byKey[key]?.kind).toBe("info");
+  }
 });

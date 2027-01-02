@@ -15,9 +15,9 @@ def output(identifier=1, scale=1):
 
 class PlasmaConfigurationTests(unittest.TestCase):
     def test_actual_connected_modes_retain_mixed_scales(self):
-        state = {'outputs': [output(), output(2, 1.5), output(3, 2)]}
+        state = {'outputs': [output(), output(2, 1.15), output(3, 1.5), output(4, 2)]}
         observed = plasma.configuration(state)
-        self.assertEqual([100, 150, 200], observed['scales_percent'])
+        self.assertEqual([100, 115, 150, 200], observed['scales_percent'])
         self.assertEqual(state, observed['state'])
 
     def test_inactive_output_cannot_establish_a_required_scale(self):

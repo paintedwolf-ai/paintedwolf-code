@@ -17,8 +17,21 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 
 
-def perf_receipt(label, goos, backend, cold, warm, *, image="original", clean=True):
-    return {
+def perf_receipt(
+    label,
+    goos,
+    backend,
+    cold,
+    warm,
+    *,
+    image="original",
+    clean=True,
+    revision="fixture-revision",
+    cpu_info="fixture CPU",
+    host_id="0123456789abcdef",
+    git_dirty=False,
+):
+    receipt = {
         "schema_version": "portable-python.py06-perf/v1",
         "config_label": label,
         "goos": goos,
@@ -27,10 +40,10 @@ def perf_receipt(label, goos, backend, cold, warm, *, image="original", clean=Tr
         "default_backend_used": backend == "native-aot",
         "image_variant": image,
         "image_id": f"image-{image}",
-        "revision": f"revision-{label}",
+        "revision": revision,
         "toolchain": "go-test-fixture",
         "signing_flags": "fixture",
-        "cpu_info": "fixture CPU",
+        "cpu_info": cpu_info,
         "host_load_before": "0.01",
         "binary_size_bytes": 1024**2,
         "summary": {
@@ -53,6 +66,11 @@ def perf_receipt(label, goos, backend, cold, warm, *, image="original", clean=Tr
         "cold_runs": [{"service_init_ms": 25, "tool_latency_ms": cold, "clean_completion": clean}],
         "warm_runs": [{"tool_latency_ms": warm, "clean_completion": clean}],
     }
+    if host_id is not None:
+        receipt["host_id"] = host_id
+    if git_dirty is not None:
+        receipt["git_dirty"] = git_dirty
+    return receipt
 
 
 class WorkbookFixtureTest(unittest.TestCase):
@@ -153,3 +171,43 @@ class BenchmarkSummaryTest(unittest.TestCase):
             markdown = self.invoke(receipt)
             self.assertIn("Awaiting complete baseline + native-aot receipts", markdown)
             self.assertIn("Awaiting complete wazero control + native-aot receipts", markdown)
+
+    def test_rejects_dirty_missing_provenance_or_mismatched_control(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipts_dir = Path(temporary) / "receipts"
+            receipts_dir.mkdir()
+            rows = [
+                perf_receipt("mac-dirty-ctrl", "darwin", "wazero", 30000, 25000, clean=False),
+                perf_receipt("mac-foreign-rev-ctrl", "darwin", "wazero", 30000, 25000, revision="other-rev"),
+                perf_receipt("mac-missing-host-ctrl", "darwin", "wazero", 30000, 25000, host_id=None),
+                perf_receipt("mac-missing-dirty-ctrl", "darwin", "wazero", 30000, 25000, git_dirty=None),
+                perf_receipt("mac-cand", "darwin", "native-aot", 4000, 4000),
+                perf_receipt("linux-dirty-ctrl", "linux", "wazero", 1000, 500, git_dirty=True),
+                perf_receipt("linux-other-host-ctrl", "linux", "wazero", 1000, 500, host_id="fedcba9876543210"),
+                perf_receipt("linux-other-cpu-ctrl", "linux", "wazero", 1000, 500, cpu_info="other CPU"),
+                perf_receipt("linux-cand", "linux", "native-aot", 1000, 500),
+            ]
+            for index, receipt in enumerate(rows):
+                (receipts_dir / f"{index}.json").write_text(json.dumps(receipt), encoding="utf-8")
+            markdown = self.invoke(receipts_dir)
+            self.assertIn("Missing clean matching wazero control", markdown)
+            self.assertIn("Missing same-variant wazero control (`original`)", markdown)
+            self.assertNotIn("-> **PASS", markdown)
+
+    def test_rejects_receipt_without_warm_runs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipts_dir = Path(temporary) / "receipts"
+            receipts_dir.mkdir()
+            mac_ctrl = perf_receipt("mac-baseline", "darwin", "wazero", 30000, 25000)
+            mac_cand = perf_receipt("mac-no-warm", "darwin", "native-aot", 4000, 4000)
+            mac_cand["warm_runs"] = []
+            linux_ctrl = perf_receipt("linux-no-warm-ctrl", "linux", "wazero", 1000, 500)
+            linux_ctrl["warm_runs"] = []
+            linux_cand = perf_receipt("linux-cand", "linux", "native-aot", 1000, 500)
+            for index, receipt in enumerate((mac_ctrl, mac_cand, linux_ctrl, linux_cand)):
+                (receipts_dir / f"{index}.json").write_text(json.dumps(receipt), encoding="utf-8")
+            markdown = self.invoke(receipts_dir)
+            self.assertIn("`mac-no-warm` vs `mac-baseline`", markdown)
+            self.assertIn("-> **FAIL**", markdown)
+            self.assertIn("Missing same-variant wazero control (`original`)", markdown)
+            self.assertNotIn("-> **PASS", markdown)

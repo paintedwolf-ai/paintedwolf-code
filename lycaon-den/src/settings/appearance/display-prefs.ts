@@ -61,10 +61,7 @@ export function syncDisplayPrefsFromSnapshot(): void {
 
 async function patchDisplay(patch: DenDisplayPrefs): Promise<void> {
   await persistAppStateInBackground({
-    display: {
-      ...getAppStateSnapshot().display,
-      ...patch,
-    },
+    display: patch,
   });
 }
 

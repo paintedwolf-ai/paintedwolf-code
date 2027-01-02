@@ -102,7 +102,7 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 		path := strings.TrimSpace(cite.Path)
 		if path == "" && strings.TrimSpace(cite.Handle) != "" {
 			if rec, ok := evidence.ResolveHandle(ev, cite.Handle); ok {
-				path = rec.Path
+				path = rec.PrimaryLedgerPath()
 			}
 		}
 		if path != "" {
@@ -117,8 +117,8 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 			}
 		}
 		if handle := strings.TrimSpace(cite.Handle); handle != "" {
-			if rec, ok := evidence.ResolveHandle(ev, handle); ok && strings.TrimSpace(rec.Path) != "" {
-				path = filepath.ToSlash(rec.Path)
+			if rec, ok := evidence.ResolveHandle(ev, handle); ok && rec.PrimaryLedgerPath() != "" {
+				path = rec.PrimaryLedgerPath()
 				ch.Paths[path] = struct{}{}
 				if cite.Line > 0 {
 					ch.PathLines[pathLineKey(path, cite.Line)] = struct{}{}
@@ -130,6 +130,9 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 }
 
 func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Ledger) bool {
+	if cite.Line < 0 {
+		return false
+	}
 	handle := strings.TrimSpace(cite.Handle)
 	path := strings.TrimSpace(cite.Path)
 	line := cite.Line
@@ -142,7 +145,7 @@ func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Le
 			p := path
 			if p == "" {
 				if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-					p = rec.Path
+					p = rec.PrimaryLedgerPath()
 				}
 			}
 			return evidence.ExcerptMatchesHandle(ev, handle, p, line, excerpt)
@@ -192,7 +195,10 @@ func parseCitationToken(token string) []TypedCitation {
 	if m := findingHandleLineRE.FindStringSubmatch(token); m != nil {
 		cite := TypedCitation{Handle: m[1], Raw: token}
 		if m[2] != "" {
-			if n, err := strconv.Atoi(m[2]); err == nil {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n <= 0 {
+				cite.Line = -1
+			} else {
 				cite.Line = n
 			}
 		}

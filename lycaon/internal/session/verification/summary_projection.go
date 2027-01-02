@@ -75,11 +75,11 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		v := objectives[0].Verification
 		requested = &api.CompletionReportRequestedCheck{
 			ObjectiveID: v.Objective.ItemID,
-			Subject:     runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Artifact.Identity)), 240),
+			Subject:     runeclamp.FitBytes(strings.TrimSpace(screen(v.Objective.Artifact.Identity)), 240),
 			Version:     v.Objective.Artifact.Version,
 			Assertion:   string(v.Objective.Predicate.Kind),
-			Selector:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Selector)), 240),
-			Expected:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Expected)), 240),
+			Selector:    runeclamp.FitBytes(strings.TrimSpace(screen(v.Objective.Predicate.Selector)), 240),
+			Expected:    runeclamp.FitBytes(strings.TrimSpace(screen(v.Objective.Predicate.Expected)), 240),
 			Decision:    v.Decision.Status,
 			Reason:      v.Decision.Reason,
 		}

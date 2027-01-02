@@ -20,6 +20,9 @@ const (
 	fuseCapDoReaddirplus   = 1 << 13
 	fuseCapReaddirplusAuto = 1 << 14
 
+	// The kernel sends no FLUSH when a descriptor of this open is closed.
+	fopenNoFlush = 1 << 5
+
 	fattrMode     = 1 << 0
 	fattrUID      = 1 << 1
 	fattrGID      = 1 << 2
@@ -35,6 +38,7 @@ func (s *Server) serveRequest(st *fuseRequestState, req []byte) {
 	defer s.requests.unregister(st.unique)
 	opcode := binary.LittleEndian.Uint32(req[4:8])
 	nodeID := binary.LittleEndian.Uint64(req[16:24])
+	callerTID := binary.LittleEndian.Uint32(req[32:36])
 	body := req[fuseHeaderInSize:]
 
 	var payload []byte
@@ -49,7 +53,7 @@ func (s *Server) serveRequest(st *fuseRequestState, req []byte) {
 	case fuseOpReadlink:
 		payload, errno = s.opReadlink(nodeID)
 	case fuseOpOpen:
-		payload, errno = s.opOpen(nodeID, body)
+		payload, errno = s.opOpen(nodeID, callerTID, body)
 	case fuseOpRead:
 		payload, errno = s.opRead(body)
 	case fuseOpStatfs:
@@ -85,14 +89,14 @@ func (s *Server) serveRequest(st *fuseRequestState, req []byte) {
 		payload, errno = pollUnsupported()
 	case fuseOpSetattr, fuseOpSymlink, fuseOpMknod, fuseOpMkdir, fuseOpUnlink, fuseOpRmdir, fuseOpRename,
 		fuseOpRename2, fuseOpLink, fuseOpWrite, fuseOpCreate, fuseOpSetxattr, fuseOpRemovexattr:
-		payload, errno = s.dispatchMutatingOp(opcode, nodeID, body)
+		payload, errno = s.dispatchMutatingOp(opcode, nodeID, callerTID, body)
 	default:
 		payload, errno = nil, -int32(syscall.ENOSYS)
 	}
 	_ = s.writeReply(st.unique, errno, payload)
 }
 
-func (s *Server) dispatchMutatingOp(opcode uint32, nodeID uint64, body []byte) ([]byte, int32) {
+func (s *Server) dispatchMutatingOp(opcode uint32, nodeID uint64, callerTID uint32, body []byte) ([]byte, int32) {
 	if errno := s.gate.enter(); errno != 0 {
 		return nil, errno
 	}
@@ -128,7 +132,7 @@ func (s *Server) dispatchMutatingOp(opcode uint32, nodeID uint64, body []byte) (
 	case fuseOpWrite:
 		return s.opWrite(body)
 	case fuseOpCreate:
-		return s.opCreate(nodeID, body)
+		return s.opCreate(nodeID, callerTID, body)
 	case fuseOpSetxattr:
 		return s.opSetxattr(nodeID, body)
 	default:

@@ -22,8 +22,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,14 +38,18 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/httpaction/httpactiontest"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
@@ -345,7 +351,8 @@ func TestWEATB09_A10_OutboundSecretScreeningOptions(t *testing.T) {
 		t.Fatalf("MCP SendUnchanged did not deliver approved payload verbatim")
 	}
 
-	// 2. Recording HTTP fixture endpoint + screen decisions (Withhold, SendRedacted, SendUnchanged).
+	// 2. Recording HTTP fixture endpoint + real httpaction/secret_screen.go decisions
+	//    (Withhold, SendRedacted, SendUnchanged).
 	var mu sync.Mutex
 	var recordedBodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -358,33 +365,60 @@ func TestWEATB09_A10_OutboundSecretScreeningOptions(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	sendScreenedHTTP := func(payload string, decision secretmatch.Decision) error {
-		hits := matcher.ScreenContext(ctx, payload)
-		if len(hits) == 0 {
-			return errors.New("expected secret screen match on synthetic canary")
+	httpBoundary := sandbox.NewBoundary(sandbox.Config{
+		ProjectRootRequired: true,
+		RejectSymlinkEscape: true,
+	}, []sandbox.ToolProfile{{
+		ID:    toolprofiles.DefaultToolProfileID,
+		Tools: map[string]bool{"http_request": true},
+	}})
+	var nextHTTPDecision secretmatch.Decision
+	httpRegistry := tools.NewDefaultRegistry()
+	if err := httpactiontest.Register(httpRegistry, httpaction.Deps{
+		Boundary:      httpBoundary,
+		SecretMatcher: matcher,
+		SecretAsk: func(_ context.Context, alert secretmatch.Alert) (secretmatch.Resolution, error) {
+			if alert.Surface != secretmatch.SurfaceHTTPRequest {
+				t.Errorf("expected HTTP request surface, got %q", alert.Surface)
+			}
+			return secretmatch.Resolution{Decision: nextHTTPDecision, ReceiptToken: "tb09-receipt"}, nil
+		},
+	}); err != nil {
+		t.Fatalf("httpactiontest.Register: %v", err)
+	}
+	parsedSrvURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse srv.URL: %v", err)
+	}
+	srvPort, err := strconv.Atoi(parsedSrvURL.Port())
+	if err != nil {
+		t.Fatalf("parse srv port: %v", err)
+	}
+	loopbackCap := map[string]any{
+		"loopback_connect": map[string]any{"ports": []any{srvPort}},
+	}
+	runScreenedHTTP := func(payload string, decision secretmatch.Decision) error {
+		nextHTTPDecision = decision
+		args := map[string]any{
+			"method":             "POST",
+			"url":                srv.URL + "/ingest",
+			"body_text":          payload,
+			"capability_request": loopbackCap,
 		}
-		if decision.Blocks() {
-			return &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied}
-		}
-		wireBody := payload
-		if decision == secretmatch.SendRedacted {
-			wireBody = matcher.RedactString(ctx, payload)
-		}
-		resp, err := srv.Client().Post(srv.URL+"/ingest", "text/plain", strings.NewReader(wireBody))
-		if err != nil {
-			return err
-		}
-		_ = resp.Body.Close()
-		return nil
+		_, err := httpRegistry.Run(ctx, "http_request", args, tools.ToolContext{
+			Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
+			Effects:  tools.InvocationEffects{CanonicalArgs: args},
+		})
+		return err
 	}
 
-	if err := sendScreenedHTTP("secret="+exactCanary, secretmatch.Withhold); toolrejection.AsToolReject(err) == nil {
-		t.Fatalf("HTTP Withhold did not return OUTBOUND_SECRET_DENIED")
+	if err := runScreenedHTTP("secret="+exactCanary, secretmatch.Withhold); toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != policycode.OutboundSecretDenied {
+		t.Fatalf("HTTP Withhold did not return OUTBOUND_SECRET_DENIED: %v", err)
 	}
-	if err := sendScreenedHTTP("secret="+exactCanary, secretmatch.SendRedacted); err != nil {
+	if err := runScreenedHTTP("secret="+exactCanary, secretmatch.SendRedacted); err != nil {
 		t.Fatalf("HTTP SendRedacted failed: %v", err)
 	}
-	if err := sendScreenedHTTP("secret="+exactCanary, secretmatch.SendUnchanged); err != nil {
+	if err := runScreenedHTTP("secret="+exactCanary, secretmatch.SendUnchanged); err != nil {
 		t.Fatalf("HTTP SendUnchanged failed: %v", err)
 	}
 
@@ -827,6 +861,12 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	restartedSvc.SetUnlocks(restartedUnlocks)
 	restartedSvc.SetFingerprinter(fp)
 
+	var (
+		postRestartLocked bool
+		revokedTerminal   bool
+		sqliteCanaryClean bool
+	)
+
 	// After restart, every chat MUST be locked.
 	if _, active := restartedUnlocks.Active("chat-a13"); active {
 		t.Fatalf("chat-a13 remained unlocked across engine restart")
@@ -846,6 +886,7 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 		t.Fatalf("post-restart PrepareDelivery while locked = %v, want ErrVaultLocked", err)
 	}
 	resKeep.Finish(ctx)
+	postRestartLocked = true
 
 	// Revoked secret MUST STILL fail Resolve and BeginReveal after restart.
 	if _, err := restartedSvc.Resolve(ctx, map[string]any{"h": heldSecret.Reference}, secretcap.ResolveContext{
@@ -856,16 +897,24 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	if _, err := restartedSvc.Reveals.BeginReveal(ctx, "proj-a13", heldSecret.Reference, "tb09-window", ownerID); !errors.Is(err, secretcap.ErrRevoked) {
 		t.Fatalf("post-restart BeginReveal(revoked) = %v, want ErrRevoked", err)
 	}
+	revokedTerminal = true
 
 	// Verify ZERO synthetic canary bytes exist anywhere in SQLite.
 	tb09ScanSQLiteRO(t, dbPath, []string{canaryV1, canaryV2, canaryKeep})
+	sqliteCanaryClean = true
 
 	receipt := map[string]any{
-		"schema":              "wea-tb09-inproc-v1",
-		"case_families":       []string{"A10", "A11", "A13"},
-		"post_restart_locked": true,
-		"revoked_terminal":    true,
-		"sqlite_canary_clean": true,
+		"schema":        "wea-tb09-inproc-v1",
+		"case_families": []string{"A13"},
+	}
+	if postRestartLocked {
+		receipt["post_restart_locked"] = true
+	}
+	if revokedTerminal {
+		receipt["revoked_terminal"] = true
+	}
+	if sqliteCanaryClean {
+		receipt["sqlite_canary_clean"] = true
 	}
 	if encoded, err := json.Marshal(receipt); err == nil {
 		t.Logf("WEA_TB09_RECEIPT:%s", encoded)

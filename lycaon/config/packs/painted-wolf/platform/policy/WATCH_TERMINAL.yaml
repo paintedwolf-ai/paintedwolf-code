@@ -15,7 +15,7 @@ what: Cannot change delivery on {{ paintedwolf.handle }} because the watch is al
 cause: Completed one-shot, canceled, expired, kept, or dismissed watches cannot accept new delivery settings.
 why: Terminal watches emit no further matches, so changing delivery would have no effect.
 fix: Call watch_control(handle="{{ paintedwolf.handle }}", operation="inspect") to read its final state, or register a new watch if observation is still needed.
-instead: Do not call set_delivery on an ended watch
+instead: Do not call `watch_control` with `operation="set_delivery"` on an ended watch
 x-paintedwolf-scenarios:
   - id: default
     vars:

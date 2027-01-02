@@ -217,7 +217,7 @@ def _exercise_ime_preedit_and_commit(
         raise CaseFailed(
             f"IME preedit phase was not distinct from committed text: during_preedit={preedit_delta!r} after_commit={delta!r}"
         )
-    if expected in delta:
+    if delta == expected:
         return {
             "backend": ime_info["backend"],
             "expected": expected,
@@ -227,7 +227,7 @@ def _exercise_ime_preedit_and_commit(
             "preedit_distinct_from_committed": True,
             "committed": True,
         }
-    if any(raw in delta.lower() for raw in ("u00e8", "00e8")):
+    if any(raw in delta.lower() for raw in ("u00e8", "00e8")) or (expected in delta and delta != expected):
         raise CaseFailed(
             f"IME preedit fell back to raw uncomposed keystrokes {delta!r} instead of {expected!r}"
         )

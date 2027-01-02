@@ -83,6 +83,7 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func(), opts AdvanceOptions) (*api.WorkflowRun, int64, error) {
 	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	before := *run
+	priorEntryID := runstate.PhaseWakeFromVars(evaluation.vars, &before).EntryID
 	prevPhase := run.CurrentPhase
 	command := runstate.CommandFromContext(ctx, "auto_advance", struct {
 		Phase string `json:"phase"`
@@ -114,12 +115,12 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
 		if err != nil {
-			return &before, 0, err
+			return &before, priorEntryID, err
 		}
 		if def, ok := manifest.PhaseByID(next); ok {
 			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
 			if err != nil {
-				return &before, 0, err
+				return &before, priorEntryID, err
 			}
 		}
 		now := time.Now().UTC()
@@ -165,7 +166,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			})
 		}
 		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
-			return &before, runstate.PhaseWakeFromVars(evaluation.vars, &before).EntryID, err
+			return &before, priorEntryID, err
 		}
 		if releaseVars != nil {
 			releaseVars()
@@ -192,7 +193,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		run.EndMessageID = msg.ID
 	}
 	if err := m.Journal.Commit(ctx, run, command.Kind, command.Payload, vars, endBoundary, "", runstate.WorkerMutation{}, nil); err != nil {
-		return &before, 0, err
+		return &before, priorEntryID, err
 	}
 	if releaseVars != nil {
 		releaseVars()
@@ -329,10 +330,11 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 	}
 	for i := 0; i < maxHops; i++ {
 		prev := run.CurrentPhase
-		run, _, err = m.tryAutoAdvanceOne(ctx, run.ID, AdvanceOptions{})
+		nextRun, _, err := m.tryAutoAdvanceOne(ctx, run.ID, AdvanceOptions{})
 		if err != nil {
-			return nil, err
+			return run, err
 		}
+		run = nextRun
 		if run.CurrentPhase == prev {
 			break
 		}

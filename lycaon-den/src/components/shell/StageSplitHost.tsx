@@ -27,6 +27,7 @@ export type StageSplitHostProps = {
   washed: boolean;
   stageColDual: boolean;
   chatColDual: boolean;
+  /** The measured width, unrounded: its reader decides like the stylesheet bands do. */
   onWidth?: (width: number) => void;
   /** Marks stage focus on pointer or focus entry. */
   onStageEnter: () => void;
@@ -73,8 +74,7 @@ export function StageSplitHost(props: StageSplitHostProps) {
     const observer = new ResizeObserver((entries) => {
       const box = entries[entries.length - 1]?.contentRect;
       if (!box) return;
-      const width = Number.isFinite(box.width) ? Math.round(box.width) : 0;
-      schedulePublish(width);
+      schedulePublish(Number.isFinite(box.width) ? box.width : 0);
     });
     observer.observe(el);
     stopMeasuringHost = () => {

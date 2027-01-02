@@ -191,7 +191,7 @@ func TestBoundedCompletionWaitResumesFromRuntimeSubscription(t *testing.T) {
 	args["timeout_ms"] = 600000
 	_, err := reg.Run(t.Context(), "wait", args, tctx)
 	testutil.FailErr(t, "park bounded completion wait", err)
-	loop.Waits.breakSleep(t.Context(), "s1", "nudge", true)
+	loop.Waits.BreakSleep(t.Context(), "s1", "nudge", true)
 	out, err := reg.Run(t.Context(), "wait", map[string]any{"resume": true}, tctx)
 	testutil.FailErr(t, "resume bounded completion wait", err)
 	var result WaitToolResult

@@ -1,15 +1,19 @@
 import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
 import { notifyWorkerRoundCompleted } from "../files/source/worker-workspaces.ts";
-import { applyActionContinuation, applyContinuationNotice } from "../notices/continuation-notices.ts";
+import {
+  applyBootstrapContinuations,
+  applyContinuationNotice,
+} from "../notices/continuation-notices.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { $PROXY, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
+import { applySessionSnapshotToDraft } from "./apply-session-snapshot-to-draft.ts";
 import { projectMatchesDir } from "../api/project-path.ts";
 import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
 import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
-import { dropWorkerTranscripts, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
+import { dropWorkerTranscripts, workerTranscriptKey } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
 import { pendingFromEvent } from "../chat/checkpoint/checkpoint-model.ts";
@@ -27,7 +31,7 @@ import {
 } from "../chat/transcript/history/transcript-reader-reach.ts";
 import { TranscriptObservedRevisions } from "../chat/transcript/layout/transcript-observed-revisions.ts";
 import { traceTranscriptPageEvictions } from "../chat/transcript/layout/transcript-paging-trace.ts";
-import { TRANSCRIPT_RESIDENT_ORD_BUDGET, appendToTail, applyTranscriptPage, copyTranscriptWindow, emptyTranscriptWindow, installTailWindow, materializeTranscriptWindow, mergeIntoTail, patchRowInWindow, precedesLiveTail, refreshTailWindow, resetOlderPages, residentPageOrds, transcriptWindowPage, trimOldestPages, type TranscriptEvictedPage } from "../chat/transcript/layout/transcript-window.ts";
+import { TRANSCRIPT_RESIDENT_ORD_BUDGET, appendToTail, applyTranscriptPage, copyTranscriptWindow, emptyTranscriptWindow, installTailWindow, materializeTranscriptWindow, mergeIntoTail, patchRowInWindow, precedesLiveTail, resetOlderPages, residentPageOrds, transcriptWindowPage, trimOldestPages, type TranscriptEvictedPage } from "../chat/transcript/layout/transcript-window.ts";
 import { clearDraftVersionCache } from "../chat/draft/draft-version-cache.ts";
 import { clearChatContentCache } from "../chat/transcript/content/chat-content-reader.ts";
 import { messagesEqual } from "../chat/transcript/projection/messages-equal.ts";
@@ -44,6 +48,7 @@ import {
 } from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
+import { createWorkerTranscriptActions } from "./worker-transcript-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
 import { isWorkerStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { MESSAGE_ROLE, SESSION_STATUS, WORKER_STATUS } from "../api/vocab.generated.ts";
@@ -73,6 +78,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   findings: unloaded(),
   gitStatus: unloaded(),
   gitWorktreeTargets: {},
+  gitWorktreeTargetVersions: {},
   gitWorktreeEpoch: 0,
   sidecarStatus: "connecting",
   isLoading: false,
@@ -81,6 +87,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   approvalsRevision: 0,
   modelPolicyRevision: 0,
   projectTrustRevision: 0,
+  reviewSettingsRevision: 0,
 };
 
 function replaceTranscriptMessages(
@@ -178,13 +185,6 @@ export function createAppStore(
     scanListeners.add(receive);
     return () => { scanListeners.delete(receive); };
   };
-  const workerRetention = new WorkerTranscriptRetention();
-  const trimWorkerTranscripts = (childSessionId: string) => {
-    const evicted = workerRetention.evictions(state.workerTranscripts, childSessionId);
-    if (evicted.length) setState((draft) => {
-      for (const id of evicted) delete draft.workerTranscripts[id];
-    });
-  };
   const observedRevisions = new TranscriptObservedRevisions();
   const llmCallOrder = createLlmCallOrderTracker();
   const residencyPolicy = (sessionId: string | undefined) => {
@@ -196,16 +196,17 @@ export function createAppStore(
     ...createSessionActivityActions(state, setState, llmCallOrder, activityTracker),
     ...createSessionCoordinationActions(state, setState),
     ...createGitCacheActions(setState),
+    ...createWorkerTranscriptActions(state, setState),
     setSidecarStatus(status) {
       setState((draft) => { draft.sidecarStatus = status; });
     },
     setLoading(isLoading) {
       setState((draft) => { draft.isLoading = isLoading; });
     },
-    installSessionBootstrap(bootstrap, sessionOverride) {
+    installSessionBootstrap(bootstrap, sessionOverride, continuationFetch) {
       const session = sessionOverride ?? bootstrap.session;
       const sid = session.id.trim();
-      for (const continuation of bootstrap.continuations ?? []) applyActionContinuation(session.project_id, continuation);
+      applyBootstrapContinuations(session.project_id, bootstrap.continuations ?? [], continuationFetch);
       if (bootstrap.continuation_notice) applyContinuationNotice(session.project_id, bootstrap.continuation_notice);
       settleSessionModeIntent(actions, session);
       const queue = rememberQueueDraft(sid, bootstrap.queue);
@@ -264,70 +265,6 @@ export function createAppStore(
         dropWorkerTranscripts(draft.workerTranscripts, existingSlice, workers);
       });
       return applied;
-    },
-    applyWorkerTranscriptRows(childSessionId, rows) {
-      if (!childSessionId || rows.length === 0) return;
-      setState((draft) => {
-        const cache = draft.workerTranscripts;
-        const entry = cache[childSessionId];
-        if (!entry) {
-          let window = emptyTranscriptWindow();
-          for (const row of rows) window = appendToTail(window, row);
-          cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
-          return;
-        }
-        const positions = new Map(entry.rows.map((row, index) => [row.id, index]));
-        let window = entry.window;
-        let appended = false;
-        for (const row of rows) {
-          const id = row.id?.trim();
-          if (!id) continue;
-          const index = positions.get(id);
-          if (index !== undefined) {
-            const existing = entry.rows[index]!;
-            if (latestMessageSnapshot(existing, row) === existing) continue;
-            if (messageLiveFieldsEqual(existing, row)) continue;
-            patchRowInWindow(window, row);
-            entry.rows[index] = row;
-            continue;
-          }
-          // Nonresident history stays durable until a page brings it back.
-          if (window.hasMoreAfter || precedesLiveTail(window, row)) continue;
-          window = appendToTail(window, row);
-          appended = true;
-        }
-        if (!appended) return;
-        entry.window = window;
-        entry.rows = materializeTranscriptWindow(window);
-      });
-      trimWorkerTranscripts(childSessionId);
-    },
-    installWorkerTranscriptTail(childSessionId, page) {
-      // An empty page leaves the run eligible for another hydration.
-      if (!childSessionId || (page.messages?.length ?? 0) === 0) return;
-      setState((draft) => {
-        const cache = draft.workerTranscripts;
-        const window = refreshTailWindow(cache[childSessionId]?.window ?? emptyTranscriptWindow(), transcriptWindowPage(page));
-        cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: true };
-      });
-      trimWorkerTranscripts(childSessionId);
-    },
-    loadWorkerTranscriptPage(childSessionId, request, page) {
-      let applied = false;
-      setState((draft) => {
-        const cache = draft.workerTranscripts;
-        const entry = cache[childSessionId];
-        const window = entry && applyTranscriptPage(entry.window, request, transcriptWindowPage(page));
-        if (!entry || !window) return;
-        entry.window = window;
-        entry.rows = materializeTranscriptWindow(window);
-        applied = true;
-      });
-      if (applied) trimWorkerTranscripts(childSessionId);
-      return applied;
-    },
-    retainWorkerTranscript(childSessionId) {
-      return workerRetention.retain(childSessionId);
     },
     invalidateSessionViewRequests() {
       freshQueueSessions.clear();
@@ -682,6 +619,9 @@ export function createAppStore(
     bumpProjectTrustRevision() {
       setState((draft) => { draft.projectTrustRevision++; });
     },
+    bumpReviewSettingsRevision() {
+      setState((draft) => { draft.reviewSettingsRevision++; });
+    },
     setCoordinatorRunContext(sessionId, epoch, ctx) {
       setState((draft) => {
         if (draft.currentSession?.id?.trim() !== sessionId.trim() || draft.sessionViewEpoch !== epoch) return;
@@ -752,10 +692,10 @@ export function createAppStore(
         }
       });
     },
-    updateWorker(event) {
+    updateWorker(event, opts) {
       const taskId = event.worker_id?.trim();
       if (!taskId) return;
-      if (isWorkerStatusTerminal(event.status)) {
+      if (opts?.notifyRoundCompleted !== false && isWorkerStatusTerminal(event.status)) {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;
@@ -868,52 +808,53 @@ export function createAppStore(
         );
       }
     },
-    addCodeScan(event) {
+    addCodeScan(event, opts) {
       // Identical summaries can announce newly committed finding history.
       const occurrence = { ...event };
       setState((draft) => { draft.latestCodeScan = occurrence; });
-      for (const receive of scanListeners) receive(occurrence);
+      if (opts?.notifyListeners !== false) {
+        for (const receive of scanListeners) receive(occurrence);
+      }
     },
     clearLatestCodeScan() {
       setState((draft) => { delete draft.latestCodeScan; });
     },
     restoreSessionChatSnapshot(snapshot) {
-      settleSessionModeIntent(actions, snapshot.session);
       const sessionId = snapshot.scope.sessionId.trim();
       const transcript = copyTranscriptWindow(snapshot.transcript);
       const messages = materializeTranscriptWindow(transcript);
-      markTranscriptSessionHydrated(sessionId);
-      noteVisualArtifactIntroBaseline(messages);
-      setState((draft) => {
-        draft.currentSession = replaceSessionWithMode(draft.currentSession, snapshot.session);
-        if (snapshot.queueDraft) {
-          draft.queueDraft = rememberQueueDraft(sessionId, snapshot.queueDraft, false);
-        } else {
-          draft.queueDraft = queueDrafts.get(sessionId);
+      const transcriptToolCallRows = indexTranscriptToolCallRows(messages);
+      const turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
+      const turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
+      const workflowRuns = snapshot.workflowRuns.slice();
+      const workflowCatalog = snapshot.workflowCatalog.slice();
+      const blueprints = snapshot.blueprints.slice();
+      const pendingCheckpoints = snapshot.pendingCheckpoints.slice();
+      const workers = snapshot.workers.slice();
+      const droppedWorkerTranscriptKeys: string[] = [];
+      for (const worker of workers) {
+        const key = workerTranscriptKey(worker);
+        if (worker.parent_session_id?.trim() === sessionId && key) {
+          droppedWorkerTranscriptKeys.push(key);
         }
-        draft.transcript = transcript;
-        replaceTranscriptMessages(draft, messages);
-        draft.transcriptSessionId = sessionId;
-        draft.transcriptWatermark = snapshot.transcriptWatermark;
-        draft.turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
-        draft.turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
-        draft.activeWorkflowRun = snapshot.activeWorkflowRun;
-        draft.workflowRuns = snapshot.workflowRuns.slice();
-        draft.workflowCatalog = snapshot.workflowCatalog.slice();
-        draft.blueprints = snapshot.blueprints.slice();
-        draft.pendingCheckpoints = snapshot.pendingCheckpoints.slice();
-        // Cached snapshots do not replace live activity.
-        draft.contextUsage = undefined;
-        const rest = draft.workers.filter(
-          (w) => w.parent_session_id?.trim() !== sessionId,
-        );
-        draft.workers = [...rest, ...snapshot.workers];
-        dropWorkerTranscripts(draft.workerTranscripts, draft.workers.filter((w) => w.parent_session_id?.trim() === sessionId), []);
-        // Restored runs hydrate again; the snapshot may predate their newest rows.
-        for (const [id, entry] of Object.entries(snapshot.workerTranscripts)) {
+      }
+      const workerTranscriptEntries = Object.entries(snapshot.workerTranscripts).map(
+        ([id, entry]) => {
           const window = copyTranscriptWindow(entry.window);
-          draft.workerTranscripts[id] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
-        }
+          return [id, { window, rows: materializeTranscriptWindow(window), hydrated: false }] as const;
+        },
+      );
+      noteVisualArtifactIntroBaseline(messages);
+      settleSessionModeIntent(actions, snapshot.session);
+      markTranscriptSessionHydrated(sessionId);
+      setState((draft) => {
+        applySessionSnapshotToDraft(draft, {
+          sessionId, nextSession: replaceSessionWithMode(draft.currentSession, snapshot.session),
+          queueDraft: snapshot.queueDraft ? rememberQueueDraft(sessionId, snapshot.queueDraft, false) : queueDrafts.get(sessionId),
+          transcript, messages, transcriptToolCallRows, transcriptWatermark: snapshot.transcriptWatermark,
+          turnClocks, turnLoads, activeWorkflowRun: snapshot.activeWorkflowRun, workflowRuns, workflowCatalog,
+          blueprints, pendingCheckpoints, workers, droppedWorkerTranscriptKeys, workerTranscriptEntries,
+        });
       });
     },
   };

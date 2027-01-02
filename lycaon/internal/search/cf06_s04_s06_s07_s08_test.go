@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -581,15 +582,10 @@ func TestCF06_S07_PagesCancellationExport(t *testing.T) {
 				failed++
 				continue
 			}
-			var buf bytes.Buffer
-			if err := WriteExport(&buf, ExportFormatJSONL, out.Result.Hits, out.Truncated); err != nil {
-				failed++
-				continue
-			}
-			if len(out.Result.Hits) != len(res.Hits) {
+			if err := cf06CheckExport(out, res.Hits); err != nil {
 				failed++
 				if firstFailure == "" {
-					firstFailure = fmt.Sprintf("instance %d export len=%d != search len=%d", i, len(out.Result.Hits), len(res.Hits))
+					firstFailure = fmt.Sprintf("instance %d %v", i, err)
 				}
 				continue
 			}
@@ -606,6 +602,51 @@ func TestCF06_S07_PagesCancellationExport(t *testing.T) {
 	if failed > 0 {
 		t.Fatalf("S07 pages/cancel/export failed %d/%d instances; first: %s", failed, totalInstances, firstFailure)
 	}
+}
+
+// cf06CheckExport wants the export to hold each shown row once and nothing else.
+func cf06CheckExport(out *ExportOutcome, shown []Hit) error {
+	var buf bytes.Buffer
+	if err := WriteExport(&buf, ExportFormatJSONL, out.Result.Hits, out.Truncated); err != nil {
+		return fmt.Errorf("write export: %w", err)
+	}
+	if len(out.Result.Hits) != len(shown) {
+		return fmt.Errorf("export len=%d != search len=%d", len(out.Result.Hits), len(shown))
+	}
+	wantKeys := make(map[string]int, len(shown))
+	for _, h := range shown {
+		wantKeys[h.ID+"|"+h.Path+"|"+fmt.Sprint(h.Line)]++
+	}
+	seenKeys := make(map[string]int, len(shown))
+	exported := 0
+	for _, rawLine := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if strings.TrimSpace(rawLine) == "" {
+			continue
+		}
+		var row map[string]any
+		if err := json.Unmarshal([]byte(rawLine), &row); err != nil {
+			return fmt.Errorf("invalid export JSONL: %w", err)
+		}
+		if _, isMeta := row["_export_meta"]; isMeta {
+			continue
+		}
+		exported++
+		idStr, _ := row["hit_id"].(string)
+		pathStr, _ := row["path"].(string)
+		lineNum := 0
+		if f, ok := row["line"].(float64); ok {
+			lineNum = int(f)
+		}
+		key := idStr + "|" + pathStr + "|" + fmt.Sprint(lineNum)
+		seenKeys[key]++
+		if seenKeys[key] > wantKeys[key] {
+			return fmt.Errorf("duplicate or unexpected export row %q", key)
+		}
+	}
+	if exported != len(shown) {
+		return fmt.Errorf("exported JSONL rows=%d != search len=%d", exported, len(shown))
+	}
+	return nil
 }
 
 func assertCF06SearchPagesEdges(t *testing.T, svc *Service, dirA, dirB string, edgePassed *int) {

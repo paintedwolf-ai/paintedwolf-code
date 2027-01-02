@@ -1,8 +1,12 @@
 """Actual installed desktop interactions; missing drivers remain unverified."""
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timezone
+import getpass
 from pathlib import Path
 import json
+import os
 import re
 
 from ..native_package_records import CandidateSelection
@@ -30,7 +34,7 @@ from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_cas
 from .desktop_ui import interactive_window
 from .x11.geometry_recovery import execute_geometry_recovery
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
-from .records import CaseUnavailable, FirstLaunch, Installation, Journal, retain
+from .records import CaseUnavailable, FirstLaunch, Installation, journal_document, retain
 
 
 def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *, first_launch=False) -> dict:
@@ -57,8 +61,7 @@ def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *
             if path.stat().st_size > 1 << 20:
                 raise ValueError("installation journal exceeds its bound")
             journal = json.loads(path.read_text())
-    expected = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
-                       capability="installation", case=phase, status=row["status"], observations=row["observations"])
+    expected = journal_document(binding, "installation", phase, row["status"], row["observations"])
     if journal != expected or type(journal["format_version"]) is not int or not isinstance(row["observations"], dict):
         raise ValueError("installation journal differs from its actual retained operation")
     return row
@@ -78,16 +81,149 @@ def installation_transaction(binding: dict, root: Path) -> list[dict] | None:
     return row["evidence"]
 
 
+NIXOS_SYSTEM_COMMAND = Path("/run/current-system/sw/bin/painted-wolf-code")
+NIXOS_PER_USER_PROFILES = Path("/etc/profiles/per-user")
+
+
+class ExistingProfilePrecludesFirstLaunch(CaseUnavailable):
+    """A pre-existing profile means this guest cannot prove a first launch."""
+
+
+def observe_profile_paths() -> dict:
+    observed_at = datetime.now(timezone.utc).isoformat()
+    profile_path = Path.home() / ".config/paintedwolf"
+    webview_path = Path.home() / ".local/share/dev.paintedwolf.code"
+    return {
+        "observed_at": observed_at,
+        "profile": {"path": str(profile_path), "absent": not os.path.lexists(profile_path)},
+        "webview_profile": {"path": str(webview_path), "absent": not os.path.lexists(webview_path)},
+    }
+
+
+def _nix_installed_command_paths(installation: str) -> tuple[Path, ...]:
+    if installation == "nixos-system":
+        return (NIXOS_SYSTEM_COMMAND,)
+    if installation == "nix-profile":
+        return (
+            Path.home() / ".nix-profile/bin/painted-wolf-code",
+            Path.home() / ".local/state/nix/profile/bin/painted-wolf-code",
+        )
+    if installation == "home-manager":
+        user = os.environ.get("USER") or getpass.getuser()
+        return (
+            Path.home() / ".local/state/nix/profiles/home-manager/home-path/bin/painted-wolf-code",
+            Path.home() / ".nix-profile/bin/painted-wolf-code",
+            NIXOS_PER_USER_PROFILES / user / "bin/painted-wolf-code",
+        )
+    return ()
+
+
+def _observe_nix_installation(installation: str, expected_launcher: str) -> dict:
+    candidates = _nix_installed_command_paths(installation)
+    if candidates:
+        observed_at = datetime.now(timezone.utc).isoformat()
+        command_path = next((path for path in candidates if os.path.lexists(path)), None)
+        if command_path is None:
+            checked = ", ".join(str(path) for path in candidates)
+            raise ValueError(
+                f"installed Nix command for {installation} is missing (checked {checked})"
+            )
+        try:
+            resolved = command_path.resolve(strict=True)
+        except OSError as error:
+            raise ValueError(
+                f"installed Nix command {command_path} for {installation} is missing"
+            ) from error
+        if str(resolved) != expected_launcher:
+            raise ValueError(
+                f"installed Nix command {command_path} for {installation} resolves to {resolved}, "
+                f"not selected artifact launcher {expected_launcher}"
+            )
+        return {
+            "installation": installation,
+            "invocation_act": "installed-command-link",
+            "command_path": str(command_path),
+            "resolved_path": str(resolved),
+            "observed_at": observed_at,
+        }
+    if installation in {"nix-package", "nix-run"}:
+        return {
+            "installation": installation,
+            "invocation_act": "direct-store-package-launcher",
+            "launcher_path": expected_launcher,
+        }
+    raise ValueError(f"unsupported Nix installation kind {installation!r}")
+
+
+def _nix_fresh_start_binding(binding: dict, *, observe_host: bool = False) -> dict | None:
+    artifact = binding.get("artifact")
+    if not isinstance(artifact, dict):
+        return None
+    identity = artifact.get("identity")
+    if not isinstance(identity, dict) or identity.get("kind") != "nix-closure":
+        return None
+    installation = artifact.get("installation")
+    if installation in package_extensions():
+        raise ValueError("native package artifact cannot use Nix fresh-start proof")
+    store_path = identity.get("store_path")
+    sha256_hex = identity.get("sha256")
+    if (not isinstance(store_path, str) or not store_path.startswith("/nix/store/")
+            or not isinstance(sha256_hex, str) or re.fullmatch(r"[a-f0-9]{64}", sha256_hex) is None):
+        raise ValueError("Nix fresh start requires an exact /nix/store artifact path and sha256")
+    expected_nar_hash = "sha256-" + base64.b64encode(bytes.fromhex(sha256_hex)).decode()
+    expected_install_root = str(Path(store_path) / "lib/painted-wolf-code")
+    expected_launcher = str(Path(store_path) / "bin/painted-wolf-code")
+    payload = binding.get("payload")
+    launcher = binding.get("launcher")
+    if (not isinstance(payload, dict) or payload.get("status") != "passed"
+            or payload.get("content_verified") is not True
+            or payload.get("store_path") != store_path
+            or payload.get("nar_hash") != expected_nar_hash
+            or binding.get("install_root") != expected_install_root
+            or not isinstance(launcher, dict) or launcher.get("path") != expected_launcher):
+        raise ValueError("first Nix launch store path or NAR hash differs from the selected artifact")
+    selected_identity = {
+        "installation": installation,
+        "store_path": store_path,
+        "nar_hash": expected_nar_hash,
+        "launcher_path": expected_launcher,
+    }
+    if not observe_host:
+        return {"selected_artifact_identity": selected_identity}
+    installation_observation = _observe_nix_installation(installation, expected_launcher)
+    profile_observation = observe_profile_paths()
+    if not profile_observation["profile"]["absent"] or not profile_observation["webview_profile"]["absent"]:
+        raise ExistingProfilePrecludesFirstLaunch(
+            "first Nix launch requires absent product and webview profiles before startup"
+        )
+    return {
+        "selected_artifact_identity": selected_identity,
+        "nix_installation_observation": installation_observation,
+        "profile_observation": profile_observation,
+    }
+
+
 def prepare_first_launch(binding: dict, root: Path) -> dict:
-    installation = installation_transaction(binding, root)
-    if installation is None:
-        raise ValueError("first postinstallation launch requires its actual fresh installation")
     nonce = binding.get("execution_nonce")
     if not isinstance(nonce, str) or re.fullmatch(r"[a-f0-9]{32}", nonce) is None:
         raise ValueError("first postinstallation launch requires the fresh controller nonce")
-    return observe_startup(binding, root, "first-launch-transaction",
-        {"execution_nonce": nonce, "profile_absent_before": True, "webview_profile_absent_before": True,
-         "preinstallation_evidence": installation})
+    installation = installation_transaction(binding, root)
+    nix_proof = None
+    if installation is None:
+        nix_proof = _nix_fresh_start_binding(binding, observe_host=True)
+        if nix_proof is None:
+            raise ValueError("first postinstallation launch requires its actual fresh installation")
+    observations = {
+        "execution_nonce": nonce,
+        "profile_absent_before": True,
+        "webview_profile_absent_before": True,
+        "preinstallation_evidence": installation,
+    }
+    if nix_proof is not None:
+        observations["profile_absent_before"] = nix_proof["profile_observation"]["profile"]["absent"]
+        observations["webview_profile_absent_before"] = nix_proof["profile_observation"]["webview_profile"]["absent"]
+        observations.update(nix_proof)
+    return observe_startup(binding, root, "first-launch-transaction", observations)
 
 
 def observe_startup(binding: dict, root: Path, phase: str, observations: dict) -> dict:
@@ -168,11 +304,13 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
     transaction = installation_transaction(binding, root)
-    if transaction is not None:
+    nix_proof = _nix_fresh_start_binding(binding) if transaction is None else None
+    if transaction is not None or nix_proof is not None:
         first = binding.get("first_launch_transaction")
         if first is None:
             return retain(binding, capability, case, root, "unverified",
-                          {"reason": "fresh-first-postinstallation-launch-not-observed"})
+                          {"reason": binding.get("first_launch_unavailable_reason")
+                           or "fresh-first-postinstallation-launch-not-observed"})
         first = observed_journal(binding, root, first, "first-launch-transaction", first_launch=True)
         observations = first["observations"]
         if (observations.get("execution_nonce") != binding["execution_nonce"]
@@ -180,6 +318,23 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                 or observations.get("webview_profile_absent_before") is not True
                 or observations.get("preinstallation_evidence") != transaction):
             raise ValueError("first launch journal differs from the fresh preinstallation request")
+        if nix_proof is not None:
+            selected = nix_proof["selected_artifact_identity"]
+            prof_obs = observations.get("profile_observation")
+            inst_obs = observations.get("nix_installation_observation")
+            if (observations.get("selected_artifact_identity") != selected
+                    or not isinstance(prof_obs, dict)
+                    or not isinstance(prof_obs.get("observed_at"), str) or not prof_obs["observed_at"]
+                    or prof_obs.get("profile", {}).get("absent") is not True
+                    or prof_obs.get("webview_profile", {}).get("absent") is not True
+                    or not isinstance(inst_obs, dict)
+                    or inst_obs.get("installation") != selected["installation"]):
+                raise ValueError("first Nix launch journal differs from the selected artifact or observed host state")
+            if _nix_installed_command_paths(selected["installation"]) and (
+                inst_obs.get("invocation_act") != "installed-command-link"
+                or inst_obs.get("resolved_path") != selected["launcher_path"]
+            ):
+                raise ValueError("first Nix launch journal omitted verified installed command resolution")
         interactive = observations.get("interactive_window", {})
         if first["status"] == "passed" and (observations.get("engine_health") != 200
                 or not isinstance(interactive, dict) or interactive.get("visible") is not True
@@ -190,7 +345,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             raise ValueError("first launch journal omitted its actual interaction and capture witnesses")
         result = retain(binding, capability, case, root, first["status"],
                         {"first_postinstallation_launch": observations})
-        result["evidence"].extend(transaction + first["evidence"])
+        if transaction is not None:
+            result["evidence"].extend(transaction)
+        result["evidence"].extend(first["evidence"])
         return result
     app = InstalledApp(binding)
     try:
@@ -301,14 +458,17 @@ def diagnostic_main(arguments: list[str]) -> int:
         status = first['status'] if first else transaction['status']
         cases = []
         if first is not None and first['status'] == 'passed':
+            from ..campaign.execution import CaseTimeBudgetExceeded, retain_case_timeout, retain_preserving_partial
             binding['first_launch_transaction'] = first
             for capability, case in [('vault', 'wrong-launcher-and-memory'), ('session', 'inhibitor-lifetime'),
                                      ('conversation', 'provider-onboarding'), ('files', 'edit-search-review')]:
                 try:
                     observed = execute_case(binding, capability, case, retained)
+                except CaseTimeBudgetExceeded as error:
+                    observed = retain_case_timeout(binding, capability, case, retained, error)
                 except (OSError, ValueError, TypeError) as error:
                     outcome = 'unverified' if isinstance(error, CaseUnavailable) else 'failed'
-                    observed = retain(binding, capability, case, retained, outcome,
+                    observed = retain_preserving_partial(binding, capability, case, retained, outcome,
                         {'reason': str(error), **getattr(error, 'observations', {})}, getattr(error, 'streams', None))
                 cases.append({'capability': capability, **observed})
             if any(case['status'] == 'failed' for case in cases):

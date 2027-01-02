@@ -152,6 +152,32 @@ def wait_for_health(base_url: str, timeout_s: float = 45.0) -> None:
     raise RuntimeError(f"pw sidecar did not become healthy at {base_url} within {timeout_s}s")
 
 
+def load_expected_repos() -> list[list[str]]:
+    """Load expected repository rows from bench/fixtures/repos.yaml."""
+    repos_yaml = Path(__file__).resolve().parents[1] / "bench" / "fixtures" / "repos.yaml"
+    text = repos_yaml.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore
+        data = yaml.safe_load(text)
+        repos = data["repos"]
+        return [
+            [str(r["name"]), str(r["language"]), str(r["split"]), str(r["spdx"]), str(r["commit"])]
+            for r in repos
+        ]
+    except ImportError:
+        import re
+        rows = []
+        pattern = re.compile(
+            r"name:\s*([^,\s]+).*?commit:\s*([^,\s]+).*?spdx:\s*([^,]+?)\s*,\s*language:\s*([^,\s]+).*?split:\s*([^,\s}]+)"
+        )
+        for m in pattern.finditer(text):
+            name, commit, spdx, language, split = m.groups()
+            rows.append([name, language, split, spdx.strip(), commit])
+        if not rows:
+            raise AssertionError(f"failed to parse expected repos from {repos_yaml}")
+        return rows
+
+
 def verify_workbook_independent(xlsx_path: Path) -> dict:
     """Independently read and verify repositories.xlsx using stdlib zipfile + XML."""
     if not xlsx_path.exists():
@@ -192,9 +218,18 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
             freeze_cell = pane.attrib.get("topLeftCell") if pane is not None else None
             ysplit = pane.attrib.get("ySplit") if pane is not None else None
 
+            def _col_index(cell_ref: str) -> int:
+                col = 0
+                for ch in cell_ref:
+                    if ch.isalpha():
+                        col = col * 26 + (ord(ch.upper()) - ord("A") + 1)
+                    else:
+                        break
+                return col - 1
+
             rows = []
             for row_el in sh_xml.findall(".//m:sheetData/m:row", ns):
-                vals = []
+                vals: list[str] = []
                 for c in row_el.findall("m:c", ns):
                     t_attr = c.attrib.get("t", "")
                     if t_attr == "inlineStr":
@@ -206,7 +241,16 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
                             val = shared_strings[int(raw_v)]
                         else:
                             val = raw_v
-                    vals.append(val)
+                    ref = c.attrib.get("r", "")
+                    if ref:
+                        idx = _col_index(ref)
+                        if idx < 0:
+                            raise AssertionError(f"invalid cell address {ref!r} in sheet {name}")
+                        while len(vals) <= idx:
+                            vals.append("")
+                        vals[idx] = val
+                    else:
+                        vals.append(val)
                 rows.append(vals)
 
             sheet_details[name] = {
@@ -220,19 +264,40 @@ def verify_workbook_independent(xlsx_path: Path) -> dict:
     if sheets != ["repositories", "counts_by_split_language"]:
         raise AssertionError(f"unexpected sheet names: {sheets}")
 
+    expected_rows = load_expected_repos()
     r1 = sheet_details["repositories"]
-    if r1["row_count"] != 17:
-        raise AssertionError(f"expected 17 rows in repositories sheet (header+16), got {r1['row_count']}")
+    if r1["row_count"] != len(expected_rows) + 1:
+        raise AssertionError(
+            f"expected {len(expected_rows) + 1} rows in repositories sheet (header+{len(expected_rows)}), got {r1['row_count']}"
+        )
     if r1["header"] != ["name", "language", "split", "license", "pinned_commit"]:
         raise AssertionError(f"unexpected repositories header: {r1['header']}")
+    if r1["rows"][1:] != expected_rows:
+        raise AssertionError(f"repositories sheet rows do not match repos.yaml: got {r1['rows'][1:]!r}")
     if r1["freeze_top_left"] != "A2" or r1["freeze_ysplit"] != "1":
         raise AssertionError(f"unexpected repositories freeze panes: {r1['freeze_top_left']} / {r1['freeze_ysplit']}")
 
     r2 = sheet_details["counts_by_split_language"]
     if r2["freeze_top_left"] != "A2" or r2["freeze_ysplit"] != "1":
         raise AssertionError(f"unexpected counts_by_split_language freeze panes: {r2['freeze_top_left']} / {r2['freeze_ysplit']}")
+    if r2["header"] != ["split", "language", "count"]:
+        raise AssertionError(f"unexpected counts_by_split_language header: {r2['header']}")
+    expected_pair_counts: dict[tuple[str, str], int] = {}
+    expected_split_totals: dict[str, int] = {}
+    for _name, language, split, _lic, _commit in expected_rows:
+        expected_pair_counts[(split, language)] = expected_pair_counts.get((split, language), 0) + 1
+        expected_split_totals[split] = expected_split_totals.get(split, 0) + 1
+    actual_pair_counts = {
+        (row[0], row[1]): int(row[2])
+        for row in r2["rows"][1:]
+        if len(row) == 3 and row[0] and row[1] and row[2]
+    }
+    if actual_pair_counts != expected_pair_counts:
+        raise AssertionError(
+            f"unexpected split/language counts in counts_by_split_language: {actual_pair_counts} != {expected_pair_counts}"
+        )
     split_totals = {row[0]: int(row[1]) for row in r2["rows"] if len(row) == 2 and row[0] in ("train", "holdout")}
-    if split_totals != {"train": 13, "holdout": 3}:
+    if split_totals != expected_split_totals:
         raise AssertionError(f"unexpected split totals in counts_by_split_language: {split_totals}")
 
     return {
@@ -368,17 +433,23 @@ def main():
                     cid = ck.get("id")
                     st = ck.get("status")
                     if cid and st in CHECKPOINT_PENDING_STATUSES and cid not in approved_ids:
-                        payload = {"kind": ck.get("kind", "tool_approval"), "action": "approve"}
-                        opts = (ck.get("plan") or {}).get("options") or ck.get("options") or []
+                        kind = ck.get("kind", "tool_approval")
+                        payload = {"kind": kind, "action": "approve"}
+                        tool_approval = ck.get("tool_approval") if isinstance(ck.get("tool_approval"), dict) else {}
+                        plan = tool_approval.get("plan") if isinstance(tool_approval.get("plan"), dict) else {}
+                        opts = plan.get("options") if isinstance(plan.get("options"), list) else []
                         for opt in opts:
-                            if isinstance(opt, dict) and opt.get("action") == "approve" and opt.get("id"):
+                            if (
+                                isinstance(opt, dict)
+                                and opt.get("decision_action") == "approve"
+                                and opt.get("id")
+                            ):
                                 payload["option_id"] = opt["id"]
                                 break
-                        try:
-                            client.req("POST", f"/v1/sessions/{sess_id}/checkpoints/{cid}", payload)
-                            approved_ids.add(cid)
-                        except Exception:
-                            pass
+                        if kind == "tool_approval" and not payload.get("option_id"):
+                            raise RuntimeError(f"pending tool_approval checkpoint {cid} has no approve option_id")
+                        client.req("POST", f"/v1/sessions/{sess_id}/checkpoints/{cid}", payload)
+                        approved_ids.add(cid)
 
                 # The workbook workflow can remain active after Python settles.
                 if tool_result_file.is_file() and not pending:

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -531,5 +532,83 @@ func TestBriefingReasoningExcerptAndPurposeManifestForSignedSummary(t *testing.T
 	doneEmpty := receive(t, logEmpty.seen)
 	if doneEmpty.Status != StatusComplete || doneEmpty.Sections[0].Result == nil || !slices.Equal(doneEmpty.Sections[0].Result.Quality, []string{QualityReasoningUnavailable}) {
 		t.Fatalf("purpose result without text = %+v, want [%s]", doneEmpty.Sections[0].Result, QualityReasoningUnavailable)
+	}
+}
+
+type barrierStartStore struct {
+	*memStore
+	firstStarted chan struct{}
+	secondDone   chan struct{}
+	holdOnce     sync.Once
+	starts       atomic.Int64
+	fails        atomic.Int64
+}
+
+func (s *barrierStartStore) StartAttempt(ctx context.Context, request Request, epoch int64, hashes []SectionHash) (Attempt, error) {
+	att, err := s.memStore.StartAttempt(ctx, request, epoch, hashes)
+	if err == nil && !att.Joined {
+		s.starts.Add(1)
+		s.holdOnce.Do(func() {
+			close(s.firstStarted)
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-s.secondDone:
+			case <-timer.C:
+			}
+		})
+	}
+	return att, err
+}
+
+func (s *barrierStartStore) FailAttempt(ctx context.Context, request Request, attempt string, failure Failure) (Settled, error) {
+	s.fails.Add(1)
+	return s.memStore.FailAttempt(ctx, request, attempt, failure)
+}
+
+func TestEngineConcurrentIdenticalRequestsDoNotInterruptEachOther(t *testing.T) {
+	store := &barrierStartStore{
+		memStore:     newMemStore(),
+		firstStarted: make(chan struct{}),
+		secondDone:   make(chan struct{}),
+	}
+	gen := &countingGenerator{text: "ok", release: make(chan struct{})}
+	log := &snapshotLog{seen: make(chan Snapshot, 16)}
+	sched := NewScheduler(context.Background())
+	t.Cleanup(func() { sched.Stop(); sched.Wait(context.Background()) })
+	engine := NewEngine(sched, store, gen, log, slog.New(slog.DiscardHandler))
+	req := request("same-target", false, purposeSection("prompt", Generated))
+
+	var snap1, snap2 Snapshot
+	var err1, err2 error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		snap1, err1 = engine.Request(t.Context(), req)
+	}()
+	go func() {
+		defer wg.Done()
+		defer close(store.secondDone)
+		<-store.firstStarted
+		snap2, err2 = engine.Request(t.Context(), req)
+	}()
+	wg.Wait()
+	close(gen.release)
+
+	testutil.FailErr(t, "request 1", err1)
+	testutil.FailErr(t, "request 2", err2)
+	done := receive(t, log.seen)
+	if done.Status != StatusComplete {
+		t.Fatalf("settled snapshot status = %s, want %s", done.Status, StatusComplete)
+	}
+	sched.Stop()
+	sched.Wait(context.Background())
+
+	if store.starts.Load() != 1 || store.fails.Load() != 0 {
+		t.Fatalf("starts=%d fails=%d, want 1 start and 0 interruptions", store.starts.Load(), store.fails.Load())
+	}
+	if snap1.AttemptID == "" || snap1.AttemptID != snap2.AttemptID {
+		t.Fatalf("attempts diverged: %q vs %q", snap1.AttemptID, snap2.AttemptID)
 	}
 }

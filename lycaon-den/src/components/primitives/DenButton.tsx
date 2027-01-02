@@ -1,17 +1,14 @@
 import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { cn } from "../../shared/cn.ts";
+import {
+  BUTTON_VARIANT_CLASS,
+  PRIMARY_COMPACT_BUTTON_CLASS,
+  type DenButtonVariant,
+} from "../../shared/tw-merge.ts";
 import { nativeControlAttributes, type WithBooleanAria } from "./native-control-attributes.ts";
 
-export type DenButtonVariant =
-  | "primary"
-  | "secondary"
-  | "ghost"
-  | "danger"
-  | "link"
-  | "icon"
-  /** Emphasized approval rejection. */
-  | "no";
+export type { DenButtonVariant };
 
 type NativeButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement>;
 
@@ -22,20 +19,10 @@ type Props = {
   classList?: Record<string, boolean | undefined>;
 } & Omit<WithBooleanAria<NativeButtonProps>, "class">;
 
-const VARIANT_CLASS: Record<DenButtonVariant, string> = {
-  primary: "btn-primary",
-  secondary: "btn-secondary",
-  ghost: "btn-ghost",
-  danger: "btn-danger",
-  link: "btn-link",
-  icon: "btn-icon",
-  no: "btn-no",
-};
-
 function variantClass(variant: DenButtonVariant, compact?: boolean): string {
   return variant === "primary" && compact
-    ? "btn-primary-compact"
-    : cn(VARIANT_CLASS[variant], compact && "btn-compact");
+    ? PRIMARY_COMPACT_BUTTON_CLASS
+    : cn(BUTTON_VARIANT_CLASS[variant], compact && "btn-compact");
 }
 
 export function DenButton(props: Props) {

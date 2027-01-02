@@ -431,9 +431,10 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 // An endpoint the session may not reach ends the watch, once or repeating, and
 // the watch says which barrier it met.
 func TestAWatchSaysWhichBarrierEndedIt(t *testing.T) {
-	store, clock, _, owner := openTestWatchStore(t)
+	store, clock, database, owner := openTestWatchStore(t)
+	var allowEgress atomic.Bool
 	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
-		return false
+		return allowEgress.Load()
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	granted := Authority{LoopbackGranted: true, LoopbackPorts: []uint16{8080}}
@@ -447,25 +448,78 @@ func TestAWatchSaysWhichBarrierEndedIt(t *testing.T) {
 	} {
 		for _, repeat := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%s/repeat=%t", tc.condition.Kind, tc.reason, repeat), func(t *testing.T) {
+				allowEgress.Store(false)
 				registered, err := store.Register(t.Context(), RegisterRequest{
 					Owner: owner, Authority: granted, Repeat: repeat, Conditions: []awaitstore.Condition{tc.condition},
 				})
 				testutil.FailErr(t, "register", err)
 				clock.Advance(SamplerMinInterval)
 				testutil.FailErr(t, "probe", store.AdvanceDue(t.Context()))
-				view, err := store.Inspect(t.Context(), owner, registered.Handle)
-				testutil.FailErr(t, "inspect", err)
-				if view.State != StateTerminal || view.Outcome != OutcomeSourceLost || view.LatestMatch == nil {
-					t.Fatalf("watch = %+v, want it ended without its source", view)
+				assertEnded := func(label string, s *Store) {
+					t.Helper()
+					view, err := s.Inspect(t.Context(), owner, registered.Handle)
+					testutil.FailErr(t, label, err)
+					if view.State != StateTerminal || view.Outcome != OutcomeSourceLost || view.LatestMatch == nil {
+						t.Fatalf("%s: watch = %+v, want it ended without its source", label, view)
+					}
+					var evidence struct{ Reason string }
+					testutil.FailErr(t, "decode evidence", json.Unmarshal(view.LatestMatch.Evidence, &evidence))
+					if view.LatestMatch.Outcome != string(awaitstore.OutcomeDenied) || evidence.Reason != tc.reason {
+						t.Fatalf("%s: last match = %+v (%s), want denied for %s", label, view.LatestMatch, view.LatestMatch.Evidence, tc.reason)
+					}
 				}
-				var evidence struct{ Reason string }
-				testutil.FailErr(t, "decode evidence", json.Unmarshal(view.LatestMatch.Evidence, &evidence))
-				if view.LatestMatch.Outcome != string(awaitstore.OutcomeDenied) || evidence.Reason != tc.reason {
-					t.Fatalf("last match = %+v (%s), want denied for %s", view.LatestMatch, view.LatestMatch.Evidence, tc.reason)
-				}
+				assertEnded("before restart", store)
+				reopened := NewStore(database, clock, ProjectRootAuthority(database))
+				assertEnded("after restart", reopened)
 			})
 		}
 	}
+
+	// Controls: an allowed but silent (closed) port stays live rather than ending as
+	// source_lost, and an allowed answering endpoint satisfies the watch.
+	t.Run("silent_and_answered_controls", func(t *testing.T) {
+		allowEgress.Store(true)
+		closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+		testutil.FailErr(t, "reserve closed port", err)
+		closedPort := uint16(closedLn.Addr().(*net.TCPAddr).Port)
+		testutil.FailErr(t, "close reserved port", closedLn.Close())
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+		u, err := url.Parse(srv.URL)
+		testutil.FailErr(t, "parse test server url", err)
+		livePortNum, err := strconv.Atoi(u.Port())
+		testutil.FailErr(t, "parse test server port", err)
+		livePort := uint16(livePortNum)
+
+		ctrlAuth := Authority{LoopbackGranted: true, LoopbackPorts: []uint16{closedPort, livePort}}
+		silentWatch, err := store.Register(t.Context(), RegisterRequest{
+			Owner: owner, Authority: ctrlAuth, Repeat: true,
+			Conditions: []awaitstore.Condition{{Kind: "port_ready", Host: "127.0.0.1", Port: closedPort}},
+		})
+		testutil.FailErr(t, "register silent port watch", err)
+		answeredWatch, err := store.Register(t.Context(), RegisterRequest{
+			Owner: owner, Authority: ctrlAuth, Repeat: false,
+			Conditions: []awaitstore.Condition{{Kind: "http_ready", URL: srv.URL + "/", Method: "GET"}},
+		})
+		testutil.FailErr(t, "register answered http watch", err)
+
+		clock.Advance(SamplerMinInterval)
+		testutil.FailErr(t, "probe controls", store.AdvanceDue(t.Context()))
+
+		silentView, err := store.Inspect(t.Context(), owner, silentWatch.Handle)
+		testutil.FailErr(t, "inspect silent watch", err)
+		if silentView.State != StateLive || silentView.LatestMatch != nil {
+			t.Fatalf("silent closed port must stay live with no match, got %+v", silentView)
+		}
+		answeredView, err := store.Inspect(t.Context(), owner, answeredWatch.Handle)
+		testutil.FailErr(t, "inspect answered watch", err)
+		if answeredView.State != StateTerminal || answeredView.Outcome != OutcomeCompleted || answeredView.LatestMatch == nil || answeredView.LatestMatch.Outcome != string(awaitstore.OutcomeSatisfied) {
+			t.Fatalf("answered http endpoint = %+v, want terminal completed with satisfied match", answeredView)
+		}
+	})
 }
 
 func TestSW06SamplerFairRoundRobinAndOwnerTeardown(t *testing.T) {

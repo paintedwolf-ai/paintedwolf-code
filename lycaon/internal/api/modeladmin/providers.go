@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
-	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -113,26 +112,150 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type providerFieldError struct {
+	field  string
+	reason string
+}
+
+func (e *providerFieldError) Error() string { return e.field + " " + e.reason }
+
 // UpdateProvider merges the sent fields into an existing provider instance.
 func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
-	existing, ok := s.service.Catalog.Get(id)
-	if !ok {
-		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
-		return
-	}
 	var raw map[string]json.RawMessage
 	var req wire.UpdateProviderRequest
 	if err := httpio.DecodeJSONWithRaw(w, r, &req, &raw); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	s.writeProvider(w, r, id, existing, true, providerFields{
+	f := providerFields{
 		maxConcurrentRequests: req.MaxConcurrentRequests,
-		kind:                  existing.Kind, label: providerPatchString(req.Label), baseURL: providerPatchString(req.BaseURL), apiKeyEnv: providerPatchString(req.APIKeyEnv),
-		requiresAPIKey: req.RequiresAPIKey, secretScreenTrusted: req.SecretScreenTrusted,
-		models: req.Models, raw: raw,
+		label:                 providerPatchString(req.Label),
+		baseURL:               providerPatchString(req.BaseURL),
+		apiKeyEnv:             providerPatchString(req.APIKeyEnv),
+		requiresAPIKey:        req.RequiresAPIKey,
+		secretScreenTrusted:   req.SecretScreenTrusted,
+		models:                req.Models,
+		raw:                   raw,
+	}
+	err := s.service.UpdateProvider(r.Context(), id, func(existing llm.CatalogEntry, stored *llm.ProviderEntry) (llm.ProviderEntry, error) {
+		fields := f
+		fields.kind = existing.Kind
+		return s.buildUpdatedProviderEntry(id, existing, stored, fields)
 	})
+	if err != nil {
+		var fieldErr *providerFieldError
+		switch {
+		case errors.Is(err, llm.ErrProviderNotFound):
+			s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
+		case errors.As(err, &fieldErr):
+			s.rejectProviderField(w, fieldErr.field, fieldErr.reason)
+		default:
+			s.responses.InternalError(w, r, err)
+		}
+		return
+	}
+	s.publishProviderEvent(r.Context(), "updated", id)
+	httpio.WriteJSON(w, http.StatusOK, s.findProviderMeta(r.Context(), id))
+}
+
+func (s *Handler) buildUpdatedProviderEntry(
+	id string,
+	existing llm.CatalogEntry,
+	stored *llm.ProviderEntry,
+	f providerFields,
+) (llm.ProviderEntry, error) {
+	kind := existing.Kind
+	ship, hasShip := s.service.Catalog.ShipEntryForKind(kind)
+	endpointStyle := existing.EndpointStyle.Normalize()
+
+	baseURL := strings.TrimSpace(f.baseURL)
+	if f.reset("base_url") {
+		baseURL = ship.BaseURL
+	} else if !f.sent("base_url") {
+		baseURL = existing.BaseURL
+	}
+	if err := validateProviderBaseURL(endpointStyle, baseURL); err != nil {
+		return llm.ProviderEntry{}, &providerFieldError{field: "base_url", reason: err.Error()}
+	}
+	if err := llm.ValidateProviderProtocolBase(kind, baseURL); err != nil {
+		return llm.ProviderEntry{}, &providerFieldError{field: "base_url", reason: "does not match this provider kind's protocol"}
+	}
+	if hasShip && !llm.PlatformsSupportedHere(ship.Platforms) {
+		return llm.ProviderEntry{}, &providerFieldError{field: "kind", reason: "is not supported on this host"}
+	}
+
+	var entry llm.ProviderEntry
+	if stored != nil {
+		entry = *stored
+		entry.ID = id
+		if entry.Kind == "" {
+			entry.Kind = kind
+		}
+	} else {
+		entry = llm.ProviderEntry{ID: id, Kind: kind}
+	}
+
+	if f.reset("base_url") || f.sent("base_url") {
+		entry.BaseURL = baseURL
+	}
+
+	if f.reset("label") {
+		entry.Label = id
+	} else if f.sent("label") {
+		label := strings.TrimSpace(f.label)
+		if label == "" {
+			return llm.ProviderEntry{}, &providerFieldError{field: "label", reason: "must not be empty"}
+		}
+		if err := validateProviderDisplayLabel(label); err != nil {
+			return llm.ProviderEntry{}, &providerFieldError{field: "label", reason: err.Error()}
+		}
+		entry.Label = label
+	}
+
+	if f.reset("api_key_env") {
+		entry.APIKeyEnv = ship.APIKeyEnv
+	} else if f.sent("api_key_env") {
+		entry.APIKeyEnv = strings.TrimSpace(f.apiKeyEnv)
+	}
+
+	if f.sent("requires_api_key") {
+		entry.RequiresAPIKey = f.requiresAPIKey
+	}
+
+	if f.sent("models") {
+		models := make([]modelinfo.Entry, 0, len(f.models))
+		for _, m := range f.models {
+			modelID := strings.TrimSpace(m.ID)
+			if modelID == "" {
+				return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: "every model needs an id"}
+			}
+			var capabilities modelinfo.ModelCapabilities
+			if m.Capabilities != nil {
+				var capErr error
+				capabilities, capErr = providerCapabilitiesFromWire(*m.Capabilities)
+				if capErr != nil {
+					return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: capErr.Error()}
+				}
+			}
+			models = append(models, providerModelUpdate(m, capabilities, existing.Models))
+		}
+		entry.Models = models
+	}
+
+	if f.sent("max_concurrent_requests") {
+		if f.maxConcurrentRequests != nil && *f.maxConcurrentRequests < 1 {
+			return llm.ProviderEntry{}, &providerFieldError{field: "max_concurrent_requests", reason: "must be positive"}
+		}
+		entry.MaxConcurrentRequests = f.maxConcurrentRequests
+	}
+
+	trust, operation, err := s.providerSecretScreenTrust(entry, existing, f.sent("secret_screen_trusted"), f.secretScreenTrusted)
+	if err != nil {
+		return llm.ProviderEntry{}, err
+	}
+	entry.SecretScreenTrust, entry.SecretScreenTrustOperation = trust, operation
+	return entry, nil
 }
 
 func (s *Handler) rejectProviderField(w http.ResponseWriter, field, reason string) {
@@ -235,12 +358,6 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 		models = append([]modelinfo.Entry(nil), existing.Models...)
 	}
 	// Discovery supplies models when no override is stored.
-	var httpRetryOverride *providerretry.ProviderHTTPRetry
-	if hasExisting && existing.HTTPRetryOverride {
-		cloned := existing.HTTPRetry.Clone()
-		httpRetryOverride = &cloned
-	}
-
 	maxConcurrent := existing.MaxConcurrentRequests
 	if f.sent("max_concurrent_requests") {
 		maxConcurrent = f.maxConcurrentRequests
@@ -249,20 +366,30 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 			return
 		}
 	}
-	entry := llm.ProviderEntry{
-		MaxConcurrentRequests:       maxConcurrent,
-		ID:                          id,
-		Kind:                        kind,
-		Label:                       label,
-		BaseURL:                     baseURL,
-		EndpointStyle:               endpointStyle,
-		APIKeyEnv:                   apiKeyEnv,
-		RequiresAPIKey:              requiresAPIKey,
-		Models:                      models,
-		HTTPRetryOverride:           httpRetryOverride,
-		RejectionReasons:            existing.LocalRejectionReasons(),
-		ReasoningWire:               existing.LocalReasoningWire(),
-		AdaptiveOrchestrationEffort: existing.LocalAdaptiveOrchestrationEffort,
+	var entry llm.ProviderEntry
+	if hasExisting {
+		entry = llm.ProviderEntryOf(existing)
+		entry.ID = id
+		entry.Kind = kind
+		entry.Label = label
+		entry.BaseURL = baseURL
+		entry.EndpointStyle = endpointStyle
+		entry.APIKeyEnv = apiKeyEnv
+		entry.RequiresAPIKey = requiresAPIKey
+		entry.Models = models
+		entry.MaxConcurrentRequests = maxConcurrent
+	} else {
+		entry = llm.ProviderEntry{
+			MaxConcurrentRequests: maxConcurrent,
+			ID:                    id,
+			Kind:                  kind,
+			Label:                 label,
+			BaseURL:               baseURL,
+			EndpointStyle:         endpointStyle,
+			APIKeyEnv:             apiKeyEnv,
+			RequiresAPIKey:        requiresAPIKey,
+			Models:                models,
+		}
 	}
 	trust, operation, err := s.providerSecretScreenTrust(entry, existing, f.sent("secret_screen_trusted"), f.secretScreenTrusted)
 	if err != nil {

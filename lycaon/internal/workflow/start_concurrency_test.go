@@ -74,6 +74,7 @@ func TestTryAutoAdvanceIdempotentUnderConcurrency(t *testing.T) {
 	run, err = mgr.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "Advance research", err)
 	startPhase := run.CurrentPhase
+	startRev := run.Revision
 	if startPhase != "expand" {
 		t.Fatalf("start phase = %q want expand", startPhase)
 	}
@@ -102,21 +103,20 @@ func TestTryAutoAdvanceIdempotentUnderConcurrency(t *testing.T) {
 	close(gate)
 	wg.Wait()
 
-	// Each caller observes the starting phase or its successor.
+	// At least one caller advances the valid plan to the one allowed successor phase.
+	final, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "mgr.Store.Runs.Get failed", err)
+	if final.CurrentPhase != "approve" || final.Revision <= startRev {
+		t.Fatalf("auto-advance landed on phase=%q rev=%d, want approve after rev %d", final.CurrentPhase, final.Revision, startRev)
+	}
+	// Each caller observes only the starting phase or the one landed successor phase.
 	for i, r := range results {
-		if r == startPhase || r == "nil" {
+		if r == startPhase || r == final.CurrentPhase || r == "nil" {
 			continue
 		}
-		// Completion may make a losing caller non-runnable.
 		if len(r) >= 4 && r[:4] == "err:" {
 			t.Fatalf("goroutine %d got bare error from TryAutoAdvance: %s", i, r)
 		}
-	}
-
-	// At least one caller advances the valid plan.
-	final, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "mgr.Store.Runs.Get failed", err)
-	if final.CurrentPhase == startPhase {
-		t.Fatalf("expected at least one auto-advance to land; still on %q", startPhase)
+		t.Fatalf("goroutine %d observed unexpected phase %q, want %q or %q", i, r, startPhase, final.CurrentPhase)
 	}
 }

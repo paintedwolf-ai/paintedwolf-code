@@ -46,6 +46,29 @@ export function createSearchQueryControls(options: Options) {
   const [renameFrom, setRenameFrom] = createSignal<string | null>(
     arm?.renameFrom ?? null,
   );
+  createEffect(
+    () => ({
+      target: renameFrom(),
+      active: replaceMode(),
+      currentQuery: query(),
+      prefs: matchPrefs(),
+    }),
+    ({ target, active, currentQuery, prefs }) => {
+      if (!target) return;
+      const normalized = stripProjectScopeToken(currentQuery)
+        .replace(/(?:^|\s)kind:code(?=\s|$)/g, " ")
+        .trim();
+      if (
+        !active ||
+        normalized !== target ||
+        !prefs.wholeWord ||
+        !prefs.caseSensitive ||
+        prefs.regex
+      ) {
+        setRenameFrom(null);
+      }
+    },
+  );
   const matchOptions = () => {
     const prefs = matchPrefs();
     return {

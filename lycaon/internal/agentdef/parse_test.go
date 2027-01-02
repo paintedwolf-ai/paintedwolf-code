@@ -74,3 +74,55 @@ func TestParseIgnoresRetiredKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRejectsPaddedClosedValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		field string
+		value string
+	}{
+		{field: "topology_roles", value: " worker "},
+		{field: "dispatch_lanes", value: " read "},
+		{field: "capabilities", value: " write "},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			t.Parallel()
+			body := "id: fixture\ntool_profile: explore_readonly\n" + tc.field + ": [\"" + tc.value + "\"]\n"
+			_, err := Parse([]byte(body))
+			if err == nil {
+				t.Fatalf("Parse accepted padded %s value %q", tc.field, tc.value)
+			}
+			if !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), tc.value) {
+				t.Fatalf("error = %q, want field %q and value %q", err.Error(), tc.field, tc.value)
+			}
+		})
+	}
+}
+
+func TestLoadEffectiveClonesProfileSlices(t *testing.T) {
+	first, err := LoadEffective()
+	if err != nil {
+		t.Fatalf("LoadEffective: %v", err)
+	}
+	var targetID, origRole string
+	for i := range first {
+		if len(first[i].TopologyRoles) > 0 {
+			targetID = first[i].ID
+			origRole = first[i].TopologyRoles[0]
+			first[i].TopologyRoles[0] = "mutated"
+			break
+		}
+	}
+	if targetID == "" {
+		t.Fatal("expected at least one catalog agent with a topology role")
+	}
+	got, ok := ProfileFor(targetID)
+	if !ok || len(got.TopologyRoles) == 0 || got.TopologyRoles[0] != origRole {
+		t.Fatalf("mutating LoadEffective slice leaked into cache: got %+v, want %q", got.TopologyRoles, origRole)
+	}
+	got.TopologyRoles[0] = "mutated-again"
+	again, ok := ProfileFor(targetID)
+	if !ok || len(again.TopologyRoles) == 0 || again.TopologyRoles[0] != origRole {
+		t.Fatalf("mutating ProfileFor slice leaked into cache: got %+v, want %q", again.TopologyRoles, origRole)
+	}
+}

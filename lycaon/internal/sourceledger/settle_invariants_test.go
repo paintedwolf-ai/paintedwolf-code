@@ -494,19 +494,17 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 	if !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(roots)) {
 		t.Fatal("expected WatcherCoverageComplete to be true for watched root")
 	}
-	if got := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)); got != repochange.PlatformBarrierOrdered {
-		t.Fatalf("ChangeTokenTrusted = %v, want %v", got, repochange.PlatformBarrierOrdered)
+	if sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)) {
+		t.Fatal("ChangeTokenTrusted trusts a watch that cannot prove its delivery")
 	}
-	if !repochange.PlatformBarrierOrdered {
-		now := afterClose.CompletedAt
-		store.Inventory.inventoryNow = func() time.Time { return now }
-		if !store.Inventory.inventoryStateReusable(afterClose, roots) {
-			t.Fatal("expected bounded scheduling-hint reuse within CoverageRevalidationInterval")
-		}
-		now = afterClose.CompletedAt.Add(repochange.CoverageRevalidationInterval + time.Second)
-		if store.Inventory.inventoryStateReusable(afterClose, roots) {
-			t.Fatal("unproven platform reused inventory past CoverageRevalidationInterval")
-		}
+	now := afterClose.CompletedAt
+	store.Inventory.inventoryNow = func() time.Time { return now }
+	if !store.Inventory.inventoryStateReusable(afterClose, roots) {
+		t.Fatal("expected bounded scheduling-hint reuse within CoverageRevalidationInterval")
+	}
+	now = afterClose.CompletedAt.Add(repochange.CoverageRevalidationInterval + time.Second)
+	if store.Inventory.inventoryStateReusable(afterClose, roots) {
+		t.Fatal("an unproven watch reused inventory past CoverageRevalidationInterval")
 	}
 }
 

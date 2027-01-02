@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -41,8 +43,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason == shell.BudgetExceeded {
 		var limit *hardening.Limit
 		if errors.As(err, &limit) {
-			data["database_limit_seconds"] = int64(limit.Time / time.Second)
-			data["database_limit_instructions"] = limit.Instructions
+			limitFacts(data, limit)
+		}
+		var memory *toolcontract.ProgramMemoryLimitError
+		if errors.As(err, &memory) {
+			data["database_limit_memory_mib"] = memory.Maximum >> 20
+		}
+		if errors.Is(err, graph.ErrLimit) {
+			data["database_limit_analysis"] = true
 		}
 	}
 	code := policycode.CommandDatabaseStateUnverified
@@ -60,8 +68,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if missing, ok := shell.RecordsFilter(err); ok {
 			data["database_relation"] = string(missing.Relation)
 			data["records_required"] = missing.Column
+			if missing.WrongType {
+				data["records_wrong_type"] = true
+			}
 			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
-				data["records_example"] = r.Example()
+				if !missing.WrongType || r.RequiresColumn(missing.Column) {
+					data["records_example"] = r.Example()
+				}
 			}
 		}
 		code = policycode.CommandRecordsFilterRequired
@@ -108,6 +121,39 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// limitFacts states a bound of the host in the unit its policy text uses.
+func limitFacts(data map[string]any, limit *hardening.Limit) {
+	switch limit.Bound {
+	case hardening.BoundStatement:
+		data["database_limit_statement_kib"] = limit.Max >> 10
+	case hardening.BoundScript:
+		data["database_limit_script_kib"] = limit.Max >> 10
+	case hardening.BoundStatements:
+		data["database_limit_statements"] = limit.Max
+	case hardening.BoundRows:
+		data["database_limit_rows"] = limit.Max
+	case hardening.BoundOutput:
+		data["database_limit_output_kib"] = limit.Max >> 10
+	case hardening.BoundValue:
+		data["database_limit_value_kib"] = limit.Max >> 10
+	case hardening.BoundObjects:
+		data["database_limit_objects"] = limit.Max
+	case hardening.BoundName:
+		data["database_limit_name_bytes"] = limit.Max
+	case hardening.BoundDatabase:
+		data["database_limit_database_mib"] = limit.Max >> 20
+	case hardening.BoundSession:
+		data["database_limit_session_mib"] = limit.Max >> 20
+	case hardening.BoundDatabases:
+		data["database_limit_databases"] = limit.Max
+	case hardening.BoundLinks:
+		data["database_limit_links"] = limit.Max
+	default:
+		data["database_limit_seconds"] = int64(limit.Time / time.Second)
+		data["database_limit_instructions"] = limit.Instructions
+	}
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is

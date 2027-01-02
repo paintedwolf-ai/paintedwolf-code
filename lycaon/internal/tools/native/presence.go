@@ -81,7 +81,8 @@ func reportMutationIntent(tctx tools.ToolContext, m agentMutation, target, from 
 		return
 	}
 	preview := agentMutationPreview(tctx, m, target, from)
-	intent := agentpresence.Intent{Target: agentpresence.Target{RootID: preview.RootID, Path: filepath.ToSlash(preview.Path)}, Operation: operation, Extent: api.AgentPresenceExtentWholeFile}
+	intentTarget := agentpresence.Target{RootID: preview.RootID, Path: filepath.ToSlash(preview.Path), BranchID: string(tctx.ProjectBranch(preview.RootID))}
+	intent := agentpresence.Intent{Target: intentTarget, Operation: operation, Extent: api.AgentPresenceExtentWholeFile}
 	if operation == api.AgentIntentOperationMove {
 		intent.Path, intent.ToPath = filepath.ToSlash(preview.FromPath), filepath.ToSlash(preview.Path)
 	}

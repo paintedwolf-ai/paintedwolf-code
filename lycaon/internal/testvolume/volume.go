@@ -114,3 +114,8 @@ func sharedLifecycleFatal(t *testing.T) {
 func SweepStrays() {
 	sweepStrays()
 }
+
+// CloseShared detaches and removes shared volumes owned by the finishing process.
+func CloseShared() {
+	closeShared()
+}

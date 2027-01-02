@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"unicode/utf16"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
 // maxHeldSpanUnits bounds the text kept to check that a span still reads as the agent saw it.
@@ -55,7 +58,7 @@ func (s *Service) AnchorSpans(ctx context.Context, projectID, documentID string,
 
 // AnchorPathSpans uses the existing document head without opening a document.
 // ok is false when the path has no document.
-func (s *Service) AnchorPathSpans(ctx context.Context, projectID, rootID, path string, spans []TextSpan) (*AnchoredText, bool, error) {
+func (s *Service) AnchorPathSpans(ctx context.Context, projectID, rootID, path, branchID string, spans []TextSpan) (*AnchoredText, bool, error) {
 	if s == nil || s.store == nil || s.roots == nil {
 		return nil, false, nil
 	}
@@ -63,7 +66,11 @@ func (s *Service) AnchorPathSpans(ctx context.Context, projectID, rootID, path s
 	if err != nil {
 		return nil, false, err
 	}
-	d, err := s.store.GetByIdentity(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
+	branch := p.BranchForRoot(rootID)
+	if strings.TrimSpace(branchID) != "" {
+		branch = sourcebranch.ID(strings.TrimSpace(branchID))
+	}
+	d, err := s.store.GetByIdentity(ctx, p.ID, branch, rootID, path)
 	if errors.Is(err, ErrNotFound) {
 		return nil, false, nil
 	}
@@ -227,13 +234,9 @@ func spanOffsets(units []uint16, lines []uint32, span TextSpan) (uint32, uint32,
 
 // PathText returns the current draft of the existing document for a
 // project-tree path without opening one. ok is false when there is none.
-func (s *Service) PathText(ctx context.Context, projectID, rootID, path string) (string, bool, error) {
-	if s == nil || s.store == nil || s.roots == nil {
+func (s *Service) PathText(ctx context.Context, p *project.Project, rootID, path string) (string, bool, error) {
+	if s == nil || s.store == nil || p == nil {
 		return "", false, nil
-	}
-	p, err := s.roots.Get(ctx, projectID)
-	if err != nil {
-		return "", false, err
 	}
 	d, err := s.store.GetByIdentity(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
 	if errors.Is(err, ErrNotFound) {

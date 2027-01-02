@@ -4,8 +4,8 @@ package secretspan
 import (
 	"context"
 	"sort"
-	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -103,13 +103,7 @@ func stateOf(m secretmatch.Match) State {
 
 // truncateAtRune cuts at or below limit without splitting a rune.
 func truncateAtRune(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	for limit > 0 && !utf8.RuneStart(s[limit]) {
-		limit--
-	}
-	return s[:limit]
+	return runeclamp.CutBytes(s, limit)
 }
 
 // ClassificationRevision changes when current fixture corrections change.

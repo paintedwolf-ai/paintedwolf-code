@@ -10,7 +10,7 @@ async function saveRetainedFixture(request: APIRequestContext, source: string,
   expect(response.ok(), await response.text()).toBe(true);
   const before = await response.json() as ProjectSourceReadResponse;
   if (!before.sha256) throw new Error("Retained fixture source has no content SHA.");
-  const saved = await request.put(source, { headers: options.headers, data: {
+  const saved = await request.put(source, { headers: options.headers, params: { checkout_target: "project" }, data: {
     ...options.params, operation_id: crypto.randomUUID(), content,
     encoding: "utf-8", base_sha256: before.sha256,
   } satisfies PutProjectSourceRequest });
@@ -127,7 +127,7 @@ modelIndependentWebE2e("switching summarized historical diffs never paints the f
   let delayedRowsIntercepted = 0;
   await page.route("**/source/views/*/presentations/*/rows?*", async route => {
     delayedRowsIntercepted++;
-    // injected latency: the reader scrolls while this response is in flight
+    // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- inject route latency
     await new Promise(resolve => setTimeout(resolve, 150));
     await route.continue();
   });
@@ -270,7 +270,7 @@ modelIndependentWebE2e("switching editable Review diffs publishes only their con
   await expect(editor.locator(".cm-foldPlaceholder").first()).toBeVisible();
   await expect(editor.locator(".cm-content")).not.toContainText("unchanged review prefix");
   await page.route("**/source/comparison?*", async route => {
-    // injected latency: the reader scrolls while this response is in flight
+    // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- inject route latency
     await new Promise(resolve => setTimeout(resolve, 150));
     await route.continue();
   });

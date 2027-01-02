@@ -1,8 +1,7 @@
 import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffer-source.ts";
-import { outsideFileId } from "./outside-namespace.ts";
+import { editorDocumentAddress, outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
-import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
+import { openByCheckout, readByPath, type CheckoutWriteTarget } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -23,7 +22,7 @@ export function explicitSourceEncoding(
 
 type ByteOrder = NonNullable<ReturnType<typeof explicitSourceEncoding>>;
 type SourceBuffer = FileBufferSource & Pick<FileBuffer, "encoding" | "path" | "rootId">
-  & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "workspaceKey" | "incarnation">>;
+  & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "checkoutUnavailable" | "workspaceKey" | "incarnation">>;
 type OpeningBuffer = SourceBuffer & Partial<Pick<FileBuffer, "documentId" | "writable" | "workspaceId">>;
 
 /** Only a fresh choice overrides detection. A remembered choice applies to undecodable bytes. */
@@ -64,8 +63,7 @@ async function readSource(
     throw workerWorkspaceUnavailableError();
   }
   const isWorker = isWorkerFileBuffer(buffer);
-  const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
-  const source = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) => client.getProjectSource(projectId, path, {
+  const read = (ids?: string | readonly string[]) => client.getProjectSource(projectId, path, {
     ...(workspaceKey ? { workspaceKey, ...(incarnation ? { expectedIncarnation: incarnation } : {}) } : {}),
     rootId: rootId || undefined,
     fileId: isWorker ? undefined : outsideFileId(projectId, buffer),
@@ -73,7 +71,8 @@ async function readSource(
     ...(ids ? { worktreeId: ids } : {}),
     decodeAs: encoding,
     includeDeleted: isWorker ? false : Boolean(rootId),
-  }));
+  });
+  const source = await (isWorker ? read() : readByPath(projectId, buffer, read));
   return { source };
 }
 
@@ -100,11 +99,9 @@ async function openSourceDocument(
   projectId: string,
   request: OpenEditorDocumentRequest,
   sessionId?: string,
-  worktreeId?: string | readonly string[],
+  target?: CheckoutWriteTarget,
 ) {
-  const document = worktreeId
-    ? await client.openEditorDocument(projectId, request, sessionId, worktreeId)
-    : await client.openEditorDocument(projectId, request, sessionId);
+  const document = await client.openEditorDocument(projectId, request, sessionId, target);
   return { source: documentSource(document, !document.checkout_unavailable), document };
 }
 
@@ -142,25 +139,25 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
   if (isWorkerFileBuffer(buffer) || !buffer.rootId) return readWithEncoding(buffer.encoding, requested, sourceOnly);
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
-  const fileId = outsideFileId(projectId, buffer);
-  const worktreeId = bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const address = editorDocumentAddress(projectId, buffer);
+
   const read = async (decode_as?: "utf-16le" | "utf-16be"): Promise<OpenedFileBufferSource> => {
     const openReq = (byDocumentId: boolean): OpenEditorDocumentRequest => ({
       ...(byDocumentId && buffer.documentId ? { document_id: buffer.documentId } : {}),
-      ...(fileId ? { file_id: fileId } : { path: buffer.path, root_id: buffer.rootId }),
+      ...address,
       client_id: clientIdentity(), ...(decode_as ? { decode_as } : {}), ...(retained?.replica ? { replica: retained.replica } : {}),
     });
     try {
+      const openByPath = (req: OpenEditorDocumentRequest) =>
+        openByCheckout(projectId, buffer, address.file_id, target => openSourceDocument(client, projectId, req, sessionId, target));
       let opened: Awaited<ReturnType<typeof openSourceDocument>>;
       try {
         opened = buffer.documentId
           ? await openSourceDocument(client, projectId, openReq(true), sessionId, undefined)
-          : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-            openSourceDocument(client, projectId, openReq(true), sessionId, ids));
+          : await openByPath(openReq(true));
       } catch (inner) {
         if (buffer.documentId && inner instanceof LycaonApiError && inner.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-          opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
-            openSourceDocument(client, projectId, openReq(false), sessionId, ids));
+          opened = await openByPath(openReq(false));
         } else {
           throw inner;
         }

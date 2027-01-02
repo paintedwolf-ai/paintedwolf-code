@@ -85,9 +85,13 @@ func TestUnreadableObligationStopsTheWakeAndReportsLookupFailure(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	ctx, a := actionoutcome.Capture(cancelled, api.ContinuationActionWorkflowResume)
-	outcome, err := r.parkWorkflowObligation(ctx, "chat", nil)
+	turnCancelled := false
+	outcome, err := r.parkWorkflowObligation(ctx, "chat", func() { turnCancelled = true })
 	if err == nil || outcome != workflow.WakeOutcomeError {
 		t.Fatalf("unreadable obligation = (%v, %v), want (WakeOutcomeError, error)", outcome, err)
+	}
+	if turnCancelled {
+		t.Fatal("unreadable obligation unexpectedly cancelled the preceding turn")
 	}
 	var sessions actionoutcome.Sessions
 	s := sessions.For("chat")

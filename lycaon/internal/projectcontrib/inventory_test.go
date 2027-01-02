@@ -69,6 +69,32 @@ func TestInventoryFindsEveryChangeOnDisk(t *testing.T) {
 	testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(root, "AGENTS.md")))
 	writeGuidance(t, root, "AGENTS.md", "restored")
 	expect("a file replaced a folder", "AGENTS.md")
+
+	// Editing an existing guidance file without changing path membership must
+	// expose the updated bytes on the same Inventory instance.
+	beforeManifest, err := i.Scan(t.Context(), []string{root})
+	testutil.FailErr(t, "scan before in-place edit", err)
+	beforeSurf, _ := beforeManifest.Surface(SurfaceAgentsMD)
+	if len(beforeSurf.Files) != 1 || string(beforeSurf.Files[0].Content) != "restored" {
+		t.Fatalf("before in-place edit files = %+v, want [restored]", beforeSurf.Files)
+	}
+	beforeHash := beforeSurf.Files[0].SHA256
+
+	const updatedText = "restored\nupdated bytes\n"
+	writeGuidance(t, root, "AGENTS.md", updatedText)
+	afterManifest, err := i.Scan(t.Context(), []string{root})
+	testutil.FailErr(t, "scan after in-place edit", err)
+	if got := guidancePaths(afterManifest); !slices.Equal(got, []string{"AGENTS.md"}) {
+		t.Fatalf("instruction files after in-place edit = %v, want [AGENTS.md]", got)
+	}
+	afterSurf, _ := afterManifest.Surface(SurfaceAgentsMD)
+	if len(afterSurf.Files) != 1 || string(afterSurf.Files[0].Content) != updatedText || afterSurf.Files[0].SHA256 == beforeHash {
+		t.Fatalf("in-place edit bytes not refreshed: got content=%q sha=%q (before %q)",
+			string(afterSurf.Files[0].Content), afterSurf.Files[0].SHA256, beforeHash)
+	}
+	if len(afterSurf.Items) != 1 || afterSurf.Items[0].Lines != 2 {
+		t.Fatalf("in-place edit line count = %+v, want 2 lines", afterSurf.Items)
+	}
 }
 
 // Once the folders have settled, a scan lists none of them, and a change makes
@@ -106,21 +132,29 @@ func TestInventoryServesRecentIndexToStatusReads(t *testing.T) {
 	root := t.TempDir()
 	i := NewInventory()
 	t.Cleanup(i.Close)
+	clock := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	i.now = func() time.Time { return clock }
 	count := func(m Manifest, err error) int {
 		t.Helper()
 		testutil.FailErr(t, "read inventory", err)
 		return len(guidancePaths(m))
 	}
 	writeGuidance(t, root, "AGENTS.md", "root")
-	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 1 {
 		t.Fatalf("cold status read found %d files, want 1", got)
 	}
 	writeGuidance(t, root, "new/AGENTS.md", "nested")
-	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+	clock = clock.Add(30 * time.Second)
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 1 {
 		t.Fatalf("status read within the window found %d files, want the recent 1", got)
 	}
-	if got := count(i.Scan(t.Context(), []string{root})); got != 2 {
-		t.Fatalf("scan found %d files, want 2", got)
+	clock = clock.Add(31 * time.Second)
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 2 {
+		t.Fatalf("status read after window expiry found %d files, want revalidated 2", got)
+	}
+	writeGuidance(t, root, "newer/AGENTS.md", "fresh")
+	if got := count(i.Scan(t.Context(), []string{root})); got != 3 {
+		t.Fatalf("scan found %d files, want 3", got)
 	}
 }
 

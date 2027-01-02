@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -561,7 +562,11 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 				return r
 			},
 			"network": func(req recordrelations.Request) (r result) {
-				_, r.gaps, r.err = readers.Network(t.Context(), req)
+				rows, gaps, err := readers.Network(t.Context(), req)
+				for _, row := range rows {
+					r.tasks = append(r.tasks, row.TaskId)
+				}
+				r.gaps, r.err = gaps, err
 				return r
 			},
 			"confinement": func(req recordrelations.Request) (r result) {
@@ -573,7 +578,11 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 				return r
 			},
 			"sandbox_refusals": func(req recordrelations.Request) (r result) {
-				_, r.gaps, r.err = readers.SandboxRefusals(t.Context(), req)
+				rows, gaps, err := readers.SandboxRefusals(t.Context(), req)
+				for _, row := range rows {
+					r.tasks = append(r.tasks, row.TaskId)
+				}
+				r.gaps, r.err = gaps, err
 				return r
 			},
 		}
@@ -655,7 +664,7 @@ func TestEveryBoundaryFactReachesItsRow(t *testing.T) {
 	} {
 		changed := base
 		set(&changed)
-		if confinementRow(changed)[0] == confinementRow(base)[0] {
+		if reflect.DeepEqual(confinementRow(changed)[0], confinementRow(base)[0]) {
 			t.Errorf("%s does not reach the confinement row", name)
 		}
 	}

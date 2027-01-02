@@ -130,4 +130,21 @@ describe("agent document marks", () => {
       ["pending", "worker draft ready to land"],
     ]);
   });
+
+  it("shows each checkout's marks and drafts on that checkout's file only", () => {
+    const linked = "worktree:wt-1";
+    const live = sessions(chat("a", {
+      title: "Chat",
+      reads: [read("main", 1), read("linked", 2, { branch_id: linked })],
+      worker_drafts: [{ worker_id: "j", state: "ready", root_id: "r1", path: "a.go", branch_id: linked, extent: "range", ranges: [{ start_line: 10, end_line: 12 }] }],
+    }));
+    const keys = (branchId?: string) => agentDocumentMarks(live, ALL, undefined, "r1", "a.go", branchId).map((mark) => mark.key);
+    expect(keys()).toEqual(["main:0"]);
+    expect(keys(linked)).toHaveLength(2);
+    expect(keys(linked)).toContain("linked:0");
+
+    const files = projectAgentFiles(live, ALL, undefined);
+    expect(files.get(agentFileKey("r1", "a.go"))?.labels).toEqual(["Chat: read this turn"]);
+    expect(files.get(agentFileKey("r1", "a.go", linked))?.state).toBe("ready");
+  });
 });

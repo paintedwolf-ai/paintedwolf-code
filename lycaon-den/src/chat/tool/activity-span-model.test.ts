@@ -170,19 +170,27 @@ describe("application testing and title stability", () => {
     const localIpItem = tool(part("h-ip", "http_request", "http://127.0.0.1:8080/health", {
       args: { url: "http://127.0.0.1:8080/health" },
     }));
+    const localLoopbackSubnetItem = tool(part("h-ip-subnet", "http_request", "http://127.2.3.255:8080/health", {
+      args: { url: "http://127.2.3.255:8080/health" },
+    }));
     const externalItem = tool(part("h2", "http_request", "https://api.github.com/repos", {
       args: { url: "https://api.github.com/repos" },
     }));
     const dnsPrefixItem = tool(part("h-dns", "http_request", "https://127.example.org/health", {
       args: { url: "https://127.example.org/health" },
     }));
+    const networkNameItem = tool(part("h-mdns", "http_request", "http://printer.local/status", {
+      args: { url: "http://printer.local/status" },
+    }));
 
     // Local loopback targets specialize away from the authored external endpoint headline.
     const localHostCand = activityCandidate(localHostItem as ActivityItem);
     const localIpCand = activityCandidate(localIpItem as ActivityItem);
+    const localLoopbackSubnetCand = activityCandidate(localLoopbackSubnetItem as ActivityItem);
     expect(localHostCand.role).toBe(authored.role);
     expect(localHostCand.headline).not.toBe(authored.headline);
     expect(localIpCand.headline).toBe(localHostCand.headline);
+    expect(localLoopbackSubnetCand.headline).toBe(localHostCand.headline);
 
     // Real external and 127.example.org DNS targets retain their authored role and headline.
     const externalCand = activityCandidate(externalItem as ActivityItem);
@@ -191,6 +199,8 @@ describe("application testing and title stability", () => {
     expect(externalCand.headline).toBe(authored.headline);
     expect(dnsPrefixCand.role).toBe(authored.role);
     expect(dnsPrefixCand.headline).toBe(authored.headline);
+    // A .local name is another computer on the network, not this one.
+    expect(activityCandidate(networkNameItem as ActivityItem).headline).toBe(authored.headline);
     expect(spanOf([externalItem]).label).toBe(authored.headline);
     expect(spanOf([dnsPrefixItem]).label).toBe(authored.headline);
 
@@ -198,14 +208,33 @@ describe("application testing and title stability", () => {
     const verifyCand = activityCandidate(verifyItem as ActivityItem);
     const localComposite = detectCompositeHeadline([localHostCand, verifyCand]);
     expect(localComposite).not.toBeNull();
+    expect(localComposite).not.toBe(localHostCand.headline);
+    expect(localComposite).not.toBe(verifyHeadline);
+    expect(localComposite).not.toBe(authored.headline);
     expect(detectCompositeHeadline([localIpCand, verifyCand])).toBe(localComposite);
+    expect(detectCompositeHeadline([localLoopbackSubnetCand, verifyCand])).toBe(localComposite);
     expect(spanOf([localHostItem, verifyItem]).label).toBe(localComposite);
     expect(spanOf([localIpItem, verifyItem]).label).toBe(localComposite);
+    expect(spanOf([localLoopbackSubnetItem, verifyItem]).label).toBe(localComposite);
 
     expect(detectCompositeHeadline([externalCand, verifyCand])).toBeNull();
     expect(detectCompositeHeadline([dnsPrefixCand, verifyCand])).toBeNull();
     expect(spanOf([externalItem, verifyItem]).label).toBe(verifyHeadline);
     expect(spanOf([dnsPrefixItem, verifyItem]).label).toBe(verifyHeadline);
+
+    // Non-special scheme 127/8 stays local while same-scheme DNS and external targets stay external.
+    const nonSpecialLocalItem = tool(part("h-grpc-local", "http_request", "grpc://127.0.0.2:50051/health", {
+      args: { url: "grpc://127.0.0.2:50051/health" },
+    }));
+    const nonSpecialDnsItem = tool(part("h-grpc-dns", "http_request", "grpc://127.example.org:50051/health", {
+      args: { url: "grpc://127.example.org:50051/health" },
+    }));
+    const nonSpecialExternalItem = tool(part("h-grpc-ext", "http_request", "grpc://api.example.org:50051/health", {
+      args: { url: "grpc://api.example.org:50051/health" },
+    }));
+    expect(activityCandidate(nonSpecialLocalItem as ActivityItem).headline).toBe(localHostCand.headline);
+    expect(activityCandidate(nonSpecialDnsItem as ActivityItem).headline).toBe(authored.headline);
+    expect(activityCandidate(nonSpecialExternalItem as ActivityItem).headline).toBe(authored.headline);
   });
 
   it("synthesizes 'testing the application' for composite testing clusters", () => {

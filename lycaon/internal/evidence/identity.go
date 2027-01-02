@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -66,13 +67,13 @@ func resolveScopeRel(roots CitationRoots, token string) (string, bool) {
 	return id.ScopeRel, true
 }
 
-// pathRootID returns the root ID for a stored path key on rec: the
-// per-path override when present, else the record's primary root.
-func (rec Record) pathRootID(key string) string {
-	if id, ok := rec.rooted.owners[key]; ok {
-		return id
+// pathRootIDs returns every root a stored path key on rec was observed under:
+// its own list when present, else the record's primary root.
+func (rec Record) pathRootIDs(key string) []string {
+	if ids, ok := rec.rooted.owners[key]; ok {
+		return ids
 	}
-	return rec.RootID
+	return []string{rec.RootID}
 }
 
 // StampDisplayKeys computes the session-folder display token for every
@@ -84,26 +85,21 @@ func StampDisplayKeys(roots CitationRoots, rec *Record) {
 		return
 	}
 	for _, key := range IndexedPathsForRecord(*rec) {
-		display := displayKeyForStoredPath(roots, *rec, key)
-		if display == "" || display == key {
-			continue
+		for _, rootID := range rec.pathRootIDs(key) {
+			if rootID == "" {
+				continue
+			}
+			// Bare off the active root, @label-qualified off any other.
+			display := projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, rootID, key)
+			if display == "" || display == key {
+				continue
+			}
+			if rec.rooted.display == nil {
+				rec.rooted.display = make(map[PathIdentity]string)
+			}
+			rec.rooted.display[PathIdentity{RootID: rootID, ScopeRel: key}] = display
 		}
-		if rec.rooted.display == nil {
-			rec.rooted.display = make(map[string]string)
-		}
-		rec.rooted.display[key] = display
 	}
-}
-
-// displayKeyForStoredPath renders a stored path key in the session folder.
-// Unrooted keys display as stored; rooted keys render bare off
-// the active root and @label-qualified off any other attached root.
-func displayKeyForStoredPath(roots CitationRoots, rec Record, key string) string {
-	rootID := rec.pathRootID(key)
-	if rootID == "" {
-		return key
-	}
-	return projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, rootID, key)
 }
 
 // DisplayPathsForRecord returns the session-folder display token for every
@@ -117,19 +113,13 @@ func DisplayPathsForRecord(rec Record) []string {
 		if stored == "" {
 			return
 		}
-		display := stored
-		if keyed, ok := rec.rooted.display[stored]; ok && keyed != "" {
-			display = keyed
+		for _, display := range recordDisplayKeys(rec, stored) {
+			if _, ok := seen[display]; ok {
+				continue
+			}
+			seen[display] = struct{}{}
+			out = append(out, display)
 		}
-		display = NormalizeLedgerPath(display)
-		if display == "" {
-			return
-		}
-		if _, ok := seen[display]; ok {
-			return
-		}
-		seen[display] = struct{}{}
-		out = append(out, display)
 	}
 	add(rec.Path)
 	for _, p := range rec.pathsTouched {
@@ -139,6 +129,62 @@ func DisplayPathsForRecord(rec Record) []string {
 		add(p)
 	}
 	return out
+}
+
+// PrimaryLedgerPath returns the ledger key of the record's primary path: Path as
+// the session folder spells it, so it names the right file in another folder.
+func (rec Record) PrimaryLedgerPath() string {
+	stored := NormalizeLedgerPath(rec.Path)
+	if display := rec.rooted.display[PathIdentity{RootID: rec.RootID, ScopeRel: stored}]; display != "" {
+		return NormalizeLedgerPath(display)
+	}
+	return stored
+}
+
+// storedPath translates a ledger key into the key rec stores the path under. It
+// reports false when rec did not observe that file, also when rec holds the same
+// relative path of another folder.
+func (rec Record) storedPath(ledgerKey string) (string, bool) {
+	key := NormalizeLedgerPath(ledgerKey)
+	if key == "" {
+		return "", false
+	}
+	if rec.storesPath(key) && slices.Contains(recordDisplayKeys(rec, key), key) {
+		return key, true
+	}
+	for id := range rec.rooted.display {
+		if rec.storesPath(id.ScopeRel) && slices.Contains(recordDisplayKeys(rec, id.ScopeRel), key) {
+			return id.ScopeRel, true
+		}
+	}
+	return "", false
+}
+
+func (rec Record) storesPath(stored string) bool {
+	if NormalizeLedgerPath(rec.Path) == stored || slices.Contains(rec.pathsTouched, stored) {
+		return true
+	}
+	_, ok := rec.grepLines[stored]
+	return ok
+}
+
+// ObservationPathKey returns the ledger key under which rec holds the cited path,
+// or "" when it holds none. It follows LedgerPathKey, so a citation with a handle
+// names the same file as one without: a bare path another record observed in the
+// session folder never names rec's file in another folder.
+func ObservationPathKey(roots CitationRoots, ev Ledger, rec Record, token string) string {
+	held := make(map[string][]string)
+	for _, key := range DisplayPathsForRecord(rec) {
+		held[key] = []string{rec.Handle}
+	}
+	key := LedgerPathKey(roots, token, held)
+	if key == "" || key == NormalizeLedgerPath(token) {
+		return key
+	}
+	if cited := NormalizeResolvePath(roots, token); cited != key && len(ev.ByPath[cited]) > 0 {
+		return ""
+	}
+	return key
 }
 
 // PathIdentitiesForRecord returns the (root, scope-relative) pairs opened or
@@ -155,12 +201,14 @@ func PathIdentitiesForRecord(rec Record) []PathIdentity {
 		if stored == "" {
 			return
 		}
-		id := PathIdentity{RootID: rec.pathRootID(stored), ScopeRel: stored}
-		if _, ok := seen[id]; ok {
-			return
+		for _, rootID := range rec.pathRootIDs(stored) {
+			id := PathIdentity{RootID: rootID, ScopeRel: stored}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
 		}
-		seen[id] = struct{}{}
-		out = append(out, id)
 	}
 	add(rec.Path)
 	for _, p := range rec.pathsTouched {

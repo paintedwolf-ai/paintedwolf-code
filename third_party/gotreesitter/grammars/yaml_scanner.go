@@ -1266,6 +1266,10 @@ func (e *yamlEnv) scnDqtStrCnt(resultSymbol int) bool {
 		}
 		return e.retSym(yTokSDocEnd)
 	}
+	if !yIsNbDoubleChar(e.lka()) {
+		e.mrkEnd()
+		return e.retSym(resultSymbol)
+	}
 	e.adv()
 	for yIsNbDoubleChar(e.lka()) {
 		e.adv()
@@ -1284,6 +1288,10 @@ func (e *yamlEnv) scnSqtStrCnt(resultSymbol int) bool {
 			return e.retSym(yTokSDrsEnd)
 		}
 		return e.retSym(yTokSDocEnd)
+	}
+	if !yIsNbSingleChar(e.lka()) {
+		e.mrkEnd()
+		return e.retSym(resultSymbol)
 	}
 	e.adv()
 	for yIsNbSingleChar(e.lka()) {

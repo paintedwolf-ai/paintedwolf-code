@@ -12,7 +12,7 @@ that each unit reaches its engine.
 |---|---|---|
 | [`house-rules`](house-rules) | "Stop agents doing X in this repo" | `approvals/rules/` |
 | [`docs-writer`](docs-writer) | "Add a worker that can only do Y" | `agents/`, `agents/prompts/` (incl. `_persona-contract.yaml`), `tools/profiles/` |
-| [`tool-voice`](tool-voice) | "Re-describe one tool for the model" | `tools/schemas/` |
+| [`tool-voice`](tool-voice) | "Re-describe one command operation for the model" | `tools/operation-schemas/` |
 | [`team-flow`](team-flow) | "Give the team our own workflow" | `workflows/`, `workflows/_topologies/` |
 | [`tracker-facts`](tracker-facts) | "Make an MCP provider's JSON legible to rules" | `mcp_bindings/` |
 | [`credential-recognition`](credential-recognition) | "Recognize our service's credential names and arguments" | `host/credential-slots/` |

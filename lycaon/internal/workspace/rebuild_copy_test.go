@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -117,6 +118,23 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 			}
 			if parent != "" && (len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != parent) {
 				t.Fatalf("recovered parents %q, want %s", meta.ParentCheckpointIDs, parent)
+			}
+			// The test mount serves nothing on disk, so read what the worker would see from the view.
+			view, _, _, ok := LookupBranchPreparedView(b.Root)
+			if !ok || view == nil || view.Core == nil {
+				t.Fatal("recovered branch has no live view")
+			}
+			gotMain, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "a", Rel: "main.go"})
+			testutil.FailErr(t, "read recovered main.go", err)
+			if string(gotMain) != "package edited\n" {
+				t.Fatalf("recovered main.go = %q, want %q", string(gotMain), "package edited\n")
+			}
+			if parent != "" {
+				gotChild, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: "a", Rel: "child.go"})
+				testutil.FailErr(t, "read recovered child.go", err)
+				if string(gotChild) != "package child\n" {
+					t.Fatalf("recovered child.go = %q, want %q", string(gotChild), "package child\n")
+				}
 			}
 			testutil.FailErr(t, "release", reopened.DestroyWorkerWorkspace(ctx, &Binding{ID: b.ID, Root: b.Root}))
 		})

@@ -101,7 +101,7 @@ func (p *pendingEnrichment) claimDiscretionary(sessionID, episodeID string) bool
 // discretionary adoption permitted for one valid episode without an
 // intervening required break. Otherwise the staged candidate waits durably
 // for the next eligible boundary (necessary cut, cold open, or restart rebuild).
-func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) error {
+func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) (bool, error) {
 	episodeID := compactionEpisodeID(snapshot.Generation, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	candidate := store.PendingCompactionEnrichment{
 		SourceGeneration:  snapshot.Generation,
@@ -117,19 +117,18 @@ func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen b
 	}
 	staged, err := st.StagePendingCompactionEnrichment(ctx, info.ID, candidate)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !staged {
-		return synthesisStale
+		return false, synthesisStale
 	}
 	// Cold open adopts without spending the discretionary budget; an active
 	// rendered prefix allows at most one discretionary adoption until the
 	// next required break.
 	if coldOpen || p.claimDiscretionary(info.ID, episodeID) {
-		_, err := st.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
-		return err
+		return st.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 	}
-	return nil
+	return false, nil
 }
 
 // adopt validates and atomically promotes any staged enrichment when an

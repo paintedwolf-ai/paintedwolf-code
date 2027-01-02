@@ -1,24 +1,22 @@
-import { SCAN_CATEGORY } from "../../../api/vocab.generated.ts";
 import {
   settingAnchor,
   settingLabel,
-  type SettingId,
 } from "../../../settings/settings-registry.ts";
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { ResidentPortal } from "../../primitives/ResidentPortal.tsx";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
-  CreateCustomScannerRequest,
   UpdateSecurityScannersSettingsRequest,
   ScannerCheckRow,
 } from "../../../api/types.ts";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import {
   SCANNER_SLOTS,
@@ -31,9 +29,7 @@ import {
   SCANNERS_SETTINGS_COPY as C,
   scannerSlotLabel,
 } from "../../../settings/extensions/scanners-settings-copy.ts";
-import { BrowseSegmented } from "../../browse/BrowseSegmented.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
-import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenNumberInput } from "../../primitives/DenNumberInput.tsx";
@@ -42,9 +38,16 @@ import { SecurityScannersIcon, SettingsEditorTitle } from "../SettingsEditorTitl
 import { SettingsListChrome } from "../SettingsListChrome.tsx";
 import { SettingsListPanel } from "../SettingsListPanel.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
-import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
+import { renderDeviceScannerPreferences } from "./DeviceScannerPreferences.tsx";
 import { ProjectSettingsOverrideControl } from "../ProjectSettingsOverrideControl.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
+
+import {
+  DEFAULT_SCAN_RUNTIME_FORM,
+  SCANNER_SLOT_SETTINGS,
+  emptyCustomDraft,
+  scannerScopeKind,
+} from "./scanners-panel-model.ts";
 
 type Props = {
   client: LycaonClient;
@@ -55,70 +58,42 @@ type Props = {
   onEnabledChange?: (enabled: boolean) => void;
 };
 
-type CustomScannerForm = {
-  id: string;
-  engine: string;
-  scope_kind: CreateCustomScannerRequest["scope_kind"];
-  command: string[];
-  output_parser: CreateCustomScannerRequest["output_parser"];
-  categories: CreateCustomScannerRequest["categories"];
-  label: string;
-  runtime: {
-    soft_limit_sec: number;
-    hard_limit_sec: number;
-    cpu_units: number;
-    parallelism: number;
-  };
-};
-
-const DEFAULT_SCAN_RUNTIME_FORM = {
-  soft_limit_sec: 900,
-  hard_limit_sec: 0,
-  cpu_units: 1,
-  parallelism: 1,
-};
-
-const SCANNER_SLOT_SETTINGS: Record<ScannerSlot, SettingId> = {
-  [SCAN_CATEGORY.SAST]: "scanner-sast",
-  [SCAN_CATEGORY.SCA]: "scanner-sca",
-  [SCAN_CATEGORY.SECRET]: "scanner-secret",
-};
-
-function emptyCustomDraft(): CustomScannerForm {
-  return {
-    id: "",
-    engine: "",
-    scope_kind: "source_driver",
-    command: [],
-    output_parser: "sarif",
-    categories: ["sast"],
-    label: "",
-    runtime: { ...DEFAULT_SCAN_RUNTIME_FORM },
-  };
-}
-
-function scannerScopeKind(slot: ScannerSlot): CreateCustomScannerRequest["scope_kind"] {
-  switch (slot) {
-    case "sast":
-      return "source_driver";
-    case "sca":
-      return "dependencies";
-    case "secret":
-      return "secrets";
-  }
-}
-
 export function ScannersSettingsPanel(props: Props) {
+  let mutationSeq = 0;
+  const unresolvedCreated = new WeakMap<LycaonClient, Map<string, number>>();
+  const recordUnresolved = (client: LycaonClient, id: string) => {
+    let entries = unresolvedCreated.get(client);
+    if (!entries) {
+      entries = new Map<string, number>();
+      unresolvedCreated.set(client, entries);
+    }
+    entries.set(id, ++mutationSeq);
+  };
+  const hasUnresolved = (client: LycaonClient, id: string) => {
+    const createdSeq = unresolvedCreated.get(client)?.get(id);
+    if (createdSeq === undefined) return false;
+    const accepted = scannerQuery.value();
+    if (accepted && accepted.client === client && createdSeq <= accepted.fetchSeq) {
+      unresolvedCreated.get(client)?.delete(id);
+      return false;
+    }
+    return true;
+  };
+  const clearUnresolved = (client: LycaonClient, id: string) => {
+    unresolvedCreated.get(client)?.delete(id);
+  };
+
   const scannerQuery = createSurfaceQuery({
     name: "scanner-settings",
     source: () => ({ client: props.client, key: props.alwaysProjectScope ? props.projectId ?? "global" : "global", projectId: props.alwaysProjectScope ? props.projectId : undefined }),
     load: async ({ client, projectId }) => {
+      const fetchSeq = mutationSeq;
       const [product, catalog, known] = await Promise.all([
         client.getSecurityScannersSettings(),
         projectId ? client.listProjectScanners(projectId) : client.listScanners(),
         client.listScannerCatalog(),
       ]);
-      return { product, catalog, known: known.scanners };
+      return { product, catalog, known: known.scanners, client, fetchSeq };
     },
   });
   const product = () => scannerQuery.value()?.product;
@@ -165,8 +140,42 @@ export function ScannersSettingsPanel(props: Props) {
 
   const projectLocal = () => props.alwaysProjectScope === true;
   const scopedProjectId = () => (projectLocal() ? props.projectId : undefined);
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  let scopeGen = 0;
+  let lastScopeKey: string | undefined;
+  let lastClient: LycaonClient | undefined;
+  createEffect(
+    () => [props.client, `${projectLocal() ? "project" : "device"}:${scopedProjectId() ?? ""}`] as const,
+    ([client, scopeKey]) => {
+      if (lastScopeKey !== undefined && (lastScopeKey !== scopeKey || lastClient !== client)) {
+        scopeGen += 1;
+        setPickerSlot(undefined);
+        setCustomOpen(false);
+        setCustomDraft(emptyCustomDraft());
+        setCommandText("");
+        setAddError(undefined);
+        setSaveError(undefined);
+        setSaving(false);
+        setOverrideBusy(false);
+        setInstallChecking(false);
+        setInstallCheckRows(undefined);
+        setInstallCheckError(undefined);
+      }
+      lastScopeKey = scopeKey;
+      lastClient = client;
+    },
+  );
 
-  const reload = scannerQuery.refresh;
+  const reload = async () => {
+    const next = await scannerQuery.refresh();
+    if (next === undefined && scannerQuery.cause() !== undefined) {
+      throw scannerQuery.cause();
+    }
+    return next;
+  };
   createEffect(() => [product(), props.onEnabledChange] as const, ([current, onEnabledChange]) => {
     if (current) onEnabledChange?.(current.enabled);
   });
@@ -199,99 +208,158 @@ export function ScannersSettingsPanel(props: Props) {
     return names.length ? names.join(" · ") : C.slotEmpty;
   };
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    projectId: () => scopedProjectId(),
+    showInline: (message, err, phase) =>
+      setSaveError(phase === "write" ? catchNotice(err, C.saveError) : copyNotice(message)),
+  });
+
   const applyProjectOverride = async (enabled: boolean) => {
     const projectId = scopedProjectId();
     if (!projectId || enabled === projectOverrideEnabled()) return;
+    const opGen = scopeGen;
     setOverrideBusy(true);
     setSaveError(undefined);
-    try {
-      if (enabled) {
-        for (const scanner of engines()) {
-          await props.client.updateProjectScanner(projectId, scanner.id, {
-            enabled: scanner.enabled,
-          });
+    await writer.run({
+      setting: "Project security scanners",
+      write: async ({ client }) => {
+        if (enabled) {
+          for (const scanner of engines()) {
+            await client.updateProjectScanner(projectId, scanner.id, {
+              enabled: scanner.enabled,
+            });
+          }
+        } else {
+          await client.deleteProjectScanners(projectId);
         }
-      } else {
-        for (const scanner of engines()) {
-          await props.client.updateProjectScanner(projectId, scanner.id, {
-            enabled: false,
-          });
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onError: (_err, attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) {
+          void reload().catch(() => undefined);
         }
-      }
-      await reload();
-    } catch (err) {
-      setSaveError(catchNotice(err, C.saveError));
-    } finally {
-      setOverrideBusy(false);
-    }
+      },
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setOverrideBusy(false);
+      },
+    });
   };
 
   const listVisible = () => !projectLocal() || projectOverrideEnabled();
 
   const persistProduct = async (next: UpdateSecurityScannersSettingsRequest) => {
+    const opGen = scopeGen;
     const target = scannerQuery.capture();
     setSaving(true);
     setSaveError(undefined);
-    try {
-      const updated = await props.client.updateSecurityScannersSettings(next);
-      const current = scannerQuery.value();
-      if (current) target.publish({ ...current, product: updated });
-      props.onEnabledChange?.(updated.enabled);
-      await reload();
-    } catch (err) {
-      setSaveError(catchNotice(err, C.saveError));
-    } finally {
-      setSaving(false);
-    }
+    await writer.run({
+      setting: "Security scanners",
+      write: ({ client }) => client.updateSecurityScannersSettings(next),
+      onSuccess: (updated, attempt) => {
+        if (!attempt.isCurrent() || opGen !== scopeGen) return;
+        const current = scannerQuery.value();
+        if (current) target.publish({ ...current, product: updated });
+        props.onEnabledChange?.(updated.enabled);
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const chooseCandidate = async (slot: ScannerSlot, candidate: SlotCandidate) => {
+    const opGen = scopeGen;
+    const projectId = scopedProjectId();
+    let created = false;
+    let writeClient: typeof props.client;
     setSaving(true);
     setSaveError(undefined);
-    try {
-      if (!candidate.scanner) {
-        await props.client.createScanner({ source: "catalog", catalog_id: candidate.id });
-      }
-      const projectId = scopedProjectId();
-      if (projectId) {
-        await props.client.updateProjectScanner(projectId, candidate.id, {
-          enabled: true,
-        });
-      } else {
-        await props.client.replaceScannerSlot(slot, candidate.id);
-      }
-      setPickerSlot(undefined);
-      await reload();
-    } catch (err) {
-      setSaveError(catchNotice(err, C.saveError));
-    } finally {
-      setSaving(false);
-    }
+    await writer.run({
+      setting: "Security scanner selection",
+      write: async ({ client, isCurrent }) => {
+        writeClient = client;
+        if (!candidate.scanner && !hasUnresolved(client, candidate.id)) {
+          await client.createScanner({ source: "catalog", catalog_id: candidate.id });
+          recordUnresolved(client, candidate.id);
+          if (!isCurrent() || opGen !== scopeGen) {
+            if (!disposed) {
+              if (props.client === client) void reload().catch(() => undefined);
+            }
+            return false;
+          }
+          created = true;
+        }
+        if (projectId) {
+          await client.updateProjectScanner(projectId, candidate.id, {
+            enabled: true,
+          });
+        } else {
+          await client.replaceScannerSlot(slot, candidate.id);
+        }
+        return true;
+      },
+      onSuccess: (completed, attempt) => {
+        if (!completed || !attempt.isCurrent() || opGen !== scopeGen) return;
+        setPickerSlot(undefined);
+      },
+      reload: async (completed) => {
+        if (!completed) return;
+        await reload();
+        if (writeClient) clearUnresolved(writeClient, candidate.id);
+      },
+      onError: (_err, attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen && created) {
+          recordUnresolved(attempt.client, candidate.id);
+          void reload().catch(() => undefined);
+        }
+      },
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const removeScanner = async (id: string) => {
+    const opGen = scopeGen;
     setSaving(true);
     setSaveError(undefined);
-    try {
-      await props.client.deleteScanner(id);
-      await reload();
-    } catch (err) {
-      setSaveError(catchNotice(err, C.deleteError));
-    } finally {
-      setSaving(false);
-    }
+    await writer.run({
+      setting: "Security scanner removal",
+      write: async ({ client }) => {
+        await client.deleteScanner(id);
+        clearUnresolved(client, id);
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.deleteError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const checkInstalls = async () => {
+    const opGen = scopeGen;
+    const client = props.client;
+    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     setInstallChecking(true);
     setInstallCheckError(undefined);
     try {
-      const res = await props.client.checkScanners();
+      const res = await client.checkScanners();
+      if (!isCurrent()) return;
       setInstallCheckRows(res.rows);
     } catch (err) {
-      setInstallCheckError(catchNotice(err, C.checkInstallsError));
+      if (isCurrent()) setInstallCheckError(catchNotice(err, C.checkInstallsError));
     } finally {
-      setInstallChecking(false);
+      if (isCurrent()) setInstallChecking(false);
     }
   };
 
@@ -300,6 +368,10 @@ export function ScannersSettingsPanel(props: Props) {
     const command = commandText().trim().split(/\s+/).filter(Boolean);
     if (!draft.id.trim() || command.length === 0) {
       setAddError(copyNotice(C.createError));
+      return;
+    }
+    if (!command.some((arg) => arg.includes("{{scan_target}}"))) {
+      setAddError(copyNotice(C.commandMissingScanTarget));
       return;
     }
     const runtime = customRuntime();
@@ -315,34 +387,44 @@ export function ScannersSettingsPanel(props: Props) {
       setAddError(copyNotice(C.runtimeInvalid));
       return;
     }
+    const opGen = scopeGen;
+    const slot = pickerSlot() ?? "sast";
     setSaving(true);
     setAddError(undefined);
-    try {
-      await props.client.createScanner({
-        source: "custom",
-        id: draft.id.trim(),
-        engine: draft.id.trim(),
-        scope_kind: scannerScopeKind(pickerSlot() ?? "sast"),
-        command,
-        output_parser: draft.output_parser,
-        categories: [pickerSlot() ?? "sast"],
-        label: draft.label?.trim() || undefined,
-        runtime: {
-          soft_limit_ms: runtime.soft_limit_sec * 1000,
-          hard_limit_ms: runtime.hard_limit_sec * 1000,
-          cpu_units: runtime.cpu_units,
-          parallelism: runtime.parallelism,
-        },
-      });
-      setCustomOpen(false);
-      setCustomDraft(emptyCustomDraft());
-      setCommandText("");
-      await reload();
-    } catch (err) {
-      setAddError(catchNotice(err, C.createError));
-    } finally {
-      setSaving(false);
-    }
+    await writer.run({
+      setting: "Custom security scanner",
+      write: ({ client }) =>
+        client.createScanner({
+          source: "custom",
+          id: draft.id.trim(),
+          engine: draft.id.trim(),
+          scope_kind: scannerScopeKind(slot),
+          command,
+          output_parser: draft.output_parser,
+          categories: [slot],
+          label: draft.label?.trim() || undefined,
+          runtime: {
+            soft_limit_ms: runtime.soft_limit_sec * 1000,
+            hard_limit_ms: runtime.hard_limit_sec * 1000,
+            cpu_units: runtime.cpu_units,
+            parallelism: runtime.parallelism,
+          },
+        }),
+      reload: async (_res, attempt) => {
+        await reload();
+        if (!attempt.isCurrent() || opGen !== scopeGen) return;
+        setCustomOpen(false);
+        setCustomDraft(emptyCustomDraft());
+        setCommandText("");
+      },
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.createError).message,
+      showInline: (message, err, phase) =>
+        setAddError(phase === "write" ? catchNotice(err, C.createError) : copyNotice(message)),
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const openCustom = () => {
@@ -759,103 +841,7 @@ export function ScannersSettingsPanel(props: Props) {
         </Show>
 
         <ShowLatest when={!projectLocal() && product()}>
-          {(cfg) => (
-            <>
-              <div
-                class="den-settings-pref-row"
-                data-testid="scanners-main-row"
-                {...settingAnchor("security-scanners")}
-              >
-                <div class="den-settings-pref-copy">
-                  <span class="den-settings-pref-label">{settingLabel("security-scanners")}</span>
-                  <p class="den-settings-hint">{C.mainHint}</p>
-                </div>
-                <DenCheckbox
-                  checked={cfg().enabled}
-                  disabled={saving()}
-                  data-testid="scanners-main"
-                  onChange={(e) => {
-                    void persistProduct({
-                      enabled: e.currentTarget.checked,
-                      landed_change_scope: cfg().landed_change_scope,
-                      source_verify: cfg().source_verify,
-                    });
-                  }}
-                >
-                  <span class="sr-only">{settingLabel("security-scanners")}</span>
-                </DenCheckbox>
-              </div>
-              <SettingsGovernedGroup
-                label="Scanner options"
-                active={cfg().enabled}
-              >
-                <div
-                  class="den-settings-pref-row"
-                  data-testid="scanners-landed-change-row"
-                  {...settingAnchor("scan-after-changes")}
-                >
-                  <div class="den-settings-pref-copy">
-                    <span class="den-settings-pref-label">
-                      {settingLabel("scan-after-changes")}
-                    </span>
-                    <p class="den-settings-hint">{C.landedChangeHint}</p>
-                  </div>
-                  <BrowseSegmented
-                    class="den-settings-segmented"
-                    ariaLabel={settingLabel("scan-after-changes")}
-                    testId="scanners-landed-change-scope"
-                    value={cfg().landed_change_scope}
-                    disabled={saving()}
-                    onChange={(id) => {
-                      if (id === "path_scoped" || id === "full_root") {
-                        void persistProduct({
-                          enabled: cfg().enabled,
-                          landed_change_scope: id,
-                          source_verify: cfg().source_verify,
-                        });
-                      }
-                    }}
-                    options={[
-                      { id: "path_scoped", label: C.landedChangePathScoped },
-                      { id: "full_root", label: C.landedChangeFullRoot },
-                    ]}
-                  />
-                </div>
-                <div
-                  class="den-settings-pref-row"
-                  data-testid="scanners-source-verify-row"
-                  {...settingAnchor("scan-source-reading")}
-                >
-                  <div class="den-settings-pref-copy">
-                    <span class="den-settings-pref-label">
-                      {settingLabel("scan-source-reading")}
-                    </span>
-                    <p class="den-settings-hint">{C.sourceVerifyHint}</p>
-                  </div>
-                  <BrowseSegmented
-                    class="den-settings-segmented"
-                    ariaLabel={settingLabel("scan-source-reading")}
-                    testId="scanners-source-verify"
-                    value={cfg().source_verify}
-                    disabled={saving()}
-                    onChange={(id) => {
-                      if (id === "stat" || id === "content") {
-                        void persistProduct({
-                          enabled: cfg().enabled,
-                          landed_change_scope: cfg().landed_change_scope,
-                          source_verify: id,
-                        });
-                      }
-                    }}
-                    options={[
-                      { id: "stat", label: C.sourceVerifyStat },
-                      { id: "content", label: C.sourceVerifyContent },
-                    ]}
-                  />
-                </div>
-              </SettingsGovernedGroup>
-            </>
-          )}
+          {(cfg) => renderDeviceScannerPreferences(cfg, saving, persistProduct)}
         </ShowLatest>
 
         <p

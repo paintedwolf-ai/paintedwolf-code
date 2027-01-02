@@ -130,7 +130,11 @@ func ExportLedgerOpenVEX(entries []api.FindingLedgerEntry, author string, now ti
 		if !ok {
 			continue
 		}
-		key := statement.Vulnerability.Name + "|" + statement.Status + "|" + statement.Justification
+		productID := ""
+		if len(statement.Products) > 0 {
+			productID = statement.Products[0].ID
+		}
+		key := statement.Vulnerability.Name + "|" + productID + "|" + statement.Status + "|" + statement.Justification
 		if seen[key] {
 			continue
 		}

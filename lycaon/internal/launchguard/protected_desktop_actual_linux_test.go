@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,17 @@ import (
 
 const desktopArtifactEnv = "PW_LAUNCH_DESKTOP_ARTIFACT"
 const desktopDriverEnv = "PW_LAUNCH_DESKTOP_DRIVER"
+const desktopReceiptNonceEnv = "PW_DESKTOP_RECEIPT_NONCE"
+const desktopReceiptPrefix = "PW_DESKTOP_RECEIPT="
+
+type desktopRunReceipt struct {
+	Driver     string `json:"driver"`
+	Nonce      string `json:"nonce"`
+	SourceTree string `json:"source_tree"`
+	FixtureDir string `json:"fixture_dir"`
+	UID        int    `json:"uid"`
+	GID        int    `json:"gid"`
+}
 
 func TestProtectedLaunchActualDesktop(t *testing.T) {
 	if os.Getuid() == 0 {
@@ -35,13 +47,15 @@ func TestProtectedLaunchActualDesktop(t *testing.T) {
 	var nonce [8]byte
 	_, err = rand.Read(nonce[:])
 	testutil.FailErr(t, "fixture identity", err)
-	dir := filepath.Join("/opt", "pw-protected-desktop-"+hex.EncodeToString(nonce[:]))
+	receiptNonce := hex.EncodeToString(nonce[:])
+	dir := filepath.Join("/opt", "pw-protected-desktop-"+receiptNonce)
 	bootstrap, entry := fixtureBinary(t, "pw-launch"), fixtureBinary(t, "pw-launch-entry")
 	groups, err := os.Getgroups()
 	testutil.FailErr(t, "caller groups", err)
 	rawGroups, err := json.Marshal(groups)
 	testutil.FailErr(t, "caller groups encoding", err)
 	args := []string{"-n", "env", desktopDriverEnv + "=1", desktopArtifactEnv + "=" + os.Getenv(desktopArtifactEnv),
+		desktopReceiptNonceEnv + "=" + receiptNonce,
 		"PW_DESKTOP_SOURCE_TREE=" + artifact.SourceTree, "PW_DESKTOP_FIXTURE=" + dir, "PW_DESKTOP_BOOTSTRAP=" + bootstrap, "PW_DESKTOP_ENTRY=" + entry,
 		fixtureUIDEnv + "=" + strconv.Itoa(os.Getuid()), fixtureGIDEnv + "=" + strconv.Itoa(os.Getgid()), "PW_DESKTOP_GROUPS=" + string(rawGroups),
 		os.Args[0], "-test.run=^TestProtectedLaunchActualDesktopFixture$", "-test.v"}
@@ -49,6 +63,22 @@ func TestProtectedLaunchActualDesktop(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	t.Logf("actual desktop runtime evidence:\n%s", output)
 	testutil.FailErr(t, "real protected desktop with an unregistered package", err)
+	var receipts []desktopRunReceipt
+	for _, line := range strings.Split(string(output), "\n") {
+		if !strings.HasPrefix(line, desktopReceiptPrefix) {
+			continue
+		}
+		var receipt desktopRunReceipt
+		testutil.FailErr(t, "decode desktop completion receipt", json.Unmarshal([]byte(strings.TrimPrefix(line, desktopReceiptPrefix)), &receipt))
+		receipts = append(receipts, receipt)
+	}
+	if len(receipts) != 1 {
+		t.Fatalf("expected 1 desktop completion receipt, got %d", len(receipts))
+	}
+	got := receipts[0]
+	if got.Driver != "actual-desktop" || got.Nonce != receiptNonce || got.SourceTree != artifact.SourceTree || got.FixtureDir != dir || got.UID != os.Getuid() || got.GID != os.Getgid() {
+		t.Fatalf("desktop completion receipt mismatch: %+v", got)
+	}
 }
 
 // The root driver owns only this fixture's mounts, processes and package view.
@@ -114,4 +144,16 @@ func TestProtectedLaunchActualDesktopFixture(t *testing.T) {
 	}
 	verifyDesktopLineageCleanup(t)
 	runActualDesktop(t, dir, uid, gid, groups, artifact)
+	if !t.Failed() {
+		receipt, err := json.Marshal(desktopRunReceipt{
+			Driver:     "actual-desktop",
+			Nonce:      os.Getenv(desktopReceiptNonceEnv),
+			SourceTree: artifact.SourceTree,
+			FixtureDir: dir,
+			UID:        uid,
+			GID:        gid,
+		})
+		testutil.FailErr(t, "encode desktop completion receipt", err)
+		fmt.Printf("%s%s\n", desktopReceiptPrefix, receipt)
+	}
 }

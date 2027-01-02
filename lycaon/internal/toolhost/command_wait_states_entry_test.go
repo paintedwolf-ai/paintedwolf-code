@@ -309,6 +309,11 @@ func TestCommandWaitingExternalHelper(t *testing.T) {
 	if os.Getenv("PW_COMMAND_WAIT_HELPER") != "1" {
 		return
 	}
+	// The lock is free again only when this process is gone.
+	alive, err := os.OpenFile("external-alive", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil || syscall.Flock(int(alive.Fd()), syscall.LOCK_EX) != nil {
+		os.Exit(2)
+	}
 	if err := os.WriteFile("running", []byte("ready"), 0o600); err != nil {
 		os.Exit(2)
 	}
@@ -319,6 +324,7 @@ func TestCommandWaitingExternalHelper(t *testing.T) {
 		runtime.Gosched()
 	}
 	fmt.Print("external done\n")
+	runtime.KeepAlive(alive)
 	os.Exit(7)
 }
 func (f *waitStateFixture) externalHelper() string {
@@ -375,6 +381,9 @@ func TestCommandEntryExternalTimeoutParksAndReapsTheChild(t *testing.T) {
 	outcome := decodeWaitOutcome(t, receive(t, f, pending.settled, "the parked program's result"))
 	if outcome.Status != 124 || outcome.State != "completed" {
 		t.Fatalf("external timeout %+v", outcome)
+	}
+	if !aliveLockFree(t, f.Dir, "external-alive") {
+		t.Fatal("the program settled while its timed out child still ran")
 	}
 }
 
@@ -436,7 +445,7 @@ func TestCommandEntryStopEndsTheProgramsBackgroundJobs(t *testing.T) {
 		return err == nil
 	})
 	f.awaitExternal(t)
-	if aliveLockFree(t, f.Dir) {
+	if aliveLockFree(t, f.Dir, "alive") {
 		t.Fatal("the background child released its lock while running")
 	}
 	jobs := f.Background.ActiveJobs(f.Session)
@@ -458,7 +467,7 @@ func TestCommandEntryStopEndsTheProgramsBackgroundJobs(t *testing.T) {
 		var err error
 		snapshot, err = f.Background.Snapshot(t.Context(), f.Session, jobs[0].Handle, 0)
 		testutil.FailErr(t, "snapshot background job", err)
-		return snapshot.HasExit && aliveLockFree(t, f.Dir)
+		return snapshot.HasExit && aliveLockFree(t, f.Dir, "alive")
 	})
 	if snapshot.TerminationReason != bgprocess.TerminationStoppedByAgent {
 		t.Fatalf("background job ended as %q, not by the program's stop", snapshot.TerminationReason)
@@ -495,9 +504,9 @@ func TestCommandBackgroundJobHelper(t *testing.T) {
 }
 
 // aliveLockFree reports whether no live process holds the helper's lock.
-func aliveLockFree(t *testing.T, dir string) bool {
+func aliveLockFree(t *testing.T, dir, name string) bool {
 	t.Helper()
-	alive, err := os.OpenFile(filepath.Join(dir, "alive"), os.O_RDWR, 0o600)
+	alive, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR, 0o600)
 	testutil.FailErr(t, "open helper lock", err)
 	defer alive.Close()
 	if syscall.Flock(int(alive.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {

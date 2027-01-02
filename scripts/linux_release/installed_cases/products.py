@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import stat
 
 from ..installed_evidence import GuestMarker
@@ -11,7 +12,36 @@ from .process import run
 from .records import retain
 from ..campaign.runtime import PROCESS_STREAMS
 
-SCANNER_FILES = {"main.rs", "app.vue", "run.ps1", "safe.html", "ignored.vue", "data.proto", ".semgrepignore"}
+GO_SCANNER_FIXTURES = Path(__file__).resolve().parents[3] / "lycaon/internal/scan/installed/fixtures.go"
+_FIXTURE_ROW_RE = re.compile(
+    r'^[ \t]*\{[ \t]*"([^"]+)"[ \t]*,[ \t]*"(?:\\.|[^"\\])*"[ \t]*,[ \t]*"([^"]*)"[ \t]*,[ \t]*(\d+)[ \t]*\}[ \t]*,[ \t]*$',
+    re.MULTILINE,
+)
+
+
+def load_scanner_expected_findings(path: Path = GO_SCANNER_FIXTURES) -> dict[str, int]:
+    """Derive expected finding counts directly from the Go installed-scanner fixture contract."""
+    text = path.read_text(encoding="utf-8")
+    block_match = re.search(r"var\s+fixtures\s*=\s*\[\]fixture\s*\{(.*?)\n\}", text, re.DOTALL)
+    if not block_match:
+        raise ValueError(f"missing fixtures table in {path}")
+    body = block_match.group(1)
+    row_lines = [line for line in body.splitlines() if line.lstrip().startswith("{")]
+    parsed = _FIXTURE_ROW_RE.findall(body)
+    if len(parsed) != len(row_lines):
+        raise ValueError(f"failed to parse all fixture rows in {path}: parsed {len(parsed)} of {len(row_lines)}")
+    expected: dict[str, int] = {}
+    for filename, rule, _line in parsed:
+        if filename in expected:
+            raise ValueError(f"duplicate fixture entry {filename!r} in {path}")
+        expected[filename] = 1 if rule else 0
+    if not expected:
+        raise ValueError(f"no fixture entries parsed from {path}")
+    return expected
+
+
+SCANNER_EXPECTED_FINDINGS = load_scanner_expected_findings()
+SCANNER_FILES = set(SCANNER_EXPECTED_FINDINGS)
 PROBES = {
     ("documents", "pinned-scanner-execution"): ("scan", "engines", "verify-installed"),
     ("documents", "helper-startup"): ("diagnostics", "document-core"),
@@ -54,7 +84,8 @@ def scanner_report(raw: bytes, binding: dict) -> dict:
     if (not isinstance(cases, list) or len(cases) != len(SCANNER_FILES)
             or {case.get("file") for case in cases if isinstance(case, dict)} != SCANNER_FILES
             or any(not isinstance(case, dict) or case.get("passed") is not True
-                   or type(case.get("findings")) is not int or case["findings"] < 0 for case in cases)):
+                   or type(case.get("findings")) is not int
+                   or case["findings"] != SCANNER_EXPECTED_FINDINGS[case["file"]] for case in cases)):
         raise ValueError("installed scanner omitted or failed a required product fixture")
     return report
 

@@ -245,4 +245,289 @@ describe("GlobalSearchView", () => {
     expect(screen.getByTestId("search-replace-skipped")).toBeTruthy();
     expect(screen.getByTestId("search-replace-again")).toBeTruthy();
   });
+
+  it("preserves collapsed file and non-first hunk exclusions across replacement-only edits for bulk and single-file apply", async () => {
+    replacePreviewMock.mockImplementation(async (req) => ({
+      state: "ready",
+      issues: [],
+      truncated: false,
+      files: [
+        {
+          root_id: "r1",
+          path: "src/excluded.ts",
+          sha256: "sha-excluded",
+          hunks: [
+            {
+              line: 1,
+              end_line: 1,
+              before: "const a = foo;",
+              after: `const a = ${req.replacement};`,
+              context: "code",
+            },
+          ],
+        },
+        {
+          root_id: "r1",
+          path: "src/partial.ts",
+          sha256: "sha-partial",
+          hunks: [
+            {
+              line: 2,
+              end_line: 2,
+              before: "const first = foo;",
+              after: `const first = ${req.replacement};`,
+              context: "code",
+            },
+            {
+              line: 6,
+              end_line: 6,
+              before: "const second = foo;",
+              after: `const second = ${req.replacement};`,
+              context: "code",
+            },
+            {
+              line: 10,
+              end_line: 10,
+              before: "const third = foo;",
+              after: `const third = ${req.replacement};`,
+              context: "code",
+            },
+          ],
+        },
+      ],
+    }));
+    replaceApplyMock.mockResolvedValue({
+      batch_id: "batch-1",
+      files: [
+        { root_id: "r1", path: "src/partial.ts", applied: true, skipped: false, matches: 2 },
+      ],
+    });
+
+    render(() => (
+      <GlobalSearchView
+        projects={[]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="foo"
+        replaceModeRequested
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+
+    await waitFor(() => expect(replacePreviewMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-file")).toHaveLength(2),
+    );
+
+    // Exclude and collapse src/excluded.ts; exclude non-first hunk (index 1) in src/partial.ts.
+    const fileChecks = screen.getAllByTestId("search-replace-file-check");
+    fireEvent.click(fileChecks[0]!);
+    flush();
+    const collapses = screen.getAllByTestId("search-replace-collapse");
+    fireEvent.click(collapses[0]!);
+    flush();
+    const hunkChecks = screen.getAllByTestId("search-replace-hunk-check");
+    // Only src/partial.ts is expanded, so its 3 hunks are indices 0, 1, 2.
+    expect(hunkChecks).toHaveLength(3);
+    fireEvent.click(hunkChecks[1]!);
+    flush();
+
+    // Change only the replacement text while keeping search query and source sha256 fixed.
+    const replaceInput = screen.getByTestId("search-replace-input") as HTMLInputElement;
+    fireEvent.input(replaceInput, { target: { value: "baz" } });
+    await waitFor(() => expect(replacePreviewMock).toHaveBeenCalledTimes(2));
+
+    // Collapsed excluded file remains collapsed and unchecked; non-first hunk remains unchecked.
+    const updatedFileChecks = screen.getAllByTestId("search-replace-file-check") as HTMLInputElement[];
+    expect(updatedFileChecks[0]!.checked).toBe(false);
+    expect(updatedFileChecks[1]!.checked).toBe(true);
+    const updatedHunkChecks = screen.getAllByTestId("search-replace-hunk-check") as HTMLInputElement[];
+    expect(updatedHunkChecks.map((el) => el.checked)).toEqual([true, false, true]);
+
+    fireEvent.click(screen.getByTestId("search-replace-apply"));
+    await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
+    expect(replaceApplyMock.mock.calls[0]![0]).toMatchObject({
+      query: "foo",
+      replacement: "baz",
+      files: [
+        {
+          root_id: "r1",
+          path: "src/partial.ts",
+          sha256: "sha-partial",
+          hunks: [0, 2],
+        },
+      ],
+    });
+  });
+
+  it("disambiguates identical relative paths across distinct roots in preview and skipped results", async () => {
+    replacePreviewMock.mockResolvedValue({
+      state: "limited",
+      issues: [{ executor: "code", reason: "result_limit" }],
+      truncated: true,
+      files: [
+        {
+          root_id: "root-a",
+          path: "src/shared.ts",
+          sha256: "sha-a",
+          hunks: [{ line: 1, end_line: 1, before: "foo", after: "bar", context: "code" }],
+        },
+        {
+          root_id: "root-b",
+          path: "src/shared.ts",
+          sha256: "sha-b",
+          hunks: [
+            { line: 1, end_line: 1, before: "foo one", after: "bar one", context: "code" },
+            { line: 4, end_line: 4, before: "foo two", after: "bar two", context: "code" },
+          ],
+        },
+      ],
+    });
+    replaceApplyMock.mockResolvedValue({
+      batch_id: "batch-2",
+      files: [
+        {
+          root_id: "root-b",
+          path: "src/shared.ts",
+          applied: false,
+          skipped: true,
+          reason: "source_write_conflict",
+        },
+      ],
+    });
+
+    render(() => (
+      <GlobalSearchView
+        projects={[
+          {
+            id: "proj-a",
+            name: "Alpha",
+            roots: [
+              { id: "root-a", path: "/workspace/alpha-primary", is_primary: true },
+              { id: "root-b", path: "/workspace/beta-secondary", is_primary: false },
+            ],
+          } as never,
+        ]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="foo"
+        replaceModeRequested
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-file")).toHaveLength(2),
+    );
+    const rootBadges = screen.getAllByTestId("search-replace-file-root");
+    expect(rootBadges.map((el) => el.textContent)).toEqual([
+      "alpha-primary",
+      "beta-secondary",
+    ]);
+
+    // Uncheck hunk 0 in root-b and apply only root-b via single-file Apply.
+    const hunkChecks = screen.getAllByTestId("search-replace-hunk-check");
+    fireEvent.click(hunkChecks[1]!);
+    flush();
+    const fileApplyButtons = screen.getAllByTestId("search-replace-file-apply");
+    fireEvent.click(fileApplyButtons[1]!);
+    await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
+    expect(replaceApplyMock.mock.calls[0]![0].files).toEqual([
+      {
+        root_id: "root-b",
+        path: "src/shared.ts",
+        sha256: "sha-b",
+        hunks: [1],
+      },
+    ]);
+    await waitFor(() =>
+      expect(screen.getByTestId("search-replace-skipped-root").textContent).toBe(
+        "beta-secondary",
+      ),
+    );
+  });
+
+  it("disambiguates folders with the same basename in both preview and skipped files", async () => {
+    replacePreviewMock.mockResolvedValue({
+      state: "ready",
+      issues: [],
+      truncated: false,
+      files: [
+        {
+          root_id: "root-a",
+          path: "src/index.ts",
+          sha256: "sha-a",
+          hunks: [
+            { line: 1, end_line: 1, before: "foo", after: "bar", context: "code" },
+          ],
+        },
+        {
+          root_id: "root-b",
+          path: "src/index.ts",
+          sha256: "sha-b",
+          hunks: [
+            { line: 1, end_line: 1, before: "foo", after: "bar", context: "code" },
+          ],
+        },
+      ],
+    });
+    replaceApplyMock.mockResolvedValue({
+      batch_id: "batch-3",
+      files: [
+        {
+          root_id: "root-a",
+          path: "src/index.ts",
+          applied: false,
+          skipped: true,
+          reason: "source_write_conflict",
+        },
+        {
+          root_id: "root-b",
+          path: "src/index.ts",
+          applied: false,
+          skipped: true,
+          reason: "source_write_conflict",
+        },
+      ],
+    });
+
+    render(() => (
+      <GlobalSearchView
+        projects={[
+          {
+            id: "proj-a",
+            name: "Alpha",
+            roots: [
+              { id: "root-a", path: "/a/app", is_primary: true },
+              { id: "root-b", path: "/b/app", is_primary: false },
+            ],
+          } as never,
+        ]}
+        originProjectId="proj-a"
+        originName="Alpha"
+        seed="foo"
+        replaceModeRequested
+        appStore={createAppStore()}
+        onNavigate={vi.fn()}
+      />
+    ));
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-file")).toHaveLength(2),
+    );
+    expect(
+      screen.getAllByTestId("search-replace-file-root").map((el) => el.textContent),
+    ).toEqual(["a/app", "b/app"]);
+
+    fireEvent.click(screen.getByTestId("search-replace-apply"));
+    await waitFor(() => expect(replaceApplyMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("search-replace-skipped-root")).toHaveLength(2),
+    );
+    expect(
+      screen.getAllByTestId("search-replace-skipped-root").map((el) => el.textContent),
+    ).toEqual(["a/app", "b/app"]);
+  });
 });

@@ -6,8 +6,26 @@ import {
   createSessionSwitchGeneration,
   runCreateSession,
   runResumeSession,
+  shellSessionSwitchGeneration,
   type SessionSwitchDeps,
 } from "../../chat/session/session-switch.ts";
+import { createSessionCreation } from "../../components/shell/session-creation.ts";
+import {
+  bindCreatedSession,
+  enrichCreatedSession,
+} from "../../chat/session/session-lifecycle.ts";
+import {
+  bindAppConnection,
+  disconnectAppBackend,
+  setLycaonClientForTest,
+  subscribeProjectEvents,
+} from "../../platform/connection/app-connection.ts";
+import { setBackendConnection } from "../../platform/connection/backend.ts";
+import { createLycaonClient } from "../../api/client-impl.ts";
+import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { createShellStore } from "../../store/shell-store.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import {
   calleeName,
   collectIdentifiers,
@@ -20,7 +38,6 @@ import {
   isBinaryComparison,
   jsxAttrExpression,
   unwrapArrowBodyExpression,
-  visit,
 } from "../test/ast-helpers.ts";
 import {
   denSrc,
@@ -100,7 +117,33 @@ async function assertNav05(): Promise<void> {
   expect(sameDeps.restoreCachedSessionChat).toHaveBeenCalled();
 }
 
+function activeChatShowAncestors(node: ts.Node): ts.CallExpression[] {
+  const hits: ts.CallExpression[] = [];
+  let parent: ts.Node | undefined = node.parent;
+  while (parent) {
+    if (ts.isJsxElement(parent) && parent.openingElement.tagName.getText() === "Show") {
+      const whenExpr = jsxAttrExpression(getJsxAttribute(parent.openingElement, "when"));
+      if (whenExpr) {
+        hits.push(...findCallExpressions(whenExpr, "activeChat"));
+      }
+    }
+    parent = parent.parent;
+  }
+  return hits;
+}
 function assertNav06(): void {
+  // Verify the ancestor guard detects a synthetic <Show when={activeChat()}><ChatView /></Show>.
+  const synthetic = ts.createSourceFile(
+    "synthetic.tsx",
+    `export const Bad = () => <Show when={activeChat()}><ChatView /></Show>;`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const syntheticChatViews = findJsxElements(synthetic, "ChatView");
+  expect(syntheticChatViews).toHaveLength(1);
+  expect(activeChatShowAncestors(syntheticChatViews[0]!)).toHaveLength(1);
+
   const files = shellCorpus();
   const shellIds = new Set<string>();
   for (const file of files) {
@@ -139,14 +182,7 @@ function assertNav06(): void {
   for (const chatView of chatViews) {
     const projectsExpr = jsxAttrExpression(getJsxAttribute(chatView, "projects"));
     expect(projectsExpr ? calleeName(projectsExpr) : null).toBe("props.projects");
-    let parent: ts.Node | undefined = chatView.parent;
-    while (parent) {
-      if (ts.isJsxOpeningLikeElement(parent) && parent.tagName.getText() === "Show") {
-        const whenExpr = jsxAttrExpression(getJsxAttribute(parent, "when"));
-        expect(whenExpr ? findCallExpressions(whenExpr, "activeChat") : []).toHaveLength(0);
-      }
-      parent = parent.parent;
-    }
+    expect(activeChatShowAncestors(chatView)).toHaveLength(0);
   }
 
   // Each chat layer reads its own key's presence in the chat stack.
@@ -230,12 +266,7 @@ async function assertNav07(): Promise<void> {
   );
 }
 
-function assertNav08(): void {
-  const lifecycleAst = denTypeScriptFile("chat/session/session-lifecycle.ts").ast;
-  const enrichFn = findFunction(lifecycleAst, "enrichCreatedSession");
-  expect(enrichFn).toBeDefined();
-  expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter")).toHaveLength(0);
-
+async function assertNav08(): Promise<void> {
   // Session navigation builds the create flow from session-creation.ts.
   const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
   expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
@@ -251,46 +282,161 @@ function assertNav08(): void {
       expect(findCallExpressions(prop.initializer, "resumeChatSession")).toHaveLength(0);
     }
   }
+
+  // Created-chat enrichment replays events after the bootstrap cursor so newer state arrives.
+  const encoder = new TextEncoder();
+  const appStore = createAppStore();
+  const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "tok-nav08" };
+  const session = {
+    mode: "agent" as const,
+    started: true,
+    root_session_id: "sess-nav08",
+    id: "sess-nav08",
+    owner_person_id: "00000000-0000-4000-8000-000000000002",
+    project_id: "proj-nav08",
+    posture: "build" as const,
+    status: "idle" as const,
+    workspace_path: "/tmp/nav08",
+    created_at: "2026-12-26T00:00:00Z",
+    activity_at: "2026-12-26T00:00:00Z",
+    updated_at: "2026-12-26T00:00:00Z",
+  };
+  const afterCursorEvent = {
+    v: 1,
+    event_id: "evt-nav08-after",
+    cursor: "cur-nav08-2",
+    entity_revision: 2,
+    topic: "session",
+    published_at: "2026-12-26T00:00:02Z",
+    scope: { kind: "session", project_id: "proj-nav08", session_id: "sess-nav08" },
+    data: { id: "sess-nav08", project_id: "proj-nav08", action: "updated", status: "busy" },
+  };
+  const sseCursors: Array<string | null> = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v1/events") {
+      const after = url.searchParams.get("after");
+      sseCursors.push(after);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(": connected\n\n"));
+          if (after === "cur-nav08-1") {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(afterCursorEvent)}\n\n`));
+          }
+          init?.signal?.addEventListener("abort", () => {
+            try { controller.close(); } catch { /* closed */ }
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/bootstrap") {
+      return new Response(JSON.stringify({
+        event_cursor: "cur-nav08-1",
+        session,
+        transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+        progress: { steps: [], revision: 0 },
+        turn_clock: { session_id: "sess-nav08", active_ms: 0, work_ms: 0, running: false },
+        findings: { findings: [], revision: 0 },
+        queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+        coordinator: {},
+        background_outputs: [],
+        previews: [],
+        workers: [],
+        checkpoints: [],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/workflow-runs") {
+      return new Response(JSON.stringify({ runs: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.pathname === "/v1/sessions/sess-nav08/workflow/active") {
+      return new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 });
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  const binding = bindAppConnection(connectionServicesFixture({ app: appStore }));
+  setBackendConnection(conn);
+  const client = createLycaonClient(conn);
+  bindCreatedSession(appStore, session);
+  subscribeProjectEvents(appStore, "proj-nav08");
+  try {
+    await enrichCreatedSession(appStore, client, "sess-nav08", [], { projectId: "proj-nav08" });
+    await vi.waitFor(() => expect(sseCursors).toContain("cur-nav08-1"));
+    await vi.waitFor(() => expect(appStore.state.currentSession?.status).toBe("busy"));
+  } finally {
+    disconnectAppBackend();
+    binding.dispose();
+    vi.unstubAllGlobals();
+  }
 }
 
-function assertNav09(): void {
+async function assertNav09(): Promise<void> {
   const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
   expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
 
-  const creationAst = denTypeScriptFile("components/shell/session-creation.ts").ast;
-  const startFn = findFunction(creationAst, "startEmptySession");
-  expect(startFn).toBeDefined();
-
-  const fenceCalls = findCallExpressions(startFn!, "shellSessionSwitchGeneration.next");
-  const connectCalls = findCallExpressions(startFn!, "connectAppBackend");
-  const createProjectCalls = findCallExpressions(startFn!, "activeClient.createProject");
-  const upsertCalls = findCallExpressions(startFn!, "options.projects.upsert");
-
-  expect(fenceCalls.length).toBeGreaterThan(0);
-  expect(connectCalls.length).toBeGreaterThan(0);
-  expect(createProjectCalls.length).toBeGreaterThan(0);
-  expect(upsertCalls.length).toBeGreaterThan(0);
-
-  expect(fenceCalls[0]!.getStart()).toBeLessThan(connectCalls[0]!.getStart());
-
-  const createPos = createProjectCalls[0]!.getStart();
-  const upsertPos = upsertCalls.find((call) => call.getStart() > createPos)?.getStart();
-  expect(upsertPos).toBeDefined();
-
-  let hasCurrentGuardBetween = false;
-  visit(startFn!, (node) => {
-    if (!ts.isIfStatement(node)) return;
-    const pos = node.getStart();
-    if (pos <= createPos || pos >= upsertPos!) return;
-    if (findCallExpressions(node.expression, "creationIsCurrent").length > 0) {
-      let returnsEarly = false;
-      visit(node.thenStatement, (child) => {
-        if (ts.isReturnStatement(child)) returnsEarly = true;
-      });
-      if (returnsEarly) hasCurrentGuardBetween = true;
-    }
+  // Superseded chat creation must not upsert the project, switch stage, or create a session.
+  let resolveProject!: (project: { id: string; name: string; roots: never[] }) => void;
+  const projectPending = new Promise<{ id: string; name: string; roots: never[] }>((resolve) => {
+    resolveProject = resolve;
   });
-  expect(hasCurrentGuardBetween).toBe(true);
+  const createProject = vi.fn(() => projectPending);
+  const createSession = vi.fn(async () => ({
+    id: "sess-never",
+    project_id: "proj-stale",
+    status: "idle",
+    workspace_path: "",
+  }));
+  const upsert = vi.fn();
+  const shell = createShellStore("connected");
+  const beginStageSwitchSpy = vi.spyOn(shell, "beginStageSwitch");
+  const appStore = createAppStore();
+
+  setLycaonClientForTest(stubClient({ createProject, createSession }) as never);
+  try {
+    const startEmptySession = createSessionCreation({
+      shell,
+      appStore,
+      projects: { upsert, byId: () => undefined } as never,
+      recents: { record: vi.fn() } as never,
+      showProjects: vi.fn(),
+      beginWorkspaceOpening: (label) => shell.beginWorkspaceOpening({ label }),
+      conversationInLayout: () => true,
+      sessionSwitchDeps: () => makeSwitchDeps([]),
+    });
+
+    const staleRun = startEmptySession({ kind: "new-project" });
+    await vi.waitFor(() => expect(createProject).toHaveBeenCalledTimes(1));
+
+    // Another navigation supersedes the in-flight creation before createProject resolves.
+    shellSessionSwitchGeneration.next();
+    resolveProject({ id: "proj-stale", name: "Stale", roots: [] });
+    await staleRun;
+
+    expect(upsert).not.toHaveBeenCalled();
+    expect(beginStageSwitchSpy).not.toHaveBeenCalled();
+    expect(createSession).not.toHaveBeenCalled();
+
+    // Positive control: a non-superseded creation upserts the project and begins the stage switch.
+    const liveProject = { id: "proj-live", name: "Live", roots: [] };
+    const createLiveProject = vi.fn(async () => liveProject);
+    const createLiveSession = vi.fn(async () => ({
+      id: "sess-live",
+      project_id: "proj-live",
+      status: "idle",
+      workspace_path: "",
+    }));
+    setLycaonClientForTest(stubClient({ createProject: createLiveProject, createSession: createLiveSession }) as never);
+
+    await startEmptySession({ kind: "new-project" });
+    expect(upsert).toHaveBeenCalledWith(liveProject);
+    expect(beginStageSwitchSpy).toHaveBeenCalledWith({
+      projectId: "proj-live",
+      kind: "cross-project",
+    });
+    expect(createLiveSession).toHaveBeenCalledTimes(1);
+  } finally {
+    setLycaonClientForTest(null);
+  }
 }
 
 function assertNav10(): void {
@@ -309,8 +455,13 @@ function assertNav10(): void {
   const peerWindowsAst = denTypeScriptFile("components/shell/shell-peer-windows.ts").ast;
   const peerFn = findFunction(peerWindowsAst, "focusedPeerSubject");
   expect(peerFn).toBeDefined();
-  expect(findCallExpressions(peerFn!, "activeChat").length).toBeGreaterThan(0);
-  expect(findCallExpressions(peerFn!, "presentedChat")).toHaveLength(0);
+  expect(findCallExpressions(peerFn!, "resolveFocusedSubject").length).toBeGreaterThan(0);
+  const resolveFn = findFunction(peerWindowsAst, "resolveFocusedSubject");
+  expect(resolveFn).toBeDefined();
+  expect(findCallExpressions(resolveFn!, "activeChat").length).toBeGreaterThan(0);
+  for (const fn of [peerFn!, resolveFn!]) {
+    expect(findCallExpressions(fn, "presentedChat")).toHaveLength(0);
+  }
 }
 
 export const NAV_INVARIANTS: InvariantEntry[] = [
@@ -357,7 +508,7 @@ export const NAV_INVARIANTS: InvariantEntry[] = [
     id: "INV-NAV-08",
     class: "required",
     structural: assertNav08,
-    note: "Create enrich uses enrichCreatedSession (no resumeProjectEventsAfter / resumeChatSession)",
+    note: "Create enrich uses enrichCreatedSession and replays live events after the bootstrap cursor",
   },
   {
     id: "INV-NAV-09",

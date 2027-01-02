@@ -202,8 +202,8 @@ func ensureManaged(ctx context.Context, cacheDir string, policy httpclient.Retry
 	if err := os.WriteFile(marker, []byte(version+"\n"), 0o644); err != nil { //nolint:gosec // G306 — version marker is non-secret
 		return "", err
 	}
-	if !isExecutable(stagedBin) {
-		return "", fmt.Errorf("provisioned browser is not executable: %s", stagedBin)
+	if !installReady(stagedBin) {
+		return "", fmt.Errorf("provisioned browser install is incomplete: %s", stagedBin)
 	}
 	if err := publishBrowserStage(parentDir, filepath.Base(publishStage), filepath.Base(root)); err != nil {
 		return "", err

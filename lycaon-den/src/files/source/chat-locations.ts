@@ -96,7 +96,7 @@ function locationLedgerPath(location: SourceChatLocation, path: string): string 
 }
 
 /** The row under a location that names an outside path, or undefined when it is not covered. */
-export function locationRowPath(location: SourceChatLocation, outsidePath: string): string | undefined {
+function locationRowPath(location: SourceChatLocation, outsidePath: string): string | undefined {
   if (location.kind === "file") return outsidePath === location.anchor ? baseName(location.anchor) : undefined;
   if (outsidePath === location.anchor) return ".";
   return outsidePath.startsWith(`${location.anchor}/`) ? outsidePath.slice(location.anchor.length + 1) : undefined;
@@ -132,4 +132,17 @@ export function treeAddress(projectId: string, outsideRootId: string | undefined
     if (row !== undefined) return { rootId: location.id, path: row };
   }
   return undefined;
+}
+
+/** The location row the host opens for an outside file, or undefined when no shown location covers it. */
+export function outsideFileRow(
+  projectId: string,
+  outsideRootId: string | undefined,
+  file: { rootId: string; path: string; locationId?: string },
+): { locationId: string; path: string } | undefined {
+  const locationId = file.locationId ??
+    (file.rootId === outsideRootId ? treeAddress(projectId, outsideRootId, file.rootId, file.path)?.rootId : undefined);
+  const location = locationId === undefined ? undefined : chatLocation(projectId, locationId);
+  const path = location && locationRowPath(location, file.path);
+  return location && path ? { locationId: location.id, path } : undefined;
 }

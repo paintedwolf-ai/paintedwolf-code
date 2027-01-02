@@ -132,8 +132,16 @@ func watchTracks(in timelineInput) []timelinearchive.WatchTrack {
 }
 
 func num(v any) float64 {
-	f, _ := v.(float64)
-	return f
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return 0
+	}
 }
 
 func summarize(m timelinearchive.Manifest, frames []screenedFrame) timelinearchive.Summary {
@@ -169,7 +177,8 @@ func summarize(m timelinearchive.Manifest, frames []screenedFrame) timelinearchi
 			s.LongTasks.MaxMS = max(s.LongTasks.MaxMS, d)
 		case "request":
 			s.Requests++
-			if status := num(e.Detail["status"]); status >= 400 || e.Detail["failure"] != nil {
+			failure, _ := e.Detail["failure"].(string)
+			if (NetworkRecord{Status: int(num(e.Detail["status"])), Failure: failure}).failed() {
 				s.FailedRequests++
 			}
 		case "error":

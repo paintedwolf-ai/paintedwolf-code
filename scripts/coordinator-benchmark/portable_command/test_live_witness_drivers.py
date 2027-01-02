@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from host_route_stub import host_route
 from portable_command import cancel_witness, lifecycle_oracles, live_witness_driver as live
 from portable_command.test_portable_command_harness import create_audit_db
 
@@ -37,6 +38,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             ]
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'GET':
                     return {'checkpoints': [{'id': 'old', 'resolved_at': 'earlier'}, {
                         'id': 'current', 'kind': 'tool_approval', 'approval_plan': {'options': options},
@@ -52,8 +54,11 @@ class LiveWitnessDriverTests(unittest.TestCase):
 
             with patch.object(live, '_http_json', side_effect=respond):
                 witness.prepare()
-                resolved.wait()
-                meta = witness.finish()
+                try:
+                    resolved.wait()
+                    meta = witness.finish()
+                finally:
+                    witness.cleanup()
             self.assertEqual(steps, [
                 ('edit', 1, 'human\n'),
                 ('resolve', '/v1/sessions/session/checkpoints/current', 'chat'),
@@ -73,6 +78,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             visits = []
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'PUT':
                     visits.append((path, payload['expected_revision'], payload['content']))
                     return {'revision': 5}
@@ -125,6 +131,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
                 return [(str(len(commands)), {'outcome': 'completed', 'content': 'owned-listener\n'})]
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'GET':
                     if len(commands) == 3 and not (root / 'owned_srv.py').exists():
                         return [{'id': 'rebound', 'status': 'pending'}]
@@ -136,14 +143,17 @@ class LiveWitnessDriverTests(unittest.TestCase):
             witness, prelude = self.context('listener-rebind', root, send_calls)
             with patch.object(live, '_http_json', side_effect=respond):
                 witness.prepare()
-                denied.wait()
-                [rewritten] = witness.rewrite_batch([{'args': {'command': 'curl "$FIXTURE_HTTP"'}}])
-                self.assertEqual(rewritten['args'], {'command': f'curl http://127.0.0.1:{witness.port}/owned'})
-                connection = http.client.HTTPConnection('127.0.0.1', witness.port, timeout=3)
-                with contextlib.closing(connection):
-                    connection.request('GET', '/probe')
-                    self.assertEqual(connection.getresponse().read(), b'unrelated')
-                meta = witness.finish()
+                try:
+                    denied.wait()
+                    [rewritten] = witness.rewrite_batch([{'args': {'command': 'curl "$FIXTURE_HTTP"'}}])
+                    self.assertEqual(rewritten['args'], {'command': f'curl http://127.0.0.1:{witness.port}/owned'})
+                    connection = http.client.HTTPConnection('127.0.0.1', witness.port, timeout=3)
+                    with contextlib.closing(connection):
+                        connection.request('GET', '/probe')
+                        self.assertEqual(connection.getresponse().read(), b'unrelated')
+                    meta = witness.finish()
+                finally:
+                    witness.cleanup()
             self.assertEqual([row['kind'] for row in prelude], ['q17_start', 'q17_owned_curl', 'q17_stop'])
             self.assertEqual(commands[-1], 'kill %1; wait %1')
             self.assertEqual(resolution, [('/v1/sessions/session/checkpoints/rebound', 'reject')])

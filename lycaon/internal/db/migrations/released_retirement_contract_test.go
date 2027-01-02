@@ -291,4 +291,75 @@ func TestShippedProgressPreservesUnicodeLabelBoundaries(t *testing.T) {
 	if want := []string{"Check output", "Keep prefix"}; !slices.Equal(rows, want) {
 		t.Fatalf("captured labels = %q, want %q", rows, want)
 	}
+
+	// Freeze inline pair, uppercase X, and star-bullet expectations independently
+	// of parser changes, and verify persistence through db.UpgradeStaged.
+	inline := migrations.ShippedProgressRows("chat", "run", "* [X] One - [-] Two")
+	if len(inline) != 2 {
+		t.Fatalf("inline pair count = %d, want 2 (%+v)", len(inline), inline)
+	}
+	if inline[0][2] != int64(0) || inline[0][3] != "done" || inline[0][4] != "One" {
+		t.Fatalf("first inline item = %+v, want ord=0 state=done label=One", inline[0])
+	}
+	if inline[1][2] != int64(1) || inline[1][3] != "na" || inline[1][4] != "Two" {
+		t.Fatalf("second inline item = %+v, want ord=1 state=na label=Two", inline[1])
+	}
+
+	for _, path := range retirementCorpusStores(t) {
+		database := openCorpusCopy(t, path)
+		columns := corpusColumns(t, database)
+		if !slices.Contains(columns["session_progress"], "content") {
+			testutil.FailErr(t, "close corpus store", database.Close())
+			continue
+		}
+		var sessionID string
+		testutil.FailErr(t, "pick corpus session", database.QueryRowContext(t.Context(), `SELECT id FROM sessions ORDER BY id LIMIT 1`).Scan(&sessionID))
+		_, err := database.ExecContext(t.Context(), `
+			INSERT INTO session_progress (session_id, workflow_run_id, content, updated_at)
+			VALUES (?, 'run-inline', '* [X] One - [-] Two', '2026-10-01T00:00:00Z')
+			ON CONFLICT(session_id) DO UPDATE SET workflow_run_id = excluded.workflow_run_id, content = excluded.content, updated_at = excluded.updated_at
+		`, sessionID)
+		testutil.FailErr(t, "seed inline checklist progress", err)
+		var file string
+		testutil.FailErr(t, "locate corpus copy", database.QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file))
+		testutil.FailErr(t, "close corpus store", database.Close())
+
+		testutil.FailErr(t, "upgrade inline checklist corpus", db.UpgradeStaged(t.Context(), file))
+		upgraded, err := db.OpenReadOnly(t.Context(), file)
+		testutil.FailErr(t, "open upgraded inline checklist store", err)
+		var nextSeq int
+		testutil.FailErr(t, "read next_item_seq", upgraded.QueryRowContext(t.Context(), `SELECT next_item_seq FROM session_progress WHERE session_id = ?`, sessionID).Scan(&nextSeq))
+		if nextSeq != 3 {
+			t.Fatalf("%s: next_item_seq = %d, want 3", path, nextSeq)
+		}
+		type item struct {
+			id    string
+			ord   int
+			state string
+			label string
+		}
+		readItems := func() []item {
+			rows, err := upgraded.QueryContext(t.Context(), `SELECT item_id, ord, state, label FROM session_progress_items WHERE session_id = ? ORDER BY ord`, sessionID)
+			testutil.FailErr(t, "read persisted checklist items", err)
+			defer func() { _ = rows.Close() }()
+			var items []item
+			for rows.Next() {
+				var it item
+				testutil.FailErr(t, "scan checklist item", rows.Scan(&it.id, &it.ord, &it.state, &it.label))
+				items = append(items, it)
+			}
+			testutil.FailErr(t, "finish checklist items", rows.Err())
+			return items
+		}
+		persisted := readItems()
+		testutil.FailErr(t, "close upgraded inline checklist store", upgraded.Close())
+		wantPersisted := []item{
+			{id: "p1", ord: 0, state: "done", label: "One"},
+			{id: "p2", ord: 1, state: "na", label: "Two"},
+		}
+		if !slices.Equal(persisted, wantPersisted) {
+			t.Fatalf("%s: persisted checklist items = %+v, want %+v", path, persisted, wantPersisted)
+		}
+		break
+	}
 }

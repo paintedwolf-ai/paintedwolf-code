@@ -105,7 +105,12 @@ func compiledTables() map[Name]Table {
 	for _, r := range compiled {
 		t := Table{Database: r.Database}
 		for _, c := range r.Columns {
-			t.Columns = append(t.Columns, Column{Name: c, Type: "TEXT"})
+			col := Column{Name: c, Type: "TEXT"}
+			if c == "untrusted" {
+				col.Type = "INTEGER"
+				col.Required = true
+			}
+			t.Columns = append(t.Columns, col)
 		}
 		for _, c := range r.Arguments {
 			t.Columns = append(t.Columns, Column{Name: c, Type: "TEXT", Hidden: true})
@@ -217,5 +222,23 @@ func TestStatementScopeOnCloseAndNilGuards(t *testing.T) {
 	scope.OnClose(func() { order = append(order, 3) })
 	if !slices.Equal(order, []int{2, 1, 3}) {
 		t.Fatalf("OnClose execution order = %v, want [2 1 3]", order)
+	}
+}
+
+func TestRelationExamplePutsEachRequiredValueInItsOwnColumn(t *testing.T) {
+	rel := Relation{
+		Name: "multi_req",
+		Requires: []Require{
+			{Column: "target_a", From: Source{Relation: "src_one", Column: "col_a", Order: "seq"}},
+			{Column: "target_b", From: Source{Relation: "src_one", Column: "col_b", Order: "seq"}},
+			{Column: "target_c", From: Source{Relation: "src_two", Column: "col_c", Order: "ts"}},
+		},
+	}
+	want := "SELECT r.* FROM " +
+		"(SELECT col_a AS v0, col_b AS v1 FROM src_one WHERE col_a IS NOT NULL AND col_b IS NOT NULL ORDER BY seq DESC LIMIT 1) AS s0 CROSS JOIN " +
+		"(SELECT col_c AS v2 FROM src_two WHERE col_c IS NOT NULL ORDER BY ts DESC LIMIT 1) AS s1 CROSS JOIN " +
+		"multi_req AS r WHERE r.target_a = s0.v0 AND r.target_b = s0.v1 AND r.target_c = s1.v2 LIMIT 20"
+	if got := rel.Example(); got != want {
+		t.Fatalf("Example() =\n%s\nwant:\n%s", got, want)
 	}
 }

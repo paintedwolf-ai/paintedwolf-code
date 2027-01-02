@@ -99,7 +99,7 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	if end-start+1 > maxLines {
 		end = start + maxLines - 1
 	}
-	args := []string{"blame", "--porcelain",
+	args := []string{"blame", "--line-porcelain",
 		"-L", fmt.Sprintf("%d,%d", start, end),
 		"--", path,
 	}
@@ -160,6 +160,11 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 		defer release()
+		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
+		if err != nil {
+			return err
+		}
+		source = frozenSource
 	}
 	args := []string{"--literal-pathspecs", "restore"}
 	if source != "" {
@@ -282,22 +287,27 @@ func parseBlamePorcelain(raw []byte) ([]GitBlameLine, error) {
 			cur = nil
 			continue
 		}
-		if line == "" || line == "boundary" {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && len(fields[0]) >= 7 {
-			finalLine, err := strconv.Atoi(fields[2])
-			if err != nil {
-				continue
-			}
-			cur = &GitBlameLine{
-				Line:   finalLine,
-				Commit: strings.TrimPrefix(fields[0], "^"),
-			}
+		if line == "" {
 			continue
 		}
 		if cur == nil {
+			fields := strings.Fields(line)
+			if len(fields) == 3 || len(fields) == 4 {
+				oid := strings.TrimPrefix(fields[0], "^")
+				origLine, err1 := strconv.Atoi(fields[1])
+				finalLine, err2 := strconv.Atoi(fields[2])
+				groupValid := true
+				if len(fields) == 4 {
+					groupLines, err3 := strconv.Atoi(fields[3])
+					groupValid = err3 == nil && groupLines > 0
+				}
+				if isObjectName(oid) && err1 == nil && origLine > 0 && err2 == nil && finalLine > 0 && groupValid {
+					cur = &GitBlameLine{
+						Line:   finalLine,
+						Commit: oid,
+					}
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "author ") {

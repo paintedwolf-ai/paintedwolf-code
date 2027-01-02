@@ -98,7 +98,7 @@ describe("app connection events", () => {
     lastSubscribeOptions?.onReconnectAttempt?.(1, 0);
     appStore.actions.setSidecarStatus("disconnected");
     lastSubscribeOptions?.onOpen?.("reconnect");
-    expect(appStore.state.sidecarStatus).toBe("connected");
+    await vi.waitFor(() => expect(appStore.state.sidecarStatus).toBe("connected"));
   });
 
   it("subscribes device-wide when no project is foreground", async () => {
@@ -448,6 +448,78 @@ describe("app connection events", () => {
     mod.subscribeProjectEvents(appStore, "proj-2");
     hooks.onKeepOpen();
     expect(mod.projectEventsAreSubscribed("proj-2")).toBe(true);
+  });
+
+  it("reconciles the active session when attachKnownBackend replaces the connection between header and messages", async () => {
+    const appStore = createFixtureApp();
+    const mod = await loadModule();
+    const initialClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(initialClient);
+    await mod.connectAppBackend(appStore);
+
+    appStore.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-mid-start",
+      id: "sess-mid-start",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
+    reconcileActiveScope.mockClear();
+
+    const replacementClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(replacementClient);
+    mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:9993", apiToken: "replacement" });
+
+    await vi.waitFor(() => expect(reconcileActiveScope).toHaveBeenCalledTimes(1));
+    expect(reconcileActiveScope.mock.calls[0]?.[1]).toBe(replacementClient);
+  });
+
+  it("resolves attachKnownBackend handshake without waiting for a hanging transcript read", async () => {
+    const appStore = createFixtureApp();
+    const mod = await loadModule();
+    const initialClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(initialClient);
+    await mod.connectAppBackend(appStore);
+
+    appStore.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "sess-hang",
+      id: "sess-hang",
+      project_id: "proj-1",
+      workspace_path: "/tmp/p1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
+    reconcileActiveScope.mockClear();
+    reconcileActiveScope.mockImplementationOnce(() => new Promise(() => {}));
+
+    const replacementClient = { listProjects: vi.fn(async () => []) };
+    createLycaonClient.mockReturnValue(replacementClient);
+    const attached = mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:9994", apiToken: "replacement" });
+
+    let handshakeSettled = false;
+    const handshake = mod.waitForKnownBackendHandshake(attached).then((ok) => {
+      handshakeSettled = true;
+      return ok;
+    });
+
+    await vi.waitFor(() => expect(reconcileActiveScope).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handshakeSettled).toBe(true);
+    expect(await handshake).toBe(true);
   });
 
 });

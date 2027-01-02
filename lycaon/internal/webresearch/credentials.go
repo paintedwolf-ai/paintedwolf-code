@@ -160,6 +160,17 @@ func searchSettingsFingerprint(settings Settings, explicitProvider string) strin
 		}
 		fingerprint.WriteString("explicit:direct;")
 	}
+	fingerprint.WriteString("enabled:")
+	for _, id := range normalizedProviderIDs(settings.EnabledProviders) {
+		fingerprint.WriteString(id)
+		fingerprint.WriteByte(',')
+	}
+	fingerprint.WriteString(";soft:")
+	for _, id := range normalizedProviderIDs(settings.SoftProviderIDs) {
+		fingerprint.WriteString(id)
+		fingerprint.WriteByte(',')
+	}
+	fingerprint.WriteByte(';')
 	providerIDs := effectiveProviderFingerprintIDs(settings)
 	fingerprint.WriteString("providers:")
 	for _, id := range providerIDs {

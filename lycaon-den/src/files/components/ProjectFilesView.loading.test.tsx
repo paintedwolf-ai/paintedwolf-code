@@ -222,9 +222,12 @@ describe("ProjectFilesView buffer loader workspace transitions", () => {
       expect(key && filesBufferBase(projectFilesState(PROJECT).byKey[key]!)).toBe("fast");
     });
 
+    const buffer = (path: string) => Object.values(projectFilesState(PROJECT).byKey).find((tab) => tab.path === path)!;
+    expect(buffer("slow.txt").loading).toBe(true);
     gate.resolve();
-    await Promise.resolve();
-    const activeKey = projectFilesState(PROJECT).activeKey;
-    expect(activeKey && projectFilesState(PROJECT).byKey[activeKey]?.path).toBe("fast.txt");
+    await waitFor(() => expect(buffer("slow.txt").loading).toBe(false));
+    expect(projectFilesState(PROJECT).activeKey).toBe(buffer("fast.txt").key);
+    expect(filesBufferBase(buffer("fast.txt"))).toBe("fast");
+    expect(filesBufferBase(buffer("slow.txt"))).toBe("hello");
   });
 });

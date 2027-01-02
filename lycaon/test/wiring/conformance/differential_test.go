@@ -1,8 +1,8 @@
 package conformance_test
 
 import (
-	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -36,48 +36,66 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load command language v1 catalog", err)
 
+	idx := newCatalogIndex(catalog.Commands)
+	runner := newConformanceRunner(t, gate.PostureLight, true)
 	coveredCommands := map[string]bool{}
 	coveredForms := map[string]bool{}
 	for form := range goldenForms {
 		coveredForms[form] = true
 	}
-	cases := corpus(t)
-	for _, c := range contractCases {
-		cases = append(cases, c.Case)
-	}
-	for _, c := range cases {
-		for _, cmd := range c.Commands {
-			coveredCommands[cmd] = true
+
+	var mu sync.Mutex
+	recordCase := func(t *testing.T, input commandconformance.Case, readBefore ...string) {
+		t.Helper()
+		obs := runner.runCase(t, input, readBefore...)
+		if obs.TopLevelReject != "" || obs.Outcome.Refusal != nil || obs.Outcome.State != "completed" {
+			t.Fatalf("case %s did not complete (reject=%q refusal=%+v state=%s)", input.ID, obs.TopLevelReject, obs.Outcome.Refusal, obs.Outcome.State)
 		}
-		for _, form := range c.Forms {
-			coveredForms[form] = true
-		}
+		mu.Lock()
+		defer mu.Unlock()
+		collectObservedProgramCoverage(t, runner, idx, obs.Outcome.ProgramID, input.Program, coveredCommands, coveredForms)
 	}
 
-	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
-
-	var missingCommands, missingForms []string
-	for _, spec := range catalog.Commands {
-		if !coveredCommands[spec.Name] {
-			missingCommands = append(missingCommands, spec.Name)
-		}
-		for _, alias := range spec.Aliases {
-			if !coveredCommands[alias] {
-				missingCommands = append(missingCommands, fmt.Sprintf("%s (alias of %s)", alias, spec.Name))
-			}
-		}
-		for _, form := range spec.Forms {
-			if len(form.Spellings) == 0 {
+	corpusCases := corpus(t)
+	t.Run("run", func(t *testing.T) {
+		for _, c := range contractCases {
+			if !c.MutatesManagedSecrets {
 				continue
 			}
-			if key := spec.Name + ":" + form.Spellings[0]; !coveredForms[key] {
-				missingForms = append(missingForms, key)
-			}
+			t.Run("contract/"+c.ID, func(t *testing.T) {
+				input := c.Case
+				if c.Prepare != nil {
+					input = c.Prepare(t, input)
+				}
+				recordCase(t, input, c.ReadBefore...)
+			})
 		}
-	}
-	if len(missingCommands) > 0 || len(missingForms) > 0 {
-		t.Fatalf("conformance corpus missing commands=%v; forms=%v", missingCommands, missingForms)
-	}
+		for _, c := range contractCases {
+			if c.MutatesManagedSecrets {
+				continue
+			}
+			t.Run("contract/"+c.ID, func(t *testing.T) {
+				t.Parallel()
+				input := c.Case
+				if c.Prepare != nil {
+					input = c.Prepare(t, input)
+				}
+				recordCase(t, input, c.ReadBefore...)
+			})
+		}
+		for _, c := range corpusCases {
+			t.Run("corpus/"+c.ID, func(t *testing.T) {
+				t.Parallel()
+				if status, ok := commandconformance.OwnerKindStatusOf(c); ok {
+					c = status.Case
+				}
+				recordCase(t, c)
+			})
+		}
+	})
+
+	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
+	assertCatalogCoverageGaps(t, catalog, coveredCommands, coveredForms, knownUncoveredCommands, knownUncoveredForms, goldenForms)
 }
 
 // TestPortableCommandDifferentialConformance runs every corpus program through the

@@ -36,8 +36,12 @@ export const SECRET_SPAN_COPY = {
     "Shown to you in Secrets and to the agent beside the reference.",
   sheetScopeHint:
     "Project scope: a value in a file outlives any one chat, so every chat in this project may use the reference. The value lives in the encrypted credential vault.",
+  sheetChatScopeHint:
+    "Chat scope: only this chat may use the reference. You can promote it to the whole project later in Secrets. The value lives in the encrypted credential vault.",
   sheetNoEditHint:
     "The file is not modified. Marking stores the value and screens these exact bytes everywhere the agent could carry them out.",
+  sheetChatNoEditHint:
+    "The value is removed from this message draft and replaced with its reference, and these exact bytes are screened everywhere the agent could carry them out.",
   sheetCapturing: "Capturing",
   sheetTrimmed: (count: number) =>
     `Trimmed ${count} surrounding character${count === 1 ? "" : "s"}`,

@@ -37,7 +37,7 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	done := scan("done", func(*api.CodeScan) {}, finding("r.open", "a.go"))
 	pruned := scan("pruned", func(s *api.CodeScan) {
 		s.DetailPrunedAt, s.Warnings = "2026-12-22T01:00:00Z", nil
-		s.FindingsCount, s.FindingsByLevel = 1, map[string]int{"high": 1}
+		s.FindingsCount, s.FindingsStored, s.FindingsByLevel = 1, new(1), map[string]int{"high": 1}
 	})
 	hidden := scan("hidden", func(s *api.CodeScan) {
 		s.TargetPaths = append(s.TargetPaths, "private/key.go")
@@ -133,7 +133,6 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 		recordtest.Answer{State: "hidden", SQL: of(runs, "hidden"), Rows: 1, First: `complete|["a.go"]`, Lacks: withheld},
 		recordtest.Answer{State: "hidden, not asked for", SQL: "SELECT state FROM scan_runs WHERE scan_id = 'scan-hidden'", Rows: 1, First: "complete"},
 		recordtest.Answer{State: "hidden", SQL: "SELECT rule_id FROM scan_comparison('scan-hidden', 'scan-done')", Rows: 1, First: "r.open", Lacks: withheld},
-		recordtest.Answer{State: "list cut short", SQL: "SELECT rule_id FROM scan_comparison('scan-done', 'scan-hidden')", Rows: 1, Lacks: recordrelations.ReasonBudget},
 		recordtest.Answer{State: "running", SQL: "SELECT rule_id FROM scan_comparison('scan-running', 'scan-done')", Refused: uncompared},
 		recordtest.Answer{State: "failed", SQL: "SELECT rule_id FROM scan_comparison('scan-failed', 'scan-done')", Refused: uncompared},
 		recordtest.Answer{State: "hidden", SQL: "SELECT status FROM scan_accounting('opengrep', '" + run.Revision + "')", Rows: 1, First: "unaccounted", Lacks: withheld},
@@ -152,6 +151,10 @@ func TestScanRecordsSayWhatTheyLack(t *testing.T) {
 	recordtest.CheckAnswers(t, readers, false, []recordtest.Answer{
 		{State: "list cut short", SQL: "SELECT state FROM scan_runs", Rows: 1, Lacks: recordrelations.ReasonBudget},
 		{State: "list cut short", SQL: "SELECT rule_id FROM scan_findings", Rows: 1, Lacks: recordrelations.ReasonBudget},
+	})
+	unrestrictedReaders := answerReaders(provider, allPaths)
+	recordtest.CheckAnswers(t, unrestrictedReaders, false, []recordtest.Answer{
+		{State: "list cut short", SQL: "SELECT rule_id FROM scan_comparison('scan-done', 'scan-hidden')", Rows: 1, Lacks: recordrelations.ReasonBudget},
 	})
 }
 
@@ -557,7 +560,7 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		scans[state] = scan
 	}
 	old := scans[pruned]
-	old.DetailPrunedAt, old.FindingsCount, old.FindingsByLevel = "2026-12-22T01:00:00Z", 1, map[string]int{"high": 1}
+	old.DetailPrunedAt, old.FindingsCount, old.FindingsStored, old.FindingsByLevel = "2026-12-22T01:00:00Z", 1, new(1), map[string]int{"high": 1}
 	scans[pruned] = old
 	part := answerScan("scan-1", "pass-1", "opengrep",
 		findingstest.Finding("r.open", api.FindingLevelHigh, "m", "a.go", 1), findingstest.Finding("r.secret", api.FindingLevelHigh, "m", "private/key.go", 1))
@@ -658,7 +661,7 @@ func TestEveryScanRelationAnswersInEveryState(t *testing.T) {
 		nothing: {SQL: comparison, Refused: policycode.ScanCompareNewNotFound}, waiting: {SQL: comparison, Refused: policycode.ScanCompareNewNotFound},
 		never: {SQL: comparison, Refused: policycode.ScanCompareNewNotFound}, running: {SQL: comparison, Refused: uncompared},
 		failed: {SQL: comparison, Refused: uncompared}, canceled: {SQL: comparison, Refused: uncompared},
-		pruned: {SQL: comparison, Lacks: gone}, hidden: {SQL: comparison, Lacks: withheld},
+		pruned: {SQL: comparison, Lacks: gone}, hidden: {SQL: comparison, Rows: 1, First: "r.open", Lacks: withheld},
 	}
 	table[recordrelations.ScanAccounting] = map[string]recordtest.Answer{
 		nothing: {SQL: "SELECT status FROM scan_accounting('', 'rev-1')", Refused: policycode.ScanAccountingNotInWorkflow},

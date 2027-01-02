@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -76,6 +77,37 @@ func waitWatchIdle(t *testing.T, watch *Watch) {
 	for watch.Busy() {
 		testutil.FailErr(t, "wait watch idle", watch.Wait(t.Context()))
 	}
+}
+
+// controlWatchStreams lets only the test report changes in roots. macOS can
+// report the creation of a folder seconds into its watch, and that turns every
+// change waiting with it into one rescan.
+func controlWatchStreams(t *testing.T, roots ...string) {
+	t.Helper()
+	for _, root := range roots {
+		repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+	}
+}
+
+// settleWatchOpening delivers the rescan that opens the watch of each root, so
+// that a later change is a batch of its own.
+func settleWatchOpening(t *testing.T, watch *Watch, roots ...string) {
+	t.Helper()
+	for _, root := range roots {
+		if status := repochange.SettleRootStatus(t.Context(), root, 5*time.Second); status != repochange.SettleQuiet {
+			t.Fatalf("watch opening of %s settled as %v", root, status)
+		}
+	}
+	testutil.FailErr(t, "deliver opening rescans", watch.watches.Wait(t.Context()))
+}
+
+func publishContentChange(t *testing.T, root, path string) {
+	t.Helper()
+	repochangetest.Publish(t, repochange.Event{
+		ProjectDir: root,
+		Kind:       repochange.WorktreeChanged,
+		Changes:    []repochange.WorktreeChange{{Path: path, Kind: repochange.WorktreeChangeContent, Source: repochange.SourceWatcher}},
+	})
 }
 
 func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
@@ -199,16 +231,8 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 	waitWatchIdle(t, server.Watch)
 
 	// Queue waiting paths in both folders, then detach rootDetach and replace.
-	repochangetest.Publish(t, repochange.Event{
-		ProjectDir: rootKeep,
-		Kind:       repochange.WorktreeChanged,
-		Changes:    []repochange.WorktreeChange{{Path: "keep.txt", Kind: repochange.WorktreeChangeContent, Source: repochange.SourceWatcher}},
-	})
-	repochangetest.Publish(t, repochange.Event{
-		ProjectDir: rootDetach,
-		Kind:       repochange.WorktreeChanged,
-		Changes:    []repochange.WorktreeChange{{Path: "detach.txt", Kind: repochange.WorktreeChangeContent, Source: repochange.SourceWatcher}},
-	})
+	publishContentChange(t, rootKeep, "keep.txt")
+	publishContentChange(t, rootDetach, "detach.txt")
 
 	_, err = server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
 	testutil.FailErr(t, "detach root", err)
@@ -237,11 +261,12 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 }
 
 func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
+	entered, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
 	inv := &recordingWatchInventory{
 		onObs: func(context.Context) {
 			close(entered)
-			<-release
+			<-held
 		},
 	}
 	server := newSourceHandlerFixture(t, func(d *Deps) {
@@ -249,6 +274,7 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 		d.SourceInventory = inv
 	})
 	rootA, rootB := t.TempDir(), t.TempDir()
+	controlWatchStreams(t, rootA, rootB)
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 	testutil.FailErr(t, "create project", err)
 	t.Cleanup(func() {
@@ -266,11 +292,13 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), pBoth) {
 		t.Fatal("initial watch binding failed")
 	}
+	settleWatchOpening(t, server.Watch, rootA, rootB)
 	waitWatchIdle(t, server.Watch)
 
 	// Hold an active delivery inside ObservePaths.
 	testutil.FailErr(t, "write trigger file", os.WriteFile(filepath.Join(rootA, "held.txt"), []byte("held\n"), 0o600))
-	testutil.AwaitClosed(t, "delivery held in ObservePaths", entered)
+	publishContentChange(t, rootA, "held.txt")
+	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 	// Replacement must return immediately while the old delivery is still held.
 	_, err = server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
@@ -279,17 +307,14 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	testutil.FailErr(t, "get project after detach", err)
 	testutil.FailErr(t, "rebind during held delivery", server.Watch.RebindProjectWatch(t.Context(), pRemaining))
 
-	// A subsequent stop must wait for the held delivery to finish.
-	stopErrCh := make(chan error, 1)
-	go func() {
-		stopErrCh <- server.Watch.StopProjectWatch(t.Context(), p.ID)
-	}()
-	select {
-	case stopErr := <-stopErrCh:
-		close(release)
-		t.Fatalf("StopProjectWatch returned while delivery was still held (err=%v)", stopErr)
-	default:
+	// While the delivery is held, a stop with a short limit ends with the limit's error.
+	stopCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := server.Watch.StopProjectWatch(stopCtx, p.ID); !errors.Is(err, context.DeadlineExceeded) {
+		release()
+		t.Fatalf("StopProjectWatch with short deadline while delivery held = %v, want context.DeadlineExceeded", err)
 	}
-	close(release)
-	testutil.FailErr(t, "stop project watch after delivery released", <-stopErrCh)
+	// After the delivery is released, a new stop succeeds.
+	release()
+	testutil.FailErr(t, "stop project watch after delivery released", server.Watch.StopProjectWatch(t.Context(), p.ID))
 }

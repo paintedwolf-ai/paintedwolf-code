@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -100,11 +100,7 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 	}()
 
 	// 1. Verify mid-lease-installation barrier is reached.
-	select {
-	case <-barrierReached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for mid-lease-installation barrier")
-	}
+	testutil.AwaitClosed(t, "mid-lease-installation barrier", barrierReached)
 
 	// Confirm the durable lease is already armed in SQLite at this boundary.
 	armedDuringInstall, err := store.Active(t.Context())
@@ -114,11 +110,11 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 		t.Fatalf("active leases at mid-installation = %+v, want 1 armed lease for %s", armedDuringInstall, sessionID)
 	}
 
-	// 2. Release exit-17 completion + report publication AT the mid-lease-installation boundary.
-	processRunning.Store(false)
-	reportPublished.Store(true)
+	// 2. Stamp publication before releasing exit-17 completion AT the mid-lease-installation boundary.
 	pubSeq := seq.Add(1)
 	reportPublishedSeq.Store(pubSeq)
+	reportPublished.Store(true)
+	processRunning.Store(false)
 	loop.Nudges.NudgeProcessFinished(
 		t.Context(),
 		sessionID,
@@ -128,12 +124,7 @@ func TestWW02C01LeaseInstallationReleaseInProcess(t *testing.T) {
 
 	// 3. Unblock lease installation so wait() finishes returning.
 	close(barrierRelease)
-	select {
-	case err := <-waitDone:
-		testutil.FailErr(t, "wait() returned error", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for wait() to return after barrier release")
-	}
+	testutil.FailErr(t, "wait() returned error", testutil.Receive(t, "wait() return after barrier release", waitDone))
 
 	// 4. Wait for terminal receipt delivery and drain async turns.
 	testutil.WaitFor(t, "terminal receipt delivered", func() bool {
@@ -185,6 +176,8 @@ func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliv
 	if outPath := strings.TrimSpace(os.Getenv("WW_EVIDENCE_OUT")); outPath != "" {
 		reportSum := sha256.Sum256([]byte(report))
 		reportSHA := hex.EncodeToString(reportSum[:])
+		deliveredSum := sha256.Sum256([]byte(deliveredReport))
+		deliveredSHA := hex.EncodeToString(deliveredSum[:])
 		bundle := map[string]any{
 			"schema_version": 1,
 			"run_id":         "inprocess-c01-lease-installation-release",
@@ -192,7 +185,7 @@ func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliv
 			"clock_domain":   "manual",
 			"case_id":        "c01-lease-installation-release",
 			"expectations": map[string]any{
-				"expected_outcome":          "delivered",
+				"expected_outcome":          "admitted",
 				"owed_recipients":           []string{"session:" + sessionID},
 				"owed_occurrences":          []string{"occ-c01-exit-17"},
 				"expected_attempt":          1,
@@ -223,17 +216,9 @@ func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliv
 				"admission": map[string]any{
 					"observer":     "admission",
 					"clock_domain": "manual",
-					"executions":   []any{map[string]any{"session_id": sessionID, "settled": true}},
-				},
-				"rendered_input": map[string]any{
-					"observer":     "rendered_input",
-					"clock_domain": "manual",
-					"presentations": []any{
+					"executions": []any{
 						map[string]any{
 							"event_seq":         deliverySeq,
-							"turn":              1,
-							"clock_domain":      "manual",
-							"presentation_kind": "new_model_presentation",
 							"session_id":        sessionID,
 							"destination_scope": "session:" + sessionID,
 							"handle":            handle,
@@ -244,22 +229,63 @@ func writeWW02C01DeliveryEvidence(t *testing.T, sessionID, handle, report, deliv
 							"revision":          1,
 							"exit_code":         exitCode,
 							"terminal":          true,
+							"settled":           true,
 							"report":            deliveredReport,
 							"report_readable":   deliveredReport != "",
-							"report_sha256":     reportSHA,
+							"report_sha256":     deliveredSHA,
 						},
 					},
+				},
+				"rendered_input": map[string]any{
+					"observer": "rendered_input",
+					"status":   "not_observed",
 				},
 				"den": map[string]any{"observer": "den", "status": "not_run"},
 			},
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			t.Fatalf("mkdir WW_EVIDENCE_OUT dir: %v", err)
-		}
 		raw, err := json.MarshalIndent(bundle, "", "  ")
 		testutil.FailErr(t, "marshal in-process evidence", err)
-		if err := os.WriteFile(outPath, append(raw, '\n'), 0o644); err != nil {
+		if err := writeExclusiveEvidenceFile(outPath, append(raw, '\n')); err != nil {
 			t.Fatalf("write WW_EVIDENCE_OUT: %v", err)
 		}
+	}
+}
+
+func writeExclusiveEvidenceFile(outPath string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func TestWriteExclusiveEvidenceFileRefusesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing.json")
+	testutil.FailErr(t, "seed existing evidence file", os.WriteFile(existing, []byte("keep-evidence"), 0o600))
+
+	err := writeExclusiveEvidenceFile(existing, []byte("overwritten"))
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("writeExclusiveEvidenceFile(existing) err = %v, want os.ErrExist", err)
+	}
+	got, readErr := os.ReadFile(existing)
+	testutil.FailErr(t, "read existing evidence file", readErr)
+	if string(got) != "keep-evidence" {
+		t.Fatalf("existing evidence file modified: got %q, want %q", string(got), "keep-evidence")
+	}
+
+	fresh := filepath.Join(dir, "nested", "fresh.json")
+	testutil.FailErr(t, "write fresh evidence file", writeExclusiveEvidenceFile(fresh, []byte("evidence\n")))
+	gotFresh, readErr := os.ReadFile(fresh)
+	testutil.FailErr(t, "read fresh evidence file", readErr)
+	if string(gotFresh) != "evidence\n" {
+		t.Fatalf("fresh evidence file contents = %q, want %q", string(gotFresh), "evidence\n")
 	}
 }

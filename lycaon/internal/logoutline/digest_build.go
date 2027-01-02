@@ -144,6 +144,9 @@ func (a *digestAccumulator) observeRecord(rec Record) {
 
 	a.observeFacet("severity", rec.Severity)
 	for k, v := range rec.Fields {
+		if k == "severity" && rec.Severity != "" {
+			continue
+		}
 		if k == "request" {
 			if method := extractHTTPMethod(v); method != "" {
 				a.observeFacet("method", method)

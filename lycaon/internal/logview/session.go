@@ -132,6 +132,7 @@ func (t *SessionTree) Headline() string {
 // BuildSessionTree groups LLM turns by session, links them via the topology rows,
 // and derives each worker's outcome.
 func BuildSessionTree(sessions []SessionRecord, llm []LLMRecord) *SessionTree {
+	llm = expandCaptureBodyRefs(llm)
 	tree := &SessionTree{byID: map[string]*Agent{}}
 
 	ensure := func(id string) *Agent {

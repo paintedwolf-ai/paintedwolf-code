@@ -45,17 +45,26 @@ describe("SystemInfoPanel", () => {
           id: "config_dir",
           status: "blocked",
           code: "CONFIG_DIR_UNWRITABLE",
-          detail: { reason: "write" },
-          message: "The app cannot write to its configuration folder.",
+          detail: {
+            reason: "write",
+            path: "/Users/alice/.config/painted-wolf",
+            token: "sk-synthetic-secret-123",
+            header: "Bearer synthetic-token-456",
+          },
+          message: "Cannot write /Users/alice/config using api_key=sk-synthetic-789",
+          suggested_action: "Check Authorization: Bearer synthetic-action-000 in /Users/alice",
         },
       ],
-    } as PreflightReport);
+    } as unknown as PreflightReport);
 
     const { baseElement } = render(() => <SystemInfoPanel />);
     const summary = await findByTestId(baseElement as HTMLElement, "system-info-summary");
-    await vi.waitFor(() => expect(summary.textContent).toContain("config_dir"));
+    await vi.waitFor(() =>
+      expect(summary.textContent).toContain("config_dir: blocked (CONFIG_DIR_UNWRITABLE)"),
+    );
 
     const text = summary.textContent ?? "";
+    expect(text).toContain("readiness: degraded");
     for (const forbidden of ["sk-", "Bearer ", "api_key", "/Users/"]) {
       expect(text).not.toContain(forbidden);
     }

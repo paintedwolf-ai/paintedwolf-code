@@ -72,10 +72,12 @@ func TestRegistryOwnsSnapshotsAcrossReadAndWrite(t *testing.T) {
 		for i := range 3 {
 			got, err := hintregistry.ListEffectiveWithCatalog(&cat)
 			testutil.FailErr(t, "read snapshot", err)
+			matched := 0
 			for _, entry := range got {
 				if extpacks.NextStepsUnitID(entry.Code) != id {
 					continue
 				}
+				matched++
 				if i == 0 {
 					body, steps = bytes.Clone(entry.Body), bytes.Clone(unit.Content)
 				}
@@ -87,6 +89,12 @@ func TestRegistryOwnsSnapshotsAcrossReadAndWrite(t *testing.T) {
 				if key != hintregistry.EffectivePolicyKey(&cat) {
 					t.Fatal("caller mutation escaped into catalog")
 				}
+			}
+			if i == 0 && matched == 0 {
+				break
+			}
+			if matched != 1 {
+				t.Fatalf("read %d for %s: matched %d entries, want 1", i, id, matched)
 			}
 		}
 		if body != nil {

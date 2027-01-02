@@ -1,9 +1,57 @@
 use super::*;
 use crate::test_support::{TempDir, NO_DEADLINE};
 use std::fs;
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+#[test]
+fn poll_health_on_host_times_out_when_server_accepts_without_replying() {
+    use std::io::Read;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stalling listener");
+    let port = listener.local_addr().expect("listener addr").port();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let request_arrived = Arc::new(AtomicBool::new(false));
+    let arrived_server = Arc::clone(&request_arrived);
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 256];
+            if stream.read(&mut buf).is_ok_and(|n| n > 0) {
+                arrived_server.store(true, Ordering::Release);
+            }
+            let _ = stop_rx.recv();
+        }
+    });
+
+    let started = Instant::now();
+    let health_result = poll_health_on_host("127.0.0.1", port);
+    let elapsed = started.elapsed();
+    let _ = stop_tx.send(());
+    let _ = server.join();
+
+    assert!(
+        request_arrived.load(Ordering::Acquire),
+        "health poll must send a request to the stalling listener"
+    );
+    assert!(
+        health_result.is_err(),
+        "stalling server must fail health check, got {health_result:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(1),
+        "silent server must be given its full timeout budget, not fail immediately: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(4),
+        "health poll outlasted its deadline: {elapsed:?}"
+    );
+}
 
 #[test]
 fn token_print_command_stays_a_narrow_profile_bound_engine_command() {
@@ -102,6 +150,17 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
 }
 
 #[cfg(unix)]
+struct KillOnDrop(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
 /// Returns once the process is gone; a process that never exits holds the test until the run's backstop names it.
 fn wait_for_pid_exit(pid: i32) {
     while is_pid_alive(pid) {
@@ -113,13 +172,16 @@ fn wait_for_pid_exit(pid: i32) {
 #[test]
 fn external_daemon_token_print_pipe_inheriting_descendant_does_not_hang_and_preserves_bystanders() {
     let dir = TempDir::new("token-print-pipe-inherit");
-    let mut bystander = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn bystander");
+    let mut bystander_guard = KillOnDrop(
+        Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bystander"),
+    );
+    let bystander = &mut bystander_guard.0;
     let bystander_pid = bystander.id() as i32;
 
     // Descendants never exit on their own: only the helper's cleanup ends them.

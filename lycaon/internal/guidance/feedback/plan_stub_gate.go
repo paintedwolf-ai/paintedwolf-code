@@ -27,6 +27,17 @@ func WithReviewAgents(extras map[string]any, agents []string) map[string]any {
 	return extras
 }
 
+// WithRequireThreatModel records whether the current phase requires a threat model in fanout_plan.
+func WithRequireThreatModel(extras map[string]any, required bool) map[string]any {
+	if extras == nil {
+		extras = map[string]any{}
+	}
+	if required {
+		extras["require_threat_model"] = true
+	}
+	return extras
+}
+
 // readerFactsKey carries the turn reader's facts in a gate feedback context;
 // signal templates read them as top-level variables beside `context`.
 const readerFactsKey = "reader_facts"

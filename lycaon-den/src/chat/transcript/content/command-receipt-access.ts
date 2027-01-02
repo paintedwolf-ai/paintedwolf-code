@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { KeyedLatestOperation, LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { CommandReceiptDocumentPage } from "../../../api/types.ts";
 import { isApiErrorCode } from "../../../api/http.ts";
@@ -75,9 +76,12 @@ export async function openCommandReceiptAccess(options: {
     return segment;
   }));
   const [segments, setSegments] = createSignal<readonly Segment[]>(await bootstrap(options.signal));
-  const adopt = (at: number, page: CommandReceiptDocumentPage) => {
+  const refreshOp = new LatestOperation();
+  const adoptOp = new KeyedLatestOperation<number>();
+  const adopt = (at: number, page: CommandReceiptDocumentPage, token: { finish: () => boolean }) => {
     const segment: Segment = { scopes: groups[at]!, revision: page.revision, total: page.total_rows, settled: page.settled };
     remember(segment, page);
+    if (!token.finish()) return segments()[at]!;
     setSegments(current => current.map((value, index) => index === at ? segment : value));
     return segment;
   };
@@ -95,7 +99,21 @@ export async function openCommandReceiptAccess(options: {
   };
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
-  const refresh = async (signal: AbortSignal) => { setSegments(await bootstrap(signal)); };
+  const refresh = async (signal: AbortSignal) => {
+    const token = refreshOp.begin();
+    const segTokens = groups.map((_, at) => adoptOp.begin(at));
+    try {
+      const next = await bootstrap(signal);
+      if (token.isCurrent()) {
+        setSegments(current => next.map((seg, at) => (segTokens[at]!.finish() ? seg : current[at]!)));
+      }
+    } catch (err) {
+      if (token.isCurrent()) throw err;
+    } finally {
+      for (const segToken of segTokens) segToken.finish();
+      token.finish();
+    }
+  };
   /** Runs a whole-document read on one revision, restarting once if the receipt changes. */
   const consistent = async <T,>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
     try {
@@ -140,8 +158,13 @@ export async function openCommandReceiptAccess(options: {
     } catch (cause) {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
-      page = await fetchPage(segment.scopes, window, signal);
-      adopt(at, page);
+      const token = adoptOp.begin(at);
+      try {
+        page = await fetchPage(segment.scopes, window, signal);
+        adopt(at, page, token);
+      } finally {
+        token.finish();
+      }
     }
     return page.rows.map(row => documentRow(start + row.index, row.text));
   };

@@ -49,7 +49,9 @@ export const SCANNERS_SETTINGS_COPY = {
   fieldIdHint: "Lowercase name used in scan results, for example acme-sast.",
   fieldCommand: "Command",
   fieldCommandHint:
-    "The exact command to run, space separated. Use {{project_dir}} for the project path. No secrets, no shell syntax.",
+    "The exact command to run, space separated. Use {{scan_target}} for the scan target path. No secrets, no shell syntax.",
+  commandMissingScanTarget:
+    "Command must include {{scan_target}} for the host-selected scan path.",
   fieldLabel: "Display name",
   fieldSoftLimit: "Long-running notice (seconds)",
   fieldSoftLimitHint: "The scan keeps running after this point; the app reports that it is taking longer than usual.",

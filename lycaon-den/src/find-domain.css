@@ -10,6 +10,11 @@
   pointer-events: none;
 }
 
+.den-shell--orientation-mirrored .den-find-bar-host {
+  left: 0;
+  right: var(--den-nav-slot-width, 0);
+}
+
 .den-find-bar-host .den-find-bar {
   pointer-events: auto;
 }

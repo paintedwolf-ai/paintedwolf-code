@@ -4,27 +4,28 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"reflect"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // analysisRules covers what the registered grammars do not: the regex and
 // line-format passes, and the declarations projected from a Result. Raise it
 // when one of them changes.
-const analysisRules = "3"
+const analysisRules = "4"
 
 // AnalysisVersion identifies everything that decides the analysis of given
 // source bytes: the rules here, the parser, and each registered grammar with
 // its tags query. Results stored under another version are stale.
 func AnalysisVersion() string {
+	return analysisVersionForParser(parserVersion())
+}
+
+func analysisVersionForParser(parser string) string {
 	digest := sha256.New()
-	_, _ = fmt.Fprintf(digest, "%s\x00%s\x00", analysisRules, parserVersion())
+	_, _ = fmt.Fprintf(digest, "%s\x00%s\x00", analysisRules, parser)
 	entries := grammars.AllLanguages()
 	slices.SortFunc(entries, func(a, b grammars.LangEntry) int { return strings.Compare(a.Name, b.Name) })
 	tables := grammarTables()
@@ -48,15 +49,5 @@ var grammarTables = sync.OnceValue(func() map[string][sha256.Size]byte {
 })
 
 func parserVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	parser := reflect.TypeFor[gotreesitter.Parser]().PkgPath()
-	for _, module := range info.Deps {
-		if module.Path == parser {
-			return module.Version
-		}
-	}
-	return ""
+	return generatedParserVersion
 }

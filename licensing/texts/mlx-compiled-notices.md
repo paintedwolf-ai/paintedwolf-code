@@ -1,13 +1,20 @@
-MLX links in the following code when bialy is compiled for Apple silicon. Each is
-provided by the pinned archives in `third_party/mlx` or vendored in the mlx-sys crate, and none is visible to the
+MLX links in the following code when the local model runtimes are compiled for Apple silicon. Each is
+provided by the pinned archives in `third_party/mlx` or vendored in the mlx-sys crates, and none is visible to the
 crate graph above.
 
-# mlx-c c74db5307cc8ce122f48d97ef951b30578674e7f
+# mlx-c {{pin:mlx_sys_crate.mlx_c_commit}} (generation engine)
 
-The C API over MLX, vendored in mlx-sys 0.6.0 and compiled into bialy.
+The C API over MLX, vendored in mlx-sys {{pin:mlx_sys_crate.version}} and compiled into the generation engine.
 
 - License: MIT
-- Source: https://github.com/ml-explore/mlx-c
+- Source: https://github.com/ml-explore/mlx-c/tree/{{pin:mlx_sys_crate.mlx_c_commit}}
+
+# mlx-c {{pin:bialy_mlx_sys_crate.mlx_c_commit}} (decision engine / bialy)
+
+The C API over MLX, vendored in mlx-sys {{pin:bialy_mlx_sys_crate.version}} and compiled into bialy.
+
+- License: MIT
+- Source: https://github.com/ml-explore/mlx-c/tree/{{pin:bialy_mlx_sys_crate.mlx_c_commit}}
 
 ```
 MIT License
@@ -33,7 +40,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-# gguflib 8fa6eb65236618e28fd7710a0fba565f7faa1848
+# gguflib {{pin:source.gguflib.commit}}
 
 GGUF reader that MLX compiles into its I/O layer.
 
@@ -64,7 +71,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-# {fmt} 12.1.0
+# {fmt} {{pin:source.fmt.tag}}
 
 Header-only formatting library compiled into MLX.
 
@@ -101,7 +108,7 @@ source code, you may redistribute such embedded portions in such object form
 without including the above copyright and permission notices.
 ```
 
-# JSON for Modern C++ 3.11.3
+# JSON for Modern C++ {{pin:source.json.version}}
 
 Header-only JSON library compiled into MLX.
 
@@ -132,7 +139,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-# metal-cpp 26
+# metal-cpp {{pin:source.metal_cpp.tag}}
 
 Apple's C++ interface to Metal, compiled into MLX's Metal backend. Copyright Apple Inc.
 

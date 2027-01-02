@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -180,8 +179,14 @@ func TestExecutionStreamCompressedProofsPreserveBytesAndRelease(t *testing.T) {
 	original := bytes.Repeat([]byte("a\x00\xff"), sourceBlockBytes)
 	compressed, err := zstdcodec.Compress(bytes.NewReader(original))
 	testutil.FailErr(t, "zstdcodec.Compress failed", err)
-	for _, mutate := range []bool{false, true} {
-		t.Run(fmt.Sprint(mutate), func(t *testing.T) {
+	alternate := bytes.Repeat([]byte("b\x00\xff"), sourceBlockBytes)
+	altCompressed, err := zstdcodec.Compress(bytes.NewReader(alternate))
+	testutil.FailErr(t, "zstdcodec.Compress alternate failed", err)
+	if len(altCompressed) != len(compressed) {
+		t.Fatalf("equal-length compressed fixture mismatch: %d vs %d", len(altCompressed), len(compressed))
+	}
+	for _, mode := range []string{"unchanged", "truncated", "same-size-mutated"} {
+		t.Run(mode, func(t *testing.T) {
 			f := newPinnedDiskFixture(t, map[string]string{"source": string(compressed)})
 			memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 4096})
 			testutil.FailErr(t, "toolcontract.NewProgramMemory failed", err)
@@ -193,16 +198,18 @@ func TestExecutionStreamCompressedProofsPreserveBytesAndRelease(t *testing.T) {
 			if stream.Revision.ContentSHA256 != textfile.SHA256(original) || stream.FirstNullOffset != 1 {
 				t.Fatal("wrong decoded pin")
 			}
-			if mutate {
-				if err = os.Truncate(filepath.Join(f.dir, "source"), 1); err != nil {
-					testutil.FailErr(t, "os.Truncate failed", err)
-				}
+			sourcePath := filepath.Join(f.dir, "source")
+			switch mode {
+			case "truncated":
+				testutil.FailErr(t, "os.Truncate failed", os.Truncate(sourcePath, 1))
+			case "same-size-mutated":
+				testutil.FailErr(t, "overwrite same-size compressed bytes", os.WriteFile(sourcePath, altCompressed, 0o644))
 			}
 			got, err := io.ReadAll(stream.Reader)
 			var conflict *ExecutionRevisionConflict
-			if mutate {
+			if mode != "unchanged" {
 				if len(got) != 0 || !errors.As(err, &conflict) {
-					t.Fatalf("changed compressed bytes %d %v", len(got), err)
+					t.Fatalf("%s compressed bytes %d %v", mode, len(got), err)
 				}
 			} else if err != nil || !bytes.Equal(got, original) {
 				t.Fatalf("decoded bytes %d %v", len(got), err)
@@ -254,4 +261,51 @@ func TestExecutionStreamRetainedHeapIsProofSizedFor100MB(t *testing.T) {
 		t.Fatalf("leak %+v", memory.InUse())
 	}
 	t.Logf("100 MB held reader: retained heap delta=%d admitted peak=%+v", int64(after.HeapAlloc)-int64(before.HeapAlloc), memory.Peak())
+}
+
+func TestVerifiedSeekReaderClearsCacheOnBlockVerificationFailure(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "blocks.bin")
+	block0 := bytes.Repeat([]byte("A"), sourceBlockBytes)
+	block1 := bytes.Repeat([]byte("B"), 64)
+	initial := append(append([]byte(nil), block0...), block1...)
+	testutil.FailErr(t, "seed file", os.WriteFile(filePath, initial, 0o644))
+
+	f, err := os.Open(filePath)
+	testutil.FailErr(t, "open file", err)
+	defer func() { _ = f.Close() }()
+
+	resolved := projectpaths.Resolved{Abs: filePath, DisplayPath: "blocks.bin"}
+	vs, err := (ExecutionRevisions{}).scanSource(t.Context(), resolved, f, true)
+	testutil.FailErr(t, "scan source", err)
+	reader := &verifiedSeekReader{verifiedSource: vs, file: f}
+	defer func() { _ = reader.Close() }()
+
+	got0 := make([]byte, 16)
+	n, err := reader.Read(got0)
+	testutil.FailErr(t, "read block 0", err)
+	if n != 16 || !bytes.Equal(got0, block0[:16]) {
+		t.Fatalf("block 0 = %q, want %q", got0[:n], block0[:16])
+	}
+
+	// Mutate block 1 on disk while preserving total file size.
+	tampered := append(append([]byte(nil), block0...), bytes.Repeat([]byte("Z"), 64)...)
+	testutil.FailErr(t, "tamper block 1", os.WriteFile(filePath, tampered, 0o644))
+
+	_, err = reader.Seek(sourceBlockBytes, io.SeekStart)
+	testutil.FailErr(t, "seek block 1", err)
+	var conflict *ExecutionRevisionConflict
+	if _, err := reader.Read(make([]byte, 16)); !errors.As(err, &conflict) {
+		t.Fatalf("expected conflict reading tampered block 1, got %v", err)
+	}
+
+	// Seeking back to block 0 must return verified block 0 bytes, never the refused block 1 bytes.
+	_, err = reader.Seek(0, io.SeekStart)
+	testutil.FailErr(t, "seek back to block 0", err)
+	gotAgain := make([]byte, 16)
+	n, err = reader.Read(gotAgain)
+	testutil.FailErr(t, "re-read block 0", err)
+	if n != 16 || !bytes.Equal(gotAgain, block0[:16]) {
+		t.Fatalf("re-read block 0 returned %q, want %q", gotAgain[:n], block0[:16])
+	}
 }

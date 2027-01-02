@@ -13,8 +13,34 @@ import subprocess
 import tempfile
 import urllib.parse
 
+from scripts.release_assembly.refusal import RefusalError
+
 from . import records
 from .admission import STORE_PATH, closure_projection, derivation_projection, inventory, validate_request
+
+
+def _classify_nix_failure(subcommand: str, stderr: str) -> str:
+    lower = stderr.lower()
+    if (
+        "is untrusted" in lower
+        or "lacks a signature by a trusted key" in lower
+        or "not enough signatures" in lower
+    ):
+        return "nix-untrusted-signature"
+    if (
+        "does not exist in binary cache" in lower
+        or ("path '/nix/store/" in lower and "' is not valid" in lower)
+    ):
+        return "nix-missing-object"
+    if (
+        "input compression not recognized" in lower
+        or "hash mismatch" in lower
+        or "size mismatch" in lower
+        or "corrupt" in lower
+        or "invalid nar" in lower
+    ):
+        return "nix-corrupt-content"
+    return f"nix-{subcommand}-failed"
 
 
 def nix(*arguments: str, stdin: str | None = None) -> str:
@@ -25,8 +51,10 @@ def nix(*arguments: str, stdin: str | None = None) -> str:
                                  "--option", "extra-substituters", "", "--option", "builders", "", *arguments],
                                 input=stdin, capture_output=True, text=True, env=environment, timeout=1800)
     if result.returncode:
-        # Key conversion failures can include secret input in diagnostics.
-        raise ValueError(f"Nix {arguments[0]} failed with status {result.returncode}")
+        # Key conversion failures can include secret input in diagnostics;
+        # classify internally and expose only the reason code.
+        reason = _classify_nix_failure(arguments[0], result.stderr or "")
+        raise RefusalError(reason, f"Nix {arguments[0]} failed with status {result.returncode} ({reason})")
     return result.stdout.strip()
 
 

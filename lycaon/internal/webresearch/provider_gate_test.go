@@ -144,6 +144,91 @@ func TestProviderGateWaitAllowanceTooSmallSkips(t *testing.T) {
 	}
 }
 
+type stubGateProvider struct {
+	id    string
+	kind  ProviderKind
+	calls int
+}
+
+func (p *stubGateProvider) ID() string               { return p.id }
+func (p *stubGateProvider) Kind() ProviderKind       { return p.kind }
+func (p *stubGateProvider) Configured(Settings) bool { return true }
+func (p *stubGateProvider) Search(_ context.Context, _ Settings, _ string, _ int) providerOutcome {
+	p.calls++
+	return providerOutcome{providerID: p.id, ok: true, reason: ReasonOK}
+}
+
+func TestProviderGateCancelWhileWaitingReportsReasonCutAndPreservesHealth(t *testing.T) {
+	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
+	gate := newProviderGate("mwmbl", &PacingSpec{MinIntervalMS: 500}, &memQuotaStore{}, func() time.Time { return now })
+	// Reserve the immediate slot so subsequent callers must wait.
+	testutil.FailErr(t, "initial acquire", gate.acquire(context.Background(), false))
+
+	inner := &stubGateProvider{id: "mwmbl", kind: KindKeyless}
+	health := newProviderHealth("mwmbl", func() time.Time { return now })
+	wrapped := &healthWrappedProvider{
+		inner:  &gatedSearchProvider{inner: inner, gate: gate, entry: CatalogEntry{ID: "mwmbl"}},
+		health: health,
+	}
+
+	for attempt := 0; attempt < providerHealthFailureThreshold+1; attempt++ {
+		ctx, cancel := context.WithCancel(withProviderGateWait(context.Background(), 5*time.Second))
+		cancel()
+		out := wrapped.Search(ctx, Settings{}, "test query", 5)
+		if out.reason != ReasonCut {
+			t.Fatalf("attempt %d: reason = %q, want %q", attempt, out.reason, ReasonCut)
+		}
+	}
+	if inner.calls != 0 {
+		t.Fatalf("inner calls = %d, want 0", inner.calls)
+	}
+	if health.isOpen() {
+		t.Fatal("canceled gate waits tripped provider health cooldown")
+	}
+}
+
+func TestProviderGateRechecksCooldownAfterWait(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		now = time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
+	)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	gate := newProviderGate("mwmbl", &PacingSpec{MinIntervalMS: 40, Cooldown429S: 60}, &memQuotaStore{}, clock)
+	testutil.FailErr(t, "first acquire", gate.acquire(context.Background(), false))
+
+	inner := &stubGateProvider{id: "mwmbl", kind: KindKeyless}
+	gated := &gatedSearchProvider{inner: inner, gate: gate, entry: CatalogEntry{ID: "mwmbl"}}
+
+	// Trigger cooldown while the queued caller is waiting for its pacing slot.
+	done := make(chan providerOutcome, 1)
+	go func() {
+		done <- gated.Search(withProviderGateWait(context.Background(), time.Second), Settings{}, "test", 5)
+	}()
+	// Wait until nextFree advances (meaning the goroutine reserved the second slot), then cool down.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		gate.mu.Lock()
+		reserved := gate.nextFree.After(now.Add(40 * time.Millisecond))
+		gate.mu.Unlock()
+		if reserved {
+			break
+		}
+	}
+	gate.coolDown()
+
+	out := <-done
+	if out.reason != ReasonPaced {
+		t.Fatalf("reason = %q, want %q after cooldown during wait", out.reason, ReasonPaced)
+	}
+	if inner.calls != 0 {
+		t.Fatalf("inner calls = %d, want 0 when cooldown started during wait", inner.calls)
+	}
+}
+
 func TestProviderGateAuthenticatedBypass(t *testing.T) {
 	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.UTC)
 	g := newProviderGate("github", &PacingSpec{MinIntervalMS: 60_000}, &memQuotaStore{}, func() time.Time { return now })

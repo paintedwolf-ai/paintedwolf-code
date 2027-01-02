@@ -179,6 +179,9 @@ func ValidateSuggestion(m SuggestionManifest) error {
 		if strings.TrimSpace(pack.Source) == "" {
 			return fmt.Errorf("suggest %s needs a source", id)
 		}
+		if _, err := normalizeInstallSource(pack.Source); err != nil {
+			return fmt.Errorf("suggest %s source: %w", id, err)
+		}
 		if IsStockPackID(id) {
 			return fmt.Errorf("stock package %s cannot be suggested", id)
 		}

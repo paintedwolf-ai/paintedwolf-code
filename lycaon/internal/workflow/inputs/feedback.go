@@ -40,7 +40,7 @@ func (m *Feedback) TryResolveUserFeedback(ctx context.Context, sessionID, messag
 		return nil
 	}
 	if phaseID, ok := runstate.PendingFeedbackPhase(vars); ok {
-		_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, phaseID, strings.TrimSpace(message))
+		_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, phaseID, strings.TrimSpace(message), requestSequenceFromVars(vars))
 		return err
 	}
 	key, _, ok := runstate.PendingDecisionPhase(vars)
@@ -55,9 +55,36 @@ func (m *Feedback) TryResolveUserFeedback(ctx context.Context, sessionID, messag
 	if !ok || !runstate.IntakeContainsKey(def, key) {
 		return nil
 	}
-	_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, active.CurrentPhase, strings.TrimSpace(message))
+	_, err = m.resolveIntakeFeedback(ctx, authorPersonID, sessionID, def, active, key, strings.TrimSpace(message), "", false)
 	return err
 }
+
+// The phase locates the workflow step. The key locates a question within it.
+// Check both on every locked read, including a retry after a competing write.
+type answerTarget struct {
+	phase, key string
+	decision   bool
+	intake     bool
+}
+
+func (a answerTarget) check(ctx context.Context, run *api.WorkflowRun, vars map[string]any) error {
+	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
+		return err
+	}
+	if run.Status != api.WorkflowRunStatusRunning && !run.Status.IsTerminal() {
+		return fmt.Errorf("%w: run %s is not running", runstate.ErrRevisionConflict, run.ID)
+	}
+	current := run.Status == api.WorkflowRunStatusRunning && run.CurrentPhase == a.phase
+	if a.decision {
+		if !current || !runstate.DecisionPending(vars, a.key) {
+			return fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, a.key)
+		}
+	} else if !current || !(runstate.FeedbackPending(vars, a.key) || (a.intake && runstate.DecisionPending(vars, a.key))) {
+		return fmt.Errorf("%w: %q", runstate.ErrFeedbackNotPending, a.key)
+	}
+	return nil
+}
+
 func (m *Feedback) ResolveUserFeedback(ctx context.Context, sessionID, runID, phaseID, response string) (*api.WorkflowRun, error) {
 	if m == nil {
 		return nil, fmt.Errorf("workflow manager not configured")
@@ -66,12 +93,19 @@ func (m *Feedback) ResolveUserFeedback(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
-	return m.resolveUserFeedback(ctx, answerer.ID, sessionID, runID, phaseID, response)
+	return m.resolveUserFeedback(ctx, answerer.ID, sessionID, runID, phaseID, response, 0)
 }
-func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionID, runID, phaseID, response string) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionID, runID, phaseID, response string, expectedRequestSeq int) (*api.WorkflowRun, error) {
 	response = strings.TrimSpace(response)
 	if response == "" {
 		return nil, runstate.ErrFeedbackEmptyResponse
+	}
+	if phaseID == runstate.WorkflowRequestFeedbackID && expectedRequestSeq <= 0 {
+		beforeVars, err := m.Runs.GetScaffoldVars(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		expectedRequestSeq = requestSequenceFromVars(beforeVars)
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -94,23 +128,34 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 		return nil, err
 	}
 	if phaseID == runstate.WorkflowRequestFeedbackID && manifest.Request != nil {
-		return m.Requests.ResolveWorkflowRequest(ctx, answererID, sessionID, run, manifest, response)
+		return m.Requests.ResolveWorkflowRequest(ctx, answererID, sessionID, run, manifest, response, expectedRequestSeq)
 	}
 	// Declared intake is keyed by question while the request uses the phase ID.
 	if def, ok := manifest.PhaseByID(phaseID); ok && len(def.Intake) > 0 {
-		return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, phaseID, response)
+		return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, "", response, "", false)
 	}
 	var ask runstate.CoordinatorAsk
-	isToolAsk := false
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		if pending, ok := runstate.CoordinatorAskPendingFromVars(vars); ok && pending.ID == phaseID {
-			if err := runstate.ValidateCoordinatorAskForResolution(run, pending, phaseID); err != nil {
+	var messageID string
+	target := answerTarget{phase: phaseID, key: phaseID}
+	stamped, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		ask = runstate.CoordinatorAsk{}
+		pending, ok := runstate.CoordinatorAskPendingFromVars(vars)
+		question := target
+		if ok && pending.ID == phaseID {
+			question.phase = run.CurrentPhase
+		}
+		if err := question.check(ctx, current, vars); err != nil {
+			return nil, false, err
+		}
+		messageID = runstate.FeedbackMessageID(vars, phaseID)
+		if ok && pending.ID == phaseID {
+			if err := runstate.ValidateCoordinatorAskForResolution(current, pending, phaseID); err != nil {
 				return nil, false, err
 			}
 			if pending.ResponseType != api.FeedbackResponseText && pending.ResponseType != api.FeedbackResponseSecret {
 				return nil, false, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
 			}
-			isToolAsk = true
+			messageID = runstate.AnnouncementMessageID(runID, phaseID)
 			pending.State = runstate.CoordinatorAskAnswered
 			pending.AnswerType = api.FeedbackResponseText
 			pending.Response = response
@@ -120,11 +165,8 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 			vars = runstate.SetFeedbackResponse(vars, phaseID, response)
 			vars = runstate.SetCoordinatorAsk(vars, pending)
 			ask = pending
-			vars = runstate.StampHitlConsulted(vars, run.CurrentPhase)
+			vars = runstate.StampHitlConsulted(vars, current.CurrentPhase)
 			return vars, true, nil
-		}
-		if !runstate.FeedbackPending(vars, phaseID) {
-			return nil, false, runstate.ErrFeedbackNotPending
 		}
 		vars = runstate.SetFeedbackResponse(vars, phaseID, response)
 		return vars, true, nil
@@ -135,27 +177,35 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 	if stamped == nil {
 		return nil, runstate.ErrNotFound
 	}
-	if isToolAsk {
+	if ask.ID != "" {
 		actionoutcome.MarkAskAnswer(ctx)
 		m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
 	}
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, response, answererID)
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, messageID, response, answererID)
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, response)
 }
-func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessionID string, def workflowdef.PhaseDef, run *api.WorkflowRun, phaseID, response string) (*api.WorkflowRun, error) {
-	var key string
+func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessionID string, def workflowdef.PhaseDef, run *api.WorkflowRun, expectedKey, response, comment string, decision bool) (*api.WorkflowRun, error) {
+	var key, messageID string
 	var card *api.Message
-	stamped, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		card = nil
+		if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
+			return nil, false, err
+		}
 		intakeKey, ok := runstate.PendingIntakeKey(def, vars)
-		if !ok {
+		if !ok || (expectedKey != "" && expectedKey != intakeKey) {
+			if decision {
+				return nil, false, runstate.ErrDecisionNotPending
+			}
 			return nil, false, runstate.ErrFeedbackNotPending
 		}
-		if !runstate.DecisionPending(vars, intakeKey) && !runstate.FeedbackPending(vars, intakeKey) && !runstate.FeedbackPending(vars, phaseID) {
-			return nil, false, runstate.ErrFeedbackNotPending
+		target := answerTarget{phase: def.ID, key: intakeKey, decision: decision, intake: true}
+		if err := target.check(ctx, run, vars); err != nil {
+			return nil, false, err
 		}
 		key = intakeKey
-		vars, err := runstate.ApplyIntakeResponse(vars, def, phaseID, response)
+		messageID = runstate.FeedbackMessageID(vars, key)
+		vars, err := runstate.ApplyIntakeResponse(vars, def, def.ID, response, comment)
 		if err != nil {
 			return nil, false, err
 		}
@@ -169,8 +219,12 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 		return nil, runstate.ErrNotFound
 	}
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, key, response, answererID)
-	return m.advanceAfterFeedback(ctx, stamped, key, response)
+	answer := response
+	if decision {
+		answer = runstate.ComposeChoiceAnswer([]string{response}, comment)
+	}
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, key, messageID, answer, answererID)
+	return m.advanceAfterFeedback(ctx, stamped, key, answer)
 }
 func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
 	if m == nil {
@@ -200,13 +254,15 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
+	// Declared intake cards use the intake key as PhaseID; check the current
+	// phase's intake before manifest phase lookup so a same-name phase cannot
+	// shadow a pending intake question.
+	if cur, okCur := manifest.PhaseByID(run.CurrentPhase); okCur && runstate.IntakeContainsKey(cur, phaseID) {
+		return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices, comment)
+	}
 	def, ok := manifest.PhaseByID(phaseID)
 	if !ok {
-		// Declared intake cards use the intake key as PhaseID.
-		if cur, ok2 := manifest.PhaseByID(run.CurrentPhase); ok2 && runstate.IntakeContainsKey(cur, phaseID) {
-			return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices)
-		}
-		return m.resolveSyntheticToolDecision(ctx, answerer.ID, sessionID, runID, phaseID, choices, comment)
+		return m.resolveSyntheticToolDecision(ctx, answerer.ID, sessionID, run, phaseID, choices, comment)
 	}
 	fb := def.OnEnter.RequestUserFeedback
 	if fb == nil || !fb.ResolvedResponseType().IsChoice() {
@@ -216,10 +272,13 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		if !runstate.DecisionPending(vars, phaseID) {
-			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
+	target := answerTarget{phase: phaseID, key: phaseID, decision: true}
+	var messageID string
+	stamped, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if err := target.check(ctx, current, vars); err != nil {
+			return nil, false, err
 		}
+		messageID = runstate.FeedbackMessageID(vars, phaseID)
 		if fb.ResolvedResponseType() == api.FeedbackResponseMultiChoice {
 			return runstate.SetDecisionChoices(vars, phaseID, cleaned, comment), true, nil
 		}
@@ -232,7 +291,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 		return nil, runstate.ErrNotFound
 	}
 	answer := runstate.ComposeChoiceAnswer(cleaned, comment)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, answer, answerer.ID)
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, messageID, answer, answerer.ID)
 	if fb.RejectsAnswer(cleaned) {
 		m.NotifyResolved(ctx, sessionID, runID, phaseID, answer)
 		if ctrl := manifest.Controls.OnDecisionReject; ctrl != nil {
@@ -250,20 +309,15 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	}
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, answer)
 }
-func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID, sessionID, runID, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
-	run, err := m.Runs.Get(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
-		return nil, err
-	}
-	if run.SessionID != sessionID {
-		return nil, runstate.ErrNotFound
-	}
+func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID, sessionID string, reviewed *api.WorkflowRun, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
+	runID := reviewed.ID
+	target := answerTarget{phase: reviewed.CurrentPhase, key: phaseID, decision: true}
 	var ask runstate.CoordinatorAsk
 	var cleaned []string
-	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	stamped, err := m.Vars.Stamp(ctx, runID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
+			return nil, false, err
+		}
 		pending, ok := runstate.CoordinatorAskPendingFromVars(vars)
 		if !ok || pending.ID != phaseID {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
@@ -271,8 +325,8 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 		if err := runstate.ValidateCoordinatorAskForResolution(run, pending, phaseID); err != nil {
 			return nil, false, err
 		}
-		if !runstate.DecisionPending(vars, phaseID) {
-			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
+		if err := target.check(ctx, run, vars); err != nil {
+			return nil, false, err
 		}
 		ask = pending
 		rt := pending.ResponseType
@@ -308,7 +362,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 	choiceAnswer := strings.Join(cleaned, ", ")
 	actionoutcome.MarkAskAnswer(ctx)
 	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.ComposeChoiceAnswer(cleaned, comment), answererID)
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.AnnouncementMessageID(runID, phaseID), runstate.ComposeChoiceAnswer(cleaned, comment), answererID)
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, choiceAnswer)
 }
 func (m *Feedback) advanceAfterFeedback(ctx context.Context, run *api.WorkflowRun, phaseID, response string) (*api.WorkflowRun, error) {
@@ -349,7 +403,7 @@ func (m *Feedback) NotifyResolved(ctx context.Context, sessionID, runID, phaseID
 		m.Publication.PublishSession(ctx, run)
 	}
 }
-func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, def workflowdef.PhaseDef, intakeKey string, choices []string) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, def workflowdef.PhaseDef, intakeKey string, choices []string, comment string) (*api.WorkflowRun, error) {
 	cleaned := make([]string, 0, len(choices))
 	for _, c := range choices {
 		if c = strings.TrimSpace(c); c != "" {
@@ -359,33 +413,7 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 	if len(cleaned) != 1 {
 		return nil, fmt.Errorf("%w: intake key %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, intakeKey)
 	}
-	var card *api.Message
-	stamped, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		card = nil
-		if !runstate.DecisionPending(vars, intakeKey) {
-			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
-		}
-		pending, ok := runstate.PendingIntakeKey(def, vars)
-		if !ok || pending != intakeKey {
-			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, intakeKey)
-		}
-		vars, err := runstate.ApplyIntakeResponse(vars, def, run.CurrentPhase, cleaned[0])
-		if err != nil {
-			return nil, false, err
-		}
-		vars, card = runstate.StampPendingAnnouncement(run, vars)
-		return vars, true, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if stamped == nil {
-		return nil, runstate.ErrNotFound
-	}
-	m.Cards.AppendAnnouncement(ctx, sessionID, card)
-	answer := cleaned[0]
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, intakeKey, answer, answererID)
-	return m.advanceAfterFeedback(ctx, stamped, intakeKey, answer)
+	return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, intakeKey, cleaned[0], comment, true)
 }
 func (m *Feedback) NotifyPending(ctx context.Context, sessionID string, vars map[string]any) {
 	if m == nil || m.OnFeedbackPending == nil {

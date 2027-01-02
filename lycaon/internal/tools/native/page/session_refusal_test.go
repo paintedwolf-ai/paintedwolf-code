@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
@@ -87,6 +88,84 @@ func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T
 	}
 }
 
+type stubCapturer struct {
+	out browser.CaptureResult
+	err error
+}
+
+func (s stubCapturer) Capture(context.Context, browser.CaptureRequest) (browser.CaptureResult, error) {
+	return s.out, s.err
+}
+
+func TestCapturePageFailureSurfacesCompletedDownloadsWithAndWithoutRecording(t *testing.T) {
+	downloaded := []browser.DownloadRecord{{
+		URL:               "http://127.0.0.1:8080/report.csv",
+		SuggestedFilename: "report.csv",
+		State:             browser.DownloadCompleted,
+		Path:              "/tmp/downloads/report.csv",
+		Bytes:             42,
+	}}
+	original := &browserengine.RejectError{
+		Code: policycode.CaptureTargetInvalid,
+		Data: map[string]any{"reason": "later_step_failed"},
+	}
+
+	cases := []struct {
+		name       string
+		out        browser.CaptureResult
+		wantRec    bool
+		wantVisual bool
+	}{
+		{
+			name: "without recording",
+			out:  browser.CaptureResult{Downloads: downloaded},
+		},
+		{
+			name: "with recording",
+			out: browser.CaptureResult{
+				Mime:      contactsheet.FilmstripMime,
+				Bytes:     []byte("recording"),
+				Timeline:  &timelinearchive.Report{},
+				Downloads: downloaded,
+			},
+			wantRec:    true,
+			wantVisual: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			effect := &tools.ToolInvocationOut{}
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: "session"},
+				Effects:  tools.InvocationEffects{Out: effect},
+			}
+			handler := captureHandlerWith(stubCapturer{out: tc.out, err: original}, nil, nil)
+			res, err := handler(t.Context(), map[string]any{"url": "https://example.com"}, tctx)
+			if res != "" {
+				t.Fatalf("result = %q, want empty on failure", res)
+			}
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) {
+				t.Fatalf("err = %v, want *toolrejection.ToolReject", err)
+			}
+			gotDownloads, ok := reject.Data["downloads"].([]browser.DownloadRecord)
+			if !ok || len(gotDownloads) != 1 || gotDownloads[0].Path != "/tmp/downloads/report.csv" {
+				t.Fatalf("reject.Data[downloads] = %#v, want %+v", reject.Data["downloads"], downloaded)
+			}
+			if _, mutated := original.Data["downloads"]; mutated {
+				t.Fatal("failure mutated original rejection Data")
+			}
+			if tc.wantRec && reject.Data["recorded"] != true {
+				t.Fatalf("expected recorded=true in reject.Data: %#v", reject.Data)
+			}
+			if tc.wantVisual && effect.Visual == nil {
+				t.Fatal("expected projected visual when recording is present")
+			}
+		})
+	}
+}
+
 func TestPageOperationsReportUnavailableBrowserBeforeCreatingSessionState(t *testing.T) {
 	pages := pagesession.NewRegistry(pagesession.Config{MaxPages: 1})
 	t.Cleanup(func() { pages.Close(t.Context()) })
@@ -156,5 +235,19 @@ func TestPageToolsRefuseMissingStaticEntryBeforeBrowserAccess(t *testing.T) {
 				t.Fatalf("out=%q err=%v want CAPTURE_STATIC_ENTRY_MISSING entry=%q", out, err, item.wantEntry)
 			}
 		})
+	}
+}
+
+// A capture that breaks without a refusal code still names the files it saved.
+func TestCapturePageNamesSavedFilesWhenTheBrowserBreaks(t *testing.T) {
+	broken := errors.New("browser went away")
+	out := browser.CaptureResult{Downloads: []browser.DownloadRecord{
+		{SuggestedFilename: "saved.csv", State: browser.DownloadCompleted, Path: "/tmp/downloads/saved.csv"},
+		{SuggestedFilename: "named-only.csv", State: browser.DownloadCompleted},
+	}}
+	handler := captureHandlerWith(stubCapturer{out: out, err: broken}, nil, nil)
+	_, err := handler(t.Context(), map[string]any{"url": "https://example.com"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
+	if !errors.Is(err, broken) || !strings.Contains(err.Error(), "/tmp/downloads/saved.csv") || !strings.Contains(err.Error(), "named-only.csv") {
+		t.Fatalf("error = %v, want the cause and both files", err)
 	}
 }

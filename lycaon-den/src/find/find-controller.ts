@@ -7,12 +7,8 @@ import {
   setActiveFindMark,
   type FindMatch,
 } from "./find-match.ts";
-import {
-  collapsedRevealHostsContaining,
-  getFindRevealHost,
-  resetFindRevealHostsForTests,
-  type FindRevealHost,
-} from "./find-reveal.ts";
+import { resetFindRevealHostsForTests } from "./find-reveal.ts";
+import { hasIncompleteRevealHost, pickActiveAfterRematch, restoreAllFindReveals, revealForActiveMatch } from "./find-match-reveal.ts";
 import { createCodeMirrorFindProvider } from "./find-provider-codemirror.ts";
 import {
   FIND_MATCH_COUNT_CAP,
@@ -43,9 +39,6 @@ const FIND_QUERY_DEBOUNCE_MS = 120;
 const FIND_MUTATION_DEBOUNCE_MS = 80;
 
 const views = new Map<string, FindableView>();
-/** Find reveal cleanup by host. */
-const findRevealRestores = new Map<string, () => void>();
-
 // Find commands may read their own update before the command bar renders.
 function createFindField<T>(initial: T): [() => T, (next: T) => void] {
   let value = initial;
@@ -68,6 +61,7 @@ const [caseSensitive, setCaseSensitiveInternal] = createFindField(false);
 const [matches, setMatches] = createFindField<FindMatch[]>([]);
 const [activeIndex, setActiveIndex] = createFindField(-1);
 const [collapsedCount, setCollapsedCount] = createFindField(0);
+const [incomplete, setIncomplete] = createFindField(false);
 const [activeViewId, setActiveViewId] = createFindField<string | null>(null);
 const [primaryViewId, setPrimaryViewId] = createFindField<string | null>(null);
 const [scopeActive, setScopeActive] = createFindField(false);
@@ -109,6 +103,7 @@ export const findController = {
   matches,
   activeIndex,
   collapsedCount,
+  incomplete,
   activeViewId,
   primaryViewId,
   scopeActive,
@@ -146,11 +141,11 @@ function syncCmCount(): void {
   setCmCount(cmProvider.count());
 }
 
-export function findMatchCount(): FindMatchCount & { collapsed: number } {
+export function findMatchCount(): FindMatchCount & { collapsed: number; incomplete: boolean } {
   const view = resolveActiveView();
   if (viewProvider(view) === "codemirror") {
     const c = cmCount();
-    return { ...c, collapsed: 0 };
+    return { ...c, collapsed: 0, incomplete: false };
   }
   const list = matches();
   const capped = list.length >= FIND_MATCH_COUNT_CAP;
@@ -159,23 +154,26 @@ export function findMatchCount(): FindMatchCount & { collapsed: number } {
     activeIndex: activeIndex(),
     capped,
     collapsed: collapsedCount(),
+    incomplete: incomplete(),
   };
 }
 
-/** Render `3 of 47` · `No results` · `999+` (and collapsed suffix for DOM). */
+/** Render `3 of 47` · `No results` · `999+` (and collapsed/incomplete suffixes for DOM). */
 export function formatFindCountLabel(count: {
   total: number;
   activeIndex: number;
   capped: boolean;
   collapsed?: number;
+  incomplete?: boolean;
 }): string {
-  if (count.capped) return "999+";
-  if (count.total === 0) return "No results";
+  const suffix = count.incomplete ? " · incomplete" : "";
+  if (count.capped) return `999+${suffix}`;
+  if (count.total === 0) return `No results${suffix}`;
   const n = count.activeIndex >= 0 ? count.activeIndex + 1 : 0;
   const base = `${n} of ${count.total}`;
   const collapsed = count.collapsed ?? 0;
-  if (collapsed <= 0) return base;
-  return `${base} · ${collapsed} in collapsed`;
+  const collapsedSuffix = collapsed > 0 ? ` · ${collapsed} in collapsed` : "";
+  return `${base}${collapsedSuffix}${suffix}`;
 }
 
 export function findSupportsScope(): boolean {
@@ -209,7 +207,7 @@ export function selectAllFindMatches(): boolean {
   const view = resolveActiveView();
   if (viewProvider(view) !== "codemirror") return false;
   const result = ensureCmProvider(view!).selectAllMatches();
-  if (!result) return false;
+  if (!result || result.cursors === 0) return false;
   rememberFindQuery(query());
   closeFind();
   // Preserve the cap result after closing.
@@ -339,107 +337,6 @@ function countCollapsed(list: FindMatch[]): number {
   let n = 0;
   for (const m of list) if (m.collapsed) n++;
   return n;
-}
-
-function restoreAllFindReveals(): void {
-  for (const restore of findRevealRestores.values()) {
-    try {
-      restore();
-    } catch {
-      /* The host may unmount. */
-    }
-  }
-  findRevealRestores.clear();
-}
-
-/** Restore expanded hosts except those still needed for the active match. */
-function syncFindReveals(keepIds: ReadonlySet<string>): void {
-  for (const [id, restore] of [...findRevealRestores]) {
-    if (keepIds.has(id)) continue;
-    try {
-      restore();
-    } catch {
-      /* The host may unmount. */
-    }
-    findRevealRestores.delete(id);
-  }
-}
-
-/** Expand collapsed hosts and report whether rematching is needed. */
-function revealForActiveMatch(match: FindMatch | undefined): boolean {
-  if (!match) {
-    syncFindReveals(new Set());
-    return false;
-  }
-
-  // Synthetic ranges may anchor outside their reveal host.
-  const needed: FindRevealHost[] = [
-    ...collapsedRevealHostsContaining(match.range.startContainer),
-  ];
-  let syntheticPrimary: FindRevealHost | null = null;
-  if (match.revealHostId) {
-    const primary = getFindRevealHost(match.revealHostId);
-    if (primary && !needed.some((h) => h.id === primary.id)) {
-      needed.push(primary);
-      syntheticPrimary = primary;
-    }
-  }
-
-  // Retain already-open ancestors while revealing a nested match.
-  for (const id of findRevealRestores.keys()) {
-    const ancestor = getFindRevealHost(id);
-    if (ancestor?.hostEl()?.contains(match.range.startContainer) && !needed.some(host => host.id === id)) {
-      needed.unshift(ancestor);
-    }
-  }
-
-  const keepIds = new Set(needed.map((h) => h.id));
-  syncFindReveals(keepIds);
-
-  let needsRematch = false;
-  if (match.remoteIndex != null) getFindRevealHost(match.revealHostId ?? "")?.revealRemoteMatch?.(match.remoteIndex);
-  for (const host of needed) {
-    if (!host.isCollapsed()) {
-      if (match.remoteIndex == null && syntheticPrimary && host.id === syntheticPrimary.id) {
-        needsRematch = true;
-      }
-      continue;
-    }
-    if (!findRevealRestores.has(host.id)) {
-      findRevealRestores.set(host.id, host.revealForFind());
-      needsRematch = true;
-    }
-  }
-  return match.remoteIndex == null && needsRematch;
-}
-
-function pickActiveAfterRematch(
-  list: FindMatch[],
-  preferHostId: string | undefined,
-  previousIndex: number,
-): number {
-  if (list.length === 0) return -1;
-  if (preferHostId) {
-    const inHost = list.findIndex(
-      (m) => m.revealHostId === preferHostId || hostContainsMatch(preferHostId, m),
-    );
-    if (inHost >= 0) return inHost;
-  }
-  if (previousIndex >= 0 && previousIndex < list.length) return previousIndex;
-  return 0;
-}
-
-function hostContainsMatch(hostId: string, match: FindMatch): boolean {
-  const host = getFindRevealHost(hostId);
-  const el = host?.hostEl();
-  if (!el) return match.revealHostId === hostId;
-  try {
-    const node = match.range.startContainer;
-    const target = node instanceof Element ? node : node.parentElement;
-    return Boolean(target && el.contains(target));
-  } catch {
-    return match.revealHostId === hostId;
-  }
 }
 
 function ensureFocusListener(): void {
@@ -624,6 +521,7 @@ function recompute(opts?: {
     setMatches([]);
     setActiveIndex(-1);
     setCollapsedCount(0);
+    setIncomplete(false);
     return;
   }
   const prev = activeIndex();
@@ -637,6 +535,7 @@ function recompute(opts?: {
     setMatches(next.matches);
     setActiveIndex(idx);
     setCollapsedCount(countCollapsed(next.matches));
+    setIncomplete(hasIncompleteRevealHost(root));
 
     if (opts?.activate) {
       const match = next.matches[idx];
@@ -765,9 +664,7 @@ export function closeFind(): void {
   setScopeActive(false);
 }
 
-export function setFindQuery(next: string): void {
-  historyCursor = -1;
-  historyAnchor = null;
+function applyFindQuery(next: string): void {
   setQueryInternal(next);
   if (!open()) return;
   const view = resolveActiveView();
@@ -815,6 +712,16 @@ export function setFindQuery(next: string): void {
     if (!open() || !query()) return;
     recompute({ scroll: true, activate: false });
   }, FIND_QUERY_DEBOUNCE_MS);
+}
+
+export function setFindQuery(next: string): void {
+  historyCursor = -1;
+  historyAnchor = null;
+  applyFindQuery(next);
+}
+
+export function applyFindHistoryQuery(next: string): void {
+  applyFindQuery(next);
 }
 
 export function setFindReplacement(next: string): void {
@@ -971,6 +878,7 @@ export function resetFindControllerForTests(): void {
   setMatches([]);
   setActiveIndex(-1);
   setCollapsedCount(0);
+  setIncomplete(false);
   setActiveViewId(null);
   setPrimaryViewId(null);
   setScopeActive(false);

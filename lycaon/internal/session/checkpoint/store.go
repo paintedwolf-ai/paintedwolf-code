@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -50,6 +51,38 @@ type PathEntry struct {
 	// RootID is the attached project root the path was recorded against.
 	// Empty on legacy manifests and session-artifact paths.
 	RootID string `json:"root_id,omitempty"`
+	// Path is the root-relative path when the manifest key is root-scoped.
+	Path string `json:"path,omitempty"`
+}
+
+func entryKey(rootID, rel string) string {
+	rootID = strings.TrimSpace(rootID)
+	rel = NormalizePath(rel)
+	if rel == "" {
+		return ""
+	}
+	if rootID == "" {
+		return rel
+	}
+	return rootID + "\x00" + rel
+}
+
+func parseEntryKey(key, entryRoot, entryPath string) (rootID, rel string) {
+	rootID = strings.TrimSpace(entryRoot)
+	rel = strings.TrimSpace(entryPath)
+	if idx := strings.IndexByte(key, 0); idx >= 0 {
+		if rootID == "" {
+			rootID = strings.TrimSpace(key[:idx])
+		}
+		if rel == "" {
+			rel = key[idx+1:]
+		}
+		return rootID, rel
+	}
+	if rel == "" {
+		rel = key
+	}
+	return rootID, rel
 }
 
 // Manifest is the sealed pre-turn state for one prompt anchor.
@@ -71,7 +104,7 @@ type Manifest struct {
 // References publishes, reads and drops checkpoint manifests and their
 // content references.
 type References interface {
-	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
+	PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
 	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
 	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	DropCheckpoint(ctx context.Context, session, anchor string) error
@@ -156,7 +189,8 @@ func skipCheckpointPath(rel string) bool {
 	return strings.HasPrefix(rel, "../") || rel == ".." || filepath.IsAbs(rel)
 }
 
-// Open starts a copy-on-write checkpoint for one prompt.
+// Open starts a copy-on-write checkpoint for one prompt, or resumes an existing
+// checkpoint for the same session and anchor without overwriting it.
 func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*Manifest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -170,6 +204,17 @@ func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*M
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	anchorMessageID = strings.TrimSpace(anchorMessageID)
+	if existing, err := s.Load(ctx, sessionID, anchorMessageID); err == nil && existing != nil {
+		if existing.Paths == nil {
+			existing.Paths = make(map[string]PathEntry)
+		}
+		if err := os.MkdirAll(dir, checkpointDirPerm); err != nil {
+			return nil, err
+		}
+		return existing, nil
+	} else if err != nil && !errors.Is(err, checkpointrefs.ErrMissing) {
+		return nil, err
+	}
 	man := &Manifest{
 		Version:         ManifestVersion,
 		SessionID:       sessionID,
@@ -187,8 +232,14 @@ func (s *Store) Open(ctx context.Context, sessionID, anchorMessageID string) (*M
 	return man, nil
 }
 
-// CapturePreImage records the first pre-turn state for a path.
+// CapturePreImage records the first pre-turn state for a path in the store's primary directory.
 func (s *Store) CapturePreImage(ctx context.Context, sessionID, anchorMessageID, rel, rootID string) error {
+	return s.CapturePreImageInDir(ctx, sessionID, anchorMessageID, rel, rootID, "")
+}
+
+// CapturePreImageInDir records the first pre-turn state for a path in sourceDir
+// (defaulting to the store's primary project directory when empty).
+func (s *Store) CapturePreImageInDir(ctx context.Context, sessionID, anchorMessageID, rel, rootID, sourceDir string) error {
 	if s == nil {
 		return nil
 	}
@@ -198,35 +249,44 @@ func (s *Store) CapturePreImage(ctx context.Context, sessionID, anchorMessageID,
 	if rel == "" || skipCheckpointPath(rel) {
 		return nil
 	}
+	rootID = strings.TrimSpace(rootID)
+	key := entryKey(rootID, rel)
 	man, err := s.Load(ctx, sessionID, anchorMessageID)
 	if err != nil {
 		return err
 	}
-	if _, done := man.Paths[rel]; done {
+	if man.Truncated {
+		return nil
+	}
+	if _, done := man.Paths[key]; done {
 		return nil
 	}
 	for _, skipped := range man.Skipped {
-		if skipped == rel {
+		if skipped == key {
 			return nil
 		}
 	}
 	if len(man.Paths) >= MaxPaths {
-		if man.Truncated {
-			return nil
-		}
 		man.Truncated = true
 		return s.write(ctx, man)
 	}
-	entry, skip, err := s.capturePath(ctx, rel)
+	captureDir := strings.TrimSpace(sourceDir)
+	if captureDir == "" {
+		captureDir = s.projectDir
+	}
+	entry, skip, err := s.capturePathInDir(ctx, captureDir, rel)
 	if err != nil {
 		return err
 	}
-	entry.RootID = strings.TrimSpace(rootID)
+	entry.RootID = rootID
+	if rootID != "" {
+		entry.Path = rel
+	}
 	if skip {
-		man.Skipped = append(man.Skipped, rel)
+		man.Skipped = append(man.Skipped, key)
 		sort.Strings(man.Skipped)
 	} else {
-		man.Paths[rel] = entry
+		man.Paths[key] = entry
 	}
 	return s.write(ctx, man)
 }
@@ -251,20 +311,124 @@ func (s *Store) CaptureBlueprintBinding(ctx context.Context, sessionID, anchorMe
 	return s.write(ctx, man)
 }
 
+const truncatedMarkerFile = "truncated"
+
+func (s *Store) truncatedMarkerPath(sessionID, anchorMessageID string) (string, bool) {
+	dir, ok := s.anchorDir(sessionID, anchorMessageID)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(dir, truncatedMarkerFile), true
+}
+
+func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path),
+		Source:   strings.NewReader("1\n"),
+		Mode:     0o600,
+		DirMode:  checkpointDirPerm,
+	}); err != nil {
+		slog.Warn("write checkpoint truncated marker", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
+	}
+}
+
+func truncatedMarkerPathAt(stateRoot, projectDir, sessionID, anchorMessageID string) (string, bool) {
+	if strings.TrimSpace(stateRoot) == "" || strings.TrimSpace(projectDir) == "" {
+		return "", false
+	}
+	sess, ok := safeIDSegment(sessionID)
+	if !ok {
+		return "", false
+	}
+	anchor, ok := safeIDSegment(anchorMessageID)
+	if !ok {
+		return "", false
+	}
+	root := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), projectDir)
+	return filepath.Join(root, checkpointAnchorsDirName, sess, anchor, truncatedMarkerFile), true
+}
+
+func hasTruncatedMarkerAt(stateRoot, projectDir, sessionID, anchorMessageID string) bool {
+	path, ok := truncatedMarkerPathAt(stateRoot, projectDir, sessionID, anchorMessageID)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(path)
+	if err == nil {
+		return true
+	}
+	return !os.IsNotExist(err)
+}
+
+// decodeManifestWithTruncatedMarker reads a manifest and its incomplete marker.
+// The marker is kept under the path of the store that wrote it: the manifest's
+// own, or one of projectDirs when the project has since named the folder otherwise.
+func decodeManifestWithTruncatedMarker(raw, stateRoot string, projectDirs []string, sessionID, anchorMessageID string) (*Manifest, error) {
+	var man Manifest
+	if err := json.Unmarshal([]byte(raw), &man); err != nil {
+		return nil, err
+	}
+	if man.Version != ManifestVersion {
+		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
+	}
+	marked := func(projectDir string) bool {
+		return hasTruncatedMarkerAt(stateRoot, projectDir, sessionID, anchorMessageID)
+	}
+	man.Truncated = man.Truncated || marked(man.ProjectDir) || slices.ContainsFunc(projectDirs, marked)
+	return &man, nil
+}
+
+func (s *Store) hasTruncatedMarker(sessionID, anchorMessageID string) bool {
+	if s == nil {
+		return false
+	}
+	return hasTruncatedMarkerAt(s.stateRoot, s.projectDir, sessionID, anchorMessageID)
+}
+
+func (s *Store) clearTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 // MarkTruncated records incomplete path coverage.
 func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID string) error {
 	if s == nil {
 		return nil
 	}
-	man, err := s.Load(ctx, sessionID, anchorMessageID)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
 		return err
 	}
-	if man.Truncated {
+	man, err := s.Load(ctx, sessionID, anchorMessageID)
+	if err != nil {
+		if !errors.Is(err, checkpointrefs.ErrMissing) {
+			s.persistTruncatedMarker(sessionID, anchorMessageID)
+		}
+		return err
+	}
+	if man.Truncated && !s.hasTruncatedMarker(sessionID, anchorMessageID) {
 		return nil
 	}
 	man.Truncated = true
-	return s.write(ctx, man)
+	if err := s.write(ctx, man); err != nil {
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
+		return err
+	}
+	s.clearTruncatedMarker(sessionID, anchorMessageID)
+	return nil
 }
 
 func (s *Store) write(ctx context.Context, man *Manifest) error {
@@ -286,7 +450,8 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 		}
 		objects = append(objects, object)
 	}
-	return s.references.PutCheckpoint(ctx, enginepaths.SavedRootKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
+	saved, prior := s.rootKeys()
+	return s.references.PutCheckpoint(ctx, saved, prior, man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
 func (s *Store) captureLimit() int64 {
@@ -296,13 +461,13 @@ func (s *Store) captureLimit() int64 {
 	return sourceblob.MaxRevisionContentBytes
 }
 
-// capturePath snapshots readable regular files within the byte cap.
-func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
+// capturePathInDir snapshots readable regular files within the byte cap from rootDir.
+func (s *Store) capturePathInDir(ctx context.Context, rootDir, rel string) (entry PathEntry, skip bool, err error) {
 	cleanRel := filepath.Clean(filepath.FromSlash(rel))
 	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
 		return PathEntry{}, true, nil
 	}
-	root, openRootErr := os.OpenRoot(s.projectDir)
+	root, openRootErr := os.OpenRoot(rootDir)
 	if errors.Is(openRootErr, os.ErrNotExist) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
@@ -377,19 +542,20 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	if _, ok := s.anchorDir(sessionID, anchorMessageID); !ok {
 		return nil, checkpointrefs.ErrMissing
 	}
-	raw, err := s.references.ReadCheckpoint(ctx, enginepaths.SavedRootKey(s.projectDir), sessionID, anchorMessageID)
+	saved, prior := s.rootKeys()
+	raw, err := s.references.ReadCheckpoint(ctx, saved, sessionID, anchorMessageID)
+	if errors.Is(err, checkpointrefs.ErrMissing) && prior != saved {
+		raw, err = s.references.ReadCheckpoint(ctx, prior, sessionID, anchorMessageID)
+	}
 	if err != nil {
 		return nil, err
 	}
-	var man Manifest
-	if err := json.Unmarshal([]byte(raw), &man); err != nil {
+	man, err := decodeManifestWithTruncatedMarker(raw, s.stateRoot, []string{s.projectDir}, sessionID, anchorMessageID)
+	if err != nil {
 		return nil, err
 	}
-	if man.Version != ManifestVersion {
-		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
-	}
 	man.ProjectDir = s.projectDir
-	return &man, nil
+	return man, nil
 }
 
 // DropAnchor removes an anchor and releases its shared content references.
@@ -445,6 +611,10 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
+}
+
+func (s *Store) rootKeys() (saved, prior string) {
+	return enginepaths.SavedRootKey(s.projectDir), enginepaths.ProjectKey(s.projectDir)
 }
 
 // RootKeys names what the checkpoints of a root may be saved under: the key of

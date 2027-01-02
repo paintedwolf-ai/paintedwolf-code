@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../api/client.ts";
+import type { DeleteSessionOptions } from "../api/http-capabilities/sessions.ts";
 import type { ProjectBackgroundProcess } from "../api/types.ts";
 import { sessionTitle } from "../chat/session/session-title.ts";
 import {
@@ -33,11 +34,18 @@ export type ChatDeleteClient = Partial<
 export type ChatDeleteConfirmOptions = {
   count?: number;
   chats?: readonly ChatDeleteTarget[];
+  resolveChats?: () => readonly ChatDeleteTarget[];
   projectId?: string;
   client?: ChatDeleteClient | null;
   processes?: readonly RunningCommandSummary[];
   onOpenRunning?: () => void;
+  isStale?: () => boolean;
   confirm?: ConfirmDestructivePresenter;
+};
+
+type ChatRunningQueryResult = {
+  status: "known" | "unknown";
+  processes: readonly RunningCommandSummary[];
 };
 
 /** Formats a command line and its listening ports for destructive confirmation dialogs. */
@@ -75,76 +83,134 @@ export function runningCommandSignature(
     .join("|");
 }
 
-export function sameRunningCommandList(
+function sameRunningCommandList(
   a: readonly RunningCommandSummary[],
   b: readonly RunningCommandSummary[],
 ): boolean {
   return runningCommandSignature(a) === runningCommandSignature(b);
 }
 
-export async function fetchChatRunningCommands(
+function chatTargetsSignature(chats: readonly ChatDeleteTarget[]): string {
+  return [...new Set(chats.map((c) => c.sessionId.trim()).filter(Boolean))]
+    .sort()
+    .join("|");
+}
+
+function mergeRunningProcesses(
+  prior: readonly RunningCommandSummary[],
+  next: readonly RunningCommandSummary[],
+): readonly RunningCommandSummary[] {
+  if (prior.length === 0) return next;
+  if (next.length === 0) return prior;
+  const byKey = new Map<string, RunningCommandSummary>();
+  for (const proc of prior) {
+    byKey.set(runningCommandSignature([proc]), proc);
+  }
+  for (const proc of next) {
+    byKey.set(runningCommandSignature([proc]), proc);
+  }
+  return [...byKey.values()];
+}
+
+function mergeRunningQuery(
+  prior: ChatRunningQueryResult,
+  next: ChatRunningQueryResult,
+): ChatRunningQueryResult {
+  if (next.status === "known") return next;
+  return {
+    status: "unknown",
+    processes: mergeRunningProcesses(prior.processes, next.processes),
+  };
+}
+
+async function queryChatRunningCommands(
   client: ChatDeleteClient | null | undefined,
   projectId: string | undefined,
   chats: readonly ChatDeleteTarget[],
-): Promise<RunningCommandSummary[]> {
-  if (!client || chats.length === 0) return [];
-  const targetIds = new Set(chats.map((c) => c.sessionId.trim()).filter(Boolean));
-  if (targetIds.size === 0) return [];
+): Promise<ChatRunningQueryResult> {
+  if (!client || chats.length === 0) {
+    return { status: "known", processes: [] };
+  }
+  const uniqueChats: ChatDeleteTarget[] = [];
+  const seenIds = new Set<string>();
   const titleBySession = new Map<string, string>();
   for (const chat of chats) {
-    if (chat.sessionId && chat.title) {
-      titleBySession.set(chat.sessionId.trim(), chat.title);
+    const sid = chat.sessionId.trim();
+    if (!sid) continue;
+    if (chat.title) titleBySession.set(sid, chat.title);
+    if (!seenIds.has(sid)) {
+      seenIds.add(sid);
+      uniqueChats.push({ sessionId: sid, title: chat.title });
     }
   }
+  if (seenIds.size === 0) {
+    return { status: "known", processes: [] };
+  }
+
   const pid = projectId?.trim();
+  let fellBackFromProjectList = false;
   if (pid && typeof client.listProjectBackgroundProcesses === "function") {
     try {
       const resp = await client.listProjectBackgroundProcesses(pid);
-      return (resp.processes ?? [])
-        .filter((proc) => proc.running && targetIds.has(proc.session_id))
+      const processes = (resp.processes ?? [])
+        .filter((proc) => proc.running && seenIds.has(proc.session_id))
         .map((proc) => ({
           ...proc,
           session_title:
             proc.session_title || titleBySession.get(proc.session_id),
         }));
+      return { status: "known", processes };
     } catch {
-      return [];
+      // Fall through to per-session fallback if available; otherwise report unknown.
+      if (typeof client.listSessionBackgroundProcesses !== "function") {
+        return { status: "unknown", processes: [] };
+      }
+      fellBackFromProjectList = true;
     }
   }
+
   if (typeof client.listSessionBackgroundProcesses === "function") {
     const collected: RunningCommandSummary[] = [];
-    for (const chat of chats) {
-      const sid = chat.sessionId.trim();
-      if (!sid) continue;
+    let allSucceeded = true;
+    for (const chat of uniqueChats) {
       try {
-        const list = await client.listSessionBackgroundProcesses(sid);
+        const list = await client.listSessionBackgroundProcesses(chat.sessionId);
         for (const proc of list ?? []) {
           if (!proc.running) continue;
           collected.push({
             process_id: proc.process_id,
-            session_id: sid,
-            session_title: chat.title,
+            session_id: chat.sessionId,
+            session_title: titleBySession.get(chat.sessionId) ?? chat.title,
             command: (proc as { command?: string }).command,
           });
         }
       } catch {
-        // Ignore unavailable per-session query.
+        allSucceeded = false;
       }
     }
-    return collected;
+    // Per-session fallback omits worker-child commands, so keep status unknown.
+    return {
+      status: allSucceeded && !fellBackFromProjectList ? "known" : "unknown",
+      processes: collected,
+    };
   }
-  return [];
+
+  return { status: "unknown", processes: [] };
 }
 
-export function buildChatDeleteConfirmRequest(options: {
+function buildChatDeleteConfirmRequest(options: {
   count: number;
   chats?: readonly ChatDeleteTarget[];
   processes: readonly RunningCommandSummary[];
+  uncertainty?: boolean;
   onOpenRunning?: () => void;
+  onRetry?: () => void;
 }): ConfirmDestructiveRequest {
   const count = Math.max(1, options.count);
   const processes = options.processes;
-  if (processes.length === 0) {
+  const uncertain = Boolean(options.uncertainty);
+
+  if (processes.length === 0 && !uncertain) {
     return {
       message:
         count === 1
@@ -155,77 +221,142 @@ export function buildChatDeleteConfirmRequest(options: {
     };
   }
 
-  if (count === 1) {
-    const lines = [
-      "Delete this chat and its full history? This cannot be undone.",
-      processes.length === 1
-        ? "1 background command is running in this chat and will stop when the chat is deleted:"
-        : `${processes.length} background commands are running in this chat and will stop when the chat is deleted:`,
-      ...processes.map(
-        (proc) => `• ${formatBackgroundCommandLine(proc.command, proc.ports)}`,
-      ),
-    ];
-    return {
-      title: "Delete chat",
-      message: lines.join("\n"),
-      okLabel: "Delete and stop",
-      ...(options.onOpenRunning ? { onOpenRunning: options.onOpenRunning } : {}),
-    };
-  }
-
-  const titleBySession = new Map<string, string>();
-  for (const chat of options.chats ?? []) {
-    titleBySession.set(chat.sessionId, sessionTitle(chat.title));
-  }
-  const groups = new Map<string, { title: string; items: RunningCommandSummary[] }>();
-  for (const proc of processes) {
-    const sid = proc.session_id ?? "";
-    let group = groups.get(sid);
-    if (!group) {
-      group = {
-        title:
-          titleBySession.get(sid) ??
-          sessionTitle(proc.session_title),
-        items: [],
-      };
-      groups.set(sid, group);
-    }
-    group.items.push(proc);
-  }
-
-  const lines = [
-    `Delete ${count} chats and their full history? This cannot be undone.`,
-    processes.length === 1
-      ? "1 background command is running and will stop when these chats are deleted:"
-      : `${processes.length} background commands are running and will stop when these chats are deleted:`,
+  const lines: string[] = [
+    count === 1
+      ? "Delete this chat and its full history? This cannot be undone."
+      : `Delete ${count} chats and their full history? This cannot be undone.`,
   ];
-  for (const group of groups.values()) {
-    lines.push(`${group.title}:`);
-    for (const proc of group.items) {
-      lines.push(`• ${formatBackgroundCommandLine(proc.command, proc.ports)}`);
-    }
-  }
 
-  return {
-    title: "Delete chats",
-    message: lines.join("\n"),
-    okLabel: "Delete and stop",
-    ...(options.onOpenRunning ? { onOpenRunning: options.onOpenRunning } : {}),
-  };
-}
-
-/** Confirm for the one destructive chat verb. */
-export async function confirmChatDelete(
-  input: number | ChatDeleteConfirmOptions = 1,
-): Promise<boolean> {
-  if (typeof input === "number") {
-    return confirmDestructive(
-      buildChatDeleteConfirmRequest({ count: input, processes: [] }),
+  if (uncertain) {
+    lines.push(
+      count === 1
+        ? "Could not verify whether background commands are running in this chat. Any running commands will stop when the chat is deleted."
+        : "Could not verify whether background commands are running in these chats. Any running commands will stop when these chats are deleted.",
     );
   }
 
-  const chats = input.chats ?? [];
-  const count = input.count ?? Math.max(1, chats.length);
+  if (processes.length > 0) {
+    if (count === 1) {
+      lines.push(
+        processes.length === 1
+          ? "1 background command is running in this chat and will stop when the chat is deleted:"
+          : `${processes.length} background commands are running in this chat and will stop when the chat is deleted:`,
+        ...processes.map(
+          (proc) => `• ${formatBackgroundCommandLine(proc.command, proc.ports)}`,
+        ),
+      );
+    } else {
+      const titleBySession = new Map<string, string>();
+      for (const chat of options.chats ?? []) {
+        titleBySession.set(chat.sessionId, sessionTitle(chat.title));
+      }
+      const groups = new Map<string, { title: string; items: RunningCommandSummary[] }>();
+      for (const proc of processes) {
+        const sid = proc.session_id ?? "";
+        let group = groups.get(sid);
+        if (!group) {
+          group = {
+            title:
+              titleBySession.get(sid) ??
+              sessionTitle(proc.session_title),
+            items: [],
+          };
+          groups.set(sid, group);
+        }
+        group.items.push(proc);
+      }
+
+      lines.push(
+        processes.length === 1
+          ? "1 background command is running and will stop when these chats are deleted:"
+          : `${processes.length} background commands are running and will stop when these chats are deleted:`,
+      );
+      for (const group of groups.values()) {
+        lines.push(`${group.title}:`);
+        for (const proc of group.items) {
+          lines.push(`• ${formatBackgroundCommandLine(proc.command, proc.ports)}`);
+        }
+      }
+    }
+  }
+
+  const okLabel = uncertain
+    ? processes.length > 0
+      ? "Delete and stop anyway"
+      : "Delete anyway"
+    : "Delete and stop";
+
+  return {
+    title: count === 1 ? "Delete chat" : "Delete chats",
+    message: lines.join("\n"),
+    okLabel,
+    ...(options.onOpenRunning ? { onOpenRunning: options.onOpenRunning } : {}),
+    ...(options.onRetry
+      ? { onRetry: options.onRetry, retryLabel: "Retry check" }
+      : {}),
+  };
+}
+
+export type ChatDeleteAdmission =
+  | {
+      mode: "reviewed";
+      expectedBySession: ReadonlyMap<string, readonly string[]>;
+    }
+  | {
+      mode: "uncertain";
+    };
+
+export function deleteSessionAdmissionFor(
+  admission: ChatDeleteAdmission,
+  sessionId: string,
+): DeleteSessionOptions {
+  if (admission.mode === "uncertain") {
+    return { backgroundAdmission: "uncertain" };
+  }
+  return {
+    backgroundAdmission: "reviewed",
+    expectedBackgroundProcesses: admission.expectedBySession.get(sessionId) ?? [],
+  };
+}
+
+function buildReviewedAdmission(
+  chats: readonly ChatDeleteTarget[],
+  processes: readonly RunningCommandSummary[],
+): ChatDeleteAdmission {
+  const bySession = new Map<string, Set<string>>();
+  for (const chat of chats) {
+    const sid = chat.sessionId.trim();
+    if (sid) bySession.set(sid, new Set<string>());
+  }
+  for (const proc of processes) {
+    const sid = (proc.session_id ?? "").trim();
+    const handle = (proc.process_id ?? proc.handle ?? "").trim();
+    if (!sid || !handle) continue;
+    let handles = bySession.get(sid);
+    if (!handles) {
+      handles = new Set<string>();
+      bySession.set(sid, handles);
+    }
+    handles.add(handle);
+  }
+  const expectedBySession = new Map<string, readonly string[]>();
+  for (const [sid, handles] of bySession) {
+    expectedBySession.set(sid, [...handles].sort());
+  }
+  return { mode: "reviewed", expectedBySession };
+}
+
+/** Confirm for the one destructive chat verb and return the host admission snapshot. */
+export async function confirmChatDeleteWithAdmission(
+  input: ChatDeleteConfirmOptions,
+): Promise<ChatDeleteAdmission | null> {
+  const readChats = (): readonly ChatDeleteTarget[] =>
+    input.resolveChats ? input.resolveChats() : (input.chats ?? []);
+
+  let chats = readChats();
+  let count = input.resolveChats
+    ? Math.max(1, chats.length)
+    : (input.count ?? Math.max(1, chats.length));
   const confirm = input.confirm ?? confirmDestructive;
   const hasLiveQuery =
     Boolean(input.client) &&
@@ -233,32 +364,111 @@ export async function confirmChatDelete(
     (typeof input.client?.listProjectBackgroundProcesses === "function" ||
       typeof input.client?.listSessionBackgroundProcesses === "function");
 
-  let snapshot: readonly RunningCommandSummary[] =
-    input.processes ??
-    (hasLiveQuery
-      ? await fetchChatRunningCommands(input.client, input.projectId, chats)
-      : []);
+  let snapshot: ChatRunningQueryResult = input.processes
+    ? { status: "known", processes: input.processes }
+    : hasLiveQuery
+      ? await queryChatRunningCommands(input.client, input.projectId, chats)
+      : { status: "known", processes: [] };
+
+  if (input.isStale?.()) return null;
 
   for (;;) {
+    if (input.isStale?.()) return null;
+    const shownTargets = chatTargetsSignature(chats);
+    let retryRequested = false;
     const ok = await confirm(
       buildChatDeleteConfirmRequest({
         count,
         chats,
-        processes: snapshot,
+        processes: snapshot.processes,
+        uncertainty: snapshot.status === "unknown",
         onOpenRunning: input.onOpenRunning,
+        onRetry:
+          snapshot.status === "unknown" && hasLiveQuery
+            ? () => {
+                retryRequested = true;
+              }
+            : undefined,
       }),
     );
-    if (!ok) return false;
-    if (!hasLiveQuery) return true;
-    const latest = await fetchChatRunningCommands(
+
+    if (input.isStale?.()) return null;
+
+    if (retryRequested) {
+      const nextChats = readChats();
+      const targetsChanged = chatTargetsSignature(nextChats) !== shownTargets;
+      chats = nextChats;
+      if (input.resolveChats) count = Math.max(1, chats.length);
+      if (chats.length === 0) return null;
+      const retried = await queryChatRunningCommands(
+        input.client,
+        input.projectId,
+        chats,
+      );
+      if (input.isStale?.()) return null;
+      snapshot = targetsChanged
+        ? retried
+        : mergeRunningQuery(snapshot, retried);
+      continue;
+    }
+
+    if (!ok) return null;
+
+    const latestChats = readChats();
+    if (chatTargetsSignature(latestChats) !== shownTargets) {
+      chats = latestChats;
+      if (input.resolveChats) count = Math.max(1, chats.length);
+      if (chats.length === 0) return null;
+      snapshot = hasLiveQuery
+        ? await queryChatRunningCommands(input.client, input.projectId, chats)
+        : { status: "known", processes: [] };
+      if (input.isStale?.()) return null;
+      continue;
+    }
+
+    if (!hasLiveQuery) {
+      return snapshot.status === "unknown"
+        ? { mode: "uncertain" }
+        : buildReviewedAdmission(chats, snapshot.processes);
+    }
+
+    const latest = await queryChatRunningCommands(
       input.client,
       input.projectId,
       chats,
     );
-    if (sameRunningCommandList(snapshot, latest)) {
-      return true;
+    if (input.isStale?.()) return null;
+
+    if (snapshot.status === "known") {
+      if (
+        latest.status === "known" &&
+        sameRunningCommandList(snapshot.processes, latest.processes)
+      ) {
+        return buildReviewedAdmission(chats, latest.processes);
+      }
+      snapshot = mergeRunningQuery(snapshot, latest);
+      continue;
     }
-    snapshot = latest;
+
+    // User explicitly confirmed from an uncertain prompt ("Delete anyway").
+    const merged = mergeRunningQuery(snapshot, latest);
+    if (
+      latest.status === "known" &&
+      !sameRunningCommandList(snapshot.processes, latest.processes)
+    ) {
+      snapshot = latest;
+      continue;
+    }
+    if (
+      latest.status === "unknown" &&
+      !sameRunningCommandList(snapshot.processes, merged.processes)
+    ) {
+      snapshot = merged;
+      continue;
+    }
+    return latest.status === "known"
+      ? buildReviewedAdmission(chats, latest.processes)
+      : { mode: "uncertain" };
   }
 }
 

@@ -17,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,6 +85,7 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	writeTreeFile(t, f.project, "gone.txt", "deleted by the worker\n")
 	writeTreeFile(t, f.project, "dir/inner.txt", "under a replaced directory\n")
 	writeTreeFile(t, f.project, "esc/inner.txt", "under a directory replaced by a link\n")
+	writeTreeFile(t, f.project, "pipe", "replaced by a pipe\n")
 	outside := t.TempDir()
 	writeTreeFile(t, outside, "inner.txt", "outside the tree\n")
 
@@ -98,6 +101,11 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	testutil.FailErr(t, "drop esc", os.RemoveAll(filepath.Join(root, "esc")))
 	testutil.FailErr(t, "link esc", os.Symlink(outside, filepath.Join(root, "esc")))
 	testutil.FailErr(t, "link", os.Symlink("app.txt", filepath.Join(root, "link")))
+	testutil.FailErr(t, "empty folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
+	testutil.FailErr(t, "folder of pipes", os.Mkdir(filepath.Join(root, "pipes"), 0o755))
+	testutil.FailErr(t, "make pipe in a new folder", syscall.Mkfifo(filepath.Join(root, "pipes", "only"), 0o600))
+	testutil.FailErr(t, "drop pipe", os.Remove(filepath.Join(root, "pipe")))
+	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600))
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -128,7 +136,20 @@ func TestCancelKeepsTheMaterializedBranchAndItsInterruptedFiles(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "esc")); err != nil || target != outside {
 		t.Fatalf("a link is retained as a link, not followed: %q err=%v", target, err)
 	}
-	for _, rel := range []string{"app.txt", "gone.txt", "dir/inner.txt", "esc/inner.txt", "new/deep/file.txt", "link"} {
+	for _, folder := range []string{"empty", "pipes"} {
+		if info, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, folder)); err != nil || !info.IsDir() {
+			t.Fatalf("the folder %s was not kept: %v err=%v", folder, info, err)
+		}
+	}
+	// Only the unreadable file could not be copied, and only the pipes are missing without being deleted.
+	if want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "unreadable.txt"}}; !slices.Equal(record.LinkedPaths, want) {
+		t.Fatalf("linked paths %+v, want %+v", record.LinkedPaths, want)
+	}
+	retainedAbsent(t, record, "pipe")
+	if want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "pipe"}, {RootID: fixtureRootID, Rel: "pipes/only"}}; !slices.Equal(record.UnkeptPaths, want) {
+		t.Fatalf("unkept paths %+v, want %+v", record.UnkeptPaths, want)
+	}
+	for _, rel := range []string{"app.txt", "gone.txt", "dir/inner.txt", "esc/inner.txt", "new/deep/file.txt", "link", "empty", "pipe", "pipes", "pipes/only"} {
 		if !slices.Contains(record.AffectedPaths, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: rel}) {
 			t.Fatalf("%s missing from affected paths %+v", rel, record.AffectedPaths)
 		}
@@ -277,10 +298,129 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			}
 			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt"))
 			testutil.FailErr(t, "stat retained keep", err)
-			if !os.SameFile(before, kept) {
-				t.Fatal("the whole tree is linked, not copied")
+			if os.SameFile(before, kept) {
+				t.Fatal("the retained tree shares a file the worker folder can still change")
 			}
 		})
+	}
+}
+
+// claimEarlierVersionWorker gives the worker a folder as releases before the pristine tree left it: a
+// record without a selection, and its base in a separate baseline.
+func (f *engineFixture) claimEarlierVersionWorker() *api.WorkerTask {
+	f.t.Helper()
+	task := f.claimMaterializedWorker()
+	baseline, err := workspacebaseline.ID(testbaseline.Durable(f.t, fixtureRootID, f.database, task.ID, task.WorkspaceRoot))
+	testutil.FailErr(f.t, "baseline identity", err)
+	_, err = f.database.ExecContext(f.t.Context(), `UPDATE worker_jobs SET workspace_baseline_id = ? WHERE id = ?`, baseline, task.ID)
+	testutil.FailErr(f.t, "record baseline", err)
+	testutil.FailErr(f.t, "remove pristine tree", os.RemoveAll(enginepaths.PristineTreeForBranchRoot(task.WorkspaceRoot)))
+	testutil.FailErr(f.t, "remove stat manifest", os.Remove(enginepaths.StatManifestForBranchRoot(task.WorkspaceRoot)))
+	testbaseline.RecordBranch(f.t, fixtureRootID, f.project, task.WorkspaceRoot)
+	return task
+}
+
+// Nothing of a pipe can be kept, so a record that does not name it reads as if the worker never made
+// it, or as if it deleted the file the pipe replaced. A pipe can also lie where the project already had a
+// folder, so no change implies it.
+func TestTheRecordOfAStoppedWorkerNamesItsPipes(t *testing.T) {
+	cancel := func(t *testing.T, f *engineFixture, task *api.WorkerTask) recovery.InterruptedWorkingRecord {
+		testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+		return onlyRecord(t, f.engine, task.ID)
+	}
+	restart := func(t *testing.T, f *engineFixture, task *api.WorkerTask) recovery.InterruptedWorkingRecord {
+		if report := f.boot().Recovery.RecoverWorkerRuntime(t.Context(), task.ID); report.Interrupted == nil {
+			t.Fatalf("report %+v", report)
+		}
+		return onlyRecord(t, f.engine, task.ID)
+	}
+	for name, kind := range map[string]struct {
+		claim   func(*engineFixture) *api.WorkerTask
+		mounted bool
+		stop    func(*testing.T, *engineFixture, *api.WorkerTask) recovery.InterruptedWorkingRecord
+	}{
+		"copied, canceled":                       {(*engineFixture).claimMaterializedWorker, false, cancel},
+		"copied by an earlier version, canceled": {(*engineFixture).claimEarlierVersionWorker, false, cancel},
+		"mounted, canceled":                      {(*engineFixture).claimMountedWorker, true, cancel},
+		"mounted, engine restarted":              {(*engineFixture).claimMountedWorker, true, restart},
+	} {
+		for _, edited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, edited %v", name, edited), func(t *testing.T) {
+				f := newEngineFixture(t)
+				writeTreeFile(t, f.project, "old/inner.txt", "unchanged\n")
+				writeTreeFile(t, f.project, "old/replaced", "replaced by a pipe\n")
+				task := kind.claim(f)
+				want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "old/pipe"}}
+				if edited {
+					want = append(want, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "old/replaced"})
+				}
+				if kind.mounted {
+					core := f.liveView(task.WorkspaceRoot).Core
+					if edited {
+						mutate(t, f.liveView(task.WorkspaceRoot), "unpromoted edit\n")
+						testutil.FailErr(t, "remove", core.Unlink(want[1], false))
+					}
+					for _, pipe := range want {
+						_, err := core.Mknod(pipe, os.ModeNamedPipe|0o600)
+						testutil.FailErr(t, "make pipe", err)
+					}
+				} else {
+					if edited {
+						writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+						testutil.FailErr(t, "remove", os.Remove(filepath.Join(task.WorkspaceRoot, "old", "replaced")))
+					}
+					for _, pipe := range want {
+						testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, pipe.Rel), 0o600))
+					}
+				}
+
+				record := kind.stop(t, f, task)
+
+				affected := slices.Clone(want)
+				if edited && record.BaseCheckpointID != "" {
+					// The cancel published the edit first, so the record has only what no checkpoint holds.
+					if kept, err := checkpointStore(f).ReadEntryContent(record.BaseCheckpointID, primaryPath); err != nil || string(kept) != "unpromoted edit\n" {
+						t.Fatalf("the checkpoint has %q, %v", kept, err)
+					}
+				} else if edited {
+					affected = append(affected, primaryPath)
+					if !quarantineHolds(t, record.QuarantineDir, "unpromoted edit\n") {
+						t.Fatal("the edit was not kept")
+					}
+				}
+				byPath := func(a, b layeredfs.QualifiedPath) int { return strings.Compare(a.Rel, b.Rel) }
+				slices.SortFunc(affected, byPath)
+				slices.SortFunc(record.UnkeptPaths, byPath)
+				slices.SortFunc(record.AffectedPaths, byPath)
+				if !slices.Equal(record.UnkeptPaths, want) || !slices.Equal(record.AffectedPaths, affected) || len(record.LinkedPaths) != 0 || record.UnknownScope {
+					t.Fatalf("record %+v, want unkept %+v and affected %+v", record, want, affected)
+				}
+			})
+		}
+	}
+}
+
+func TestCancelNamesTheLinkedFilesOfATreeKeptWhole(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	unreadable := filepath.Join(task.WorkspaceRoot, "sub", "unreadable.txt")
+	writeTreeFile(t, task.WorkspaceRoot, "sub/unreadable.txt", "worker removed its read bit\n")
+	testutil.FailErr(t, "chmod", os.Chmod(unreadable, 0))
+	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, "pipe"), 0o600))
+	testutil.FailErr(t, "remove pristine tree", os.RemoveAll(enginepaths.PristineTreeForBranchRoot(task.WorkspaceRoot)))
+	before, err := os.Lstat(unreadable)
+	testutil.FailErr(t, "stat unreadable", err)
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+
+	record := onlyRecord(t, f.engine, task.ID)
+	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "sub", "unreadable.txt"))
+	testutil.FailErr(t, "stat retained", err)
+	if !record.UnknownScope || !os.SameFile(before, kept) {
+		t.Fatalf("the unreadable file of a tree kept whole was not linked: %+v", record)
+	}
+	if !slices.Equal(record.LinkedPaths, []layeredfs.QualifiedPath{{Rel: "sub/unreadable.txt"}}) || !slices.Equal(record.UnkeptPaths, []layeredfs.QualifiedPath{{Rel: "pipe"}}) {
+		t.Fatalf("linked %+v, unkept %+v", record.LinkedPaths, record.UnkeptPaths)
 	}
 }
 
@@ -324,7 +464,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 func TestWholeTreeRetentionFailureKeepsTheTree(t *testing.T) {
 	f := newEngineFixture(t)
 	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "link_changed_file" {
+		if at == "copy_changed_file" || at == "link_changed_file" {
 			return syscall.EIO
 		}
 		return nil
@@ -349,67 +489,62 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	assertRetentionBlocked(t, f, task, err)
 }
 
-// Linking needs no file data, so a volume with no room for the bytes cannot stop a cancel.
-func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
+// The canceled folder stays where it is, so the record keeps its own copy of the work: a later write
+// into the same file must not change what was interrupted.
+func TestCancelRetainsACopyLaterWritesCannotChange(t *testing.T) {
 	f := newEngineFixture(t)
-	f.faults = func(_ recovery.TransitionPhase, at string) error {
-		if at == "copy_changed_file" {
-			return syscall.ENOSPC
-		}
-		return nil
-	}
-	f.boot()
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
-	before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
-	testutil.FailErr(t, "stat", err)
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
 	record := onlyRecord(t, f.engine, task.ID)
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "written after the cancel\n")
+	if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
+		t.Fatalf("the record changed with the folder: %q", got)
+	}
 	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 	testutil.FailErr(t, "stat retained", err)
-	if !os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-		t.Fatalf("retained %v, source %v", kept.Mode(), before.Mode())
+	if kept.Mode().Perm() != 0o751 {
+		t.Fatalf("mode not kept: %v", kept.Mode())
 	}
 }
 
-// Where a link cannot exist the bytes are copied with their mode, and a copy that does not fit
-// is an honest failure.
-func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
-	for name, cause := range map[string]error{"cross_device": syscall.EXDEV, "link_limit": syscall.EMLINK} {
+// A full disk or an unreadable file cannot stop a cancel while the volume can link. Where it cannot,
+// the cancel stays unresolved with the folder intact and a retry finishes it.
+func TestCancelLinksOnlyWhatCannotBeCopied(t *testing.T) {
+	for name, copyErr := range map[string]error{"disk_full": syscall.ENOSPC, "unreadable": syscall.EACCES} {
 		t.Run(name, func(t *testing.T) {
 			f := newEngineFixture(t)
-			copyFails := true
+			linkFails := true
 			f.faults = func(_ recovery.TransitionPhase, at string) error {
 				switch {
-				case at == "link_changed_file":
-					return cause
-				case at == "copy_changed_file" && copyFails:
-					return syscall.ENOSPC
+				case at == "copy_changed_file":
+					return copyErr
+				case at == "link_changed_file" && linkFails:
+					return syscall.EXDEV
 				}
 				return nil
 			}
 			f.boot()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
 			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
 			testutil.FailErr(t, "stat", err)
 
 			assertRetentionBlocked(t, f, task, f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-			copyFails = false
-			testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			linkFails = false
+			testutil.FailErr(t, "cancel by link", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 			record := onlyRecord(t, f.engine, task.ID)
 			if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
 				t.Fatalf("retained %q", got)
 			}
 			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 			testutil.FailErr(t, "stat retained", err)
-			if os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {
-				t.Fatalf("a copy with its mode expected: %v", kept.Mode())
+			if !os.SameFile(before, kept) {
+				t.Fatal("expected a link where no copy was possible")
 			}
 		})
 	}

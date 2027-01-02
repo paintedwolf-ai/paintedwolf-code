@@ -10,6 +10,8 @@ import { createLycaonClient } from "../../api/client-impl.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createConnectionEvents } from "./connection-events.ts";
+import { createConnectionReconcile } from "./connection-reconcile.ts";
+import { resetStoreRevisionTracking } from "./health.ts";
 
 function sseConnectedResponse(signal?: AbortSignal | null): Response {
   const encoder = new TextEncoder();
@@ -106,9 +108,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
@@ -185,9 +194,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
@@ -259,9 +275,16 @@ describe("connection events post-boundary source recovery", () => {
     });
 
     const events = createConnectionEvents({
-      host: { connection, client, generation: 1, assertCurrent: () => {}, getClient: () => client },
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
       invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
-      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: async () => "compatible" },
       projects: () => null,
       recents: () => null,
       retire: () => null,
@@ -286,5 +309,148 @@ describe("connection events post-boundary source recovery", () => {
     unsubProject();
     events.dispose();
     unsubSource();
+  });
+
+  it("ignores a stale reconnect check that resolves after the stream errors again", async () => {
+    const appStore = createAppStore();
+    const client = createLycaonClient(connection);
+    const projectId = "proj-stale-open-check";
+    const encoder = new TextEncoder();
+
+    let streamAttempt = 0;
+    let closeSecondStream!: () => void;
+    let resolveReconnect!: (result: "compatible" | "incompatible" | "unknown") => void;
+    const reconnectSpy = vi.fn(
+      () => new Promise<"compatible" | "incompatible" | "unknown">((resolve) => {
+        resolveReconnect = resolve;
+      }),
+    );
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/v1/events") {
+        streamAttempt++;
+        if (streamAttempt === 1) {
+          // Initial stream opens and immediately ends so attempt 2 opens as a reconnect.
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(": connected\n\n"));
+              controller.close();
+            },
+          });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        if (streamAttempt === 2) {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode(": connected\n\n"));
+              closeSecondStream = () => {
+                try { controller.error(new Error("stream dropped")); } catch { /* closed */ }
+              };
+              init?.signal?.addEventListener("abort", () => {
+                try { controller.close(); } catch { /* closed */ }
+              }, { once: true });
+            },
+          });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        return new Promise<Response>(() => {});
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    const events = createConnectionEvents({
+      host: {
+        connection,
+        client,
+        generation: 1,
+        assertCurrent: () => {},
+        getClient: () => client,
+        handshake: async () => ({ compatible: true, hostChanged: false }),
+      },
+      invalidation: { bind: () => {}, cancel: () => {}, settingsEvent: () => {}, invalidate: () => {}, scheduleProgress: () => {} },
+      reconcile: { reconcileActiveShellProject: async () => {}, handleSessionGone: () => {}, reconnect: reconnectSpy },
+      projects: () => null,
+      recents: () => null,
+      retire: () => null,
+    });
+
+    events.subscribeProjectEvents(appStore, projectId);
+    await flushMicrotasks();
+    // Advance past reconnect backoff so stream 2 opens with reason="reconnect".
+    await vi.advanceTimersByTimeAsync(2_500);
+    await flushMicrotasks();
+    expect(reconnectSpy).toHaveBeenCalledTimes(1);
+
+    // Stream 2 errors while reconnect() is still in flight; status is no longer connected.
+    appStore.actions.setSidecarStatus("reconnecting");
+    closeSecondStream();
+    await flushMicrotasks();
+
+    // Late compatible answer from stream 2's check must NOT mark connected.
+    resolveReconnect("compatible");
+    await flushMicrotasks();
+    expect(appStore.state.sidecarStatus).toBe("reconnecting");
+
+    events.dispose();
+  });
+
+  it("keeps a seen store revision open across a failed reconnect check until a check succeeds", async () => {
+    resetStoreRevisionTracking();
+    const appStore = createAppStore();
+    const client = createLycaonClient(connection);
+    const resetEvents = vi.fn();
+    const resubscribeForeground = vi.fn();
+
+    let healthCall = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/health") {
+        healthCall++;
+        const rev = healthCall === 1 ? 1 : 2;
+        return new Response(
+          JSON.stringify({ status: "ok", store_revision: rev }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    let handshakeAttempt = 0;
+    const reconcile = createConnectionReconcile(
+      {
+        generation: 1,
+        client,
+        connection,
+        assertCurrent: () => {},
+        handshake: async () => {
+          handshakeAttempt++;
+          if (handshakeAttempt === 2) throw new Error("handshake failed");
+          return { compatible: true, hostChanged: false };
+        },
+      },
+      {
+        shell: () => null,
+        projects: () => null,
+        recents: () => null,
+        retire: () => null,
+        notices: () => ({ publish: () => {}, withdraw: () => {}, reportError: () => {} }) as never,
+        resetEvents,
+        resubscribeForeground,
+      },
+    );
+
+    // Seed initial revision rev-1.
+    expect(await reconcile.reconnect(appStore)).toBe("compatible");
+    expect(resetEvents).not.toHaveBeenCalled();
+
+    // Second check sees rev-2 in health, then fails handshake -> unknown.
+    expect(await reconcile.reconnect(appStore)).toBe("unknown");
+    expect(resetEvents).not.toHaveBeenCalled();
+
+    // Third check sees the same rev-2 and succeeds -> must still reconcile the open revision change.
+    expect(await reconcile.reconnect(appStore)).toBe("compatible");
+    expect(resetEvents).toHaveBeenCalledTimes(1);
+    expect(resubscribeForeground).toHaveBeenCalledTimes(1);
   });
 });

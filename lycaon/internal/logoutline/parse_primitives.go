@@ -13,6 +13,8 @@ func parseFlexibleTime(s string) (time.Time, bool) {
 		time.RFC3339,
 		"2006-01-02T15:04:05.000Z",
 		"2006-01-02 15:04:05",
+		"Jan 2 2006 15:04:05 MST",
+		"Jan 2 2006 15:04:05",
 		"Jan 2 15:04:05",
 	}
 	for _, f := range formats {
@@ -129,9 +131,83 @@ func parseLogfmtLine(line []byte) (map[string]string, bool) {
 }
 
 func unescapeCEF(s string) string {
-	s = strings.ReplaceAll(s, `\=`, "=")
-	s = strings.ReplaceAll(s, `\n`, "\n")
-	s = strings.ReplaceAll(s, `\r`, "\r")
-	s = strings.ReplaceAll(s, `\\`, `\`)
-	return s
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '=':
+				out.WriteByte('=')
+				i++
+				continue
+			case 'n':
+				out.WriteByte('\n')
+				i++
+				continue
+			case 'r':
+				out.WriteByte('\r')
+				i++
+				continue
+			case '\\':
+				out.WriteByte('\\')
+				i++
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
+}
+
+func isCEFKeyByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+}
+
+// parseCEFExtension splits a CEF extension string into key=value pairs,
+// reading each value up to the next unescaped key= boundary so multi-word
+// values such as msg and rt stay intact.
+func parseCEFExtension(ext string) map[string]string {
+	type keySpan struct {
+		keyStart int
+		eq       int
+	}
+	var spans []keySpan
+	for i := 0; i < len(ext); i++ {
+		if ext[i] != '=' {
+			continue
+		}
+		// Skip escaped '=' (odd number of preceding backslashes).
+		bs := 0
+		for j := i - 1; j >= 0 && ext[j] == '\\'; j-- {
+			bs++
+		}
+		if bs%2 == 1 {
+			continue
+		}
+		start := i
+		for start > 0 && isCEFKeyByte(ext[start-1]) {
+			start--
+		}
+		if start == i {
+			continue
+		}
+		if start > 0 && ext[start-1] != ' ' && ext[start-1] != '\t' {
+			continue
+		}
+		spans = append(spans, keySpan{keyStart: start, eq: i})
+	}
+	fields := make(map[string]string, len(spans))
+	for i, sp := range spans {
+		key := ext[sp.keyStart:sp.eq]
+		valEnd := len(ext)
+		if i+1 < len(spans) {
+			valEnd = spans[i+1].keyStart
+		}
+		val := strings.TrimRight(ext[sp.eq+1:valEnd], " \t")
+		fields[key] = unescapeCEF(val)
+	}
+	return fields
 }

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -35,7 +34,6 @@ type Store struct {
 	removingDir    string
 	retentionDir   string
 	promotionsDir  string
-	tempSeq        atomic.Uint64
 }
 
 // NewStore initializes or opens a durable checkpoint store at rootDir.
@@ -107,39 +105,94 @@ func (s *Store) WriteBlobBytes(data []byte) (string, string, error) {
 
 // WriteBlob copies r into an independent immutable 0400 blob file and validates its digest and size.
 func (s *Store) WriteBlob(r io.Reader, expectedSHA string, expectedSize int64) (string, error) {
+	staged := s.stageBlobs()
+	defer staged.discard()
+	sha, err := staged.add(r, expectedSHA, expectedSize)
+	if err != nil {
+		return "", err
+	}
+	return sha, staged.commit()
+}
+
+// stagedBlobs holds copies that are not in the store yet. Copying is cheap and flushing is not, so a
+// checkpoint copies while its view is held and flushes after the view's writes go on.
+type stagedBlobs struct {
+	store *Store
+	// tmp names the copy of each content by its digest.
+	tmp map[string]string
+}
+
+func (s *Store) stageBlobs() *stagedBlobs {
+	return &stagedBlobs{store: s, tmp: make(map[string]string)}
+}
+
+// add copies r and validates its digest and size. Content the store or an earlier copy holds is not kept twice.
+func (b *stagedBlobs) add(r io.Reader, expectedSHA string, expectedSize int64) (string, error) {
 	if expectedSHA != "" && !isHexSHA256(expectedSHA) {
 		return "", fmt.Errorf("%w: invalid expected sha256 %q", ErrCorruptBlob, expectedSHA)
 	}
-	tmpName := fmt.Sprintf(".blob-%d.tmp", s.tempSeq.Add(1))
-	tmpPath := filepath.Join(s.blobsDir, tmpName)
-	res, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: s.blobsDir, Rel: tmpName},
-		Source:   r,
-		Mode:     0o400,
-		DirMode:  0o700,
-	})
+	f, err := os.CreateTemp(b.store.blobsDir, ".blob-*.tmp")
 	if err != nil {
-		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	actualSHA := res.SHA256
-	n := res.Bytes
+	kept := false
+	defer func() {
+		if !kept {
+			_ = os.Remove(f.Name())
+		}
+	}()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), r)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return "", fmt.Errorf("copy blob: %w", err)
+	}
+	actualSHA := hex.EncodeToString(h.Sum(nil))
 	if (expectedSHA != "" && actualSHA != expectedSHA) || (expectedSize >= 0 && n != expectedSize) {
-		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("%w: got sha=%s size=%d, want sha=%s size=%d", ErrCorruptBlob, actualSHA, n, expectedSHA, expectedSize)
 	}
-	finalPath := s.BlobPath(actualSHA)
-	if _, err := os.Stat(finalPath); err == nil {
-		if _, vErr := s.VerifyBlob(actualSHA, n); vErr == nil {
-			_ = os.Remove(tmpPath)
-			return actualSHA, nil
-		}
+	if _, staged := b.tmp[actualSHA]; staged {
+		return actualSHA, nil
 	}
-	if err := fseffect.Rename(s.blobsDir, tmpName, actualSHA); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
+	if _, err := b.store.VerifyBlob(actualSHA, n); err == nil {
+		return actualSHA, nil
 	}
+	b.tmp[actualSHA], kept = f.Name(), true
 	return actualSHA, nil
+}
+
+// commit flushes every copy before it gets its final name, and the folder once after the last.
+func (b *stagedBlobs) commit() error {
+	for sha, tmp := range b.tmp {
+		if err := flushBlob(tmp); err != nil {
+			return fmt.Errorf("flush blob %s: %w", sha, err)
+		}
+		err := fseffect.RenameNoReplace(b.store.blobsDir, filepath.Base(tmp), sha)
+		if errors.Is(err, fs.ErrExist) {
+			// add found no intact blob there, so what has the name now is damaged or the same content.
+			err = fseffect.Rename(b.store.blobsDir, filepath.Base(tmp), sha)
+		}
+		if err != nil {
+			return err
+		}
+		delete(b.tmp, sha)
+	}
+	return syncDir(b.store.blobsDir)
+}
+
+// discard removes the copies that were not committed.
+func (b *stagedBlobs) discard() {
+	for _, tmp := range b.tmp {
+		_ = os.Remove(tmp)
+	}
+	clear(b.tmp)
+}
+
+func flushBlob(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Chmod(0o400), fssync.File(f), f.Close())
 }
 
 // VerifyBlob checks that the immutable blob exists and matches the expected SHA-256 and size.

@@ -288,6 +288,7 @@ func numberedHeader(source string, maxLines, maxTokens int) leadingExcerpt {
 	for i, line := range lines {
 		prefix := fmt.Sprintf("%d: ", i+1)
 		if remaining <= utf8.RuneCountInString(prefix)+1 {
+			complete = false
 			break
 		}
 		out.WriteString(prefix)

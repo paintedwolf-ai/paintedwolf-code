@@ -19,7 +19,7 @@ type ProcessOutputState struct {
 }
 
 // SetWatchOutputHook registers a callback invoked whenever screened output advances,
-// a handle exits, or a handle is evicted/disposed.
+// a handle exits, or a handle is evicted/disposed while evictCtx is live.
 func (r *Output) SetWatchOutputHook(evictCtx context.Context, fn func(ctx context.Context, sessionID, handle string)) {
 	if r == nil {
 		return
@@ -30,6 +30,10 @@ func (r *Output) SetWatchOutputHook(evictCtx context.Context, fn func(ctx contex
 		r.jobs.onHandleEvicted = nil
 	} else {
 		r.jobs.onHandleEvicted = func(sessionID, handle string) {
+			// A stopped host can neither read nor retry its watches.
+			if evictCtx.Err() != nil {
+				return
+			}
 			fn(evictCtx, sessionID, handle)
 		}
 	}
@@ -78,11 +82,11 @@ func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle str
 		return state, nil
 	}
 	floor := max(since, projection.Head)
-	for _, chunk := range projection.Chunks {
-		if chunk.HostOrigin || chunk.Text == "" {
+	for _, chunk := range projection.retained {
+		if chunk.HostOrigin || chunk.Text == "" || chunk.Cursor >= projection.Next {
 			continue
 		}
-		end := chunk.Cursor + int64(len(chunk.Text))
+		end := min(chunk.Cursor+int64(len(chunk.Text)), projection.Next)
 		if end <= floor {
 			continue
 		}

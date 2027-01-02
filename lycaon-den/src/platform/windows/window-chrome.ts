@@ -82,8 +82,10 @@ export type WidenOutcome = "claimed" | "no-room";
 
 /** Claims run one at a time; a claim never stacks on a width still landing. */
 let claimChain: Promise<unknown> = Promise.resolve();
-/** Logical pixels every finished claim has added to the window. */
-let grownPx = 0;
+/** Logical pixels written to the native window so far. */
+let claimedGrownPx = 0;
+/** Logical pixels that have already painted into the webview viewport. */
+let paintedGrownPx = 0;
 
 /**
  * Grow the window within the monitor work area. A delta is measured against
@@ -93,10 +95,10 @@ export function widenWindowBy(deltaPx: number): Promise<WidenOutcome> {
   if (!Number.isFinite(deltaPx) || deltaPx <= 0) return Promise.resolve("claimed");
   if (!isTauriRuntime()) return Promise.resolve("no-room");
   setGeometryClaimDepth(++pendingGeometryClaims);
-  const grownWhenAsked = grownPx;
+  const seenWhenAsked = paintedGrownPx;
   const claim = claimChain.then(async (): Promise<WidenOutcome> => {
     try {
-      const remaining = deltaPx - (grownPx - grownWhenAsked);
+      const remaining = deltaPx - (claimedGrownPx - seenWhenAsked);
       if (remaining <= 0) return "claimed";
       return await growWindowBy(remaining);
     } catch (err) {
@@ -156,9 +158,11 @@ async function growWindowBy(deltaPx: number): Promise<WidenOutcome> {
     width,
     height: Math.round(inner.height),
   });
-  grownPx += width - inner.width;
+  const added = width - inner.width;
+  claimedGrownPx += added;
   // Native resize acknowledgement can precede the webview's new CSS box.
   await waitForWindowGeometryPaint();
+  paintedGrownPx += added;
   return "claimed";
 }
 
@@ -176,24 +180,37 @@ export async function setupWindowChrome(): Promise<void> {
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const win = getCurrentWindow();
 
-  // A null theme follows system appearance. On Linux the window already
-  // reports the Settings portal's color scheme, and setting a theme resets
-  // GTK's dark preference, which flashes a light frame.
-  if (tauriPlatform() !== TAURI_PLATFORM.LINUX) await win.setTheme(null);
-
-  const initial = await win.theme();
-  reconcileOsColorScheme(tauriThemeIsDark(initial));
-
-  await win.onThemeChanged(({ payload }) => {
-    reconcileOsColorScheme(tauriThemeIsDark(payload));
-  });
-
+  // Follow theme independently from focus, subscribing before the initial read.
   try {
-    setWindowFocused(await win.isFocused());
-  } catch {
-    setWindowFocused(true);
+    let themeEventSeen = false;
+    await win.onThemeChanged(({ payload }) => {
+      themeEventSeen = true;
+      reconcileOsColorScheme(tauriThemeIsDark(payload));
+    });
+    // A null theme follows system appearance. On Linux the window already
+    // reports the Settings portal's color scheme, and setting a theme resets
+    // GTK's dark preference, which flashes a light frame.
+    if (tauriPlatform() !== TAURI_PLATFORM.LINUX) await win.setTheme(null);
+    const initial = await win.theme();
+    if (!themeEventSeen) reconcileOsColorScheme(tauriThemeIsDark(initial));
+  } catch (err) {
+    console.debug("[window-chrome] theme setup failed", err);
   }
-  await win.onFocusChanged(({ payload }) => {
-    setWindowFocused(payload);
-  });
+
+  // Follow focus independently from theme, subscribing before the initial read.
+  let focusEventSeen = false;
+  try {
+    await win.onFocusChanged(({ payload }) => {
+      focusEventSeen = true;
+      setWindowFocused(payload);
+    });
+  } catch (err) {
+    console.debug("[window-chrome] focus subscription failed", err);
+  }
+  try {
+    const focused = await win.isFocused();
+    if (!focusEventSeen) setWindowFocused(focused);
+  } catch {
+    if (!focusEventSeen) setWindowFocused(true);
+  }
 }

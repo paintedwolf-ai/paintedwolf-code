@@ -125,6 +125,9 @@ func LoadFixturesDir(dir string) ([]ConformanceFixture, error) {
 		out = append(out, fx)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if err := ValidateUniqueFixtureIDs(out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -142,11 +145,19 @@ func decodeFixture(raw []byte) (ConformanceFixture, error) {
 		return fx, err
 	}
 	for name, value := range fx.Input.Facts {
-		fx.Input.Facts[name] = fixtureNumbers(value)
+		converted, err := fixtureNumbers(value)
+		if err != nil {
+			return fx, fmt.Errorf("[OAR-CONF-13] fixture fact %q: %w", name, err)
+		}
+		fx.Input.Facts[name] = converted
 	}
 	for _, occ := range fx.Input.Occurrences {
 		for name, value := range occ.Facts {
-			occ.Facts[name] = fixtureNumbers(value)
+			converted, err := fixtureNumbers(value)
+			if err != nil {
+				return fx, fmt.Errorf("[OAR-CONF-13] fixture occurrence fact %q: %w", name, err)
+			}
+			occ.Facts[name] = converted
 		}
 	}
 	return fx, nil
@@ -175,6 +186,10 @@ func checkFixtureShape(raw []byte) error {
 		if _, ok := top[key]; !ok {
 			return fmt.Errorf("[OAR-CONF-13] fixture is missing %q", key)
 		}
+	}
+	var expected map[string]json.RawMessage
+	if err := json.Unmarshal(top["expected"], &expected); err != nil || expected == nil {
+		return fmt.Errorf("[OAR-CONF-13] fixture expected must be an object")
 	}
 	_, hasRule := top["rule"]
 	_, hasHints := top["hints"]
@@ -226,26 +241,48 @@ func checkFixtureShape(raw []byte) error {
 	return nil
 }
 
-func fixtureNumbers(v any) any {
+func fixtureNumbers(v any) (any, error) {
 	switch t := v.(type) {
 	case json.Number:
-		f, err := strconv.ParseFloat(t.String(), 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return t.String()
+		s := t.String()
+		if !strings.ContainsAny(s, ".eE") {
+			// An integer outside 64 bits keeps its exact text. The fact then has
+			// no int value, which the rule answers through on_error; a float would
+			// round the lowest such value into range.
+			n, err := strconv.ParseInt(s, 10, 64)
+			if errors.Is(err, strconv.ErrRange) {
+				return t, nil
+			}
+			if err != nil {
+				return nil, fmt.Errorf("integer %q: %w", s, err)
+			}
+			return n, nil
 		}
-		return f
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return nil, fmt.Errorf("number %q: %w", s, err)
+		}
+		return f, nil
 	case map[string]any:
 		for k, e := range t {
-			t[k] = fixtureNumbers(e)
+			converted, err := fixtureNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = converted
 		}
-		return t
+		return t, nil
 	case []any:
 		for i, e := range t {
-			t[i] = fixtureNumbers(e)
+			converted, err := fixtureNumbers(e)
+			if err != nil {
+				return nil, err
+			}
+			t[i] = converted
 		}
-		return t
+		return t, nil
 	}
-	return v
+	return v, nil
 }
 
 // RunCorpusDir evaluates every fixture in dir.
@@ -282,6 +319,9 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 			return nil, fmt.Errorf("[OAR-CONF-15] fixture %s asserts undefined expected key %q", fx.ID, key)
 		}
 	}
+	if err := validateExpectedShapes(fx.Expected); err != nil {
+		return nil, fmt.Errorf("fixture %s: %w", fx.ID, err)
+	}
 	wantErr, expectsErr := expectedString(fx.Expected, "error")
 	actual := map[string]any{}
 	pipeline, store, err := cr.prepare(fx)
@@ -315,7 +355,10 @@ func (cr *ConformanceRunner) run(ctx context.Context, fx ConformanceFixture) (ma
 
 // evaluateOccurrence runs one occurrence of a fixture's session.
 func (cr *ConformanceRunner) evaluateOccurrence(ctx context.Context, pipeline *GuardPipeline, session string, occ FixtureOccurrence) (*PipelineResult, error) {
-	gc := factsToContext(occ.Facts)
+	gc, err := factsToContext(occ.Facts)
+	if err != nil {
+		return nil, err
+	}
 	gc.Session.SessionID = session
 	gc.Session.RecentToolNames = occ.RecentTools
 	anchor := strings.TrimSpace(occ.Anchor)
@@ -527,6 +570,45 @@ func traceOutcome(o TraceOutcome) string {
 	}
 }
 
+func validateExpectedShapes(expected map[string]json.RawMessage) error {
+	if raw, ok := expected["error"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected error: %w", err)
+		}
+		if _, isStr := v.(string); !isStr {
+			return fmt.Errorf("expected error must be a string, got %T", v)
+		}
+	}
+	if raw, ok := expected["copy"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected copy: %w", err)
+		}
+		if v != nil {
+			if _, isMap := v.(map[string]any); !isMap {
+				return fmt.Errorf("expected copy must be an object or null, got %T", v)
+			}
+		}
+	}
+	if raw, ok := expected["counters"]; ok {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("expected counters: %w", err)
+		}
+		rules, isMap := v.(map[string]any)
+		if !isMap {
+			return fmt.Errorf("expected counters must be an object, got %T", v)
+		}
+		for rule, vals := range rules {
+			if _, ok := vals.(map[string]any); !ok {
+				return fmt.Errorf("expected counters.%s must be an object, got %T", rule, vals)
+			}
+		}
+	}
+	return nil
+}
+
 func expectedString(expected map[string]json.RawMessage, key string) (string, bool) {
 	raw, present := expected[key]
 	if !present {
@@ -587,7 +669,10 @@ func compareCopy(want, got, decision any) error {
 		}
 		return nil
 	}
-	wantMembers, _ := want.(map[string]any)
+	wantMembers, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected copy must be an object or null, got %T", want)
+	}
 	gotMembers, _ := got.(map[string]any)
 	for member, w := range wantMembers {
 		if g := gotMembers[member]; g != w {
@@ -598,10 +683,16 @@ func compareCopy(want, got, decision any) error {
 }
 
 func compareCounters(want, got any) error {
-	wantRules, _ := want.(map[string]any)
+	wantRules, ok := want.(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected counters must be an object, got %T", want)
+	}
 	gotRules, _ := got.(map[string]any)
 	for rule, values := range wantRules {
-		wantValues, _ := values.(map[string]any)
+		wantValues, ok := values.(map[string]any)
+		if !ok {
+			return fmt.Errorf("expected counters.%s must be an object, got %T", rule, values)
+		}
 		gotValues, _ := gotRules[rule].(map[string]any)
 		for name, v := range wantValues {
 			g, present := gotValues[name]

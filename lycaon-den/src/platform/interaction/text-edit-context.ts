@@ -7,7 +7,7 @@ import { selectAll as cmSelectAll } from "@codemirror/commands";
 import { EditorSelection, type EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
-  copyTextToClipboard,
+  copyToClipboard,
   readClipboardText,
   writeClipboardText,
 } from "../../utils/clipboard.ts";
@@ -389,6 +389,7 @@ function resolveWritableTarget(
     if (opts.requireSelection && snap.end <= snap.start) return null;
     if (
       opts.checkActiveSelection &&
+      supportsTextSelection(snap.el) &&
       document.activeElement === snap.el &&
       (snap.el.selectionStart !== snap.start || snap.el.selectionEnd !== snap.end)
     ) {
@@ -465,7 +466,34 @@ export async function cutEditable(snap: EditableSnapshot): Promise<void> {
 export async function copyEditable(snap: EditableSnapshot): Promise<void> {
   const text = selectedTextFromSnapshot(snap);
   if (text.length === 0) return;
-  await copyTextToClipboard(text);
+  await copyToClipboard(text);
+}
+
+type NativePasteGuard = {
+  token: number;
+  cancel: () => void;
+};
+
+const NATIVE_PASTE_POST_RESOLVE_TIMEOUT_MS = 4_000;
+
+let nativePasteSeq = 0;
+let activeNativePaste: NativePasteGuard | null = null;
+
+function isEditableFocused(snap: EditableSnapshot): boolean {
+  const active = document.activeElement;
+  if (!active) return false;
+  if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
+    return active === snap.el;
+  }
+  return active === snap.el || snap.el.contains(active);
+}
+
+function isFocusedEditableTarget(snap: EditableSnapshot, target: EventTarget | null): boolean {
+  if (!(target instanceof Node) || !isEditableFocused(snap)) return false;
+  if (snap.el instanceof HTMLInputElement || snap.el instanceof HTMLTextAreaElement) {
+    return target === snap.el;
+  }
+  return target === snap.el || snap.el.contains(target);
 }
 
 export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
@@ -475,9 +503,89 @@ export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
   if (tauriPlatform() === TAURI_PLATFORM.MACOS || tauriPlatform() === TAURI_PLATFORM.LINUX) {
     // Native paste reads the clipboard on the person's behalf and fires
     // a real paste event, so images and rich text reach the editor's handler.
+    activeNativePaste?.cancel();
+    const token = ++nativePasteSeq;
     restoreEditableSelection(snap);
+    if (!isEditableFocused(snap)) return;
+
+    // CodeMirror selection restoration dispatches a transaction and creates a
+    // new EditorState, so capture the expected state after focus is restored.
+    let expectedState: EditorState | undefined;
+    if (pre.kind === "codemirror") {
+      const liveView = EditorView.findFromDOM(snap.el);
+      if (
+        !liveView ||
+        liveView !== pre.view ||
+        liveView.state.readOnly ||
+        !liveView.state.doc.eq(pre.expectedState.doc)
+      ) {
+        return;
+      }
+      expectedState = liveView.state;
+    }
+
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("paste_into_focused_view");
+    if (token !== nativePasteSeq || !isEditableFocused(snap)) return;
+    const expected = {
+      requireSelection: false,
+      checkActiveSelection: true,
+      expectedValue: pre.kind === "input" ? pre.expectedValue : undefined,
+      expectedState,
+      expectedDocText: pre.kind === "contenteditable" ? pre.expectedDocText : undefined,
+    };
+    const live = resolveWritableTarget(snap, expected);
+    if (!live || live.kind !== pre.kind) return;
+
+    let active = true;
+    let expireTimer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (!active) return;
+      active = false;
+      if (expireTimer !== null) {
+        clearTimeout(expireTimer);
+        expireTimer = null;
+      }
+      document.removeEventListener("keydown", onUserAction, true);
+      document.removeEventListener("pointerdown", onUserAction, true);
+      document.removeEventListener("paste", onNativePaste, true);
+      if (activeNativePaste?.token === token) {
+        activeNativePaste = null;
+      }
+    };
+    const onUserAction = () => {
+      cleanup();
+    };
+    const onNativePaste = (event: Event) => {
+      if (!active || token !== nativePasteSeq) {
+        cleanup();
+        return;
+      }
+      if (
+        isFocusedEditableTarget(snap, event.target) &&
+        resolveWritableTarget(snap, expected) !== null
+      ) {
+        cleanup();
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    activeNativePaste = {
+      token,
+      cancel: cleanup,
+    };
+    document.addEventListener("keydown", onUserAction, true);
+    document.addEventListener("pointerdown", onUserAction, true);
+    document.addEventListener("paste", onNativePaste, true);
+    try {
+      await invoke("paste_into_focused_view");
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+    if (active && token === nativePasteSeq) {
+      expireTimer = setTimeout(cleanup, NATIVE_PASTE_POST_RESOLVE_TIMEOUT_MS);
+    }
     return;
   }
 
@@ -576,7 +684,7 @@ export function selectAllEditable(snap: EditableSnapshot): void {
 
 export async function copySelectionText(text: string): Promise<void> {
   if (text.length === 0) return;
-  await copyTextToClipboard(text);
+  await copyToClipboard(text);
 }
 
 /**

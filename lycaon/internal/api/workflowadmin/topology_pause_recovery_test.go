@@ -308,21 +308,18 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
-	select {
-	case <-firstRunExited:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for paused pipeline to exit before restart")
-	}
+	testutil.AwaitClosed(t, "paused pipeline exited before restart", firstRunExited)
 
-	// Simulate engine restart: boot recovery runs while paused and must leave the run paused.
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
-		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+	// Simulate engine restart: reconstruct fresh workflow manager and topology handler over SQLite.
+	restartedMgr, restartedTopo := reconstructTopologyServicesForRestart(t, f, rec)
+	restartedMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := restartedTopo.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
 			return workflow.WakeOutcomeError, err
 		}
 		return workflow.WakeOutcomeHeld, nil
 	}
-	testutil.FailErr(t, "RecoverOpenRuns while paused", wfMgr.Children.RecoverOpenRuns(ctx))
-	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "RecoverOpenRuns while paused", restartedMgr.Children.RecoverOpenRuns(ctx))
+	pausedRun, err := restartedMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get paused run after boot recovery", err)
 	if pausedRun.Status != wire.WorkflowRunStatusPaused {
 		t.Fatalf("status after restart while paused = %q, want paused", pausedRun.Status)
@@ -331,23 +328,13 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 		t.Fatalf("dispatched stages after restart while paused = %d (%v), want 3", len(got), got)
 	}
 
-	// Now wire EnsurePhaseWork on the restarted runtime and resume.
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
-		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
-			return workflow.WakeOutcomeError, err
-		}
-		return workflow.WakeOutcomeHeld, nil
-	}
-	resumed, err := wfMgr.Controls.Resume(ctx, run.ID)
+	resumed, err := restartedMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "Resume after restart", err)
 	if resumed.Status != wire.WorkflowRunStatusRunning {
 		t.Fatalf("status after resume = %q, want running", resumed.Status)
 	}
 
-	testutil.WaitFor(t, "triage completes after restart and resume", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage completes after restart and resume", run.ID)
 
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart and resume = %d (%v), want 4", len(got), got)

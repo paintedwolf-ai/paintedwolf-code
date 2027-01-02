@@ -150,3 +150,117 @@ func TestRecordFileEditCoalescingAtBoundaryEvictsAndCountsOnce(t *testing.T) {
 		t.Fatalf("reverse coalescing overflow: held=%v len=%d bytes=%d, want false, 0, 0", held, len(reverse), heldFileEditBytes(reverse))
 	}
 }
+
+func TestRecordFileEditBridgesBothEndsAndPreservesAmbiguity(t *testing.T) {
+	// All 6 permutations of A->B, B->C, C->D coalesce into one A->D edit.
+	ab, bc, cd := write("a.go", "A", "B"), write("a.go", "B", "C"), write("a.go", "C", "D")
+	perms := [][]api.FileEditSnapshot{
+		{ab, bc, cd}, {ab, cd, bc},
+		{bc, ab, cd}, {bc, cd, ab},
+		{cd, ab, bc}, {cd, bc, ab},
+	}
+	for i, seq := range perms {
+		var edits []api.FileEditSnapshot
+		for _, e := range seq {
+			var held bool
+			if edits, held = api.RecordFileEdit(edits, e); !held {
+				t.Fatalf("perm %d: edit %s was not held", i, describe([]api.FileEditSnapshot{e}))
+			}
+		}
+		if got := describe(edits); got != "r1/a.go:A>D" {
+			t.Fatalf("perm %d: held %q, want r1/a.go:A>D", i, got)
+		}
+	}
+
+	// Net reversal through a 3-step bridge (A->B, C->A, B->C) leaves no edit in all 6 orders.
+	ca := write("a.go", "C", "A")
+	revPerms := [][]api.FileEditSnapshot{
+		{ab, bc, ca}, {ab, ca, bc},
+		{bc, ab, ca}, {bc, ca, ab},
+		{ca, ab, bc}, {ca, bc, ab},
+	}
+	for i, seq := range revPerms {
+		var edits []api.FileEditSnapshot
+		for _, e := range seq {
+			var held bool
+			if edits, held = api.RecordFileEdit(edits, e); !held {
+				t.Fatalf("reversal perm %d: edit was not held", i)
+			}
+		}
+		if len(edits) != 0 {
+			t.Fatalf("reversal perm %d: held %q, want empty", i, describe(edits))
+		}
+	}
+
+	// Create/delete bridging, gaps, and distinct roots.
+	r2CD := write("a.go", "C", "D")
+	r2CD.RootID = "r2"
+	for name, tc := range map[string]struct {
+		writes []api.FileEditSnapshot
+		want   string
+	}{
+		"create bridged to later write":   {[]api.FileEditSnapshot{create("a.go", "A"), write("a.go", "B", "C"), write("a.go", "A", "B")}, "r1/a.go:->C"},
+		"write bridged to delete":         {[]api.FileEditSnapshot{write("a.go", "A", "B"), remove("a.go", "C"), write("a.go", "B", "C")}, "r1/a.go:A>-"},
+		"create bridged to delete clears": {[]api.FileEditSnapshot{create("a.go", "A"), remove("a.go", "B"), write("a.go", "A", "B")}, ""},
+		"delete bridged to restore":       {[]api.FileEditSnapshot{remove("a.go", "A"), create("a.go", "B"), write("a.go", "B", "A")}, ""},
+		"gap preserved":                   {[]api.FileEditSnapshot{write("a.go", "A", "B"), write("a.go", "D", "E"), write("a.go", "B", "C")}, "r1/a.go:A>C r1/a.go:D>E"},
+		"same path across roots":          {[]api.FileEditSnapshot{write("a.go", "A", "B"), r2CD, write("a.go", "B", "C")}, "r1/a.go:A>C r2/a.go:C>D"},
+		"ambiguous predecessors kept":     {[]api.FileEditSnapshot{write("a.go", "X", "B"), write("a.go", "Y", "B"), write("a.go", "B", "C")}, "r1/a.go:X>B r1/a.go:Y>B r1/a.go:B>C"},
+		"ambiguous successors kept":       {[]api.FileEditSnapshot{write("a.go", "C", "X"), write("a.go", "C", "Y"), write("a.go", "B", "C")}, "r1/a.go:C>X r1/a.go:C>Y r1/a.go:B>C"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var edits []api.FileEditSnapshot
+			for _, e := range tc.writes {
+				var held bool
+				if edits, held = api.RecordFileEdit(edits, e); !held {
+					t.Fatalf("%s was not held", describe([]api.FileEditSnapshot{e}))
+				}
+			}
+			if got := describe(edits); got != tc.want {
+				t.Fatalf("held %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Bridging at MaxFileEdits shrinks the slice and succeeds even when the
+	// bridged endpoints shrink total bytes below MaxFileEditBytes.
+	var atCap []api.FileEditSnapshot
+	for i := range api.MaxFileEdits - 2 {
+		atCap, _ = api.RecordFileEdit(atCap, create(fmt.Sprintf("f%d.go", i), "x"))
+	}
+	atCap, _ = api.RecordFileEdit(atCap, write("bridge.go", "A", "B"))
+	atCap, _ = api.RecordFileEdit(atCap, write("bridge.go", "C", "D"))
+	if len(atCap) != api.MaxFileEdits {
+		t.Fatalf("setup cap = %d, want %d", len(atCap), api.MaxFileEdits)
+	}
+	var held bool
+	atCap, held = api.RecordFileEdit(atCap, write("bridge.go", "B", "C"))
+	if !held || len(atCap) != api.MaxFileEdits-1 {
+		t.Fatalf("bridge at MaxFileEdits: held=%v len=%d, want true and %d", held, len(atCap), api.MaxFileEdits-1)
+	}
+
+	// Bridging drops intermediate text bytes so freed budget can hold later edits,
+	// while a subsequent extension that crosses MaxFileEditBytes evicts the entry.
+	bigMid := strings.Repeat("m", api.MaxFileEditBytes/2-16)
+	var over []api.FileEditSnapshot
+	over, held = api.RecordFileEdit(over, write("big.txt", "A", bigMid))
+	if !held {
+		t.Fatal("first big-middle endpoint not held")
+	}
+	over, held = api.RecordFileEdit(over, write("big.txt", bigMid+"2", "D"))
+	if !held {
+		t.Fatal("second big-middle endpoint not held")
+	}
+	beforeBridgeBytes := heldFileEditBytes(over)
+	over, held = api.RecordFileEdit(over, write("big.txt", bigMid, bigMid+"2"))
+	if !held || len(over) != 1 || heldFileEditBytes(over) >= beforeBridgeBytes {
+		t.Fatalf("bridge byte reduction: held=%v len=%d bytes=%d (before=%d)",
+			held, len(over), heldFileEditBytes(over), beforeBridgeBytes)
+	}
+	tooBig := strings.Repeat("z", api.MaxFileEditBytes)
+	over, held = api.RecordFileEdit(over, write("big.txt", "D", tooBig))
+	if held || len(over) != 0 || heldFileEditBytes(over) != 0 {
+		t.Fatalf("post-bridge byte overflow: held=%v len=%d bytes=%d, want false, 0, 0",
+			held, len(over), heldFileEditBytes(over))
+	}
+}

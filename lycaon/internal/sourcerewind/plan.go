@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -57,6 +58,7 @@ type Operation struct {
 	Files       []File `json:"files"`
 	Applied     int    `json:"applied"`
 	Pending     bool   `json:"pending"`
+	StepAttempt int    `json:"step_attempt,omitempty"`
 	Phase       Phase  `json:"phase"`
 }
 
@@ -122,7 +124,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if invalidLink {
 			continue
 		}
-		if err := matchState(root, file.Expected); err != nil {
+		if err := endpoint(root, file.Expected).Check(); err != nil {
 			issue("working_file_changed")
 			continue
 		}
@@ -133,16 +135,11 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			}
 			f.Mode = uint32(info.Mode().Perm())
 		}
-		if file.Expected.Path != file.Target.Path && file.Target.State != api.SourceVersionStateAbsent {
-			absent := file.Target
-			absent.State = api.SourceVersionStateAbsent
-			absent.SHA256 = ""
-			if err := matchState(root, absent); err != nil {
-				issue("destination_occupied")
-				continue
-			}
-		}
 		if sameState(file.Expected, file.Target) {
+			continue
+		}
+		if err := f.step(false).require(fseffect.StepUntouched); err != nil {
+			issue("destination_occupied")
 			continue
 		}
 		op.Files = append(op.Files, f)
@@ -189,13 +186,16 @@ func (o *Operation) ValidateWorkspace(p *project.Project) error {
 	if _, err := uuid.Parse(o.AttemptID); err != nil {
 		return fmt.Errorf("invalid rewind recovery attempt")
 	}
+	if o.StepAttempt < 0 {
+		return fmt.Errorf("invalid rewind recovery step attempt")
+	}
 	switch o.Phase {
 	case PhasePrepared, PhaseRolledBack:
-		if o.Applied != 0 || o.Pending {
+		if o.Applied != 0 || o.Pending || o.StepAttempt != 0 {
 			return fmt.Errorf("invalid rewind preparation cursor")
 		}
 	case PhaseFilesApplied:
-		if o.Applied != len(o.Files) || o.Pending {
+		if o.Applied != len(o.Files) || o.Pending || o.StepAttempt != 0 {
 			return fmt.Errorf("invalid rewind completion cursor")
 		}
 	case PhaseApplying, PhaseRollingBack:

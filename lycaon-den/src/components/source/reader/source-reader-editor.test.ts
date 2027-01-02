@@ -7,7 +7,10 @@ import { readerGap, type ReaderSlot, MAIN_SECTION } from "./source-reader-docume
 import { editorDisplayPrefs } from "../editor/editor-display-prefs.ts";
 import { clearEditorViewportPool } from "../editor/editor-viewport-pool.ts";
 
-vi.mock("../../../utils/clipboard.ts", () => ({ copyTextToClipboard: vi.fn() }));
+vi.mock("../../../utils/clipboard.ts", () => ({
+  copyToClipboard: vi.fn(async () => true),
+  writeClipboardText: vi.fn(),
+}));
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0)) close(); clearEditorViewportPool(); });
 const row = (index: number, text = "source line\n"): ReaderSlot => ({ index, end: index + 1, text, kind: "equal", before_line: index + 1, after_line: index + 1, changed: [] });
@@ -19,7 +22,7 @@ function fixture(viewportInput?: (editor: ReaderEditor) => void) {
     facts: vi.fn(), hideFacts: vi.fn(), viewportInput });
   cleanup.push(() => { editor.destroy(); parent.remove(); });
   const copy = () => editor.view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
-  return { editor, selection, copy };
+  return { editor, selection, content, copy };
 }
 
 it("names its text area for assistive technology", () => {
@@ -351,8 +354,10 @@ it("drops a removed tail with the separator before it", () => {
 });
 
 it("preserves exact semantic endpoints in restoreSelection across a pending gap", () => {
-  const { editor } = fixture();
+  const { editor, selection, content, copy } = fixture();
   editor.setRows([row(0, "alpha\n"), readerGap(1, 50, true), row(50, "omega\n")], true);
+  // Prior select-all must be cleared when a partial semantic selection is restored.
+  editor.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
   const persisted = {
     ranges: [
       {
@@ -364,4 +369,44 @@ it("preserves exact semantic endpoints in restoreSelection across a pending gap"
   };
   editor.restoreSelection(persisted);
   expect(editor.selection().ranges).toEqual(persisted.ranges);
+  const expectedAnchor = editor.document.rowAt(MAIN_SECTION, 0)!.from + 2;
+  expect(editor.view.state.selection.main.anchor).toBe(expectedAnchor);
+  expect(editor.view.state.selection.main.head).toBeGreaterThan(expectedAnchor);
+
+  // Copying while row 25 is still inside the gap uses the restored semantic endpoints, not select-all.
+  copy();
+  expect(selection).toHaveBeenLastCalledWith(persisted.ranges[0]!.anchor, persisted.ranges[0]!.head);
+  expect(content).not.toHaveBeenCalled();
+
+  // Loading row 25 via non-reset setRows lands the visible head at row 25 offset 4.
+  editor.setRows([row(0, "alpha\n"), readerGap(1, 25, true), row(25, "middle line\n"), readerGap(26, 50, true), row(50, "omega\n")], false);
+  const loadedAnchor = editor.document.rowAt(MAIN_SECTION, 0)!.from + 2;
+  const loadedHead = editor.document.rowAt(MAIN_SECTION, 25)!.from + 4;
+  expect(editor.view.state.selection.main.anchor).toBe(loadedAnchor);
+  expect(editor.view.state.selection.main.head).toBe(loadedHead);
+
+  // Subsequent user adjustment updates the semantic head cleanly.
+  editor.view.dispatch({ selection: { anchor: loadedAnchor, head: editor.document.rowAt(MAIN_SECTION, 25)!.from + 6 } });
+  copy();
+  expect(selection).toHaveBeenLastCalledWith(
+    { section: MAIN_SECTION, row: 0, offset: 2, side: "after" },
+    { section: MAIN_SECTION, row: 25, offset: 6, side: "after" },
+  );
+});
+
+it("keeps a cross-section selection whose endpoints share the same row and offset across setRows refresh", () => {
+  const { editor } = fixture();
+  const sectionA: ReaderSlot = { ...row(0, "alpha beta\n"), section: "file-a" };
+  const sectionB: ReaderSlot = { ...row(0, "gamma delta\n"), section: "file-b" };
+  editor.setRows([sectionA, sectionB], true);
+  const startPos = editor.document.rowAt("file-a", 0)!.from + 3;
+  const endPos = editor.document.rowAt("file-b", 0)!.from + 3;
+  editor.view.dispatch({ selection: { anchor: startPos, head: endPos } });
+  expect(editor.view.state.selection.main.empty).toBe(false);
+
+  // Refresh rows (e.g. a reload or viewport update): cross-section selection must NOT collapse to a cursor.
+  editor.setRows([{ ...sectionA }, { ...sectionB }], false);
+  expect(editor.view.state.selection.main.anchor).toBe(startPos);
+  expect(editor.view.state.selection.main.head).toBe(endPos);
+  expect(editor.view.state.selection.main.empty).toBe(false);
 });

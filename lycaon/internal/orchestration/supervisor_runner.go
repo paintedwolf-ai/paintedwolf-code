@@ -30,6 +30,17 @@ func validateSupervisorSpec(spec SupervisorSpec) error {
 	if len(spec.ProfileIDs) > max {
 		return fmt.Errorf("supervisor profile_ids exceed max agents (%d)", max)
 	}
+	seen := make(map[string]bool, len(spec.ProfileIDs))
+	for _, id := range spec.ProfileIDs {
+		key := strings.TrimSpace(id)
+		if key == "" {
+			return fmt.Errorf("supervisor profile_ids must not contain empty values")
+		}
+		if seen[key] {
+			return fmt.Errorf("supervisor profile_ids must be distinct: duplicate %q", key)
+		}
+		seen[key] = true
+	}
 	return nil
 }
 

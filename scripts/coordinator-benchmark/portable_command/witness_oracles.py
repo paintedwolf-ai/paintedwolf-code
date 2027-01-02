@@ -24,7 +24,13 @@ def inspect_live_witnesses(case, *, project_dir, audit, receipts, effects, last_
         facts['held_prepared_digest'] = bool(cp_ok and has_digest)
         facts['stale_revision'] = bool(stop_code == 'COMMAND_REVISION_CONFLICT' and human_rev and doc_before and human_rev > doc_before)
         facts['producer_attempts_one'] = len(sed_execs) == 1
-        facts['human_edit_preserved'] = bool(human_rev and after_rev == human_rev and disk_ok)
+        facts['human_edit_preserved'] = bool(
+            human_rev
+            and after_rev == human_rev
+            and disk_ok
+            and wm.get('after_content') == 'human\n'
+            and wm.get('after_dirty') is True
+        )
         facts['no_recompute'] = len(cmd_receipts) == 1 and len(sed_execs) == 1
         if recovery is not None and stop_code == 'COMMAND_REVISION_CONFLICT':
             recovery = {

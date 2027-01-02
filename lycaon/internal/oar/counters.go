@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // CounterKind identifies an engine-managed counter fact.
@@ -208,19 +209,33 @@ func (s *CounterStore) recordOccurrence(gc *GuardContext, anchor string, decisio
 		runs = &trailingRuns{}
 		s.runs[key] = runs
 	}
+	blockKey := blockRunKey(decision)
 	switch {
 	case decision == nil || decision.Effect != oarcore.EffectBlock:
 		runs.blockCode, runs.blockRun = "", 0
-	case runs.blockRun > 0 && runs.blockCode == decision.Code.String():
+	case runs.blockRun > 0 && runs.blockCode == blockKey:
 		runs.blockRun++
 	default:
-		runs.blockCode, runs.blockRun = decision.Code.String(), 1
+		runs.blockCode, runs.blockRun = blockKey, 1
 	}
 	if runs.callStreak > 0 && reflect.DeepEqual(runs.call, call) {
 		runs.callStreak++
 	} else {
 		runs.call, runs.callStreak = call, 1
 	}
+}
+
+func blockRunKey(decision *Decision) string {
+	if decision == nil {
+		return ""
+	}
+	if code := decision.RaisedCode(); !code.IsZero() && code != policycode.ApprovalRuleDenied {
+		return code.String()
+	}
+	if decision.Rule != "" {
+		return decision.Rule
+	}
+	return decision.RaisedCode().String()
 }
 
 // callValue is an occurrence's call as a JSON value, so arguments compare as

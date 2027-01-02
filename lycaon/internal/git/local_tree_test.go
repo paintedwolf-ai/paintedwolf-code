@@ -20,7 +20,7 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(root, name), []byte(text), 0600))
 	}
 	write("a.py", "old")
-	write("hidden.py", "never")
+	write("hidden.py", strings.Repeat("x", 5000))
 	testutil.FailErr(t, "symlink fixture", os.Symlink("a.py", filepath.Join(root, "b.py")))
 	gittest.CommitAll(t, root, "base")
 	head := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
@@ -29,7 +29,7 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			if packed {
 				gittest.Run(t, root, "gc", "--prune=now")
 			}
-			tree, err := git.OpenLocalTree(root, 1<<20)
+			tree, err := git.OpenLocalTree(root, 4096)
 			testutil.FailErr(t, "read HEAD", err)
 			defer tree.Close()
 			write("a.py", "edited")
@@ -50,6 +50,12 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 			testutil.FailErr(t, "walk base", err)
 			if count != 1 {
 				t.Fatalf("incorrect selection of %d paths", count)
+			}
+			// Including the oversized file must report ErrBlobTooLarge, proving
+			// the excluded walk above never opened hidden.py.
+			all := func(string, bool) bool { return true }
+			if err := tree.Walk(t.Context(), 10, all, func(string, git.BlobID, []byte) error { return nil }); !errors.Is(err, git.ErrBlobTooLarge) {
+				t.Fatalf("walk including oversized hidden.py = %v, want ErrBlobTooLarge", err)
 			}
 			gotBlob, err := tree.Blob(seenOID)
 			testutil.FailErr(t, "read blob by oid", err)
@@ -100,16 +106,22 @@ func TestLocalTreeMetadataAuthority(t *testing.T) {
 func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	root := t.TempDir()
 	gittest.Init(t, root)
-	for _, args := range [][]any{{"relative", int64(1 << 20)}, {root, int64(0)}, {root, int64(1 << 20)}} {
-		if tree, err := git.OpenLocalTree(args[0].(string), args[1].(int64)); err == nil {
-			_ = tree.Close()
-			t.Fatalf("opened %v without a committed tree", args)
-		}
+	if tree, err := git.OpenLocalTree(root, 1<<20); err == nil {
+		_ = tree.Close()
+		t.Fatal("opened unborn repository without a committed tree")
 	}
 	for i := range 3 {
 		testutil.FailErr(t, "fixture", os.WriteFile(filepath.Join(root, "f"+strings.Repeat("x", i)+".py"), []byte("x"), 0600))
 	}
 	gittest.CommitAll(t, root, "base")
+	// Test relative path and zero byte limit against a repository with a real commit.
+	relRoot := filepath.Base(root)
+	for _, args := range [][]any{{relRoot, int64(1 << 20)}, {root, int64(0)}} {
+		if tree, err := git.OpenLocalTree(args[0].(string), args[1].(int64)); err == nil {
+			_ = tree.Close()
+			t.Fatalf("opened %v with invalid path or byte bound", args)
+		}
+	}
 	if tree, err := git.OpenLocalTree(root, 8); err == nil {
 		_ = tree.Close()
 		t.Fatal("read a commit object above its byte bound")
@@ -128,6 +140,9 @@ func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
 	}
 	_ = tree.Close()
 
+	// Create a real tag on the commit so HEAD -> refs/tags/base is refused
+	// because it is a tag rather than because the ref is missing.
+	gittest.Run(t, root, "tag", "base")
 	head := filepath.Join(root, ".git", "HEAD")
 	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
 	for _, c := range []struct {

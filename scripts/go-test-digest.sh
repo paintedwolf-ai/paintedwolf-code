@@ -37,7 +37,6 @@ NAME="go-test"
 SHORT_FLAG=(-short)
 RACE_FLAG=()
 BUILD_TAGS=""
-EXCLUDE_PKG=""
 RAW="${LOGDIR}/go-test.json"
 GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:-}"
 
@@ -45,11 +44,6 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --name)
       NAME="$2"
-      shift 2
-      ;;
-    --exclude-pkg)
-      # Extended regex matched against package import paths.
-      EXCLUDE_PKG="$2"
       shift 2
       ;;
     --tags)
@@ -71,6 +65,10 @@ while [[ $# -gt 0 ]]; do
     --)
       shift
       break
+      ;;
+    --*)
+      echo "go-test-digest: unknown option: $1" >&2
+      exit 2
       ;;
     *)
       break
@@ -135,6 +133,7 @@ test_run_create_isolation "go-test"
 RUN_DIR="${TEST_RUN_DIR}"
 export LAST_RUN_DIR="${RUN_DIR}"
 RUN_FAILED_PKGS="${RUN_DIR}/failed-go-pkgs.txt"
+RUN_FAILED_TESTS="${RUN_DIR}/failed-go-tests.json"
 RUNNER_ARGV_FILE="${RUN_DIR}/runner.argv"
 GO_ARGV_FILE="${RUN_DIR}/go.argv"
 MANIFEST="${RUN_DIR}/manifest.json"
@@ -164,19 +163,6 @@ if [[ -n "${REPLAY_MANIFEST}" ]]; then
   P_INTRA="${GO_TEST_PARALLEL:?replay manifest has no test concurrency}"
   GO_TEST_TIMEOUT_SECONDS="${PW_GO_TEST_TIMEOUT_SECONDS:?replay manifest has no watchdog timeout}"
 else
-  if [[ ${#PKGS[@]} -eq 1 && "${PKGS[0]}" == "./..." && -n "${EXCLUDE_PKG}" ]]; then
-    GO_LIST_OUT="$(go list ./...)"
-    FILTERED=()
-    while IFS= read -r pkg; do
-      FILTERED+=("$pkg")
-    done < <(printf '%s\n' "${GO_LIST_OUT}" | grep -Ev "${EXCLUDE_PKG}" || true)
-    if ((${#FILTERED[@]} == 0)); then
-      echo "go-test-digest: no packages left after --exclude-pkg ${EXCLUDE_PKG}" >&2
-      exit 1
-    fi
-    PKGS=("${FILTERED[@]}")
-  fi
-
   P_PKGS="${GO_TEST_P:?verification admission must set GO_TEST_P}"
   P_INTRA="${GO_TEST_PARALLEL:?verification admission must set GO_TEST_PARALLEL}"
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
@@ -283,8 +269,12 @@ if [[ "${GO_RAW}" != "${TMP_RAW}" ]]; then
   cp "${GO_RAW}" "${TMP_RAW}"
 fi
 
+DIGEST_ARGS=(--name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" --manifest "${MANIFEST}")
+if [[ -n "${REPLAY_MANIFEST}" ]]; then
+  DIGEST_ARGS+=(--replay-manifest "${REPLAY_MANIFEST}")
+fi
 set +e
-python3 "${DIGEST}" --name "${NAME}" --process-rc "${GO_RC}" --raw-log "${RAW#${ARTIFACT_ROOT}/}" <"${TMP_RAW}"
+python3 "${DIGEST}" "${DIGEST_ARGS[@]}" <"${TMP_RAW}"
 DIGEST_RC=$?
 set -e
 
@@ -292,7 +282,10 @@ FAILED=0
 FAILURE_REL=""
 if [[ ${GO_RC} -ne 0 ]] || [[ ${DIGEST_RC} -ne 0 ]]; then
   FAILED=1
-  python3 "${MANIFEST_TOOL}" finalize --manifest "${MANIFEST}" --failed-packages "${RUN_FAILED_PKGS}"
+  python3 "${MANIFEST_TOOL}" finalize \
+    --manifest "${MANIFEST}" \
+    --failed-packages "${RUN_FAILED_PKGS}" \
+    --failed-tests "${RUN_FAILED_TESTS}"
   FAILURE_REL="failures/go-test-${RUN_ID}"
   FAILURE_DIR="${LOGDIR}/${FAILURE_REL}"
   FAILURE_STAGE="${RUN_DIR}/failure"

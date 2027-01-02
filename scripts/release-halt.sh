@@ -70,6 +70,11 @@ if [[ "${SELF_TEST}" -eq 1 ]]; then
   exit 0
 fi
 
+if [[ -n "${APPLY_PREPARED}" && -n "${BAD_VERSION}" ]]; then
+  echo "error: --apply-prepared cannot be combined with --bad; pass --plan with --apply-prepared" >&2
+  exit 2
+fi
+
 if [[ -n "${HALT_PLAN}" ]]; then
   plan_args=(--plan "${HALT_PLAN}")
   [[ -z "${PREPARE_OUTPUT}" ]] || plan_args+=(--prepare-output "${PREPARE_OUTPUT}")

@@ -299,17 +299,19 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
+		q.clearCancelWriteLoss(jobID)
 		copyCanceledResult(task, result)
 		return nil
 	}
 	var kept keptChanges
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		settlement := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
-		if err == nil && !inspected && task.WorkspaceRoot != "" {
+		q.recordCancelWriteLoss(jobID, extractWriteLossDetails(settlement.Report()))
+		if settlement.Err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
 			if kindErr != nil {
 				kept = holdUnreadableRound(kindErr)
@@ -321,7 +323,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 			}
 		}
-		return err
+		return settlement.Err
 	}
 	if task.WorkspaceRoot != "" {
 		if err := workspace.WithExclusiveBranch(task.WorkspaceStateRoot, task.WorkspaceRoot, save); err != nil {
@@ -340,6 +342,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	kept.addRecoveryNotice(&stopped)
+	addWriteLossNotice(&stopped, task, q.recordCancelWriteLoss(jobID, nil))
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
 		won, err = q.store.CancelJob(ctx, jobID, &stopped, kept)
@@ -347,6 +350,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 	}); err != nil {
 		return err
 	}
+	q.clearCancelWriteLoss(jobID)
 	if !won {
 		current, found, err := q.store.readTask(ctx, jobID)
 		if err == nil && found {

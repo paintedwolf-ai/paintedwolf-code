@@ -29,10 +29,7 @@ impl NativeClipboard {
         #[cfg(target_os = "macos")]
         return settled(super::secret_macos::write(text));
         #[cfg(target_os = "windows")]
-        return settled(
-            self.board()
-                .and_then(|board| super::secret_windows::write(board, text)),
-        );
+        return settled(super::secret_windows::write(text));
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = text;

@@ -769,7 +769,7 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	)
 
 	// Bound command#1 with authorized reach populates reason + direct query.
-	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+	authInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
 		Reach:          authReach,
@@ -777,7 +777,8 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			Brief:    "Checked message history.",
 			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "command#1"}},
 		},
-	}))
+	})
+	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), authInput)
 	testutil.FailErr(t, "evaluate authorized worker summary", err)
 	if eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("hint code = %q want %q", eval.HintCode, policycode.WorkerEvidenceHandleUnknown)
@@ -785,9 +786,14 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != directQuery {
 		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)
 	}
+	authFeedback, err := eval.FormatFeedback(context.Background(), authInput.Hints)
+	testutil.FailErr(t, "format authorized feedback", err)
+	if !strings.Contains(authFeedback, directQuery) {
+		t.Fatalf("authorized formatted feedback omitted direct query: %q", authFeedback)
+	}
 
 	// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
-	evalNarrowed, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+	narrowedInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
 		Reach:          narrowedReach,
@@ -795,10 +801,16 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			Brief:    "Checked message history.",
 			Findings: []workercompletion.WorkerFinding{{Note: "observed", Evidence: "command#1"}},
 		},
-	}))
+	})
+	evalNarrowed, err := workercompletion.EvaluateWorkerSummary(context.Background(), narrowedInput)
 	testutil.FailErr(t, "evaluate narrowed worker summary", err)
 	if evalNarrowed.HintData["citation_uncredited_reason"] != "aggregated" || evalNarrowed.HintData["citation_uncredited_query"] != nil {
 		t.Fatalf("narrowed HintData = %+v want reason only", evalNarrowed.HintData)
+	}
+	narrowedFeedback, err := evalNarrowed.FormatFeedback(context.Background(), narrowedInput.Hints)
+	testutil.FailErr(t, "format narrowed feedback", err)
+	if strings.Contains(narrowedFeedback, directQuery) {
+		t.Fatalf("narrowed formatted feedback leaked direct query: %q", narrowedFeedback)
 	}
 
 	// Unrelated command#999999, same-kind recall#99, and read#9 omit reason and query.
@@ -817,4 +829,114 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			t.Fatalf("unrelated %s should omit citation_uncredited_reason: %+v", h, evalUnrelated.HintData)
 		}
 	}
+
+	// Decorated citations (line, excerpt, path) preserve recovery attribution via structured identity.
+	decoratedCases := []struct {
+		name    string
+		finding workercompletion.WorkerFinding
+	}{
+		{name: "with line", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Line: 12}},
+		{name: "with excerpt", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Excerpt: "SELECT count(*)"}},
+		{name: "with path", finding: workercompletion.WorkerFinding{Note: "observed", Evidence: "command#1", Path: "records.db"}},
+	}
+	for _, tc := range decoratedCases {
+		decoratedInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+			AgentType:      orchestration.ProfilePathExplorer,
+			ChildSessionID: sessID,
+			Reach:          authReach,
+			Report: workercompletion.WorkerCompletionReport{
+				Brief:    "Checked message history.",
+				Findings: []workercompletion.WorkerFinding{tc.finding},
+			},
+		})
+		evalDecorated, err := workercompletion.EvaluateWorkerSummary(context.Background(), decoratedInput)
+		testutil.FailErr(t, "evaluate decorated worker summary "+tc.name, err)
+		if evalDecorated.HintCode != policycode.WorkerEvidenceHandleUnknown {
+			t.Fatalf("%s: hint code = %q want %q", tc.name, evalDecorated.HintCode, policycode.WorkerEvidenceHandleUnknown)
+		}
+		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != directQuery {
+			t.Fatalf("%s: HintData = %+v want reason=aggregated + directQuery", tc.name, evalDecorated.HintData)
+		}
+		decoratedFeedback, err := evalDecorated.FormatFeedback(context.Background(), decoratedInput.Hints)
+		testutil.FailErr(t, "format decorated feedback "+tc.name, err)
+		if !strings.Contains(decoratedFeedback, directQuery) {
+			t.Fatalf("%s: formatted feedback omitted direct query: %q", tc.name, decoratedFeedback)
+		}
+	}
+}
+
+func TestEvaluateWorkerSummaryURLCitationPartitionAgreesWithValidatedEvidence(t *testing.T) {
+	const observedURL = "https://docs.example.test/observed"
+	const missingURL = "https://docs.example.test/missing"
+	fetched := `{"url":"` + observedURL + `","content":"ok"}`
+	childMsgs := []api.Message{
+		{
+			Role: api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{
+				{ID: "tc1", Name: "fetch_url", Args: map[string]any{"url": observedURL}},
+			},
+		},
+		{Role: api.MessageRoleTool, Content: fetched, ToolResult: &api.ToolResult{Content: fetched, Outcome: api.ToolResultOutcomeCompleted}},
+	}
+
+	findURLChecks := func(checks []api.CitationGroundingCheck) (passed []api.CitationGroundingCheck, failed []api.CitationGroundingCheck) {
+		for _, ch := range checks {
+			if ch.ID != "url_citations" && ch.ID != "worker_url_not_observed" {
+				continue
+			}
+			switch ch.Status {
+			case api.CitationGroundingCheckStatusPassed:
+				passed = append(passed, ch)
+			case api.CitationGroundingCheckStatusFailed:
+				failed = append(failed, ch)
+			case api.CitationGroundingCheckStatusAdvisory:
+			}
+		}
+		return passed, failed
+	}
+
+	t.Run("observed_and_missing_url_never_marks_missing_passed", func(t *testing.T) {
+		eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+			AgentType:     orchestration.ProfileWebResearcher,
+			ChildMessages: childMsgs,
+			Report: workercompletion.WorkerCompletionReport{
+				Brief:     "Checked docs.",
+				CitedURLs: []string{observedURL, missingURL},
+			},
+		}))
+		testutil.FailErr(t, "evaluate mixed URLs", err)
+		if eval.HintCode.IsZero() {
+			t.Fatal("expected rejection for unobserved URL")
+		}
+		passed, failed := findURLChecks(eval.Grounding.Checks)
+		if len(passed) != 0 {
+			t.Fatalf("unexpected passed URL checks when missing URL present: %+v", passed)
+		}
+		if len(failed) != 1 || len(failed[0].Failed) != 1 || failed[0].Failed[0] != missingURL || len(failed[0].Matched) != 1 || failed[0].Matched[0] != observedURL {
+			t.Fatalf("failed URL checks = %+v, want Failed=[%s] Matched=[%s]", failed, missingURL, observedURL)
+		}
+	})
+
+	t.Run("mixed_url_and_bad_handle_keeps_both_and_does_not_mark_missing_url_passed", func(t *testing.T) {
+		eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+			AgentType:     orchestration.ProfileWebResearcher,
+			ChildMessages: childMsgs,
+			Report: workercompletion.WorkerCompletionReport{
+				Brief:     "Checked docs and files.",
+				CitedURLs: []string{observedURL, missingURL},
+				Findings:  []workercompletion.WorkerFinding{{Note: "read", Evidence: "read#999"}},
+			},
+		}))
+		testutil.FailErr(t, "evaluate mixed URL and bad handle", err)
+		if eval.HintCode.IsZero() {
+			t.Fatal("expected rejection for bad handle + unobserved URL")
+		}
+		passed, failed := findURLChecks(eval.Grounding.Checks)
+		if len(passed) != 0 {
+			t.Fatalf("unexpected passed URL checks on mixed channel failure: %+v", passed)
+		}
+		if len(failed) != 1 || len(failed[0].Failed) != 1 || failed[0].Failed[0] != missingURL || len(failed[0].Matched) != 1 || failed[0].Matched[0] != observedURL {
+			t.Fatalf("failed URL checks = %+v, want Failed=[%s] Matched=[%s]", failed, missingURL, observedURL)
+		}
+	})
 }

@@ -28,6 +28,7 @@ import type { TauriPlatform } from "../platform/runtime.ts";
 import { createClaimable } from "../platform/interaction/claimable.ts";
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
 import { CONTRIBUTION_EXECUTOR } from "../api/vocab.generated.ts";
+import { focusRegionContainsTarget } from "./focus-region.ts";
 
 /** Signals that a handler left its key unconsumed. */
 export const COMMAND_DECLINED = "command-declined" as const;
@@ -348,6 +349,8 @@ type ScopedBinding = {
 function bestAllowed<T extends ScopedBinding>(
   candidates: readonly T[],
   ctx: DispatcherContext,
+  chord?: string,
+  target?: EventTarget | null,
 ): T | null {
   let best: T | null = null;
   let ambiguous = false;
@@ -355,6 +358,7 @@ function bestAllowed<T extends ScopedBinding>(
     if (!scopeAllowed(c.scope, ctx)) continue;
     if (!contributionCommandAvailable(c.commandId)) continue;
     if (!bindingActiveNow(c.bindingId)) continue;
+    if (chord !== undefined && !bindingAcceptsTarget(c, chord, target)) continue;
     if (!best) {
       best = c;
       continue;
@@ -375,8 +379,9 @@ function matchBinding(
   chord: string,
   ctx: DispatcherContext,
   keymap: ResolvedKeymap = resolved(),
+  target?: EventTarget | null,
 ) {
-  return bestAllowed(commandsForChord(keymap, chord), ctx);
+  return bestAllowed(commandsForChord(keymap, chord), ctx, chord, target);
 }
 
 function matchSequenceBinding(
@@ -384,23 +389,26 @@ function matchSequenceBinding(
   secondKey: string,
   ctx: DispatcherContext,
   keymap: ResolvedKeymap = resolved(),
+  target?: EventTarget | null,
 ) {
-  return bestAllowed(commandsForSequence(keymap, leader, secondKey), ctx);
+  return bestAllowed(commandsForSequence(keymap, leader, secondKey), ctx, leader, target);
 }
 
 function selectedBinding(
   binding: string,
   ctx: DispatcherContext,
   keymap: ResolvedKeymap = resolved(),
+  target?: EventTarget | null,
 ): ScopedBinding | null {
   const split = binding.indexOf(" ");
   return split < 0
-    ? matchBinding(binding, ctx, keymap)
+    ? matchBinding(binding, ctx, keymap, target)
     : matchSequenceBinding(
         binding.slice(0, split),
         binding.slice(split + 1),
         ctx,
         keymap,
+        target,
       );
 }
 
@@ -410,9 +418,15 @@ function bindingAcceptsTarget(
   target: EventTarget | null | undefined,
 ): boolean {
   const editingInput = isEditableTarget(target ?? null);
-  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && contributionCommand(binding.commandId)?.category === "editing") {
+  const command = contributionCommand(binding.commandId);
+  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && command?.category === "editing") {
     const element = target as HTMLElement;
-    if (typeof element.closest !== "function" || !element.closest(".cm-content")) return false;
+    const inEditor = typeof element.closest === "function" && Boolean(element.closest(".cm-content"));
+    const inFindBar =
+      typeof command.handler_id === "string" &&
+      command.handler_id.startsWith("find.") &&
+      focusRegionContainsTarget("find", target);
+    if (!inEditor && !inFindBar) return false;
   }
   return (
     !editingInput ||
@@ -444,7 +458,7 @@ export function shortcutBindingAvailable(
 ): boolean {
   if (shortcutCommandsSuspended()) return false;
   if (pendingLeader && !binding.includes(" ")) return false;
-  const selected = selectedBinding(binding, currentContext());
+  const selected = selectedBinding(binding, currentContext(), resolved(), target);
   if (selected?.bindingId !== bindingId) return false;
   const chord = binding.includes(" ") ? binding.slice(0, binding.indexOf(" ")) : binding;
   return bindingAcceptsTarget(selected, chord, target);
@@ -457,8 +471,37 @@ export function invokeShortcutBinding(
   target?: EventTarget | null,
 ): boolean {
   if (!shortcutBindingAvailable(bindingId, binding, target)) return false;
-  const selected = selectedBinding(binding, currentContext());
+  const selected = selectedBinding(binding, currentContext(), resolved(), target);
   return selected ? runBinding(selected) : false;
+}
+
+/** Checks whether the effective dispatcher claims a local keydown event. */
+export function shortcutMatchesEvent(
+  event: KeyboardEventLike & {
+    target?: EventTarget | null;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
+): boolean {
+  if (isImeComposition(event) || shortcutCommandsSuspended() || pendingLeader) {
+    return false;
+  }
+  const chord = eventToChord(event, activePlatform());
+  if (!chord) return false;
+  const ctx = currentContext();
+  const keymap = resolved();
+  if (leaderIsPrefix(keymap, chord) && !ctx.overlayActive) {
+    return true;
+  }
+  const selected = matchBinding(chord, ctx, keymap, event.target);
+  if (!selected) return false;
+  if (
+    (chord === "Enter" || chord === "Space") &&
+    isNativeActivationTarget(event.target ?? null)
+  ) {
+    return false;
+  }
+  return bindingAcceptsTarget(selected, chord, event.target);
 }
 
 /** Checks a local key handler against the shared shortcut gate. */
@@ -475,7 +518,7 @@ export function shortcutCommandMatchesEvent(
   }
   const chord = eventToChord(event, activePlatform());
   if (!chord) return false;
-  const selected = matchBinding(chord, currentContext());
+  const selected = matchBinding(chord, currentContext(), resolved(), event.target);
   if (
     (chord === "Enter" || chord === "Space") &&
     isNativeActivationTarget(event.target ?? null)
@@ -555,8 +598,8 @@ export function dispatchKeyboardEvent(
       // Invalid second keys still finish the sequence.
       return { commandId: null, chord: chord ?? null, handled: true };
     }
-    const matched = matchSequenceBinding(leader, bare, ctx, keymap);
-    if (!matched) {
+    const matched = matchSequenceBinding(leader, bare, ctx, keymap, event.target);
+    if (!matched || !bindingAcceptsTarget(matched, leader, event.target)) {
       return { commandId: null, chord: `${leader} ${bare}`, handled: true };
     }
     const commandId = matched.commandId;
@@ -577,7 +620,7 @@ export function dispatchKeyboardEvent(
     return { commandId: null, chord, handled: true };
   }
 
-  let matched = matchBinding(chord, ctx, keymap);
+  let matched = matchBinding(chord, ctx, keymap, event.target);
   let commandId = matched?.commandId ?? null;
   let askClaim: AskSendClaim | null = null;
   // Armed choice controls share the composer send binding only for their owning dock.

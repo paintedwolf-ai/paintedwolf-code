@@ -73,7 +73,7 @@ func (s SessionSummaryScope) narrow(scans []api.CodeScan) (kept []scopedScan, wi
 	for _, scan := range scans {
 		i := slices.IndexFunc(s.Folders, func(folder scanfindings.InventoryScope) bool { return folder.RootPath == scan.CanonicalPath })
 		if i < 0 {
-			withheld = withheld || scan.FindingsCount > 0 || scan.FindingsStored > 0 || len(scan.Findings) > 0
+			withheld = withheld || scan.FindingsCount > 0 || (scan.FindingsStored != nil && *scan.FindingsStored > 0) || len(scan.Findings) > 0
 			continue
 		}
 		visible, counts := s.Folders[i].ViewScan(scan)

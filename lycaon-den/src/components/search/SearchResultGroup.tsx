@@ -4,6 +4,7 @@ import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ProjectHitGroup } from "../../search/search-query-model.ts";
 import { SearchResultRow } from "./SearchResultRow.tsx";
 import { ProjectFolderIcon } from "./SearchIcons.tsx";
+import { DenButton } from "../primitives/DenButton.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 
 type Props = {
@@ -12,6 +13,7 @@ type Props = {
   highlightTerms?: readonly string[];
   codeCaseSensitive?: boolean;
   issueNote?: string;
+  onContinueSymbolSearch?: () => void;
   busy?: boolean;
   gridTemplate: string;
   /** Narrow layouts can hide the location column. */
@@ -50,7 +52,18 @@ export function SearchResultGroup(props: Props) {
       <Show when={props.issueNote}>
         {(note) => (
           <p class="den-search-issue" data-testid="search-issue-note" role="status">
-            {note()}
+            <span>{note()}</span>
+            <Show when={props.onContinueSymbolSearch}>
+              {" "}
+              <DenButton
+                variant="secondary"
+                compact
+                data-testid="search-symbol-continue"
+                onClick={() => props.onContinueSymbolSearch?.()}
+              >
+                Continue searching
+              </DenButton>
+            </Show>
           </p>
         )}
       </Show>

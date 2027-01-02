@@ -199,6 +199,27 @@ func TestPlanColumns_TooManyColumnsStayPositive(t *testing.T) {
 	}
 }
 
+func TestPlanColumns_PromotesColumnsBeyondGridSize(t *testing.T) {
+	ms := testMeasurer(t)
+	const totalCols = gridSize + 2
+	headers := make([]string, totalCols)
+	cells := make([][]inlineRun, totalCols)
+	for i := range totalCols {
+		headers[i] = "C" + string(rune('A'+(i%26)))
+		cells[i] = runsOf("v")
+	}
+	plan := planColumns(ms, headers, []tableRecord{{cells: cells}}, sansCellStyle(), headCellStyle(), nil)
+	if len(plan.inRow) != gridSize {
+		t.Fatalf("inRow len = %d, want %d", len(plan.inRow), gridSize)
+	}
+	if len(plan.promoted) != 2 || plan.promoted[0] != gridSize || plan.promoted[1] != gridSize+1 {
+		t.Fatalf("promoted = %v, want [%d %d]", plan.promoted, gridSize, gridSize+1)
+	}
+	if !plan.labelPromoted {
+		t.Fatal("expected labelPromoted=true when multiple overflow columns are promoted")
+	}
+}
+
 func sansCellStyle() styleKey { return cellStyleKey((&table{}).cellProp()) }
 
 func headCellStyle() styleKey { return cellStyleKey((&table{}).headProp()) }

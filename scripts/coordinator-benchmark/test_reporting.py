@@ -20,7 +20,7 @@ class ReportingTests(unittest.TestCase):
         self.verification.start()
         self.addCleanup(self.verification.stop)
         for name in ['preparation_checks','returned_worker_checks','sandbox_checks','planned_dispatch_checks',
-                     'decision_checks','question_checks','capability_checks','method_checks',
+                     'decision_checks','question_checks','capability_checks',
                      'cited_finding_checks','outside_checks','workflow_checks']:
             mocked = patch.object(report,name,return_value=[])
             mocked.start();self.addCleanup(mocked.stop)
@@ -34,9 +34,9 @@ class ReportingTests(unittest.TestCase):
             with self.subTest(repetitions=repetitions):
                 expected = 100 if repetitions >= 5 else None
                 self.assertAlmostEqual(report.overall_score(cases, repetitions), expected) if expected is not None else self.assertIsNone(report.overall_score(cases, repetitions))
-        self.assertIsNone(report.overall_score(cases[1:], 30))
+        self.assertIsNone(report.overall_score(cases[1:], 6))
         cases[0]['measured'] -= 1
-        self.assertIsNone(report.overall_score(cases, 30))
+        self.assertIsNone(report.overall_score(cases, 6))
 
     def test_every_scored_case_requires_its_outcome_and_a_completed_handoff(self):
         suite = json.loads((report.ROOT / report.MANIFEST['suite']).read_text())

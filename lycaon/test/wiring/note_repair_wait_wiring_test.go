@@ -288,8 +288,8 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 			}
 			raw, err := os.ReadFile(execCounter)
 			testutil.FailErr(t, "read execCounter boot2", err)
-			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-				t.Fatalf("boot2 executions = %d, want 1", lines)
+			if string(raw) != "run\n" {
+				t.Fatalf("boot2 execCounter = %q, want %q", string(raw), "run\n")
 			}
 			dbApprovals, dbCheckpoints, dbLeases := hostRepairCounts(t, h2, sessionID)
 			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
@@ -340,8 +340,8 @@ func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 			}
 			raw, err := os.ReadFile(execCounter)
 			testutil.FailErr(t, "read execCounter boot3", err)
-			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-				t.Fatalf("boot3 executions after accepted replay = %d, want 1", lines)
+			if string(raw) != "run\n" {
+				t.Fatalf("boot3 execCounter after accepted replay = %q, want %q", string(raw), "run\n")
 			}
 			msgs, err := h3.Store.Transcript.GetMessages(t.Context(), sessionID)
 			testutil.FailErr(t, "get messages boot3", err)
@@ -580,8 +580,8 @@ func TestNoteRepairSideEffectsAndWaitLeases(t *testing.T) {
 
 		raw, err := os.ReadFile(mutFile)
 		testutil.FailErr(t, "read mutFile", err)
-		if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-			t.Fatalf("file mutation must occur exactly once, got %d lines", lines)
+		if string(raw) != "mutated\n" {
+			t.Fatalf("file mutation output = %q, want %q", string(raw), "mutated\n")
 		}
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)

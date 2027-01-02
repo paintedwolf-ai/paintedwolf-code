@@ -8,7 +8,9 @@ package logview
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,6 +43,33 @@ type LLMMessage struct {
 	Content   json.RawMessage `json:"content"`
 	ToolCalls []LLMToolCall   `json:"tool_calls"`
 	TS        time.Time       `json:"ts"`
+}
+
+// UnmarshalJSON accepts message timestamps from both the real capture writer's
+// "created_at" field and legacy "ts" fields, populating TS.
+func (m *LLMMessage) UnmarshalJSON(data []byte) error {
+	type rawLLMMessage struct {
+		ID        string          `json:"id"`
+		Role      string          `json:"role"`
+		Content   json.RawMessage `json:"content"`
+		ToolCalls []LLMToolCall   `json:"tool_calls"`
+		TS        time.Time       `json:"ts"`
+		CreatedAt time.Time       `json:"created_at"`
+	}
+	var raw rawLLMMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	m.ID = raw.ID
+	m.Role = raw.Role
+	m.Content = raw.Content
+	m.ToolCalls = raw.ToolCalls
+	if !raw.CreatedAt.IsZero() {
+		m.TS = raw.CreatedAt
+	} else {
+		m.TS = raw.TS
+	}
+	return nil
 }
 
 // LLMToolCall is a model-requested tool invocation attached to an assistant message.
@@ -170,8 +199,6 @@ func detailInt(detail map[string]any, key string) int {
 }
 
 // decodeJSONL streams a JSONL file, appending one decoded T per non-empty line.
-// Malformed lines are skipped rather than aborting the whole view — a half-written
-// trailing line from a live session must not blank the report.
 func decodeJSONL[T any](path string) ([]T, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -179,21 +206,8 @@ func decodeJSONL[T any](path string) ([]T, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	var out []T
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for scan.Scan() {
-		line := scan.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		var rec T
-		if err := json.Unmarshal(line, &rec); err != nil {
-			continue
-		}
-		out = append(out, rec)
-	}
-	if err := scan.Err(); err != nil {
+	out, err := ReadJSONL[T](f)
+	if err != nil {
 		return out, fmt.Errorf("read %s: %w", path, err)
 	}
 	return out, nil
@@ -209,22 +223,47 @@ func ReadJSONLFile[T any](path string) ([]T, error) {
 	return recs, err
 }
 
-// ReadJSONL decodes a JSONL stream (file, stdin) into typed records, skipping
-// malformed lines. It is the pipe-in entry point for the CLI.
+// ReadJSONL decodes a JSONL stream (file, stdin) into typed records. Malformed
+// lines and lines over MaxJSONLLineBytes are skipped rather than aborting the
+// whole view — a half-written trailing line from a live session must not blank
+// the report. Tailer skips the same lines, so a followed row and a listed row
+// have the same number.
 func ReadJSONL[T any](r io.Reader) ([]T, error) {
-	var out []T
-	scan := bufio.NewScanner(r)
-	scan.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for scan.Scan() {
-		line := scan.Bytes()
-		if len(line) == 0 {
+	return readJSONLBounded[T](r, MaxJSONLLineBytes)
+}
+
+func readJSONLBounded[T any](r io.Reader, maxLineBytes int) ([]T, error) {
+	var (
+		out       []T
+		line      []byte
+		oversized bool
+	)
+	in := bufio.NewReaderSize(r, 64*1024)
+	for {
+		part, err := in.ReadSlice('\n')
+		part = bytes.TrimSuffix(part, []byte("\n"))
+		// One byte over the limit can still be the CR of a CRLF ending.
+		oversized = oversized || len(line)+len(part) > maxLineBytes+1
+		if !oversized {
+			line = append(line, part...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		var rec T
-		if err := json.Unmarshal(line, &rec); err != nil {
-			continue
+		atEnd := errors.Is(err, io.EOF)
+		if err != nil && !atEnd {
+			return out, err
 		}
-		out = append(out, rec)
+		content := bytes.TrimSuffix(line, []byte("\r"))
+		if !oversized && len(content) > 0 && len(content) <= maxLineBytes {
+			var rec T
+			if json.Unmarshal(content, &rec) == nil {
+				out = append(out, rec)
+			}
+		}
+		if atEnd {
+			return out, nil
+		}
+		line, oversized = line[:0], false
 	}
-	return out, scan.Err()
 }

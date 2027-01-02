@@ -28,9 +28,11 @@ func codeScanFromRow(r db.CodeScans) *api.CodeScan {
 		SourceSnapshotID:  r.SourceSnapshotID,
 		ReplacementScanID: r.ReplacementScanID,
 		ScannerID:         db.StringFromNull(r.ScannerID),
-		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
-		ClaimToken:        db.StringFromNull(r.ClaimToken),
-		Attempt:           int(r.Attempt),
+		ScanClaim: api.ScanClaim{
+			ClaimedBy:  db.StringFromNull(r.ClaimedBy),
+			ClaimToken: db.StringFromNull(r.ClaimToken),
+			Attempt:    int(r.Attempt),
+		},
 	}
 	if r.RuntimeJson != "" {
 		var policy api.ScanRuntimePolicy
@@ -77,10 +79,11 @@ func codeScanFromRow(r db.CodeScans) *api.CodeScan {
 			if stored.FindingsCount > 0 {
 				scan.FindingsCount = stored.FindingsCount
 			}
-			scan.FindingsStored = stored.FindingsStored
-			if scan.FindingsStored == 0 && len(stored.Findings) > 0 {
-				scan.FindingsStored = len(stored.Findings)
+			storedCount := stored.FindingsStored
+			if storedCount == 0 && len(stored.Findings) > 0 {
+				storedCount = len(stored.Findings)
 			}
+			scan.FindingsStored = new(storedCount)
 			scan.FindingsMerged = stored.FindingsMerged
 			scan.FindingsByLevel = stored.FindingsByLevel
 			scan.AgentBudget = stored.AgentBudget

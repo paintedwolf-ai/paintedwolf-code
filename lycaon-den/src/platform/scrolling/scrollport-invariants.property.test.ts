@@ -110,6 +110,7 @@ describe("ScrollportMotion invariants for range leases and height transients", (
     for (const reducedMotion of REDUCED_MOTION_MODES) {
       it(`holds final-offset invariance across 1-3 frame height transients (I7) (start=${start}, reducedMotion=${reducedMotion})`, async () => {
         const i7Violations: string[] = [];
+        const skippedTransients: string[] = [];
         let checkedPairs = 0;
         let checkedPositive = 0;
         let checkedNegative = 0;
@@ -156,6 +157,12 @@ describe("ScrollportMotion invariants for range leases and height transients", (
             },
           });
 
+          if (!withTransient.injectedTransientApplied) {
+            skippedTransients.push(
+              `seed=${seed} start=${start} reduced=${reducedMotion} transient(f=${injectFrame},row=${rowIndex},delta=${delta},dur=${durationFrames}) was never applied`,
+            );
+            continue;
+          }
           if (withTransient.i7Exclusions.size > 0) continue;
           checkedPairs += 1;
           if (delta > 0) checkedPositive += 1;
@@ -170,13 +177,36 @@ describe("ScrollportMotion invariants for range leases and height transients", (
           }
         }
 
-        expect(checkedPairs).toBeGreaterThan(0);
-        expect(checkedPositive).toBeGreaterThan(0);
-        expect(checkedNegative).toBeGreaterThan(0);
+        expect(skippedTransients).toEqual([]);
+        expect(checkedPairs).toBeGreaterThanOrEqual(10);
+        expect(checkedPositive).toBeGreaterThanOrEqual(4);
+        expect(checkedNegative).toBeGreaterThanOrEqual(4);
         expect(i7Violations).toEqual([]);
       });
     }
   }
+
+  it("reports whether a planned height transient was actually applied", async () => {
+    const applied = await runScrollportSequence({
+      seed: 0xd0b3,
+      start: "tail",
+      reducedMotion: false,
+      steps: 18,
+      allowedActions: ["open", "close", "second-click", "wheel"],
+      injectedTransient: { frame: 3, rowIndex: 2, delta: 60, durationFrames: 2 },
+    });
+    expect(applied.injectedTransientApplied).toBe(true);
+
+    const skipped = await runScrollportSequence({
+      seed: 0xd0b3,
+      start: "tail",
+      reducedMotion: false,
+      steps: 6,
+      allowedActions: ["open", "close"],
+      injectedTransient: { frame: 10000, rowIndex: 2, delta: 60, durationFrames: 2 },
+    });
+    expect(skipped.injectedTransientApplied).toBe(false);
+  });
 });
 
 describe("ScrollportMotion single layout correction per frame (I1 single write, I2 no disclosure reversal, I6 clamp-independent correction)", () => {

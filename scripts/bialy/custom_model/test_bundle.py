@@ -125,6 +125,10 @@ class BundleIntegrity(unittest.TestCase):
     def test_go_timestamps_order_by_instant_not_text(self):
         self.assertLess(instant("2026-10-22T10:00:00Z"), instant("2026-10-22T10:00:00.5Z"))
         self.assertEqual(instant("2026-10-22T10:00:00.123456789Z").microsecond, 123456)
+        self.assertLess(
+            instant("2026-10-22T10:00:00.123456001Z"),
+            instant("2026-10-22T10:00:00.123456002Z"),
+        )
 
     def test_check_names_the_contract_and_keeps_the_cause(self):
         check("training-contract", CONTRACT)

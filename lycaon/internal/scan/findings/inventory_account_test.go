@@ -17,11 +17,11 @@ func accountFinding(scanner, rule string, level api.FindingLevel, paths ...strin
 // Groups keep every place their findings were reported, so a path selector
 // judges the whole group, and they run most severe first.
 func TestInventoryGroups_KeepEveryPlace(t *testing.T) {
-	groups := InventoryGroups([]api.SecurityFinding{
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
 		accountFinding("secrets", "generic-key", api.FindingLevelMedium, "a_test.go"),
 		accountFinding("secrets", "generic-key", api.FindingLevelHigh, "b_test.go", "a_test.go"),
 		accountFinding("sca", "osv:CVE-1", api.FindingLevelCritical, "go.mod"),
-	})
+	}}})
 	if len(groups) != 2 || groups[0].Scanner != "sca" {
 		t.Fatalf("groups = %+v, want the critical sca group first", groups)
 	}
@@ -35,12 +35,12 @@ func TestInventoryGroups_KeepEveryPlace(t *testing.T) {
 // set-aside names or selects it, and otherwise unaccounted. A path selector
 // covers a group only when every place it was reported sits inside a glob.
 func TestAccountInventory(t *testing.T) {
-	groups := InventoryGroups([]api.SecurityFinding{
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
 		accountFinding("sca", "osv:CVE-1", api.FindingLevelHigh, "go.mod"),
 		accountFinding("secrets", "generic-key", api.FindingLevelHigh, "internal/x_test.go"),
 		accountFinding("secrets", "aws-key", api.FindingLevelHigh, "internal/y_test.go", "cmd/main.go"),
 		accountFinding("sast", "tls-off", api.FindingLevelHigh, "test/testdata/scan/vuln.go"),
-	})
+	}}})
 	ids := map[string]string{}
 	for _, g := range groups {
 		ids[g.RuleID] = g.ID
@@ -64,5 +64,36 @@ func TestAccountInventory(t *testing.T) {
 	}
 	if len(account.Unknown) != 2 {
 		t.Fatalf("unknown = %v, want the scan id and the missing group", account.Unknown)
+	}
+}
+
+func TestInventoryPreservesRecordedSpaces(t *testing.T) {
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
+		accountFinding("semgrep", "r1", api.FindingLevelHigh, "a", "a "),
+	}}})
+	if len(groups) != 1 {
+		t.Fatalf("got %d groups, want 1", len(groups))
+	}
+	if len(groups[0].Paths) != 2 || groups[0].Paths[0] != "a" || groups[0].Paths[1] != "a " {
+		t.Fatalf("groups[0].Paths = %q, want [\"a\" \"a \"]", groups[0].Paths)
+	}
+	sa := SetAside{Scanner: "semgrep", Paths: []string{"a"}}
+	if sa.Selects(groups[0]) {
+		t.Fatal("set-aside for 'a' must not select group that also contains 'a '")
+	}
+	onlySpace := InventoryGroup{ID: "g2", Scanner: "semgrep", Paths: []string{"a "}}
+	if sa.Selects(onlySpace) {
+		t.Fatal("set-aside for 'a' must not select group at 'a '")
+	}
+	onlyExact := InventoryGroup{ID: "g3", Scanner: "semgrep", Paths: []string{"a"}}
+	if !sa.Selects(onlyExact) {
+		t.Fatal("set-aside for 'a' should select group at 'a'")
+	}
+	saSpace := SetAside{Scanner: "semgrep", Paths: []string{"a "}}
+	if !saSpace.Selects(onlySpace) {
+		t.Fatal("set-aside for 'a ' should select group at 'a '")
+	}
+	if saSpace.Selects(onlyExact) {
+		t.Fatal("set-aside for 'a ' must not select group at 'a'")
 	}
 }

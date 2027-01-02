@@ -1,6 +1,9 @@
 package guidance
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -45,6 +48,24 @@ func TestGroundingOffenderKeyCitationsRequiredCodeOnly(t *testing.T) {
 	handleB := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), map[string]any{"offender_count": 4, "offenders_sample": "y"})
 	if handleA == handleB {
 		t.Fatal("handle code must retain offender payload in its key (counts distinguish rejects)")
+	}
+
+	// Changing only the ninth offender (past MaxOffenderDisplay=8) keeps count and
+	// display sample identical, yet must still produce a distinct retry key.
+	firstNine := []string{"read#1", "read#2", "read#3", "read#4", "read#5", "read#6", "read#7", "read#8", "read#9"}
+	changedNinth := []string{"read#1", "read#2", "read#3", "read#4", "read#5", "read#6", "read#7", "read#8", "read#10"}
+	dataA := OffenderHintData(firstNine)
+	dataB := OffenderHintData(changedNinth)
+	if dataA["offender_count"] != dataB["offender_count"] || dataA["offenders_sample"] != dataB["offenders_sample"] {
+		t.Fatalf("expected identical display count/sample across ninth-offender change: A=%+v B=%+v", dataA, dataB)
+	}
+	keyA := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), dataA)
+	keyB := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), dataB)
+	if keyA == keyB {
+		t.Fatalf("retry key collided across ninth-offender change past display cap: %q", keyA)
+	}
+	if long := OffenderHintData(slices.Repeat([]string{strings.Repeat("x", 200)}, 200)); len(fmt.Sprint(long)) > 2*MaxOffenderSampleChars {
+		t.Fatalf("refusal data grows with the offender list: %d characters", len(fmt.Sprint(long)))
 	}
 }
 

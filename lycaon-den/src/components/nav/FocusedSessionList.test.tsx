@@ -737,4 +737,42 @@ describe("FocusedSessionList", () => {
     flush();
     expect(screen.queryByTestId("session-background-running")).toBeNull();
   });
+
+  it("ignores other pointers during pinned reorder and tears down drag listeners on unmount", () => {
+    const props = baseProps();
+    const pinned = [
+      row({ sessionId: "p1", title: "Pin one", pinRank: 1 }),
+      row({ sessionId: "p2", title: "Pin two", pinRank: 2 }),
+    ];
+    const view = render(() => (
+      <FocusedSessionList
+        {...props}
+        sections={{ pinned, chats: [] }}
+        totalChats={2}
+        loaded
+      />
+    ));
+    const list = view.container.querySelector("ul")!;
+    const items = [...list.querySelectorAll<HTMLElement>(":scope > li")];
+    Object.defineProperty(items[0], "offsetTop", { configurable: true, value: 0 });
+    Object.defineProperty(items[1], "offsetTop", { configurable: true, value: 40 });
+    vi.spyOn(list, "getBoundingClientRect").mockReturnValue({
+      left: 0, right: 200, top: 0, bottom: 200, width: 200, height: 200, x: 0, y: 0, toJSON: () => ({}),
+    });
+
+    const firstRow = screen.getByText("Pin one").closest("button")!;
+    fireEvent.pointerDown(firstRow, { button: 0, pointerId: 1, clientX: 20, clientY: 10 });
+    fireEvent(window, new PointerEvent("pointermove", { pointerId: 1, clientX: 20, clientY: 50 }));
+    flush();
+
+    // A different pointer must not move or finish the active drag.
+    fireEvent(window, new PointerEvent("pointerup", { pointerId: 2, clientX: 20, clientY: 50 }));
+    flush();
+    expect(props.onMovePin).not.toHaveBeenCalled();
+
+    // Unmounting mid-drag must clean up window listeners so a late pointerup does not reorder.
+    view.unmount();
+    fireEvent(window, new PointerEvent("pointerup", { pointerId: 1, clientX: 20, clientY: 50 }));
+    expect(props.onMovePin).not.toHaveBeenCalled();
+  });
 });

@@ -91,7 +91,7 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		}
 
 		var commitErr error
-		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches, coordGuard)
+		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches, coordGuard, sourceLostOnInit)
 		if errors.Is(commitErr, awaitstore.ErrGenerationMismatch) {
 			if attempt+1 == maxWatchGenerationAttempts {
 				return RegisterReceipt{}, commitErr
@@ -108,10 +108,7 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		for altIdx, snap := range initialManifests {
 			s.manifests.set(reg.WatchID, altIdx, snap)
 		}
-		if sourceLostOnInit {
-			_ = s.MarkSourceLost(ctx, reg.WatchID)
-			receipt.State = string(StateTerminal)
-		} else if reg.Lifecycle.State == StateLive {
+		if reg.Lifecycle.State == StateLive {
 			s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
 			scheduleWatchTimer(s, reg)
 			subscribeWatchSampler(s, reg, now)
@@ -314,7 +311,7 @@ func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterReq
 	return out, nil
 }
 
-func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now time.Time, initial []MatchInput) (RegisterReceipt, Registration, bool, error) {
+func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now time.Time, initial []MatchInput, sourceLostOnInit bool) (RegisterReceipt, Registration, bool, error) {
 	if req.InvocationID != "" {
 		existing, found, err := findByInvocationTx(ctx, tx, req.Owner.SessionID, req.InvocationID)
 		if err != nil {
@@ -408,11 +405,11 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 				continue
 			}
 		}
-		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
+		recorded, outcome, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
 		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
 		}
-		if inserted && alreadyAdmitted {
+		if outcome == observationRecorded && alreadyAdmitted {
 			if _, err := tx.ExecContext(ctx,
 				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
 				existingReceipt, recorded.MatchID); err != nil {
@@ -424,6 +421,30 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	if err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
 	}
+	if sourceLostOnInit && reg.Owner.Kind != OwnerPerson {
+		onlyLostSourceMatch := len(initial) == 1 && initial[0].Outcome == awaitstore.OutcomeCoverageExceeded
+		if reg.Lifecycle.State == StateLive {
+			if err := transitionTerminalTx(ctx, tx, reg, OutcomeSourceLost, now); err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+			reg, err = loadRegistrationByIDTx(ctx, tx, watchID)
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+		} else if onlyLostSourceMatch && reg.Lifecycle.Outcome != OutcomeSourceLost {
+			nowStr := now.UTC().Format(time.RFC3339Nano)
+			if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
+				SET terminal_outcome = ?, ended_at = COALESCE(ended_at, ?), revision = revision + 1, updated_at = ?
+				WHERE watch_id = ?`,
+				string(OutcomeSourceLost), nowStr, nowStr, reg.WatchID); err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+			reg, err = loadRegistrationByIDTx(ctx, tx, watchID)
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+		}
+	}
 	pending, err := countPendingMatchesTx(ctx, tx, watchID)
 	if err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
@@ -433,7 +454,9 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 
 func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 	state := "pending"
-	if pending > 0 || reg.Lifecycle.Outcome == OutcomeCompleted {
+	if reg.Lifecycle.State == StateTerminal && reg.Lifecycle.Outcome == OutcomeSourceLost {
+		state = string(StateTerminal)
+	} else if pending > 0 || reg.Lifecycle.Outcome == OutcomeCompleted {
 		state = "matched"
 	}
 	out := RegisterReceipt{

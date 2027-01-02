@@ -116,6 +116,9 @@ func TestFlowMatches(t *testing.T) {
 	if !FlowMatches([]string{"read", "edit", "command"}, []string{"read", "command"}) {
 		t.Fatal("expected subsequence match")
 	}
+	if !FlowMatches([]string{"read", "edit", "command"}, []string{"read", "edit"}) {
+		t.Fatal("expected a match that ends before the latest tool")
+	}
 	if FlowMatches([]string{"read", "edit"}, []string{"command"}) {
 		t.Fatal("expected no match")
 	}

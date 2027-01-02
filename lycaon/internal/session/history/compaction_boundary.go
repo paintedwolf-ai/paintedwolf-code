@@ -176,16 +176,21 @@ func hasSettledPromptAfterFirstGroup(suffix []api.Message) bool {
 // calls are answered, a settled tool-call-free prompt row closes an abandoned
 // call, or a subsequent assistant tool-call group completes within the same
 // aggregate row/byte budget. Unsettled drafts, EOF, or budget exhaustion defer
-// safely without advancing coverage over an incomplete group.
-func completeFirstToolGroup(ctx context.Context, transcriptStore Transcript, sessionID string, suffix []api.Message, missing map[string]struct{}, hasMore bool, bounds tailWindowBounds) ([]api.Message, bool, bool, error) {
+// safely without advancing coverage over an incomplete group. The returned
+// lastEarlier is the last row read before the final page; an edit at or below
+// it can have happened after its row was read.
+func completeFirstToolGroup(ctx context.Context, transcriptStore Transcript, sessionID string, suffix []api.Message, missing map[string]struct{}, hasMore bool, bounds tailWindowBounds) (completed []api.Message, lastEarlier api.Message, more, stillInFlight bool, err error) {
+	if len(suffix) > 0 {
+		lastEarlier = suffix[len(suffix)-1]
+	}
 	if len(missing) == 0 {
-		return suffix, hasMore, false, nil
+		return suffix, lastEarlier, hasMore, false, nil
 	}
 	if hasSettledPromptAfterFirstGroup(suffix) {
-		return suffix, hasMore, false, nil
+		return suffix, lastEarlier, hasMore, false, nil
 	}
 	if !hasMore {
-		return nil, false, true, nil
+		return nil, lastEarlier, false, true, nil
 	}
 	maxExtraRows := max(UncompactedLimit, bounds.maxRows)
 	maxExtraBytes := bounds.maxBytes
@@ -195,31 +200,32 @@ func completeFirstToolGroup(ctx context.Context, transcriptStore Transcript, ses
 	var extraRows, extraBytes int
 	cursor := suffix[len(suffix)-1].Ord
 	for len(missing) > 0 {
+		lastEarlier = suffix[len(suffix)-1]
 		page, err := transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			After:    true,
 			AfterOrd: cursor,
 			Limit:    UncompactedLimit,
 		})
 		if err != nil {
-			return nil, false, false, err
+			return nil, lastEarlier, false, false, err
 		}
 		if len(page) == 0 {
-			return nil, false, true, nil
+			return nil, lastEarlier, false, true, nil
 		}
 		for idx, msg := range page {
 			extraRows++
 			extraBytes += estimateSingleMessageBytes(msg)
 			if extraRows > maxExtraRows || extraBytes > maxExtraBytes {
-				return nil, false, true, nil
+				return nil, lastEarlier, false, true, nil
 			}
 			if isUnsettledAssistant(msg) {
-				return nil, false, true, nil
+				return nil, lastEarlier, false, true, nil
 			}
 			suffix = append(suffix, msg)
 			cursor = msg.Ord
 			if isSettledClosingPromptRow(msg) {
-				more := idx+1 < len(page) || len(page) == UncompactedLimit
-				return suffix, more, false, nil
+				more = idx+1 < len(page) || len(page) == UncompactedLimit
+				return suffix, lastEarlier, more, false, nil
 			}
 			if api.IsPromptHistoryMessage(msg) && msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
 				missing = make(map[string]struct{}, len(msg.ToolCalls))
@@ -232,13 +238,13 @@ func completeFirstToolGroup(ctx context.Context, transcriptStore Transcript, ses
 				delete(missing, strings.TrimSpace(msg.ToolResult.ToolCallID))
 			}
 			if len(missing) == 0 {
-				more := idx+1 < len(page) || len(page) == UncompactedLimit
-				return suffix, more, false, nil
+				more = idx+1 < len(page) || len(page) == UncompactedLimit
+				return suffix, lastEarlier, more, false, nil
 			}
 		}
 		if len(page) < UncompactedLimit {
-			return nil, false, true, nil
+			return nil, lastEarlier, false, true, nil
 		}
 	}
-	return suffix, hasMore, false, nil
+	return suffix, lastEarlier, hasMore, false, nil
 }

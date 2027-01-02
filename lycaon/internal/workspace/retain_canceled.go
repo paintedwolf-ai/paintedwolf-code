@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -103,6 +104,17 @@ func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots [
 			file.Source = location.Abs
 		}
 		changed = append(changed, file)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The changes leave out sockets and pipes, except one that replaced a file.
+	err = workspacebaseline.Branch(roots, root)(ctx, func(file workspacebaseline.CaptureFile) error {
+		special := recovery.ChangedWorkingFile{Path: layeredfs.QualifiedPath{RootID: file.RootID, Rel: file.ScopeRel}, Source: file.Abs}
+		if layeredfs.KindFromMode(file.Info.Mode()).IsSpecial() && !slices.Contains(changed, special) {
+			changed = append(changed, special)
+		}
 		return nil
 	})
 	return changed, err

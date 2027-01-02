@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -60,7 +61,14 @@ func (m *Service) RebindBlueprintPath(ctx context.Context, projectID, from, to s
 		return err
 	}
 	for _, sessionID := range sessions {
-		_ = m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to)
+		if err := m.retargetBlueprintTranscriptPath(ctx, sessionID, from, to); err != nil {
+			slog.WarnContext(ctx, "retarget blueprint transcript card failed",
+				"session_id", sessionID,
+				"from", from,
+				"to", to,
+				"error", err,
+			)
+		}
 		m.Scaffold.RebindPendingLaunchPath(ctx, sessionID, from, to)
 	}
 	if run, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, to); err == nil && run != nil {

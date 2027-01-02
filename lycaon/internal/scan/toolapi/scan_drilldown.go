@@ -54,31 +54,53 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 		return "", err
 	}
 	limit := drilldownIntArg(args, "limit", 20)
+	if scope.Enforced {
+		want := limit
+		if want <= 0 {
+			want = 20
+		}
+		pageSize := max(want, 50)
+		visible := make([]api.CodeScan, 0, want)
+		cursor := ""
+		for len(visible) < want {
+			page, err := coord.ListPage(ctx, []string{projectDir}, scanbase.PageQuery{Limit: pageSize, Cursor: cursor})
+			if err != nil {
+				return "", err
+			}
+			for _, sc := range page.Scans {
+				folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
+				if err != nil {
+					return "", err
+				}
+				if !allowed {
+					continue
+				}
+				fullRec, err := coord.Get(ctx, sc.ID)
+				if err != nil {
+					return "", err
+				}
+				if fullRec != nil {
+					sc = *fullRec
+				}
+				narrowed, _, _ := scope.NarrowScan(sc, folder)
+				if compact := scanbase.ProjectListScan(&narrowed); compact != nil {
+					narrowed = *compact
+				}
+				visible = append(visible, narrowed)
+				if len(visible) >= want {
+					break
+				}
+			}
+			if page.NextCursor == "" || len(page.Scans) == 0 {
+				break
+			}
+			cursor = page.NextCursor
+		}
+		return marshalDrilldownJSON(NewListScansResponse(ctx, visible))
+	}
 	scans, err := coord.List(ctx, []string{projectDir}, limit)
 	if err != nil {
 		return "", err
-	}
-	if scope.Enforced {
-		visible := make([]api.CodeScan, 0, len(scans))
-		for _, sc := range scans {
-			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
-			if err != nil {
-				return "", err
-			}
-			if !allowed {
-				continue
-			}
-			fullRec, err := coord.Get(ctx, sc.ID)
-			if err != nil {
-				return "", err
-			}
-			if fullRec != nil {
-				sc = *fullRec
-			}
-			narrowed, _, _ := scope.NarrowScan(sc, folder)
-			visible = append(visible, narrowed)
-		}
-		scans = visible
 	}
 	return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
 }
@@ -124,6 +146,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	if err != nil {
 		return "", err
 	}
+	var counts scanfindings.ScanCounts
 	if scope.Enforced {
 		folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
 		if err != nil {
@@ -135,8 +158,9 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 				Data: map[string]any{"scan_id": scanID},
 			}, rejectFmt)
 		}
-		narrowed, _, _ := scope.NarrowScan(*rec, folder)
+		narrowed, scopedCounts, _ := scope.NarrowScan(*rec, folder)
 		rec = &narrowed
+		counts = scopedCounts
 		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
 	}
 	if rec == nil {
@@ -145,7 +169,17 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 			Data: map[string]any{"scan_id": scanID},
 		}, rejectFmt)
 	}
-	stateFindings(tctx, *rec)
+	if !scope.Enforced {
+		counts = (scanfindings.InventoryScope{}).Counts(*rec)
+		if counts.Unchecked || (rec.Status == api.CodeScanStatusComplete && !counts.Known) {
+			copied := *rec
+			copied.DetailsUnavailable = true
+			rec = &copied
+		}
+	}
+	if counts.Known {
+		stateFindings(tctx, *rec)
+	}
 	if trimmed := scanbase.ApplyScanView(rec, view); trimmed != nil {
 		rec = trimmed
 	}
@@ -241,7 +275,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		*target = &at
 	}
 	if view := drilldownStringArg(args, "view"); view == "groups" {
-		out, err := queryFindingGroups(ctx, coord, v.FullPasses, scope, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
+		out, err := v.queryFindingGroups(ctx, coord, scope, scanIDs, req, drilldownStringArg(args, "inventory_revision"))
 		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
@@ -254,7 +288,7 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return marshalDrilldownJSON(packResp)
 	}
 	if scope.Enforced {
-		rec, err := coord.Get(ctx, scanID)
+		rec, err := coord.Summary(ctx, scanID)
 		if err != nil {
 			return "", err
 		}
@@ -268,19 +302,9 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 				Data: map[string]any{"scan_id": scanID},
 			}, rejectFmt)
 		}
-		if rec.Status != api.CodeScanStatusComplete {
-			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
-				Code: policycode.ScanNotComplete,
-				Data: map[string]any{"scan_id": scanID, "status": string(rec.Status)},
-			}, rejectFmt)
-		}
-		narrowed, _, _ := scope.NarrowScan(*rec, folder)
 		tctx.SetDisplaySubject(scanDisplaySubject(ctx, tctx, coord, scanIDs))
-		resp, err := queryScopedScan(narrowed, req)
-		if err != nil {
-			return "", scanbase.MapDrilldownReject(err, rejectFmt)
-		}
-		return marshalDrilldownJSON(resp)
+		inv := folder.Inventory
+		req.Scope = &inv
 	}
 	resp, err := coord.Query(ctx, req)
 	if err != nil {
@@ -291,34 +315,132 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 
 // ScanGroupsQueryResult is the typed result of scan_query's groups view.
 type ScanGroupsQueryResult struct {
-	PageContract      tooloutput.PageContract     `json:"page_contract"`
-	InventoryRevision string                      `json:"inventory_revision"`
-	ScanIDs           []string                    `json:"scan_ids"`
-	Groups            []scanfindings.FindingGroup `json:"groups"`
-	TotalMatch        int                         `json:"total_match"`
-	Offset            int                         `json:"offset"`
-	NextOffset        *int                        `json:"next_offset,omitempty"`
-	Truncated         bool                        `json:"truncated"`
+	PageContract       tooloutput.PageContract     `json:"page_contract"`
+	InventoryRevision  string                      `json:"inventory_revision"`
+	ScanIDs            []string                    `json:"scan_ids"`
+	Groups             []scanfindings.FindingGroup `json:"groups"`
+	FixedFindings      []ScanPackFinding           `json:"fixed_findings,omitempty"`
+	TotalMatch         int                         `json:"total_match"`
+	Offset             int                         `json:"offset"`
+	NextOffset         *int                        `json:"next_offset,omitempty"`
+	Truncated          bool                        `json:"truncated"`
+	DetailsUnavailable bool                        `json:"details_unavailable,omitempty"`
 }
 
-func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, passes *scanbase.FullPassStore, scope CallerScope, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
-	var findings []api.SecurityFinding
+// folderRootIDs names the folders of records. The caller's own folders carry
+// their root ID; a pass names the rest.
+func (v ResultViews) folderRootIDs(ctx context.Context, records []*api.CodeScan, folders []AuthorizedFolder) (scanbase.FolderRootIDs, error) {
+	ids, err := scanbase.ScanFolderRootIDs(ctx, v.FullPasses, records)
+	if err != nil {
+		return nil, err
+	}
+	for i, folder := range folders {
+		if id := strings.TrimSpace(folder.RootID); id != "" && i < len(records) && records[i] != nil {
+			ids[strings.TrimSpace(records[i].CanonicalPath)] = id
+		}
+	}
+	return ids, nil
+}
+
+func (v ResultViews) fixedFindingsForScans(ctx context.Context, scope CallerScope, records []*api.CodeScan, folders []AuthorizedFolder, rootIDs scanbase.FolderRootIDs, req scanbase.QueryRequest) ([]ScanPackFinding, error) {
+	if req.FixedSince == nil || v.Reads == nil {
+		return nil, nil
+	}
+	var order []string
+	byFolder := make(map[string][]api.SecurityFinding)
+	for i, rec := range records {
+		if rec == nil {
+			continue
+		}
+		fixed, err := v.Reads.FixedFindingsSince(ctx, rec.CanonicalPath, rec.ScannerID, *req.FixedSince)
+		if err != nil {
+			return nil, err
+		}
+		var folder AuthorizedFolder
+		if i < len(folders) {
+			folder = folders[i]
+		}
+		if scope.Enforced {
+			fixed = scope.NarrowFixedFindings(fixed, folder)
+		}
+		if len(fixed) == 0 {
+			continue
+		}
+		canon := strings.TrimSpace(rec.CanonicalPath)
+		if _, seen := byFolder[canon]; !seen {
+			order = append(order, canon)
+		}
+		byFolder[canon] = append(byFolder[canon], fixed...)
+	}
+	var out []ScanPackFinding
+	for _, canon := range order {
+		merged := scanbase.FilterFindings(scanfindings.MergeByAdvisory(byFolder[canon]), req)
+		rid := rootIDs.For(canon)
+		for _, f := range merged {
+			out = append(out, ScanPackFinding{SecurityFinding: f, RootID: rid})
+		}
+	}
+	return out, nil
+}
+
+// filterGroupFindingsByIntroducedSince keeps the findings of groups that first
+// appeared in this folder since the cutoff.
+func filterGroupFindingsByIntroducedSince(folder scanfindings.FolderFindings, since *time.Time) []api.SecurityFinding {
+	raw := folder.Findings
+	if since == nil || len(raw) == 0 {
+		return raw
+	}
+	cutoff := since.UTC()
+	earliestByGroup := make(map[string]time.Time)
+	for _, merged := range scanfindings.MergeByAdvisory(raw) {
+		if merged.History == nil || merged.History.IntroducedAt.IsZero() {
+			continue
+		}
+		id := scanfindings.FindingGroupID(folder.Folder, merged)
+		if prev, ok := earliestByGroup[id]; !ok || merged.History.IntroducedAt.Before(prev) {
+			earliestByGroup[id] = merged.History.IntroducedAt
+		}
+	}
+	kept := make([]api.SecurityFinding, 0, len(raw))
+	for _, f := range raw {
+		introducedAt, ok := earliestByGroup[scanfindings.FindingGroupID(folder.Folder, f)]
+		if !ok && f.History != nil {
+			introducedAt = f.History.IntroducedAt
+			ok = !introducedAt.IsZero()
+		}
+		if ok && !introducedAt.Before(cutoff) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+func (v ResultViews) queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, scope CallerScope, ids []string, req scanbase.QueryRequest, expected string) (string, error) {
 	var scans []api.CodeScan
+	var records []*api.CodeScan
+	var folders []AuthorizedFolder
+	anyDetailsUnavailable := false
 	for _, id := range ids {
 		rec, err := coord.Get(ctx, id)
 		if err != nil {
 			return "", err
 		}
+		var folder AuthorizedFolder
+		var counts scanfindings.ScanCounts
 		if scope.Enforced {
-			folder, allowed, err := scope.AuthorizeScan(ctx, passes, rec)
+			var allowed bool
+			folder, allowed, err = scope.AuthorizeScan(ctx, v.FullPasses, rec)
 			if err != nil {
 				return "", err
 			}
 			if !allowed {
 				return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 			}
-			narrowed, _, _ := scope.NarrowScan(*rec, folder)
+			narrowed, scopedCounts, _ := scope.NarrowScan(*rec, folder)
 			rec = &narrowed
+			counts = scopedCounts
+		} else if rec != nil {
+			counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		}
 		if rec == nil {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
@@ -326,8 +448,22 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, pas
 		if rec.Status != api.CodeScanStatusComplete {
 			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
+		anyDetailsUnavailable = anyDetailsUnavailable || counts.Unchecked
 		scans = append(scans, *rec)
-		findings = append(findings, scanbase.FilterFindings(scanfindings.InventoryFindings([]api.CodeScan{*rec}), req)...)
+		records = append(records, rec)
+		folders = append(folders, folder)
+	}
+	rootIDs, err := v.folderRootIDs(ctx, records, folders)
+	if err != nil {
+		return "", err
+	}
+	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, folders, rootIDs, req)
+	if err != nil {
+		return "", err
+	}
+	findings := scanfindings.InventoryFindings(scans)
+	for i, folder := range findings {
+		findings[i].Findings = scanbase.FilterFindings(filterGroupFindingsByIntroducedSince(folder, req.IntroducedSince), req)
 	}
 	revision, err := scanfindings.InventoryRevision(scans)
 	if err != nil {
@@ -344,31 +480,38 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, pas
 	}
 	limit = min(limit, 100)
 	end := min(offset+limit, len(groups))
+	for i := range groups[offset:end] {
+		g := &groups[offset+i]
+		g.RootID = rootIDs.For(g.Folder)
+	}
 	var next *int
 	if end < len(groups) {
 		next = &end
 	}
 	return marshalDrilldownJSON(ScanGroupsQueryResult{
-		PageContract:      tooloutput.PageContract{Collection: "groups", Revision: revision},
-		InventoryRevision: revision,
-		ScanIDs:           ids,
-		Groups:            groups[offset:end],
-		TotalMatch:        len(groups),
-		Offset:            offset,
-		NextOffset:        next,
-		Truncated:         next != nil,
+		PageContract:       tooloutput.PageContract{Collection: "groups", Revision: revision},
+		InventoryRevision:  revision,
+		ScanIDs:            ids,
+		Groups:             groups[offset:end],
+		FixedFindings:      fixedAll,
+		TotalMatch:         len(groups),
+		Offset:             offset,
+		NextOffset:         next,
+		Truncated:          next != nil,
+		DetailsUnavailable: anyDetailsUnavailable,
 	})
 }
 
 // ScanPackQueryResponse mirrors api.ScanQueryResponse with root_id on each finding.
 type ScanPackQueryResponse struct {
-	ScanID        string                `json:"scan_id"`
-	Findings      []ScanPackFinding     `json:"findings,omitempty"`
-	Guidance      []ScanPackGuidance    `json:"guidance"`
-	TotalMatch    int                   `json:"total_match"`
-	Truncated     bool                  `json:"truncated,omitempty"`
-	NextCursor    string                `json:"next_cursor,omitempty"`
-	FixedFindings []api.SecurityFinding `json:"fixed_findings,omitempty"`
+	ScanID             string             `json:"scan_id"`
+	Findings           []ScanPackFinding  `json:"findings,omitempty"`
+	Guidance           []ScanPackGuidance `json:"guidance"`
+	TotalMatch         int                `json:"total_match"`
+	Truncated          bool               `json:"truncated,omitempty"`
+	NextCursor         string             `json:"next_cursor,omitempty"`
+	DetailsUnavailable bool               `json:"details_unavailable,omitempty"`
+	FixedFindings      []ScanPackFinding  `json:"fixed_findings,omitempty"`
 }
 
 func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanIDs []string, req scanbase.QueryRequest) (*ScanPackQueryResponse, error) {
@@ -376,8 +519,11 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	if err != nil {
 		return nil, err
 	}
-	if scope.Enforced {
-		for i, rec := range records {
+	authorizedFolders := make([]AuthorizedFolder, len(records))
+	anyDetailsUnavailable := false
+	for i, rec := range records {
+		var counts scanfindings.ScanCounts
+		if scope.Enforced {
 			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, rec)
 			if err != nil {
 				return nil, err
@@ -385,11 +531,16 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 			if !allowed {
 				return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": rec.ID}}
 			}
-			narrowed, _, _ := scope.NarrowScan(*rec, folder)
+			narrowed, scopedCounts, _ := scope.NarrowScan(*rec, folder)
 			records[i] = &narrowed
+			authorizedFolders[i] = folder
+			counts = scopedCounts
+		} else if rec != nil {
+			counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		}
+		anyDetailsUnavailable = anyDetailsUnavailable || counts.Unchecked
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := v.folderRootIDs(ctx, records, authorizedFolders)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +553,8 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 
 	var allTagged []ScanPackFinding
 	for _, folder := range folders {
-		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
+		filtered := scanbase.FilterIntroducedSince(folder.Findings, req.IntroducedSince)
+		for _, f := range scanbase.FilterAndDedupeFindings(filtered, req) {
 			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
 		}
 	}
@@ -410,21 +562,29 @@ func (v ResultViews) queryScanPack(ctx context.Context, scope CallerScope, scanI
 	if err != nil {
 		return nil, err
 	}
+	fixedAll, err := v.fixedFindingsForScans(ctx, scope, records, authorizedFolders, rootIDs, req)
+	if err != nil {
+		return nil, err
+	}
 	if len(allTagged) == 0 {
 		return &ScanPackQueryResponse{
-			ScanID:     packID,
-			Guidance:   []ScanPackGuidance{},
-			TotalMatch: 0,
+			ScanID:             packID,
+			Guidance:           []ScanPackGuidance{},
+			TotalMatch:         0,
+			DetailsUnavailable: anyDetailsUnavailable,
+			FixedFindings:      fixedAll,
 		}, nil
 	}
 	page := allTagged[start:end]
 	return &ScanPackQueryResponse{
-		ScanID:     packID,
-		Findings:   page,
-		Guidance:   guidanceForTaggedFindings(folders, page),
-		TotalMatch: len(allTagged),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
+		ScanID:             packID,
+		Findings:           page,
+		Guidance:           guidanceForTaggedFindings(folders, page),
+		TotalMatch:         len(allTagged),
+		Truncated:          truncated,
+		NextCursor:         nextCursor,
+		DetailsUnavailable: anyDetailsUnavailable,
+		FixedFindings:      fixedAll,
 	}, nil
 }
 

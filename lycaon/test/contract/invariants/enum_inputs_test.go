@@ -20,10 +20,16 @@ func TestWireEnumInputs(t *testing.T) {
 	const labels = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	const groups = "lycaon-den/src/api/vocab-groups.generated.ts"
 	const groupsHeader = "export function isTaskStateTerminal(state: string) { return TASK_STATE_GROUPS[state].length > 0; }\n"
-	assessment := func(field, dispositions string) string {
-		return "description: Review\ntags: [review]\nschema:\n  type: object\n  " + field + ":\n    coverage_review:\n" +
-			"      additionalProperties: false\n      required: [assessments]\n      properties:\n        assessments:\n          items:\n" +
-			"            additionalProperties: false\n            required: [disposition]\n            properties:\n              disposition: {enum: " + dispositions + "}\n"
+	assessment := func(field, dispType, dispositions string) string {
+		prefix := "description: Review\ntags: [review]\nschema:\n  type: object\n"
+		defsExtra := ""
+		if field == "$defs" {
+			prefix += "  properties:\n    verdict: {type: object}\n"
+			defsExtra = "    decision: {type: string}\n"
+		}
+		return prefix + "  " + field + ":\n" + defsExtra + "    coverage_review:\n" +
+			"      type: object\n      additionalProperties: false\n      required: [assessments]\n      properties:\n        assessments:\n          type: array\n          items:\n" +
+			"            type: object\n            additionalProperties: false\n            required: [disposition]\n            properties:\n              disposition: {type: " + dispType + ", enum: " + dispositions + "}\n"
 	}
 	var categories, screens strings.Builder
 	categories.WriteString("name: ScanCategory\nvalues:\n")
@@ -47,7 +53,18 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   spec,
 			valid:   preamble + "    BackgroundProcessTerminationReason: {type: string, enum: [done]}\n",
 			invalid: preamble + "    BackgroundProcessTerminationReason: {type: string, enum: [done, lost]}\n",
-			sites:   []invariants.Finding{{File: spec, Line: 5, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_1", Name: "only_in_declared", File: spec, Line: 5, Key: "lost"}},
+		},
+		{
+			name: "string-enums-match-openapi-and-types",
+			files: map[string]string{
+				"lycaon/pkg/api/color.go": "package api\ntype Color string\nconst Red Color = \"red\"\nconst Blue = Color(\"blue\")\n",
+				spec:                      preamble + "    Color: {type: string, enum: [red, blue]}\n",
+			},
+			input:   types,
+			valid:   "interface Types {\n        Color: \"red\" | \"blue\";\n}\n",
+			invalid: "interface Types {\n        Color: \"red\";\n}\n",
+			sites:   []invariants.Finding{{Call: "enum_ts_color", Name: "only_in_declared", File: "lycaon/pkg/api/color.go", Line: 4, Column: 7, Key: "blue"}},
 		},
 		{
 			name: "string-enums-match-openapi-and-types",
@@ -58,7 +75,7 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   types,
 			valid:   "interface Types {\n        Color: \"red\";\n}\n",
 			invalid: "interface Types {\n        Color: \"red\" | \"blue\";\n}\n",
-			sites:   []invariants.Finding{{File: types, Line: 2, Key: "blue"}},
+			sites:   []invariants.Finding{{Call: "enum_ts_color", Name: "only_in_registered", File: types, Line: 2, Key: "blue"}},
 		},
 		{
 			name: "redaction-sources-match-the-wire",
@@ -68,7 +85,7 @@ func TestWireEnumInputs(t *testing.T) {
 			input:   "lycaon/internal/secretmatch/redact.go",
 			valid:   "package secretmatch\ntype RedactionSource string\nconst Rule RedactionSource = \"rule\"\n",
 			invalid: "package secretmatch\ntype RedactionSource string\nconst Rule RedactionSource = \"unknown\"\n",
-			sites:   []invariants.Finding{{File: "internal/secretmatch/redact.go", Line: 3, Key: "Rule"}},
+			sites:   []invariants.Finding{{File: "lycaon/internal/secretmatch/redact.go", Line: 3, Column: 7, Key: "Rule"}},
 		},
 		{
 			name: "scanner-slots-match-go", input: slots,
@@ -76,8 +93,8 @@ func TestWireEnumInputs(t *testing.T) {
 			valid:   categories.String() + "  - {id: all}\n",
 			invalid: strings.Replace(categories.String(), ", groups: [slot]", "", 1),
 			sites: []invariants.Finding{
+				{Call: "agree_4", Name: "only_in_registered", File: "lycaon/internal/scan/catalog/slots.go", Line: 2, Column: 6, Key: scancatalog.SlotCategories()[0]},
 				{File: slots, Line: 3, Key: scancatalog.SlotCategories()[0]},
-				{File: "internal/scan/catalog/slots.go", Line: 2, Key: scancatalog.SlotCategories()[0]},
 			},
 		},
 		{
@@ -88,14 +105,14 @@ func TestWireEnumInputs(t *testing.T) {
 			},
 			valid:   preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired, ", ") + "]}\n",
 			invalid: preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired[:last], ", ") + "]}\n",
-			sites:   []invariants.Finding{{File: "internal/secretmatch/screen.go", Line: last + 3, Key: wired[last]}},
+			sites:   []invariants.Finding{{File: "lycaon/internal/secretmatch/screen.go", Line: last + 3, Column: 7, Key: wired[last]}},
 		},
 		{
 			name: "retry-reasons-match-the-wire", input: "lycaon/internal/llm/providerretry/reason.go",
 			files:   map[string]string{"lycaon/pkg/api/retry.go": "package api\ntype LLMRetryReason string\nconst Busy LLMRetryReason = \"busy\"\n"},
 			valid:   "package providerretry\ntype RetryReason string\nconst Busy RetryReason = \"busy\"\n",
 			invalid: "package providerretry\ntype RetryReason string\nconst Busy RetryReason = \"busy\"\nconst Lost RetryReason = \"lost\"\n",
-			sites:   []invariants.Finding{{File: "internal/llm/providerretry/reason.go", Line: 4, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_3", Name: "only_in_declared", File: "lycaon/internal/llm/providerretry/reason.go", Line: 4, Column: 7, Key: "lost"}},
 		},
 		{
 			name: "grouped-vocabularies-match-generated-go-and-den", input: groups,
@@ -113,7 +130,7 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			},
 			valid:   groupsHeader + "const TASK_STATE_GROUPS = {\n  open: [],\n  done: [\"terminal\"],\n};\n",
 			invalid: groupsHeader + "const TASK_STATE_GROUPS = {\n  open: [\"terminal\"],\n  done: [\"terminal\"],\n};\n",
-			sites:   []invariants.Finding{{File: groups, Line: 3, Key: "terminal"}},
+			sites:   []invariants.Finding{{Call: "den_member_groups_taskstate_open", Name: "only_in_registered", File: groups, Line: 3, Key: "terminal"}},
 		},
 		{
 			name: "wait-triggers-agree",
@@ -124,20 +141,30 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 			input:   labels,
 			valid:   "wait_conditions:\n  - {kind: wake}\n",
 			invalid: "wait_conditions:\n  - {kind: wake}\n  - {kind: lost}\n",
-			sites:   []invariants.Finding{{File: labels, Line: 3, Key: "lost"}},
+			sites:   []invariants.Finding{{Call: "agree_6", Name: "only_in_registered", File: labels, Line: 3, Key: "lost"}},
 		},
 		{
 			name: "verdict-coverage-matches-the-wire",
 			files: map[string]string{
-				spec: preamble + "    CoverageReview: {required: [assessments], properties: {assessments: {}}}\n" +
-					"    CoverageAssessment: {required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
+				spec: preamble + "    CoverageReview: {type: object, required: [assessments], properties: {assessments: {type: array, items: {$ref: '#/components/schemas/CoverageAssessment'}}}}\n" +
+					"    CoverageAssessment: {type: object, required: [disposition], properties: {disposition: {$ref: '#/components/schemas/CoverageDisposition'}}}\n" +
 					"    CoverageDisposition: {type: string, enum: [done]}\n",
-				schema + "complete_leg.yaml": assessment("properties", "[done]"),
+				schema + "complete_leg.yaml": assessment("properties", "string", "[done]"),
 			},
 			input:   schema + "submit_verdict.yaml",
-			valid:   assessment("$defs", "[done]"),
-			invalid: assessment("$defs", "[done, lost]"),
-			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 15, Key: "lost"}},
+			valid:   assessment("$defs", "string", "[done]"),
+			invalid: assessment("$defs", "integer", "[done]"),
+			sites:   []invariants.Finding{{File: schema + "submit_verdict.yaml", Line: 10, Key: "submit_verdict.coverage_review"}},
+		},
+		{
+			name:  "worker-state-reasons-match-the-wire",
+			input: "lycaon/internal/workerstate/state.go",
+			files: map[string]string{
+				"lycaon/pkg/api/worker_state.go": "package api\ntype WorkerStateReason string\nconst Paused WorkerStateReason = \"paused\"\n",
+			},
+			valid:   "package workerstate\ntype Reason string\nconst Paused Reason = \"paused\"\n",
+			invalid: "package workerstate\ntype Reason string\nconst Paused Reason = \"paused\"\nconst Lost Reason = \"lost\"\n",
+			sites:   []invariants.Finding{{Call: "worker_state_reasons", Name: "only_in_declared", File: "lycaon/internal/workerstate/state.go", Line: 4, Column: 7, Key: "lost"}},
 		},
 	})
 }

@@ -1,4 +1,4 @@
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { widenWindowBy } from "../platform/windows/window-chrome.ts";
 
 export type WindowClaim = {
@@ -15,13 +15,24 @@ export function createWindowClaim(deps: {
   rearmOn: () => unknown;
 }): WindowClaim {
   const [refusals, setRefusals] = createSignal(0);
+  let generation = 0;
 
-  createEffect(deps.rearmOn, () => { setRefusals(0); }, { defer: true });
+  createEffect(deps.rearmOn, () => {
+    generation += 1;
+    setRefusals(0);
+  }, { defer: true });
+
+  onCleanup(() => {
+    generation += 1;
+  });
 
   return {
     claim: () => {
+      const epoch = generation;
       void widenWindowBy(deps.deficitPx()).then((outcome) => {
-        if (outcome === "no-room") setRefusals((count) => count + 1);
+        if (outcome === "no-room" && epoch === generation) {
+          setRefusals((count) => count + 1);
+        }
       });
     },
     refusals,

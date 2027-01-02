@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, MutexGuard};
 
 pub(crate) const OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -108,6 +108,10 @@ pub(crate) struct ClipboardService<A> {
     released: AtomicBool,
     adapter: Mutex<A>,
     timeout: Duration,
+    #[cfg(test)]
+    after_lock_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    before_unlock_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl<A: ClipboardAdapter> Default for ClipboardService<A> {
@@ -123,6 +127,10 @@ impl<A: ClipboardAdapter> ClipboardService<A> {
             released: AtomicBool::new(false),
             adapter: Mutex::new(adapter),
             timeout,
+            #[cfg(test)]
+            after_lock_hook: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            before_unlock_hook: std::sync::Mutex::new(None),
         }
     }
 
@@ -144,30 +152,39 @@ impl<A: ClipboardAdapter> ClipboardService<A> {
         main: &dyn MainThread,
         operation: impl FnOnce(&mut A, &dyn MainThread) -> Reply<T>,
     ) -> Result<T, ClipboardError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::SeqCst) {
             return Err(ClipboardError::Stopped);
         }
-        let mut adapter = self.adapter.lock().await;
-        if self.closed.load(Ordering::Acquire) {
+        let mut guard = ReleaseOnDrop {
+            service: self,
+            adapter: Some(self.adapter.lock().await),
+            main,
+        };
+        #[cfg(test)]
+        if let Some(hook) = self.after_lock_hook.lock().unwrap().take() {
+            hook();
+        }
+        if self.closed.load(Ordering::SeqCst) {
             return Err(ClipboardError::Stopped);
         }
-        let reply = operation(&mut adapter, main);
+        let reply = operation(guard.adapter.as_mut().expect("adapter held"), main);
         let result = match tokio::time::timeout(self.timeout, reply).await {
             Ok(Ok(result)) => result,
             // The owning thread dropped the task without answering.
             Ok(Err(_)) => Err(ClipboardError::Stopped),
             Err(_) => Err(ClipboardError::Timeout),
         };
-        // A shutdown that arrived during this operation deferred its release here.
-        if self.closed.load(Ordering::Acquire) {
-            self.release_once(&mut adapter, main);
+        #[cfg(test)]
+        if let Some(hook) = self.before_unlock_hook.lock().unwrap().take() {
+            hook();
         }
+        // ReleaseOnDrop releases once before unlocking if shutdown arrived during this operation.
         result
     }
 
     /// Ends the service; an operation in flight releases when it settles.
     pub(crate) fn shutdown(&self, main: &dyn MainThread) {
-        if self.closed.swap(true, Ordering::AcqRel) {
+        if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
         if let Ok(mut adapter) = self.adapter.try_lock() {
@@ -178,6 +195,30 @@ impl<A: ClipboardAdapter> ClipboardService<A> {
     fn release_once(&self, adapter: &mut A, main: &dyn MainThread) {
         if !self.released.swap(true, Ordering::AcqRel) {
             adapter.release(main);
+        }
+    }
+}
+
+struct ReleaseOnDrop<'a, A: ClipboardAdapter> {
+    service: &'a ClipboardService<A>,
+    adapter: Option<MutexGuard<'a, A>>,
+    main: &'a dyn MainThread,
+}
+
+impl<A: ClipboardAdapter> Drop for ReleaseOnDrop<'_, A> {
+    fn drop(&mut self) {
+        if let Some(mut adapter) = self.adapter.take() {
+            if self.service.closed.load(Ordering::SeqCst) {
+                self.service.release_once(&mut adapter, self.main);
+            }
+            drop(adapter);
+        }
+        // If shutdown arrived after the check above while the lock was still held,
+        // its try_lock missed; recheck now that the lock is free.
+        if self.service.closed.load(Ordering::SeqCst) {
+            if let Ok(mut adapter) = self.service.adapter.try_lock() {
+                self.service.release_once(&mut adapter, self.main);
+            }
         }
     }
 }
@@ -398,6 +439,37 @@ mod tests {
             Err(ClipboardError::Stopped)
         );
         assert_eq!(fake.calls(), ["write in flight", "release"]);
+    }
+
+    #[tokio::test]
+    async fn shutdown_after_last_closed_check_while_lock_held_releases_once() {
+        let fake = Fake::default();
+        let service = service(&fake, OPERATION_TIMEOUT);
+        let service_for_hook = service.clone();
+        *service.before_unlock_hook.lock().unwrap() = Some(Box::new(move || {
+            service_for_hook.shutdown(&Inline);
+        }));
+        service.write(&Inline, "closing".into()).await.unwrap();
+        assert_eq!(fake.state().released, 1);
+        service.shutdown(&Inline);
+        assert_eq!(fake.state().released, 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_before_early_return_in_run_releases_once() {
+        let fake = Fake::default();
+        let service = service(&fake, OPERATION_TIMEOUT);
+        let service_for_hook = service.clone();
+        *service.after_lock_hook.lock().unwrap() = Some(Box::new(move || {
+            service_for_hook.shutdown(&Inline);
+        }));
+        assert_eq!(
+            service.write(&Inline, "interrupted".into()).await,
+            Err(ClipboardError::Stopped)
+        );
+        assert_eq!(fake.state().released, 1);
+        service.shutdown(&Inline);
+        assert_eq!(fake.state().released, 1);
     }
 
     #[test]

@@ -16,8 +16,9 @@ import type {
   HostResourceStatus,
 } from "../../../api/types.ts";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
-import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { confirmAndOpenExternalLink } from "../../../platform/desktop/external-link.ts";
 import { ListSurfaceInbox } from "../../list/ListSurfaceInbox.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -142,18 +143,31 @@ export function HostResourcesSettingsPanel(props: Props) {
 
   const resources = () => snapshot()?.resources ?? [];
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    formatError: (err) => catchNotice(err, "Host-resource policy could not be saved.").message,
+    showInline: (message, err, phase) =>
+      setError(
+        phase === "write"
+          ? catchNotice(err, "Host-resource policy could not be saved.")
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
+
   const saveAccess = async (resource: HostResource, access: HostResourceAccessSetting) => {
     const target = query.capture();
     setSavingId(resource.id);
     setError(undefined);
-    try {
-      const next = await props.client.updateHostResource(resource.id, { access });
-      if (active) target.publish(next);
-    } catch (err) {
-      if (active) setError(catchNotice(err, "Host-resource policy could not be saved."));
-    } finally {
-      if (active) setSavingId(undefined);
-    }
+    await writer.run({
+      setting: "Host resource access",
+      write: ({ client: c }) => c.updateHostResource(resource.id, { access }),
+      onSuccess: (next, attempt) => {
+        if (attempt.isCurrent()) target.publish(next);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setSavingId(undefined);
+      },
+    });
   };
   const selected = createMemo(() =>
     resources().find((resource) => resource.id === selectedId()),

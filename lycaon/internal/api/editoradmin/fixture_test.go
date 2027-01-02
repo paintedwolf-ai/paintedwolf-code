@@ -215,7 +215,7 @@ func expectCode(t *testing.T, step string, response *httptest.ResponseRecorder, 
 
 func (f *editorFixture) open(t *testing.T, path, clientID string) wire.EditorDocument {
 	t.Helper()
-	response := f.serve(t, http.MethodPost, f.projectPath(""), wire.OpenEditorDocumentRequest{
+	response := f.serve(t, http.MethodPost, f.projectPath("?checkout_target=project"), wire.OpenEditorDocumentRequest{
 		Path: path, RootID: f.project.Roots[0].ID, ClientID: clientID,
 	})
 	return decodeStatus[wire.EditorDocument](t, "open "+path, response, http.StatusCreated)

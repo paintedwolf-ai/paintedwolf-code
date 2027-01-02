@@ -1,5 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import { loadComparisonSnapshot, type ComparisonSnapshot } from "../../api/source-reader.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type {
   FileEditReference,
   GitDiffStatItem,
@@ -21,6 +23,7 @@ import { fileVersionFromComparison, type FileVersionView } from "../history/file
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
 import { loadWorktreeInventory } from "../../components/git/worktree-inventory.ts";
 import { outsideHostPath } from "./outside-namespace.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 type DiffSideKind = "before" | "after";
 type GitDiffStageKind = "working" | "staged" | "unstaged";
@@ -458,7 +461,7 @@ export function activityFileOpenTarget(args: {
   }
   if (locations.length > 1) {
     const requestedPath = args.path?.trim() ?? "";
-    const norm = requestedPath.replace(/\\/g, "/");
+    const norm = slashPath(requestedPath);
     const exact = requestedPath
       ? locations.filter((loc) => {
           if (loc.path === norm || norm.endsWith(`/${loc.path}`)) return true;
@@ -504,6 +507,10 @@ export function activityFileOpenTarget(args: {
   };
 }
 
+function isSourceNotFound(error: unknown): boolean {
+  return error instanceof LycaonApiError && error.code === API_ERROR_CODE.SOURCE_NOT_FOUND;
+}
+
 /** Resolves bare relative paths on legacy events across attached roots and registered checkouts. */
 export async function resolveLegacyLiveCandidates(args: {
   client: Pick<LycaonClient, "browseProjectSource"> & Partial<Pick<LycaonClient, "listGitRepos" | "listGitWorktrees">>;
@@ -520,6 +527,7 @@ export async function resolveLegacyLiveCandidates(args: {
   const leaf = slash < 0 ? relPath : relPath.slice(slash + 1);
   const candidates: NavigationTarget[] = [];
   const seen = new Set<string>();
+  let unreadable = false;
 
   const pushCandidate = (target: NavigationTarget) => {
     const key = `${target.root_id}\0${target.worktree_id ?? ""}\0${target.path}`;
@@ -563,6 +571,7 @@ export async function resolveLegacyLiveCandidates(args: {
       }
     } catch {
       repoWorktrees = [];
+      unreadable = true;
     }
   }
 
@@ -598,14 +607,15 @@ export async function resolveLegacyLiveCandidates(args: {
               entry_kind: match.is_dir ? "folder" : "file",
             });
           }
-        } catch {
-          // Unmapped root for this checkout.
+        } catch (error) {
+          // Only a confirmed missing path rules out this checkout; any read error leaves it uncertain.
+          if (!isSourceNotFound(error)) unreadable = true;
         }
       }
     }
   }
 
-  if (candidates.length === 0) {
+  if (candidates.length === 0 && !unreadable) {
     for (const root of args.roots) {
       try {
         const listing = await args.client.browseProjectSource(projectId, { rootId: root.id, dir }, args.sessionId);
@@ -627,13 +637,13 @@ export async function resolveLegacyLiveCandidates(args: {
             entry_kind: match.is_dir ? "folder" : "file",
           });
         }
-      } catch {
-        // Root unavailable.
+      } catch (error) {
+        if (!isSourceNotFound(error)) unreadable = true;
       }
     }
   }
 
-  if (candidates.length === 1) {
+  if (candidates.length === 1 && !unreadable) {
     const only = candidates[0]!;
     return {
       ...baseRef,
@@ -646,11 +656,17 @@ export async function resolveLegacyLiveCandidates(args: {
       candidates,
     };
   }
-  if (candidates.length > 1) {
+  if (candidates.length > 1 || (candidates.length === 1 && unreadable)) {
     return {
       ...baseRef,
       status: "ambiguous",
       candidates,
+    };
+  }
+  if (unreadable) {
+    return {
+      ...baseRef,
+      status: "unavailable",
     };
   }
   return {

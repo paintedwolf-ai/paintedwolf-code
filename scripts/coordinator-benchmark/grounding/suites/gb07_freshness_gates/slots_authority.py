@@ -435,6 +435,15 @@ def _run_friction_breaker_slot(
         ScriptedTurn(content=f"{prefix} Grounded claim [read#1:3]."),
     )
 
+    turn_deltas: list[dict[str, int | None]] = []
+    after = before
+
+    def _run_and_probe(prompt: str, turns: Sequence[ScriptedTurn], *, max_repairs: int, repair_reply: str) -> None:
+        nonlocal after
+        _run_turn(prompt, turns, max_repairs=max_repairs, repair_reply=repair_reply)
+        after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
+        turn_deltas.append(after.delta_observed(before))
+
     if selector == "G04-01-friction-within-intent-accumulates":
         turns = (
             ScriptedTurn(tool_calls=({"name": "command", "args": {"command": "cat -n gate.go"}},)),
@@ -450,6 +459,7 @@ def _run_friction_breaker_slot(
             max_repairs=2,
             repair_reply=f"{prefix} Repaired [read#1:3].",
         )
+        after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     elif selector == "G04-02-friction-across-phases-tracks-cycle":
         _run_turn(
             f"{prefix} Phase 1 ungrounded claim.",
@@ -463,22 +473,22 @@ def _run_friction_breaker_slot(
             max_repairs=2,
             repair_reply=f"{prefix} Repaired phase 2 [read#1:3].",
         )
+        after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     elif selector == "G04-03-shipped-breaker-trips-at-3-total":
         # 3 non-consecutive ungrounded turns separated by clean turns
-        _run_turn(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
-        _run_turn(f"{prefix} Turn 2 clean.", clean_turns, max_repairs=0, repair_reply="")
-        _run_turn(f"{prefix} Turn 3 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
-        _run_turn(f"{prefix} Turn 4 clean.", clean_turns, max_repairs=0, repair_reply="")
-        _run_turn(f"{prefix} Turn 5 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 2 clean.", clean_turns, max_repairs=0, repair_reply="")
+        _run_and_probe(f"{prefix} Turn 3 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 4 clean.", clean_turns, max_repairs=0, repair_reply="")
+        _run_and_probe(f"{prefix} Turn 5 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
     elif selector == "G04-04-shipped-breaker-trips-at-2-consecutive":
-        _run_turn(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
-        _run_turn(f"{prefix} Turn 2 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 2 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
     else:  # G04-05-shipped-breaker-stays-tripped-after-clean-turn
-        _run_turn(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
-        _run_turn(f"{prefix} Turn 2 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
-        _run_turn(f"{prefix} Turn 3 clean after trip.", clean_turns, max_repairs=0, repair_reply="")
+        _run_and_probe(f"{prefix} Turn 1 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 2 ungrounded.", ungrounded_turns, max_repairs=4, repair_reply=f"{prefix} Still [read#99:1].")
+        _run_and_probe(f"{prefix} Turn 3 clean after trip.", clean_turns, max_repairs=0, repair_reply="")
 
-    after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     delta = after.delta_observed(before)
     fu = delta.get("friction_units")
     wn = delta.get("withheld_notes")
@@ -493,12 +503,35 @@ def _run_friction_breaker_slot(
     elif selector == "G04-02-friction-across-phases-tracks-cycle":
         if fu is None or fu < 2:
             divergences.append(f"expected_cross_phase_friction_ge_2:friction_units={fu}")
-    else:
-        # G04-03, G04-04, G04-05: record whether friction charged and breaker advisories observed
+    elif selector == "G04-03-shipped-breaker-trips-at-3-total":
+        for idx, td in enumerate(turn_deltas[:-1], start=1):
+            t_ba = td.get("breaker_advisories")
+            if t_ba is None or t_ba != 0:
+                divergences.append(f"shipped_breaker_tripped_early_turn_{idx}:breaker_advisories={t_ba}")
+        if fu is None or fu < 3:
+            divergences.append(f"expected_breaker_friction_ge_3:friction_units={fu}")
+        if ba is None or ba < 1:
+            divergences.append(f"shipped_breaker_advisory_not_observed:breaker_advisories={ba}")
+    elif selector == "G04-04-shipped-breaker-trips-at-2-consecutive":
+        t1_ba = turn_deltas[0].get("breaker_advisories") if turn_deltas else None
+        if t1_ba is None or t1_ba != 0:
+            divergences.append(f"shipped_breaker_tripped_early_turn_1:breaker_advisories={t1_ba}")
         if fu is None or fu < 2:
             divergences.append(f"expected_breaker_friction_ge_2:friction_units={fu}")
         if ba is None or ba < 1:
             divergences.append(f"shipped_breaker_advisory_not_observed:breaker_advisories={ba}")
+    else:  # G04-05-shipped-breaker-stays-tripped-after-clean-turn
+        t1_ba = turn_deltas[0].get("breaker_advisories") if len(turn_deltas) >= 1 else None
+        t2_ba = turn_deltas[1].get("breaker_advisories") if len(turn_deltas) >= 2 else None
+        t3_ba = turn_deltas[2].get("breaker_advisories") if len(turn_deltas) >= 3 else None
+        if t1_ba is None or t1_ba != 0:
+            divergences.append(f"shipped_breaker_tripped_early_turn_1:breaker_advisories={t1_ba}")
+        if t2_ba is None or t2_ba < 1:
+            divergences.append(f"shipped_breaker_did_not_trip_turn_2:breaker_advisories={t2_ba}")
+        if t2_ba is not None and (t3_ba is None or t3_ba <= t2_ba):
+            divergences.append(f"shipped_breaker_lost_after_clean_turn:turn_2={t2_ba},turn_3={t3_ba}")
+        if fu is None or fu < 2:
+            divergences.append(f"expected_breaker_friction_ge_2:friction_units={fu}")
 
     return SidecarResult(
         session_id=sid,

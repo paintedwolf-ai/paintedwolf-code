@@ -28,9 +28,20 @@ func (p *WorkingProof) HasPublication() bool {
 }
 
 type storageInspection struct {
-	proof         *WorkingProof
-	paths         []layeredfs.QualifiedPath
+	proof *WorkingProof
+	paths []layeredfs.QualifiedPath
+	// specials are pipes and sockets. No checkpoint or salvage keeps one, so they never stop a proof,
+	// but a record must name them.
+	specials      []layeredfs.QualifiedPath
 	deletionsOnly bool
+}
+
+// onlySpecialsDiagnostic explains a record of a view whose every file is in its checkpoint.
+const onlySpecialsDiagnostic = "pipes and sockets are in no checkpoint"
+
+// leavesNothing reports storage whose view can go without a record of what it held.
+func (i storageInspection) leavesNothing() bool {
+	return i.proof != nil && len(i.specials) == 0
 }
 
 func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
@@ -45,11 +56,12 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 	if !info.IsDir() {
 		return storageInspection{}, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
 	}
-	changes, paths, err := layeredfs.ReadWorkingChanges(backing)
+	working, err := layeredfs.ReadWorkingChanges(backing)
 	if err != nil {
 		return storageInspection{}, err
 	}
-	result := storageInspection{paths: paths}
+	changes := working.Changes
+	result := storageInspection{paths: working.Touched, specials: working.Specials}
 	if j.LastPublishedCheckpointID == "" && len(j.ParentCheckpointIDs) > 0 {
 		parents, err := c.WorkerParents(ctx, j.WorkerID, j.ParentCheckpointIDs)
 		if err != nil {

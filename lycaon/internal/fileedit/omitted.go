@@ -114,19 +114,28 @@ func (o *Omitted) Record(edits []api.FileEditSnapshot, omitted int, edit api.Fil
 	}
 	// Capture the coalesced span in case api.RecordFileEdit evicts a held edit on overflow.
 	span := omittedSpan{first: editFirst, last: editLast}
-	for _, held := range edits {
+	var preds, succs []int
+	for i, held := range edits {
 		if held.RootID != edit.RootID || held.Path != edit.Path {
 			continue
 		}
-		switch {
-		case continuesEdit(held, edit):
-			span = omittedSpan{first: beforeStateOf(held.Before), last: editLast}
-		case continuesEdit(edit, held):
-			span = omittedSpan{first: editFirst, last: afterStateOf(held.After, held.Deleted)}
-		default:
-			continue
+		if continuesEdit(held, edit) {
+			preds = append(preds, i)
 		}
-		break
+		if continuesEdit(edit, held) {
+			succs = append(succs, i)
+		}
+	}
+	switch {
+	case len(preds) == 1 && len(succs) == 1 && preds[0] != succs[0]:
+		span = omittedSpan{
+			first: beforeStateOf(edits[preds[0]].Before),
+			last:  afterStateOf(edits[succs[0]].After, edits[succs[0]].Deleted),
+		}
+	case len(preds) == 1 && len(succs) == 0:
+		span = omittedSpan{first: beforeStateOf(edits[preds[0]].Before), last: editLast}
+	case len(preds) == 0 && len(succs) == 1:
+		span = omittedSpan{first: editFirst, last: afterStateOf(edits[succs[0]].After, edits[succs[0]].Deleted)}
 	}
 	var held bool
 	if edits, held = api.RecordFileEdit(edits, edit); !held {
@@ -159,6 +168,8 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 				span.last = otherSpan.last
 			case otherSpan.last == span.first:
 				span.first = otherSpan.first
+			default:
+				continue
 			}
 			if span.first == span.last {
 				delete(o.spans, key)
@@ -169,6 +180,7 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 			continue
 		}
 		combined := otherSpan
+		disconnectedHeld := false
 		for i := range edits {
 			if edits[i].RootID != key.RootID || edits[i].Path != key.Path {
 				continue
@@ -179,9 +191,16 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 				combined = omittedSpan{first: heldSpan.first, last: otherSpan.last}
 			case otherSpan.last == heldSpan.first:
 				combined = omittedSpan{first: otherSpan.first, last: heldSpan.last}
+			default:
+				disconnectedHeld = true
 			}
-			edits = slices.Delete(edits, i, i+1)
+			if !disconnectedHeld {
+				edits = slices.Delete(edits, i, i+1)
+			}
 			break
+		}
+		if disconnectedHeld {
+			continue
 		}
 		if combined.first == combined.last {
 			continue

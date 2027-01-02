@@ -106,7 +106,7 @@ func TestWaitLeaseMatchesEveryArm(t *testing.T) {
 			loop.Waits.EnterSleep(context.Background(), "sess", deadline, tc.name, tc.triggers, nil, tc.mover, tc.kind)
 			leaseMatchesSleep(t, "armed", loop, rec, "sess")
 
-			loop.Waits.breakSleep(t.Context(), "sess", "test.break", false)
+			loop.Waits.BreakSleep(t.Context(), "sess", "test.break", false)
 			leaseMatchesSleep(t, "after break", loop, rec, "sess")
 		})
 	}
@@ -124,8 +124,8 @@ func TestWaitLeaseRetiresOnEveryExit(t *testing.T) {
 		name string
 		exit func(loop *LoopEngine)
 	}{
-		{"break", func(loop *LoopEngine) { loop.Waits.breakSleep(t.Context(), "sess", "worker.task.finished", false) }},
-		{"break preserving deadline", func(loop *LoopEngine) { loop.Waits.breakSleep(t.Context(), "sess", "leg.finished", true) }},
+		{"break", func(loop *LoopEngine) { loop.Waits.BreakSleep(t.Context(), "sess", "worker.task.finished", false) }},
+		{"break preserving deadline", func(loop *LoopEngine) { loop.Waits.BreakSleep(t.Context(), "sess", "leg.finished", true) }},
 		{"forget session", func(loop *LoopEngine) { loop.ForgetSession(t.Context(), "sess") }},
 		{
 			"re-arm as user park",
@@ -201,7 +201,7 @@ func TestDeniedWakeRestoresTheParkItBroke(t *testing.T) {
 
 	// Settling the hold ends the park.
 	held = false
-	loop.Waits.breakSleep(t.Context(), "sess", "phase.advanced", false)
+	loop.Waits.BreakSleep(t.Context(), "sess", "phase.advanced", false)
 	if loop.Waits.parkForActiveHold(context.Background(), "sess") {
 		t.Fatal("a settled obligation must not re-park the session")
 	}
@@ -379,7 +379,7 @@ func TestWaitLeaseDeliveryTracksExactHandleUntilAdmission(t *testing.T) {
 	loop.Deliveries.rememberWaitDelivery(ctx, "sess", "", "lease", awaitstore.Condition{
 		Kind: string(WaitTriggerProcessDone), Handles: []string{"handle"}, Outcome: "satisfied",
 	}, activity)
-	loop.Waits.breakSleep(ctx, "sess", string(WaitTriggerProcessDone), false)
+	loop.Waits.BreakSleep(ctx, "sess", string(WaitTriggerProcessDone), false)
 	if rec.openCount() != 1 {
 		t.Fatal("the wait lease closed before delivery was admitted")
 	}

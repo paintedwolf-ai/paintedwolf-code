@@ -37,7 +37,7 @@ func (Service) EmitEager() {}
 		helper: `package guidance; import _ "net/http"; func local[T any](T) {}`,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/guidance/helper_linux.go", 1, "internal/guidance/helper_linux.go")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/guidance/helper_linux.go", 1, 26, invariants.ID{Call: "check", Finding: "violation", Key: "internal/guidance/helper_linux.go"})
 }
 
 func TestDiscoveryEnumFindsInferredConstants(t *testing.T) {
@@ -61,11 +61,93 @@ const Duplicate = Configured
 	}
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 3)
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 4, "future")
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(rel, "lycaon/"), 5, "Duplicate")
-	invariantstest.ExpectSite(t, result.Violations, strings.TrimPrefix(registry, "lycaon/"), 4, "none")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(rel, "lycaon/"), 4, 7, invariants.ID{Call: "agree_1", Finding: "only_in_declared", Key: "future"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(rel, "lycaon/"), 5, 7, invariants.ID{Call: "check", Finding: "violation", Key: "Duplicate"})
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/"+strings.TrimPrefix(registry, "lycaon/"), 4, 2, invariants.ID{Call: "agree_1", Finding: "only_in_registered", Key: "none"})
 	files[rel] = strings.Replace(files[rel], "const Undocumented = DiscoveryStrategy(\"future\")\nconst Duplicate = Configured", "const None = DiscoveryStrategy(\"none\")", 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+}
+
+func TestDiscoveryDispatchExhaustiveness(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, enumclosure.Family, "provider-discovery-strategies-are-dispatched")
+	const profileGo = `package providerprofile
+type DiscoveryStrategy string
+const (
+	DiscoveryConfigured DiscoveryStrategy = "configured"
+	DiscoveryAnthropic  DiscoveryStrategy = "anthropic"
+	DiscoveryNone       DiscoveryStrategy = "none"
+)
+type Profile struct { Discovery DiscoveryStrategy }
+`
+	eval := func(llmGo string) invariants.Result {
+		return invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			"lycaon/internal/llm/providerprofile/profile.go": profileGo,
+			"lycaon/internal/llm/registry_discovery.go":      llmGo,
+		}), check)
+	}
+
+	clean := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryAnthropic:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	invariantstest.Expect(t, eval(clean), invariantstest.Passes, 0)
+
+	missingArm := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	res := eval(missingArm)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/providerprofile/profile.go", 5, 2, invariants.ID{Call: "agree_2", Finding: "only_in_declared", Key: "anthropic"})
+
+	hiddenInClosure := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	_ = func() {
+		switch p.Discovery {
+		case providerprofile.DiscoveryAnthropic:
+		}
+	}
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	default:
+	}
+}
+`
+	res = eval(hiddenInClosure)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/providerprofile/profile.go", 5, 2, invariants.ID{Call: "agree_2", Finding: "only_in_declared", Key: "anthropic"})
+
+	duplicateSwitch := `package llm
+import "github.com/lycaon/lycaon/internal/llm/providerprofile"
+func fetchDiscoveredModels(p providerprofile.Profile) {
+	switch p.Discovery {
+	case providerprofile.DiscoveryNone:
+	case providerprofile.DiscoveryConfigured:
+	}
+	switch p.Discovery {
+	case providerprofile.DiscoveryAnthropic:
+	}
+}
+`
+	res = eval(duplicateSwitch)
+	invariantstest.Expect(t, res, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/llm/registry_discovery.go", 3, 1, invariants.ID{Call: "check", Finding: "violation", Key: "fetchDiscoveredModels-switch-count"})
 }
 
 func TestSourceFeedDoorRule(t *testing.T) {
@@ -99,6 +181,7 @@ func EmitBatchTx() {}
 		"lycaon/internal/projectsource/commit.go": "package projectsource" + importFeed + `
 type sourceSettlement struct{}
 func commitSourceMutationTxWithCache() { feed.EmitBatchTx() }
+func (s *sourceSettlement) commitPreparedRows() { feed.EmitBatchTx() }
 func (s *sourceSettlement) commitWithoutStore() { feed.EmitBatch() }
 `,
 		"lycaon/internal/tools/native/record.go": "package native" + importFeed + `
@@ -111,7 +194,7 @@ func commitAgentMutationWithoutStore() { feed.Emit() }
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx", 1),
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/editordoc/commit.go", 3, "internal/editordoc/commit.go:commit")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/editordoc/commit.go", 3, 30, invariants.ID{Call: "check", Finding: "violation", Key: "internal/editordoc/commit.go:saveCommitter.commit"})
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		editor: strings.Replace(files[editor], "feed.EmitTx()", "_ = feed.EmitTx; feed := struct{ EmitTx func() }{}; feed.EmitTx()", 1),

@@ -8,7 +8,10 @@ import { openFilesBuffer, resetProjectFilesForTests } from "../../files/document
 import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { resetSourceSymbolsCacheForTests } from "../../files/source/source-symbols-cache.ts";
 import { resolveRevisionComparisons } from "../../files/review/revision-diffs.ts";
-import { recoverPickRefusal } from "../git/git-worktree-inspection.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import { pickRepoWorktree } from "../git/git-worktree-inspection.ts";
+import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../git/worktree-inventory.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { DEFAULT_SEARCH_MATCH_PREFS } from "../../search/search-match-prefs.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -24,14 +27,10 @@ vi.mock("../../files/review/revision-diffs.ts", async (importOriginal) => {
   return { ...actual, resolveRevisionComparisons: vi.fn(actual.resolveRevisionComparisons) };
 });
 
-vi.mock("../git/git-worktree-inspection.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../git/git-worktree-inspection.ts")>();
-  return { ...actual, recoverPickRefusal: vi.fn(actual.recoverPickRefusal) };
-});
-
 describe("useCrossbarDataSources outside file symbols", () => {
   afterEach(() => {
     vi.mocked(getLycaonClient).mockReturnValue(null);
+    resetWorktreeInventoryForTests();
     resetProjectFilesForTests();
     resetSourceSymbolsCacheForTests();
     vi.useRealTimers();
@@ -322,7 +321,7 @@ describe("useCrossbarDataSources revision scope ownership", () => {
 describe("useCrossbarDataSources file symbol status and error lifecycle", () => {
   afterEach(() => {
     vi.mocked(getLycaonClient).mockReturnValue(null);
-    vi.mocked(recoverPickRefusal).mockReset();
+    resetWorktreeInventoryForTests();
     resetProjectFilesForTests();
     resetSourceSymbolsCacheForTests();
     vi.useRealTimers();
@@ -338,7 +337,6 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       .mockRejectedValueOnce(new Error("raw backend 500 secret detail"))
       .mockResolvedValueOnce({ sha256: "sha-empty", symbols: [], truncated: false });
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
-    vi.mocked(recoverPickRefusal).mockImplementation(async (_op, _scope, fn) => fn(undefined));
 
     seedProjectFile("proj-fail", "src/fail.ts", "sha-fail");
     seedProjectFile("proj-empty", "src/empty.ts", "sha-empty");
@@ -393,23 +391,21 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
         capturedSignal = opts?.signal;
         return new Promise((_res, rej) => { rejectInFlight = rej; });
       })
-      .mockRejectedValueOnce(new LycaonApiError("worktree missing", 409, "worktree_not_found"))
+      .mockRejectedValueOnce(new LycaonApiError("worktree unavailable", 409, "worktree_unavailable"))
       .mockResolvedValueOnce({
         sha256: "sha-retry",
         symbols: [{ name: "recoveredFn", kind: "function", line: 7 }],
         truncated: false,
       });
-    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ listProjectSourceSymbols: list }));
-    vi.mocked(recoverPickRefusal).mockImplementation(async (_op, _scope, fn) => {
-      try {
-        return await fn("stale-wt");
-      } catch (err) {
-        if (err instanceof LycaonApiError && err.code === "worktree_not_found") {
-          return await fn(undefined);
-        }
-        throw err;
-      }
-    });
+    const listGitWorktrees = vi.fn<LycaonClient["listGitWorktrees"]>(async () => ({
+      repo_id: "repo-1",
+      worktrees: [],
+    }));
+    const client = stubClient({ listProjectSourceSymbols: list, listGitWorktrees });
+    vi.mocked(getLycaonClient).mockReturnValue(client);
+    const appStore = createAppStore();
+    pickRepoWorktree(appStore, "proj-retry", "", "repo-1", "stale-wt");
+    flush();
 
     seedProjectFile("proj-abort", "src/abort.ts", "sha-abort");
     seedProjectFile("proj-retry", "src/retry.ts", "sha-retry");
@@ -418,6 +414,12 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
     const [originProjectId, setOriginProjectId] = createSignal<string | null>("proj-abort");
     let sources!: ReturnType<typeof useCrossbarDataSources>;
     const dispose = createRoot((stop) => {
+      createWorktreeChoiceScope({
+        appStore,
+        client: () => client,
+        activeProjectId: originProjectId,
+        loadRepos: async () => [],
+      });
       sources = useCrossbarDataSources({
         open,
         originProjectId,
@@ -450,11 +452,17 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       expect(sources.symbolRows()).toEqual([]);
       expect(unhandled).toEqual([]);
 
-      // Reopen on retry project: worktree pick refusal retries and succeeds.
+      // Reopen on retry project: real worktree pick refusal drops stale-wt and retries without it.
       setOriginProjectId("proj-retry");
       setOpen(true);
       flush();
       await vi.runAllTimersAsync();
+      await Promise.resolve();
+      await vi.runAllTimersAsync();
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(list.mock.calls[1]![2]?.worktreeId).toEqual(["stale-wt"]);
+      expect(list.mock.calls[2]![2]?.worktreeId).toBeUndefined();
+      expect(resolveGitWorktreeTarget(appStore.state, "proj-retry", "repo-1", "")).toBeUndefined();
       expect(sources.symbolStatus()).toBe("ready");
       expect(sources.symbolRows()).toEqual([
         expect.objectContaining({ name: "recoveredFn", line: 7 }),
@@ -462,6 +470,64 @@ describe("useCrossbarDataSources file symbol status and error lifecycle", () => 
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      dispose();
+    }
+  });
+});
+
+describe("useCrossbarDataSources coverage note", () => {
+  afterEach(() => {
+    vi.mocked(getLycaonClient).mockReturnValue(null);
+    vi.useRealTimers();
+  });
+
+  it("says that symbol search stopped once automatic retries end, until the next search", async () => {
+    vi.useFakeTimers();
+    const search = vi.fn<LycaonClient["search"]>(async () => ({
+      hits: [],
+      status: "partial",
+      exhaustive: false,
+      total_hits: 0,
+      count_relation: "lower_bound",
+      facets_exhaustive: false,
+      issues: [{ executor: "symbol", reason: "symbol_pending" }],
+    }));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({ search }));
+    let sources!: ReturnType<typeof useCrossbarDataSources>;
+    const dispose = createRoot((stop) => {
+      sources = useCrossbarDataSources({
+        open: () => true,
+        originProjectId: () => "proj-symbols",
+        originSessionId: () => "sess-1",
+        query: () => "ParseConfig",
+        mode: () => "symbols",
+        activeMode: () => "symbols",
+        matchPrefs: () => DEFAULT_SEARCH_MATCH_PREFS,
+      });
+      return stop;
+    });
+
+    try {
+      flush();
+      sources.scheduleSearch("ParseConfig");
+      await vi.advanceTimersByTimeAsync(350);
+      flush();
+      expect(sources.coverageNote()).toBe("Results may be incomplete. Still searching symbols…");
+
+      await vi.runAllTimersAsync();
+      flush();
+      const automatic = search.mock.calls.length;
+      expect(automatic).toBeGreaterThan(1);
+      expect(sources.coverageNote()).toBe(
+        "Results may be incomplete. Symbol search stopped after automatic retries.",
+      );
+
+      sources.scheduleSearch("ParseConfig");
+      flush();
+      expect(sources.coverageNote()).toBe("Results may be incomplete. Still searching symbols…");
+      await vi.advanceTimersByTimeAsync(350);
+      expect(search).toHaveBeenCalledTimes(automatic + 1);
+    } finally {
       dispose();
     }
   });

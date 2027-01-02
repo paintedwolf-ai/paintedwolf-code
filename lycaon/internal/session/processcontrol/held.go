@@ -16,12 +16,19 @@ import (
 
 // HandleHeldCallSettled wakes a wait subscribed to a held call that settled.
 func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
-	if m == nil || m.Held == nil {
+	if m.handleHeldCallSettled(context.Background(), sessionID, handle) {
 		return
+	}
+	m.scheduleHeldReportRetry(sessionID, handle)
+}
+
+func (m *Service) handleHeldCallSettled(ctx context.Context, sessionID, handle string) bool {
+	if m == nil || m.Held == nil {
+		return true
 	}
 	status, err := m.Held.Status(sessionID, handle)
 	if err != nil || status.Settled == nil {
-		return
+		return true
 	}
 	digest := fmt.Sprintf("handle=%s tool=%s mode=held outcome=%s elapsed=%s",
 		status.Handle, status.Tool, status.Settled.Outcome, status.Elapsed.Round(time.Millisecond))
@@ -36,14 +43,15 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	if _, err := m.recordReport(context.Background(), sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
-		return
+	if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
+		return false
 	}
+	m.Held.MarkReported(sessionID, handle)
 	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
 	if m.watches != nil {
-		_, _ = m.watches.RecordProcessDone(context.Background(), sessionID, fact)
+		_, _ = m.watches.RecordProcessDone(ctx, sessionID, fact)
 	}
-	awaitstore.EmitPhaseRecord(context.Background(), awaitstore.PhaseRecord{
+	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:  sessionID,
 		Handle:     strings.TrimSpace(handle),
 		Tool:       status.Tool,
@@ -51,7 +59,43 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:    string(status.Settled.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(context.Background(), sessionID, handle, anchor.ProcessFinished, env)
+	m.nudgeProcessWait(ctx, sessionID, handle, anchor.ProcessFinished, env)
+	return true
+}
+
+func (m *Service) scheduleHeldReportRetry(sessionID, handle string) {
+	if m == nil || m.Held == nil {
+		return
+	}
+	key := sessionID + "\x00" + strings.TrimSpace(handle)
+	m.heldRetryMu.Lock()
+	if m.heldRetries == nil {
+		m.heldRetries = make(map[string]struct{})
+	}
+	if _, exists := m.heldRetries[key]; exists {
+		m.heldRetryMu.Unlock()
+		return
+	}
+	m.heldRetries[key] = struct{}{}
+	m.heldRetryMu.Unlock()
+
+	go func() {
+		defer func() {
+			m.heldRetryMu.Lock()
+			delete(m.heldRetries, key)
+			m.heldRetryMu.Unlock()
+		}()
+		delay := 10 * time.Millisecond
+		for {
+			time.Sleep(delay)
+			if m.handleHeldCallSettled(context.Background(), sessionID, handle) {
+				return
+			}
+			if delay < time.Second {
+				delay = min(delay*2, time.Second)
+			}
+		}
+	}()
 }
 
 // HandleState answers for a background handle of either kind.
@@ -103,7 +147,38 @@ func (m *Service) HandlesRunning(sessionID string, handles []string) bool {
 			return true
 		}
 	}
+	for _, h := range deliverableFinishedHeldHandles(m.Held, sessionID, handles) {
+		if _, published := m.Report(sessionID, h); !published {
+			return true
+		}
+	}
 	return false
+}
+
+func deliverableFinishedHeldHandles(reg *heldcall.Registry, sessionID string, handles []string) []string {
+	if reg == nil {
+		return nil
+	}
+	var filter map[string]struct{}
+	if len(handles) > 0 {
+		filter = make(map[string]struct{}, len(handles))
+		for _, handle := range handles {
+			filter[handle] = struct{}{}
+		}
+	}
+	var finished []string
+	for _, item := range reg.List(sessionID) {
+		if item.Running {
+			continue
+		}
+		if filter != nil {
+			if _, ok := filter[item.ProcessID]; !ok {
+				continue
+			}
+		}
+		finished = append(finished, item.ProcessID)
+	}
+	return finished
 }
 
 // heldCallOutput describes a held call for a client that asks for its output.

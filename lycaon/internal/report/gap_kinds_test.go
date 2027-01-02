@@ -1,9 +1,13 @@
 package report
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// Every declared gap kind lowers completeness, and is listed, by its effect;
-// an undeclared kind leaves the report incomplete.
+// Every host-produced gap kind is registered, lowers completeness by its
+// declared effect, and renders an explanation; an undeclared kind still leaves
+// the report incomplete.
 func TestEveryGapKindFollowsItsDeclaredEffect(t *testing.T) {
 	want := map[gapEffect]string{
 		gapLeavesIncomplete: CompletenessIncomplete,
@@ -11,26 +15,65 @@ func TestEveryGapKindFollowsItsDeclaredEffect(t *testing.T) {
 		gapLeavesMostly:     CompletenessMostly,
 		gapDisclosedOnly:    CompletenessComplete,
 	}
-	seen := map[string]bool{}
-	for _, spec := range append(gapKinds, gapKindSpec{Kind: "undeclared", Effect: gapLeavesIncomplete}) {
-		if seen[spec.Kind] {
+	hostProduced := []string{
+		GapInventoryUnaccounted,
+		GapCoverageUnreviewed,
+		GapClaimsOpen,
+		GapLegsUnfinished,
+		GapScansFailed,
+		GapLegsPartial,
+		GapWorkersPartial,
+		GapScansMoved,
+		GapScansStanding,
+	}
+
+	declared := map[string]bool{}
+	for _, spec := range gapKinds {
+		if declared[spec.Kind] {
 			t.Fatalf("gap kind %s is declared twice", spec.Kind)
 		}
-		seen[spec.Kind] = true
+		declared[spec.Kind] = true
+	}
+	for _, kind := range hostProduced {
+		if !declared[kind] {
+			t.Fatalf("host-produced gap kind %s is missing from gapKinds", kind)
+		}
+	}
+
+	for _, spec := range append(gapKinds, gapKindSpec{Kind: "undeclared", Effect: gapLeavesIncomplete}) {
 		gap := ReportGap{Kind: spec.Kind, Count: 1, Of: 2, Names: []string{"area"}, Detail: 1, DetailFiles: 1}
-		if got := (ReportInput{Gaps: []ReportGap{gap}}).Completeness(); got != want[spec.Effect] {
+		input := ReportInput{Gaps: []ReportGap{gap}}
+		if got := input.Completeness(); got != want[spec.Effect] {
 			t.Errorf("%s completeness = %s, want %s", spec.Kind, got, want[spec.Effect])
 		}
-		if got := (ReportInput{Gaps: []ReportGap{{Kind: spec.Kind}}}).Completeness(); got != CompletenessComplete {
+		zeroInput := ReportInput{Gaps: []ReportGap{{Kind: spec.Kind}}}
+		if got := zeroInput.Completeness(); got != CompletenessComplete {
 			t.Errorf("%s with no count completeness = %s", spec.Kind, got)
 		}
-		input := ReportInput{Gaps: []ReportGap{gap}}
-		disclosed := len(scannerLimitItems(input)) > 0
-		if disclosed != (spec.Effect == gapDisclosedOnly) {
-			t.Errorf("%s scanner limit listed = %v", spec.Kind, disclosed)
+		if len(notCoveredItems(zeroInput)) != 0 || len(scannerLimitItems(zeroInput)) != 0 {
+			t.Errorf("%s with no count rendered unexpected gap items", spec.Kind)
 		}
-		if spec.Effect == gapDisclosedOnly && len(notCoveredItems(input)) > 0 {
-			t.Errorf("%s is a disclosed limit but was listed as not covered", spec.Kind)
+		limits := scannerLimitItems(input)
+		notCovered := notCoveredItems(input)
+		if spec.Effect == gapDisclosedOnly {
+			if len(limits) != 1 || strings.TrimSpace(limits[0]) == "" {
+				t.Errorf("%s scanner limit items = %v, want 1 non-empty item", spec.Kind, limits)
+			}
+			if len(notCovered) != 0 {
+				t.Errorf("%s is a disclosed limit but was listed as not covered: %v", spec.Kind, notCovered)
+			}
+			continue
+		}
+		if len(limits) != 0 {
+			t.Errorf("%s unexpectedly listed as scanner limit: %v", spec.Kind, limits)
+		}
+		if declared[spec.Kind] {
+			if len(notCovered) != 1 || strings.TrimSpace(notCovered[0]) == "" {
+				t.Errorf("%s not-covered items = %v, want 1 non-empty explanation", spec.Kind, notCovered)
+			}
+			if reason := completenessReason(input, input.Completeness()); strings.TrimSpace(reason) == "" {
+				t.Errorf("%s produced empty completeness reason", spec.Kind)
+			}
 		}
 	}
 }

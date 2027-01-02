@@ -10,7 +10,7 @@ const assessment: ProjectRemovalAssessment = {project_id:"p", assessment_token:"
 const result: ProjectRemovalResult = {operation_id:"op",project_id:"p",project_state:"deleted",cleanup_state:"removed",extensions:["acme/one"],reason:"",failure_code:"",documents:0,sessions:0,workers:0,overlays:0};
 function setup() {
   let id = 0;
-  const client = {assessProjectRemoval:vi.fn(async(_id: string)=>assessment),createProjectRemoval:vi.fn(async(_id: string, _request: ProjectRemovalRequest)=>result),getProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),listProjectBackgroundProcesses:vi.fn(async(_id: string)=>({processes:[] as ProjectBackgroundProcess[],revision:1}))};
+  const client = {assessProjectRemoval:vi.fn(async(_id: string)=>assessment),createProjectRemoval:vi.fn(async(_id: string, _request: ProjectRemovalRequest)=>result),getProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),cancelProjectRemoval:vi.fn(async(_id: string, _operationId: string)=>result),listProjectBackgroundProcesses:vi.fn(async(_id: string)=>({processes:[] as ProjectBackgroundProcess[],revision:1}))};
   const confirm = vi.fn(async(_request: import("../../platform/interaction/confirm-dialog.ts").ConfirmDestructiveRequest)=>true);
   const review = vi.fn(async (_assessment: ProjectRemovalAssessment | null): Promise<string[] | null> => ["acme/one"]);
   const prepare = vi.fn(async()=>{});
@@ -62,6 +62,14 @@ describe("project removal controller",()=>{
     expect(f.review).not.toHaveBeenCalled();
     expect(f.client.createProjectRemoval).toHaveBeenCalledWith("p", expect.objectContaining({ remove_extensions: [] }));
   });
+  it("still reviews confirmed bulk deletion when running commands could not be read", async () => {
+    const f = setup();
+    f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, extensions: [], background_processes_state: "unknown" });
+    f.review.mockResolvedValueOnce(null);
+    await f.remove("p", { confirmed: true });
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.client.createProjectRemoval).not.toHaveBeenCalled();
+  });
   it("still reviews confirmed bulk deletion when extensions are present", async () => {
     const f = setup();
     f.review.mockResolvedValueOnce(["acme/one"]);
@@ -80,8 +88,8 @@ describe("project removal controller",()=>{
     await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();expect(f.retire).not.toHaveBeenCalled();
   });
   it("records a distinct explicitly forced request",async()=>{
-    const f=setup();f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1}).mockResolvedValueOnce(result);
-    await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p",expect.objectContaining({force:true,operation_id:"op-2"}));
+    const f=setup();f.client.createProjectRemoval.mockResolvedValueOnce({...result,project_state:"retained",cleanup_state:"retained",failure_code:"root_busy",workers:1,dependents_digest:"digest-workers-1"}).mockResolvedValueOnce(result);
+    await f.remove("p");expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith("p",expect.objectContaining({force:true,dependents_digest:"digest-workers-1",operation_id:"op-2"}));
   });
   it("reads a recorded result after the mutation response is lost",async()=>{
     const f=setup();f.client.createProjectRemoval.mockRejectedValueOnce(new Error("offline"));await f.remove("p");
@@ -122,10 +130,6 @@ describe("project removal controller",()=>{
       ports: ["127.0.0.1:5173"],
     };
     f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, background_processes: [bg1] });
-    f.client.listProjectBackgroundProcesses
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 1 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 })
-      .mockResolvedValueOnce({ processes: [bg1, bg2], revision: 2 });
     f.review.mockResolvedValue(["acme/one"]);
     f.client.createProjectRemoval
       .mockResolvedValueOnce({
@@ -133,20 +137,201 @@ describe("project removal controller",()=>{
         project_state: "retained",
         cleanup_state: "retained",
         failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
         background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
       })
       .mockResolvedValueOnce(result);
     await f.remove("p");
-    expect(f.review).toHaveBeenCalledTimes(2);
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain(
+      "python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1",
+    );
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain(
+      "npm run dev (127.0.0.1:5173) — Chat 1",
+    );
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1", operation_id: "op-2" }),
+    );
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      3,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1-bg2", operation_id: "op-3" }),
+    );
+  });
+
+  it("re-prompts with the updated running set after the first forced attempt and sends no further force when declined", async () => {
+    const f = setup();
+    const bg1 = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s1",
+      session_archived: false,
+      command: "python3 -m http.server 8000",
+      working_dir: "/tmp/p",
+      started_at: "2026-04-20T00:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    const bg2 = {
+      ...bg1,
+      process_id: "bg_2",
+      command: "npm run dev",
+      ports: ["127.0.0.1:5173"],
+    };
+    f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, background_processes: [bg1] });
+    f.review.mockResolvedValue(["acme/one"]);
+    f.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
+      });
+
+    await f.remove("p");
+
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain("python3 -m http.server 8000");
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("npm run dev");
+    expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(2);
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1" }),
+    );
+  });
+
+  it("fails closed without forcing deletion when root_busy omits dependents_digest", async () => {
+    const f = setup();
+    f.client.createProjectRemoval.mockResolvedValueOnce({
+      ...result,
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "root_busy",
+      workers: 1,
+    });
+    await f.remove("p");
+    expect(f.confirm).toHaveBeenCalledOnce();
+    expect(f.client.createProjectRemoval).toHaveBeenCalledOnce();
+    expect(f.retire).not.toHaveBeenCalled();
+  });
+
+  it("completes deletion after failed assessment with a stable running command and shows it on re-review", async () => {
+    const f = setup();
+    const bg1: ProjectBackgroundProcess = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s-1",
+      session_title: "Chat 1",
+      session_archived: false,
+      command: "python3 -m http.server 8000",
+      working_dir: ".",
+      started_at: "2026-10-30T12:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce(result);
+    f.review.mockResolvedValueOnce([]);
+    await f.remove("p");
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.review).toHaveBeenCalledTimes(1);
+    expect(f.review).toHaveBeenNthCalledWith(1, null, "p");
     expect(f.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
         message: expect.stringContaining("python3 -m http.server 8000 (127.0.0.1:8000) — Chat 1"),
       }),
     );
-    expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith(
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      2,
       "p",
-      expect.objectContaining({ force: true }),
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1" }),
     );
+    expect(f.retire).toHaveBeenCalledWith("p");
+  });
+
+  it("re-reviews updated running commands after failed assessment when the running set changes", async () => {
+    const f = setup();
+    const bg1: ProjectBackgroundProcess = {
+      process_id: "bg_1",
+      project_id: "p",
+      session_id: "s-1",
+      session_title: "Chat 1",
+      session_archived: false,
+      command: "python3 -m http.server 8000",
+      working_dir: ".",
+      started_at: "2026-10-30T12:00:00Z",
+      running: true,
+      ports: ["127.0.0.1:8000"],
+    };
+    const bg2: ProjectBackgroundProcess = {
+      ...bg1,
+      process_id: "bg_2",
+      command: "npm run dev",
+      ports: ["127.0.0.1:5173"],
+    };
+    f.client.assessProjectRemoval.mockRejectedValueOnce(new Error("assessment failed"));
+    f.client.createProjectRemoval
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1],
+        dependents_digest: "digest-bg1",
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        project_state: "retained",
+        cleanup_state: "retained",
+        failure_code: "root_busy",
+        background_processes: [bg1, bg2],
+        dependents_digest: "digest-bg1-bg2",
+      })
+      .mockResolvedValueOnce(result);
+    f.review.mockResolvedValueOnce([]);
+    await f.remove("p");
+    expect(f.client.listProjectBackgroundProcesses).not.toHaveBeenCalled();
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+    expect(f.confirm.mock.calls[0]?.[0]?.message).toContain("python3 -m http.server 8000");
+    expect(f.confirm.mock.calls[1]?.[0]?.message).toContain("npm run dev");
+    expect(f.client.createProjectRemoval).toHaveBeenNthCalledWith(
+      3,
+      "p",
+      expect.objectContaining({ force: true, dependents_digest: "digest-bg1-bg2" }),
+    );
+    expect(f.retire).toHaveBeenCalledWith("p");
   });
 });
 
@@ -225,4 +410,125 @@ it("bounds initial status recovery and preserves the exact request for retry", a
   await f.remove("p");
   expect(f.client.createProjectRemoval.mock.calls[0]).toEqual(f.client.createProjectRemoval.mock.calls[1]);
   expect(f.retire).toHaveBeenCalledOnce();
+});
+
+it("does not re-display stale assessed commands when a root_busy answer lists no commands", async () => {
+  const f = setup();
+  const assessedBg: ProjectBackgroundProcess = {
+    process_id: "bg_stale",
+    project_id: "p",
+    session_id: "s-1",
+    session_title: "Chat 1",
+    session_archived: false,
+    command: "python3 -m http.server 9999",
+    working_dir: ".",
+    started_at: "2026-10-30T12:00:00Z",
+    running: true,
+    ports: ["127.0.0.1:9999"],
+  };
+  f.client.assessProjectRemoval.mockResolvedValueOnce({
+    ...assessment,
+    background_processes: [assessedBg],
+  });
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({
+      ...result,
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "root_busy",
+      workers: 1,
+      dependents_digest: "digest-no-bg",
+    })
+    .mockResolvedValueOnce(result);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledOnce();
+  expect(f.confirm.mock.calls[0]?.[0]?.message).not.toContain("python3 -m http.server 9999");
+  expect(f.confirm.mock.calls[0]?.[0]?.message).not.toContain("background command");
+  expect(f.client.createProjectRemoval).toHaveBeenLastCalledWith(
+    "p",
+    expect.objectContaining({ force: true, dependents_digest: "digest-no-bg" }),
+  );
+});
+
+it("names unsaved files and active chats with overflow summary in forced removal message", async () => {
+  const f = setup();
+  f.client.createProjectRemoval
+    .mockResolvedValueOnce({
+      ...result,
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "root_busy",
+      documents: 6,
+      sessions: 7,
+      dependents_digest: "digest-named",
+      document_paths: [
+        "src/a.ts",
+        "src/b.ts",
+        "src/c.ts",
+        "src/d.ts",
+        "src/e.ts",
+        "src/f.ts",
+      ],
+      session_titles: [
+        "Chat 1",
+        "Chat 2",
+        "Chat 3",
+        "Chat 4",
+        "Chat 5",
+        "Chat 6",
+        "Chat 7",
+      ],
+    })
+    .mockResolvedValueOnce(result);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledOnce();
+  const message = f.confirm.mock.calls[0]?.[0]?.message ?? "";
+  expect(message).toContain("src/a.ts");
+  expect(message).toContain("src/e.ts");
+  expect(message).not.toContain("src/f.ts");
+  expect(message).toContain("and 1 more");
+  expect(message).toContain("Chat 1");
+  expect(message).toContain("Chat 5");
+  expect(message).not.toContain("Chat 6");
+  expect(message).toContain("and 2 more");
+});
+
+it("explains wait when busy with empty dependents list and lets user cancel", async () => {
+  const f = setup();
+  f.client.createProjectRemoval.mockResolvedValueOnce({
+    ...result,
+    project_state: "retained",
+    cleanup_state: "retained",
+    failure_code: "root_busy",
+    documents: 0,
+    sessions: 0,
+    workers: 0,
+    overlays: 0,
+    dependents_digest: "digest-empty",
+  });
+  f.confirm.mockResolvedValueOnce(false);
+  await f.remove("p");
+  expect(f.confirm).toHaveBeenCalledOnce();
+  const confirmReq = f.confirm.mock.calls[0]?.[0];
+  expect(confirmReq?.message).not.toContain("will be discarded or stopped");
+  expect(confirmReq?.message).toContain("wait");
+  expect(f.client.createProjectRemoval).toHaveBeenCalledTimes(1);
+});
+
+it("does not report the project as removed when managed files are pending on a retained project", async () => {
+  const f = setup();
+  f.client.createProjectRemoval.mockResolvedValueOnce({
+    ...result,
+    project_state: "retained",
+    cleanup_state: "retained",
+    managed_files_state: "pending",
+    reason: "Could not remove project record.",
+  });
+  await f.remove("p");
+  expect(f.retire).not.toHaveBeenCalled();
+  expect(f.notify).toHaveBeenCalledOnce();
+  const notice = f.notify.mock.calls[0]?.[0];
+  expect(notice?.severity).toBe("error");
+  expect(notice?.message).not.toContain("The project was removed");
+  expect(notice?.message).toContain("Could not remove project record.");
 });

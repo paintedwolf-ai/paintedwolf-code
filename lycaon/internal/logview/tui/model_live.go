@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"sort"
-
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -32,27 +30,17 @@ func (m modelLive) enterLive() {
 	m.liveList.SetShowHelp(false)
 	m.liveList.SetShowStatusBar(false)
 	m.liveList.DisableQuitKeybindings()
+	// Only events recorded from now on stream, like tail -f.
+	m.liveFollow = logview.NewLiveFollow()
 	m.liveDir = ""
-	m.attachLive()
+	if capt := m.liveFollow.Capture(); capt != nil {
+		m.liveDir = capt.Dir
+	}
 }
 
 func (m modelLive) exitLive() {
 	m.follow = false
 	m.nav().pop()
-}
-
-// attachLive (re)points the feed at the newest capture, starting its tailers at the
-// end so only new events stream — like tail -f.
-func (m modelLive) attachLive() {
-	newest, err := logview.NewestCapture()
-	if err != nil {
-		m.liveCapt = nil
-		m.liveTailSess = nil
-		return
-	}
-	m.liveCapt = newest
-	m.liveDir = newest.Dir
-	m.liveEngine, m.liveTailLLM, m.liveTailSess = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
 }
 
 // liveFollowing reports whether the feed is live (auto-scrolling), as opposed to
@@ -63,23 +51,18 @@ func (m modelLive) liveFollowing() bool { return !m.livePaused }
 // rotated, and keeps the selection pinned to the newest event unless paused — so you
 // can drill in and return to a still-live feed.
 func (m modelLive) poll() {
-	if newest, err := logview.NewestCapture(); err == nil && newest.Dir != m.liveDir {
-		m.attachLive()
-	}
-	if m.liveTailSess == nil {
+	if m.liveFollow == nil {
 		return
 	}
-	var events []logview.Event
-	if recs, err := m.liveTailSess.Poll(); err == nil {
-		events = append(events, m.liveEngine.SessionEvents(recs)...)
+	if m.liveFollow.Refresh() {
+		m.liveDir = m.liveFollow.Capture().Dir
+		m.liveEvents = nil
+		m.liveList.SetItems(nil)
 	}
-	if recs, err := m.liveTailLLM.Poll(); err == nil {
-		events = append(events, m.liveEngine.LLMEvents(recs)...)
-	}
+	events := m.liveFollow.Poll()
 	if len(events) == 0 {
 		return
 	}
-	sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
 
 	// Follow the newest event only when not paused AND the cursor is already at the
 	// bottom — so browsing back through a live feed isn't yanked to the end, and
@@ -135,8 +118,8 @@ func (m modelLive) openLiveEvent() {
 	if !ok || it.idx >= len(m.liveEvents) {
 		return
 	}
-	if m.liveCapt != nil {
-		if err := m.openCapture(m.liveCapt); err != nil {
+	if capt := m.liveFollow.Capture(); capt != nil {
+		if err := m.openCapture(capt); err != nil {
 			return
 		}
 	}

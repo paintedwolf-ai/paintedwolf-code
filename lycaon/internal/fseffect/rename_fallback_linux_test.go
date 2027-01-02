@@ -114,7 +114,7 @@ func TestConditionalRemoveWithoutExclusiveRename(t *testing.T) {
 						return nil
 					}
 				}
-				err := Remove(req)
+				_, err := Remove(req)
 				if kind == "file" && !checked {
 					t.Fatalf("file was not checked: %v", err)
 				}

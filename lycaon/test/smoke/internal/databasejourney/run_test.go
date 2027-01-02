@@ -76,19 +76,19 @@ sidecar = start_managed_sidecar(
     [sys.executable, "-c",
      "import json, os, subprocess, sys, time\n"
      "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
-     "with open(sys.argv[1], 'w') as f:\n"
+     "with open(sys.argv[1] + '.tmp', 'w') as f:\n"
      "    json.dump({'script': int(sys.argv[2]), 'sidecar': os.getpid(), 'descendant': child.pid}, f)\n"
+     "os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
      "time.sleep(300)\n",
-     sys.argv[2] + ".tmp", str(os.getpid())],
+     sys.argv[2], str(os.getpid())],
     cwd=os.getcwd(),
     env=dict(os.environ),
     log_path=sys.argv[3],
 )
-while not os.path.exists(sys.argv[2] + ".tmp"):
+while not os.path.exists(sys.argv[2]):
     if sidecar.poll() is not None:
         raise RuntimeError(f"sidecar exited early: {sidecar.returncode}")
     time.sleep(0.02)
-os.replace(sys.argv[2] + ".tmp", sys.argv[2])
 try:
     time.sleep(300)
 finally:
@@ -664,4 +664,56 @@ func TestFailedStartupSignalingRetainsCustodyUntilLaterCleanup(t *testing.T) {
 		t.Fatalf("retained sidecar survived killAll: %v", err)
 	}
 	assertReparentedDescendantGone(t, descendantInc, "retained descendant after failed startup signaling")
+}
+
+// A journey waits on the stream Den reads. A stream that ends early must fail
+// the wait with its reason, and events sent before the end must still count.
+func TestDenFeedWaitEndsWithTheStream(t *testing.T) {
+	smokeDir := filepath.Join(configlayout.FindModuleRoot(), "test", "smoke", "testdata", "database")
+	scriptPath := filepath.Join(t.TempDir(), "probe.py")
+	probe := `import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+from journey_cases import DenFeed, await_state
+
+PROJECT = {"id": "p1", "is_draft": True, "roots": [], "promotion": {"phase": "queued"}}
+
+class Host(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        line = json.dumps({"topic": "project", "data": {"project": PROJECT}})
+        self.wfile.write(f"data: {line}\n\n".encode())
+        if "p2" in self.path:
+            self.wfile.write(b"data: {broken\n\n")
+
+    def log_message(self, *_):
+        pass
+
+host = HTTPServer(("127.0.0.1", 0), Host)
+Thread(target=host.serve_forever, daemon=True).start()
+client = SimpleNamespace(base_url=f"http://127.0.0.1:{host.server_port}", token="t")
+
+feed = DenFeed(client, "p1")
+feed.thread.join()
+states = await_state(feed.projects, lambda seen: seen, "first state", feed.ended)
+assert states == [(True, "queued", None, ())], states
+for project, reason in (("p1", "closed the stream"), ("p2", "JSONDecodeError")):
+    feed = DenFeed(client, project)
+    try:
+        await_state(feed.projects, lambda seen: len(seen) > 1, "second state", feed.ended)
+    except AssertionError as error:
+        assert "second state" in str(error) and reason in str(error), error
+    else:
+        raise SystemExit("the wait succeeded without its state")
+`
+	testutil.FailErr(t, "write probe script", os.WriteFile(scriptPath, []byte(probe), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "python3", "-B", scriptPath, smokeDir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("den feed probe: %v (deadlock guard: %v)\n%s", err, ctx.Err(), out)
+	}
 }

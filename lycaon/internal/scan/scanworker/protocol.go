@@ -62,7 +62,7 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer) error {
 		if err := decoder.Decode(&req); err != nil {
 			return fmt.Errorf("decode scan worker request: %w", err)
 		}
-		key := string(req.FingerprintKey) + "\x00" + strings.TrimSpace(req.Impl) + "\x00" + strings.TrimSpace(req.ID) + "\x00" + strconv.Itoa(req.Jobs)
+		key := workerEngineKey(req)
 		worker, ok := engines[key]
 		if !ok {
 			worker, err = scanner(req)
@@ -118,6 +118,14 @@ func writeResponse(output io.Writer, response Response) error {
 		return fmt.Errorf("write scan worker response: %w", err)
 	}
 	return nil
+}
+
+func workerEngineKey(req Request) string {
+	return string(req.FingerprintKey) + "\x00" +
+		strings.TrimSpace(req.Impl) + "\x00" +
+		strings.TrimSpace(req.ID) + "\x00" +
+		strconv.Itoa(req.Jobs) + "\x00" +
+		strings.TrimSpace(req.AdvisoryDatabase)
 }
 
 func scanner(req Request) (scan.CodeScanner, error) {

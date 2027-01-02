@@ -255,9 +255,12 @@ export function companionPref(): ContextNavItemId | null {
   return resolveStoredCompanion(currentPreferences());
 }
 
-/** Host width for action and drag clamps. */
+/**
+ * Host width in whole pixels, rounded down: a host of 900.5 px is still in the `max-900`
+ * band, so what counts as on screen must be decided as if it were 900 px wide.
+ */
 export function setSplitHostWidth(px: number): void {
-  const next = Number.isFinite(px) ? Math.max(0, Math.round(px)) : 0;
+  const next = Number.isFinite(px) ? Math.max(0, Math.floor(px)) : 0;
   setSplitHostWidthSignal(next);
 }
 

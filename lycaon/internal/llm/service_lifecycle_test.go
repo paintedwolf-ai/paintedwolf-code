@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelfeed"
@@ -264,4 +265,28 @@ func startServiceWithFeed(t *testing.T, local *nativegen.Availability, policy Ut
 		}
 	}
 	return svc
+}
+
+func TestServiceCloseReturnsContextErrorWhenCacheRefreshDoesNotFinish(t *testing.T) {
+	feedCanceled := false
+
+	// cacheRefreshDone is intentionally never closed to simulate a stuck refresh loop;
+	// modelFeedRefreshDone is nil so only the cache-refresh wait can return ctx.Err().
+	stuckRefreshDone := make(chan struct{})
+	svc := &Service{
+		CacheRefresh:           cacherefresh.NewManager(nil, cacherefresh.Hooks{}),
+		cacheRefreshDone:       stuckRefreshDone,
+		modelFeedRefreshCancel: func() { feedCanceled = true },
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := svc.Close(ctx)
+	if !feedCanceled {
+		t.Fatal("Close must still stop model feed refresh even when cache refresh times out")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Close error = %v, want context.Canceled when cache refresh did not finish", err)
+	}
 }

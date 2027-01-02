@@ -169,7 +169,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			code, reason = "", "partial"
 		}
 		var limit *hardening.Limit
-		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
+		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
 			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
 		reply = workspaceReply{Error: reason, Code: code}
@@ -177,9 +177,12 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	}
 	data, fits := reply.encode(s.replyLimit())
 	if !fits {
-		s.usage.Refused++
+		if !isError {
+			s.usage.Refused++
+		}
+		refusal, _ := workspaceReply{Error: s.replyLimitText()}.encode(workspaceResponse)
 		_ = s.closeReader()
-		return []byte(`{"error":"limit"}`), nil, true
+		return refusal, nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data))/1024 + uint64(reply.page.count),
@@ -344,6 +347,14 @@ func (c *workspaceCursor) nextRow() ([]byte, error) {
 
 func (s *workspaceSession) replyLimit() int {
 	return min(workspaceResponse, workspaceTotal-s.usage.Bytes)
+}
+
+// replyLimitText names the limit that replyLimit applies now.
+func (s *workspaceSession) replyLimitText() string {
+	if s.replyLimit() < workspaceResponse {
+		return pythoncatalog.DatabaseReplyLimit(workspaceTotal, true)
+	}
+	return pythoncatalog.DatabaseReplyLimit(workspaceResponse, false)
 }
 
 func (s *workspaceSession) fetch(count uint8) (workspaceReply, *shell.Cursor, error) {

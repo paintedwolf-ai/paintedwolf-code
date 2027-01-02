@@ -47,7 +47,7 @@ func TestGoleakThroughTestutil(t *testing.T) {
 				if name == "shared helper outside the guard" {
 					file = "internal/testutil/helper.go"
 				}
-				invariantstest.ExpectSite(t, result.Violations, file, 5, file)
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 5, 22, invariants.ID{Call: "check", Finding: "violation", Key: file})
 			}
 		})
 	}
@@ -121,7 +121,7 @@ func (l *Admission) loopDeps() int { l.depsMu.RLock(); defer l.depsMu.RUnlock();
 func (l *Admission) probe() int { return l.$ }
 `, "deps", "loopDeps()", 9, nil,
 	}
-	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
+	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":(*Admission).probe")
 }
 
 const changeTokenAPI = "package sourcesnapshot\nfunc ChangeToken() string { return \"\" }\n"
@@ -445,7 +445,7 @@ func TestPongoCeilingCatchesEachRoute(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), fixture)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.path != "" && tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/pongoplain/sets.go", 4, "internal/pongoplain/sets.go:f:NewSet")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/pongoplain/sets.go", 4, 31, invariants.ID{Call: "check", Finding: "violation", Key: "internal/pongoplain/sets.go:f:NewSet"})
 			}
 		})
 	}
@@ -600,7 +600,7 @@ func TestAnActionNamesItsProjectWithTheFolder(t *testing.T) {
 				result := invariants.Evaluate(invariantstest.Fixture(t, place.files), rule)
 				if want == invariantstest.Violates {
 					invariantstest.Expect(t, result, want, 1)
-					invariantstest.ExpectSite(t, result.Violations, place.file, place.line, place.file+":<package>")
+					invariantstest.ExpectSite(t, result.Violations, "lycaon/"+place.file, place.line, 13, invariants.ID{Call: "check", Finding: "violation", Key: place.file + ":<package>"})
 					return
 				}
 				invariantstest.Expect(t, result, want, 0)
@@ -716,7 +716,7 @@ func TestProducerConsumersConstantPurpose(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, tc.want, tc.wantCount)
 			if tc.wantCount == 1 {
-				invariantstest.ExpectSite(t, result.Violations, "internal/caller/use.go", 6, "internal/caller/use.go:<package>")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/caller/use.go", 6, 9, invariants.ID{Call: "check", Finding: "violation", Key: "internal/caller/use.go:<package>"})
 			}
 		})
 	}
@@ -742,7 +742,7 @@ func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
 	})
 	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/survey/find.go", 5, "internal/tools/native/survey/find.go:find")
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/tools/native/survey/find.go", 5, 23, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/survey/find.go:find"})
 }
 
 func TestExtensionHandlersSubmitOneIntent(t *testing.T) {
@@ -928,7 +928,15 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 				tc.rule, tc.file, strings.Replace(tc.files[path], tc.bad, "$", 1),
 				tc.bad, tc.good, tc.line, tc.files,
 			}
-			row.checkKey(t, forbiddencalls.Family, tc.file+":"+tc.fn)
+			id := invariants.ID{Call: "calls_to", Finding: "value_use", Key: tc.file + ":" + tc.fn}
+			switch tc.name {
+			case "pongo2.FromString value use",
+				"production os.Getenv PW_REQUIRE_NATIVE_QUAL",
+				"a test decides alone whether Python is required",
+				"exec.HostLaunch non-constant subject outside forwarder":
+				id = invariants.ID{Call: "check", Finding: "violation", Key: tc.file + ":" + tc.fn}
+			}
+			row.checkID(t, forbiddencalls.Family, id)
 		})
 	}
 }

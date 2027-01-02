@@ -283,8 +283,8 @@ func refuseRecordedUpgradeDamage(ctx context.Context, reader *sql.DB) error {
 		return err
 	}
 	if value != "" && value != "integrity audit pending" {
-		version, _ := ReadUserVersion(ctx, reader)
-		return storeIncompatible(RecoveryReasonIntegrityFailed, version, value)
+		version, detail := readVersionForIncompatible(ctx, reader, value)
+		return storeIncompatible(RecoveryReasonIntegrityFailed, version, detail)
 	}
 	return nil
 }

@@ -3,17 +3,20 @@ package projectsource
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/desktoptrash"
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -39,7 +42,7 @@ func TestRetainedTrashRecoverySurvivesEmptyTrashAndRestart(t *testing.T) {
 	req := SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "folder", Recursive: true}
 	testutil.FailErr(t, "trash folder", legacyTrash(t, service, id, p, req))
 	testutil.FailErr(t, "empty test trash", os.RemoveAll(trash))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	installTestTrash(t, restarted)
 	testutil.FailErr(t, "replay committed delete", restarted.Delete(t.Context(), id, p, req))
 	undoHistoryHead(t, restarted, p, id)
@@ -147,7 +150,7 @@ func TestTrashFailureIsNotRetriedAtStartup(t *testing.T) {
 	if err := service.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "file"}); !errors.Is(err, ErrSourceTrashFailed) {
 		t.Fatalf("delete error = %v", err)
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("startup retried a failed deletion")
 		return desktoptrash.Receipt{}, nil
@@ -181,7 +184,7 @@ func TestTrashRecoveryFinishesInterruptedNativeEffect(t *testing.T) {
 	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: SourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	testutil.FailErr(t, "persist intent", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "native effect before crash", service.Effects.applySourceDelete(t.Context(), row))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("completed native effect repeated")
 		return desktoptrash.Receipt{}, nil
@@ -239,7 +242,7 @@ func TestInterruptedPreparationReleasesUnclaimedRecovery(t *testing.T) {
 		Path:                      "file",
 	}
 	testutil.FailErr(t, "capture before interruption", service.recovery.captureRecovery(t.Context(), &plan, abs, testSourceOperationMemory(t)))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "startup", restarted.Recover(t.Context()))
 	testutil.FailErr(t, "background reclamation", service.settlement.recorder.(*sourceledger.Store).Retention.SweepBlobs(t.Context()))
 	var refs int
@@ -323,7 +326,7 @@ func TestTrashPreflightFailureWaitsForExplicitRetry(t *testing.T) {
 		t.Fatalf("missing selected file error = %v", err)
 	}
 	testutil.FailErr(t, "return selected file", os.Rename(abs+".held", abs))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	restarted.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("startup retried a failed preflight")
 		return desktoptrash.Receipt{}, nil
@@ -399,4 +402,56 @@ func legacyTrashContext(ctx context.Context, t *testing.T, service *SourceMutati
 	}
 	_, err = service.execute(ctx, id, p.SourceID(), digest, testSourceOperationMemory(t), func() (*sourceMutationPlan, error) { return &plan, nil })
 	return err
+}
+
+func TestNativeTrashLeftoverReturnsAppliedErrorOnDeleteAndRestore(t *testing.T) {
+	service, p, root, _ := sourceMutationFixture(t)
+	trash := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("keep"), 0o600))
+
+	deleteLeftoverPath := filepath.Join(root, ".pw-trash-remove-delete-leftover")
+	service.Effects.SetTrashMover(func(_ context.Context, path string) (desktoptrash.Receipt, error) {
+		receipt, err := testTrashRelocate(path, filepath.Join(trash, "file.txt"))
+		if err != nil {
+			return desktoptrash.Receipt{}, err
+		}
+		return receipt, fmt.Errorf("%w (%s): simulated cleanup failure", desktoptrash.ErrSubvolumeSourceCleanupIncomplete, deleteLeftoverPath)
+	})
+
+	id := uuid.NewString()
+	err := service.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "file.txt"})
+	var applied *sourceeffect.AppliedError
+	if !errors.As(err, &applied) {
+		t.Fatalf("Delete error = %v, want *sourceeffect.AppliedError", err)
+	}
+	if !errors.Is(err, desktoptrash.ErrSubvolumeSourceCleanupIncomplete) {
+		t.Fatalf("Delete error = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
+	}
+	if !strings.Contains(err.Error(), deleteLeftoverPath) {
+		t.Fatalf("Delete error %q does not name private path %q", err.Error(), deleteLeftoverPath)
+	}
+	if _, statErr := os.Lstat(filepath.Join(root, "file.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("deleted file still exists at original path: %v", statErr)
+	}
+
+	restoreLeftoverPath := filepath.Join(trash, ".pw-trash-remove-restore-leftover")
+	service.Effects.trashRestore = func(ctx context.Context, receipt desktoptrash.Receipt, destination fseffect.Location, relocate func(fseffect.Location, fseffect.Location, string) error) error {
+		if err := desktoptrash.RestoreWith(ctx, receipt, destination, relocate); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w (%s): simulated restore cleanup failure", desktoptrash.ErrSubvolumeSourceLeftover, restoreLeftoverPath)
+	}
+
+	_, err = service.Undo(t.Context(), uuid.NewString(), p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+	applied = nil
+	if !errors.As(err, &applied) {
+		t.Fatalf("Undo error = %v, want *sourceeffect.AppliedError", err)
+	}
+	if !errors.Is(err, desktoptrash.ErrSubvolumeSourceLeftover) {
+		t.Fatalf("Undo error = %v, want ErrSubvolumeSourceLeftover", err)
+	}
+	if !strings.Contains(err.Error(), restoreLeftoverPath) {
+		t.Fatalf("Undo error %q does not name private path %q", err.Error(), restoreLeftoverPath)
+	}
+	assertSourceHistoryFile(t, root, "file.txt", "keep")
 }

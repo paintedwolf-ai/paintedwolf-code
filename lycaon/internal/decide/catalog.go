@@ -2,6 +2,7 @@ package decide
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -104,6 +105,8 @@ type Catalog struct {
 // internal/coordinator/turnload read.
 const CatalogVersion = 3
 
+const maxCatalogDurationMS = math.MaxInt64 / int64(time.Millisecond)
+
 type engineRow struct {
 	ReferenceMS int `yaml:"reference_ms"`
 }
@@ -140,9 +143,13 @@ func ParseCatalog(data []byte) (Catalog, error) {
 	if file.Version != CatalogVersion {
 		faults = append(faults, fmt.Sprintf("version %d is not %d", file.Version, CatalogVersion))
 	}
-	engine := EngineRequirement{Reference: time.Duration(file.Engine.ReferenceMS) * time.Millisecond}
-	if engine.Reference <= 0 {
+	var engine EngineRequirement
+	if file.Engine.ReferenceMS <= 0 {
 		faults = append(faults, "engine.reference_ms must be positive")
+	} else if int64(file.Engine.ReferenceMS) > maxCatalogDurationMS {
+		faults = append(faults, "engine.reference_ms overflows duration")
+	} else {
+		engine = EngineRequirement{Reference: time.Duration(file.Engine.ReferenceMS) * time.Millisecond}
 	}
 	out := make(Policies, len(sites))
 	for name, row := range file.Rerank {
@@ -175,6 +182,8 @@ func (r policyRow) validate(name string) []string {
 	var faults []string
 	if r.DeadlineMS <= 0 {
 		faults = append(faults, "rerank."+name+".deadline_ms must be positive")
+	} else if int64(r.DeadlineMS) > maxCatalogDurationMS {
+		faults = append(faults, "rerank."+name+".deadline_ms overflows duration")
 	}
 	if r.MaxCandidates <= 0 {
 		faults = append(faults, "rerank."+name+".max_candidates must be positive")
@@ -182,8 +191,8 @@ func (r policyRow) validate(name string) []string {
 	if r.Chunk <= 0 || r.Chunk > r.MaxCandidates {
 		faults = append(faults, "rerank."+name+".chunk must be in (0, max_candidates]")
 	}
-	if r.Weight < 0 {
-		faults = append(faults, "rerank."+name+".weight must not be negative")
+	if math.IsNaN(r.Weight) || math.IsInf(r.Weight, 0) || r.Weight < 0 {
+		faults = append(faults, "rerank."+name+".weight must be finite and not negative")
 	}
 	return faults
 }

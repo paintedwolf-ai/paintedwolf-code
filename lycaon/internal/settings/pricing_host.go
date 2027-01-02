@@ -296,12 +296,16 @@ func (h *PricingHost) Response() wire.SettingsPricingResponse {
 	}
 }
 
+// ErrPricingHostClosed is returned when a refresh is requested after Close.
+var ErrPricingHostClosed = errors.New("pricing host closed")
+
 // RefreshSource fetches one feed outside the host lock when tracking is on.
 func (h *PricingHost) RefreshSource(ctx context.Context, id string) (wire.PricingSourceMeta, error) {
 	reg, regCtx, err := h.beginManualRefresh(ctx, id)
 	if err != nil {
 		return wire.PricingSourceMeta{}, err
 	}
+	defer h.refreshWg.Done()
 	fetchCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(regCtx, cancel)
 	_, err = reg.ForceRefresh(fetchCtx, id)
@@ -317,6 +321,9 @@ func (h *PricingHost) RefreshSource(ctx context.Context, id string) (wire.Pricin
 func (h *PricingHost) beginManualRefresh(ctx context.Context, id string) (*pricing.Registry, context.Context, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return nil, nil, ErrPricingHostClosed
+	}
 	if h.Store == nil {
 		return nil, nil, fmt.Errorf("pricing store not configured")
 	}
@@ -348,6 +355,7 @@ func (h *PricingHost) beginManualRefresh(ctx context.Context, id string) (*prici
 		return nil, nil, err
 	}
 	h.refreshing[id]++
+	h.refreshWg.Add(1)
 	return h.reg, h.regCtx, nil
 }
 

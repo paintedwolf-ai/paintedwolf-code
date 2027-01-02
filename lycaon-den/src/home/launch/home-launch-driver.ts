@@ -6,6 +6,7 @@ import { isApiErrorCodeHomePromptRefresh, isApiErrorCodeHomeReplacementRefresh }
 import type { HomeStart, PromptAttachmentPart, PromptReferencePart } from "../../api/types.ts";
 import { attachmentReceiptToPending, attachmentRejectCode, fileToComposerAttachment, isSendablePendingAttachment, mediaMimeFromPath, nativeProjectionMimeFromPath, rejectMessageForCode, type ComposerPendingAttachment } from "../../chat/composer/composer-attachments.ts";
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
+import { PromptReceiptMismatchError, sendPromptWithReceiptRetry } from "../../chat/send/prompt-receipt-retry.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
 import {
   boundChat,
@@ -28,7 +29,7 @@ import {
   waitForHomeSubmission,
 } from "./home-launches.ts";
 import { noteLaunchFailure } from "./home-launch-diagnostics.ts";
-import { ATTACHMENT_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, ATTACHMENT_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type LaunchDriverDeps = {
   /** The connected client, or null while the engine is unreachable. */
@@ -157,6 +158,7 @@ function promptInputKey(record: LaunchRecord): string {
 /** Network failures and gateway refusals that a repeat can fix. */
 function transient(error: unknown): boolean {
   if (error instanceof LycaonApiError) return error.retryable === true;
+  if (error instanceof PromptReceiptMismatchError) return false;
   return !(error instanceof DOMException && error.name === "AbortError");
 }
 
@@ -286,7 +288,7 @@ async function runLaunch(
       }
       const bound = record();
       if (!bound || !isCurrent()) return;
-      if (firstPromptAdmitted(bound)) return handoff(bound, deps, bound.proposedText);
+      if (firstPromptAdmitted(bound)) return handoff(bound, deps);
       const chat = boundChat(bound);
       if (!chat || reserved.session_status === SESSION_STATUS.ERROR) { await block({ code: "chat_failed" }); continue; }
       if (bound.proposedText !== undefined && bound.sendAttempted) {
@@ -332,20 +334,24 @@ async function runLaunch(
         if (!isCurrent()) return;
         applyHostState(launchId, known);
         const latest = record();
-        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps, latest.proposedText);
+        if (latest && firstPromptAdmitted(latest)) return handoff(latest, deps);
       }
       const ready = record();
       if (!isCurrent() || !ready || ready.intent !== "send" || !ready.firstPrompt) continue;
       updateLaunch(launchId, (r) => ({ ...r, sendAttempted: true }));
       const prompt = ready.firstPrompt;
       try {
-        await request((c) => c.sendPrompt(chat.sessionId, {
-          operation_id: ready.promptOperationId,
-          mode: ready.mode,
-          text: prompt.text,
-          ...(prompt.attachments.length ? { attachments: prompt.attachments as PromptAttachmentPart[] } : {}),
-          ...(prompt.references.length ? { references: prompt.references as PromptReferencePart[] } : {}),
-        }));
+        await request((c) => sendPromptWithReceiptRetry(
+          () => c.sendPrompt(chat.sessionId, {
+            operation_id: ready.promptOperationId,
+            mode: ready.mode,
+            text: prompt.text,
+            ...(prompt.attachments.length ? { attachments: prompt.attachments as PromptAttachmentPart[] } : {}),
+            ...(prompt.references.length ? { references: prompt.references as PromptReferencePart[] } : {}),
+          }),
+          ready.promptOperationId,
+          () => isCurrent() && deps.client() === c,
+        ));
       } catch (error) {
         if (!isCurrent() || error instanceof DriverCancelled) return;
         if (isApiErrorCode(error, ["session_preparing"])) { await sleep(POLL_START_MS); continue; }
@@ -460,10 +466,10 @@ async function replaceFirstPrompt(
   }
 }
 
-function handoff(record: LaunchRecord, deps: LaunchDriverDeps, followUp?: string): void {
+function handoff(record: LaunchRecord, deps: LaunchDriverDeps): void {
   const chat = boundChat(record);
   if (!chat) return;
-  deps.handoff(record.launchId, chat, followUp);
+  deps.handoff(record.launchId, chat, record.proposedText);
 }
 
 type Prepared =
@@ -494,9 +500,30 @@ async function prepareFirstPrompt(
       if (!isSameClient()) throw new ClientChanged();
       if (!bytes) { changed[chip.itemId] = { ...chip, snapshot: "missing" }; continue; }
       const file = new File([bytes], chip.name, { type: chip.mime });
-      staged.push(await fileToComposerAttachment(file, chat.projectId, client));
+      const pending = await fileToComposerAttachment(file, chat.projectId, client);
       if (!isCurrent()) throw new DriverCancelled();
       if (!isSameClient()) throw new ClientChanged();
+      if (!isSendablePendingAttachment(pending)) {
+        if (pending.kind === "reject" && pending.rejectCode === API_ERROR_CODE.ATTACHMENT_UNAVAILABLE) {
+          return {
+            blocked: true,
+            changed,
+            blocker: {
+              code: "transport_failed",
+              message: pending.rejectMessage ?? "Connection lost while uploading attachment.",
+            },
+          };
+        }
+        changed[chip.itemId] = {
+          kind: "reject",
+          itemId: chip.itemId,
+          name: chip.name,
+          reason: pending.kind === "reject" && pending.rejectMessage
+            ? pending.rejectMessage
+            : "This file could not be attached.",
+        };
+      }
+      staged.push(pending);
       continue;
     }
     if (chip.fingerprint) {

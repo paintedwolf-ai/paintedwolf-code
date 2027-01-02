@@ -1,6 +1,6 @@
 import { transcriptItemActionToolCallIds } from "../transcript/projection/activity-group-anchors.ts";
 import { cancelScrollportFrame, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
-import type { TranscriptRevealAnchor } from "../transcript/presentation/transcript-reveal-target.ts";
+import type { TranscriptRevealAnchor, TranscriptRevealResult } from "../transcript/presentation/transcript-reveal-target.ts";
 import type { TranscriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import {
@@ -144,33 +144,35 @@ export function createTranscriptNavigation(ports: NavigationPorts) {
   };
 
   const operations = {
-    revealAnchor: async (anchor: TranscriptRevealAnchor, revealOpts: RevealOptions = {}) => {
+    revealSequence: () => revealSequence,
+    revealAnchor: async (anchor: TranscriptRevealAnchor, revealOpts: RevealOptions = {}): Promise<TranscriptRevealResult> => {
       const id = anchor.anchorId.trim();
-      if (!id || revealOpts.signal?.aborted) return false;
-      ports.stopFollowing();
+      if (revealOpts.signal?.aborted) return "superseded";
+      if (!id) return "missing";
       const view = ports.view();
-      if (!view) return false;
+      if (!view) return "missing";
+      ports.stopFollowing();
       const revealGeneration = ports.generation();
       const sequence = ++revealSequence;
       cancelElementReveal?.();
-      await view.ensureAnchorLoaded(anchor);
-      if (
-        sequence !== revealSequence ||
-        ports.generation() !== revealGeneration ||
-        ports.view() !== view ||
-        revealOpts.signal?.aborted
-      ) {
-        return false;
+      const current = () => sequence === revealSequence && !revealOpts.signal?.aborted &&
+        ports.generation() === revealGeneration && ports.view() === view;
+      try {
+        await view.ensureAnchorLoaded(anchor);
+      } catch (error) {
+        if (!current()) return "superseded";
+        throw error;
       }
+      if (!current()) return "superseded";
       let index = resolveRevealIndex(view.items(), anchor);
       // A walk can select an action whose row is still streaming into the transcript.
       const arrivalDeadline = performance.now() + REVEAL_SETTLE_TIMEOUT_MS;
       while (index < 0 && performance.now() < arrivalDeadline) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        if (sequence !== revealSequence || revealOpts.signal?.aborted || ports.generation() !== revealGeneration || ports.view() !== view) return false;
+        if (!current()) return "superseded";
         index = resolveRevealIndex(view.items(), anchor);
       }
-      if (index < 0) return false;
+      if (index < 0) return "missing";
       const align = revealOpts.align ?? "start";
       const needsMount = !revealOpts.element?.()?.isConnected;
       if (needsMount) {
@@ -183,18 +185,21 @@ export function createTranscriptNavigation(ports: NavigationPorts) {
         let previousGeometry = "";
         while ((!element?.isConnected || quietFrames < 3) && performance.now() < deadline) {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          if (sequence !== revealSequence || revealOpts.signal?.aborted || ports.generation() !== revealGeneration || ports.view() !== view) return false;
+          if (!current()) return "superseded";
           element = revealOpts.element();
           const rect = element?.isConnected ? element.getBoundingClientRect() : null;
           const geometry = rect ? `${rect.top}:${rect.height}:${ports.stream()?.scrollTop ?? 0}` : "";
           quietFrames = geometry && geometry === previousGeometry ? quietFrames + 1 : 0;
           previousGeometry = geometry;
         }
-        if (!element?.isConnected) return false;
-        if (sequence !== revealSequence) return false;
-        return scheduleElementReveal(element, { align: align === "auto" ? "nearest" : align, smooth: false }, () => sequence === revealSequence && !revealOpts.signal?.aborted);
+        if (!current()) return "superseded";
+        if (!element?.isConnected) return "missing";
+        const aligned = await scheduleElementReveal(element, {
+          align: align === "auto" ? "nearest" : align, smooth: false,
+        }, current);
+        if (!aligned && current()) return "missing";
       }
-      return true;
+      return current() ? "revealed" : "superseded";
     },
     setNavigationDisclosures: (keys: readonly TranscriptDisclosureKey[]) => {
       for (const release of navigationDisclosureReleases) release();

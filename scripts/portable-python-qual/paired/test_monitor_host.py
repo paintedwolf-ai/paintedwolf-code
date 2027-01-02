@@ -51,16 +51,16 @@ class HostSamplingTest(unittest.TestCase):
 
     def test_process_scan_tracks_children_and_flags_real_competitors(self):
         processes = """PID %CPU USER COMMAND
-100 99.0 fixture cargo build
-101 99.0 fixture rustc
-102 99.0 fixture gcc
+100 99.0 fixture bash run-paired.sh
+101 99.0 fixture python monitor_host.py
+102 99.0 fixture TestPY10_PairedBaseline
 300  0.5 fixture go test ./...
 301 15.0 fixture unrelated-cruncher
 302 14.9 fixture unrelated-cruncher
 303  0.4 fixture cargo build
 304 95.0 fixture bash run-paired.sh
 305 96.0 fixture python monitor_host.py
-306 97.0 fixture TestPY10_PairedBaseline
+306  1.0 fixture TestPY10_PairedBaseline
 307 no-sample fixture cargo build
 bad malformed row
 """
@@ -80,11 +80,21 @@ not-a-pid row
         ):
             result = monitor_host.scan_competing_processes({100})
         self.assertEqual([(entry["pid"], entry["pcpu"], entry["matched_build_or_qual"]) for entry in result], [
-            (301, 15.0, False), (300, 0.5, True),
+            (305, 96.0, True), (304, 95.0, True), (301, 15.0, False), (306, 1.0, True), (300, 0.5, True),
         ])
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             ["ps", "-eo", "pid,pcpu,user,args"], ["ps", "-eo", "pid,ppid"],
         ])
+
+    def test_failed_process_listing_is_not_a_quiet_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            listing = Path(temporary) / "ps"
+            listing.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            listing.chmod(0o755)
+            with patch.dict(monitor_host.os.environ, {"PATH": temporary}):
+                for look in (monitor_host.scan_competing_processes, monitor_host.list_descendant_pids):
+                    with self.subTest(look=look.__name__), self.assertRaises(subprocess.CalledProcessError):
+                        look({100})
 
     def test_unavailable_host_metrics_use_stable_fallback(self):
         with (
@@ -141,9 +151,11 @@ class HostReceiptTest(unittest.TestCase):
             stop = root / "done"
             command = ["watch", "--stop-file", stop, "--max-seconds", "2"]
             code, receipt, _, scans = self.invoke(command, output, [self.sample(95), self.sample(94)], [{"pid": 456}])
-            self.assertEqual(code, 0)
+            self.assertEqual(code, 1)
             self.assertEqual(receipt["phase"], "during")
             self.assertTrue(receipt["contaminated"])
+            self.assertFalse(receipt["stopped_by_file"])
+            self.assertIn("reached max_seconds=2 without stop file", "; ".join(receipt["contamination_reasons"]))
             self.assertEqual(receipt["summary"]["sample_count"], 2)
             self.assertEqual(receipt["competing_events"][0]["processes"], [{"pid": 456}])
             self.assertEqual(len(scans), 1)
@@ -152,5 +164,6 @@ class HostReceiptTest(unittest.TestCase):
             code, receipt, _, scans = self.invoke(command, output, [], [])
             self.assertEqual(code, 0)
             self.assertFalse(receipt["contaminated"])
+            self.assertTrue(receipt["stopped_by_file"])
             self.assertEqual(receipt["summary"]["sample_count"], 0)
             self.assertEqual(scans, [])

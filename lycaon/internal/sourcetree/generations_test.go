@@ -65,6 +65,17 @@ func TestPresentationFrameSurvivesCatalogClearAndRebuild(t *testing.T) {
 	presentation := captureForTest(t, view)
 	before, err := presentation.Frame(t.Context(), FrameRequest{Offset: 0, Limit: 10})
 	testutil.FailErr(t, "read frame before clear", err)
+	hasPath := func(frame Frame, want string) bool {
+		for _, row := range frame.Rows {
+			if row.Address.Path == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasPath(before, "retained.txt") {
+		t.Fatalf("frame before clear missing retained.txt: %+v", before.Rows)
+	}
 
 	testutil.FailErr(t, "clear source catalog", view.catalog.Trees.ClearTreeStores(t.Context(), func() error {
 		return os.RemoveAll(enginepaths.SourceCatalogCacheRootUnder(os.Getenv("LYCAON_CONFIG_DIR")))
@@ -83,5 +94,12 @@ func TestPresentationFrameSurvivesCatalogClearAndRebuild(t *testing.T) {
 		if after.Rows[i].Address != before.Rows[i].Address {
 			t.Fatalf("retained row %d changed after catalog rebuild: before=%+v after=%+v", i, before.Rows[i], after.Rows[i])
 		}
+	}
+
+	fresh := captureForTest(t, view)
+	rebuilt, err := fresh.Frame(t.Context(), FrameRequest{Offset: 0, Limit: 10})
+	testutil.FailErr(t, "read fresh frame after clear", err)
+	if !hasPath(rebuilt, "replacement.txt") || hasPath(rebuilt, "retained.txt") {
+		t.Fatalf("fresh frame did not diverge to replacement.txt after rebuild: %+v", rebuilt.Rows)
 	}
 }

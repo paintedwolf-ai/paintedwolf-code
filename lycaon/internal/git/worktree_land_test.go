@@ -40,13 +40,10 @@ func TestLandWorktreeRevalidatesUnderRepositoryLease(t *testing.T) {
 			testutil.FailErr(t, "hold competing mutation lease", err)
 			defer release()
 			result := make(chan error, 1)
-			started := make(chan struct{})
 			go func() {
-				close(started)
 				_, err := mgr.LandWorktree(t.Context(), req)
 				result <- err
 			}()
-			<-started
 			want := change
 			switch change {
 			case "base_branch", "source_branch":
@@ -66,6 +63,11 @@ func TestLandWorktreeRevalidatesUnderRepositoryLease(t *testing.T) {
 					dir = req.WorktreePath
 				}
 				testutil.FailErr(t, "competing write", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("unsaved\n"), 0o600))
+			}
+			select {
+			case earlyErr := <-result:
+				t.Fatalf("LandWorktree returned while repository lease was still held: %v", earlyErr)
+			default:
 			}
 			release()
 			err = <-result

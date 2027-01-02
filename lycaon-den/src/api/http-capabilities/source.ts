@@ -1,5 +1,5 @@
 import { sourceOperation } from "../source-operation.ts";
-import { formatQuery, lycaonBlob, type JsonRequester, jsonRequest } from "../http.ts";
+import { checkoutTargetQuery, formatQuery, lycaonBlob, type CheckoutWriteTarget, type JsonRequester, jsonRequest } from "../http.ts";
 import type { BackendConnection } from "../../platform/connection/backend.ts";
 import type {
   ProjectSourceReadResponse,
@@ -53,6 +53,7 @@ export interface SourceClient {
       rootId?: string;
       sessionId?: string;
       worktreeId?: string | readonly string[];
+      checkoutTarget?: "project";
       decodeAs?: "utf-16le" | "utf-16be";
       includeDeleted?: boolean;
     },
@@ -74,20 +75,21 @@ export interface SourceClient {
       expectedIncarnation?: string;
       sessionId?: string;
       worktreeId?: string | readonly string[];
+      checkoutTarget?: "project";
       signal?: AbortSignal;
     },
   ): Promise<Blob>;
   replaceProjectSource(
     projectId: string,
     req: PutProjectSourceRequest,
-    sessionId?: string,
-    worktreeId?: string | readonly string[],
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<ProjectSourceWriteResponse>;
   makeProjectSourceEditable(
     projectId: string,
     req: MakeProjectSourceEditableRequest,
-    sessionId?: string,
-    worktreeId?: string | readonly string[],
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<MakeProjectSourceEditableResponse>;
   getSourceWorkspace(projectId: string, sessionId?: string, worktreeId?: string | readonly string[]): Promise<SourceWorkspace>;
   /** Adds a file the person picked outside the project to a chat's Files section. */
@@ -98,8 +100,8 @@ export interface SourceClient {
   createProjectSourceEntry(
     projectId: string,
     req: CreateProjectSourceEntryRequest,
-    sessionId?: string,
-    worktreeId?: string | readonly string[],
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<ProjectSourceEntryCreatedResponse>;
   listSourceOperations(projectId: string): Promise<SourceOperationList>;
   getSourceOperation(projectId: string, id: string): Promise<SourceOperationStatus>;
@@ -109,29 +111,37 @@ export interface SourceClient {
   undoProjectSourceHistory(
     projectId: string,
     req: SourceHistoryMutationRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceHistoryMutationResponse>;
   redoProjectSourceHistory(
     projectId: string,
     req: SourceHistoryMutationRequest,
-    sessionId?: string,
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<SourceHistoryMutationResponse>;
   renameProjectSource(
     projectId: string,
     req: RenameProjectSourceRequest,
-    sessionId?: string,
-    worktreeId?: string | readonly string[],
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<ProjectSourceLifecycleResponse>;
   copyProjectSource(
     projectId: string,
     req: CopyProjectSourceRequest,
-    sessionId?: string,
-    worktreeId?: string | readonly string[],
+    sessionId: string | undefined,
+    target: CheckoutWriteTarget,
   ): Promise<ProjectSourceLifecycleResponse>;
   deleteProjectSource(
     projectId: string,
     path: string,
-    opts: { operationId: string; rootId?: string; recursive?: boolean; sessionId?: string; worktreeId?: string | readonly string[] },
+    opts: {
+      operationId: string;
+      rootId?: string;
+      recursive?: boolean;
+      baseSha256?: string;
+      sessionId?: string;
+    } & CheckoutWriteTarget,
   ): Promise<void>;
   getProjectSourceIndex(
     projectId: string,
@@ -180,6 +190,7 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           root_id: opts?.fileId ? undefined : opts?.rootId,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
+          checkout_target: opts?.checkoutTarget,
           decode_as: opts?.decodeAs,
           include_deleted: opts?.workspaceKey ? undefined : opts?.includeDeleted,
         })}`,
@@ -204,16 +215,17 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           expected_incarnation: opts?.fileId || !opts?.workspaceKey ? undefined : opts?.expectedIncarnation,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
+          checkout_target: opts?.checkoutTarget,
         })}`,
         { signal: opts.signal },
       ),
-    replaceProjectSource: (projectId, req, sessionId, worktreeId) =>
-      j(`/v1/projects/${projectId}/source${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, {
+    replaceProjectSource: (projectId, req, sessionId, target) =>
+      j(`/v1/projects/${projectId}/source${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "PUT",
         body: JSON.stringify(req),
       }),
-    makeProjectSourceEditable: (projectId, req, sessionId, worktreeId) =>
-      j(`/v1/projects/${projectId}/source/editable${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, jsonRequest("POST", req)),
+    makeProjectSourceEditable: (projectId, req, sessionId, target) =>
+      j(`/v1/projects/${projectId}/source/editable${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, jsonRequest("POST", req)),
     getSourceWorkspace: (projectId, sessionId, worktreeId) =>
       j(`/v1/projects/${projectId}/source/workspace${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`),
     openChatLocationFile: (projectId, locationId, req) =>
@@ -222,8 +234,8 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
       j(`/v1/projects/${projectId}/source/outside-files`, { method: "POST", body: JSON.stringify(req) }),
     updateSourceChatLocation: (projectId, locationId, req) =>
       j(`/v1/projects/${projectId}/source/outside-locations/${locationId}`, { method: "PATCH", body: JSON.stringify(req) }),
-    createProjectSourceEntry: (projectId, req, sessionId, worktreeId) =>
-      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, {
+    createProjectSourceEntry: (projectId, req, sessionId, target) =>
+      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
@@ -234,23 +246,23 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
       `/v1/projects/${projectId}/source/operations/${id}/retry`, { method: "POST" }),
     getProjectSourceHistory: (projectId) =>
       j(`/v1/projects/${projectId}/source/history`),
-    undoProjectSourceHistory: (projectId, req, sessionId) =>
-      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/history/undo${formatQuery({ session_id: sessionId })}`, {
+    undoProjectSourceHistory: (projectId, req, sessionId, target) =>
+      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/history/undo${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
-    redoProjectSourceHistory: (projectId, req, sessionId) =>
-      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/history/redo${formatQuery({ session_id: sessionId })}`, {
+    redoProjectSourceHistory: (projectId, req, sessionId, target) =>
+      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/history/redo${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
-    renameProjectSource: (projectId, req, sessionId, worktreeId) =>
-      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/rename${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, {
+    renameProjectSource: (projectId, req, sessionId, target) =>
+      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/rename${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
-    copyProjectSource: (projectId, req, sessionId, worktreeId) =>
-      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/copy${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, {
+    copyProjectSource: (projectId, req, sessionId, target) =>
+      sourceOperation(connection, projectId, req.operation_id, `/v1/projects/${projectId}/source/copy${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
@@ -261,8 +273,9 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           operation_id: opts.operationId,
           root_id: opts?.rootId,
           recursive: opts?.recursive,
+          base_sha256: opts?.baseSha256,
           session_id: opts?.sessionId,
-          worktree_id: opts?.worktreeId,
+          ...checkoutTargetQuery(opts),
         })}`,
         { method: "DELETE" },
       ),

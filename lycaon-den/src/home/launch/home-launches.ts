@@ -1,5 +1,7 @@
 import { deep, reconcile, snapshot } from "solid-js";
 import type { HomeStart, SessionMode } from "../../api/types.ts";
+import { APP_SCOPE } from "../../notices/notice-scope.ts";
+import { publishNotice, withdrawNotice } from "../../notices/notice-store.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
 import {
   FORGOTTEN_CAP,
@@ -12,7 +14,15 @@ import {
   type LaunchChip,
   type LaunchRecord,
 } from "./home-launch-model.ts";
-import { launchStore, type LaunchRuntime } from "./home-launch-state.ts";
+import {
+  launchStore,
+  type CompositionContent,
+  type CompositionSaveOutcome,
+  type LaunchRuntime,
+  type PendingCompositionClear,
+  type PendingCompositionSave,
+  type PendingCompositionWrite,
+} from "./home-launch-state.ts";
 import { markLaunch } from "./home-launch-diagnostics.ts";
 
 const { state, setState, removedHere, pendingSubmissions, heldBytes } = launchStore;
@@ -93,8 +103,14 @@ export function submitHomeLaunch(submission: HomeSubmission, onCommitted: (launc
   };
   let finishSubmission!: () => void;
   pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  launchStore.submittedContent.set(launchId, {
+    text: submission.text,
+    mode: submission.mode,
+    chips: submission.chips,
+  });
   const settleSubmission = () => {
     pendingSubmissions.delete(launchId);
+    launchStore.submittedContent.delete(launchId);
     finishSubmission();
   };
   setState((draft) => {
@@ -124,17 +140,25 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   await writeManifest((manifest) => {
     const record = snapshot(state.records)[launchId];
     if (!record || manifest.forgotten?.includes(launchId)) return;
+    const submitted = launchStore.submittedContent.get(launchId) ?? record;
     const consumed = manifest.launches.find((other) =>
       other.launchId !== launchId &&
       other.compositionId === record.compositionId &&
-      other.compositionRevision === record.compositionRevision);
+      other.compositionRevision === record.compositionRevision &&
+      sameSentCompositionContent(other, submitted));
     winner = consumed?.launchId ?? launchId;
     if (!consumed) {
       manifest.launches = [...manifest.launches.filter((other) => other.launchId !== launchId), unwrap(record)];
-      if (manifest.composition?.id === record.compositionId &&
-        manifest.composition.revision === record.compositionRevision) {
-        manifest.composition = undefined;
-      }
+      const takenKey = `${record.compositionId}:${record.compositionRevision}`;
+      const takenBase = launchStore.takenCompositionBases.get(takenKey);
+      clearCompositionMatching(
+        manifest,
+        record.compositionId,
+        record.compositionRevision,
+        (stored) =>
+          sameSentCompositionContent(stored, submitted) ||
+          (takenBase !== undefined && sameExactCompositionContent(stored, takenBase)),
+      );
     }
     if (snapshot(state).foregroundLaunchId === launchId) manifest.foregroundLaunchId = winner;
   }, launchId, (committed) => {
@@ -145,25 +169,116 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
         if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = winner;
       });
     }
+    const settledRecord = snapshot(state.records)[launchId];
+    if (settledRecord) {
+      launchStore.takenCompositionBases.delete(
+        `${settledRecord.compositionId}:${settledRecord.compositionRevision}`,
+      );
+    }
     settle();
   });
   if (winner === launchId) markLaunch(launchId, "local_commit");
   return winner;
 }
 
+/** A record saved without a mode is an agent draft. */
+function compositionMode(record: Pick<CompositionRecord, "mode">): SessionMode {
+  return record.mode === undefined ? "agent" : record.mode;
+}
+
+function sameSentCompositionContent(
+  a: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  b: Pick<CompositionRecord, "text" | "mode" | "chips">,
+): boolean {
+  return (
+    a.text.trim() === b.text.trim() &&
+    compositionMode(a) === compositionMode(b) &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips)
+  );
+}
+
+function sameExactCompositionContent(
+  a: Pick<CompositionRecord, "text" | "mode" | "chips">,
+  b: Pick<CompositionRecord, "text" | "mode" | "chips">,
+): boolean {
+  return (
+    a.text === b.text &&
+    compositionMode(a) === compositionMode(b) &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips)
+  );
+}
+
+function clearCompositionMatching(
+  manifest: HomeOutboxManifest,
+  id: string,
+  maxRevision: number,
+  matches: (stored: CompositionContent) => boolean,
+): void {
+  if (
+    manifest.composition?.id === id &&
+    manifest.composition.revision <= maxRevision &&
+    matches(manifest.composition)
+  ) {
+    manifest.composition = undefined;
+  }
+}
+
+function resolveEffectiveBase(pending: PendingCompositionSave): CompositionContent | null {
+  if (pending.predecessor && pending.predecessor.outcome === undefined) {
+    return resolveEffectiveBase(pending.predecessor);
+  }
+  return pending.base;
+}
+
+function resolveEffectiveExpected(pending: PendingCompositionClear): CompositionContent | null {
+  if (pending.predecessor && pending.predecessor.outcome === undefined) {
+    return resolveEffectiveBase(pending.predecessor);
+  }
+  return pending.expected;
+}
+
+function sameLaunchContent(a: LaunchRecord, b: LaunchRecord): boolean {
+  return (
+    a.text === b.text &&
+    a.mode === b.mode &&
+    a.intent === b.intent &&
+    a.compositionId === b.compositionId &&
+    a.compositionRevision === b.compositionRevision &&
+    a.promptOperationId === b.promptOperationId &&
+    a.sendAttempted === b.sendAttempted &&
+    a.destinationAccepted === b.destinationAccepted &&
+    a.proposedText === b.proposedText &&
+    JSON.stringify(a.chips) === JSON.stringify(b.chips) &&
+    JSON.stringify(a.expectedHost ?? null) === JSON.stringify(b.expectedHost ?? null) &&
+    JSON.stringify(a.host ?? null) === JSON.stringify(b.host ?? null) &&
+    JSON.stringify(a.firstPrompt ?? null) === JSON.stringify(b.firstPrompt ?? null) &&
+    JSON.stringify(a.hostState ?? null) === JSON.stringify(b.hostState ?? null)
+  );
+}
+
+function launchAdvanced(stored: LaunchRecord, expected: LaunchRecord | undefined): boolean {
+  if (!expected) return false;
+  if (stored.localRevision > expected.localRevision) return true;
+  if (stored.localRevision < expected.localRevision) return false;
+  if ((stored.hostState?.revision ?? 0) > (expected.hostState?.revision ?? 0)) return true;
+  return !sameLaunchContent(stored, expected);
+}
+
 /**
  * Replaces an existing launch with a new submission in one atomic manifest
  * transaction so reused byte-backed chips stay reachable across sweeps.
- * Revalidates that oldLaunchId is still present (and not forgotten) in the
- * actual stored manifest on every CAS attempt. On rejection or supersession,
- * removes the uncommitted replacement from local state so later unrelated
- * writes cannot publish it, preserves the old durable manifest, and never
- * invokes onCommitted.
+ * Revalidates that oldLaunchId is still present, not forgotten, and not
+ * superseded by a newer revision in the stored manifest on every CAS attempt.
+ * On rejection or supersession, removes the uncommitted replacement from local
+ * state so later unrelated writes cannot publish it, preserves the old durable
+ * manifest, invokes onRejected with the launch that remains, and never invokes
+ * onCommitted.
  */
 export function replaceHomeLaunch(
   oldLaunchId: string,
   submission: HomeSubmission,
   onCommitted: (launchId: string) => void,
+  onRejected?: (remainingLaunchId: string | undefined) => void,
 ): string {
   const launchId = crypto.randomUUID();
   markLaunch(launchId, "submit");
@@ -186,8 +301,14 @@ export function replaceHomeLaunch(
   };
   let finishSubmission!: () => void;
   pendingSubmissions.set(launchId, new Promise<void>((resolve) => { finishSubmission = resolve; }));
+  launchStore.submittedContent.set(launchId, {
+    text: submission.text,
+    mode: submission.mode,
+    chips: submission.chips,
+  });
   const settleSubmission = () => {
     pendingSubmissions.delete(launchId);
+    launchStore.submittedContent.delete(launchId);
     finishSubmission();
   };
   setState((draft) => {
@@ -207,12 +328,19 @@ export function replaceHomeLaunch(
       oldRuntime,
       settleSubmission,
     ).then(
-      (winner) => { if (winner) onCommitted(winner); },
-      () => undefined,
+      (result) => {
+        if (result.committed) onCommitted(result.winner);
+        else onRejected?.(result.remaining);
+      },
+      () => onRejected?.(snapshot(state.records)[oldLaunchId] ? oldLaunchId : undefined),
     );
   });
   return launchId;
 }
+
+type ReplacementOutcome =
+  | { committed: true; winner: string }
+  | { committed: false; remaining: string | undefined };
 
 async function persistReplacement(
   oldLaunchId: string,
@@ -221,85 +349,103 @@ async function persistReplacement(
   oldSnapshot: LaunchRecord | undefined,
   oldRuntime: LaunchRuntime | undefined,
   settle: () => void,
-): Promise<string | undefined> {
-  if (!snapshot(state.records)[launchId]) { settle(); return undefined; }
+): Promise<ReplacementOutcome> {
+  if (!snapshot(state.records)[launchId]) { settle(); return { committed: false, remaining: undefined }; }
   let winner: string | undefined = launchId;
   let didCommit = false;
   let aborted = false;
   let lastStored: HomeOutboxManifest | undefined;
-  await writeManifest((manifest, stored) => {
-    lastStored = stored;
-    const record = snapshot(state.records)[launchId];
-    const oldForgotten = Boolean(stored.forgotten?.includes(oldLaunchId));
-    const oldStored = stored.launches.some((other) => other.launchId === oldLaunchId);
-    if (
-      !record ||
-      stored.forgotten?.includes(launchId) ||
-      oldForgotten ||
-      (requireStoredSource && !oldStored)
-    ) {
-      winner = undefined;
-      aborted = true;
-      return false;
-    }
-    const forgotten = [
-      ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
-      oldLaunchId,
-    ].slice(-FORGOTTEN_CAP);
-    manifest.forgotten = forgotten;
-    manifest.launches = [
-      ...manifest.launches.filter((other) => other.launchId !== oldLaunchId && other.launchId !== launchId),
-      unwrap(record),
-    ];
-    if (snapshot(state).foregroundLaunchId === launchId || manifest.foregroundLaunchId === oldLaunchId) {
-      manifest.foregroundLaunchId = launchId;
-    }
-  }, launchId, (committed) => {
-    didCommit = committed;
-    if (committed) {
-      removedHere.add(oldLaunchId);
-    } else {
-      // Remove the rejected/superseded replacement before clearing pendingSubmissions
-      // so a later unrelated manifest write cannot publish it.
-      setState((draft) => {
-        delete draft.records[launchId];
-        delete draft.runtime[launchId];
+  let remaining: string | undefined;
+  try {
+    await writeManifest((manifest, stored) => {
+      lastStored = stored;
+      const record = snapshot(state.records)[launchId];
+      const oldForgotten = Boolean(stored.forgotten?.includes(oldLaunchId));
+      const oldStored = stored.launches.find((other) => other.launchId === oldLaunchId);
+      if (
+        !record ||
+        stored.forgotten?.includes(launchId) ||
+        oldForgotten ||
+        (requireStoredSource && !oldStored) ||
+        (oldStored !== undefined && launchAdvanced(oldStored, oldSnapshot))
+      ) {
+        winner = undefined;
+        aborted = true;
+        return false;
+      }
+      const forgotten = [
+        ...(manifest.forgotten ?? []).filter((id) => id !== oldLaunchId),
+        oldLaunchId,
+      ].slice(-FORGOTTEN_CAP);
+      manifest.forgotten = forgotten;
+      manifest.launches = [
+        ...manifest.launches.filter((other) => other.launchId !== oldLaunchId && other.launchId !== launchId),
+        unwrap(record),
+      ];
+      if (snapshot(state).foregroundLaunchId === launchId || manifest.foregroundLaunchId === oldLaunchId) {
+        manifest.foregroundLaunchId = launchId;
+      }
+    }, launchId, (committed) => {
+      didCommit = committed;
+      if (committed) {
+        removedHere.add(oldLaunchId);
+      } else {
+        const storedOld = lastStored?.launches.find((other) => other.launchId === oldLaunchId);
+        const restoreRecord = storedOld ?? oldSnapshot;
         const restoreOld =
-          oldSnapshot &&
+          restoreRecord !== undefined &&
           !removedHere.has(oldLaunchId) &&
           !lastStored?.forgotten?.includes(oldLaunchId) &&
-          (!aborted || lastStored?.launches.some((other) => other.launchId === oldLaunchId));
+          (!aborted || storedOld !== undefined);
         if (restoreOld) {
-          draft.records[oldLaunchId] = unwrap(oldSnapshot);
-          if (oldRuntime) draft.runtime[oldLaunchId] = unwrap(oldRuntime);
-          if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = oldLaunchId;
-        } else if (draft.foregroundLaunchId === launchId) {
-          draft.foregroundLaunchId = undefined;
+          remaining = oldLaunchId;
+        } else if (lastStored) {
+          const fg = lastStored.foregroundLaunchId;
+          remaining = fg && lastStored.launches.some((other) => other.launchId === fg)
+            ? fg
+            : lastStored.launches.at(-1)?.launchId;
         }
-      });
-      if (aborted && lastStored) {
-        adoptManifest(lastStored);
+        // Remove the rejected/superseded replacement before clearing pendingSubmissions
+        // so a later unrelated manifest write cannot publish it.
+        setState((draft) => {
+          delete draft.records[launchId];
+          delete draft.runtime[launchId];
+          if (restoreOld && restoreRecord) {
+            draft.records[oldLaunchId] = unwrap(restoreRecord);
+            if (oldRuntime) draft.runtime[oldLaunchId] = unwrap(oldRuntime);
+            if (draft.foregroundLaunchId === launchId) draft.foregroundLaunchId = oldLaunchId;
+          } else if (draft.foregroundLaunchId === launchId) {
+            draft.foregroundLaunchId = remaining;
+          }
+        });
+        if (aborted && lastStored) {
+          adoptManifest(lastStored);
+        }
       }
-    }
-    settle();
-  });
-  if (!didCommit || aborted || !winner) return undefined;
+      settle();
+    });
+  } catch {
+    return { committed: false, remaining };
+  }
+  if (!didCommit || aborted || !winner) return { committed: false, remaining };
   markLaunch(launchId, "local_commit");
   void outbox().sweep().catch(() => undefined);
-  return winner;
+  return { committed: true, winner };
 }
 
 /**
  * Restores a launch back to Home composition and forgets the old launch in one
  * atomic manifest transaction without staging through mutable global
- * compositionToSave. Revalidates that launchId is still present (and not
- * forgotten) in the stored manifest; returns false if another window already
- * discarded or replaced it, and rejects if durable persistence fails.
+ * compositionToSave. Revalidates that launchId is still present, not forgotten,
+ * and not superseded by a newer revision in the stored manifest; returns false
+ * if another window already edited, discarded, or replaced it, and rejects if
+ * durable persistence fails.
  */
 export function restoreLaunchToComposition(
   launchId: string,
   composition: CompositionRecord,
 ): Promise<boolean> {
+  const oldSnapshot = snapshot(state.records)[launchId];
   const requireStoredSource = !pendingSubmissions.has(launchId);
   const targetComposition = unwrap(composition);
   let aborted = false;
@@ -307,8 +453,12 @@ export function restoreLaunchToComposition(
   return writeManifest((manifest, stored) => {
     lastStored = stored;
     const oldForgotten = Boolean(stored.forgotten?.includes(launchId));
-    const oldStored = stored.launches.some((other) => other.launchId === launchId);
-    if (oldForgotten || (requireStoredSource && !oldStored)) {
+    const oldStored = stored.launches.find((other) => other.launchId === launchId);
+    if (
+      oldForgotten ||
+      (requireStoredSource && !oldStored) ||
+      (oldStored !== undefined && launchAdvanced(oldStored, oldSnapshot))
+    ) {
       aborted = true;
       return false;
     }
@@ -361,14 +511,14 @@ export function updateLaunch(launchId: string, change: (record: LaunchRecord) =>
   setState((draft) => {
     reconcile({ ...next, localRevision: Math.max(next.localRevision, current.localRevision + 1) })(draft.records[launchId]!);
   });
-  void writeManifest(() => undefined, launchId);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 /** Writes the launch again, as after a failed save. */
 export function persistLaunch(launchId: string): void {
   if (!snapshot(state.records)[launchId]) return;
   setLaunchRuntime(launchId, { save: "pending" });
-  void writeManifest(() => undefined, launchId).catch(() => undefined);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 export function applyHostState(launchId: string, host: HomeStart): void {
@@ -379,7 +529,7 @@ export function applyHostState(launchId: string, host: HomeStart): void {
   setState((draft) => { reconcile(next)(draft.records[launchId]!); });
   if (firstPromptAdmitted(next)) markLaunch(launchId, "admission");
   else if (next.hostState?.session_id && !current.hostState?.session_id) markLaunch(launchId, "binding");
-  void writeManifest(() => undefined, launchId);
+  scheduleManifestWrite(() => undefined, launchId);
 }
 
 export function setLaunchRuntime(launchId: string, patch: Partial<LaunchRuntime>): void {
@@ -400,16 +550,22 @@ export function clearLaunchBlocker(launchId: string): void {
 
 export function rememberHost(host: HostBinding): void {
   const { knownHost } = snapshot(state);
-  if (knownHost?.storeId === host.storeId && knownHost.personId === host.personId) return;
+  if (
+    !launchStore.failedStateFields.has("knownHost") &&
+    knownHost?.storeId === host.storeId &&
+    knownHost.personId === host.personId
+  ) {
+    return;
+  }
   setState((draft) => { draft.knownHost = host; });
-  void writeManifest((manifest) => { manifest.knownHost = host; });
+  scheduleManifestWrite((manifest) => { manifest.knownHost = host; }, undefined, "knownHost");
 }
 
 export function setForegroundLaunch(launchId: string | undefined): void {
   if (snapshot(state).foregroundLaunchId === launchId) return;
   setState((draft) => { draft.foregroundLaunchId = launchId; });
   if (launchId && pendingSubmissions.has(launchId)) return;
-  void writeManifest((manifest) => { manifest.foregroundLaunchId = launchId; });
+  scheduleManifestWrite((manifest) => { manifest.foregroundLaunchId = launchId; }, undefined, "foregroundLaunchId");
 }
 
 /** Removes the launch here and from saved state; its chat, if any, keeps its history. */
@@ -423,19 +579,109 @@ export function forgetLaunch(launchId: string): void {
   void writeManifest(() => undefined).then(() => outbox().sweep()).catch(() => undefined);
 }
 
+export type { CompositionSaveOutcome };
+
 /** Saves the Home composition; the latest revision wins. */
 export function saveComposition(
+  composition: CompositionRecord,
+  base: CompositionContent | null,
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
+  composition: null,
+  clearScope: {
+    id?: string;
+    maxRevision?: number;
+    expected: CompositionContent | null;
+  },
+): Promise<CompositionSaveOutcome>;
+export function saveComposition(
   composition: CompositionRecord | null,
-  clearScope?: { id: string; maxRevision: number },
+  scopeOrBase:
+    | CompositionContent
+    | null
+    | {
+        id?: string;
+        maxRevision?: number;
+        expected: CompositionContent | null;
+      },
+): Promise<CompositionSaveOutcome> {
+  const previous = launchStore.compositionToSave;
+  const entry: PendingCompositionSave | PendingCompositionClear = composition
+    ? (() => {
+        const nextRecord = unwrap(composition);
+        const base = scopeOrBase ? unwrap(scopeOrBase as CompositionContent) : null;
+        const predecessor =
+          previous?.kind === "save" &&
+          previous.outcome === undefined &&
+          previous.composition.id === nextRecord.id &&
+          base !== null &&
+          sameExactCompositionContent(previous.composition, base)
+            ? previous
+            : undefined;
+        return {
+          kind: "save" as const,
+          composition: nextRecord,
+          base,
+          ...(predecessor ? { predecessor } : {}),
+        };
+      })()
+    : (() => {
+        const clearScope = scopeOrBase as {
+          id?: string;
+          maxRevision?: number;
+          expected: CompositionContent | null;
+        };
+        const expected = clearScope.expected ? unwrap(clearScope.expected) : null;
+        const predecessor =
+          previous?.kind === "save" &&
+          previous.outcome === undefined &&
+          (clearScope.id === undefined || previous.composition.id === clearScope.id) &&
+          expected !== null &&
+          sameExactCompositionContent(previous.composition, expected)
+            ? previous
+            : undefined;
+        return {
+          kind: "clear" as const,
+          ...(clearScope.id !== undefined ? { id: clearScope.id } : {}),
+          ...(clearScope.maxRevision !== undefined ? { maxRevision: clearScope.maxRevision } : {}),
+          expected,
+          ...(predecessor ? { predecessor } : {}),
+        };
+      })();
+  launchStore.compositionToSave = entry;
+  return writeManifest(() => {
+    if (entry.outcome !== undefined && launchStore.compositionToSave === undefined) {
+      return false;
+    }
+  }).then(() => entry.outcome ?? { status: "superseded" });
+}
+
+/**
+ * Clears the stored composition only when its id matches, its revision is at
+ * or below maxRevision, and its exact content still matches expected, without
+ * touching the waiting compositionToSave slot.
+ */
+export function clearCompositionIfUnchanged(
+  id: string,
+  maxRevision: number,
+  expected: CompositionContent,
 ): Promise<void> {
-  launchStore.compositionToSave = composition
-    ? { kind: "save", composition: unwrap(composition) }
-    : { kind: "clear", ...(clearScope ? { id: clearScope.id, maxRevision: clearScope.maxRevision } : {}) };
-  return writeManifest(() => undefined);
+  return writeManifest((next) => {
+    clearCompositionMatching(next, id, maxRevision, (stored) =>
+      sameExactCompositionContent(stored, expected),
+    );
+  });
 }
 
 /** Drops any queued save for a composition that was just handed off to a launch. */
-export function discardPendingCompositionSave(compositionId: string, maxRevision: number): void {
+export function discardPendingCompositionSave(
+  compositionId: string,
+  maxRevision: number,
+  lastStoredBase?: CompositionContent | null,
+): void {
+  if (lastStoredBase) {
+    launchStore.takenCompositionBases.set(`${compositionId}:${maxRevision}`, unwrap(lastStoredBase));
+  }
   const pending = launchStore.compositionToSave;
   if (!pending) return;
   if (pending.kind === "save" && pending.composition.id === compositionId && pending.composition.revision <= maxRevision) {
@@ -473,6 +719,58 @@ export function fingerprintPath(path: string) {
   return outbox().fingerprint(path).catch(() => undefined);
 }
 
+const HOME_STATE_SAVE_NOTICE_CODE = "home_state_save_failed";
+
+/** Runs a fire-and-forget manifest write and routes any failure without an unhandled rejection. */
+function scheduleManifestWrite(
+  extra: (manifest: HomeOutboxManifest, stored: HomeOutboxManifest) => boolean | void,
+  savingLaunchId?: string,
+  fieldKey?: string,
+): void {
+  void writeManifest(extra, savingLaunchId).then(
+    () => {
+      if (!savingLaunchId) {
+        if (fieldKey) launchStore.failedStateFields.delete(fieldKey);
+        if (launchStore.failedStateFields.size === 0) {
+          withdrawNotice(HOME_STATE_SAVE_NOTICE_CODE, APP_SCOPE);
+        }
+      }
+    },
+    (error: unknown) => {
+      if (savingLaunchId) return;
+      if (fieldKey) launchStore.failedStateFields.add(fieldKey);
+      const message = error instanceof Error ? error.message.trim() : String(error).trim();
+      publishNotice(
+        {
+          code: HOME_STATE_SAVE_NOTICE_CODE,
+          title: "Home state could not be saved",
+          message: message || "Storage could not be updated.",
+          suggestedAction: "Changes stay in memory while this window is open.",
+        },
+        APP_SCOPE,
+      );
+    },
+  );
+}
+
+function resolveCommittedCompositionOutcome(
+  pending: PendingCompositionWrite,
+  finalComposition: CompositionRecord | undefined,
+): CompositionSaveOutcome {
+  if (pending.kind === "save") {
+    if (finalComposition === pending.composition) {
+      return { status: "saved" };
+    }
+    if (finalComposition !== undefined) {
+      return { status: "refused", stored: unwrap(finalComposition) };
+    }
+    return { status: "superseded" };
+  }
+  return finalComposition === undefined
+    ? { status: "saved" }
+    : { status: "refused", stored: unwrap(finalComposition) };
+}
+
 /**
  * Merges this window's records into the stored manifest and commits it
  * against the revision it read. Records keep whichever copy has the higher
@@ -493,6 +791,9 @@ function writeManifest(
       }
       const outcome = await outbox().commit(next, stored.revision);
       if (outcome.committed) {
+        if (composition) {
+          composition.outcome = resolveCommittedCompositionOutcome(composition, next.composition);
+        }
         if (launchStore.compositionToSave === composition) launchStore.compositionToSave = undefined;
         adoptManifest(outcome.manifest);
         return true;
@@ -536,16 +837,35 @@ function mergeManifest(stored: HomeOutboxManifest): HomeOutboxManifest {
   if (launchStore.compositionToSave !== undefined) {
     const pending = launchStore.compositionToSave;
     if (pending.kind === "save") {
-      const stale = stored.composition?.id === pending.composition.id &&
-        stored.composition.revision > pending.composition.revision;
-      if (!stale) next.composition = pending.composition;
-    } else if (pending.id === undefined) {
-      next.composition = undefined;
-    } else if (
-      stored.composition?.id === pending.id &&
-      (pending.maxRevision === undefined || stored.composition.revision <= pending.maxRevision)
-    ) {
-      next.composition = undefined;
+      const effectiveBase = resolveEffectiveBase(pending);
+      const baseMatchesStored =
+        stored.composition !== undefined &&
+        effectiveBase !== null &&
+        sameExactCompositionContent(stored.composition, effectiveBase);
+      const alreadyStored =
+        stored.composition !== undefined &&
+        sameExactCompositionContent(stored.composition, pending.composition);
+      const stale =
+        stored.composition?.id === pending.composition.id &&
+        (stored.composition.revision > pending.composition.revision ||
+          (!baseMatchesStored && !alreadyStored));
+      if (!stale) {
+        next.composition = pending.composition;
+      }
+    } else {
+      const effectiveExpected = resolveEffectiveExpected(pending);
+      if (stored.composition === undefined) {
+        next.composition = undefined;
+      } else if (pending.id === undefined && effectiveExpected === null) {
+        next.composition = undefined;
+      } else if (
+        (pending.id === undefined || stored.composition.id === pending.id) &&
+        (pending.maxRevision === undefined || stored.composition.revision <= pending.maxRevision) &&
+        effectiveExpected !== null &&
+        sameExactCompositionContent(stored.composition, effectiveExpected)
+      ) {
+        next.composition = undefined;
+      }
     }
   }
   return next;
@@ -562,7 +882,15 @@ function adoptManifest(manifest: HomeOutboxManifest): void {
     for (const record of manifest.launches) {
       if (removedHere.has(record.launchId)) continue;
       const mine = draft.records[record.launchId];
-      if (mine && mine.localRevision >= record.localRevision) continue;
+      if (
+        mine &&
+        (mine.localRevision > record.localRevision ||
+          (mine.localRevision === record.localRevision &&
+            (mine.hostState?.revision ?? 0) >= (record.hostState?.revision ?? 0) &&
+            sameLaunchContent(mine, record)))
+      ) {
+        continue;
+      }
       if (mine) reconcile(record)(mine);
       else draft.records[record.launchId] = record;
       draft.runtime[record.launchId] ??= { ...defaultRuntime(), save: "saved" };

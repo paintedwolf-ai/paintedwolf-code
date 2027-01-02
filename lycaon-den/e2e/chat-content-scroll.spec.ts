@@ -104,6 +104,48 @@ modelIndependentWebE2e("approval documents open in Files without approving or ad
   await expect(page.getByTestId("approval-decision-count")).toHaveText("0");
 });
 
+modelIndependentWebE2e("disabled approval option reason wraps in a narrow window and links via aria-describedby", async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 700 });
+  await page.goto("/e2e/fixtures/chat-content-scroll.html");
+  await page.getByRole("button", { name: "Show approvals", exact: true }).click();
+  await page.getByTestId("grant-menu-long-reason-face").click();
+  const menu = page.getByTestId("approval-grant-menu");
+  await expect(menu).toBeVisible();
+  const disabledOption = menu.locator('[role="menuitem"][data-offer-id="allow-project"]');
+  const note = disabledOption.getByTestId("approval-grant-item-note");
+  await expect(note).toBeVisible();
+
+  const metrics = await disabledOption.evaluate((button) => {
+    const noteEl = button.querySelector<HTMLElement>('[data-testid="approval-grant-item-note"]');
+    if (!noteEl) return null;
+    const style = window.getComputedStyle(noteEl);
+    const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.25;
+    const describedBy = button.getAttribute("aria-describedby");
+    const describedEl = describedBy ? document.getElementById(describedBy) : null;
+    return {
+      describedBy,
+      noteId: noteEl.id,
+      describedText: describedEl?.textContent?.trim() ?? "",
+      whiteSpace: style.whiteSpace,
+      scrollWidth: noteEl.scrollWidth,
+      clientWidth: noteEl.clientWidth,
+      noteHeight: noteEl.getBoundingClientRect().height,
+      lineHeight,
+      noteWidth: noteEl.getBoundingClientRect().width,
+      buttonWidth: button.getBoundingClientRect().width,
+    };
+  });
+
+  expect(metrics).not.toBeNull();
+  expect(metrics!.noteId).toBeTruthy();
+  expect(metrics!.describedBy).toBe(metrics!.noteId);
+  expect(metrics!.describedText).toContain("outside the trusted workspace boundary");
+  expect(metrics!.whiteSpace).not.toBe("nowrap");
+  expect(metrics!.scrollWidth).toBeLessThanOrEqual(metrics!.clientWidth + 1);
+  expect(metrics!.noteHeight).toBeGreaterThan(metrics!.lineHeight * 1.5);
+  expect(metrics!.noteWidth).toBeGreaterThan(metrics!.buttonWidth * 0.5);
+});
+
 modelIndependentWebE2e("wide Markdown tables scroll locally while chat stays vertical", async ({ page, request }) => {
   await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);

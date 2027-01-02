@@ -15,13 +15,14 @@ import {
   registerTranscriptViewport,
 } from "../../chat/stream/transcript-viewport.tsx";
 import { pinnedRevealTool } from "../../chat/transcript/presentation/transcript-reveal.ts";
+import type { TranscriptRevealResult } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
 
 function registerTestViewport(sessionId: string) {
   const controller = createTranscriptViewportController({ sessionId: () => sessionId });
   const release = registerTranscriptViewport(controller);
-  const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue(true);
+  const revealAnchor = vi.spyOn(controller, "revealAnchor").mockResolvedValue("revealed");
   const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
   return { controller, revealAnchor, ensureVisible, release };
 }
@@ -688,8 +689,8 @@ describe("VerificationSummaryBlock", () => {
     const controller = createTranscriptViewportController({ sessionId: () => "sess-real-focus" });
     const release = registerTranscriptViewport(controller);
     let streamEl!: HTMLElement;
-    vi.spyOn(controller, "revealAnchor").mockImplementation(async (anchor) =>
-      Boolean(streamEl.querySelector(`[data-tool-call-id="${anchor.anchorId}"]`)),
+    vi.spyOn(controller, "revealAnchor").mockImplementation(async (anchor): Promise<TranscriptRevealResult> =>
+      streamEl.querySelector(`[data-tool-call-id="${anchor.anchorId}"]`) ? "revealed" : "missing",
     );
     const ensureVisible = vi.spyOn(controller, "ensureVisible").mockImplementation(() => {});
     const publish = vi.fn();
@@ -718,7 +719,7 @@ describe("VerificationSummaryBlock", () => {
       expect(screen.getByText("go test ./internal/child")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Show go test ./internal/child in chat" })).toBeNull();
 
-      // Missing target returns false, keeps focus on button, and publishes warning notice.
+      // A missing target keeps focus on the button and publishes a warning.
       const missingBtn = screen.getByRole("button", { name: "Show go test ./internal/missing in chat" });
       missingBtn.focus();
       fireEvent.click(missingBtn);
@@ -764,11 +765,13 @@ describe("VerificationSummaryBlock", () => {
     };
 
     // 1. Session switch before deferred reveal settles suppresses stale warning.
-    let finishReveal!: (ok: boolean) => void;
+    let finishReveal: (result: TranscriptRevealResult) => void = () => {
+      throw new Error("Expected a pending jump");
+    };
     const controllerA = createTranscriptViewportController({ sessionId: () => "sess-switch-a" });
     const releaseA = registerTranscriptViewport(controllerA);
     vi.spyOn(controllerA, "revealAnchor").mockImplementation(
-      () => new Promise<boolean>((resolve) => { finishReveal = resolve; }),
+      () => new Promise<TranscriptRevealResult>((resolve) => { finishReveal = resolve; }),
     );
     const publishSwitch = vi.fn();
     const [sessionId, setSessionId] = createSignal("sess-switch-a");
@@ -787,7 +790,7 @@ describe("VerificationSummaryBlock", () => {
       controllerA.attachStream(view.container.querySelector<HTMLElement>(".den-chat-stream")!);
       fireEvent.click(screen.getByRole("button", { name: "Show go test ./internal/deferred in chat" }));
       setSessionId("sess-switch-b");
-      finishReveal(false);
+      finishReveal("missing");
       await Promise.resolve();
       await Promise.resolve();
       expect(publishSwitch).not.toHaveBeenCalled();

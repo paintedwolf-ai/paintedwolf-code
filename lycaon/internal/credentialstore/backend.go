@@ -55,6 +55,9 @@ type vaultFile struct {
 	provider identityProvider
 	identity *age.X25519Identity
 	vaultID  string
+	// ciphertextSource wraps the ciphertext on its way to disk, so that a test
+	// can interrupt the write. Nil writes it unchanged.
+	ciphertextSource func(io.Reader) io.Reader
 }
 
 type namespaceBackend struct {
@@ -205,8 +208,12 @@ func (v *vaultFile) commit(doc vaultDocument) error {
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("finish credential vault encryption: %w", err)
 	}
+	source := io.Reader(&ciphertext)
+	if v.ciphertextSource != nil {
+		source = v.ciphertextSource(source)
+	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(v.path), Source: bytes.NewReader(ciphertext.Bytes()),
+		Location: fseffect.PathLocation(v.path), Source: source,
 		Mode: fileMode, DirMode: 0o700,
 	})
 	return err

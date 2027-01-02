@@ -57,6 +57,80 @@ describe("GrantMenu keyboard", () => {
     expect(open()).toBe(false);
     expect(document.activeElement).not.toBe(face);
   });
+
+  it("skips disabled first, middle, and last entries on open and keyboard navigation", async () => {
+    mountMenu({
+      face: { title: "Face" },
+      items: [
+        { id: "first-disabled", title: "First disabled", disabled: true, note: "unavailable" },
+        { id: "b", title: "B" },
+        { id: "mid-disabled", title: "Middle disabled", disabled: true, note: "unavailable" },
+        { id: "d", title: "D" },
+        { id: "last-disabled", title: "Last disabled", disabled: true, note: "unavailable" },
+      ],
+    });
+    const face = screen.getByTestId("approval-grant-face");
+    fireEvent.click(face);
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("b"));
+
+    const steps: Array<[string, string]> = [
+      ["ArrowDown", "d"],
+      ["ArrowDown", "b"],
+      ["ArrowUp", "d"],
+      ["ArrowUp", "b"],
+      ["End", "d"],
+      ["Home", "b"],
+    ];
+    for (const [key, expected] of steps) {
+      fireEvent.keyDown(document.activeElement!, { key });
+      flush();
+      await waitFor(() => expect(focusedOffer()).toBe(expected));
+    }
+  });
+
+  it("keeps focus on the current option when an earlier option becomes enabled while open", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [items, setItems] = createSignal<MenuProps["items"]>([
+      { id: "first", title: "First", disabled: true, note: "temporarily unavailable" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third" },
+    ]);
+    render(() => (
+      <GrantMenu face={{ title: "Face" }} items={items()} open={open()} onOpenChange={setOpen} onPick={vi.fn()} />
+    ));
+
+    fireEvent.click(screen.getByTestId("approval-grant-face"));
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("second"));
+
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("third"));
+
+    // Enabling the first option while open must not steal focus from the third option.
+    setItems([
+      { id: "first", title: "First" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third" },
+    ]);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(focusedOffer()).toBe("third");
+
+    // Disabling the currently focused option must not jump focus onto a broader option.
+    setItems([
+      { id: "first", title: "First" },
+      { id: "second", title: "Second" },
+      { id: "third", title: "Third", disabled: true, note: "no longer available" },
+      { id: "broader", title: "Broader approval" },
+    ]);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(focusedOffer()).not.toBe("broader");
+  });
 });
 
 describe("GrantMenu face", () => {
@@ -124,8 +198,12 @@ describe("GrantMenu rows", () => {
     flush();
     const menu = screen.getByTestId("approval-grant-menu");
     const held = menu.querySelector<HTMLButtonElement>('[data-offer-id="held"]')!;
+    const note = held.querySelector<HTMLElement>('[data-testid="approval-grant-item-note"]')!;
     expect(menu.querySelector('[data-offer-id="open"]')?.querySelector('[data-testid="approval-grant-item-meta"]')?.textContent).toBe("open coverage");
-    expect(held.querySelector('[data-testid="approval-grant-item-note"]')?.textContent).toBe("held note");
+    expect(note.textContent).toBe("held note");
+    expect(note.id).toBeTruthy();
+    expect(held.getAttribute("aria-describedby")).toBe(note.id);
+    expect(menu.querySelector('[data-offer-id="open"]')?.getAttribute("aria-describedby")).toBeNull();
     expect(held.textContent).not.toContain("held coverage");
     expect(held.disabled).toBe(true);
     fireEvent.click(held);
@@ -160,5 +238,27 @@ describe("GrantMenu pick", () => {
     expect(onPick).toHaveBeenCalledWith("chat");
     expect(focusedAtPick).toBe(item);
     expect(open()).toBe(false);
+  });
+
+  it("opens cleanly when items and disabled are reactive signals", async () => {
+    const [open, setOpen] = createSignal(false);
+    const [disabled] = createSignal(false);
+    const [items] = createSignal<MenuProps["items"]>([
+      { id: "blocked", title: "Blocked", disabled: true },
+      { id: "chat", title: "For this chat" },
+    ]);
+    render(() => (
+      <GrantMenu
+        face={{ title: "Other choices" }}
+        items={items()}
+        disabled={disabled()}
+        open={open()}
+        onOpenChange={setOpen}
+        onPick={() => undefined}
+      />
+    ));
+    fireEvent.click(screen.getByTestId("approval-grant-face"));
+    flush();
+    await waitFor(() => expect(focusedOffer()).toBe("chat"));
   });
 });

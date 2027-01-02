@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,14 +36,17 @@ var runDoors = map[string]bool{
 // runRecords give a run a row that starts nothing, each with the reason an
 // ended run may still get it.
 var runRecords = []invariants.Exemption{
-	{Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "keeps the receipt of a submitted verdict; the verdict itself commits at the run's revision"},
-	{Key: "internal/scan/store_contexts.go:bindScanContextsTx", Reason: "records which run asked for a scan; the scan belongs to the project and goes on without the run"},
-	{Key: "internal/scan/store_execution.go:MarkPendingSuperseded", Reason: "moves the record of who asked from a superseded scan to its replacement"},
-	{Key: "internal/scan/full_pass.go:BindFullPassRequester", Reason: "records which run asked for a full pass; the pass belongs to the project and goes on without the run"},
-	{Key: "internal/worker/sql_landed_change.go:insertLandedChangeTx", Reason: "records a change that is already in the project, and the scan it needs whether or not the run goes on"},
-	{Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "names the run beside the plan of the session, which outlives the run"},
-	{Key: "internal/visual/records.go:Commit", Reason: "records a file that a tool already made"},
-	{Key: "internal/visual/records.go:BindEvidenceHandleTx", Reason: "names the evidence of a file that is already recorded"},
+	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "keeps the receipt of a submitted verdict; the verdict itself commits at the run's revision"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/store_contexts.go:bindScanContextsTx", Reason: "records which run asked for a scan; the scan belongs to the project and goes on without the run"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/store_execution.go:MarkPendingSuperseded", Reason: "moves the record of who asked from a superseded scan to its replacement"},
+	{Call: "check", Finding: "violation", Key: "internal/scan/full_pass.go:BindFullPassRequester", Reason: "records which run asked for a full pass; the pass belongs to the project and goes on without the run"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_landed_change.go:insertLandedChangeTx", Reason: "records a change that is already in the project, and the scan it needs whether or not the run goes on"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "names the run beside the plan of the session, which outlives the run"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_sessions.go:createSession", Reason: "opens a session with its first messages, which name no run"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_transcript_write.go:commitAppend", Reason: "keeps what was said in a session, which outlives the run; a message only names the run it came from"},
+	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/state.go:CreateState", Reason: "creates the run itself; a child run starts through StartChild, which asks its parent"},
+	{Call: "check", Finding: "violation", Key: "internal/visual/records.go:Commit", Reason: "records a file that a tool already made"},
+	{Call: "check", Finding: "violation", Key: "internal/visual/records.go:BindEvidenceHandleTx", Reason: "names the evidence of a file that is already recorded"},
 }
 
 func additionsAskTheirRun(r *invariants.Run) {
@@ -51,19 +55,22 @@ func additionsAskTheirRun(r *invariants.Run) {
 	r.Must(err)
 	r.Expect(len(additions), "queries that give a run a row")
 	asks, covered := scan.scopes(runDoors)
+	tables := map[*outboxFunc]map[string]bool{}
+	for _, fn := range scan.funcs {
+		tables[fn] = map[string]bool{}
+		for query := range fn.queries {
+			if table := additions[query]; table != "" {
+				tables[fn][table] = true
+			}
+		}
+	}
+	scan.charge(asks, covered, func(fn *outboxFunc) map[string]bool { return tables[fn] })
 	for _, fn := range scan.funcs {
 		if fn.queryLayer || asks[fn] || covered[fn] {
 			continue
 		}
-		var added []string
-		for query := range fn.queries {
-			if table := additions[query]; table != "" && !slices.Contains(added, table) {
-				added = append(added, table)
-			}
-		}
-		slices.Sort(added)
-		if len(added) > 0 {
-			r.ReportAt(fn.pos, fn.key, "%s adds %s to a workflow run without asking whether the run still takes work; call runstate.RequireOpenRun in the transaction that writes, or record here why an ended run may still get it", fn.key, strings.Join(added, ", "))
+		if added := slices.Sorted(maps.Keys(tables[fn])); len(added) > 0 {
+			r.ReportAt(fn.pos, invariants.ID{Call: "check", Finding: "violation", Key: fn.key}, "%s adds %s to a workflow run without asking whether the run still takes work; call runstate.RequireOpenRun in the transaction that writes, or record here why an ended run may still get it", fn.key, strings.Join(added, ", "))
 		}
 	}
 }

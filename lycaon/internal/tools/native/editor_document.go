@@ -19,27 +19,32 @@ import (
 const editorDocumentRetries = 3
 
 // Mutations start from the text delivered to the agent, within the mutation
-// budget so every replaced state stays retained and restorable.
-func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, error) {
+// budget so every replaced state stays retained and restorable. The returned
+// source revision comes from the same single reading as the text.
+func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
 	st, err := sourceview.LoadText(ctx, tool, sourceview.AccessMutate, tctx, resolved)
-	if err != nil || st.Editor == nil {
-		return st, err
+	if err != nil {
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+	}
+	if st.Editor == nil {
+		return st, textSourceRevision(resolved, st), nil
 	}
 	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
 	if !ok {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	base, err := documents.AgentReadBase(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, st.Editor.ID, tctx.Source.EditorReadBases)
 	if errors.Is(err, tools.ErrEditorReadRequired) {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
 	}
 	if err != nil && base.ID == "" {
-		return sourceview.Text{}, err
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
 	}
 	if !base.ReadWhole {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
 	}
-	return sourceview.Text{Content: base.Text, Editor: &base}, nil
+	agentText := sourceview.Text{Content: base.Text, Editor: &base}
+	return agentText, textSourceRevision(resolved, agentText), nil
 }
 
 // landing reports where an edit's bytes ended up.
@@ -84,7 +89,7 @@ func (l landing) publicationNote() string {
 	} else {
 		note += ": the file changed outside the editor, so the edit waits for the person's merge"
 	}
-	note += ". The file on disk still holds its earlier content, which is what commands and tests read until the document is saved."
+	note += ". The file on disk still holds its earlier content: external commands and tests read disk until the document is saved, while built-in file tools and native commands read the unsaved editor text."
 	if l.heldVersionID != "" {
 		note += " The edit is retained as version " + l.heldVersionID + "."
 	}

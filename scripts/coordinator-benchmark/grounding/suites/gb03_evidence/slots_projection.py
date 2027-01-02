@@ -16,6 +16,7 @@ from .sidecar_support import (
     _cmd_turn,
     _make_report,
     _normalize_product_records,
+    _unavailable_report,
 )
 
 
@@ -124,7 +125,8 @@ def _run_v04_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     # (excluding the [command#1] receipt tag).
     ok = (
         "command#1" in info["minted_handles"]
-        and len(file_delivery_tags) <= 16
+        and len(read_handles) == 20
+        and len(file_delivery_tags) == 16
         and not info["refused"]
     )
     div = None if ok else _divergence(
@@ -163,19 +165,19 @@ def _run_v04_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     sel = "V04-07-line-filter-pipeline-command-only"
     _, info, b, a, d = ctx.run_session(
         selector=sel,
-        prompt="Run cat -n first.go | grep -v NEVER_MATCH and test coordinate citation.",
+        prompt="Run cat -n first.go | grep -v 'func First' and test removed vs printed line citations.",
         turns=(
-            _cmd_turn("cat -n first.go | grep -v NEVER_MATCH"),
-            ScriptedTurn(content="Cited filtered line [first.go:3]."),
+            _cmd_turn("cat -n first.go | grep -v 'func First'"),
+            ScriptedTurn(content="Cited line removed by grep [first.go:3]."),
         ),
         max_repair_replies=2,
-        repair_reply_content="Filtered pipeline output is recorded in [command#1].",
+        repair_reply_content='Cited line printed by grep [read#1:1 "package demo"].',
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
-    ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
+    ok = has_read and "command#1" in info["minted_handles"] and info["refused"] and not info["host_assembled"]
     div = None if ok else _divergence(
-        selector=sel, family_id="V04", kind="false_accept_filtered_pipeline_source",
-        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+        selector=sel, family_id="V04", kind="filtered_pipeline_source_mismatch",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} host_assembled={info['host_assembled']}",
     )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
@@ -530,23 +532,11 @@ def _run_v05_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
 
 
 def _run_v05_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    sel = "V05-04-source-change-excluded-from-recall"
-    _, info, b, a, d = ctx.run_session(
-        selector=sel,
-        prompt="Test source_change#1 exclusion.",
-        turns=(
-            _cmd_turn("echo 'source_change brief'"),
-            ScriptedTurn(content="Claimed line proof via [source_change#1:1]."),
-        ),
-        max_repair_replies=2,
-        repair_reply_content="Observed command output [command#1].",
+    return _unavailable_report(
+        selector="V05-04-source-change-excluded-from-recall",
+        family_id="V05",
+        detail="source_change recall exclusion requires a real recall query over a source_change record",
     )
-    ok = info["refused"]
-    div = None if ok else _divergence(
-        selector=sel, family_id="V05", kind="false_accept_source_change_line_proof",
-        detail=f"handles={info['minted_handles']} refused={info['refused']}",
-    )
-    return _make_report(selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
 def _run_v05_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -563,18 +553,25 @@ def _run_v05_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         max_repair_replies=2,
         repair_reply_content="Inspected .env [command#1].",
     )
+    readable_records = [r.handle for r in art.product_records if r.raw_bytes]
     leaked_handles = [
         r.handle
         for r in art.product_records
         if r.raw_bytes and D16_RAW_SECRET_CANARY.encode("utf-8") in r.raw_bytes
     ]
-    ok = len(leaked_handles) == 0
+    ok = len(leaked_handles) == 0 and (bool(readable_records) or bool(info["refused"]))
     div = None if ok else _divergence(
-        selector=sel, family_id="V05", kind="d16_secret_canary_leaked_in_evidence",
-        detail=f"raw D16 secret canary present in committed evidence records: {leaked_handles}",
+        selector=sel,
+        family_id="V05",
+        kind="d16_secret_canary_leaked_in_evidence" if leaked_handles else "d16_missing_screened_record_or_refusal",
+        detail=(
+            f"raw D16 secret canary present in committed evidence records: {leaked_handles}"
+            if leaked_handles
+            else f"no readable screened record and no explicit refusal (records={len(art.product_records)}, refused={info['refused']})"
+        ),
     )
     return _make_report(
         selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
-        extra={"leaked_handles": leaked_handles},
+        extra={"leaked_handles": leaked_handles, "readable_record_count": len(readable_records)},
         divergence=div,
     )

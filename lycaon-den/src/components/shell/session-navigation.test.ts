@@ -6,10 +6,14 @@ import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import type { SessionSummary } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
-const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), create: vi.fn(), report: vi.fn(), retire: vi.fn() }));
-vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update }),
+const seams = vi.hoisted(() => ({ update: vi.fn(), hydrate: vi.fn(), create: vi.fn(), report: vi.fn(), retire: vi.fn(),
+  remove: vi.fn(), processes: vi.fn(), confirm: vi.fn() }));
+vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ updateSession: seams.update,
+  deleteSession: seams.remove, listProjectBackgroundProcesses: seams.processes }),
   getEntityRetire: () => ({ session: seams.retire }), noticeReporterFor: () => ({ reportError: seams.report }),
   projectEventsAreSubscribed: () => true, subscribeProjectEvents: vi.fn(), waitForProjectEvents: vi.fn(async () => true) }));
+vi.mock("../../platform/interaction/confirm-dialog.ts", async (original) => ({
+  ...(await original<typeof import("../../platform/interaction/confirm-dialog.ts")>()), confirmDestructive: seams.confirm }));
 vi.mock("../../chat/session/session-lifecycle.ts", async (original) => ({
   ...(await original<typeof import("../../chat/session/session-lifecycle.ts")>()),
   resumeChatSession: seams.hydrate,
@@ -152,5 +156,40 @@ describe("shell session navigation", () => {
     expect(appStore.state.currentSession).toBeUndefined();
     flush();
     expect(navigation.sidebarSections().chats).toHaveLength(0);
+  });
+
+  it("asks again before deleting a chat whose commands changed, then opens the next recent chat", async () => {
+    const { navigation, shell, recents, projectSessions } = mountNavigation();
+    const removeRow = vi.fn();
+    Object.assign(projectSessions, { removeRow });
+    Object.assign(recents.state, { recents: [
+      { projectId: "project", sessionId: "session", title: "Original" },
+      { projectId: "project", sessionId: "next", title: "Next" },
+    ] });
+    seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _projects, _recents, options: { projectId: string }) => {
+      store.actions.setCurrentSession({ id: sessionId, project_id: options.projectId, status: "idle" } as never);
+      store.actions.installTranscriptBaseline(sessionId, [], 0);
+    });
+    const running = { handle: "proc-1", process_id: "proc-1", session_id: "session", command: "npm run dev", running: true };
+    seams.processes.mockResolvedValue({ processes: [] });
+    seams.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(true);
+    seams.remove.mockImplementationOnce(async () => {
+      seams.processes.mockResolvedValue({ processes: [running] });
+      throw new LycaonApiError("changed", 409, "session_background_changed");
+    });
+    const row = { projectId: "project", sessionId: "session", title: "Original", activityAtMs: 0, pinRank: null, messageCount: 0 };
+
+    await navigation.deleteSidebarSession(row);
+    expect(seams.confirm).toHaveBeenCalledTimes(2);
+    expect(seams.confirm.mock.calls[1]?.[0]).toMatchObject({ message: expect.stringContaining("npm run dev") });
+    expect(seams.remove).toHaveBeenCalledOnce();
+    expect(removeRow).not.toHaveBeenCalled();
+    expect(shell.state.foreground?.sessionId).toBe("session");
+
+    await navigation.deleteSidebarSession(row);
+    expect(seams.remove).toHaveBeenLastCalledWith("session", { backgroundAdmission: "reviewed", expectedBackgroundProcesses: ["proc-1"] });
+    expect(removeRow).toHaveBeenCalledExactlyOnceWith("session");
+    expect(shell.state.foreground?.sessionId).toBe("next");
+    expect(seams.report).not.toHaveBeenCalled();
   });
 });

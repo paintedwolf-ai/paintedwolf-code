@@ -348,7 +348,6 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 		if !ok || rule == nil || rule.NextSteps == nil {
 			continue
 		}
-		checked++
 		for _, scenario := range entry.Scenarios {
 			t.Run(code+"/"+scenario.ID, func(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, scenario)
@@ -363,6 +362,10 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 				}
 				gc.ObserveToolCall(tool, nil)
 				steps := oar.ResolveNextSteps(t.Context(), rule, gc)
+				testutil.FailErr(t, code+"/"+scenario.ID+" ResolveNextSteps", steps.Err)
+				if len(steps.Calls) != 0 {
+					t.Fatalf("%s/%s: unexpected reachable calls without reach: %+v", code, scenario.ID, steps.Calls)
+				}
 				facts := oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(vars))
 				withPlaceholder := maps.Clone(facts)
 				withPlaceholder[oar.NextStepsFact] = "NEXT_STEP_PLACEHOLDER"
@@ -387,11 +390,12 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 					if strings.HasPrefix(got, "Then ") || strings.HasPrefix(got, "Otherwise ") {
 						t.Fatalf("%s/%s: %s starts with dangling connector when reach is empty: %q", code, scenario.ID, field.name, got)
 					}
+					checked++
 				}
 			})
 		}
 	}
 	if checked == 0 {
-		t.Fatal("no next-steps rule was checked")
+		t.Fatal("no next-steps remedy field was rendered")
 	}
 }

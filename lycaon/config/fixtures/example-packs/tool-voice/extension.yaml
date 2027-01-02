@@ -2,7 +2,7 @@ manifest_version: 1
 id: example/tool-voice
 name: Example — Tool Voice
 version: 1.0.0
-description: Re-describe one native tool for the model. Every other tool stays stock.
+description: Re-describe one native command operation for the model. Every other schema stays stock.
 compatibility:
   extension_api: "^1.0.0"
 dependencies:

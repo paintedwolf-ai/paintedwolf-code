@@ -363,12 +363,39 @@ func programLaunchLeavesADraftItsOwnStageIsReading(t *testing.T) {
 	if live, err := service.CurrentSnapshot(t.Context(), p.ID, other.ID); err != nil || live.Dirty || readTreeFile(t, f, "other.txt") != "typed elsewhere\n" {
 		t.Fatalf("the launch did not save the other draft: %+v, %v", live, err)
 	}
+	// A launch that comes before the native read may save this draft.
 	if live, err := service.CurrentSnapshot(t.Context(), p.ID, piped.ID); err != nil || live.Draft != "typed and piped\n" {
 		t.Fatalf("the piped draft changed: %+v, %v", live, err)
 	}
 	later := callDocumentProgram(t, f, diskReader+" piped.txt")
 	if later.Status != 0 || later.Stdout != "typed and piped\n" || readTreeFile(t, f, "piped.txt") != "typed and piped\n" {
 		t.Fatalf("the next launch did not save the piped draft: %+v", later)
+	}
+}
+
+// The draft is larger than the process pipe that takes the rest of the stage's
+// input, so the native read cannot end before the process launches and reads.
+func TestProgramLaunchKeepsTheDraftANativeReadStillHolds(t *testing.T) {
+	f, service, p := documentProgram(t)
+	writeTreeFile(t, f, "piped.txt", "saved\n")
+	writeTreeFile(t, f, "other.txt", "saved\n")
+	text := "first\n" + strings.Repeat("held line\n", 25<<10)
+	piped := typeHumanDraft(t, service, p, "piped.txt", text)
+	other := typeHumanDraft(t, service, p, "other.txt", "typed elsewhere\n")
+	consume := `external -- python3 -c 'import sys; print(len(sys.stdin.buffer.read()))'`
+	result := callDocumentProgram(t, f, "cat piped.txt | { IFS= read -r line; "+consume+"; }")
+	if result.Status != 0 || result.StopCode != "" || result.Stdout != fmt.Sprintln(len(text)-len("first\n")) || !reflect.DeepEqual(result.LaunchDrafts, toolcontract.LaunchDrafts{}) {
+		t.Fatalf("launch during a native read: %+v", result)
+	}
+	if live, err := service.CurrentSnapshot(t.Context(), p.ID, piped.ID); err != nil || !live.Dirty || live.Revision != piped.Revision || readTreeFile(t, f, "piped.txt") != "saved\n" {
+		t.Fatalf("the launch published the held draft: err=%v disk holds %d bytes", err, len(readTreeFile(t, f, "piped.txt")))
+	}
+	if live, err := service.CurrentSnapshot(t.Context(), p.ID, other.ID); err != nil || live.Dirty || readTreeFile(t, f, "other.txt") != "typed elsewhere\n" {
+		t.Fatalf("the launch did not save the other draft: %+v, %v", live, err)
+	}
+	later := callDocumentProgram(t, f, "external -- python3 -c 'pass'")
+	if later.Status != 0 || readTreeFile(t, f, "piped.txt") != text {
+		t.Fatalf("the next launch did not save the draft: %+v", later)
 	}
 }
 

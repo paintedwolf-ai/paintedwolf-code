@@ -1,3 +1,17 @@
+--- a/internal/ast/ast.go
++++ b/internal/ast/ast.go
+@@ -53,8 +53,9 @@ func (ss Stmts) String() string {
+ 
+ // Action is pattern-action section of a program.
+ type Action struct {
+-	Pattern []Expr
+-	Stmts   Stmts
++	Pattern    []Expr
++	PatternPos []lexer.Position
++	Stmts      Stmts
+ }
+ 
+ func (a *Action) String() string {
 --- /dev/null
 +++ b/interp/budget.go
 @@ -0,0 +1,112 @@
@@ -115,7 +129,7 @@
 +}
 --- /dev/null
 +++ b/interp/budget_test.go
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,191 @@
 +package interp_test
 +
 +import (
@@ -210,9 +224,6 @@
 +		{`{ x=toupper($0) } END {print NR}`, 32768, false},
 +		{`function temporary(s,a){split(s,a,"");return 1} {temporary($0)} END {print NR}`, 524288, false},
 +		{`{ x=$0; gsub(/^./,"yyy",x) } END {print NR}`, 32768, false},
-+		{`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) } END {print NR}`, 32768, true},
-+		{`{ a[NR]=$1 } END {print NR}`, 32768, true},
-+		{`{ a[NR]=tolower($1) } END {print NR}`, 32768, true},
 +		{`{ x=x $0 } END {print length(x)}`, 32768, true},
 +		{`{ a[substr($0,1,4)]++ } END {print length(a)}`, 262144, false},
 +		{`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) "!" } END {print length(a)}`, 262144, false},
@@ -236,6 +247,60 @@
 +				}
 +			} else if err != nil || out.String() != "1000\n" {
 +				t.Fatalf("stream=%q err=%v", out.String(), err)
++			}
++		})
++	}
++}
++
++func TestBudgetCountsRetainedTextBeyondEntryOverhead(t *testing.T) {
++	// 100 entries have a fixed elementOverhead share of 19,200 bytes, well below
++	// the 65,536-byte limit. Keeping small records must pass while keeping the
++	// same 100 entries over 1,000-byte records (~100,000 bytes of kept text or
++	// backing storage) must fail the budget.
++	const (
++		entries = 100
++		limit   = 65536
++	)
++	var smallInput, largeInput strings.Builder
++	for i := 0; i < entries; i++ {
++		fmt.Fprintf(&smallInput, "%04d x\n", i)
++		fmt.Fprintf(&largeInput, "%04d %s\n", i, strings.Repeat("x", 994))
++	}
++	programs := []string{
++		`function tiny(s){return substr(s,1,4)} { a[NR]=tiny($0) } END {print NR}`,
++		`{ a[NR]=$1 } END {print NR}`,
++		`{ a[NR]=tolower($1) } END {print NR}`,
++		`{ a[NR]=$0 } END {print NR}`,
++		`{ a[$0]++ } END {print length(a)}`,
++	}
++	for _, src := range programs {
++		t.Run(src, func(t *testing.T) {
++			program, err := parser.ParseProgram([]byte(src), nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			var smallOut strings.Builder
++			smallBudget := &countingBudget{maxSteps: 1 << 20, maxBytes: limit}
++			if _, err := interp.ExecProgram(program, &interp.Config{
++				Stdin:          strings.NewReader(smallInput.String()),
++				Output:         &smallOut,
++				Environ:        []string{},
++				Budget:         smallBudget,
++				MaxInputRecord: 4096,
++			}); err != nil || smallOut.String() != fmt.Sprintf("%d\n", entries) {
++				t.Fatalf("small kept text: out=%q err=%v", smallOut.String(), err)
++			}
++
++			var largeOut strings.Builder
++			largeBudget := &countingBudget{maxSteps: 1 << 20, maxBytes: limit}
++			if _, err := interp.ExecProgram(program, &interp.Config{
++				Stdin:          strings.NewReader(largeInput.String()),
++				Output:         &largeOut,
++				Environ:        []string{},
++				Budget:         largeBudget,
++				MaxInputRecord: 4096,
++			}); !errors.Is(err, errBudget) {
++				t.Fatalf("large kept text accepted: out=%q err=%v", largeOut.String(), err)
 +			}
 +		})
 +	}
@@ -1151,10 +1216,12 @@
  // Stack operations follow. These should be inlined. Instead of just push and
 --- /dev/null
 +++ b/parser/inspect.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,101 @@
 +package parser
 +
 +import (
++	"sort"
++
 +	"github.com/benhoyt/goawk/internal/ast"
 +	"github.com/benhoyt/goawk/lexer"
 +)
@@ -1180,7 +1247,14 @@
 +		ast.WalkStmtList(v, stmts)
 +	}
 +	for _, action := range p.Actions {
-+		ast.WalkExprList(v, action.Pattern)
++		for i, pat := range action.Pattern {
++			if i < len(action.PatternPos) {
++				v.at = action.PatternPos[i]
++			} else {
++				v.at = lexer.Position{}
++			}
++			ast.Walk(v, pat)
++		}
 +		ast.WalkStmtList(v, action.Stmts)
 +	}
 +	for _, stmts := range p.End {
@@ -1190,6 +1264,12 @@
 +		v.at = function.Pos
 +		ast.WalkStmtList(v, function.Body)
 +	}
++	sort.SliceStable(v.found, func(i, j int) bool {
++		if v.found[i].Line != v.found[j].Line {
++			return v.found[i].Line < v.found[j].Line
++		}
++		return v.found[i].Column < v.found[j].Column
++	})
 +	return v.found
 +}
 +
@@ -1240,7 +1320,7 @@
 +}
 --- /dev/null
 +++ b/parser/inspect_test.go
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,84 @@
 +package parser_test
 +
 +import (
@@ -1274,3 +1354,76 @@
 +		t.Fatalf("plain program constructs %+v", got)
 +	}
 +}
++
++func TestConstructsReportsPatternPositionsAndSourceOrder(t *testing.T) {
++	cases := []struct {
++		name string
++		src  string
++		want []parser.Construct
++	}{
++		{
++			name: "pattern alone",
++			src:  "  /a+?/",
++			want: []parser.Construct{
++				{Kind: "regex", Regex: "a+?", Line: 1, Column: 3},
++			},
++		},
++		{
++			name: "range pattern alone",
++			src:  "/a+?/, /b+?/",
++			want: []parser.Construct{
++				{Kind: "regex", Regex: "a+?", Line: 1, Column: 1},
++				{Kind: "regex", Regex: "b+?", Line: 1, Column: 8},
++			},
++		},
++		{
++			name: "pattern after BEGIN",
++			src:  "BEGIN { x = 1 }\n  /a+?/",
++			want: []parser.Construct{
++				{Kind: "regex", Regex: "a+?", Line: 2, Column: 3},
++			},
++		},
++		{
++			name: "function before BEGIN",
++			src:  "function g() { print >> \"f\" }\nBEGIN { system(\"x\") }",
++			want: []parser.Construct{
++				{Kind: "output-file", Line: 1, Column: 16},
++				{Kind: "system", Line: 2, Column: 9},
++			},
++		},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			program, err := parser.ParseProgram([]byte(tc.src), nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			got := program.Constructs()
++			if !reflect.DeepEqual(got, tc.want) {
++				t.Fatalf("Constructs() =\n%#v\nwant:\n%#v", got, tc.want)
++			}
++		})
++	}
++}
+--- a/parser/parser.go
++++ b/parser/parser.go
+@@ -173,15 +173,18 @@ func (p *parser) program() *ast.Program {
+ 			p.inAction = true
+ 			// Allow empty pattern, normal pattern, or range pattern
+ 			pattern := []ast.Expr{}
++			patternPos := []lexer.Position{}
+ 			if !p.matches(lexer.LBRACE, lexer.EOF) {
++				patternPos = append(patternPos, p.pos)
+ 				pattern = append(pattern, p.expr())
+ 			}
+ 			if !p.matches(lexer.LBRACE, lexer.EOF, lexer.NEWLINE, lexer.SEMICOLON) {
+ 				p.commaNewlines()
++				patternPos = append(patternPos, p.pos)
+ 				pattern = append(pattern, p.expr())
+ 			}
+ 			// Or an empty action (equivalent to { print $0 })
+-			action := &ast.Action{Pattern: pattern}
++			action := &ast.Action{Pattern: pattern, PatternPos: patternPos}
+ 			if p.tok == lexer.LBRACE {
+ 				action.Stmts = p.stmtsBrace()
+ 			} else {

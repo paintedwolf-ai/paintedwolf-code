@@ -230,10 +230,10 @@ func isXMLNameChar(ch rune) bool {
 // ---------------------------------------------------------------------------
 
 func xmlScanTagName(lexer *gotreesitter.ExternalLexer) string {
-	var name []byte
+	var name []rune
 	ch := lexer.Lookahead()
 	if isXMLNameStartChar(ch) {
-		name = append(name, byte(ch))
+		name = append(name, ch)
 		lexer.Advance(false)
 	}
 	for {
@@ -241,7 +241,7 @@ func xmlScanTagName(lexer *gotreesitter.ExternalLexer) string {
 		if !isXMLNameChar(ch) {
 			break
 		}
-		name = append(name, byte(ch))
+		name = append(name, ch)
 		lexer.Advance(false)
 	}
 	return string(name)

@@ -85,6 +85,8 @@ describe("reading position", () => {
     const stop = f.controller.bindRuntime(runtime("s-unstable"));
     beginShellLayoutBusy();
     try {
+      // Unstable layout ignores scroll drops even while a pointer is down.
+      f.stream.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       f.scrollTo(0);
       f.controller.saveSession();
       expect(f.controller.following()).toBe(true);
@@ -93,6 +95,21 @@ describe("reading position", () => {
       endShellLayoutBusy();
       resetShellLayoutBusyForTests();
       stop();
+    }
+
+    // Zero clientHeight also blocks releasing following or saving position 0.
+    const fZero = followingFixture("s-zero-height");
+    fZero.controller.attachVirtualWindow(rowsWindow(fZero.stream, () => true));
+    const stopZero = fZero.controller.bindRuntime(runtime("s-zero-height"));
+    fZero.resize(2_000, 0);
+    try {
+      fZero.stream.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      fZero.scrollTo(0);
+      fZero.controller.saveSession();
+      expect(fZero.controller.following()).toBe(true);
+      expect(transcriptViewportSnapshot("s-zero-height")?.position).toBeUndefined();
+    } finally {
+      stopZero();
     }
   });
 
@@ -169,10 +186,13 @@ describe("reading position", () => {
     f.controller.stopFollowing();
     f.scrollTo(800);
     expect(f.stream.scrollTop).toBe(800);
+    beginShellLayoutBusy();
     f.scrollTo(1_500);
+    endShellLayoutBusy();
 
     await flushShellLayoutSettleForTests();
     expect(f.stream.scrollTop).toBe(1_500);
+    resetShellLayoutBusyForTests();
     stop();
   });
 
@@ -380,5 +400,30 @@ describe("reading position", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("loads the newer saved row when the chat is opened again during a restore", async () => {
+    persistTranscriptViewportSnapshot("s-reopened", { position: { rowKey: "r3", rowOffsetPx: 0 }, openKeys: [] });
+    const f = streamFixture({ scrollTop: 0 });
+    const controller = createTranscriptViewportController({ sessionId: () => "s-reopened" });
+    controller.attachStream(f.stream);
+    const loaded = new Set<string>();
+    const loads: Array<() => void> = [];
+    const ensureRowLoaded = vi.fn((rowKey: string) => new Promise<void>((resolve) => {
+      loads.push(() => { loaded.add(rowKey); resolve(); });
+    }));
+    controller.attachVirtualWindow(rowsWindow(f.stream, (rowKey) => loaded.has(rowKey), { ensureRowLoaded }));
+    const stop = controller.bindRuntime(runtime("s-reopened"));
+    controller.activateSession("s-reopened");
+    expect(ensureRowLoaded).toHaveBeenLastCalledWith("r3");
+
+    persistTranscriptViewportSnapshot("s-reopened", { position: { rowKey: "r9", rowOffsetPx: 10 }, openKeys: [] });
+    controller.activateSession("s-reopened");
+    loads.shift()!();
+    await vi.waitFor(() => expect(ensureRowLoaded).toHaveBeenLastCalledWith("r9"));
+    loads.shift()!();
+
+    await vi.waitFor(() => expect(f.stream.scrollTop).toBe(910));
+    stop();
   });
 });

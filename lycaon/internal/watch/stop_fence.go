@@ -3,12 +3,16 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 )
+
+//go:embed stopped_session_runs.sql
+var stoppedSessionRunsSQL string
 
 // ErrSessionStopped reports an operation fenced by an active or durable session stop.
 var ErrSessionStopped = errors.New("session is stopped")
@@ -146,9 +150,75 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 	}
 	for _, id := range ids {
 		s.heap.Remove(KindWakeRetry, id)
-		_ = s.Standing().SettleRun(ctx, id, RunCanceled)
+		sessionID := id
+		stoppedAt := now.UTC()
+		s.Deliveries().RunOrRetry(ctx, "settle_stopped_before:"+sessionID+":"+nowStr, func(retryCtx context.Context) error {
+			return s.Standing().settleStoppedSessionBefore(retryCtx, sessionID, stoppedAt)
+		})
 	}
 	return summary, nil
+}
+
+func (e *StandingEngine) settleStoppedSessionBefore(ctx context.Context, sessionID string, stoppedAt time.Time) error {
+	chosenRunID, err := e.store.lastRunBefore(ctx, sessionID, stoppedAt)
+	if err != nil {
+		return err
+	}
+	if chosenRunID != "" {
+		return e.SettleRunByID(ctx, chosenRunID, sessionID, RunCanceled)
+	}
+	var projectID string
+	pErr := e.store.db.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&projectID)
+	if errors.Is(pErr, sql.ErrNoRows) {
+		return nil
+	}
+	if pErr != nil {
+		return pErr
+	}
+	if projectID == "" {
+		return nil
+	}
+	return e.DispatchProjectRuns(ctx, projectID)
+}
+
+// lastRunBefore names the session's newest run begun by stoppedAt, or "" when there is none.
+func (s *Store) lastRunBefore(ctx context.Context, sessionID string, stoppedAt time.Time) (string, error) {
+	rows, err := s.db.QueryContext(ctx, stoppedSessionRunsSQL, sessionID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var chosenRunID string
+	var chosenTime time.Time
+	for rows.Next() {
+		var runID, startedAt, createdAt string
+		if sErr := rows.Scan(&runID, &startedAt, &createdAt); sErr != nil {
+			return "", sErr
+		}
+		runTime, ok := parseRunBeginTime(startedAt, createdAt)
+		if !ok || runTime.After(stoppedAt) {
+			continue
+		}
+		if chosenRunID == "" || runTime.After(chosenTime) {
+			chosenRunID = runID
+			chosenTime = runTime
+		}
+	}
+	return chosenRunID, rows.Err()
+}
+
+func parseRunBeginTime(startedAt, createdAt string) (time.Time, bool) {
+	if raw := strings.TrimSpace(startedAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	if raw := strings.TrimSpace(createdAt); raw != "" {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // ClearSessionStopFence clears the stopped_at gate for a new human turn without reviving canceled watches.

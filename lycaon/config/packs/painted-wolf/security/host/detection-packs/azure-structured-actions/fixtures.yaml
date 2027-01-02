@@ -183,6 +183,19 @@ fixtures:
         args:
           action: "Microsoft.Storage/storageAccounts/write"
           allow_blob_public_access: "true"
+      - tool: mcp_azure_call
+        approval_category: mcp
+        approval_subject: azure.call
+        args:
+          action: "Microsoft.Sql/servers/firewallRules/write"
+          end_ip_address: "255.255.255.255"
+          start_ip_address: "0.0.0.0"
+      - tool: mcp_azure_call
+        approval_category: mcp
+        approval_subject: azure.call
+        args:
+          action: "Microsoft.Network/networkSecurityGroups/securityRules/write"
+          source_address_prefix: "Internet"
     negative:
       - tool: mcp_azure_call
         approval_category: mcp
@@ -208,6 +221,16 @@ fixtures:
         approval_subject: azure.call
         args:
           action: "Microsoft.Storage/storageAccounts/write"
+      - tool: mcp_azure_call
+        approval_category: mcp
+        approval_subject: azure.call
+        args:
+          action: "Microsoft.Sql/servers/firewallRules/write"
+      - tool: mcp_azure_call
+        approval_category: mcp
+        approval_subject: azure.call
+        args:
+          action: "Microsoft.Network/networkSecurityGroups/securityRules/write"
   - rule: remote-execution
     positive:
       - tool: mcp_azure_call

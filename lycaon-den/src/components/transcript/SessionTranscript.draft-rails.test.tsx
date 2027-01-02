@@ -220,14 +220,19 @@ describe("SessionTranscript draft rails", () => {
         ]}
       />
     ));
+    const railBefore = container.querySelector('[data-testid="draft-rail"]');
     expect(container.querySelectorAll('[data-testid="draft-rail"]')).toHaveLength(1);
+    expect(railBefore?.textContent).toContain("attempt one");
     expect(container.querySelector(".bubble--assistant")).toBeNull();
     setContent("attempt two final");
+    flush();
+    const railAfter = container.querySelector('[data-testid="draft-rail"]');
     expect(container.querySelectorAll('[data-testid="draft-rail"]')).toHaveLength(1);
+    expect(railAfter).toBe(railBefore);
+    expect(railAfter?.textContent).toContain("attempt two final");
+    expect(railAfter?.textContent).not.toContain("attempt one");
     expect(
-      container
-        .querySelector('[data-testid="draft-rail"]')
-        ?.getAttribute("data-draft-live"),
+      railAfter?.getAttribute("data-draft-live"),
     ).toBe("true");
   });
 

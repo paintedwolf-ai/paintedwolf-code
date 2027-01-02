@@ -53,6 +53,42 @@ func TestOmittedBoundaryCoalescingCountsOnceAndClearsOnRevert(t *testing.T) {
 	}
 }
 
+func TestOmittedBridgedOverflowCapturesFullEndpointsAndClearsOnRevert(t *testing.T) {
+	var tracker fileedit.Omitted
+	var tracked []api.FileEditSnapshot
+	omitted := 0
+
+	// Non-overflowing bridge (A->B, C->D, then B->C) coalesces to one held edit.
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "A", "B"))
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "C", "D"))
+	tracked, omitted = tracker.Record(tracked, omitted, write("small.txt", "B", "C"))
+	if len(tracked) != 1 || omitted != 0 || tracked[0].Before == nil || *tracked[0].Before != "A" || tracked[0].After != "D" {
+		t.Fatalf("small bridge: held=%+v omitted=%d, want single A->D and omitted=0", tracked, omitted)
+	}
+
+	// After bridging (A->B, C->D, B->C into A->D), a later overflowing
+	// extension (D->tooBig) evicts the bridged entry, counts omitted once, and
+	// tracks {first: A, last: tooBig} so reverting tooBig->A clears omission.
+	tooBig := strings.Repeat("z", api.MaxFileEditBytes)
+	var overTracker fileedit.Omitted
+	var over []api.FileEditSnapshot
+	overOmitted := 0
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "A", "B"))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "C", "D"))
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "B", "C"))
+	if len(over) != 1 || overOmitted != 0 {
+		t.Fatalf("bridged pre-overflow: held=%d omitted=%d, want 1 and 0", len(over), overOmitted)
+	}
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", "D", tooBig))
+	if len(over) != 0 || overOmitted != 1 {
+		t.Fatalf("post-bridge overflow: held=%d omitted=%d, want 0 and 1", len(over), overOmitted)
+	}
+	over, overOmitted = overTracker.Record(over, overOmitted, write("big.txt", tooBig, "A"))
+	if len(over) != 0 || overOmitted != 0 {
+		t.Fatalf("revert after post-bridge overflow: held=%d omitted=%d, want 0 and 0", len(over), overOmitted)
+	}
+}
+
 // I5 property: over generated sequences of snapshots (including repeated
 // coalescing edits to the same path, reverts to original text, and deletions),
 // after every step total held bytes <= MaxFileEditBytes, held count <= MaxFileEdits,
@@ -133,7 +169,48 @@ func TestOmittedInvariantI5Property(t *testing.T) {
 				t.Fatalf("trial %d step %d: held(%d)+omitted(%d)=%d != distinct changed(%d)",
 					trial, step, len(edits), omitted, len(edits)+omitted, changed)
 			}
+			for _, edit := range edits {
+				fh := history[fileedit.Key{RootID: edit.RootID, Path: edit.Path}]
+				if fh == nil {
+					t.Fatalf("trial %d step %d: held edit for unknown key %s:%s", trial, step, edit.RootID, edit.Path)
+				}
+				if fh.initial.present {
+					if edit.Before == nil || *edit.Before != fh.initial.text {
+						t.Fatalf("trial %d step %d: %s:%s Before mismatch", trial, step, edit.RootID, edit.Path)
+					}
+				} else if edit.Before != nil {
+					t.Fatalf("trial %d step %d: %s:%s expected nil Before", trial, step, edit.RootID, edit.Path)
+				}
+				if fh.current.present {
+					if edit.Deleted || edit.After != fh.current.text {
+						t.Fatalf("trial %d step %d: %s:%s After/Deleted mismatch", trial, step, edit.RootID, edit.Path)
+					}
+				} else if !edit.Deleted || edit.After != "" {
+					t.Fatalf("trial %d step %d: %s:%s expected Deleted=true", trial, step, edit.RootID, edit.Path)
+				}
+			}
 		}
+	}
+}
+
+func TestOmittedMergeKeepsDisconnectedHeldEdit(t *testing.T) {
+	var base, other fileedit.Omitted
+	edits := []api.FileEditSnapshot{write("a.txt", "A", "B")}
+	tooBig := strings.Repeat("d", api.MaxFileEditBytes+1)
+	var otherEdits []api.FileEditSnapshot
+	otherOmitted := 0
+	otherEdits, otherOmitted = other.Record(otherEdits, otherOmitted, write("a.txt", "C", tooBig))
+	otherEdits, otherOmitted = other.Record(otherEdits, otherOmitted, write("a.txt", tooBig, "D"))
+	if len(otherEdits) != 0 || otherOmitted != 1 {
+		t.Fatalf("setup other: held=%d omitted=%d, want 0 and 1", len(otherEdits), otherOmitted)
+	}
+
+	gotEdits, gotOmitted := base.Merge(edits, 0, &other, otherOmitted)
+	if len(gotEdits) != 1 {
+		t.Fatalf("disconnected Merge removed held edit: held=%+v omitted=%d", gotEdits, gotOmitted)
+	}
+	if gotEdits[0].Before == nil || *gotEdits[0].Before != "A" || gotEdits[0].After != "B" {
+		t.Fatalf("held edit endpoints = %+v, want A->B", gotEdits[0])
 	}
 }
 

@@ -22,6 +22,7 @@ import {
   sourceContentIsReadable,
   sourceContentNotice,
 } from "../source/source-content-availability.ts";
+import { singleCheckoutWorktreeId, type CheckoutWriteTarget } from "../source/files-checkout-scope.ts";
 
 export function historyUnavailableCopy(diff?: SourceComparison | null): string {
   const unavailable = [diff?.before, diff?.after].find(
@@ -54,6 +55,7 @@ type FileRevertTarget = {
   baseline: string;
   tip?: SourceTip | null;
   sessionId?: string;
+  checkout: CheckoutWriteTarget;
 };
 
 export async function planFileRevert(
@@ -66,15 +68,27 @@ export async function planFileRevert(
   | { ok: false; conflict: false; error: string }
 > {
   const name = fileBasename(target.path);
+  const checkoutId = singleCheckoutWorktreeId(target.checkout.worktreeId);
+  if (!checkoutId && target.checkout.checkoutTarget !== "project") {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not determine a single checkout to revert.",
+    };
+  }
+  const comparisonTarget = target.comparisonTarget ?? {
+    fileId: target.fileId,
+    baseline: target.baseline,
+  };
   let diff: SourceComparison;
   try {
     diff = await client.getProjectSourceComparison(
       projectId,
-      target.comparisonTarget ?? {
-        fileId: target.fileId,
-        baseline: target.baseline,
+      comparisonTarget,
+      {
+        sessionId: target.sessionId,
+        ...(checkoutId ? { worktreeId: checkoutId } : {}),
       },
-      { sessionId: target.sessionId },
     );
   } catch (err) {
     return fileMutationError(err, "Could not load the comparison.");
@@ -109,15 +123,33 @@ export async function planFileRevert(
         path: target.path,
         content: endpoints.before.content,
         encoding: "utf-8",
+        checkout: target.checkout,
       },
       undoContent: "",
       label: `Reverted ${name}`,
     };
   }
   if (isCreateDiff(endpoints)) {
+    const baseSha =
+      (target.tip?.state === SOURCE_TIP_STATE.CONTENT
+        ? target.tip.sha256?.trim()
+        : undefined) || endpoints.after.sha256?.trim() || "";
+    if (!baseSha) {
+      return {
+        ok: false,
+        conflict: false,
+        error: "File version is unavailable for safe deletion.",
+      };
+    }
     return {
       ok: true,
-      member: { kind: "delete", rootId: target.rootId, path: target.path },
+      member: {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+        checkout: target.checkout,
+      },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
     };
@@ -127,6 +159,7 @@ export async function planFileRevert(
     live = await client.getProjectSource(projectId, target.path, {
       rootId: target.rootId || undefined,
       sessionId: target.sessionId,
+      ...target.checkout,
     });
   } catch (err) {
     return fileMutationError(err, "Could not read the file.");
@@ -145,6 +178,7 @@ export async function planFileRevert(
       content: endpoints.before.content,
       encoding: live.encoding,
       baseSha256: baseSha,
+      checkout: target.checkout,
     },
     undoContent: live.content ?? endpoints.after.content,
     label: `Reverted ${name}`,
@@ -166,6 +200,7 @@ export async function revertFileToBaseline(
         path: plan.member.path,
         content: plan.undoContent,
         encoding: "utf-8",
+        checkout: plan.member.checkout,
       },
       label: plan.label,
     });
@@ -186,6 +221,7 @@ type HunkRejectTarget = {
   path: string;
   hunk: DiffLineHunk;
   sessionId?: string;
+  checkout: CheckoutWriteTarget;
   before: string;
   after: string;
   encoding?: SourceEncoding;
@@ -200,6 +236,14 @@ export async function rejectHunkInFile(
   target: HunkRejectTarget,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(target.path);
+  const checkoutId = singleCheckoutWorktreeId(target.checkout.worktreeId);
+  if (!checkoutId && target.checkout.checkoutTarget !== "project") {
+    return {
+      ok: false,
+      conflict: false,
+      error: "Could not determine a single checkout to reject this change.",
+    };
+  }
   if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
     if (!target.encoding) {
       return { ok: false, conflict: false, error: "File is no longer editable." };
@@ -214,6 +258,7 @@ export async function rejectHunkInFile(
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
         encoding: target.encoding,
+        checkout: target.checkout,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },
@@ -221,37 +266,46 @@ export async function rejectHunkInFile(
   }
   let encoding = target.encoding;
   let baseSha = target.baseSha256?.trim() || "";
-  let disk = target.after;
   if (!encoding || !baseSha) {
     try {
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.rootId || undefined,
         sessionId: target.sessionId,
+        ...target.checkout,
       });
+      const liveSha = live.sha256?.trim() || "";
+      if (!live.encoding || !liveSha) {
+        return { ok: false, conflict: false, error: "File is no longer editable." };
+      }
+      // The hunk's lines are counted in the reviewed text, so only that text may be rewritten.
+      if (baseSha ? liveSha !== baseSha : live.content !== target.after) return { ok: false, conflict: true };
       encoding = live.encoding;
-      baseSha = live.sha256?.trim() || "";
-      disk = live.content ?? disk;
+      baseSha = liveSha;
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
     }
   }
-  if (!encoding || !baseSha) {
-    return { ok: false, conflict: false, error: "File is no longer editable." };
-  }
-  const next = applyHunkReject(disk, target.before, target.hunk);
+  const next = applyHunkReject(target.after, target.before, target.hunk);
   if (next === "" && target.beforeAbsent) {
     return applyFileUndo(
       client,
       projectId,
-      { kind: "delete", rootId: target.rootId, path: target.path },
+      {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+        checkout: target.checkout,
+      },
       target.sessionId,
       {
         undoCreate: {
           kind: "create",
           rootId: target.rootId,
           path: target.path,
-          content: disk,
+          content: target.after,
           encoding,
+          checkout: target.checkout,
         },
         label: `Rejected hunk in ${name}`,
       },
@@ -267,8 +321,9 @@ export async function rejectHunkInFile(
       content: next,
       encoding,
       baseSha256: baseSha,
+      checkout: target.checkout,
     },
     target.sessionId,
-    { undoContent: disk, label: `Rejected hunk in ${name}` },
+    { undoContent: target.after, label: `Rejected hunk in ${name}` },
   );
 }

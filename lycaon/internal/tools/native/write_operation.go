@@ -122,7 +122,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 		// A missing file is a create; otherwise the base is the served source text.
 		op := input.operation()
 		var before *string
-		st, err := loadAgentSourceText(ctx, op, tctx, resolved)
+		st, _, err := loadAgentSourceText(ctx, op, tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText
@@ -155,6 +155,8 @@ type StructuredEditInput struct {
 	Operation string
 	Path      string
 	Memory    *toolcontract.ProgramMemory
+	// RecordSource records the loaded source revision before landing a changed edit.
+	RecordSource func(toolcontract.ExecutionRevision) error
 }
 
 // ApplyStructuredEdit enforces the chat's conversational read basis before
@@ -186,13 +188,18 @@ func (t *WriteTool) ApplyStructuredEdit(
 		return WriteResult{}, err
 	}
 	return retryEditorOperation(ctx, resolved.DisplayPath, func() (WriteResult, error) {
-		st, err := loadAgentSourceText(ctx, op, tctx, resolved)
+		st, revision, err := loadAgentSourceText(ctx, op, tctx, resolved)
 		if err != nil {
 			return WriteResult{}, err
 		}
 		edited, changed, err := transform(resolved, st.Content, st.Editor)
 		if err != nil || !changed {
 			return WriteResult{Path: resolved.DisplayPath}, err
+		}
+		if input.RecordSource != nil {
+			if err := input.RecordSource(revision); err != nil {
+				return WriteResult{}, err
+			}
 		}
 		beforeText := st.Content
 		writeIn := WriteInput{

@@ -1,6 +1,7 @@
 """Observe KScreen JSON only through the active user's independently bound KWin socket."""
 from __future__ import annotations
 
+from decimal import Decimal
 import json
 import math
 import os
@@ -90,8 +91,12 @@ def configuration(value):
         if not output['enabled']:
             continue
         scale, modes, selected = output.get('scale'), output.get('modes'), output.get('currentModeId')
-        if (not output['connected'] or type(scale) not in {int, float} or not math.isfinite(scale)
-                or not 1 <= scale <= 4 or scale * 100 != int(scale * 100)
+        scaled_percent = None
+        if type(scale) in {int, float} and math.isfinite(scale) and 1 <= scale <= 4:
+            exact = Decimal(str(scale)) * 100
+            if exact == int(exact):
+                scaled_percent = int(exact)
+        if (not output['connected'] or scaled_percent is None
                 or not isinstance(modes, list) or not 1 <= len(modes) <= 256
                 or not isinstance(selected, str) or not 1 <= len(selected) <= 128):
             raise ValueError('active KScreen output lacks a connected mode or exact scale')
@@ -105,7 +110,7 @@ def configuration(value):
         if (not isinstance(size, dict) or set(size) != {'width', 'height'}
                 or any(type(size[key]) is not int or not 1 <= size[key] <= 16384 for key in size)):
             raise ValueError('active KScreen mode has no valid physical dimensions')
-        scales.append(int(scale * 100))
+        scales.append(scaled_percent)
     if not scales:
         raise CaseUnavailable('actual-active-kscreen-output-required')
     return {'scales_percent': sorted(set(scales)), 'state': value}

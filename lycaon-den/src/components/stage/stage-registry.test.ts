@@ -88,5 +88,14 @@ describe("stage registry", () => {
       }),
     ).toBe(false);
     expect(STAGE_REGISTRY.security.available({ ...base })).toBe(true);
+
+    const absent = availabilityFromProject({
+      project: null,
+      securityScannersEnabled: true,
+    });
+    for (const id of CONTEXT_NAV_CATALOG) {
+      expect(STAGE_REGISTRY[id].available(absent), `${id} without project`).toBe(false);
+      expect(STAGE_REGISTRY[id].available(base), `${id} with project`).toBe(true);
+    }
   });
 });

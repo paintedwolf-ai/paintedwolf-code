@@ -24,7 +24,7 @@ function parseProject(value: unknown): DenFilesHotExitProject | null {
     buffers.push({ ...(typeof buf.documentId === "string" ? { documentId: buf.documentId } : {}),
       ...(typeof buf.clientId === "string" ? { clientId: buf.clientId } : {}), rootId: buf.rootId, path: buf.path, kind: buf.kind,
       ...(typeof buf.rootLabel === "string" ? { rootLabel: buf.rootLabel } : {}),
-      ...(typeof buf.branchId === "string" && buf.branchId ? { branchId: buf.branchId } : {}),
+      ...(typeof buf.branchId === "string" ? { branchId: buf.branchId } : {}),
       ...(typeof buf.checkoutId === "string" && buf.checkoutId ? { checkoutId: buf.checkoutId } : {}),
       ...(typeof buf.checkoutLabel === "string" && buf.checkoutLabel ? { checkoutLabel: buf.checkoutLabel } : {}),
       ...(buf.decodeAs === "utf-16le" || buf.decodeAs === "utf-16be" ? { decodeAs: buf.decodeAs } : {}),

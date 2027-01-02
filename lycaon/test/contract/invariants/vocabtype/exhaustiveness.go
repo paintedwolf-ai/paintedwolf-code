@@ -59,6 +59,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	covered := map[string]bool{}
 	var defaultClause *ast.CaseClause
+	var emptyCaseClause *ast.CaseClause
 	for _, raw := range stmt.Body.List {
 		clause, ok := raw.(*ast.CaseClause)
 		if !ok {
@@ -69,15 +70,25 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 			continue
 		}
 		for _, expr := range clause.List {
+			if isEmptyStringLit(expr) {
+				emptyCaseClause = clause
+			}
 			if val, ok := vocabMemberValue(pkg, expr, vt); ok {
 				covered[val] = true
 			}
 		}
 	}
 
+	if emptyCaseClause != nil {
+		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, emptyCaseClause, vt); ok {
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "empty case on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			return
+		}
+	}
+
 	if defaultClause != nil {
 		if defaulted, pos, ok := defaultAssignsOrReturnsMember(pkg, defaultClause, vt); ok {
-			r.ReportAt(pos, f.Site(pos), "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
+			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "switch default on %s silently defaults to vocab member %q", vt.Name, defaulted)
 			return
 		}
 	}
@@ -96,10 +107,10 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	}
 	preview := formatMissingPreview(missing)
 	if defaultClause == nil {
-		r.ReportAt(stmt.Pos(), f.Site(stmt.Pos()), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
+		r.ReportAt(stmt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(stmt.Pos())}, "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), f.Site(defaultClause.Pos()), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(defaultClause.Pos())}, "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
 }
 
 func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, f *invariants.GoFile, stmt *ast.IfStmt) {
@@ -117,7 +128,7 @@ func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.Ty
 				continue
 			}
 			if val, ok := vocabMemberValue(pkg, assign.Rhs[i], vt); ok {
-				r.ReportAt(assign.Pos(), f.Site(assign.Pos()), "empty check on %s silently defaults to vocab member %q", vt.Name, val)
+				r.ReportAt(assign.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(assign.Pos())}, "empty check on %s silently defaults to vocab member %q", vt.Name, val)
 			}
 		}
 	}
@@ -223,9 +234,9 @@ func exprHasVocabType(pkg *invariants.TypedPackage, expr ast.Expr, vt *VocabType
 	if !ok || tv.Type == nil {
 		return false
 	}
-	t := tv.Type
+	t := types.Unalias(tv.Type)
 	if ptr, ok := t.(*types.Pointer); ok {
-		t = ptr.Elem()
+		t = types.Unalias(ptr.Elem())
 	}
 	return types.Identical(t, vt.Named)
 }
@@ -235,19 +246,37 @@ func stmtsAlwaysReturnError(prog *invariants.Program, pkg *invariants.TypedPacka
 		if stmtAlwaysReturnsError(prog, pkg, stmt) {
 			return true
 		}
-		if stmtExitsWithoutRejecting(stmt) {
+		if stmtMayExitWithoutRejecting(prog, pkg, stmt) {
 			return false
 		}
 	}
 	return false
 }
 
-func stmtExitsWithoutRejecting(stmt ast.Stmt) bool {
-	switch stmt.(type) {
-	case *ast.BranchStmt, *ast.ReturnStmt:
-		return true
+func stmtMayExitWithoutRejecting(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
+	if stmt == nil {
+		return false
 	}
-	return false
+	found := false
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if found || n == nil {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.BranchStmt:
+			found = true
+			return false
+		case *ast.ReturnStmt:
+			if !returnsProvablyNonNilError(prog, pkg, node) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func stmtAlwaysReturnsError(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {

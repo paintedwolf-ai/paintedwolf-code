@@ -36,6 +36,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "redaction-sources-match-the-wire", Claim: "Internal redaction sources have wire values.", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "secret-screen-surfaces-match-the-wire", Claim: "Each approval secret surface on the wire is parsed by the screen and has complete presentation facts.", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
 	{Name: "retry-reasons-match-the-wire", Claim: "Provider retry reasons reach the wire through a cast, so both sides declare the same set.", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
+	{Name: "worker-state-reasons-match-the-wire", Claim: "Internal worker state reasons match wire WorkerStateReason values.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Claim: "Scanner slots keep the declared membership and display order in Go.", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Claim: "Wait kinds agree across the tool schema, host triggers and presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -49,7 +50,7 @@ func wireSchemas(r *invariants.Run) invariants.Document {
 // its generated types.ts union.
 func stringEnumsMatch(r *invariants.Run) {
 	goEnums := make(map[string][]snib.Item)
-	wirespec.VisitAPIStringEnums(apiFiles(r), func(name, value string, pos token.Pos) {
+	wirespec.VisitAPIStringEnums(r.TypedPackage("pkg/api").Types, func(name, value string, pos token.Pos) {
 		goEnums[name] = append(goEnums[name], snib.GoItem(value, pos))
 	})
 	r.Expect(len(goEnums), "pkg/api string enums")
@@ -64,15 +65,15 @@ func stringEnumsMatch(r *invariants.Run) {
 		goSide := snib.Side{Name: name + " Go", Items: goEnums[name]}
 		ts, ok := tsEnums[name]
 		if !ok {
-			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s has no generated types.ts union", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s has no generated types.ts union", name)
 		} else {
-			r.Agree(goSide, snib.Side{Name: name + " types.ts", Items: ts})
+			r.ExactCoverage(callIdent("enum_ts", name), goSide, snib.Side{Name: name + " types.ts", Items: ts})
 		}
 		_, ok = openAPIEnums[name]
 		if !ok {
-			r.ReportAt(r.Declaration("pkg/api", name).Pos, name, "%s has no OpenAPI enum schema", name)
+			r.ReportAt(r.Declaration("pkg/api", name).Pos, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s has no OpenAPI enum schema", name)
 		} else {
-			r.Agree(goSide, snib.Side{Name: name + " OpenAPI", Items: schemas.Child(r, name, "enum").Items(r)})
+			r.ExactCoverage(callIdent("enum_openapi", name), goSide, snib.Side{Name: name + " OpenAPI", Items: schemas.Child(r, name, "enum").Items(r)})
 		}
 	}
 }
@@ -104,7 +105,7 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 	for name, value := range stringConsts(r, redactionSourceIn, "RedactionSource") {
 		if !wire[value] {
-			r.ReportAt(r.Declaration(redactionSourceIn, name).Pos, name, "secretmatch.%s = %q has no api.RedactionSource", name, value)
+			r.ReportAt(r.Declaration(redactionSourceIn, name).Pos, invariants.ID{Call: "check", Finding: "violation", Key: name}, "secretmatch.%s = %q has no api.RedactionSource", name, value)
 		}
 	}
 }
@@ -127,18 +128,20 @@ func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
 	for _, v := range checkSecretScreenSurfaces(openAPIValues, slices.Sorted(maps.Keys(names))) {
 		switch v.kind {
 		case secretSurfaceMissingInOpenAPI:
-			r.ReportAt(r.Declaration(redactionSourceIn, names[v.surface]).Pos, v.surface, "%s", v.detail)
+			r.ReportAt(r.Declaration(redactionSourceIn, names[v.surface]).Pos, invariants.ID{Call: "check", Finding: "violation", Key: v.surface}, "%s", v.detail)
 		case secretSurfaceParserAcceptedUndeclared:
-			r.ReportAt(r.Declaration(redactionSourceIn, "ScreenSurface").Pos, "undeclared", "%s", v.detail)
+			r.ReportAt(r.Declaration(redactionSourceIn, "ScreenSurface").Pos, invariants.ID{Call: "check", Finding: "violation", Key: "undeclared"}, "%s", v.detail)
 		default:
-			r.ReportInput(sites[v.surface], "%s", v.detail)
+			r.ReportInput(sites[v.surface], invariants.ID{Call: "check", Finding:
+
+			// LLM call events republish the provider retry reason through a string cast,
+			// so the provider reasons and the wire values are one set: each reason is a
+			// wire value and each wire value has a producer.
+			"violation", Key: sites[v.surface].Key}, "%s", v.detail)
 		}
 	}
 }
 
-// LLM call events republish the provider retry reason through a string cast,
-// so the provider reasons and the wire values are one set: each reason is a
-// wire value and each wire value has a producer.
 func retryReasonsMatchTheWire(r *invariants.Run) {
 	side := func(dir, typeName string) snib.Side {
 		side := snib.Side{Name: dir + " " + typeName}
@@ -147,7 +150,24 @@ func retryReasonsMatchTheWire(r *invariants.Run) {
 		}
 		return side
 	}
-	r.Agree(side(retryReasonsIn, "RetryReason"), side("pkg/api", "LLMRetryReason"))
+	r.ExactCoverage("agree_3", side(retryReasonsIn, "RetryReason"), side("pkg/api", "LLMRetryReason"))
+}
+
+// Worker roster and history projections cast internal workerstate.Reason onto
+// api.WorkerStateReason; every non-empty domain reason must match the wire enum
+// (which string-enums-match-openapi-and-types pins to OpenAPI and types.ts).
+func workerStateReasonsMatchTheWire(r *invariants.Run) {
+	domain := snib.Side{Name: "internal/workerstate Reason"}
+	for name, value := range stringConsts(r, "internal/workerstate", "Reason") {
+		if value != "" {
+			domain.Items = append(domain.Items, snib.GoItem(value, r.Declaration("internal/workerstate", name).Pos))
+		}
+	}
+	wire := snib.Side{Name: "pkg/api WorkerStateReason"}
+	for name, value := range stringConsts(r, "pkg/api", "WorkerStateReason") {
+		wire.Items = append(wire.Items, snib.GoItem(value, r.Declaration("pkg/api", name).Pos))
+	}
+	r.ExactCoverage("worker_state_reasons", domain, wire)
 }
 
 type secretSurfaceViolationKind int
@@ -268,14 +288,14 @@ func scannerSlotsMatchGo(r *invariants.Run) {
 			slotSide.Items = append(slotSide.Items, snib.InputItem(site))
 		}
 		if scancatalog.IsSlotCategory(value.ID) != want {
-			r.ReportInput(site, "scanner category %q slot membership differs from ScanCategory", value.ID)
+			r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "scanner category %q slot membership differs from ScanCategory", value.ID)
 		}
 	}
 	pos := r.Declaration("internal/scan/catalog", "SlotCategories").Pos
 	got := scancatalog.SlotCategories()
-	r.Agree(slotSide, invariants.SetAt("Go SlotCategories", pos, got))
+	r.ExactCoverage("agree_4", slotSide, invariants.SetAt("Go SlotCategories", pos, got))
 	if sameSet(got, slots) && !slices.Equal(got, slots) {
-		r.ReportAt(pos, "SlotCategories", "Go SlotCategories %v, declared display order %v", got, slots)
+		r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: "SlotCategories"}, "Go SlotCategories %v, declared display order %v", got, slots)
 	}
 }
 
@@ -296,50 +316,62 @@ func waitTriggersAgree(r *invariants.Run) {
 			host = append(host, snib.GoItem(trigger, r.Declaration(dir, name).Pos))
 		}
 	}
-	r.Agree(schema, snib.Side{Name: "loopwake triggers", Items: host})
+	r.ExactCoverage("agree_5", schema, snib.Side{Name: "loopwake triggers", Items: host})
 	var labels []snib.Item
 	catalog := invariants.YAML(r, waitCatalog).Child(r, "wait_conditions")
 	for _, row := range catalog.Node.Content {
 		kind := invariants.Document{File: waitCatalog, Node: row}.Child(r, "kind").Node
 		labels = append(labels, snib.InputItem(snib.InputSite{File: waitCatalog, Line: kind.Line, Key: kind.Value}))
 	}
-	r.Agree(schema, snib.Side{Name: "presentation catalog", Items: labels})
+	r.ExactCoverage("agree_6", schema, snib.Side{Name: "presentation catalog", Items: labels})
 }
 
 // The coverage member a review phase offers decodes as the wire
-// CoverageReview: the same members, required set and dispositions.
+// CoverageReview: the same members, required set, field shapes and dispositions.
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
 	must(r, "load tool schemas", err)
 	wire := wireSchemas(r)
 	wireAssessment := wire.Child(r, "CoverageAssessment")
 	if ref := wireAssessment.Child(r, "properties", "disposition", "$ref").Node; ref.Value != "#/components/schemas/CoverageDisposition" {
-		r.ReportInput(snib.InputSite{File: openAPIPath, Line: ref.Line, Key: "CoverageAssessment.disposition"}, "coverage assessment does not reference the disposition vocabulary")
+		r.ReportInput(snib.InputSite{File: openAPIPath, Line: ref.Line, Key: "CoverageAssessment.disposition"}, invariants.ID{Call: "check", Finding: "violation", Key: "CoverageAssessment.disposition"}, "coverage assessment does not reference the disposition vocabulary")
 	}
 	dispositions := snib.Side{Name: "wire dispositions", Items: wire.Child(r, "CoverageDisposition", "enum").Items(r)}
+	var wireMap map[string]any
+	must(r, "decode wire schemas", wire.Node.Decode(&wireMap))
 	for _, tool := range []struct{ name, group string }{{"submit_verdict", "$defs"}, {"complete_leg", "properties"}} {
-		if _, ok := cfg.ToolMeta(tool.name); !ok {
+		meta, ok := cfg.ToolMeta(tool.name)
+		if !ok {
 			r.Fatalf("%s has no schema", tool.name)
 		}
-		review := invariants.YAML(r, toolSchemasDir+"/"+tool.name+".yaml").Child(r, "schema", tool.group, "coverage_review")
+		toolFile := toolSchemasDir + "/" + tool.name + ".yaml"
+		review := invariants.YAML(r, toolFile).Child(r, "schema", tool.group, "coverage_review")
 		assessment := review.Child(r, "properties", "assessments", "items")
 		sameMembers(r, tool.name+".coverage_review", review, wire.Child(r, "CoverageReview"))
 		sameMembers(r, tool.name+".coverage_review.assessments[]", assessment, wireAssessment)
-		r.Agree(dispositions, snib.Side{Name: tool.name + " coverage dispositions", Items: assessment.Child(r, "properties", "disposition", "enum").Items(r)})
+		r.ExactCoverage(callIdent("tool_coverage_dispositions", tool.name), dispositions, snib.Side{Name: tool.name + " coverage dispositions", Items: assessment.Child(r, "properties", "disposition", "enum").Items(r)})
+		for _, violation := range compareCoverageToolSchemas(tool.name, meta.ArgsSchema, wireMap) {
+			r.ReportInput(snib.InputSite{File: toolFile, Line: review.Node.Line, Key: tool.name + ".coverage_review"}, invariants.ID{Call: "check", Finding: "violation", Key: tool.name + ".coverage_review"}, "%s", violation)
+		}
 	}
 }
 
+func schemaChild(schema map[string]any, name string) map[string]any {
+	if name == "items" {
+		return asMap(schema["items"])
+	}
+	return asMap(asMap(schema["properties"])[name])
+}
+
 func sameMembers(r *invariants.Run, name string, fragment, wire invariants.Document) {
-	r.Agree(
-		snib.Side{Name: "wire members", Items: wire.Child(r, "properties").Keys(r)},
+	r.ExactCoverage(callIdent("wire_members", name), snib.Side{Name: "wire members", Items: wire.Child(r, "properties").Keys(r)},
 		snib.Side{Name: name + " members", Items: fragment.Child(r, "properties").Keys(r)},
 	)
-	r.Agree(
-		snib.Side{Name: "wire required", Items: wire.Child(r, "required").Items(r)},
+	r.ExactCoverage(callIdent("wire_required", name), snib.Side{Name: "wire required", Items: wire.Child(r, "required").Items(r)},
 		snib.Side{Name: name + " required", Items: fragment.Child(r, "required").Items(r)},
 	)
 	allow := fragment.Child(r, "additionalProperties")
 	if allow.Node.Tag != "!!bool" || allow.Node.Value != "false" {
-		r.ReportInput(snib.InputSite{File: allow.File, Line: allow.Node.Line, Key: name}, "%s must refuse undeclared members like the wire decoder", name)
+		r.ReportInput(snib.InputSite{File: allow.File, Line: allow.Node.Line, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s must refuse undeclared members like the wire decoder", name)
 	}
 }

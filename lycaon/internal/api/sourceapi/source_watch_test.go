@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -282,13 +283,14 @@ func (b *blockingObserveInventory) ObservePaths(ctx context.Context, _ string, _
 
 func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t *testing.T) {
 	t.Run("held_change_callback_cannot_schedule_inventory_during_stop", func(t *testing.T) {
-		entered, release := make(chan struct{}), make(chan struct{})
+		entered, held := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(held) })
 		var watchRef *Watch
 		var projRef *project.Project
 		inv := &blockingObserveInventory{
 			onObserve: func(ctx context.Context) {
 				close(entered)
-				<-release
+				<-held
 				watchRef.observeWorkspaceChanges(ctx, projRef, sourcefeed.ExternalBatch{Resync: true})
 			},
 		}
@@ -298,6 +300,7 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		})
 		watchRef = server.Watch
 		root := t.TempDir()
+		controlWatchStreams(t, root)
 		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 		testutil.FailErr(t, "create project", err)
 		projRef = p
@@ -306,11 +309,13 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 			t.Fatal("initial watch binding failed")
 		}
-		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+		settleWatchOpening(t, server.Watch, root)
+		waitWatchIdle(t, server.Watch)
 
-		// Trigger a real change callback and hold it inside ObservePaths.
+		// Hold a change callback inside ObservePaths.
 		testutil.FailErr(t, "write watched file", os.WriteFile(filepath.Join(root, "trigger.txt"), []byte("hello"), 0o600))
-		testutil.AwaitClosed(t, "change callback entered ObservePaths", entered)
+		publishContentChange(t, root, "trigger.txt")
+		repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 		stopErrCh := make(chan error, 1)
 		go func() {
@@ -322,7 +327,7 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		testutil.WaitFor(t, "root watch closed while callback is draining", func() bool {
 			return !repochange.Coverage(root).Watching
 		})
-		close(release)
+		release()
 		testutil.FailErr(t, "stop project watch", <-stopErrCh)
 
 		testutil.FailErr(t, "wait watch work after stop", server.Watch.Wait(t.Context()))
@@ -332,7 +337,9 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		if repochange.Coverage(root).Watching {
 			t.Fatal("held change callback reopened root watch during StopProjectWatch")
 		}
-		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(root).Watching {
 			t.Fatal("new start after StopProjectWatch did not watch folder again")
 		}
 	})
@@ -396,7 +403,9 @@ func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t
 		if repochange.Coverage(root).Watching {
 			t.Fatal("root watch remained open after second StopProjectWatch")
 		}
-		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+		server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+		waitWatchJobDrained(t, server.Watch, p.ID)
+		if !repochange.Coverage(root).Watching {
 			t.Fatal("new start after second StopProjectWatch did not watch folder again")
 		}
 	})

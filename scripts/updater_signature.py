@@ -12,6 +12,15 @@ from __future__ import annotations
 import base64
 import binascii
 
+from pathlib import Path
+import sys
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from scripts.release_assembly.refusal import RefusalError
+
 TRUSTED_COMMENT = "trusted comment: "
 
 
@@ -32,7 +41,7 @@ def signed_version(document: str) -> str:
 def require_version(document: str, version: str, label: str) -> None:
     signed = signed_version(document)
     if signed != version:
-        raise ValueError(f"{label} is signed for version {signed}, not {version}")
+        raise RefusalError("updater-signature-version-mismatch", f"{label} is signed for version {signed}, not {version}")
 
 
 def rehearsal_signature(version: str, file: str = "rehearsal") -> str:

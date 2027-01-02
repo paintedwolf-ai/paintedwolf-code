@@ -3,6 +3,7 @@ package persistence_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -16,21 +17,36 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type countingRunnableNotifier struct{ calls int }
+type countingRunnableNotifier struct {
+	calls    int
+	onNotify func()
+}
 
-func (n *countingRunnableNotifier) NotifyRunnable() { n.calls++ }
+func (n *countingRunnableNotifier) NotifyRunnable() {
+	n.calls++
+	if n.onNotify != nil {
+		n.onNotify()
+	}
+}
 
 func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, sqlDB, "session-release", testdbseed.DefaultProjectID)
 	store := workflowpersistence.New(sqlDB)
-	notifier := &countingRunnableNotifier{}
-	store.Transactions.SetWorkerRunnableNotifier(notifier)
 	run := &api.WorkflowRun{
 		SessionID: "session-release", WorkflowID: "plan", WorkflowVersion: "1",
 		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
 	testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	var observedStatus string
+	notifier := &countingRunnableNotifier{
+		onNotify: func() {
+			testutil.FailErr(t, "read committed status on notify", sqlDB.QueryRowContext(
+				t.Context(), `SELECT status FROM workflow_runs WHERE id = ?`, run.ID,
+			).Scan(&observedStatus))
+		},
+	}
+	store.Transactions.SetWorkerRunnableNotifier(notifier)
 	run.Status, run.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
 	err := store.Commands.CommitCommand(t.Context(), run, runstate.CommandMutation{
 		OperationID: "release-operation", Kind: "resume", InputDigest: "release-digest",
@@ -38,6 +54,37 @@ func TestWorkflowReleaseWakesWorkerClaimerAfterCommit(t *testing.T) {
 	testutil.FailErr(t, "commit workflow release", err)
 	if notifier.calls != 1 {
 		t.Fatalf("runnable notifications = %d want 1", notifier.calls)
+	}
+	if observedStatus != string(api.WorkflowRunStatusRunning) {
+		t.Fatalf("status visible during NotifyRunnable = %q, want %q", observedStatus, api.WorkflowRunStatusRunning)
+	}
+}
+
+func TestCommitCommandReplayPreservesReplayedRevision(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, sqlDB, "session-replay", testdbseed.DefaultProjectID)
+	store := workflowpersistence.New(sqlDB)
+	run := &api.WorkflowRun{
+		SessionID: "session-replay", WorkflowID: "plan", WorkflowVersion: "1",
+		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
+	}
+	testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	sourceRev := run.Revision
+
+	first := *run
+	first.Status, first.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
+	mut := runstate.CommandMutation{OperationID: "op-resume", Kind: "resume", InputDigest: "digest-resume"}
+	testutil.FailErr(t, "first CommitCommand", store.Commands.CommitCommand(t.Context(), &first, mut))
+	if first.Revision != sourceRev+1 {
+		t.Fatalf("first revision = %d, want %d", first.Revision, sourceRev+1)
+	}
+
+	replay := *run
+	replay.Revision = sourceRev
+	replay.Status, replay.UpdatedAt = api.WorkflowRunStatusRunning, time.Now().UTC()
+	testutil.FailErr(t, "replay CommitCommand", store.Commands.CommitCommand(t.Context(), &replay, mut))
+	if replay.Revision != first.Revision || replay.Status != first.Status {
+		t.Fatalf("replayed run = (rev %d, status %q), want (rev %d, status %q)", replay.Revision, replay.Status, first.Revision, first.Status)
 	}
 }
 
@@ -134,5 +181,44 @@ func TestCancelActiveTreeReceiptAndPausedWorkerHoldQueries(t *testing.T) {
 	testutil.FailErr(t, "ReplayCommand", err)
 	if !ok || replayed == nil || replayed.Status != api.WorkflowRunStatusCanceled {
 		t.Fatalf("replayed = (%+v, ok=%v), want canceled receipt", replayed, ok)
+	}
+}
+
+func TestCancelActiveTreeAfterAnInterveningWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reviewed bool
+		want     api.WorkflowRunStatus
+	}{
+		{name: "without a reviewed revision", want: api.WorkflowRunStatusCanceled},
+		{name: "with a reviewed revision", reviewed: true, want: api.WorkflowRunStatusRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertSession(t, sqlDB, "session-intervening", testdbseed.DefaultProjectID)
+			store := workflowpersistence.New(sqlDB)
+			store.Transactions.SetSessionPersistence(nil, noopTranscript{})
+			run := &api.WorkflowRun{
+				SessionID: "session-intervening", WorkflowID: "plan", WorkflowVersion: "1",
+				Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
+			}
+			testutil.FailErr(t, "create workflow run", store.State.CreateState(t.Context(), run, "", nil))
+			read := *run
+			testutil.FailErr(t, "intervening write", store.State.UpdateVars(t.Context(), run, "", map[string]any{"note": "later"}))
+
+			ctx := t.Context()
+			if tc.reviewed {
+				ctx = runstate.WithExpectedRevision(ctx, read.Revision)
+			}
+			_, err := store.Commands.CancelActiveTree(ctx, &read, "stop", "", nil)
+			if conflict := errors.Is(err, runstate.ErrRevisionConflict); conflict != tc.reviewed || (err != nil && !conflict) {
+				t.Fatalf("CancelActiveTree error = %v, want conflict %v", err, tc.reviewed)
+			}
+			current, err := store.Runs.Get(t.Context(), run.ID)
+			testutil.FailErr(t, "read run", err)
+			if current.Status != tc.want {
+				t.Fatalf("run status = %s, want %s", current.Status, tc.want)
+			}
+		})
 	}
 }

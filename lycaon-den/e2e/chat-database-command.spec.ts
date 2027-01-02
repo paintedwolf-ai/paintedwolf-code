@@ -26,9 +26,19 @@ webE2e("a chat can read its saved SQL rows and reopen the command receipt", asyn
     await expand(card);
     await expect(card).toHaveAttribute("data-status", "done");
     await expect(card.getByTestId("action-ran")).toContainText("SELECT title FROM books");
-    await expect(card.getByTestId("action-link-receipt")).toBeVisible();
+    const receiptLink = card.getByTestId("action-link-receipt");
+    await expect(receiptLink).toBeVisible();
+    await receiptLink.click();
+    const receiptPage = page.getByTestId("chat-content-page");
+    await expect(receiptPage).toBeVisible({ timeout: 15_000 });
+    await expect(receiptPage).toContainText("SELECT title FROM books");
+    await expect(receiptPage).toContainText("Cloud atlas");
     const dir = process.env.PW_DESKTOP_CAPTURE_DIR;
     if (dir) await page.screenshot({ path: path.join(dir, phase + ".png") });
+    const backToChat = page.getByRole("button", { name: "Back to chat" });
+    if (await backToChat.isVisible().catch(() => false)) {
+      await backToChat.click();
+    }
   };
   await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
   try {

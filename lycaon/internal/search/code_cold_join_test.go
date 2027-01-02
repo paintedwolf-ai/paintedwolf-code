@@ -103,14 +103,24 @@ func TestCandidatePagerReportsWarmingRootWhenWallExpires(t *testing.T) {
 func TestReplacePreviewJoinsColdBuild(t *testing.T) {
 	root, catalog, release := coldRoot(t)
 	time.AfterFunc(500*time.Millisecond, release)
-	result, err := previewReplace(t.Context(), catalog, ReplacePreviewRequest{
+	req := ReplacePreviewRequest{
 		Query: TextExpr{Text: "needle"}, Replacement: "pin",
 		Roots: []CodeRoot{{ProjectID: "p1", RootID: "cold-root", Path: root}},
-	})
+	}
+	result, err := previewReplace(t.Context(), catalog, req)
 	testutil.FailErr(t, "preview replace", err)
 	for _, issue := range result.Issues {
 		if issue.Reason == IssueCatalogWarming {
 			t.Fatalf("result = %+v, want the cold root joined until readable", result)
 		}
+	}
+	// The join ends at the first readable listing. While the build finishes, the
+	// preview is still preparing and is asked again.
+	if result.State == ReplacePreviewPreparing {
+		result, err = awaitReplacePreview(t.Context(), catalog, req)
+		testutil.FailErr(t, "ask the preparing preview again", err)
+	}
+	if result.State != ReplacePreviewReady || len(result.Files) != 1 || result.Files[0].Path != "a.txt" || len(result.Files[0].Hunks) == 0 {
+		t.Fatalf("result = %+v, want ready preview with a.txt hunks", result)
 	}
 }

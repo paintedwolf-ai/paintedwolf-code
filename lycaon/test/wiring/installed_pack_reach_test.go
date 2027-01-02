@@ -2,20 +2,40 @@ package wiring
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
+	"gopkg.in/yaml.v3"
 )
+
+var reachInstalledExamplePacks = []string{
+	"house-rules",
+	"docs-writer",
+	"team-flow",
+	"tracker-facts",
+	"credential-recognition",
+	"onboarding-copy",
+	"editor-surface",
+}
+
+// tool-voice intentionally collides with stock tools/operation-schemas/wc and
+// is installed and resolved in TestToolVoiceOperationSchemaConflictAndResolution.
+const collisionExamplePack = "tool-voice"
 
 func examplePackDir(t *testing.T, name string) string {
 	t.Helper()
@@ -23,17 +43,13 @@ func examplePackDir(t *testing.T, name string) string {
 }
 
 func TestInstalledPacksReachEngines(t *testing.T) {
+	packDirs := make([]string, 0, len(reachInstalledExamplePacks))
+	for _, name := range reachInstalledExamplePacks {
+		packDirs = append(packDirs, examplePackDir(t, name))
+	}
 	h := BuildForTest(t,
 		WithoutCoordinatorLoop(),
-		WithInstalledPack(
-			examplePackDir(t, "house-rules"),
-			examplePackDir(t, "docs-writer"),
-			examplePackDir(t, "team-flow"),
-			examplePackDir(t, "tracker-facts"),
-			examplePackDir(t, "credential-recognition"),
-			examplePackDir(t, "onboarding-copy"),
-			examplePackDir(t, "editor-surface"),
-		),
+		WithInstalledPack(packDirs...),
 	)
 	ctx := context.Background()
 	cat := extpacks.Active()
@@ -92,12 +108,45 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 	t.Run("tools/profiles → sandbox", func(t *testing.T) {
 		profiles, err := sandbox.LoadToolProfilesWithCatalog(cat)
 		testutil.FailErr(t, "load tool profiles", err)
-		for _, p := range profiles {
-			if p.ID == "example_docs_only" {
-				return
+		var docsProfile *sandbox.ToolProfile
+		for i := range profiles {
+			if profiles[i].ID == "example_docs_only" {
+				docsProfile = &profiles[i]
+				break
 			}
 		}
-		t.Fatalf("example/docs-writer ships tools/profiles/example_docs_only; sandbox has %d profiles without it", len(profiles))
+		if docsProfile == nil {
+			t.Fatalf("example/docs-writer ships tools/profiles/example_docs_only; sandbox has %d profiles without it", len(profiles))
+		}
+		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		testutil.FailErr(t, "read_only command effect", err)
+		mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+		testutil.FailErr(t, "mutation command effect", err)
+		externalExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+		testutil.FailErr(t, "external_exec command effect", err)
+		if !docsProfile.CommandEffects.Allows(readOnly) ||
+			!docsProfile.CommandEffects.Allows(mutation) ||
+			docsProfile.CommandEffects.Allows(externalExec) {
+			t.Fatalf("example_docs_only command_effects = %+v, want read_only+mutation without external_exec", docsProfile.CommandEffects)
+		}
+		boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+		if err := boundary.AssertToolAllowed(ctx, "example_docs_only", "command", sandbox.ToolAccessAll); err != nil {
+			t.Fatalf("example_docs_only should allow command tool: %v", err)
+		}
+		for _, denied := range []string{"verify", "git_commit", "git_restore", "delete"} {
+			if err := boundary.AssertToolAllowed(ctx, "example_docs_only", denied, sandbox.ToolAccessAll); err == nil {
+				t.Fatalf("example_docs_only should deny tool %q", denied)
+			}
+		}
+		projectDir := t.TempDir()
+		for _, rel := range []string{"docs/guide.md", "src/app.go"} {
+			if err := boundary.AssertWriteScope(ctx, projectDir, rel, "example_docs_only"); err != nil {
+				t.Fatalf("example_docs_only sets no write_scope so in-project path %q should pass boundary: %v", rel, err)
+			}
+		}
+		if err := boundary.AssertWriteScope(ctx, projectDir, "../outside.md", "example_docs_only"); err == nil {
+			t.Fatal("example_docs_only must reject out-of-project write traversal")
+		}
 	})
 
 	t.Run("workflows → manifest resolver", func(t *testing.T) {
@@ -210,6 +259,32 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 			t.Fatalf("pack-scoped settings = %+v, want its own value", own)
 		}
 	})
+	t.Run("all shipped example packs exercised", func(t *testing.T) {
+		root := filepath.Join(configlayout.FindModuleRoot(), "config", "fixtures", "example-packs")
+		entries, err := os.ReadDir(root)
+		testutil.FailErr(t, "read example-packs dir", err)
+		onDisk := make(map[string]bool)
+		for _, ent := range entries {
+			if ent.IsDir() {
+				onDisk[ent.Name()] = true
+			}
+		}
+		exercised := make(map[string]bool, len(reachInstalledExamplePacks)+1)
+		for _, name := range reachInstalledExamplePacks {
+			exercised[name] = true
+		}
+		exercised[collisionExamplePack] = true
+		for name := range onDisk {
+			if !exercised[name] {
+				t.Errorf("shipped example pack %q is not exercised by installed_pack_reach_test.go", name)
+			}
+		}
+		for name := range exercised {
+			if !onDisk[name] {
+				t.Errorf("exercised example pack %q does not exist under %s", name, root)
+			}
+		}
+	})
 }
 
 // Mixed providers without an explicit selection disable the unit.
@@ -227,5 +302,77 @@ func TestInstalledPackOverrideStaysOffWithoutOwn(t *testing.T) {
 	}
 	if got := len(cat.InspectContributions(unitID)); got != 2 {
 		t.Fatalf("expected 2 providers for %s, got %d — the fixture no longer collides with stock", unitID, got)
+	}
+}
+
+// example/tool-voice overrides the stock wc operation schema: it collides until
+// selected via own, then reaches LoadEffectiveRegistrySchemas while remaining
+// distinct from top-level LoadEffectiveToolSchemas.
+func TestToolVoiceOperationSchemaConflictAndResolution(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	ctx := context.Background()
+	const unitID = "tools/operation-schemas/wc"
+
+	extstatetest.InstallPack(t, extstatetest.DeviceScope(), "path:"+examplePackDir(t, collisionExamplePack), "", "")
+	cat, err := extpacks.ApplyCatalog(ctx, nil, nil)
+	testutil.FailErr(t, "ApplyCatalog before own", err)
+	if cat.HasLoaded(unitID) {
+		t.Fatalf("%s has two providers (stock + example/tool-voice) and no own — it must not load", unitID)
+	}
+	if got := len(cat.InspectContributions(unitID)); got != 2 {
+		t.Fatalf("expected 2 providers for %s, got %d", unitID, got)
+	}
+
+	packID := "example/" + collisionExamplePack
+	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.SetUnitOwnOp{
+		UnitID: unitID,
+		PackID: &packID,
+	})
+	resolved, err := extpacks.ApplyCatalog(ctx, nil, nil)
+	testutil.FailErr(t, "ApplyCatalog after own", err)
+	if !resolved.HasLoaded(unitID) {
+		t.Fatalf("%s did not load after selecting %s via own", unitID, packID)
+	}
+	if eff, ok := resolved.Loaded[unitID]; !ok || eff.WinnerPackID != packID {
+		t.Fatalf("resolved winner for %s = %+v, want %s", unitID, eff, packID)
+	}
+
+	type rawOpSchema struct {
+		Description   string   `yaml:"description"`
+		PathArguments []string `yaml:"path_arguments"`
+	}
+	decodeSchema := func(path string) rawOpSchema {
+		t.Helper()
+		raw, readErr := os.ReadFile(path)
+		testutil.FailErr(t, "read "+path, readErr)
+		var doc rawOpSchema
+		testutil.FailErr(t, "decode "+path, yaml.Unmarshal(raw, &doc))
+		return doc
+	}
+	exampleSchema := decodeSchema(filepath.Join(examplePackDir(t, collisionExamplePack), "tools", "operation-schemas", "wc.yaml"))
+	stockSchema := decodeSchema(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "operation-schemas", "wc.yaml"))
+	if exampleSchema.Description == "" || exampleSchema.Description == stockSchema.Description {
+		t.Fatalf("example wc schema description must be non-empty and differ from stock: example=%q stock=%q",
+			exampleSchema.Description, stockSchema.Description)
+	}
+
+	regSchemas, err := extpacks.LoadEffectiveRegistrySchemas(resolved)
+	testutil.FailErr(t, "LoadEffectiveRegistrySchemas", err)
+	wcEntry, ok := regSchemas.Tools["wc"]
+	if !ok {
+		t.Fatal("resolved registry schemas missing wc operation schema")
+	}
+	if wcEntry.Description != exampleSchema.Description || wcEntry.Description == stockSchema.Description {
+		t.Fatalf("resolved wc description = %q, want example override %q (not stock %q)",
+			wcEntry.Description, exampleSchema.Description, stockSchema.Description)
+	}
+	if !slices.Equal(wcEntry.PathArguments, exampleSchema.PathArguments) {
+		t.Fatalf("wc operation schema path_arguments = %v, want %v", wcEntry.PathArguments, exampleSchema.PathArguments)
+	}
+
+	toolSchemas, _, err := extpacks.LoadEffectiveToolSchemas(resolved)
+	testutil.FailErr(t, "LoadEffectiveToolSchemas", err)
+	if _, exists := toolSchemas.Tools["wc"]; exists {
+		t.Fatal("wc is a command operation schema and must not appear in top-level LoadEffectiveToolSchemas")
 	}
 }

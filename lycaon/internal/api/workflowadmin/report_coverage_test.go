@@ -39,7 +39,7 @@ func TestScanAccountCountsTheRunsInventory(t *testing.T) {
 		t.Fatalf("checks = %+v, want the scans unused", a.checks)
 	}
 
-	claims[0].ScanGroupIDs = []string{scanfindings.FindingGroupID(finding)}
+	claims[0].ScanGroupIDs = []string{scanfindings.FindingGroupID("", finding)}
 	completion := &wire.CompletionReportMeta{SetAsides: []wire.CompletionReportSetAside{
 		{Scanner: "one", Paths: []string{"**/*_test.go"}, Reason: "test fixtures"},
 	}}
@@ -116,7 +116,7 @@ func TestReportBudgetsGroupsInsteadOfOccurrences(t *testing.T) {
 		findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "one", RuleID: "noisy", Level: wire.FindingLevelHigh, Locations: []wire.SecurityFindingLocation{{URI: "src/a"}}}))
 	}
 	findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "two", RuleID: "important", Level: wire.FindingLevelUnknown, Locations: []wire.SecurityFindingLocation{{URI: "deps.lock"}}}))
-	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}})
+	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}}, nil)
 	if len(rules) != 2 || len(rows) != 2 || summary.Represented != 1001 || len(summary.Executions) != 2 {
 		t.Fatalf("rows %d; rules %#v; summary %#v", len(rows), rules, summary)
 	}
@@ -225,7 +225,7 @@ func TestScanAccountCountsDistinctPathsAndSetAsides(t *testing.T) {
 		scans = append(scans, wire.CodeScan{ID: id, ScannerID: id, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "fixture.go"}}})
 	}
 	scans[0].Findings = []wire.SecurityFinding{finding}
-	id := scanfindings.FindingGroupID(finding)
+	id := scanfindings.FindingGroupID("", finding)
 	var account runAccount
 	account.scanAccount(scans, nil, nil, []scanfindings.SetAside{{GroupIDs: []string{id}, Reason: "fixture"}, {GroupIDs: []string{id}, Reason: "reviewed fixture"}})
 	if len(account.gaps) != 1 || account.gaps[0].Detail != 1 || account.gaps[0].Count != 3 {

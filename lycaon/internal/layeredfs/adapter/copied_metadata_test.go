@@ -29,7 +29,11 @@ func TestCopiedMetadataReportsEveryFailedRead(t *testing.T) {
 	stage := t.TempDir()
 	_, err := held.populate(t.Context(), stage)
 	testutil.FailErr(t, "seed private repository", err)
-	// Deny each real input that supplied a file in the successful copy.
+	// Deny each real input that supplied a file in the successful copy, and
+	// require the full expected set so a file dropped from copy cannot vanish
+	// from the test silently.
+	tested := make(map[string]bool)
+	hasSharedIndex := false
 	err = filepath.WalkDir(stage, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -38,12 +42,25 @@ func TestCopiedMetadataReportsEveryFailedRead(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		slashRel := filepath.ToSlash(rel)
+		tested[slashRel] = true
+		if strings.HasPrefix(slashRel, "sharedindex.") {
+			hasSharedIndex = true
+		}
 		t.Run(rel, func(t *testing.T) {
 			checkDeniedMetadata(t, held, source, rel)
 		})
 		return nil
 	})
 	testutil.FailErr(t, "walk seeded metadata", err)
+	for _, required := range []string{"HEAD", "config", "packed-refs", "index", "info/exclude", "logs/HEAD", "logs/refs/stash"} {
+		if !tested[required] {
+			t.Errorf("required copied metadata %q was not copied or tested (tested=%v)", required, tested)
+		}
+	}
+	if !hasSharedIndex {
+		t.Errorf("expected split-index sharedindex.* file to be copied and tested (tested=%v)", tested)
+	}
 	t.Run("unlistable log folder", func(t *testing.T) {
 		checkDeniedMetadata(t, held, source, filepath.Join("logs", "refs"))
 	})

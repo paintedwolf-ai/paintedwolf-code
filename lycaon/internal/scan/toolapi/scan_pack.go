@@ -95,7 +95,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 			Data: map[string]any{"pass_id": pass.ID},
 		}
 	}
-	rootIDs := passRootIDMap(scopedPass.RequiredRoots)
+	rootIDs := scanbase.RequiredRootIDs(scopedPass.RequiredRoots)
 	out := ScanPackToolResult{
 		PassID:  scopedPass.ID,
 		ScanIDs: make([]string, 0, len(scopedPass.Members)),
@@ -115,7 +115,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		if canon == "" {
 			canon = scopedPass.CanonicalPath
 		}
-		rootID := rootIDForPath(rootIDs, canon)
+		rootID := rootIDs.For(canon)
 		switch member.Phase {
 		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
@@ -148,6 +148,8 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				rec = &scopedRec
 				counts = scopedCounts
 				anyWithheld = anyWithheld || withheld
+			} else if rec != nil {
+				counts = (scanfindings.InventoryScope{}).Counts(*rec)
 			}
 			unavailable := scanDetailsUnavailable(rec, counts)
 			anyDetailsUnavailable = anyDetailsUnavailable || unavailable
@@ -225,10 +227,10 @@ func scanDetailsUnavailable(rec *api.CodeScan, counts scanfindings.ScanCounts) b
 	if rec == nil {
 		return false
 	}
-	if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || rec.FindingsStored > 0) {
+	if rec.DetailPrunedAt != "" && (rec.FindingsCount > 0 || (rec.FindingsStored != nil && *rec.FindingsStored > 0)) {
 		return true
 	}
-	return len(rec.Findings) == 0 && rec.FindingsStored > 0
+	return len(rec.Findings) == 0 && rec.FindingsStored != nil && *rec.FindingsStored > 0
 }
 
 func populateScanPackAggregate(
@@ -311,7 +313,7 @@ func uncoveredPassRoots(roots []scanbase.RequiredRoot) []ScanPackUncoveredRoot {
 		}
 		cats := append([]api.ScanCategory(nil), root.MissingCategories...)
 		sort.Slice(cats, func(i, j int) bool { return cats[i] < cats[j] })
-		out = append(out, ScanPackUncoveredRoot{RootID: rootNameForRequiredRoot(root), MissingCategories: cats})
+		out = append(out, ScanPackUncoveredRoot{RootID: root.Name(), MissingCategories: cats})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
 	return out
@@ -426,6 +428,8 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			rec = &scoped
 			counts = scopedCounts
 			anyWithheld = anyWithheld || withheld
+		} else if rec != nil {
+			counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		}
 		unavailable := scanDetailsUnavailable(rec, counts)
 		loadedUnavailable[i] = unavailable
@@ -435,7 +439,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			records = append(records, rec)
 		}
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := scanbase.ScanFolderRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return ScanPackToolResult{}, err
 	}
@@ -453,7 +457,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			perScan = append(perScan, ScanPackPerScan{ScanID: id, Status: api.CodeScanStatusPending})
 			continue
 		}
-		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full, loadedUnavailable[i])
+		row, failed, recErr, err := perScanRowFromScan(rec, rootIDs.For(rec.CanonicalPath), options.full, loadedUnavailable[i])
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}

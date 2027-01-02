@@ -74,15 +74,17 @@ func TestSQLSpillReferencesFollowDurableTranscriptAndCompactionViews(t *testing.
 		Role: api.MessageRoleTool, Content: "full output: " + toolRel,
 		ToolResult: &api.ToolResult{Content: toolRel, Outcome: api.ToolResultOutcomeCompleted},
 	}))
+	// Age the referenced tool spill past the grace window BEFORE restart so the
+	// durable reference (not file youth) is what keeps it alive during GC.
+	testutil.FailErr(t, "age referenced tool spill before restart", os.Chtimes(toolPath, settled, settled))
 	store = NewSQL(sqlDB)
 	store.SetDataDir(dataDir)
 	_, freshPath := writeSpill(strings.Repeat("current process body ", 32))
 	_, err = store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "activate project spill store", err)
 	assertMissing(spoofPath, "unreferenced spill reclaimed")
-	assertExists(toolPath, "tool spill retained")
+	assertExists(toolPath, "aged referenced tool spill retained")
 	assertExists(freshPath, "current process spill retained")
-	testutil.FailErr(t, "age tool spill", os.Chtimes(toolPath, settled, settled))
 	testutil.FailErr(t, "delete session", store.Sessions.Delete(t.Context(), sess.ID))
 	assertMissing(toolPath, "deleted session spill reclaimed")
 }

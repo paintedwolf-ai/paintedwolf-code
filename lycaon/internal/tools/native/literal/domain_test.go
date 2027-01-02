@@ -1,11 +1,16 @@
 package literal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -160,13 +165,68 @@ func TestRepoMapSelectsItsBundle(t *testing.T) {
 
 type stubDomainEditorDocs struct {
 	tools.EditorDocuments
-	doc  tools.EditorDocumentText
-	open bool
-	err  error
+	doc        tools.EditorDocumentText
+	open       bool
+	err        error
+	remembered []tools.EditorDocumentText
 }
 
 func (s *stubDomainEditorDocs) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
 	return s.doc, s.open, s.err
+}
+
+func (s *stubDomainEditorDocs) RememberAgentRead(_ string, _ string, doc tools.EditorDocumentText) {
+	s.remembered = append(s.remembered, doc)
+}
+
+func TestSummarizeBuiltinRecordsProgramWindowForReadCredit(t *testing.T) {
+	h := domainHarness(t)
+	// The window of a one-definition file is the whole document.
+	const source = "def main():\n    return 1\n"
+	testutil.FailErr(t, "write the summarized file", os.WriteFile(filepath.Join(h.root, "tool.py"), []byte(source), 0o600))
+	docs := &stubDomainEditorDocs{
+		doc:  tools.EditorDocumentText{ID: "doc-main", Revision: 3, Text: source},
+		open: true,
+	}
+	h.tc.Identity.ProjectID = "proj-1"
+	h.tc.Identity.SessionID = "sess-1"
+	h.tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	h.tc.Source.EditorDocuments = docs
+
+	windows := &tools.ProgramWindows{}
+	ctx := tools.WithProgramWindows(t.Context(), windows)
+	var stdout mappingBuffer
+	var stderr bytes.Buffer
+	streams := commandprogram.Streams{
+		Input:  io.NopCloser(strings.NewReader("")),
+		Output: &stdout,
+		Error:  &stderr,
+	}
+	result, err := h.owners.Invoke(ctx, h.tc, mustPaths(t, h), requestFor(h, "summarize", "--path", "tool.py", "--focus", "entry point"), streams)
+	if err != nil || result.Status != 0 {
+		t.Fatalf("summarize = %+v %v stderr=%q", result, err, stderr.String())
+	}
+	recorded := windows.Take()
+	if len(recorded) == 0 {
+		t.Fatal("summarize did not record any ProgramWindow for read credit")
+	}
+	var matched *tools.ProgramWindow
+	for i := range recorded {
+		if recorded[i].ScopeRel == "tool.py" {
+			matched = &recorded[i]
+			break
+		}
+	}
+	if matched == nil {
+		t.Fatalf("recorded windows = %+v, missing tool.py", recorded)
+	}
+	if matched.RootID != "r1" || matched.StartLine != 1 || matched.DocumentID != "doc-main" || matched.DocumentRevision != 3 || matched.Body == "" {
+		t.Fatalf("recorded tool.py window = %+v, want pinned doc-main rev 3 from line 1", *matched)
+	}
+	tools.RememberCommandDocumentWindow(t.Context(), h.tc, *matched)
+	if len(docs.remembered) != 1 || docs.remembered[0].ID != "doc-main" {
+		t.Fatalf("RememberCommandDocumentWindow remembered = %+v, want [doc-main]", docs.remembered)
+	}
 }
 
 func TestCaptureWindowDocumentIdentity(t *testing.T) {

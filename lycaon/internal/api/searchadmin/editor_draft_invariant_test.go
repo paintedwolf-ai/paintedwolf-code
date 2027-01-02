@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
-	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -133,7 +132,7 @@ func TestSearchCodeOverlaysAuthorizedEditorDraftsAndRespectsLifecycleAndIsolatio
 	})
 	testutil.FailErr(t, "create projA", err)
 	for _, r := range projA.Roots {
-		testutil.FailErr(t, "settle projA root", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), projA.ID, sourcecatalog.Root{ID: r.ID, Path: r.Path}))
+		settleProjectRoot(t, projA.ID, sourcecatalog.Root{ID: r.ID, Path: r.Path})
 	}
 	projB := f.addProject(t, "proj-b", "root-b", map[string]string{
 		"other.txt": "proj_b_saved_token\n",
@@ -337,7 +336,7 @@ func TestSearchCodeDraftRespectsHiddenAndDependencyExclusionBoundaries(t *testin
 		Roots: []project.AttachRootParams{{Path: dir, Label: "root-excl"}},
 	})
 	testutil.FailErr(t, "create proj", err)
-	testutil.FailErr(t, "settle index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), proj.ID, sourcecatalog.Root{ID: proj.Roots[0].ID, Path: proj.Roots[0].Path}))
+	settleProjectRoot(t, proj.ID, sourcecatalog.Root{ID: proj.Roots[0].ID, Path: proj.Roots[0].Path})
 
 	// Dirty hidden file (no positive path filter) and node_modules file MUST stay excluded.
 	hidDoc, err := f.editors.Open(t.Context(), proj, ".hidden_draft.txt", proj.Roots[0].ID, "", "window-1", nil)

@@ -178,8 +178,8 @@ WKWEBVIEW_DRIVER_JS = r"""
       denDom = document.body?.innerText || "";
       if (
         denDom.includes("PY09 native desktop witness completed") ||
-        denDom.includes("py09_witness.py") ||
-        denDom.includes("PY09_RETAINED_STDOUT_BEGIN")
+        denDom.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+        denDom.includes("PY09_DEN_WITNESS_OK_NATIVE_AOT")
       ) {
         break;
       }
@@ -187,8 +187,8 @@ WKWEBVIEW_DRIVER_JS = r"""
     }
     const denHasSession =
       denDom.includes("PY09 native desktop witness completed") ||
-      denDom.includes("py09_witness.py") ||
-      denDom.includes("PY09_RETAINED_STDOUT_BEGIN");
+      denDom.includes("PY09_RETAINED_STDOUT_BEGIN") ||
+      denDom.includes("PY09_DEN_WITNESS_OK_NATIVE_AOT");
 
     // 6. Switch to Files surface via data-testid="project-files-entry" and click py09-den-witness.txt
     const filesEntry = document.querySelector('[data-testid="project-files-entry"]');
@@ -391,6 +391,13 @@ def main():
     engine_root = Path(args.engine_root).resolve()
     repo_root = Path(args.repo_root).resolve()
     out_dir = Path(args.out_dir).resolve()
+    if out_dir.exists():
+        if not out_dir.is_dir():
+            raise SystemExit(f"error: --out-dir is not a directory: {out_dir}")
+        if any(out_dir.iterdir()):
+            raise SystemExit(
+                f"error: --out-dir must be empty so prior qualification artifacts cannot be reused: {out_dir}"
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     scratch = Path(tempfile.mkdtemp(prefix="py09-native-tauri-")).resolve()

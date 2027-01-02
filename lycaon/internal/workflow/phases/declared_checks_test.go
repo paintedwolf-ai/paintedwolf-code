@@ -137,14 +137,21 @@ func (h *transitionHarness) requirePromptGates(t *testing.T, manifest workflowde
 		checks[gate.ID] = gate
 	}
 	snapshot := h.mgr.Snapshots.Project(context.WithoutCancel(t.Context()), run, manifest, vars)
+	found := false
 	for _, row := range snapshot.Phases {
 		if row.ID != phase.ID {
 			continue
 		}
+		found = true
 		if len(row.Gates) != len(phase.Gates) {
 			t.Fatalf("%s shows gates %+v, declares %v", phase.ID, row.Gates, phase.Gates)
 		}
+		seen := map[string]bool{}
 		for _, gate := range row.Gates {
+			if seen[gate.ID] {
+				t.Fatalf("%s showed gate %q more than once: %+v", phase.ID, gate.ID, row.Gates)
+			}
+			seen[gate.ID] = true
 			state := checks[gate.ID].State
 			if gate.Satisfied != (state == workflowphases.CheckMet) || gate.Unread != (state == workflowphases.CheckUnknown) {
 				t.Fatalf("%s gate %+v, evaluated %s", phase.ID, gate, state)
@@ -156,5 +163,8 @@ func (h *transitionHarness) requirePromptGates(t *testing.T, manifest workflowde
 				t.Fatalf("%s gate %s is called open and was evaluated %s", phase.ID, gate.ID, state)
 			}
 		}
+	}
+	if !found {
+		t.Fatalf("active phase %s missing from snapshot phases %+v", phase.ID, snapshot.Phases)
 	}
 }

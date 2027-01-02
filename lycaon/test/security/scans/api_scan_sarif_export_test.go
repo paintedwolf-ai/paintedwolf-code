@@ -1,15 +1,38 @@
 package scans
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/scan"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/security"
 	"github.com/lycaon/lycaon/test/wiring"
 )
+
+type blockingSecretScanner struct {
+	*scannerfixture.MockScanner
+	started     chan struct{}
+	release     chan struct{}
+	startedOnce sync.Once
+}
+
+func (b *blockingSecretScanner) Run(ctx context.Context, _ scan.ScanRequest) (*scanoutput.Result, error) {
+	b.startedOnce.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+		return &scanoutput.Result{}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 	projectDir := security.ScanFixtureDir(t)
@@ -49,9 +72,22 @@ func TestAPIScanSARIFExportHappyPath(t *testing.T) {
 }
 
 func TestAPIScanSARIFExportRejectsIncomplete(t *testing.T) {
-	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
 	projectDir := t.TempDir()
+	started, release := make(chan struct{}), make(chan struct{})
+	// Release the scanner before harness cleanup joins the running host.
+	defer close(release)
+
+	reg := &scannerfixture.MockRegistry{Scanner: &blockingSecretScanner{
+		MockScanner: &scannerfixture.MockScanner{
+			CategoryList: []wire.ScanCategory{wire.ScanCategorySecret},
+		},
+		started: started,
+		release: release,
+	}}
+	h := wiring.BuildForTest(t, wiring.WithScanRegistry(reg))
+	h.Start(t)
 	created := security.EnqueueCodeScan(t, h.Server, projectDir, []wire.ScanCategory{wire.ScanCategorySecret})
+	testutil.AwaitClosed(t, "secret scanner starts before SARIF export", started)
 
 	req := security.AuthedRequest(t, http.MethodGet, security.ScanURL(created.ProjectID, created.ID)+"/sarif", nil)
 	w := httptest.NewRecorder()

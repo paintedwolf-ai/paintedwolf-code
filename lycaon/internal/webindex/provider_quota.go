@@ -18,28 +18,24 @@ func (s *Store) ReserveProviderQuota(ctx context.Context, providerID, utcDay str
 		return true, nil
 	}
 	key := providerQuotaKey(providerID, utcDay)
-	var reserved bool
-	err := s.syncWrite(ctx, func(sqlDB *sql.DB) error {
+	return syncWriteValue(s, ctx, func(sqlDB *sql.DB) (bool, error) {
 		var count int
 		err := sqlDB.QueryRowContext(ctx, `SELECT value FROM provider_quota WHERE key = ?`, key).Scan(&count)
 		if err != nil && !db.IsNoRows(err) {
-			return fmt.Errorf("read provider quota: %w", err)
+			return false, fmt.Errorf("read provider quota: %w", err)
 		}
 		if count >= cap {
-			reserved = false
-			return nil
+			return false, nil
 		}
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO provider_quota (key, value) VALUES (?, 1)
 			ON CONFLICT(key) DO UPDATE SET value = value + 1`, key); err != nil {
-			return fmt.Errorf("increment provider quota: %w", err)
+			return false, fmt.Errorf("increment provider quota: %w", err)
 		}
 		if err := sweepProviderQuota(ctx, sqlDB, utcDay); err != nil {
-			return err
+			return false, err
 		}
-		reserved = true
-		return nil
+		return true, nil
 	})
-	return reserved, err
 }
 
 // ProviderQuotaCount reads the persisted daily call count for one provider.

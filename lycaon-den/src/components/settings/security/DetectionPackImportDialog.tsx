@@ -13,8 +13,9 @@ import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-
 import { DETECTIONS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
-import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 
 type Props = {
@@ -115,23 +116,36 @@ export function DetectionPackImportDialog(props: Props) {
   const showInactive = () =>
     inactiveRules().length > 0 || rejectedRules().length > 0;
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    formatError: (err) => catchNotice(err).message,
+    showInline: (message, err, phase) =>
+      setError(
+        phase === "write"
+          ? catchNotice(err)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const confirm = async () => {
     const current = preview();
     if (!current || terminal()) return;
     setCommitting(true);
     setError(undefined);
-    try {
-      const result = await props.client.importDetectionPack({
-        path: normalizeImportPath(props.path),
-        dry_run: false,
-        replace: replace() || undefined,
-      });
-      props.onImported(result.pack);
-    } catch (err) {
-      setError(catchNotice(err));
-    } finally {
-      setCommitting(false);
-    }
+    await writer.run({
+      setting: "Detection pack import",
+      write: ({ client: c }) =>
+        c.importDetectionPack({
+          path: normalizeImportPath(props.path),
+          dry_run: false,
+          replace: replace() || undefined,
+        }),
+      onSuccess: (result) => {
+        props.onImported(result.pack);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setCommitting(false);
+      },
+    });
   };
 
   return (

@@ -409,7 +409,7 @@ describe("ActivityGroupCard", () => {
       sessionId: "s-reveal-120",
       anchor: { chicklet: "tool", anchorId: "call-115", persistExpansion: true },
     });
-    expect(ok).toBe(true);
+    expect(ok).toBe("revealed");
 
     const activitiesShell = container.querySelector<HTMLElement>('[data-testid="activity-span-card"]')!;
     const filesShell = container.querySelector<HTMLElement>('[data-testid="diff-group"]')!;

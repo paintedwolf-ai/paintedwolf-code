@@ -28,14 +28,30 @@ type Props = {
   target: RecoveryTarget | null;
   busy?: boolean;
   preview?: RewindPreviewResponse | null;
+  canReplay?: boolean;
   roots?: readonly ProjectRoot[];
   previewLoading?: boolean;
   /** Recovery waits for the host to become idle. */
   stopsLive?: boolean;
+  /** True when the host rewind already committed and only local restoration remains. */
+  committed?: boolean;
+  /** True when a persisted rewind is older than 24h after reload and must only reload the chat. */
+  expired?: boolean;
+  /** True when committed restoration has only permanently unavailable parts left. */
+  continueOnly?: boolean;
+  /** True when unsent composer text or attachments will be replaced by the restored ask. */
+  replacesUnsentComposer?: boolean;
+  /** True when confirming a rewind will also send the restored ask immediately. */
+  confirmWillSend?: boolean;
+  /** True when the rewind was already sent or committed, so Discard is offered when not busy. */
+  canDiscard?: boolean;
+  /** True when Close remains enabled while running because the record stays active. */
+  canClose?: boolean;
   error?: string | null;
   onRefresh?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+  onDiscard?: () => void;
 };
 
 export function SessionRecoverDialog(props: Props) {
@@ -49,18 +65,19 @@ export function SessionRecoverDialog(props: Props) {
   // The shared trap controls focus, Escape, and focus return.
   createModalFocusTrap(() => props.target != null, () => dialogEl, {
     onEscape: () => {
-      if (!props.busy) props.onCancel();
+      if (!props.busy || props.canClose) props.onCancel();
     },
   });
   return (
     <Show when={props.target} keyed>
       {(target) => {
         const copy = COPY[target.action];
+        const closeOnly = () => Boolean(props.canClose || props.canDiscard);
         return (
           <div
             class="den-dialog-backdrop"
             onClick={(e) => {
-              if (e.target === e.currentTarget && !props.busy) props.onCancel();
+              if (e.target === e.currentTarget && (!props.busy || props.canClose)) props.onCancel();
             }}
           >
             <ChromeDragSurface class="den-dialog-backdrop__chrome-drag" />
@@ -77,11 +94,18 @@ export function SessionRecoverDialog(props: Props) {
               </header>
               <Scrollport class="den-dialog__body">
               <p class="den-dialog__hint">
-                {copy.body}
-                <Show when={props.stopsLive}>
+                {props.expired
+                  ? "This rewind is too old to replay. The original message text cannot be brought back."
+                  : copy.body}
+                <Show when={props.stopsLive && !props.expired}>
                   {" "}Wait for the current response to finish.
                 </Show>
               </p>
+              <Show when={props.replacesUnsentComposer && !props.committed}>
+                <p class="den-dialog__hint" data-testid="session-recover-unsent-warning">
+                  Unsent text or files in the composer will be replaced.
+                </p>
+              </Show>
               <Show when={props.previewLoading}>
                 <p class="den-dialog__hint" role="status">Checking file history…</p>
               </Show>
@@ -104,28 +128,68 @@ export function SessionRecoverDialog(props: Props) {
                   </p>
                 )}
               </Show>
+              <Show when={props.canDiscard && !props.busy && props.onDiscard}>
+                <p class="den-dialog__hint">
+                  {props.expired
+                    ? "Discarding clears this reminder without reloading the chat."
+                    : props.committed
+                      ? "Discarding drops the unfinished local restore; the rewound message will not be restored to the composer."
+                      : "Discarding abandons this pending rewind; the host may have already removed the turn."}
+                </p>
+              </Show>
               </Scrollport>
               <footer class="den-dialog__footer">
-                <Show when={props.onRefresh}>
+                <Show when={props.onRefresh && !props.committed && !props.expired}>
                   <DenButton variant="ghost" disabled={props.busy || props.previewLoading} onClick={() => props.onRefresh?.()}>
                     Refresh preview
+                  </DenButton>
+                </Show>
+                <Show when={props.canDiscard && !props.busy && props.onDiscard}>
+                  <DenButton
+                    variant="ghost"
+                    data-testid="session-recover-discard"
+                    disabled={props.busy}
+                    onClick={() => props.onDiscard?.()}
+                  >
+                    Discard rewind
                   </DenButton>
                 </Show>
                 <DenButton
                   variant="ghost"
                   data-testid="session-recover-cancel"
-                  disabled={props.busy}
+                  disabled={props.busy && !props.canClose}
                   onClick={() => props.onCancel()}
                 >
-                  Cancel
+                  {closeOnly() ? "Close" : "Cancel"}
                 </DenButton>
                 <DenButton
                   variant="primary"
                   data-testid="session-recover-confirm"
-                  disabled={props.busy || props.stopsLive || props.previewLoading || !props.preview?.plan_digest || props.preview.issues.length > 0}
+                  disabled={
+                    props.busy ||
+                    (!props.committed &&
+                      !props.expired &&
+                      (props.stopsLive ||
+                        props.previewLoading ||
+                        (!props.canReplay &&
+                          (!props.preview?.plan_digest ||
+                            props.preview.issues.length > 0))))
+                  }
                   onClick={() => props.onConfirm()}
                 >
-                  {props.busy ? copy.busy : copy.confirm}
+                  {props.busy
+                    ? props.expired
+                      ? "Reloading…"
+                      : copy.busy
+                    : props.expired
+                      ? "Reload chat"
+                      : props.committed
+                        ? props.continueOnly
+                          ? "Continue"
+                          : "Retry restore"
+                        : props.confirmWillSend
+                          ? "Rewind and retry"
+                          : copy.confirm}
                 </DenButton>
               </footer>
             </div>

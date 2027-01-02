@@ -2,6 +2,7 @@ import type { StandingWatch, WatchRun } from "../api/types.ts";
 import { WATCH_RUN_WATCH_STATE } from "../api/vocab.generated.ts";
 
 const windowMs = 24 * 3_600_000;
+// The order in which the host picks a watch's active run. Run events carry no such choice.
 const priorities = new Map([
   ["waiting_for_owner", 4],
   ["running", 3],
@@ -11,6 +12,15 @@ const priorities = new Map([
 
 function priority(run: WatchRun): number {
   return priorities.get(run.status) ?? 0;
+}
+
+/** The outstanding run of the highest rank; among equals, the newest. */
+function activeRun(newestFirst: readonly WatchRun[]): WatchRun | undefined {
+  let active: WatchRun | undefined;
+  for (const run of newestFirst) {
+    if (priority(run) > (active ? priority(active) : 0)) active = run;
+  }
+  return active;
 }
 
 // UTC timestamps may have different fractional precision.
@@ -79,8 +89,11 @@ export class RunWindow {
     recentlyEndedRuns.sort((a, b) => compareRunTime(b.ended_at ?? b.created_at, a.ended_at ?? a.created_at) || b.run_id.localeCompare(a.run_id));
     const standing = watches.map((watch) => {
       const rows = recent.get(watch.watch_id) ?? [];
-      rows.sort((a, b) => priority(b) - priority(a) || compareRunTime(b.scheduled_at, a.scheduled_at) || b.run_id.localeCompare(a.run_id));
-      return { ...watch, active_run: rows.find(priority), recent_runs: rows };
+      rows.sort((a, b) =>
+        compareRunTime(b.scheduled_at, a.scheduled_at) ||
+        compareRunTime(b.created_at, a.created_at) ||
+        b.run_id.localeCompare(a.run_id));
+      return { ...watch, active_run: activeRun(rows), recent_runs: rows };
     });
     return { standing, outstandingRuns, recentlyEndedRuns };
   }

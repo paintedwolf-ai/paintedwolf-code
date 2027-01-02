@@ -64,7 +64,7 @@ func (m batch9StubCheckpointManager) RequestCheckpoint(
 ) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: "batch9-cp-1",
-		Status:       hitl.DecisionStatusPending,
+		Status:       api.CheckpointStatusPending,
 	}, nil
 }
 
@@ -136,7 +136,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		}},
 	}
 	approvedResp := &hitl.CheckpointResponse{
-		Status: hitl.DecisionStatusApproved,
+		Status: api.CheckpointStatusApproved,
 		Result: &hitl.DecisionResult{Approved: true},
 	}
 	execSockNoRuntime := toolexecution.NewExecutor(nil, reg, "implement")

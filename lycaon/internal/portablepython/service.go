@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -636,9 +638,42 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 
+	startedAt := s.clock.Now().UTC()
 	execCtx, err := s.prepareAndLimitRunTime(execCtx, run.stopLatch, &run.limits, end)
 	if err != nil {
 		return nil, err
+	}
+	if execCtx.Err() != nil {
+		var stop pythonruntime.TerminalStop
+		if run.stopLatch != nil {
+			if existing := run.stopLatch.Stop(); existing != nil {
+				stop = *existing
+			}
+		}
+		if stop.Code.IsZero() {
+			cause := context.Cause(execCtx)
+			code := policycode.PythonCancelled
+			reason := cause.Error()
+			if errors.Is(cause, errRuntimePrepareTimedOut) {
+				code = policycode.PythonWorkLimitExceeded
+				reason = errRuntimePrepareTimedOut.Error()
+			}
+			stop = pythonruntime.TerminalStop{
+				Code:   code,
+				Reason: reason,
+			}
+		}
+		resp := &ToolResponse{
+			ExecutionID:       run.execID,
+			Backend:           s.runtime.Info().Backend,
+			ExitCode:          1,
+			CleanCompletion:   false,
+			Stop:              &stop,
+			AdmissionEvidence: run.memAdm,
+			DocumentEvidence:  run.memDoc,
+		}
+		s.finalizeResponse(ctx, run, resp, startedAt)
+		return resp, nil
 	}
 
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(run.http, run.execID, run.req.CallID, run.observer, run.admEvidence, run.stopLatch)
@@ -694,7 +729,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		inv.TempHostFS = tempHostFS
 	}
 	workspace := s.attachWorkspace(execCtx, run.req, &inv, run.stopLatch, run.observer)
-	startedAt := s.clock.Now().UTC()
+	startedAt = s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
 		return s.runWithWorkspace(execCtx, inv, workspace)
@@ -725,6 +760,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		DocumentEvidence:   run.memDoc,
 	}
 	applyWorkspaceOutcome(resp, workspace)
+	stateUnsavedChanges(resp, workspace, run.rootSpecs)
 	s.finalizeResponse(ctx, run, resp, startedAt)
 	return resp, nil
 }
@@ -747,6 +783,59 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 			}
 		}
 	}
+}
+
+// stateUnsavedChanges fails a run whose program ended well but whose file
+// changes did not all reach the project, and says so where the program's own
+// errors are read. A stop already has its explanation.
+func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots []pythondocuments.RootSpec) {
+	report := resp.Settlement
+	if resp.Stop != nil || resp.ExitCode != 0 || report == nil {
+		return
+	}
+	unsaved, reason := report.Discarded, ""
+	switch {
+	case report.PartialFailure != nil:
+		unsaved, reason = report.Unsaved, report.PartialFailure.Error()
+		// The operating system's own words, without the host's file steps.
+		var errno syscall.Errno
+		if errors.As(report.PartialFailure, &errno) {
+			reason = errno.Error()
+		}
+	case workspace == nil || !workspace.unsettled || len(unsaved) == 0:
+		return
+	}
+	saved := make([]pythonruntime.CanonicalTarget, len(report.Published))
+	for i, change := range report.Published {
+		saved[i] = change.Target
+	}
+	resp.ExitCode = 1
+	if resp.Stderr != "" && !strings.HasSuffix(resp.Stderr, "\n") {
+		resp.Stderr += "\n"
+	}
+	resp.Stderr += pythoncatalog.ChangesNotSaved(changedNames(unsaved, roots), changedNames(saved, roots), reason) + "\n"
+}
+
+// changedNames lists changed files as the program can open them: relative in
+// its default folder, in full elsewhere. A long list ends with a count.
+func changedNames(targets []pythonruntime.CanonicalTarget, roots []pythondocuments.RootSpec) []string {
+	const most = 20
+	var names []string
+	for _, target := range targets {
+		name := target.RelPath
+		for _, root := range roots {
+			if root.ID == target.RootID && root.Branch == target.Branch && !root.Default && root.GuestPath != "" {
+				name = path.Join(root.GuestPath, name)
+			}
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) > most {
+		names = append(names[:most:most], fmt.Sprintf("and %d more", len(names)-most))
+	}
+	return names
 }
 
 func (s *Service) newDurableExecutionID() string {

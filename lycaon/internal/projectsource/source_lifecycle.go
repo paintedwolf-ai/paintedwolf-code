@@ -55,11 +55,12 @@ type SourceCopyRequest struct {
 
 // SourceDeleteRequest is one Trash move of a file or folder.
 type SourceDeleteRequest struct {
-	RootID    string
-	Path      string
-	Recursive bool
-	SessionID string
-	Turn      int
+	RootID     string
+	Path       string
+	Recursive  bool
+	BaseSHA256 string
+	SessionID  string
+	Turn       int
 }
 
 func sourceEntryKind(info os.FileInfo) SourceEntryKind {

@@ -87,7 +87,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${MODE}" && -n "${REPO_ROOT}" && -n "${OUT_DIR}" ]] || usage
+# A run clears its earlier results, so it accepts only a new or empty folder or one an earlier run marked.
+OUT_MARKER="${OUT_DIR}/.paired-run-output"
+if [[ -e "${OUT_DIR}" && ! -f "${OUT_MARKER}" ]] && { [[ ! -d "${OUT_DIR}" ]] || [[ -n "$(ls -A "${OUT_DIR}")" ]]; }; then
+  echo "ERROR: --out-dir ${OUT_DIR} holds files no paired run created; choose a new or empty folder." >&2
+  exit 2
+fi
 mkdir -p "${OUT_DIR}"
+touch "${OUT_MARKER}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 unset PW_PORTABLE_PYTHON_IMAGE_DIR
@@ -214,10 +221,27 @@ TEST_BIN="${OUT_DIR}/.paired_baseline.test"
   cd "${REPO_ROOT}/lycaon"
   CGO_ENABLED=1 go test -c -o "${TEST_BIN}" ./internal/portablepython
 ) 2>&1 | tee "${OUT_DIR}/compile-harness.log"
-trap 'rm -f "${TEST_BIN}"' EXIT
+ACTIVE_STOP_FILE=""
+ACTIVE_WATCH_PID=""
+cleanup_on_exit() {
+  if [[ -n "${ACTIVE_STOP_FILE}" ]]; then
+    touch "${ACTIVE_STOP_FILE}" 2>/dev/null || true
+  fi
+  if [[ -n "${ACTIVE_WATCH_PID}" ]]; then
+    kill "${ACTIVE_WATCH_PID}" 2>/dev/null || true
+    wait "${ACTIVE_WATCH_PID}" 2>/dev/null || true
+  fi
+  rm -f "${ACTIVE_STOP_FILE}" "${TEST_BIN}"
+}
+trap cleanup_on_exit EXIT
 
+# Returns:
+#   0 -> clean pass
+#   2 -> host busy / contaminated (retryable)
+#   1 -> hard failure (test, monitor, or receipt grader failed; do not retry)
 run_one_baseline_attempt() {
   local attempt_dir="$1"
+  rm -rf "${attempt_dir}"
   mkdir -p "${attempt_dir}"
 
   local pre_rc=0
@@ -230,15 +254,18 @@ run_one_baseline_attempt() {
 
   local stop_file="${attempt_dir}/.watch.stop"
   rm -f "${stop_file}"
+  ACTIVE_STOP_FILE="${stop_file}"
   python3 "${SCRIPT_DIR}/monitor_host.py" watch \
     --stop-file "${stop_file}" \
     --ignore-pid "$$" \
     --out "${attempt_dir}/host-during.json" &
   local watch_pid=$!
+  ACTIVE_WATCH_PID="${watch_pid}"
 
+  local test_rc=0
   (
     cd "${REPO_ROOT}/lycaon/internal/portablepython"
-    env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
+    env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR -u LYCAON_ENGINE_ROOT \
       PW_QUAL_ENGINE_ROOT="${ENGINE_ROOT}" \
       PW_PY10_PAIRED_BASELINE=1 \
       PW_PY10_REQUIRE_INSTALLED=1 \
@@ -251,14 +278,27 @@ run_one_baseline_attempt() {
       PW_PAIRED_OUT_JSON="${attempt_dir}/paired-baseline-raw.json" \
       "${TEST_BIN}" -test.v -test.count=1 -test.timeout=300s -test.run '^TestPY10_PairedBaseline$' \
       2>&1 | tee "${attempt_dir}/paired-baseline-test.log"
-  )
+  ) || test_rc=$?
 
   touch "${stop_file}"
-  wait "${watch_pid}" || true
+  local watch_rc=0
+  wait "${watch_pid}" || watch_rc=$?
   rm -f "${stop_file}"
+  ACTIVE_WATCH_PID=""
+  ACTIVE_STOP_FILE=""
+
+  if [[ "${watch_rc}" -ne 0 ]]; then
+    echo "ERROR: host monitor watch exited with status ${watch_rc}" >&2
+    return 1
+  fi
+  if [[ "${test_rc}" -ne 0 ]]; then
+    echo "ERROR: paired baseline test exited with status ${test_rc}" >&2
+    return 1
+  fi
 
   # Combine raw measurements with precheck & during host telemetry into final receipt + markdown summary.
-  python3 - "${attempt_dir}" "${pre_rc}" <<'PY'
+  local combine_rc=0
+  python3 - "${attempt_dir}" "${pre_rc}" <<'PY' || combine_rc=$?
 import json, sys
 from pathlib import Path
 
@@ -330,31 +370,50 @@ lines += [
     f"| Staged native shared library | {sz.get('engine_library_bytes', 0):,} | {sz.get('engine_library_bytes', 0)/1048576:.2f} |",
 ]
 (adir / "paired-baseline-summary.md").write_text("\n".join(lines) + "\n")
-sys.exit(1 if contaminated else 0)
+sys.exit(2 if contaminated else 0)
 PY
-  python3 "${SCRIPT_DIR}/grade_paired_receipt.py" \
+  if [[ "${combine_rc}" -eq 2 ]]; then
+    return 2
+  elif [[ "${combine_rc}" -ne 0 ]]; then
+    echo "ERROR: failed to assemble paired baseline receipt (exit ${combine_rc})" >&2
+    return 1
+  fi
+  if ! python3 "${SCRIPT_DIR}/grade_paired_receipt.py" \
     --kind baseline \
     --receipt "${attempt_dir}/paired-baseline-receipt.json" \
-    --expected-samples "${SAMPLES}"
+    --expected-samples "${SAMPLES}"; then
+    echo "ERROR: paired baseline receipt failed grading" >&2
+    return 1
+  fi
 }
 
 if [[ "${MODE}" == "baseline" ]]; then
   [[ -n "${ENGINE_ROOT}" ]] || usage
+  rm -rf "${OUT_DIR}/attempt-"* "${OUT_DIR}/contaminated-attempt-"* "${OUT_DIR}/failed-attempt-"* \
+    "${OUT_DIR}/paired-baseline-receipt.json" "${OUT_DIR}/paired-baseline-summary.md" \
+    "${OUT_DIR}/paired-baseline-raw.json" "${OUT_DIR}/paired-baseline-test.log" \
+    "${OUT_DIR}/host-precheck.json" "${OUT_DIR}/host-precheck.log" "${OUT_DIR}/host-during.json"
   CLEAN=0
   for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
     ATTEMPT_DIR="${OUT_DIR}/attempt-${attempt}"
-    if run_one_baseline_attempt "${ATTEMPT_DIR}"; then
+    attempt_rc=0
+    run_one_baseline_attempt "${ATTEMPT_DIR}" || attempt_rc=$?
+    if [[ "${attempt_rc}" -eq 0 ]]; then
       cp -f "${ATTEMPT_DIR}/"* "${OUT_DIR}/"
       rm -rf "${ATTEMPT_DIR}"
       CLEAN=1
       break
-    else
+    elif [[ "${attempt_rc}" -eq 2 ]]; then
       mv "${ATTEMPT_DIR}" "${OUT_DIR}/contaminated-attempt-${attempt}"
       echo "Attempt ${attempt}/${MAX_ATTEMPTS} marked CONTAMINATED (retained in ${OUT_DIR}/contaminated-attempt-${attempt})" >&2
       if [[ "${attempt}" -lt "${MAX_ATTEMPTS}" ]]; then
         echo "Waiting ${RETRY_WAIT}s before retry..." >&2
         sleep "${RETRY_WAIT}"
       fi
+    else
+      mv "${ATTEMPT_DIR}" "${OUT_DIR}/failed-attempt-${attempt}"
+      echo "ERROR: Attempt ${attempt}/${MAX_ATTEMPTS} failed (retained in ${OUT_DIR}/failed-attempt-${attempt}); not retrying." >&2
+      exit 1
     fi
   done
 
@@ -367,6 +426,11 @@ if [[ "${MODE}" == "baseline" ]]; then
 fi
 
 if [[ "${MODE}" == "compare" ]]; then
+  rm -rf "${OUT_DIR}/cold-rounds" "${OUT_DIR}/warm-series" \
+    "${OUT_DIR}/host-precheck.json" "${OUT_DIR}/host-precheck.log" \
+    "${OUT_DIR}/host-during.json" "${OUT_DIR}/compare-test.log" \
+    "${OUT_DIR}/paired-compare-report.json" "${OUT_DIR}/paired-compare-report.md"
+
   PRE_RC=0
   python3 "${SCRIPT_DIR}/monitor_host.py" precheck \
     --duration "${PRECHECK_SECONDS}" \
@@ -377,11 +441,13 @@ if [[ "${MODE}" == "compare" ]]; then
 
   STOP_FILE="${OUT_DIR}/.watch.stop"
   rm -f "${STOP_FILE}"
+  ACTIVE_STOP_FILE="${STOP_FILE}"
   python3 "${SCRIPT_DIR}/monitor_host.py" watch \
     --stop-file "${STOP_FILE}" \
     --ignore-pid "$$" \
     --out "${OUT_DIR}/host-during.json" &
   WATCH_PID=$!
+  ACTIVE_WATCH_PID="${WATCH_PID}"
 
   mkdir -p "${OUT_DIR}/cold-rounds" "${OUT_DIR}/warm-series"
 
@@ -396,7 +462,7 @@ if [[ "${MODE}" == "compare" ]]; then
     fi
     (
       cd "${REPO_ROOT}/lycaon/internal/portablepython"
-      env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR \
+      env -u PW_PORTABLE_PYTHON_IMAGE_DIR -u PW_PORTABLE_PYTHON_ENGINE_DIR -u LYCAON_ENGINE_ROOT \
         PW_QUAL_ENGINE_ROOT="${root_dir}" \
         PW_PY10_PAIRED_BASELINE=1 \
         PW_PY10_REQUIRE_INSTALLED=1 \
@@ -428,8 +494,15 @@ if [[ "${MODE}" == "compare" ]]; then
   run_side baseline "frozen_workbook" "warm" "${SAMPLES}" "${OUT_DIR}/warm-series/frozen_workbook-baseline.json" "baseline-warm-frozen_workbook"
 
   touch "${STOP_FILE}"
-  wait "${WATCH_PID}" || true
+  WATCH_RC=0
+  wait "${WATCH_PID}" || WATCH_RC=$?
   rm -f "${STOP_FILE}"
+  ACTIVE_WATCH_PID=""
+  ACTIVE_STOP_FILE=""
+  if [[ "${WATCH_RC}" -ne 0 ]]; then
+    echo "ERROR: host monitor watch exited with status ${WATCH_RC}" >&2
+    exit 1
+  fi
 
   python3 - "${OUT_DIR}" "${SAMPLES}" "${PRE_RC}" <<'PY'
 import json, statistics, sys

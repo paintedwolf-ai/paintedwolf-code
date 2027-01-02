@@ -9,6 +9,7 @@ import { applyFilesBufferEditorDocument, setFilesBufferDocumentOpening } from ".
 import { projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { WORKSPACE_IDENTITY_RECONCILE_LIMIT } from "../source/files-workspace-fault.ts";
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { structurallyEqual } from "../../store/projection-store.ts";
 
 function supportsDocument(buffer: FileBuffer): boolean {
@@ -22,7 +23,7 @@ function supportsDocument(buffer: FileBuffer): boolean {
 }
 
 function identity(buffer: FileBuffer, workspaceId: string): string {
-  const linked = Boolean(buffer.worktreeId || (buffer.branchId && buffer.branchId !== "") || buffer.checkoutUnavailable);
+  const linked = Boolean(linkedCheckoutWorktreeId(buffer) || buffer.checkoutUnavailable);
   return [linked ? (buffer.workspaceId || workspaceId) : workspaceId, buffer.branchId ?? "", buffer.rootId, buffer.path, buffer.fileId, buffer.encoding, buffer.baseSha256, buffer.editRevision].join("\0");
 }
 

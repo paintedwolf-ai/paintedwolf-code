@@ -1,10 +1,14 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -45,12 +49,59 @@ func TestGrepAlignedStdinUsesBoundedSpoolAndReleasesQuota(t *testing.T) {
 		}
 	}
 }
+
+type countingStdinReader struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *countingStdinReader) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
+}
+
 func TestGrepAlignedStdinRefusesQuotaBeforeReading(t *testing.T) {
 	h := newHarness(t, nil)
 	failure := errors.New("quota unavailable")
 	h.owners.Admission = &alignedSpillQuota{failure: failure}
-	result := h.exec("yes\n", "grep", "-T", "yes")
-	if !errors.Is(result.err, failure) || result.stdout != "" {
-		t.Fatalf("quota failure escaped %q %v", result.stdout, result.err)
+	stdin := &countingStdinReader{r: strings.NewReader("yes\n")}
+	var stdout, stderr bytes.Buffer
+	streams := commandprogram.Streams{Input: io.NopCloser(stdin), Output: &stdout, Error: &stderr}
+	_, err := invokeSearch(h.owners, h.t.Context(), h.tc, mustPaths(h.t, h), h.dispatch, requestFor(h, "grep", "-T", "yes"), streams)
+	if !errors.Is(err, failure) || stdout.Len() != 0 {
+		t.Fatalf("quota failure escaped %q %v", stdout.String(), err)
+	}
+	if stdin.reads != 0 {
+		t.Fatalf("stdin was read %d times before quota refusal, want 0", stdin.reads)
+	}
+}
+
+func TestGrepAlignedStdinHonorsLabel(t *testing.T) {
+	h := newHarness(t, nil)
+	h.owners.Admission = &alignedSpillQuota{maximum: 64}
+	h.owners.overrides = map[string]int64{"spill_bytes": 64}
+	h.exec("yes\nno\n", "grep", "-T", "-H", "-n", "--label=custom.txt", "yes").expect(t, "aligned label", "custom.txt:1:\tyes\n", "", 0)
+}
+
+func TestGrepWithoutMatchIgnoresBinaryStdin(t *testing.T) {
+	cases := []struct {
+		name   string
+		stdin  string
+		argv   []string
+		stdout string
+		status int
+	}{
+		{name: "nul on matching line", stdin: "alpha\x00beta\n", argv: []string{"grep", "-I", "alpha"}, stdout: "", status: 1},
+		{name: "nul before matching line", stdin: "\x00\nalpha\n", argv: []string{"grep", "-I", "alpha"}, stdout: "", status: 1},
+		{name: "nul after matching line", stdin: "alpha\n\x00beta\n", argv: []string{"grep", "-I", "alpha"}, stdout: "", status: 1},
+		{name: "count with nul after match", stdin: "alpha\n\x00beta\n", argv: []string{"grep", "-I", "-c", "alpha"}, stdout: "0\n", status: 1},
+		{name: "files-with-matches with nul", stdin: "alpha\n\x00beta\n", argv: []string{"grep", "-I", "-l", "alpha"}, stdout: "", status: 1},
+		{name: "quiet with nul", stdin: "alpha\n\x00beta\n", argv: []string{"grep", "-I", "-q", "alpha"}, stdout: "", status: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			h.exec(tc.stdin, tc.argv...).expect(t, tc.name, tc.stdout, "", tc.status)
+		})
 	}
 }

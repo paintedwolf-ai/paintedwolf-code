@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -216,8 +220,24 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	if _, ok := residueObj["pack"]; ok {
 		t.Fatal("commit path must not lossy-trim pack substance inline")
 	}
-	if !strings.Contains(out, "wire_spill_path") {
-		t.Fatal("expected wire_spill_path on summarize spill")
+	spillPath, _ := residueObj["wire_spill_path"].(string)
+	if spillPath == "" {
+		t.Fatalf("expected non-empty wire_spill_path in residue: %v", residueObj)
+	}
+	stored, err := os.ReadFile(tooloutput.DiskPath(mgr.Workspace.HostDataDir(sess.ProjectID), spillPath))
+	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
+	spilledBytes, err := zstdcodec.Decompress(stored)
+	testutil.FailErr(t, "decompress spilled pack", err)
+	// The spill puts each element on its own line, so the values are compared.
+	_, spilledBody, _, ok := hostmarker.SplitToolJSONBody(string(spilledBytes))
+	if !ok {
+		t.Fatalf("spilled file at %s holds no JSON body", spillPath)
+	}
+	var spilled, want any
+	testutil.FailErr(t, "decode spilled pack", json.Unmarshal([]byte(spilledBody), &spilled))
+	testutil.FailErr(t, "decode original pack", json.Unmarshal(raw, &want))
+	if !reflect.DeepEqual(spilled, want) {
+		t.Fatalf("spilled file at %s (%d bytes) did not preserve full summarize pack", spillPath, len(spilledBytes))
 	}
 }
 

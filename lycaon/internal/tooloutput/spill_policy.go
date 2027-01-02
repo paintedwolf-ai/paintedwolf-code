@@ -206,9 +206,5 @@ func spillPayloadForWrite(content string, maxSpillBytes int, requireWhole bool) 
 }
 
 func truncateInline(content string, maxBytes int) string {
-	const suffix = runeclamp.TruncatedSuffix
-	if maxBytes <= len(suffix) {
-		return runeclamp.CutBytes(content, maxBytes)
-	}
-	return runeclamp.CutBytes(content, maxBytes-len(suffix)) + suffix
+	return runeclamp.FitBytesWithMarker(content, maxBytes, runeclamp.TruncatedSuffix)
 }

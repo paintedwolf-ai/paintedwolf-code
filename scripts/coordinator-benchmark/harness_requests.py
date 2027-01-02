@@ -1,6 +1,7 @@
 """Wire bodies shared by benchmark transports and installed application controls."""
 import sys
-from typing import Any, Sequence, TypedDict
+import time
+from typing import Any, Callable, Sequence, TypedDict
 from uuid import uuid4
 
 from snapshot import ROOT
@@ -17,7 +18,7 @@ __all__ = (
     "TOOL_MESSAGE_COLUMNS", "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
-    "source_transfer_request", "project_removal_request", "recording_provider",
+    "source_transfer_request", "project_removal_request", "settle_project_removal", "recording_provider",
     "complete_leg_request",
     "secret_create_request", "tool_call", "worker_task", "workflow_request", "done_phase",
 )
@@ -53,8 +54,34 @@ def recording_provider(*, provider_id: str, label: str, endpoint: str, model_id:
     }
 
 
-def project_removal_request(*, operation_id: str, assessment_token: str) -> dict[str, Any]:
-    return {"operation_id": operation_id, "assessment_token": assessment_token, "remove_extensions": [], "force": True}
+def project_removal_request(*, operation_id: str, assessment_token: str, dependents_digest: str = "") -> dict[str, Any]:
+    body = {"operation_id": operation_id, "assessment_token": assessment_token, "remove_extensions": [], "force": True}
+    return body | {"dependents_digest": dependents_digest} if dependents_digest else body
+
+
+def settle_project_removal(request: Callable[[str, dict[str, Any] | None], dict[str, Any]], route: str, *,
+                           assessment_token: str, timeout_s: float = 45) -> dict[str, Any]:
+    """Remove a project with its open documents and running work, and return the last receipt.
+
+    The host refuses once with a digest of what is still open; the removal is repeated with it.
+    """
+    deadline = time.monotonic() + timeout_s
+    confirmed: set[str] = set()
+    digest = ""
+    while True:
+        operation = str(uuid4())
+        receipt = request(route + "/removals", project_removal_request(
+            operation_id=operation, assessment_token=assessment_token, dependents_digest=digest,
+        ))
+        while receipt.get("project_state") != "deleted" and not receipt.get("failure_code"):
+            if time.monotonic() >= deadline:
+                return receipt
+            time.sleep(0.2)
+            receipt = request(route + "/removals/" + operation, None)
+        digest = str(receipt.get("dependents_digest") or "")
+        if receipt.get("failure_code") != "root_busy" or not digest or digest in confirmed:
+            return receipt
+        confirmed.add(digest)
 
 
 def source_transfer_request(*, operation_id: str, root_id: str, source: str, destination: str) -> dict[str, str]:
@@ -76,7 +103,7 @@ def source_write_request(*, operation_id: str, root_id: str, path: str, content:
 
 def open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
     return app.request(
-        f"/v1/projects/{project_id}/editor-documents",
+        f"/v1/projects/{project_id}/editor-documents?checkout_target=project",
         editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
     )
 

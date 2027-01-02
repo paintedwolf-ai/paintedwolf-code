@@ -157,7 +157,26 @@ class VaultContractTests(unittest.TestCase):
             expected, grade, facts = lifecycle.unavailable_restore(self.args, self.root, TOKENS)
         self.assertEqual(grade, Grade("pass", "replacement_restored"))
         self.assertEqual(reopen.call_count, 2)
-        self.assertEqual(facts["after_restart"], expected["response"])
+        self.assertEqual(facts["after_restart"], expected["after_restart"])
+
+        # Negative control: if the replacement is not persisted across restart, grading must fail.
+        list_calls = 0
+
+        def unpersisted(_app, route, _statuses, body=None, *, method=None):
+            nonlocal list_calls
+            if method == "PUT":
+                return {"reference": REFERENCE, "version": 2, "state": "active"}
+            list_calls += 1
+            return {"secrets": [{"reference": REFERENCE, "version": 1, "state": "unavailable"}]}
+
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp, \
+                patch.object(lifecycle, "populate", side_effect=self.populate), \
+                patch.object(lifecycle, "_application", side_effect=lambda *_a, **_k: nullcontext(self.app)), \
+                patch.object(lifecycle, "_api", side_effect=unpersisted), \
+                patch("vault_recovery.screen_profile", return_value=(Grade("pass", "clean"), {})):
+            _, bad_grade, _ = lifecycle.unavailable_restore(self.args, Path(tmp), TOKENS)
+        self.assertEqual(list_calls, 2)
+        self.assertEqual(bad_grade, Grade("fail", "restore_mismatch"))
 
     def test_backup_checks_bytes_in_the_archive_and_restored_stage(self):
         for leaked in (False, True):
@@ -204,18 +223,25 @@ class VaultContractTests(unittest.TestCase):
                 self.assertEqual(facts["archive_excludes_credentials"], not leaked)
 
     def test_permission_repair_exercises_engine_and_shell_separately(self):
+        seen = []
+
         def reopen(_args, profile, _state):
+            seen.append("engine")
+            self.assertEqual((profile / "config").stat().st_mode & 0o777, 0o755)
             (profile / "config").chmod(0o700)
             return True
 
         def invoke(command, **options):
             if command[0] == "rustc":
+                seen.append("rustc")
                 source = Path(command[-3]).read_text()
                 self.assertIn("ensure_host_config_dir", source)
             else:
+                seen.append("shell")
                 config = Path(options["env"]["LYCAON_CONFIG_DIR"])
                 self.assertEqual(config.stat().st_mode & 0o777, 0o755)
                 config.chmod(0o700)
+            return SimpleNamespace(returncode=0)
 
         with patch.object(vault_policy, "populate", side_effect=self.populate), patch.object(
             vault_policy, "reopens", side_effect=reopen,
@@ -223,6 +249,7 @@ class VaultContractTests(unittest.TestCase):
             "vault_recovery.screen_profile", return_value=(Grade("pass", "clean"), {}),
         ):
             _, grade, facts = vault_policy.permissions(self.args, self.root, TOKENS)
+        self.assertEqual(seen, ["engine", "rustc", "shell"])
         self.assertEqual(grade, Grade("pass", "private_modes_verified"), facts)
 
     def test_unknown_entry_stays_unavailable_without_hiding_its_healthy_neighbor(self):

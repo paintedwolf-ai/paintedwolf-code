@@ -99,13 +99,28 @@ func (ix lineIndex) lineEnd(line, contentLen int) int {
 }
 
 func collectReplaceHunks(content string, matcher replaceMatcher, replacement string) []ReplaceHunk {
+	hunks, _ := collectReplaceHunksBounded(content, matcher, replacement, 0, 0)
+	return hunks
+}
+
+func collectReplaceHunksBounded(content string, matcher replaceMatcher, replacement string, maxHunks, maxBytes int) ([]ReplaceHunk, bool) {
 	spans := matcher.findAll(content, replacement)
 	if len(spans) == 0 {
-		return nil
+		return nil, false
 	}
 	ix := newLineIndex(content)
-	out := make([]ReplaceHunk, 0, len(spans))
+	capHint := len(spans)
+	if maxHunks > 0 && capHint > maxHunks {
+		capHint = maxHunks
+	}
+	out := make([]ReplaceHunk, 0, capHint)
+	totalBytes := 0
+	truncated := false
 	for _, span := range spans {
+		if maxHunks > 0 && len(out) >= maxHunks {
+			truncated = true
+			break
+		}
 		s, e := span.start, span.end
 		if s < 0 || e > len(content) || s > e {
 			continue
@@ -123,6 +138,11 @@ func collectReplaceHunks(content string, matcher replaceMatcher, replacement str
 		lineStart := ix.lineStart(startLine)
 		lineEnd := ix.lineEnd(endLine, len(content))
 		frag := span.fragment
+		hunkBytes := (lineEnd - lineStart) + (s - lineStart) + len(frag) + (lineEnd - e)
+		if maxBytes > 0 && len(out) > 0 && totalBytes+hunkBytes > maxBytes {
+			truncated = true
+			break
+		}
 		out = append(out, ReplaceHunk{
 			Line:    startLine,
 			EndLine: endLine,
@@ -133,8 +153,9 @@ func collectReplaceHunks(content string, matcher replaceMatcher, replacement str
 			end:     e,
 			frag:    frag,
 		})
+		totalBytes += hunkBytes
 	}
-	return out
+	return out, truncated
 }
 
 // ReplaceApplyFile is one file in an apply request.

@@ -30,7 +30,11 @@ func TestSourceRecorderAssertionRule(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), check)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
-				invariantstest.ExpectSite(t, result.Violations, "internal/fixture/source.go", 2, "internal/fixture/source.go:check")
+				col := result.Violations[0].Column
+				if col <= 0 {
+					t.Fatalf("expected non-zero column for source.go:2")
+				}
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/fixture/source.go", 2, col, invariants.ID{Call: "check", Finding: "violation", Key: "internal/fixture/source.go:check"})
 			}
 		})
 	}
@@ -62,7 +66,7 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 		"lycaon/internal/project/project.go": `package project; var other struct{ WithTimeout func(any, int) }; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, result.Violations, "internal/project/project.go", 1, "internal/project/project.go:gitRemoteHash")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/project/project.go", 1, 66, invariants.ID{Call: "check", Finding: "violation", Key: "internal/project/project.go:gitRemoteHash"})
 }
 
 func TestCommandNativeImportRule(t *testing.T) {
@@ -92,7 +96,7 @@ import (
 `,
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 2)
-	invariantstest.ExpectSite(t, result.Violations, "internal/tools/native/command/command_test.go", 5, "internal/tools/native/command/command_test.go:<package>")
+	invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/tools/native/command/command_test.go", 5, 2, invariants.ID{Call: "check", Finding: "violation", Key: "internal/tools/native/command/command_test.go:<package>"})
 }
 
 func TestGitDoorChecksPackageInitializers(t *testing.T) {
@@ -166,7 +170,7 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
 			if tc.file == review {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 4, "ReviewEvidence.StampEvidence")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workflow/review/review.go", 4, 41, invariants.ID{Call: "check", Finding: "violation", Key: "ReviewEvidence.StampEvidence"})
 			}
 		})
 	}
@@ -176,7 +180,7 @@ func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
 	check.Exempt = []invariants.Exemption{
-		{Key: "internal/osprocess", Reason: "owns platform signaling"},
+		{Call: "check", Finding: "violation", Key: "internal/osprocess", Reason: "owns platform signaling"},
 	}
 	const config = "lycaon/.golangci.yml"
 	files := map[string]string{
@@ -219,4 +223,136 @@ func main() {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		config: strings.ReplaceAll(files[config], `- pattern: ^os\.FindProcess$`, `# - pattern: ^os\.FindProcess$`),
 	})), check), invariantstest.Violates, 1)
+}
+
+func TestGitConfigArgvRule(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "git-one-door"))
+	for _, tc := range []struct {
+		name string
+		body string
+		want invariantstest.Outcome
+	}{
+		{"audit", `return []string{"config", "--local", "--list", "--name-only", "--null"}, nil`, invariantstest.Passes},
+		{"audit-name write", `return []string{"config", "--local", "user.name", "Changed"}, nil`, invariantstest.Violates},
+		{"list", `return []string{"config", "--local", "--list"}, nil`, invariantstest.Passes},
+		{"get", `return []string{"config", "--local", "--get", "--", key}, nil`, invariantstest.Passes},
+		{"regexp", `return []string{"config", "--local", "--get-regexp", "--", key}, nil`, invariantstest.Passes},
+		{"write", `return []string{"config", "--local", "user.name", "Changed"}, nil`, invariantstest.Violates},
+		{"unset", `return []string{"config", "--local", "--unset", key}, nil`, invariantstest.Violates},
+		{"mixed", `return []string{"config", "--local", "--list", "--unset", key}, nil`, invariantstest.Violates},
+		{"global", `return []string{"config", "--global", "--get", "--", key}, nil`, invariantstest.Violates},
+		{"missing separator", `return []string{"config", "--local", "--get", key}, nil`, invariantstest.Violates},
+		{"non-separator fourth element", `return []string{"config", "--local", "--get", "user.name", key}, nil`, invariantstest.Violates},
+		{"dynamic action", `return []string{"config", "--local", key}, nil`, invariantstest.Violates},
+		{"dynamic tail", `return append([]string{"config", "--local", "--list"}, tail...), nil`, invariantstest.Violates},
+		{"prefix", `return append([]string{"config", "--local", "--get", "--"}, tail...), nil`, invariantstest.Violates},
+		{"extra operand", `return []string{"config", "--local", "--get", "--", key, key}, nil`, invariantstest.Violates},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fnName := "query"
+			if tc.name == "audit-name write" {
+				fnName = "repoConfigAuditArgv"
+			}
+			files := map[string]string{
+				"lycaon/internal/gitexec/git.go":    "package gitexec",
+				"lycaon/internal/fixture/config.go": "package fixture\nfunc " + fnName + "(key string, tail []string) ([]string, error) {" + tc.body + "}\n",
+			}
+			wantCount := 0
+			if tc.want == invariantstest.Violates {
+				wantCount = 1
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), tc.want, wantCount)
+		})
+	}
+}
+
+func TestAgentDoorsCatchEveryUseShape(t *testing.T) {
+	t.Parallel()
+	effectsCheck := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "agent-effects-through-their-doors"))
+	fsCheck := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "agent-adapters-reach-files-through-the-door"))
+
+	effectsAnchors := map[string]string{
+		"lycaon/internal/exec/exec.go":                 "package exec\nfunc HostLaunch() {}\n",
+		"lycaon/internal/gitexec/gitexec.go":           "package gitexec\nfunc WithHostPurpose() {}\n",
+		"lycaon/internal/outboundhttp/outboundhttp.go": "package outboundhttp\n",
+		"lycaon/internal/webresearch/stub.go":          "package webresearch\n",
+		"lycaon/internal/tools/native/stub.go":         "package native\n",
+		"lycaon/internal/httpaction/stub.go":           "package httpaction\n",
+		"lycaon/internal/commandprogram/stub.go":       "package commandprogram\n",
+	}
+	fsAnchors := map[string]string{
+		"lycaon/internal/fseffect/fseffect.go":               "package fseffect\n",
+		"lycaon/internal/tools/projectpaths/projectpaths.go": "package projectpaths\n",
+		"lycaon/internal/httpaction/stub.go":                 "package httpaction\n",
+		"lycaon/internal/commandprogram/stub.go":             "package commandprogram\n",
+	}
+
+	t.Run("effects shapes", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(effectsAnchors, map[string]string{
+			"lycaon/internal/toolexecution/fixture.go": `package toolexecution
+import (
+	run "os/exec"
+	"net"
+	"net/http"
+)
+var start = run.Command
+var hidden = func() { _, _ = net.Dial("tcp", "example.test:80") }
+func direct() { _ = run.CommandContext(nil, "sh") }
+func client() { _ = http.DefaultClient; _ = &http.Client{}; _ = net.Dialer{} }
+`,
+		})
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), effectsCheck)
+		invariantstest.Expect(t, res, invariantstest.Violates, 6)
+	})
+
+	t.Run("effects dot import", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(effectsAnchors, map[string]string{
+			"lycaon/internal/toolexecution/dot.go": `package toolexecution
+import . "os/exec"
+func f() { _ = Command("sh") }
+`,
+		})
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), effectsCheck)
+		invariantstest.Expect(t, res, invariantstest.Violates, 2)
+	})
+
+	t.Run("effects clean", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(effectsAnchors, map[string]string{
+			"lycaon/internal/toolexecution/clean.go": `package toolexecution
+import "os"
+func ok() { _ = os.Getenv("HOME") }
+`,
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), effectsCheck), invariantstest.Passes, 0)
+	})
+
+	t.Run("filesystem shapes", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(fsAnchors, map[string]string{
+			"lycaon/internal/tools/native/fixture.go": `package native
+import fs "os"
+var open = fs.Open
+var remove = func(p string) error { return fs.Remove(p) }
+func write() { _ = fs.WriteFile("a", nil, 0o600) }
+`,
+		})
+		res := invariants.Evaluate(invariantstest.Fixture(t, files), fsCheck)
+		invariantstest.Expect(t, res, invariantstest.Violates, 3)
+	})
+
+	t.Run("filesystem clean", func(t *testing.T) {
+		t.Parallel()
+		files := invariantstest.With(fsAnchors, map[string]string{
+			"lycaon/internal/tools/native/clean.go": `package native
+import "os"
+func ok() { _ = os.Getenv("HOME") }
+`,
+		})
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), fsCheck), invariantstest.Passes, 0)
+	})
 }

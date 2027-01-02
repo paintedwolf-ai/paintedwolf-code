@@ -26,6 +26,15 @@ def _decode_stream(data):
     return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
 
 
+def clean_git_environment(extra=None):
+    """Process environment with inherited GIT_* variables stripped and system/global Git config disabled."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _has_open_pipes(process):
     return any(stream is not None and not stream.closed for stream in (process.stdout, process.stderr))
 
@@ -342,6 +351,12 @@ sys.exit(code)
                                    env=env or self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.processes.append(process)
         return process
+
+    def run_queued(self, command, **kwargs):
+        """Run a command that waits on the fixture's execution queue, failing immediately if the queue is paused."""
+        if self.queue.status().get("paused"):
+            self.fail("BatchFixture queue is paused; call self.queue.resume() before running a command that waits on the queue")
+        return subprocess.run(command, **kwargs)
 
     def await_condition(self, predicate, producer=None):
         """Wait for queue state; a producer that exits before it holds fails the wait with its output."""

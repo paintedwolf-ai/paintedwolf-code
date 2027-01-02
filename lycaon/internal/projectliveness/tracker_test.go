@@ -16,6 +16,27 @@ func (c *testActivityChecker) HasActiveProjectSessions(_ context.Context, projec
 	return c.hasActive[projectID], nil
 }
 
+// windowActivityChecker reports a project active until its last activity leaves
+// the requested window. A read of held blocks until release is closed.
+type windowActivityChecker struct {
+	lastActivity time.Time
+	held         string
+	entered      chan struct{}
+	release      chan struct{}
+}
+
+func (c *windowActivityChecker) HasActiveProjectSessions(ctx context.Context, projectID string, activeSince time.Time) (bool, error) {
+	if projectID == c.held {
+		close(c.entered)
+		select {
+		case <-c.release:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	return c.lastActivity.After(activeSince), nil
+}
+
 type testHandler struct {
 	mu        sync.Mutex
 	activated []string
@@ -219,11 +240,11 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 	})
 	defer tracker.Close()
 
-	counts := func() (workspace, session int, parkScheduled bool) {
+	counts := func() (workspace, turn int, parkScheduled bool) {
 		tracker.mu.Lock()
 		defer tracker.mu.Unlock()
 		p := tracker.projects["proj-1"]
-		return p.workspaceClaims, p.sessions["sess"], p.parkTimer != nil
+		return p.workspaceClaims, p.turns["turn-1"], p.parkTimer != nil
 	}
 
 	var claimed, released sync.WaitGroup
@@ -237,7 +258,7 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 			if i%2 == 0 {
 				done = tracker.ClaimWorkspace("proj-1")
 			} else {
-				done = tracker.ClaimSession("proj-1", "sess")
+				done = tracker.ClaimTurn("proj-1", "turn-1")
 			}
 			claimed.Done()
 			<-release
@@ -246,8 +267,8 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 	}
 
 	claimed.Wait()
-	if workspace, session, parkScheduled := counts(); workspace != claims/2 || session != claims/2 || parkScheduled {
-		t.Fatalf("held claims: workspace=%d session=%d park scheduled=%v, want %d each and no park", workspace, session, parkScheduled, claims/2)
+	if workspace, turn, parkScheduled := counts(); workspace != claims/2 || turn != claims/2 || parkScheduled {
+		t.Fatalf("held claims: workspace=%d turn=%d park scheduled=%v, want %d each and no park", workspace, turn, parkScheduled, claims/2)
 	}
 	if tracker.ParkNow(t.Context(), "proj-1") {
 		t.Fatal("parked a project with held workspace claims")
@@ -255,8 +276,8 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 
 	close(release)
 	released.Wait()
-	if workspace, session, parkScheduled := counts(); workspace != 0 || session != 0 || !parkScheduled {
-		t.Fatalf("released claims: workspace=%d session=%d park scheduled=%v, want none held and a park scheduled", workspace, session, parkScheduled)
+	if workspace, turn, parkScheduled := counts(); workspace != 0 || turn != 0 || !parkScheduled {
+		t.Fatalf("released claims: workspace=%d turn=%d park scheduled=%v, want none held and a park scheduled", workspace, turn, parkScheduled)
 	}
 	if !tracker.ParkNow(t.Context(), "proj-1") || !tracker.IsParked("proj-1") {
 		t.Fatal("project did not park after every claim was released")
@@ -266,4 +287,57 @@ func TestConcurrentClaimsAreAllCountedAndReleased(t *testing.T) {
 	if len(handler.parked) != 1 || len(handler.activated) != 0 {
 		t.Fatalf("handler saw parks=%v activations=%v, want one park and no activation", handler.parked, handler.activated)
 	}
+}
+
+func TestRecentSessionActivityDelaysParkUntilItsWindowEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tracker := New(Config{
+			ParkGrace:    time.Minute,
+			ActiveWindow: time.Hour,
+			Sessions:     &windowActivityChecker{lastActivity: time.Now()},
+			Handler:      &testHandler{},
+		})
+		defer tracker.Close()
+
+		tracker.ClaimWorkspace("proj-1")()
+		time.Sleep(59 * time.Minute)
+		synctest.Wait()
+		if tracker.IsParked("proj-1") {
+			t.Fatal("project parked while its last session activity is still recent")
+		}
+		// No claim, release or other event follows the last activity.
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if !tracker.IsParked("proj-1") {
+			t.Fatal("project stayed warm after its session activity left the window")
+		}
+	})
+}
+
+func TestSlowActivityReadNeitherBlocksOtherProjectsNorParksReclaimedOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		checker := &windowActivityChecker{held: "slow", entered: make(chan struct{}), release: make(chan struct{})}
+		tracker := New(Config{ParkGrace: time.Minute, Sessions: checker, Handler: &testHandler{}})
+		defer tracker.Close()
+
+		tracker.ClaimWorkspace("slow")()
+		<-checker.entered
+
+		// Claims of another project go through while that read is still running.
+		tracker.ClaimWorkspace("other")()
+
+		// The read belongs to the release before this one.
+		checker.held = ""
+		tracker.ClaimWorkspace("slow")()
+		close(checker.release)
+		synctest.Wait()
+		if tracker.IsParked("slow") {
+			t.Fatal("a park decided before the last claim ended its new grace early")
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if !tracker.IsParked("slow") {
+			t.Fatal("project did not park after its own grace")
+		}
+	})
 }

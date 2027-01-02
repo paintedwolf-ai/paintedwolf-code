@@ -123,8 +123,8 @@ type columnPlan struct {
 	widths []float64
 	// promoted are source column indices set beneath the row, in order.
 	promoted []int
-	// labelPromoted prefixes each promoted line with its heading, which is
-	// what keeps two promoted columns from reading as one paragraph.
+	// labelPromoted prefixes each promoted line with its heading so a column
+	// set beneath the row keeps its heading whether one or several are promoted.
 	labelPromoted bool
 }
 
@@ -186,16 +186,21 @@ func planColumns(ms *measurer, headers []string, records []tableRecord, base, he
 		}
 	}
 	plan.promoted = proseIdx
-	plan.labelPromoted = len(proseIdx) > 1
 
 	if len(plan.inRow) == 0 {
 		// Everything is prose: keep the first column as the row's identity so
 		// the promoted lines still hang off something.
 		plan.inRow = []int{plan.promoted[0]}
 		plan.promoted = plan.promoted[1:]
-		plan.labelPromoted = len(plan.promoted) > 1
 	}
 
+	if len(plan.inRow) > gridSize {
+		plan.promoted = append(plan.promoted, plan.inRow[gridSize:]...)
+		plan.inRow = plan.inRow[:gridSize]
+		sortAscending(plan.promoted)
+	}
+
+	plan.labelPromoted = len(plan.promoted) > 0
 	plan.widths = widthsFor(stats, plan.inRow)
 	return plan
 }
@@ -329,9 +334,6 @@ func columnCount(headers []string, records []tableRecord) int {
 		if len(rec.cells) > n {
 			n = len(rec.cells)
 		}
-	}
-	if n > gridSize {
-		n = gridSize
 	}
 	return n
 }

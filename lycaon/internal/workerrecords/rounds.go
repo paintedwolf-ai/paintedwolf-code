@@ -647,7 +647,7 @@ func (s *Store) NamesByJob(ctx context.Context, jobID string) (JobNames, bool, e
 	return JobNames{
 		Worker:    row.Name,
 		Handle:    row.ResultID,
-		Change:    row.ChangeState,
+		Change:    CurrentChange(row.ChangeState, row.UndoneAt),
 		Accounted: row.AccountedAt != "",
 	}, true, nil
 }
@@ -718,7 +718,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderHolders: r.LegacyFolderHolders, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
 	})
 	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
-	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
+	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, UndoneAt: r.UndoneAt, AccountedAt: r.AccountedAt}
 	if r.ChangeState == ChangeShelved {
 		dRow, err := q.GetWorkerResultDisposition(ctx, r.ResultID)
 		if err != nil && !db.IsNoRows(err) {
@@ -793,7 +793,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: changed.CheckpointID.String,
 			legacyFolderHolders: changed.LegacyFolderHolders, changed: changed.Changed, FileResult: changed.FileResult,
 		}
-		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
+		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState, UndoneAt: changed.UndoneAt}
 	} else if !db.IsNoRows(err) {
 		return StateSummary{}, err
 	}

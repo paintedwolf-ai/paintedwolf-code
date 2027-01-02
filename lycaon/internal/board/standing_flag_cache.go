@@ -95,18 +95,24 @@ func (c *standingFlagCache) warmLocked(projectDir string, rules []standingpatter
 	}
 	c.warming[key] = struct{}{}
 	c.warms.Go(func() {
-		flags := c.load(c.ctx, projectDir, rules)
-		verified := complete && repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch)
+		row := c.loadRow(projectDir, rules, epoch, complete)
+		row.rulesHash = rulesHash
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		delete(c.warming, key)
 		if c.ctx.Err() != nil {
 			return
 		}
-		c.storeLocked(projectDir, standingFlagCacheRow{
-			epoch: epoch, rulesHash: rulesHash, flags: slices.Clone(flags), verified: verified, loadedAt: c.now(),
-		})
+		c.storeLocked(projectDir, row)
 	})
+}
+
+// loadRow counts the flags. The row is verified only if a complete watch
+// covered the whole load and the epoch did not move.
+func (c *standingFlagCache) loadRow(projectDir string, rules []standingpatterns.Pattern, epoch repochange.Epoch, complete bool) standingFlagCacheRow {
+	flags := c.load(c.ctx, projectDir, rules)
+	verified := complete && repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch)
+	return standingFlagCacheRow{epoch: epoch, flags: slices.Clone(flags), verified: verified, loadedAt: c.now()}
 }
 
 // drain stops new loads, cancels running ones and waits for them to return.

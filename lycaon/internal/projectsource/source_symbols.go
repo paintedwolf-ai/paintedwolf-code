@@ -2,12 +2,16 @@ package projectsource
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
+
+// ErrSourceTextTooLarge reports a file above the text-read size cap.
+var ErrSourceTextTooLarge = errors.New("source file exceeds text size limit")
 
 // SourceSymbolsMaxEntries bounds one file outline.
 const SourceSymbolsMaxEntries = 2000
@@ -55,6 +59,9 @@ func ListProjectSourceSymbols(ctx context.Context, p ProjectSource, req SourceSy
 	})
 	if err != nil {
 		return SourceSymbolsResult{}, err
+	}
+	if read.OverLimit {
+		return SourceSymbolsResult{}, ErrSourceTextTooLarge
 	}
 	if err := ctx.Err(); err != nil {
 		return SourceSymbolsResult{}, err

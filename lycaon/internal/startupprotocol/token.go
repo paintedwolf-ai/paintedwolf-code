@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/lycaon/lycaon/internal/shellcontract"
 )
 
 // APITokenStdinEnv asks the engine to read its API bearer token as the first
@@ -13,19 +15,17 @@ import (
 // whole life, so the desktop never places the token there.
 const APITokenStdinEnv = "LYCAON_API_TOKEN_STDIN"
 
-// maxAPITokenBytes bounds the token frame; generated tokens are 43 bytes.
-const maxAPITokenBytes = 512
-
 // ReadAPITokenFrame reads one length-prefixed token: a big-endian uint32
 // length, then the token's printable non-space ASCII bytes.
 func ReadAPITokenFrame(r io.Reader) (string, error) {
+	maxBytes := shellcontract.Values.APITokenMaxBytes
 	var size [4]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
 		return "", fmt.Errorf("read api token length: %w", err)
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n == 0 || n > maxAPITokenBytes {
-		return "", fmt.Errorf("api token length must be between 1 and %d bytes", maxAPITokenBytes)
+	if n == 0 || int64(n) > int64(maxBytes) {
+		return "", fmt.Errorf("api token length must be between 1 and %d bytes", maxBytes)
 	}
 	token := make([]byte, n)
 	if _, err := io.ReadFull(r, token); err != nil {

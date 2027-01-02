@@ -70,6 +70,16 @@ func TestViewMetadataRoundTripsAndRefusesUnknownShapesWithoutWrites(t *testing.T
 		t.Fatalf("loaded metadata = %+v, want the saved record", loaded)
 	}
 
+	// Build the unknown-field negative case from the exact valid metadata payload so every
+	// required field is valid and only DisallowUnknownFields rejects it.
+	validRaw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read valid metadata", err)
+	var withUnknown map[string]any
+	testutil.FailErr(t, "unmarshal valid metadata", json.Unmarshal(validRaw, &withUnknown))
+	withUnknown["unknown_shape"] = true
+	unknownPayload, err := json.Marshal(withUnknown)
+	testutil.FailErr(t, "marshal unknown_field metadata", err)
+
 	for _, tc := range []struct {
 		name    string
 		payload string
@@ -78,7 +88,7 @@ func TestViewMetadataRoundTripsAndRefusesUnknownShapesWithoutWrites(t *testing.T
 		{"v0", `{"format_version": 0, "job_id": "x"}`, ErrUnsupportedMetadataVersion},
 		{"v1", `{"format_version": 1, "job_id": "x", "roots": []}`, ErrUnsupportedMetadataVersion},
 		{"v3", `{"format_version": 3, "identity": {"worker_id": "w", "view_id": "v"}}`, ErrUnsupportedMetadataVersion},
-		{"unknown_field", `{"format_version": 2, "unknown_shape": true}`, ErrInvalidMetadata},
+		{"unknown_field", string(unknownPayload), ErrInvalidMetadata},
 	} {
 		badPath := filepath.Join(tmp, "bad-"+tc.name+".json")
 		testutil.FailErr(t, "write "+tc.name, os.WriteFile(badPath, []byte(tc.payload), 0o600))
@@ -119,7 +129,7 @@ func TestAFailedCheckpointLeavesAMaterializedWorkspaceReady(t *testing.T) {
 		FocusPathHints: []string{"hello.txt"},
 	})
 	testutil.FailErr(t, "claim materialized", err)
-	defer func() { _ = coord.ReleaseWorkerView(t.Context(), "v-mat", nil) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(t.Context(), "v-mat", nil) }()
 
 	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Readiness != StateReady ||
 		snap.Adapter.SelectionReason != adapter.SelectionUnderBudget ||
@@ -161,7 +171,7 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 		Hooks:    ClaimHooks{Retention: ret, VerifyConfinement: passingConfinement},
 	})
 	testutil.FailErr(t, "survivor claim", err)
-	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "view-survivor", ret) }()
+	defer func() { _, _ = coord.ReleaseWorkerView(context.Background(), "view-survivor", ret) }()
 
 	stages := []ClaimStage{
 		StagePrepareAdapter,

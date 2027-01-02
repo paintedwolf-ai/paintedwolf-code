@@ -2,7 +2,10 @@ package detectionpack
 
 import (
 	"fmt"
+	"maps"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,6 +20,60 @@ type FixtureCase struct {
 	// TargetFiles are the paths the action names, home-relative as the event
 	// projection produces them. Required to exercise any rule matching TargetFile.
 	TargetFiles []string
+}
+
+// ProposedAction builds a production-shaped ProposedAction preserving both
+// command and metadata arguments without mutating the fixture's Args map.
+func (c FixtureCase) ProposedAction(sessionID, actionID string) hitl.ProposedAction {
+	tool := c.Tool
+	if tool == "" {
+		tool = "command"
+	}
+	args := cloneFixtureMap(c.Args)
+	if args == nil {
+		args = map[string]any{}
+	}
+	if strings.TrimSpace(c.Command) != "" {
+		if _, exists := args["command"]; !exists {
+			args["command"] = c.Command
+		}
+	}
+	return hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			Tool:     tool,
+			Args:     args,
+			Files:    append([]string(nil), c.TargetFiles...),
+			ActionID: actionID,
+		},
+		Resources: hitl.ActionResources{
+			ApprovalCategory: c.ApprovalCategory,
+			ApprovalSubject:  c.ApprovalSubject,
+		},
+		Scope: hitl.ActionScope{
+			ProjectDir: "/tmp/proj",
+			SessionID:  sessionID,
+		},
+		Execution: hitl.ActionExecution{
+			Contained: hitl.Contained{
+				FSJailed: true,
+				Egress:   "proxy",
+				Roots:    []string{"/tmp/proj"},
+			},
+		},
+	}
+}
+
+func cloneFixtureMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := maps.Clone(in)
+	for k, v := range out {
+		if nested, ok := v.(map[string]any); ok {
+			out[k] = cloneFixtureMap(nested)
+		}
+	}
+	return out
 }
 
 // UnmarshalYAML accepts a scalar command string or a production-shaped tool action.

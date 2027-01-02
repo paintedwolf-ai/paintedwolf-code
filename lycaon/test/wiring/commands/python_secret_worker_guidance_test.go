@@ -111,11 +111,12 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			)
 			_, err = wiring.WiringWorkerExecutor(h).Execute(t.Context(), *claimed, worker.RunContextForTask(*claimed, dir))
 			testutil.FailErr(t, "execute worker", err)
+			secretClause := configuredPythonSecretClause(t)
 			if description == "" || prompt == "" || managementCount != 0 {
 				t.Fatalf("issued Python description=%t prompt=%t management tools=%d", description != "", prompt != "", managementCount)
 			}
-			if strings.Contains(prompt, `os.environ["NAME"]`) != writable || strings.Contains(description, "secret references resolve in requests calls") != writable {
-				t.Fatalf("worker guidance differs from HTTP authority: prompt clause=%t schema clause=%t", strings.Contains(prompt, `os.environ["NAME"]`), strings.Contains(description, "secret references resolve in requests calls"))
+			if strings.Contains(description, secretClause) != writable {
+				t.Fatalf("worker python schema clause=%t differs from writable authority=%t", strings.Contains(description, secretClause), writable)
 			}
 			if len(calls) != 2 {
 				t.Fatalf("Python calls = %d, want help and one request", len(calls))

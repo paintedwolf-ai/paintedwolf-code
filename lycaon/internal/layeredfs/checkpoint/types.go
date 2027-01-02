@@ -156,6 +156,8 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 			return nil, err
 		}
 		mem.SetEntry(entry.Path, pe)
+	}
+	for _, entry := range manifest.Entries {
 		if !entry.Deleted && entry.Kind != layeredfs.EntryAbsent {
 			ensureParentDirs(mem, entry.Path, manifest.CreatedAt)
 		}
@@ -165,16 +167,19 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 	}, nil
 }
 
+// ensureParentDirs adds the folders above qpath the manifest does not record. Sealed overlays record
+// only files and links, and older ones record a file that became a folder as deleted.
 func ensureParentDirs(mem *layeredfs.MemoryParentLayer, qpath layeredfs.QualifiedPath, modTime time.Time) {
 	dir := path.Dir(qpath.Rel)
 	for dir != "." && dir != "/" && dir != "" {
 		anc := layeredfs.QualifiedPath{RootID: qpath.RootID, Rel: dir}
-		if _, ok, _ := mem.Lookup(anc); !ok {
+		if held, ok, _ := mem.Lookup(anc); !ok || held.Kind == layeredfs.EntryAbsent {
 			mem.SetEntry(anc, layeredfs.ParentEntry{
 				Kind:      layeredfs.EntryDirectory,
 				Mode:      fs.ModeDir | 0o755,
 				ModTime:   modTime,
-				Synthetic: true,
+				Synthetic: !ok,
+				Replaced:  ok,
 			})
 		}
 		dir = path.Dir(dir)
@@ -194,6 +199,7 @@ func manifestEntryToParentEntry(store *Store, entry ManifestEntry) (layeredfs.Pa
 		LinkTarget: entry.Final.LinkTarget,
 		Xattrs:     cloneXattrs(entry.Final.Xattrs),
 		LinkGroup:  entry.Final.HardLinkGroup,
+		Replaced:   entry.Kind == layeredfs.EntryDirectory && (entry.Base.Kind == layeredfs.EntryRegular || entry.Base.Kind == layeredfs.EntrySymlink),
 	}
 	if entry.Kind == layeredfs.EntryRegular {
 		blobPath, err := store.VerifyBlob(entry.Final.SHA256, entry.Final.Size)

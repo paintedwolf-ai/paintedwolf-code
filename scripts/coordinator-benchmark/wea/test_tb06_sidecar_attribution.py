@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -23,6 +24,7 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                     second = root / "checkout-2/shared.txt"
 
                     def api(_app, route, body=None, *, method=None):
+                        route = host_route(method, route)
                         if route.endswith("/roots"):
                             self.assertEqual(body["path"], str(second.parent))
                             if fault == "no attachment":
@@ -100,6 +102,7 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                     return "session", "project", "root"
 
                 def http(_app, route, body=None, *, method=None):
+                    route = host_route(method, route)
                     if route.endswith("/editor-documents"):
                         self.assertEqual(body["root_id"], "root")
                         return 200, {"id": "doc"}

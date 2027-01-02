@@ -9,6 +9,7 @@ import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { LocalModelSelector } from "./LocalModelSelector.tsx";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import { LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
   client: SettingsClient;
@@ -28,17 +29,21 @@ export function LocalGenerationCard(props: Props) {
   const [canceling, setCanceling] = createSignal(false);
   const [cancelError, setCancelError] = createSignal("");
   const failure = () => cancelError() || (memoryBlocked() ? undefined : props.failure());
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setCancelError,
+  });
   const cancelLoad = async () => {
     setCanceling(true);
     setCancelError("");
-    try {
-      await props.client.cancelLocalModelTransfer(props.provider().id);
-      await props.onRefresh();
-    } catch (error) {
-      setCancelError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setCanceling(false);
-    }
+    await writer.run({
+      setting: "Local model transfer cancellation",
+      write: ({ client: c }) => c.cancelLocalModelTransfer(props.provider().id),
+      reload: () => props.onRefresh(),
+      onFinally: () => {
+        if (writer.isMounted()) setCanceling(false);
+      },
+    });
   };
   const detail = () => failure() || status()?.detail;
   createEffect(view, (currentView) => {

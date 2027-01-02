@@ -327,6 +327,13 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 				_, recordErr := s.Journal.recordRestoreStep(context.WithoutCancel(ctx), row, keepAfterRefusal)
 				return nil, errors.Join(refused.error, recordErr)
 			}
+			var returned *deleteRefused
+			if errors.As(err, &returned) {
+				// The cleared intent is stored with the outcome. Until then the
+				// journal still names the return, and recovery confirms it.
+				row.Status, row.Error = SourceMutationFailed, err.Error()
+				return nil, errors.Join(err, s.Journal.update(context.WithoutCancel(ctx), row))
+			}
 			var applied *sourceeffect.AppliedError
 			if errors.As(err, &applied) {
 				settled := context.WithoutCancel(ctx)

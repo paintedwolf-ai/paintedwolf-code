@@ -105,6 +105,15 @@ export function createSurfaceQuery<S extends QuerySource, T>(options: {
       queryStore<T>(target.client, options.name).trim();
     };
   });
+  createEffect(() => presented()?.record, (current) => {
+    const target = untrack(presented)?.source;
+    if (!current || !target) return;
+    const release = current.retain();
+    return () => {
+      release();
+      queryStore<T>(target.client, options.name).trim();
+    };
+  });
   let lastActive: ProjectionRecord<T> | undefined;
   createEffect(() => {
     if (!live()) return undefined;

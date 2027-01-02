@@ -18,7 +18,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 		store.maxCaptureBytes = 64
 		writeProjectFile(t, dir, "ok.txt", "0123456789abcdef")
 
-		entry, skip, err := store.capturePath(t.Context(), "ok.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "ok.txt")
 		testutil.FailErr(t, "capture regular file", err)
 		if skip || entry.Op != OpSnapshot || entry.Size != 16 {
 			t.Fatalf("capturePath = (%+v, skip=%v), want OpSnapshot size 16", entry, skip)
@@ -40,7 +40,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 			}
 		}
 
-		entry, skip, err := store.capturePath(t.Context(), "grow-within-cap.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "grow-within-cap.txt")
 		testutil.FailErr(t, "capture within-cap grown file", err)
 		if !skip || entry.Op == OpSnapshot {
 			t.Fatalf("capturePath = (%+v, skip=%v), want skip when file grows from 5 to 10 bytes", entry, skip)
@@ -58,7 +58,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 			_ = os.Truncate(abs, 3)
 		}
 
-		entry, skip, err := store.capturePath(t.Context(), "shrink.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "shrink.txt")
 		testutil.FailErr(t, "capture truncated file", err)
 		if !skip || entry.Op == OpSnapshot {
 			t.Fatalf("capturePath = (%+v, skip=%v), want skip when file shrinks from 10 to 3 bytes", entry, skip)
@@ -78,7 +78,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 			_ = os.Rename(tmp, abs)
 		}
 
-		entry, skip, err := store.capturePath(t.Context(), "replace.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "replace.txt")
 		testutil.FailErr(t, "capture replaced inode", err)
 		if !skip || entry.Op == OpSnapshot {
 			t.Fatalf("capturePath = (%+v, skip=%v), want skip after inode replacement", entry, skip)
@@ -97,7 +97,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 			_ = os.WriteFile(abs, []byte(strings.Repeat("x", 64)), 0o644)
 		}
 
-		entry, skip, err := store.capturePath(t.Context(), "race.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "race.txt")
 		testutil.FailErr(t, "capture replaced oversized file", err)
 		if !skip || entry.Op == OpSnapshot {
 			t.Fatalf("capturePath = (%+v, skip=%v), want skip after oversized replacement", entry, skip)
@@ -119,7 +119,7 @@ func TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces(t *testing.T) {
 			_ = os.Symlink(outside, abs)
 		}
 
-		entry, skip, err := store.capturePath(t.Context(), "link.txt")
+		entry, skip, err := store.capturePathInDir(t.Context(), dir, "link.txt")
 		testutil.FailErr(t, "capture symlink swap", err)
 		if !skip || entry.Op == OpSnapshot {
 			t.Fatalf("capturePath = (%+v, skip=%v), want skip after symlink swap", entry, skip)

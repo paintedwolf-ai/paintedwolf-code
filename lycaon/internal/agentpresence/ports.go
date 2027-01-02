@@ -21,9 +21,10 @@ type Document struct {
 	Revision int64
 }
 
-// Target is a root-relative file in the project tree.
+// Target is a root-relative file in the project tree, scoped to its checkout branch.
 type Target struct {
 	RootID, Path string
+	BranchID     string
 }
 
 // Call identifies the tool call an item came from.

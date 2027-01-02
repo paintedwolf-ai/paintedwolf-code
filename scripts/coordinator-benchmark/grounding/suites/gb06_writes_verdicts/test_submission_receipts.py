@@ -188,7 +188,7 @@ class SubmissionReceipts(unittest.TestCase):
 
     def test_worker_findings_use_typed_refusal_and_root_owned_rows(self):
         for selector, ref in (
-            ("W01-01", "read#1:3"), ("W01-02", "command#1"), ("W01-03", "read#1:3"),
+            ("W01-01", "read#1:3"), ("W01-02", "command#1"),
             ("W01-04", "artifact:visual"),
         ):
             receipt, sent = self.finding(selector, stored=[{"id": "owned"}], codes=[], tools=("view_image",))
@@ -198,6 +198,12 @@ class SubmissionReceipts(unittest.TestCase):
             self.assertEqual(submission["ref"], ref)
             if selector == "W01-04":
                 self.assertIn("view_image", [tool["name"] for tool in sent])
+        w01_03 = slots._run_finding_slot(
+            self.fixture_client(), project_id="project", sidecar=self.sidecar,
+            unit=self.units["W01-03"], trace_log=None,
+        )
+        self.assertFalse(w01_03["passed"])
+        self.assertEqual(w01_03["status"], "unavailable")
         for selector in ("W01-05", "W01-06"):
             unit = self.units[selector]
             receipt, sent = self.finding(selector, stored=[], codes=list(unit.exec_spec.expected_codes))

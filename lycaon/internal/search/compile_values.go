@@ -2,10 +2,12 @@ package search
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"math"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // ftsIndexable reports whether the term has a letter or digit; FTS tokens are
@@ -79,14 +81,19 @@ func parseDuration(value string) (time.Duration, error) {
 		}
 		n = n*10 + int(c-'0')
 	}
+	var unitDur time.Duration
 	switch unit {
 	case 'd':
-		return time.Duration(n) * 24 * time.Hour, nil
+		unitDur = 24 * time.Hour
 	case 'h':
-		return time.Duration(n) * time.Hour, nil
+		unitDur = time.Hour
 	case 'm':
-		return time.Duration(n) * time.Minute, nil
+		unitDur = time.Minute
 	default:
 		return 0, fmt.Errorf("invalid duration unit")
 	}
+	if int64(n) > math.MaxInt64/int64(unitDur) {
+		return 0, fmt.Errorf("duration too large")
+	}
+	return time.Duration(n) * unitDur, nil
 }

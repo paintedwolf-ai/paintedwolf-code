@@ -3,6 +3,7 @@ package testcorpus
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,7 +41,9 @@ type Corpus struct {
 	byRel map[string]int
 }
 
-// Load returns selected files in lexical relative-path order.
+// Load returns selected files in lexical relative-path order. It follows a
+// symlinked root directory (matching os.Stat and os.OpenRoot) while never
+// following nested symlinks.
 func Load(root string, opts Options) (*Corpus, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -66,18 +69,19 @@ func Load(root string, opts Options) (*Corpus, error) {
 		return nil, fmt.Errorf("open corpus root %s: %w", abs, err)
 	}
 	defer func() { _ = corpusRoot.Close() }()
-	err = filepath.WalkDir(abs, func(path string, entry os.DirEntry, walkErr error) error {
+	err = fs.WalkDir(corpusRoot.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if entry.IsDir() {
-			if path != abs {
+			if rel != "." {
 				if _, skip := skipDirs[entry.Name()]; skip {
-					return filepath.SkipDir
+					return fs.SkipDir
 				}
 			}
 			return nil
 		}
+		path := filepath.Join(abs, filepath.FromSlash(rel))
 		info, err := entry.Info()
 		if err != nil {
 			return fmt.Errorf("stat corpus entry %s: %w", path, err)
@@ -90,15 +94,10 @@ func Load(root string, opts Options) (*Corpus, error) {
 				return nil
 			}
 		}
-		rel, err := filepath.Rel(abs, path)
-		if err != nil {
-			return fmt.Errorf("relativize corpus file %s: %w", path, err)
-		}
 		data, err := corpusRoot.ReadFile(rel)
 		if err != nil {
 			return fmt.Errorf("read corpus file %s: %w", path, err)
 		}
-		rel = filepath.ToSlash(rel)
 		corpus.byRel[rel] = len(corpus.files)
 		corpus.files = append(corpus.files, File{Path: path, Rel: rel, data: data})
 		return nil

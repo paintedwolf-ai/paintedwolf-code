@@ -42,6 +42,11 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     if (activeTabScrollFrame !== undefined) {
       cancelAnimationFrame(activeTabScrollFrame);
     }
+    if (cancelTabGlide) {
+      const cancel = cancelTabGlide;
+      cancelTabGlide = undefined;
+      cancel();
+    }
     activeTabScrollFrame = requestAnimationFrame(() => {
       activeTabScrollFrame = undefined;
       const key = untrack(aimedKey);
@@ -55,8 +60,12 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
         const delta = tabBox.left < box.left
           ? tabBox.left - box.left
           : tabBox.right > box.right ? Math.min(tabBox.left - box.left, tabBox.right - box.right) : 0;
+        if (cancelTabGlide) {
+          const cancel = cancelTabGlide;
+          cancelTabGlide = undefined;
+          cancel();
+        }
         if (delta === 0) break;
-        cancelTabGlide?.();
         expectedGlideScrollLeft = scroller.scrollLeft;
         const cancel = glideScrollLeft(scroller, scroller.scrollLeft + delta, (next) => {
           scroller.scrollLeft = next;

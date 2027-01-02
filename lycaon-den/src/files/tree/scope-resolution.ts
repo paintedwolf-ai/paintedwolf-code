@@ -5,10 +5,12 @@ import type {
   SourceTip,
   SourceWalkEffect,
   SourceWalkFile,
+  SourceWorkspaceRoot,
 } from "../../api/types.ts";
 import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceRangeTarget } from "../../api/http-capabilities/source-history.ts";
+import { readSourceWorkspace } from "../source/read-source-workspace.ts";
 import {
   baselineTurn,
   encodeEyeChoice,
@@ -49,8 +51,18 @@ type ScopeEffect = {
   commit?: SourceWalkFile["commit"];
 };
 
+export type ReviewRootSnapshot = {
+  id: string;
+  path: string;
+  checkout?: string;
+  repoId?: string;
+  branchId?: string;
+};
+
 type ResolvedScope = {
   scope: ReviewLensScope;
+  /** Workspace before the walk. A chat can lose its checkout while a row is still visible. */
+  reviewRoots?: readonly ReviewRootSnapshot[];
   /** The chat the answer was read for; null when none was selected. */
   subject: ScopeSubject | null;
   /** Identifies what was asked; a refresh of the same request keeps its answer on screen. */
@@ -83,6 +95,7 @@ type ResolvedScope = {
 };
 
 const FILE_LIMIT = 500;
+const SEEN_REQUEST_LIMIT = 100;
 
 const NO_SEEN: Pick<ResolvedScope, "seen" | "seenMore"> = {
   seen: [],
@@ -103,6 +116,16 @@ const markEpochs = new Map<string, number>();
 const contentEpochs = new Map<string, number>();
 /** Last record with a terminal status, reused when a resolve is a no-op. */
 const settledRecords = new Map<string, ResolvedScope>();
+
+function toReviewRoots(roots: readonly SourceWorkspaceRoot[]): readonly ReviewRootSnapshot[] {
+  return roots.map((root) => ({
+    id: root.id,
+    path: root.path,
+    checkout: root.worktree_id,
+    repoId: root.repo_id,
+    branchId: root.branch_id,
+  }));
+}
 
 function fileKey(rootId: string, path: string): string {
   return `${rootId}\0${path}`;
@@ -132,15 +155,23 @@ function emptyRecord(): ResolvedScope {
   };
 }
 
+function excludeNewFromSeen(
+  files: readonly SourceSeenFile[],
+  newFiles: readonly SourceWalkFile[],
+): readonly SourceSeenFile[] {
+  if (files.length === 0 || newFiles.length === 0) return files;
+  const fresh = new Set(newFiles.map((f) => f.file_id));
+  const filtered = files.filter((f) => !fresh.has(f.file_id));
+  return filtered.length === files.length ? files : filtered;
+}
+
 /** A file listed as new is not also seen, whichever request answered first. */
 function seenOf(
   list: SourceSeenList,
   newFiles: readonly SourceWalkFile[],
 ): Pick<ResolvedScope, "seen" | "seenMore"> {
-  const fresh = new Set(newFiles.map((f) => f.file_id));
-  const seen = list.files.filter((f) => !fresh.has(f.file_id));
   return {
-    seen,
+    seen: excludeNewFromSeen(list.files, newFiles),
     seenMore: Boolean(list.next_cursor),
   };
 }
@@ -258,6 +289,7 @@ function sameSubject(a: ScopeSubject | null, b: ScopeSubject | null): boolean {
 function sameContent(a: ResolvedScope, b: ResolvedScope): boolean {
   return (
     a.request === b.request &&
+    JSON.stringify(a.reviewRoots) === JSON.stringify(b.reviewRoots) &&
     a.baseline === b.baseline &&
     a.turn === b.turn &&
     a.settled === b.settled &&
@@ -384,6 +416,41 @@ function answerWithoutFiles(
   };
 }
 
+async function readSeenPages(
+  client: LycaonClient,
+  projectId: string,
+  wanted: number,
+  markUserEdits: boolean,
+  sessionId: string | undefined,
+  current: () => boolean,
+): Promise<SourceSeenList | undefined> {
+  const files: SourceSeenFile[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  let nextCursor: string | undefined;
+  while (files.length < wanted) {
+    if (!current()) return undefined;
+    const pageLimit = Math.min(SEEN_REQUEST_LIMIT, wanted - files.length);
+    const page = await client.listProjectSourceSeen(projectId, {
+      limit: pageLimit,
+      cursor,
+      ...(markUserEdits ? {} : { markUserEdits: false }),
+      sessionId,
+    });
+    for (const file of page.files) {
+      if (seenIds.has(file.file_id)) continue;
+      seenIds.add(file.file_id);
+      files.push(file);
+    }
+    nextCursor = page.next_cursor;
+    if (!nextCursor || seenCursors.has(nextCursor)) break;
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return { files, next_cursor: nextCursor };
+}
+
 /** Publishes the comparison atomically if its request is still current. */
 export async function resolveScope(
   projectId: string,
@@ -426,17 +493,27 @@ export async function resolveScope(
   // Seen loads beside the new files; any failed Seen read keeps the list shown.
   const seenPage: Promise<SourceSeenList | undefined> | null =
     scope.kind === "new"
-      ? Promise.resolve()
-          .then(() =>
-            client.listProjectSourceSeen(id, {
-              limit: getSeenLimit(id),
-              ...(markUserEdits ? {} : { markUserEdits: false }),
-              sessionId: subjectAddress(scope, subject),
-            }),
-          )
-          .catch(() => undefined)
+      ? readSeenPages(
+          client,
+          id,
+          getSeenLimit(id),
+          markUserEdits,
+          subjectAddress(scope, subject),
+          () => epochs.get(id) === epoch,
+        ).catch(() => undefined)
       : null;
 
+  const sessionId = subjectAddress(scope, subject);
+  let reviewRoots: ResolvedScope["reviewRoots"];
+  if (sessionId) {
+    try {
+      const workspace = await readSourceWorkspace(client, id, sessionId);
+      reviewRoots = toReviewRoots(workspace.roots);
+    } catch {
+      // The walk can still be read. Without a workspace its rows cannot authorize a revert.
+    }
+    if (epochs.get(id) !== epoch) return resolvedScope(id);
+  }
   try {
     const comparison = await readReviewPages(
       (baseline, cursor) => client.listProjectSourceWalk(id, {
@@ -444,7 +521,7 @@ export async function resolveScope(
         limit: FILE_LIMIT,
         cursor,
         ...(markUserEdits ? {} : { markUserEdits: false }),
-        sessionId: subjectAddress(scope, subject),
+        sessionId,
       }),
       wanted,
       () => epochs.get(id) === epoch,
@@ -459,12 +536,13 @@ export async function resolveScope(
     const seen = seenList
       ? seenOf(seenList, mergedFiles)
       : seenPage && held.request === request
-        ? { seen: held.seen, seenMore: held.seenMore }
+        ? { seen: excludeNewFromSeen(held.seen, mergedFiles), seenMore: held.seenMore }
         : NO_SEEN;
     if (rootError) reportSurfaceFailure(SCOPE_UNAVAILABLE, rootError, id);
     const stored = commit(id, {
       scope,
       subject,
+      reviewRoots,
       request,
       baseline,
       turn: scope.kind === "turn" ? baselineTurn(baseline) : null,

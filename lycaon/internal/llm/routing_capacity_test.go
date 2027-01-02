@@ -700,28 +700,38 @@ func TestRoutingCancellationDuringBackoffDoesNotCancelPeer(t *testing.T) {
 	// Peer acquires the single-flight lane while foreground is in capacity backoff.
 	peerDone := make(chan error, 1)
 	go func() {
-		_, rel, err := plane.acquireLane(t.Context(), p, UtilityClassOverlay)
+		workCtx, rel, err := plane.acquireLane(t.Context(), p, UtilityClassOverlay)
 		if err != nil {
 			peerDone <- err
 			return
 		}
+		defer rel()
 		close(peerRunning)
 		<-releasePeer
-		rel()
+		if err := workCtx.Err(); err != nil {
+			peerDone <- err
+			return
+		}
 		peerDone <- nil
 	}()
 
-	<-peerRunning
+	select {
+	case <-peerRunning:
+	case err := <-peerDone:
+		t.Fatalf("peer failed before acquiring lane: %v", err)
+	}
 	// Cancel the waiting foreground caller; peer must continue unaffected.
 	cancelCall()
-	if err := <-callDone; !errors.Is(err, context.Canceled) {
+	if err := testutil.Receive(t, "canceled caller returns", callDone); !errors.Is(err, context.Canceled) {
+		close(releasePeer)
 		t.Fatalf("canceled caller err = %v, want context.Canceled", err)
 	}
 	if writes.Load() != 1 {
+		close(releasePeer)
 		t.Fatalf("writes = %d, want 1", writes.Load())
 	}
 	close(releasePeer)
-	testutil.FailErr(t, "peer must finish unaffected by canceled waiter", <-peerDone)
+	testutil.FailErr(t, "peer must finish unaffected by canceled waiter", testutil.Receive(t, "peer finishes", peerDone))
 }
 
 func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStreamAlive(t *testing.T) {

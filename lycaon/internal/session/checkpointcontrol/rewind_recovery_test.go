@@ -2,6 +2,7 @@ package checkpointcontrol
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -156,7 +157,7 @@ func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories
 	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Checkpoints, workspace)
 	ledger := sourceledger.New(database, filepath.Join(captures.dataDir, "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(database, ledger)
-	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) int { return 0 }})
+	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) (int, bool) { return 0, false }})
 	session, err := repository.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "bind workspace", repository.Sessions.UpdateSession(t.Context(), session.ID, func(s *api.Session) { s.WorkspacePath = dir }))
@@ -170,4 +171,72 @@ func controlPreviewDigest(t *testing.T, r *Rewinds, ctx context.Context, id, anc
 		t.Fatalf("preview issues: %+v", preview.Issues)
 	}
 	return preview.PlanDigest
+}
+
+func TestRewindPreviewDigestRejectedForEarlierMessageLeavingStateUnchanged(t *testing.T) {
+	rewinds, repository, ledger, sessionID, dir := newRewindControlFixture(t)
+	owner, err := repository.People.HostOwner(t.Context())
+	testutil.FailErr(t, "host owner", err)
+	ctx := people.WithCaller(t.Context(), owner)
+
+	msg1 := api.Message{
+		ID: "u-earlier", Role: api.MessageRoleUser, Content: "first edit",
+		Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser,
+		TrustTier: api.ContentTrustTierTrusted,
+	}
+	msg2 := api.Message{
+		ID: "u-later", Role: api.MessageRoleUser, Content: "second edit",
+		Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser,
+		TrustTier: api.ContentTrustTierTrusted,
+	}
+	path := filepath.Join(dir, "file.txt")
+	testutil.FailErr(t, "seed v0", os.WriteFile(path, []byte("v0"), 0o640))
+
+	proj, err := rewinds.rewindProject(ctx, sessionID)
+	testutil.FailErr(t, "resolve project", err)
+	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Checkpoints)
+
+	// Turn 1: u-earlier opens a checkpoint without editing file.txt so both anchors restore file.txt to v0.
+	testutil.FailErr(t, "append msg1", repository.Transcript.AppendMessages(ctx, sessionID, msg1))
+	_, err = cpStore.Open(t.Context(), sessionID, msg1.ID)
+	testutil.FailErr(t, "open cp1", err)
+
+	// Turn 2: u-later edits file.txt v0 -> v1.
+	testutil.FailErr(t, "append msg2", repository.Transcript.AppendMessages(ctx, sessionID, msg2))
+	_, err = cpStore.Open(t.Context(), sessionID, msg2.ID)
+	testutil.FailErr(t, "open cp2", err)
+	testutil.FailErr(t, "capture cp2", cpStore.CapturePreImage(t.Context(), sessionID, msg2.ID, "file.txt", ""))
+	testutil.FailErr(t, "write v1", os.WriteFile(path, []byte("v1"), 0o640))
+	turn2, err := repository.Transcript.ReadSourceTurn(ctx, sessionID, 0)
+	testutil.FailErr(t, "turn2", err)
+	testutil.FailErr(t, "record turn2", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: proj.Roots[0].ID, Path: "file.txt"},
+		ProjectID:      proj.ID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
+		SessionID: sessionID, Turn: turn2.Number, Before: []byte("v0"), After: []byte("v1"),
+	}))
+
+	// Preview rewinding to u-later, then attempt to apply that digest to u-earlier.
+	// Because both anchors restore file.txt to v0, only binding the anchor ID differentiates the digests.
+	preview, err := rewinds.PreviewRewind(ctx, sessionID, msg2.ID)
+	testutil.FailErr(t, "preview u-later", err)
+	if preview.PlanDigest == "" {
+		t.Fatal("expected non-empty PlanDigest for u-later preview")
+	}
+
+	_, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), sessionID, msg1.ID, preview.PlanDigest)
+	if !errors.Is(err, ErrRewindPlanChanged) {
+		t.Fatalf("RewindToPrompt with later-message digest err = %v, want ErrRewindPlanChanged", err)
+	}
+
+	// Nothing changed: file still holds v1 and both messages remain in the transcript.
+	gotBytes, readErr := os.ReadFile(path)
+	testutil.FailErr(t, "read file.txt", readErr)
+	if string(gotBytes) != "v1" {
+		t.Fatalf("file.txt = %q, want v1 unchanged", gotBytes)
+	}
+	msgsAfter, err := repository.Transcript.GetMessages(ctx, sessionID)
+	testutil.FailErr(t, "get messages after refused rewind", err)
+	if len(msgsAfter) != 2 {
+		t.Fatalf("transcript messages = %d, want 2 unchanged", len(msgsAfter))
+	}
 }

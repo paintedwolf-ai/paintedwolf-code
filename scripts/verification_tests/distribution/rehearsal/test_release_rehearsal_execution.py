@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from release_assembly import artifact_limits as limits
 from release_assembly import rehearsal
+from scripts.release_assembly.refusal import RefusalError
 from updater_signature import rehearsal_signature, require_version, signed_version
 
 
@@ -68,6 +69,14 @@ class LimitTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 self.check(self.archive(*entries))
 
+    def test_entry_count_limit_enforces_exact_boundary(self):
+        version = ("Product.app/Contents/Resources/release-version", "file", b"1.1.0\n")
+        at_limit = [version, ("Product.app/a", "file", b""), ("Product.app/b", "file", b""), ("Product.app/c", "file", b"")]
+        self.check(self.archive(*at_limit))
+        over_limit = [*at_limit, ("Product.app/d", "file", b"")]
+        with self.assertRaisesRegex(ValueError, "expansion limit"):
+            self.check(self.archive(*over_limit))
+
     def test_size_alone_decides_an_artifact_that_is_not_an_archive(self):
         installer = self.root / "Product.exe"
         installer.write_bytes(b"x" * 4096)
@@ -77,13 +86,19 @@ class LimitTests(unittest.TestCase):
             self.check(installer, platform="windows-x86_64")
 
     def test_the_command_reports_a_refusal_and_its_status(self):
+        script = str(limits.LIMITS.parents[1] / "scripts/release_assembly/artifact_limits.py")
+        valid = rehearsal.updater_archive(self.root / "Valid.app.tar.gz", "1.1.0")
+        ok = subprocess.run([sys.executable, script, "--artifact", str(valid), "--version", "1.1.0",
+                             "--platform", "darwin-aarch64"], capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
         artifact = self.root / "Product.app.tar.gz"
         with artifact.open("wb") as sparse:
             sparse.truncate(json.loads(limits.LIMITS.read_text())["max_download_bytes"] + 1)
-        result = subprocess.run([sys.executable, str(limits.LIMITS.parents[1] / "scripts/release_assembly/artifact_limits.py"),
-                                 "--artifact", str(artifact), "--version", "1.1.0", "--platform", "darwin-aarch64"],
-                                capture_output=True, text=True)
+        result = subprocess.run([sys.executable, script, "--artifact", str(artifact), "--version", "1.1.0",
+                                 "--platform", "darwin-aarch64"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
+        self.assertIn("download limit", result.stderr)
 
 
 class AssemblyTests(unittest.TestCase):
@@ -91,9 +106,46 @@ class AssemblyTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_a_seeded_fault_that_is_admitted_fails_the_rehearsal(self):
-        self.assertTrue(rehearsal.refused("fault", lambda: (_ for _ in ()).throw(ValueError("refused here"))))
+        self.assertEqual(
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(RefusalError("download-limit-exceeded", "refused here")),
+                expected="download-limit-exceeded",
+            ),
+            "refused here",
+        )
+        with self.assertRaisesRegex(ValueError, "unrelated same-type failure"):
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(ValueError("unrelated same-type failure")),
+                expected="download-limit-exceeded",
+            )
+        with self.assertRaisesRegex(RefusalError, "wrong reason"):
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(RefusalError("other-reason", "wrong reason")),
+                expected="download-limit-exceeded",
+            )
         with self.assertRaisesRegex(ValueError, "admitted its seeded fault"):
-            rehearsal.refused("fault", lambda: None)
+            rehearsal.refused("fault", lambda: None, expected="download-limit-exceeded")
+        with self.assertRaisesRegex(ValueError, "at least one non-empty reason code"):
+            rehearsal.refused("fault", lambda: None, expected="")
+
+    def test_assembly_fails_when_seeded_limit_check_raises_unrelated_value_error(self):
+        real_check_limits = rehearsal.check_limits
+        calls = 0
+
+        def check_limits_with_unrelated_failure(artifact, release, platform):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_check_limits(artifact, release, platform)
+            raise ValueError("unexpected setup failure on seeded limit check")
+
+        with patch.object(rehearsal, "check_limits", side_effect=check_limits_with_unrelated_failure), \
+             patch.object(rehearsal.feed_signing, "verify"):
+            with self.assertRaisesRegex(ValueError, "unexpected setup failure on seeded limit check"):
+                rehearsal.assembly(self.root, FixtureKey())
 
     def test_the_release_aggregate_assembles_every_public_platform_and_refuses_a_rebound_signature(self):
         verified = []
@@ -105,6 +157,29 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(verified, [(f"painted-wolf-code_v{release}_darwin-aarch64.app.tar.gz", release, FixtureKey.public)])
         self.assertIn("0.0.1", checks["assembly"]["seeded_signature_for_another_version"])
         self.assertIn("download limit", checks["limits"]["seeded_over_upload_limit"])
+
+    def test_stable_and_preview_casks_declare_reciprocal_conflicts(self):
+        script = str(rehearsal.ROOT / "scripts/release_assembly/render-cask.sh")
+        sha = "a" * 64
+        for token, channel, counterpart in (
+            ("painted-wolf-code", "stable", "painted-wolf-code@preview"),
+            ("painted-wolf-code@preview", "preview", "painted-wolf-code"),
+        ):
+            output = self.root / f"{token}.rb"
+            subprocess.run(
+                ["bash", script, "--token", token, "--channel", channel, "--version", "1.2.3",
+                 "--sha256", sha, "--base-url", rehearsal.ORIGIN, "--output", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            rendered = output.read_text()
+            self.assertIn(f'conflicts_with cask: "{counterpart}"', rendered)
+            self.assertNotIn(f'conflicts_with cask: "{token}"', rendered)
+        mismatch = subprocess.run(
+            ["bash", script, "--token", "painted-wolf-code", "--channel", "preview", "--version", "1.2.3",
+             "--sha256", sha, "--base-url", rehearsal.ORIGIN, "--output", str(self.root / "bad.rb")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(mismatch.returncode, 2)
 
     def test_rehearsal_signatures_bind_the_artifact_and_trusted_version(self):
         key = rehearsal.Key(self.root / "key")
@@ -146,30 +221,41 @@ class MacosTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    def brew(self, uninstall_leaves=False):
+    def brew(self, uninstall_leaves=False, release=None, installed_version=None, installed_short=None):
         commands = []
         marker = self.home / ".config/paintedwolf/install-source.json"
+        target_release = release or rehearsal.version()
+        full_version = installed_version if installed_version is not None else target_release
+        short_version = (
+            installed_short
+            if installed_short is not None
+            else target_release.split("-", 1)[0].split("+", 1)[0]
+        )
+
         def run(arguments, **_):
             commands.append(arguments)
             if arguments[:2] == ["brew", "tap-new"]:
-                self.taps.mkdir()
+                self.taps.mkdir(exist_ok=True)
             if arguments[:2] == ["brew", "--repository"]:
                 return subprocess.CompletedProcess(arguments, 0, str(self.taps) + "\n")
             if arguments[:2] == ["bash", str(rehearsal.ROOT / "scripts/release_assembly/render-cask.sh")]:
                 return subprocess.run(arguments, check=True, capture_output=True, text=True)
             if arguments[:3] == ["brew", "install", "--cask"]:
                 cask = (self.taps / "Casks/painted-wolf-code@preview.rb").read_text()
-                url = cask.split('url "', 1)[1].split('"', 1)[0].replace("#{version}", rehearsal.version())
+                url = cask.split('url "', 1)[1].split('"', 1)[0].replace("#{version}", target_release)
                 with __import__("urllib.request").request.urlopen(url) as response:
                     self.assertEqual(response.read(), self.dmg.read_bytes())
-                (self.application / "Contents").mkdir(parents=True)
-                (self.application / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": rehearsal.version()}))
-                marker.parent.mkdir(parents=True)
+                (self.application / "Contents/Resources").mkdir(parents=True)
+                (self.application / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": short_version}))
+                (self.application / "Contents/Resources/release-version").write_text(full_version + "\n")
+                marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.write_text(json.dumps({"install_source": "homebrew_cask", "release_channel": "preview"}))
                 marker.chmod(0o600)
             if arguments[:3] == ["brew", "uninstall", "--cask"] and not uninstall_leaves:
-                marker.unlink()
-                (self.application / "Contents/Info.plist").unlink()
+                marker.unlink(missing_ok=True)
+                (self.application / "Contents/Resources/release-version").unlink(missing_ok=True)
+                (self.application / "Contents/Resources").rmdir()
+                (self.application / "Contents/Info.plist").unlink(missing_ok=True)
                 (self.application / "Contents").rmdir()
                 self.application.rmdir()
             return subprocess.CompletedProcess(arguments, 0, "")
@@ -184,6 +270,31 @@ class MacosTests(unittest.TestCase):
         self.assertEqual(verbs, ["tap-new", "--repository", "install", "uninstall", "untap"])
         cask = (self.taps / "Casks/painted-wolf-code@preview.rb").read_text()
         self.assertIn(hashlib.sha256(self.dmg.read_bytes()).hexdigest(), cask)
+
+    def test_install_cask_accepts_matching_prerelease_and_short_version(self):
+        release = "1.2.3-rc.2"
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.3")
+        with patch.object(rehearsal, "run", side_effect=run):
+            result = rehearsal.install_cask(self.dmg, release, self.root / "work-match")
+        self.assertEqual(result["installed_version"], release)
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs, ["tap-new", "--repository", "install", "uninstall", "untap"])
+
+    def test_install_cask_rejects_mismatched_prerelease_version_and_cleans_up(self):
+        release = "1.2.3-rc.2"
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.1", installed_short="1.2.3")
+        with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "release-version"):
+            rehearsal.install_cask(self.dmg, release, self.root / "work-bad-prerelease")
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs[-2:], ["uninstall", "untap"])
+
+    def test_install_cask_rejects_mismatched_short_version_and_cleans_up(self):
+        release = "1.2.3-rc.2"
+        commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.2")
+        with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "CFBundleShortVersionString"):
+            rehearsal.install_cask(self.dmg, release, self.root / "work-bad-short")
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs[-2:], ["uninstall", "untap"])
 
     def test_an_uninstall_that_leaves_the_app_fails_and_still_untaps(self):
         commands, run = self.brew(uninstall_leaves=True)

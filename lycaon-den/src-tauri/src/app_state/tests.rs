@@ -190,3 +190,100 @@ fn patch_creates_file_when_absent() {
     assert_eq!(on_disk["recents"], serde_json::json!([]));
 }
 
+#[test]
+fn display_patch_merges_distinct_fields_and_last_write_wins_on_same_field() {
+    let dir = TempDir::new("app-state-display-merge");
+    let first = map(&[("display", serde_json::json!({"diffWordWrap": true}))]);
+    patch_app_state_at(&dir, &first).expect("first window write");
+
+    let second = map(&[("display", serde_json::json!({"diffCollapsed": false}))]);
+    let merged = patch_app_state_at(&dir, &second).expect("second window write");
+    assert_eq!(
+        merged["display"],
+        serde_json::json!({"diffWordWrap": true, "diffCollapsed": false})
+    );
+
+    // Control: updating the same field takes the last write while keeping sibling fields.
+    let third = map(&[("display", serde_json::json!({"diffWordWrap": false}))]);
+    let updated = patch_app_state_at(&dir, &third).expect("same-field overwrite");
+    assert_eq!(
+        updated["display"],
+        serde_json::json!({"diffWordWrap": false, "diffCollapsed": false})
+    );
+
+    // Clearing one field removes it on disk and carries an explicit null tombstone in the peer echo.
+    let clear = map(&[("display", serde_json::json!({"diffWordWrap": null}))]);
+    let echoed = resolve_and_apply_app_state_patch_at(&dir, &clear).expect("clear one field");
+    assert_eq!(
+        echoed.get("display"),
+        Some(&serde_json::json!({"diffWordWrap": null, "diffCollapsed": false}))
+    );
+    let persisted = read_app_state_doc(&dir).expect("read persisted doc");
+    assert_eq!(
+        persisted.get("display"),
+        Some(&serde_json::json!({"diffCollapsed": false}))
+    );
+}
+
+#[test]
+fn unfinished_rewinds_patch_merges_per_chat_and_deletes_slice_when_empty() {
+    let dir = TempDir::new("app-state-unfinished-rewinds-merge");
+    let entry_a = serde_json::json!({
+        "projectId": "proj-1",
+        "sessionId": "sess-a",
+        "action": "rewind",
+        "messageId": "m-a",
+        "operationId": "op-a",
+        "planDigest": "dg-a",
+        "savedAt": 1_800_000_000_000_u64
+    });
+    let entry_b = serde_json::json!({
+        "projectId": "proj-1",
+        "sessionId": "sess-b",
+        "action": "rewind",
+        "messageId": "m-b",
+        "operationId": "op-b",
+        "planDigest": "dg-b",
+        "savedAt": 1_800_000_001_000_u64
+    });
+
+    let first = map(&[("unfinishedRewinds", serde_json::json!({ "sess-a": entry_a }))]);
+    patch_app_state_at(&dir, &first).expect("first chat write");
+
+    let second = map(&[("unfinishedRewinds", serde_json::json!({ "sess-b": entry_b }))]);
+    let merged = patch_app_state_at(&dir, &second).expect("second chat write");
+    assert_eq!(
+        merged["unfinishedRewinds"],
+        serde_json::json!({ "sess-a": entry_a, "sess-b": entry_b })
+    );
+
+    let slice_path = app_state_slices_dir(&dir).join(app_state_slice_name("unfinishedRewinds"));
+    assert!(slice_path.exists());
+
+    // Removing one chat leaves the sibling chat intact in both echoed patch and disk.
+    let remove_a = map(&[("unfinishedRewinds", serde_json::json!({ "sess-a": null }))]);
+    let echoed = resolve_and_apply_app_state_patch_at(&dir, &remove_a).expect("remove first chat");
+    assert_eq!(
+        echoed.get("unfinishedRewinds"),
+        Some(&serde_json::json!({ "sess-b": entry_b }))
+    );
+    let persisted = read_app_state_doc(&dir).expect("read after first removal");
+    assert_eq!(
+        persisted.get("unfinishedRewinds"),
+        Some(&serde_json::json!({ "sess-b": entry_b }))
+    );
+    assert!(slice_path.exists());
+
+    // Removing the last chat deletes the slice file and echoes null.
+    let remove_b = map(&[("unfinishedRewinds", serde_json::json!({ "sess-b": null }))]);
+    let echoed_empty =
+        resolve_and_apply_app_state_patch_at(&dir, &remove_b).expect("remove last chat");
+    assert_eq!(
+        echoed_empty.get("unfinishedRewinds"),
+        Some(&serde_json::Value::Null)
+    );
+    let persisted_empty = read_app_state_doc(&dir).expect("read after last removal");
+    assert!(persisted_empty.get("unfinishedRewinds").is_none());
+    assert!(!slice_path.exists());
+}
+

@@ -35,10 +35,8 @@ class ScopeRecoveryReceipts(unittest.TestCase):
     def test_cross_scope_slot_pairs_donor_and_recipient_without_reusing_the_session(self):
         self.context.client.create_project.return_value = {"id": "other-project"}
         checks = (
-            (slots._run_v06_02, "second.go"), (slots._run_v06_03, "third.go"),
-            (slots._run_v06_04, "second.go"), (slots._run_v06_05, "third.go"),
-            (slots._run_v06_06, "second.go"), (slots._run_v06_07, "chat2.go"),
-            (slots._run_v06_08, "proj2.go"), (slots._run_v06_09, "second.go"),
+            (slots._run_v06_07, "chat2.go"),
+            (slots._run_v06_08, "proj2.go"),
         )
         for handler, donor in checks:
             with self.subTest(donor=donor, handler=handler.__name__):
@@ -54,10 +52,15 @@ class ScopeRecoveryReceipts(unittest.TestCase):
                 if donor == "proj2.go":
                     self.assertEqual(sent["project_id"], "other-project")
                     self.assertTrue((sent["workspace_dir"] / donor).is_file())
-        self.context.run_session.side_effect = [self.session(), self.session(refused=False)]
-        report, divergence = slots._run_v06_02(self.context)
+        self.context.run_session.side_effect = [self.session(handles=("read#1",)), self.session(refused=False)]
+        report, divergence = slots._run_v06_07(self.context)
         self.assertFalse(report["passed"])
         self.assertEqual(divergence["kind"], "cross_scope_isolation_breach")
+        for worker_handler in (slots._run_v06_02, slots._run_v06_03, slots._run_v06_04, slots._run_v06_05, slots._run_v06_06, slots._run_v06_09):
+            report, divergence = worker_handler(self.context)
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["status"], "unavailable")
+            self.assertIsNone(divergence)
 
     def test_generated_lookalike_needs_both_an_opaque_delivery_and_a_refusal(self):
         for handles, refused, expected in (

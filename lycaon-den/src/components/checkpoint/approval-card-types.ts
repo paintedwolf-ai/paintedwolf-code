@@ -9,6 +9,11 @@ export type ContentResolveBody = {
   withGuidance?: boolean;
 };
 
+export type ContentSkipSelection = {
+  decision: "approve" | "approve_partial";
+  approvedHunks?: string[];
+};
+
 export type ApprovalResolveOptions = {
   optionId?: string;
   /** Chosen rung per entry in plan.path_subjects (0 = requested path). */
@@ -31,7 +36,7 @@ export type ApprovalCardProps = {
     options?: ApprovalResolveOptions,
   ) => void;
   onContentApply: (body: ContentResolveBody) => void;
-  onSkipReviewPath?: (mode: "day" | "always") => void;
+  onSkipReviewPath?: (mode: "day" | "always", selection?: ContentSkipSelection) => void;
   onShowInChat?: (toolCallId: string) => void;
   /** Controlled minimize state; omit to keep it card-local. */
   minimized?: boolean;

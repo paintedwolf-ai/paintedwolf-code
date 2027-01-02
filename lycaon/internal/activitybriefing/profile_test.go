@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/briefingstore"
@@ -226,5 +227,73 @@ func TestRunningToSettledCostsAtMostTwoCalls(t *testing.T) {
 	}
 	if again := open(); again.Status != briefing.StatusComplete || generator.calls.Load() != 2 {
 		t.Fatalf("reopen cost a call: %+v, %d calls", again, generator.calls.Load())
+	}
+}
+
+func TestOutcomeTextGroupsByStateAndExitCodeWithinLimit(t *testing.T) {
+	exit0, exit1 := 0, 1
+	acts64 := make([]wire.CommandActivity, 64)
+	for i := range acts64 {
+		acts64[i] = wire.CommandActivity{State: wire.CommandActivityState("completed"), StatusCode: &exit0}
+	}
+	got64 := outcomeText(evidence{facts: facts{command: true, activities: acts64}})
+	if utf8.RuneCountInString(got64) > briefing.OneSentence.MaxRunes {
+		t.Fatalf("64-member outcomeText too long (%d runes > %d): %q", utf8.RuneCountInString(got64), briefing.OneSentence.MaxRunes, got64)
+	}
+
+	mixed := []wire.CommandActivity{
+		{State: wire.CommandActivityState("completed"), StatusCode: &exit0},
+		{State: wire.CommandActivityState("completed"), StatusCode: &exit0},
+		{State: wire.CommandActivityState("failed"), StatusCode: &exit1},
+	}
+	gotMixed := outcomeText(evidence{facts: facts{command: true, activities: mixed}})
+	if utf8.RuneCountInString(gotMixed) > briefing.OneSentence.MaxRunes {
+		t.Fatalf("mixed outcomeText too long: %q", gotMixed)
+	}
+
+	distinct := make([]wire.CommandActivity, 64)
+	for i := range distinct {
+		code := i
+		distinct[i] = wire.CommandActivity{State: wire.CommandActivityState("failed"), StatusCode: &code}
+	}
+	gotDistinct := outcomeText(evidence{facts: facts{command: true, activities: distinct}})
+	if utf8.RuneCountInString(gotDistinct) > briefing.OneSentence.MaxRunes {
+		t.Fatalf("64 distinct exit codes outcomeText too long (%d runes > %d): %q", utf8.RuneCountInString(gotDistinct), briefing.OneSentence.MaxRunes, gotDistinct)
+	}
+}
+
+type mapCause map[string]briefing.CausalRead
+
+func (m mapCause) ReadActionCause(_ context.Context, ref briefing.ActionRef) (briefing.CausalRead, error) {
+	return m[ref.ToolCallID], nil
+}
+
+func TestProfileRefusesDuplicateMembersAndChecksEveryCallID(t *testing.T) {
+	validCall := briefing.CausalRead{Found: true, Call: briefing.CallExcerpt{Name: "command", Args: `{"command":"echo ok"}`}}
+	profile := New(
+		sessions{projectID: project},
+		&programs{activity: activity("execute", "completed", "completed")},
+		mapCause{"call-1": validCall},
+	)
+
+	dupRaw, _ := json.Marshal(wire.ToolActivityBriefingTarget{
+		SessionID:   "s",
+		ToolCallIds: []string{"call-1"},
+		Members: []wire.ToolActivityBriefingMember{
+			{ProgramID: "prog", ActivityID: "act"},
+			{ProgramID: "prog", ActivityID: "act"},
+		},
+	})
+	if _, err := profile.Resolve(t.Context(), briefing.Target{ProjectID: project, Ref: dupRaw}); !errors.Is(err, briefing.ErrInvalidTarget) {
+		t.Fatalf("duplicate member err = %v, want ErrInvalidTarget", err)
+	}
+
+	missingSecondRaw, _ := json.Marshal(wire.ToolActivityBriefingTarget{
+		SessionID:   "s",
+		ToolCallIds: []string{"call-1", "call-missing"},
+		Members:     []wire.ToolActivityBriefingMember{{ProgramID: "prog", ActivityID: "act"}},
+	})
+	if _, err := profile.Resolve(t.Context(), briefing.Target{ProjectID: project, Ref: missingSecondRaw}); !errors.Is(err, briefing.ErrTargetUnavailable) {
+		t.Fatalf("missing second call err = %v, want ErrTargetUnavailable", err)
 	}
 }

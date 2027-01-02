@@ -24,7 +24,7 @@ export type ChatViewProps = {
   onOpenFiles: () => void;
   onSend: (
     payload: import("./Composer.tsx").ComposerSendPayload,
-  ) => boolean | void | Promise<boolean | void>;
+  ) => import("./Composer.tsx").ComposerSendResult | Promise<import("./Composer.tsx").ComposerSendResult>;
   onStop: () => void | Promise<void>;
   visionSupport?: CoordinatorVisionSupport;
   needsProvider?: boolean;

@@ -72,7 +72,7 @@ class InstalledProviderOnboardingTests(unittest.TestCase):
             (101, 'keyed', 'second-project', 'first-session', False),
         ]:
             with self.subTest(pid=pid, selected=selected, project=project, session=session), ExitStack() as stack:
-                app = MagicMock(observations={'engine_identity': {'pid': pid}})
+                app = MagicMock(observations={'engine_identity': {'pid': pid}, 'capture_complete': True, 'output_limit': False})
                 stack.enter_context(patch.object(driver, 'InstalledApp')).return_value.__enter__.return_value = app
                 stack.enter_context(patch.object(driver, 'interactive_window', return_value={'visible': True}))
                 stack.enter_context(patch.object(driver, 'credential_turn', return_value={
@@ -87,3 +87,17 @@ class InstalledProviderOnboardingTests(unittest.TestCase):
                     with self.assertRaises(driver.CaseFailed):
                         driver.reconnect_credential_turn({}, object(), first)
                 cleanup.assert_called_once_with(app, 'owned')
+
+    def test_first_credential_turn_cleans_up_provider_on_time_budget_exceeded(self):
+        from linux_release.campaign.execution import CaseTimeBudgetExceeded
+
+        app = MagicMock(observations={'engine_identity': {'pid': 100}})
+        provider = object()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(driver, 'add_litellm_provider_via_ui', return_value=('owned', {'provider_id': 'keyed'}, {})))
+            stack.enter_context(patch.object(driver, 'select_discovered_model_via_ui', return_value={'selected': True}))
+            stack.enter_context(patch.object(driver, 'credential_turn', side_effect=CaseTimeBudgetExceeded(900)))
+            cleanup = stack.enter_context(patch.object(driver, 'remove_provider_via_ui'))
+            with self.assertRaises(CaseTimeBudgetExceeded):
+                driver.first_credential_turn(app, provider)
+            cleanup.assert_called_once_with(app, 'owned')

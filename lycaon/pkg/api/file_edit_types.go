@@ -23,32 +23,73 @@ const (
 // RecordFileEdit adds one landed text change to a result's edits and reports
 // whether the result holds it. A result holds one edit per file, from the text
 // before the call's first write to the text after its last: a write that
-// continues an earlier one, or that an earlier one continues, extends that
-// edit. A file left as the call found it has no edit. An edit past the result's
-// bounds is not held.
+// unambiguously continues an earlier one, precedes a later one, or bridges both
+// ends coalesces them before enforcing final bounds. Ambiguous repeated states
+// are not merged arbitrarily. A file left as the call found it has no edit. An
+// edit past the result's bounds is not held.
 func RecordFileEdit(edits []FileEditSnapshot, edit FileEditSnapshot) ([]FileEditSnapshot, bool) {
+	if fileEditUnchanged(edit) {
+		return edits, true
+	}
+	var preds, succs []int
 	for i := range edits {
-		held := &edits[i]
+		held := edits[i]
 		if held.RootID != edit.RootID || held.Path != edit.Path {
 			continue
 		}
-		switch {
-		case continuesFileEdit(*held, edit):
-			held.After, held.Deleted = edit.After, edit.Deleted
-		case continuesFileEdit(edit, *held):
-			held.Before = edit.Before
-		default:
-			continue
+		if continuesFileEdit(held, edit) {
+			preds = append(preds, i)
 		}
-		if fileEditUnchanged(*held) {
-			return slices.Delete(edits, i, i+1), true
+		if continuesFileEdit(edit, held) {
+			succs = append(succs, i)
 		}
-		if fileEditTotalBytes(edits) > MaxFileEditBytes {
-			return slices.Delete(edits, i, i+1), false
-		}
-		return edits, true
 	}
-	if fileEditUnchanged(edit) {
+	switch {
+	case len(preds) == 1 && len(succs) == 1 && preds[0] == succs[0]:
+		// Net reversal (A->B followed by B->A) leaves the file unchanged.
+		return slices.Delete(edits, preds[0], preds[0]+1), true
+	case len(preds) == 1 && len(succs) == 1:
+		// Unambiguous bridge (A->B and C->D joined by B->C into A->D).
+		p, s := preds[0], succs[0]
+		keep, drop := min(p, s), max(p, s)
+		merged := edits[p]
+		merged.After, merged.Deleted = edits[s].After, edits[s].Deleted
+		if fileEditUnchanged(merged) {
+			edits = slices.Delete(edits, drop, drop+1)
+			edits = slices.Delete(edits, keep, keep+1)
+			return edits, true
+		}
+		total := fileEditTotalBytes(edits) - fileEditBytes(edits[keep]) - fileEditBytes(edits[drop]) + fileEditBytes(merged)
+		if total > MaxFileEditBytes {
+			edits = slices.Delete(edits, drop, drop+1)
+			edits = slices.Delete(edits, keep, keep+1)
+			return edits, false
+		}
+		edits[keep] = merged
+		return slices.Delete(edits, drop, drop+1), true
+	case len(preds) == 1 && len(succs) == 0:
+		p := preds[0]
+		merged := edits[p]
+		merged.After, merged.Deleted = edit.After, edit.Deleted
+		if fileEditUnchanged(merged) {
+			return slices.Delete(edits, p, p+1), true
+		}
+		if fileEditTotalBytes(edits)-fileEditBytes(edits[p])+fileEditBytes(merged) > MaxFileEditBytes {
+			return slices.Delete(edits, p, p+1), false
+		}
+		edits[p] = merged
+		return edits, true
+	case len(preds) == 0 && len(succs) == 1:
+		s := succs[0]
+		merged := edits[s]
+		merged.Before = edit.Before
+		if fileEditUnchanged(merged) {
+			return slices.Delete(edits, s, s+1), true
+		}
+		if fileEditTotalBytes(edits)-fileEditBytes(edits[s])+fileEditBytes(merged) > MaxFileEditBytes {
+			return slices.Delete(edits, s, s+1), false
+		}
+		edits[s] = merged
 		return edits, true
 	}
 	if len(edits) >= MaxFileEdits || fileEditTotalBytes(edits)+fileEditBytes(edit) > MaxFileEditBytes {

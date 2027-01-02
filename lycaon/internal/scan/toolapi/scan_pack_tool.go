@@ -50,15 +50,20 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	if len(scannerReg.List(categories...)) == 0 {
+	visible, err := listVisibleScanners(scannerReg)
+	if err != nil {
+		return "", fmt.Errorf("load scanner inventory: %w", err)
+	}
+	if len(filterMetasByCategories(visible, categories)) == 0 {
+		ids := scannerIDsFromMetas(visible)
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
 			Code: policycode.ScanPackNoHostEngine,
 			Data: map[string]any{
 				"categories":       categoryStrings(categories),
 				"project_dir":      scanRootDisplay(tctx),
-				"engines":          strings.Join(RegistryScannerIDs(scannerReg), ", "),
-				"scan_no_engines":  len(RegistryScannerIDs(scannerReg)) == 0,
-				"valid_categories": packCategoryHintList(scannerReg),
+				"engines":          strings.Join(ids, ", "),
+				"scan_no_engines":  len(ids) == 0,
+				"valid_categories": packCategoryHintListFromMetas(visible),
 			},
 		}, rejectFmt)
 	}
@@ -109,7 +114,9 @@ func (v ResultViews) fullPassReceiptFromSnapshot(ctx context.Context, fallback s
 		if snap == nil {
 			return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
 				Code: policycode.ScanPassNotFound,
-				Data: map[string]any{"pass_id": fallback.ID},
+				Data: map[string]any{
+					"pass_id": fallback.ID,
+				},
 			}, rejectFmt)
 		}
 		options.scanPaths = snap.ScanPaths

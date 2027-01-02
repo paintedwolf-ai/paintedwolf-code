@@ -151,8 +151,8 @@ export function ComposerStatusChips(props: Props) {
   const trust = () => projectTrustView(props.projectId).value;
   const trustState = (): "loading" | "ready" | "unavailable" => {
     if (!client()) return "unavailable";
-    if (trust()) return "ready";
     if (projectTrustView(props.projectId).error) return "unavailable";
+    if (trust()) return "ready";
     return "loading";
   };
   const dot = () => {

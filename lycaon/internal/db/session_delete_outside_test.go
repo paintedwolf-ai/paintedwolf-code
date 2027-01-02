@@ -1,7 +1,9 @@
 package db
 
 import (
+	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -16,10 +18,16 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
 		VALUES (?, ?, ?, NULL, '', 1, 0, ?)`, dirID, projectID, outsideRootID, now)
 	testutil.FailErr(t, "insert outside root directory", err)
+	testutil.FailErr(t, "read outside root directory", store.QueryRowContext(t.Context(), `
+		SELECT id FROM source_directories WHERE project_id = ? AND branch_id = '' AND root_id = ? AND parent_id IS NULL`,
+		projectID, outsideRootID).Scan(&dirID))
 
 	tx, err := store.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin outside seed tx", err)
 	defer func() { _ = tx.Rollback() }()
+
+	var lastSeq int
+	testutil.FailErr(t, "read last version sequence", tx.QueryRowContext(t.Context(), `SELECT coalesce(max(seq), 0) FROM source_versions WHERE project_id = ?`, projectID).Scan(&lastSeq))
 
 	fileIDs := make([]string, 0, count)
 	for i := range count {
@@ -41,12 +49,12 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
 			VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
-			verID, fileID, projectID, opID, outsideRootID, name, fmt.Sprintf("%064x", i+1), now, i+1)
+			verID, fileID, projectID, opID, outsideRootID, name, fmt.Sprintf("%064x", i+1), now, lastSeq+i+1)
 		testutil.FailErr(t, "insert source version", err)
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', ?, ?)`,
-			effID, projectID, opID, fileID, verID, outsideRootID, name, i+1, now)
+			effID, projectID, opID, fileID, verID, outsideRootID, name, lastSeq+i+1, now)
 		testutil.FailErr(t, "insert source effect", err)
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
@@ -182,7 +190,7 @@ func TestDeleteSessionOutsideFilesRollbackAndMaintenanceRecovery(t *testing.T) {
 		rep, err := RunMaintenancePass(ctx, store, cfg, true)
 		testutil.FailErr(t, "maintenance reclamation pass", err)
 		totalReclaimed += rep.DeletedSessionReclamations
-		if rep.DeletedSessionReclamations == 0 {
+		if !rep.HasRowProgress() {
 			break
 		}
 	}
@@ -289,7 +297,7 @@ func TestMaintenancePassBoundsAndFairProgressWithPendingDeletedSession(t *testin
 				w.Statements, w.RowsChanged, w.PeakStatementRowsChanged, w.PeakTransactionRowsChanged, w.PeakStatementRowsReturned,
 				rep.DeletedSessionReclamations)
 		}
-		if rep.TotalDeleted() == 0 && !rep.IncrementalVacuumed {
+		if !rep.HasRowProgress() && !rep.IncrementalVacuumed {
 			break
 		}
 	}
@@ -306,7 +314,9 @@ func TestMaintenancePassBoundsAndFairProgressWithPendingDeletedSession(t *testin
 }
 
 func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *testing.T) {
-	store := openTestDB(t)
+	storePath := filepath.Join(t.TempDir(), "store.db")
+	store, err := Open(storePath)
+	testutil.FailErr(t, "open store", err)
 	ctx := t.Context()
 	const (
 		projectID     = "proj-empty-sess-reclaim"
@@ -326,7 +336,8 @@ func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *te
 	testutil.FailErr(t, "orphan outside file", err)
 
 	// Commit logical delete for unrelatedSess (which has ZERO source_chat_files rows)
-	// and simulate restart before foreground reclamation runs.
+	// and close + reopen the same path to simulate a real restart before
+	// foreground reclamation runs.
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin delete tx", err)
 	removed, gotProject, err := DeleteSessionTreeOnly(ctx, tx, unrelatedSess)
@@ -337,27 +348,341 @@ func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *te
 	}
 
 	var pendingBefore int
-	testutil.FailErr(t, "count pending before maintenance", store.QueryRowContext(ctx,
+	testutil.FailErr(t, "count pending before restart", store.QueryRowContext(ctx,
 		`SELECT count(*) FROM session_delete_reclamations WHERE session_id = ?`, unrelatedSess).Scan(&pendingBefore))
 	if pendingBefore != 1 {
 		t.Fatalf("pending reclamation for zero-chat-file session = %d, want 1", pendingBefore)
 	}
+	testutil.FailErr(t, "close store before simulated restart", store.Close())
+
+	reopened, err := Open(storePath)
+	testutil.FailErr(t, "reopen store after simulated restart", err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	if auditPending, err := reopened.IntegrityAuditPending(ctx); err != nil {
+		testutil.FailErr(t, "check integrity audit after reopen", err)
+	} else if auditPending {
+		testutil.FailErr(t, "complete integrity audit after reopen", AuditIntegrity(ctx, reopened))
+	}
+
+	var pendingAfterReopen int
+	testutil.FailErr(t, "count pending after reopen", reopened.QueryRowContext(ctx,
+		`SELECT count(*) FROM session_delete_reclamations WHERE session_id = ?`, unrelatedSess).Scan(&pendingAfterReopen))
+	if pendingAfterReopen != 1 {
+		t.Fatalf("pending reclamation lost across reopen: got %d, want 1", pendingAfterReopen)
+	}
 
 	cfg := DefaultRetention()
 	cfg.Enabled = true
+	progressedPasses := 0
 	for range 10 {
-		rep, err := RunMaintenancePass(ctx, store, cfg, true)
+		rep, err := RunMaintenancePass(ctx, reopened, cfg, true)
 		testutil.FailErr(t, "maintenance pass", err)
-		if rep.DeletedSessionReclamations == 0 {
+		if rep.TotalDeleted() == 0 && !rep.IncrementalVacuumed {
 			break
 		}
+		progressedPasses++
+	}
+	if progressedPasses == 0 {
+		t.Fatal("maintenance reported no row progress for pending outside reclamation after reopen")
 	}
 
 	var orphanCount, keptCount, pendingAfter int
-	testutil.FailErr(t, "count orphan", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
-	testutil.FailErr(t, "count kept", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
-	testutil.FailErr(t, "count pending after", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
+	testutil.FailErr(t, "count orphan", reopened.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
+	testutil.FailErr(t, "count kept", reopened.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
+	testutil.FailErr(t, "count pending after", reopened.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
 	if orphanCount != 0 || keptCount != 1 || pendingAfter != 0 {
 		t.Fatalf("after restart recovery: orphan=%d kept=%d pending=%d, want 0/1/0", orphanCount, keptCount, pendingAfter)
+	}
+}
+
+func TestDeleteSessionTreeBatchedBoundsWorkOnSingleOutsideFileWithManyVersions(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const (
+		projectID    = "proj-outside-many-versions"
+		delSess      = "sess-outside-many-versions"
+		now          = "2026-12-06T00:00:00Z"
+		stepLimit    = 16_384
+		versionCount = 6000
+	)
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+	testdbseed.InsertSession(t, store, delSess, projectID)
+
+	const (
+		dirID  = "mv-dir"
+		fileID = "mv-file-00001"
+		name   = "mv-file.txt"
+	)
+	_, err = store.ExecContext(ctx, `
+		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
+		VALUES (?, ?, ?, NULL, '', 1, 0, ?)`, dirID, projectID, outsideRootID, now)
+	testutil.FailErr(t, "insert outside dir", err)
+
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin seed tx", err)
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_files (id, project_id, entry_kind, created_ts)
+		VALUES (?, ?, 'file', ?)`, fileID, projectID, now)
+	testutil.FailErr(t, "insert source file", err)
+
+	var prevVerID, lastEffID string
+	for i := range versionCount {
+		opID := fmt.Sprintf("mv-op-%05d", i)
+		verID := fmt.Sprintf("mv-ver-%05d", i)
+		effID := fmt.Sprintf("mv-eff-%05d", i)
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
+			VALUES (?, ?, 'agent', 'seed', ?, 'exact', ?, ?)`, opID, projectID, delSess, now, now)
+		testutil.FailErr(t, "insert op", err)
+
+		var parentArg any
+		if prevVerID != "" {
+			parentArg = prevVerID
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO source_versions (id, file_id, project_id, parent_version_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
+			verID, fileID, projectID, parentArg, opID, outsideRootID, name, fmt.Sprintf("%064x", i+1), now, i+1)
+		testutil.FailErr(t, "insert version", err)
+
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'write', 'file', ?, ?)`,
+			effID, projectID, opID, fileID, parentArg, verID, outsideRootID, name, i+1, now)
+		testutil.FailErr(t, "insert effect", err)
+		prevVerID = verID
+		lastEffID = effID
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
+		VALUES (?, '', ?, ?, ?, ?, ?, 'content', ?, 1, ?)`,
+		projectID, fileID, prevVerID, outsideRootID, dirID, name, fmt.Sprintf("%064x", versionCount), now)
+	testutil.FailErr(t, "insert head entry", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_presentation_watermarks (project_id, file_id, seen_after_ordinal, through_ordinal, displayed_effect_id, seen_ts)
+		VALUES (?, ?, 0, ?, ?, ?)`,
+		projectID, fileID, versionCount, lastEffID, now)
+	testutil.FailErr(t, "insert presentation watermark on last effect", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_chat_files (session_id, file_id, changed, read, opened, first_ts, last_ts)
+		VALUES (?, ?, 1, 0, 0, ?, ?)`, delSess, fileID, now, now)
+	testutil.FailErr(t, "insert chat file", err)
+
+	// Seed a second small outside file ordered after the large file so a wedged
+	// drain on the large file would also strand this file behind it.
+	const (
+		smallFileID = "mv-file-00002"
+		smallOpID   = "mv-small-op"
+		smallVerID  = "mv-small-ver"
+		smallEffID  = "mv-small-eff"
+		smallName   = "mv-small.txt"
+	)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
+		VALUES (?, ?, 'agent', 'seed', ?, 'exact', ?, ?)`, smallOpID, projectID, delSess, now, now)
+	testutil.FailErr(t, "insert small op", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_files (id, project_id, entry_kind, created_ts)
+		VALUES (?, ?, 'file', ?)`, smallFileID, projectID, now)
+	testutil.FailErr(t, "insert small file", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_versions (id, file_id, project_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
+		VALUES (?, ?, ?, ?, ?, ?, 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
+		smallVerID, smallFileID, projectID, smallOpID, outsideRootID, smallName, fmt.Sprintf("%064x", versionCount+1), now, versionCount+1)
+	testutil.FailErr(t, "insert small version", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', ?, ?)`,
+		smallEffID, projectID, smallOpID, smallFileID, smallVerID, outsideRootID, smallName, versionCount+1, now)
+	testutil.FailErr(t, "insert small effect", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
+		VALUES (?, '', ?, ?, ?, ?, ?, 'content', ?, 2, ?)`,
+		projectID, smallFileID, smallVerID, outsideRootID, dirID, smallName, fmt.Sprintf("%064x", versionCount+1), now)
+	testutil.FailErr(t, "insert small head entry", err)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_chat_files (session_id, file_id, changed, read, opened, first_ts, last_ts)
+		VALUES (?, ?, 1, 0, 0, ?, ?)`, delSess, smallFileID, now, now)
+	testutil.FailErr(t, "insert small chat file", err)
+	testutil.FailErr(t, "commit seed tx", tx.Commit())
+
+	var tally WorkTally
+	wctx := WithWorkTally(ctx, &tally)
+
+	tx, err = store.BeginTx(wctx, nil)
+	testutil.FailErr(t, "begin delete tx", err)
+	_, gotProject, err := DeleteSessionTreeOnly(wctx, tx, delSess)
+	testutil.FailErr(t, "delete session tree only", err)
+	testutil.FailErr(t, "commit delete tx", tx.Commit())
+
+	testutil.FailErr(t, "reclaim deleted session", ReclaimDeletedSessionsForProject(wctx, store, gotProject))
+
+	w := tally.Work()
+	if w.PeakStatementRowsChanged > stepLimit {
+		t.Fatalf("peak_statement_rows_changed = %d, exceeds %d", w.PeakStatementRowsChanged, stepLimit)
+	}
+	if w.PeakTransactionRowsChanged > stepLimit {
+		t.Fatalf("peak_transaction_rows_changed = %d, exceeds %d", w.PeakTransactionRowsChanged, stepLimit)
+	}
+	if w.PeakStatementRowsReturned > stepLimit {
+		t.Fatalf("peak_statement_rows_returned = %d, exceeds %d", w.PeakStatementRowsReturned, stepLimit)
+	}
+
+	var remFiles, remVers, remEffs, remOps, remWatermarks int
+	testutil.FailErr(t, "count files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&remFiles))
+	testutil.FailErr(t, "count versions", store.QueryRowContext(ctx, `SELECT count(*) FROM source_versions WHERE project_id = ?`, projectID).Scan(&remVers))
+	testutil.FailErr(t, "count effects", store.QueryRowContext(ctx, `SELECT count(*) FROM source_effects WHERE project_id = ?`, projectID).Scan(&remEffs))
+	testutil.FailErr(t, "count ops", store.QueryRowContext(ctx, `SELECT count(*) FROM source_operations WHERE project_id = ?`, projectID).Scan(&remOps))
+	testutil.FailErr(t, "count watermarks", store.QueryRowContext(ctx, `SELECT count(*) FROM source_presentation_watermarks WHERE project_id = ?`, projectID).Scan(&remWatermarks))
+	if remFiles != 0 || remVers != 0 || remEffs != 0 || remOps != 0 || remWatermarks != 0 {
+		t.Fatalf("remaining files=%d versions=%d effects=%d ops=%d watermarks=%d, want 0/0/0/0/0", remFiles, remVers, remEffs, remOps, remWatermarks)
+	}
+}
+
+func TestReclaimDeletedSessionsStepCountsOnlyDeletedFiles(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const projectID = "proj-reclaim-count"
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+
+	// 1. Deleted session with zero chat files and zero unreferenced outside files.
+	testdbseed.InsertSession(t, store, "sess-empty", projectID)
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin empty delete", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-empty")
+	testutil.FailErr(t, "delete empty session", err)
+	testutil.FailErr(t, "commit empty delete", tx.Commit())
+
+	reclaimed, progressed, err := reclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "reclaim empty step", err)
+	if reclaimed != 0 || !progressed {
+		t.Fatalf("reclaim empty step = (%d, %v), want (0, true)", reclaimed, progressed)
+	}
+	var pending int
+	testutil.FailErr(t, "count pending after empty", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
+	if pending != 0 {
+		t.Fatalf("pending reclamations = %d, want 0", pending)
+	}
+
+	// 2. Deleted session with 3 unreferenced outside files returns 3, then 0 on marker cleanup.
+	testdbseed.InsertSession(t, store, "sess-three", projectID)
+	files := seedOutsideSessionFiles(t, store, projectID, outsideRootID, "sess-three", 3, "cnt")
+	_, err = store.ExecContext(ctx, `DELETE FROM source_chat_files WHERE session_id = 'sess-three'`)
+	testutil.FailErr(t, "detach chat files", err)
+	tx, err = store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin three delete", err)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, "sess-three")
+	testutil.FailErr(t, "delete three session", err)
+	testutil.FailErr(t, "commit three delete", tx.Commit())
+
+	reclaimed, progressed, err = reclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "reclaim outside files step", err)
+	if reclaimed != int64(len(files)) || !progressed {
+		t.Fatalf("reclaim outside files step = (%d, %v), want (%d, true)", reclaimed, progressed, len(files))
+	}
+	reclaimed, progressed, err = reclaimDeletedSessionsStep(ctx, store)
+	testutil.FailErr(t, "complete marker step", err)
+	if reclaimed != 0 || !progressed {
+		t.Fatalf("complete marker step = (%d, %v), want (0, true)", reclaimed, progressed)
+	}
+}
+
+func TestDrainMaintenanceCompletesEmptyAndLargeDeletedSessionsInOneWake(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const (
+		projectID    = "proj-drain-reclaim"
+		now          = "2026-12-06T00:00:00Z"
+		versionCount = outsideFileRowBudget + 100
+		dirID        = "drain-outside-dir"
+		largeFileID  = "drain-large-file"
+	)
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+
+	// Three deleted sessions:
+	// 1) sess-01-empty: zero files, ordered first so removing its marker yields 0 deleted files.
+	// 2) sess-02-large: one large outside file (> outsideFileRowBudget) whose initial drain chunks delete 0 files.
+	// 3) sess-03-small: two small outside files waiting behind the first two sessions.
+	for _, id := range []string{"sess-01-empty", "sess-02-large", "sess-03-small"} {
+		testdbseed.InsertSession(t, store, id, projectID)
+	}
+
+	// Seed the large outside file (> outsideFileRowBudget rows) unreferenced by live chats.
+	_, err = store.ExecContext(ctx, `
+		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
+		VALUES (?, ?, ?, NULL, '', 1, 0, ?)`, dirID, projectID, outsideRootID, now)
+	testutil.FailErr(t, "insert outside dir", err)
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin large file seed", err)
+	_, err = tx.ExecContext(ctx, `INSERT INTO source_files (id, project_id, entry_kind, created_ts) VALUES (?, ?, 'file', ?)`,
+		largeFileID, projectID, now)
+	testutil.FailErr(t, "insert large file", err)
+	var prevVerID string
+	for i := range versionCount {
+		opID := fmt.Sprintf("drain-op-%05d", i)
+		verID := fmt.Sprintf("drain-ver-%05d", i)
+		effID := fmt.Sprintf("drain-eff-%05d", i)
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO source_operations (id, project_id, origin, cause, session_id, capture_quality, started_ts, committed_ts)
+			VALUES (?, ?, 'agent', 'seed', 'sess-02-large', 'exact', ?, ?)`, opID, projectID, now, now)
+		testutil.FailErr(t, "insert op", err)
+		var parentArg any
+		if prevVerID != "" {
+			parentArg = prevVerID
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO source_versions (id, file_id, project_id, parent_version_id, operation_id, root_id, path, state, content_sha256, byte_size, capture_state, capture_quality, created_ts, seq)
+			VALUES (?, ?, ?, ?, ?, ?, 'large.txt', 'content', ?, 4, 'metadata_only', 'exact', ?, ?)`,
+			verID, largeFileID, projectID, parentArg, opID, outsideRootID, fmt.Sprintf("%064x", i+1), now, i+1)
+		testutil.FailErr(t, "insert version", err)
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'large.txt', 'write', 'file', ?, ?)`,
+			effID, projectID, opID, largeFileID, parentArg, verID, outsideRootID, i+1, now)
+		testutil.FailErr(t, "insert effect", err)
+		prevVerID = verID
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)
+		VALUES (?, '', ?, ?, ?, ?, 'large.txt', 'content', ?, 1, ?)`,
+		projectID, largeFileID, prevVerID, outsideRootID, dirID, fmt.Sprintf("%064x", versionCount), now)
+	testutil.FailErr(t, "insert large head entry", err)
+	testutil.FailErr(t, "commit large file seed", tx.Commit())
+
+	// Seed 2 small outside files and detach their chat links so Step 2 reclaims all 3 outside files.
+	smallFiles := seedOutsideSessionFiles(t, store, projectID, outsideRootID, "sess-03-small", 2, "drsmall")
+	_, err = store.ExecContext(ctx, `DELETE FROM source_chat_files WHERE session_id = 'sess-03-small'`)
+	testutil.FailErr(t, "detach small chat files", err)
+
+	for _, id := range []string{"sess-01-empty", "sess-02-large", "sess-03-small"} {
+		tx, err := store.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin delete "+id, err)
+		_, _, err = DeleteSessionTreeOnly(ctx, tx, id)
+		testutil.FailErr(t, "delete "+id, err)
+		testutil.FailErr(t, "commit delete "+id, tx.Commit())
+	}
+
+	cfg := DefaultRetention()
+	cfg.Enabled = true
+	cfg.IncrementalVacuumMinFreelistPages = 0
+	testutil.FailErr(t, "drain one wake", drainMaintenance(ctx, store, cfg, func(context.Context, *Store) error { return nil }))
+
+	var pending, remFiles int
+	testutil.FailErr(t, "count pending", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
+	testutil.FailErr(t, "count files", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE project_id = ?`, projectID).Scan(&remFiles))
+	if pending != 0 || remFiles != 0 {
+		t.Fatalf("after one wake: pending=%d remaining_files=%d, want 0/0", pending, remFiles)
+	}
+	wantDeleted := int64(1 + len(smallFiles))
+	if got := store.maintenanceState.counters.rowsDeleted; got != wantDeleted {
+		t.Fatalf("reported rowsDeleted = %d, want %d (exact deleted files)", got, wantDeleted)
 	}
 }

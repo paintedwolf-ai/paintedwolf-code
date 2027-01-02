@@ -49,6 +49,18 @@ def probe(run, private, model, cancelled):
     attempts = sorted(root.glob('attempt-*'))
     number = len(attempts)-1 if attempts else 0
     while not cancelled.is_set():
+        recovery = infrastructure_recovery(root)
+        if recovery['exhausted']:
+            last_failure = (recovery['attempts'][-1]['failure'] if recovery['attempts'] else {})
+            exhausted = {
+                'provider': model['provider'], 'model': model['model'], 'role': model.get('role', 'coordinator'),
+                'accepted': False, 'stages': [], 'retryable': False,
+                'code': 'infrastructure_recovery_exhausted',
+                'failure_kind': last_failure.get('kind', 'provider'),
+                'recovery': recovery, 'last_failure': last_failure,
+            }
+            save(final, {**exhausted, 'configuration_sha256': binding, 'completed_at': timestamp()})
+            return exhausted
         attempt = root/f'attempt-{number:04}'
         disposition = attempt / 'disposition.json'
         if disposition.exists():

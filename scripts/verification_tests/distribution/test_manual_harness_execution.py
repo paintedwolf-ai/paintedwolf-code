@@ -160,6 +160,13 @@ class ManualDriverTests(unittest.TestCase):
             client.pending.assert_called_once_with("manual-driver-preflight", wait=0)
             opened.assert_called_once_with(client, None, None)
             repl.assert_called_once()
+        failing_client = Mock()
+        failing_client.pending.side_effect = RuntimeError("manual endpoint unavailable")
+        with patch.object(manual, "Client", return_value=failing_client), patch.object(manual, "open_session") as opened, patch.object(manual, "repl") as repl, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "manual endpoint unavailable"):
+                manual.main(["--url", "http://127.0.0.1:1234"])
+            opened.assert_not_called()
+            repl.assert_not_called()
 
 
 class HarnessPreparedStartupTests(unittest.TestCase):

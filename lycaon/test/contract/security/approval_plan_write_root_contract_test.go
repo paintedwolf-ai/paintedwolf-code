@@ -42,10 +42,16 @@ func (e approvalPlanEvents) PublishCheckpoint(_ context.Context, _, _ string, ev
 func (approvalPlanEvents) PublishAttention(context.Context) {}
 
 type writeRootPlanInstaller struct {
-	gate *settings.RuleApprovalGate
+	gate    *settings.RuleApprovalGate
+	entered chan struct{}
+	release <-chan struct{}
 }
 
 func (i writeRootPlanInstaller) InstallApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
+	if i.entered != nil {
+		close(i.entered)
+		<-i.release
+	}
 	var installed []string
 	rollback := func() {
 		for _, id := range installed {
@@ -229,21 +235,40 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
 	runtime, approvals := setupWriteRootAuthority(t, mgr)
+	installEntered := make(chan struct{})
+	installRelease := make(chan struct{})
+	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{
+		gate:    approvals,
+		entered: installEntered,
+		release: installRelease,
+	})
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime, Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
 	project, outside := t.TempDir(), "/Users/approval-plan-contract/cache"
 
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
-	errCh := make(chan error, 1)
+	approvedRootCh := make(chan string, 1)
+	type waiterOutcome struct {
+		result             command.SandboxWriteRootResult
+		err                error
+		installedAtRelease bool
+	}
+	waiterCh := make(chan waiterOutcome, 1)
 	go func() {
 		result, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
 			SessionID: "session", ProjectDir: project, ToolCallID: "call",
 			ToolName: "verify", Command: "build",
 			ProposedWriteRoot: outside,
 		})
-		resultCh <- result
-		errCh <- err
+		targetRoot := <-approvedRootCh
+		installedAtRelease := false
+		for _, grant := range approvals.PathGrants("session", "") {
+			if pathgrant.CoversCanonicalTarget(grant, targetRoot, pathgrant.AccessWrite) {
+				installedAtRelease = true
+				break
+			}
+		}
+		waiterCh <- waiterOutcome{result: result, err: err, installedAtRelease: installedAtRelease}
 	}()
 
 	event := <-events
@@ -282,20 +307,39 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if lease < 0 {
 		t.Fatalf("write-root card offers no lease: %+v", plan.Options)
 	}
-	_, err := resolveExactPath(owner, mgr, "session", event, affirmative[lease].ID)
-	testutil.FailErr(t, "resolve write-root option", err)
 	approvedRoot := plan.Subject.Targets[0].Label
-	installed := false
+	approvedRootCh <- approvedRoot
+
+	resolveErrCh := make(chan error, 1)
+	go func() {
+		_, err := resolveExactPath(owner, mgr, "session", event, affirmative[lease].ID)
+		resolveErrCh <- err
+	}()
+
+	// Hold grant installation and confirm the waiter stays blocked until installation completes.
+	<-installEntered
+	select {
+	case out := <-waiterCh:
+		close(installRelease)
+		t.Fatalf("waiter was released before write-root grant installation finished: %+v", out)
+	default:
+	}
 	for _, grant := range approvals.PathGrants("session", "") {
-		installed = installed || pathgrant.CoversCanonicalTarget(grant, approvedRoot, pathgrant.AccessWrite)
+		if pathgrant.CoversCanonicalTarget(grant, approvedRoot, pathgrant.AccessWrite) {
+			close(installRelease)
+			t.Fatalf("write-root grant appeared before held installer ran")
+		}
 	}
-	if !installed {
-		t.Fatalf("write-root authority was not installed before release")
+
+	close(installRelease)
+	testutil.FailErr(t, "resolve write-root option", <-resolveErrCh)
+	outcome := <-waiterCh
+	testutil.FailErr(t, "await write-root result", outcome.err)
+	if !outcome.installedAtRelease {
+		t.Fatalf("write-root authority was not installed at the moment the waiter was released")
 	}
-	result := <-resultCh
-	testutil.FailErr(t, "await write-root result", <-errCh)
-	if !result.Raised || !result.Authorized || result.Denied {
-		t.Fatalf("result = %+v", result)
+	if !outcome.result.Raised || !outcome.result.Authorized || outcome.result.Denied {
+		t.Fatalf("result = %+v", outcome.result)
 	}
 }
 

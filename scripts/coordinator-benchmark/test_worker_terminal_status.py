@@ -206,9 +206,12 @@ class TypedOracleRegressionTests(unittest.TestCase):
 
     def test_wait_watch_and_cf09_typed_checks(self) -> None:
         self.assertEqual(
-            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CAPACITY_EXCEEDED"]})
-            or "ok",
-            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CAPACITY_EXCEEDED"]}) or "ok",
+            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CAPACITY_REACHED"]}),
+            "WATCH_CAPACITY_REACHED",
+        )
+        self.assertEqual(
+            suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_CONDITION_INVALID"]}),
+            "",
         )
         self.assertEqual(
             suite_ww06._watch_capacity_code({"outcome": "rejected", "codes": ["WATCH_UNDECLARED_FAKE_CODE"]}),

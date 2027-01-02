@@ -93,6 +93,7 @@ var sessionRecipes = map[string]successRecipe{
 	"deleteProjectArtifact": {prepare: sessionPrepareDeleteArtifact},
 	"listProjectArtifacts":  {seed: sessionSeedProjectArtifacts},
 
+	"sendPrompt":                 {prepare: sessionPrepareSendPrompt},
 	"invokeSessionCommand":       {prepare: sessionPrepareInvokeSessionCommand},
 	"invokeProjectCommand":       {prepare: sessionPrepareInvokeProjectCommand},
 	"resolveContributionChoices": {prepare: sessionPrepareResolveChoices},
@@ -617,8 +618,8 @@ func sessionEnqueueWorker(ctx context.Context, s *conformanceSweep, chat string)
 	})
 }
 
-// sessionSettledWorker queues a worker and cancels it, so no pending worker
-// holds a chat that later probes prompt.
+// sessionSettledWorker cancels the job. Delivery of its outcome to the
+// parent chat still needs a worker poller.
 func sessionSettledWorker(ctx context.Context, s *conformanceSweep, chat string) (string, error) {
 	id, err := sessionEnqueueWorker(ctx, s, chat)
 	if err != nil {
@@ -1052,8 +1053,21 @@ func sessionSeedProjectArtifacts(ctx context.Context, s *conformanceSweep) error
 	return nil
 }
 
+// Worker history leaves canceled jobs awaiting outcome delivery on the
+// fixture chat. The sweep runs no worker poller, so each turn gets its own
+// prepared chat where the coordinator can dispatch it immediately.
+func sessionPrepareSendPrompt(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	chat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
+	if err != nil {
+		return successInputs{}, err
+	}
+	return sessionJSON(map[string]string{"id": chat}, wire.PromptRequest{
+		OperationID: uuid.NewString(), Text: "How can you help with this project?",
+	}), nil
+}
+
 // sessionPrepareInvokeSessionCommand invokes the bundled summarize editor
-// action on the fixture README.
+// action on the fixture README in a fresh chat.
 func sessionPrepareInvokeSessionCommand(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	frame, err := s.host.Server.Admin.Extensions.Contributions.CaptureContributionFrame(ctx, s.fixture.project.ID, s.fixture.projectDir)
 	if err != nil {
@@ -1067,7 +1081,11 @@ func sessionPrepareInvokeSessionCommand(ctx context.Context, s *conformanceSweep
 		if !ok || resolved.Action.Kind != wire.ContributionActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
 			continue
 		}
-		return sessionJSON(map[string]string{"id": s.fixture.session.ID, "command_id": command.ID}, map[string]any{
+		chat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
+		if err != nil {
+			return successInputs{}, err
+		}
+		return sessionJSON(map[string]string{"id": chat, "command_id": command.ID}, map[string]any{
 			"operation_id": uuid.NewString(), "frame_revision": frame.Revision,
 			"context": map[string]any{"path": "README.md", "root_id": s.fixture.project.Roots[0].ID, "start_line": 1, "end_line": 1},
 		}), nil

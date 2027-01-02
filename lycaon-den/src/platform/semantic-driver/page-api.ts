@@ -4,6 +4,7 @@ import {
   type Json,
   type PointerReach,
   type TargetOpts,
+  accessibleName,
   describeElement,
   findTarget,
   isDisabled,
@@ -116,27 +117,12 @@ function boundedText(root: Element, maxLength: number): string {
 }
 
 function boundedAccessibleName(el: Element, maxLength: number): string {
-  const labelledBy = el.getAttribute("aria-labelledby")?.slice(0, 1_024);
-  if (labelledBy) {
-    let joined = "";
-    for (const id of labelledBy.split(/\s+/)) {
-      const label = document.getElementById(id);
-      if (!label) continue;
-      const text = boundedText(label, maxLength - joined.length);
-      if (text) joined += `${joined ? " " : ""}${text}`;
-      if (joined.length >= maxLength) break;
-    }
-    if (joined) return joined.slice(0, maxLength);
-  }
-  const aria = (el.getAttribute("aria-label") ?? "").trim();
-  if (aria) return aria.slice(0, maxLength);
-  if (el instanceof SVGElement) {
-    const titleEl = el.querySelector("title");
-    if (titleEl && titleEl.textContent?.trim()) {
-      return titleEl.textContent.trim().slice(0, maxLength);
-    }
-  }
-  return boundedText(el, maxLength);
+  return accessibleName(el, (node) => boundedText(node, maxLength)).slice(0, maxLength);
+}
+
+/** What a control shows: a text area's live value, since its child text is only the initial one. */
+function shownText(el: Element, maxLength: number): string {
+  return el instanceof HTMLTextAreaElement ? el.value.trim().slice(0, maxLength) : boundedText(el, maxLength);
 }
 
 function interactiveMap(): { items: Json[]; truncated: boolean } {
@@ -160,7 +146,7 @@ function interactiveMap(): { items: Json[]; truncated: boolean } {
       type: el instanceof HTMLInputElement ? el.type : undefined,
       checked: el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.checked : undefined,
       role: el.getAttribute("role") ?? undefined,
-      text: boundedText(el, 80) || undefined,
+      text: shownText(el, 80) || undefined,
       name: name || undefined,
       testid: el.getAttribute("data-testid") || undefined,
       disabled: isDisabled(el),
@@ -398,16 +384,24 @@ export function installIdleHooks(): void {
     state.active = req;
     window.__lycaonPending = (window.__lycaonPending ?? 0) + 1;
     this.addEventListener("loadend", req.onLoadEnd);
+    const entry = ensureEntry(req);
     try {
-      const result = OrigSend.call(this, body);
-      ensureEntry(req);
-      return result;
+      return OrigSend.call(this, body);
     } catch (err) {
       if (!req.settled) {
         req.settled = true;
         this.removeEventListener("loadend", req.onLoadEnd);
         if (state.active === req) state.active = undefined;
         window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
+        const store = window.__lycaonRequests;
+        const log = store?.log;
+        if (log) {
+          const idx = log.lastIndexOf(entry);
+          if (idx !== -1) log.splice(idx, 1);
+        }
+        if (store && store.seq === entry.seq) {
+          store.seq -= 1;
+        }
       }
       throw err;
     }
@@ -416,7 +410,12 @@ export function installIdleHooks(): void {
   const obs = new MutationObserver(() => {
     window.__lycaonMutations = (window.__lycaonMutations ?? 0) + 1;
   });
-  obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  obs.observe(document.documentElement ?? document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    characterData: true,
+  });
 }
 
 const EDITABLE_SELECTOR = "input:not([type=hidden]), textarea, [contenteditable=''], [contenteditable=true]";
@@ -578,8 +577,30 @@ export function installLycaonDriver(): LycaonDriverApi {
         };
       }
       el.focus();
+      if (!el.isConnected || isDisabled(el)) {
+        return { ok: false, error: "control not enabled", locators: locatorView(opts), state: readCompactState() };
+      }
+      const postFocusOptions = [...el.options];
+      if (!postFocusOptions.includes(option)) {
+        return {
+          ok: false,
+          error: "no matching option",
+          options: postFocusOptions.slice(0, 20).map((o) => ({ value: o.value, label: o.label, disabled: isOptionDisabled(o) })),
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
+      if (isOptionDisabled(option)) {
+        return {
+          ok: false,
+          error: "option not enabled",
+          option: { value: option.value, label: option.label },
+          locators: locatorView(opts),
+          state: readCompactState(),
+        };
+      }
       if (el.multiple) {
-        for (const candidate of allOptions) {
+        for (const candidate of postFocusOptions) {
           candidate.selected = candidate === option;
         }
       } else {
@@ -587,10 +608,12 @@ export function installLycaonDriver(): LycaonDriverApi {
       }
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      const selected = el.options[el.selectedIndex] ?? option;
+      const selectedEl = el.selectedIndex >= 0 ? (el.options[el.selectedIndex] ?? null) : null;
       return {
         ok: true,
-        selected: { value: selected.value, label: selected.label, index: selected.index },
+        selected: selectedEl
+          ? { value: selectedEl.value, label: selectedEl.label, index: selectedEl.index }
+          : null,
         state: readCompactState(),
       };
     },

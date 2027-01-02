@@ -110,17 +110,31 @@ type configFile struct {
 	section []string
 }
 
+type fileReadState int
+
+const (
+	fileNotFound fileReadState = iota
+	fileReadOK
+	fileTooLarge
+)
+
 // resolve finds the tool's nearest configuration, as the tool itself does.
 func (t tool) resolve(root, rel string) (Source, bool, error) {
 	for _, dir := range editorconfig.SearchDirs(rel) {
 		for _, f := range t.files {
 			configPath := path.Join(dir, f.name)
-			body, found, err := readFile(root, configPath)
+			body, state, err := readFile(root, configPath)
 			if err != nil {
 				return Source{}, false, err
 			}
-			if !found {
+			switch state {
+			case fileNotFound:
 				continue
+			case fileTooLarge:
+				// Found, but exceeds MaxFileBytes: stop searching so neither defaults
+				// nor parent configurations apply.
+				return Source{}, false, nil
+			case fileReadOK:
 			}
 			doc, readable := decode(f.format, body)
 			if !readable {
@@ -174,29 +188,28 @@ func overlay(defaults, declared Settings) Settings {
 	return out
 }
 
-func readFile(root, rel string) ([]byte, bool, error) {
+func readFile(root, rel string) ([]byte, fileReadState, error) {
 	f, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: filepath.FromSlash(rel)})
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, false, nil
+		return nil, fileNotFound, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("open %s: %w", rel, err)
+		return nil, fileNotFound, fmt.Errorf("open %s: %w", rel, err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, false, fmt.Errorf("stat %s: %w", rel, err)
+		return nil, fileNotFound, fmt.Errorf("stat %s: %w", rel, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, nil
+		return nil, fileNotFound, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", rel, err)
+		return nil, fileNotFound, fmt.Errorf("read %s: %w", rel, err)
 	}
 	if len(body) > MaxFileBytes {
-		// The file is found but declares nothing readable.
-		return []byte{}, true, nil
+		return nil, fileTooLarge, nil
 	}
-	return body, true, nil
+	return body, fileReadOK, nil
 }

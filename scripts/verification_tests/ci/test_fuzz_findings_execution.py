@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -31,7 +30,9 @@ PLAN = {
 
 
 def _git(cwd, *args):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    from verification_tests.support import clean_git_environment
+
+    result = subprocess.run(["git", *args], cwd=cwd, env=clean_git_environment(), capture_output=True, text=True)
     if result.returncode != 0:
         raise AssertionError(f"git {' '.join(args)} in {cwd} failed:\n{result.stdout}\n{result.stderr}")
     return result.stdout.strip()
@@ -220,53 +221,53 @@ class ExplorationCaptureTests(unittest.TestCase):
 
     def test_interrupted_batch_with_dummy_child_preserves_completed_snapshot_and_exits_nonzero(self):
         summary_file = self.findings_dir.parent / "step-summary.md"
-        child_pids = []
-        real_popen = subprocess.Popen
-
-        def fake_go(*args, capture=True):
-            if any(arg.startswith("-fuzz=^FuzzPlain$") for arg in args):
-                crash_dir = self.module / "plain" / "testdata" / "fuzz" / "FuzzPlain"
-                crash_dir.mkdir(parents=True, exist_ok=True)
-                (crash_dir / "crash1").write_bytes(b"go test fuzz v1\nstring(\"crash1\")\n")
-                return subprocess.CompletedProcess(args, 1, stdout="--- FAIL: FuzzPlain\npanic: crash1\n", stderr="")
-            if any("/crash1" in arg for arg in args):
-                return subprocess.CompletedProcess(args, 1, stdout="FAIL\n", stderr="")
-            if any(arg.startswith("-fuzz=^FuzzTagged$") for arg in args):
-                # Controlled dummy child that pauses until terminated by SIGTERM.
-                proc = real_popen(
-                    [sys.executable, "-c", "import signal; print('ready', flush=True); signal.pause()"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                child_pids.append(proc.pid)
-                assert proc.stdout is not None
-                proc.stdout.readline()  # deterministic ready barrier before signaling
-                killer = threading.Thread(target=lambda: os.kill(os.getpid(), signal.SIGTERM), daemon=True)
-                killer.start()
-                try:
-                    stdout, stderr_out = proc.communicate()
-                except BaseException:
-                    if proc.poll() is None:
-                        proc.terminate()
-                        proc.wait()
-                    if proc.stdout is not None:
-                        proc.stdout.close()
-                    if proc.stderr is not None:
-                        proc.stderr.close()
-                    raise
-                return subprocess.CompletedProcess(args, proc.returncode, stdout=stdout, stderr=stderr_out)
-            return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+        pid_file = self.findings_dir.parent / "dummy-child.pid"
+        bin_dir = self.findings_dir.parent / "fake-bin"
+        bin_dir.mkdir()
+        fake_go_py = bin_dir / "fake_go.py"
+        fake_go_py.write_text(
+            "import os, pathlib, signal, sys\n"
+            "args = sys.argv[1:]\n"
+            "cwd = pathlib.Path.cwd()\n"
+            "if any(a.startswith('-fuzz=^FuzzPlain$') for a in args):\n"
+            "    crash_dir = cwd / 'plain' / 'testdata' / 'fuzz' / 'FuzzPlain'\n"
+            "    crash_dir.mkdir(parents=True, exist_ok=True)\n"
+            "    (crash_dir / 'crash1').write_bytes(b'go test fuzz v1\\nstring(\"crash1\")\\n')\n"
+            "    sys.stdout.write('--- FAIL: FuzzPlain\\npanic: crash1\\n')\n"
+            "    sys.exit(1)\n"
+            "if any('/crash1' in a for a in args):\n"
+            "    sys.stdout.write('FAIL\\n')\n"
+            "    sys.exit(1)\n"
+            "if any(a.startswith('-fuzz=^FuzzTagged$') for a in args):\n"
+            "    pathlib.Path(os.environ['PW_TEST_CHILD_PID_FILE']).write_text(str(os.getpid()), encoding='utf-8')\n"
+            "    os.kill(os.getppid(), signal.SIGTERM)\n"
+            "    signal.pause()\n"
+            "sys.stdout.write('ok\\n')\n",
+            encoding="utf-8",
+        )
+        fake_go_sh = bin_dir / "go"
+        fake_go_sh.write_text(
+            f"#!/bin/sh\nexec '{sys.executable}' '{fake_go_py}' \"$@\"\n",
+            encoding="utf-8",
+        )
+        fake_go_sh.chmod(0o755)
 
         stderr = io.StringIO()
-        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}), \
+        env_updates = {
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+            "PW_TEST_CHILD_PID_FILE": str(pid_file),
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        }
+        with patch.dict(os.environ, env_updates), \
              patch.object(fuzz_plan, "listed", return_value={"./plain": ["FuzzPlain"], "./tagged": ["FuzzTagged"]}), \
-             patch.object(fuzz_plan, "go", side_effect=fake_go), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             code = fuzz_plan.main(["run"])
 
         self.assertEqual(code, 128 + int(signal.SIGTERM))
-        self.assertEqual(len(child_pids), 1)
+        self.assertTrue(pid_file.is_file(), "real fuzz_plan.go() must have spawned the dummy child")
+        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child_pid, 0)
         # Strict artifact reader accepts the coherent committed snapshot from completed target 1.
         loaded = findings.load_artifact(self.findings_dir, PLAN)
         self.assertEqual(len(loaded), 1)
@@ -634,9 +635,14 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
         assert_caller_identity()
 
-        # 3. Failure path: rejected local bare remote push still leaves caller config untouched.
+        # 3. Failure path: rejected local bare remote push proves hook ran, leaves caller config
+        # untouched, and succeeds on retry once the rejecting hook is removed.
+        hook_marker = self.root / "pre-receive-ran.txt"
         hook = self.remote / "hooks" / "pre-receive"
-        hook.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        hook.write_text(
+            f"#!/usr/bin/env sh\nprintf 'hook-ran\\n' > '{hook_marker}'\nexit 1\n",
+            encoding="utf-8",
+        )
         hook.chmod(0o755)
         rel_fail = findings.finding_rel_path("./tagged", "FuzzTagged", "id-fail")
         art_fail = self.root / "art-id-fail"
@@ -646,8 +652,19 @@ class FindingsValidationAndFilingTests(GitFixtureMixin, unittest.TestCase):
         )
         with self.assertRaises(findings.FindingsError):
             findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO())
+        self.assertTrue(hook_marker.is_file(), "pre-receive hook must have executed")
+        self.assertEqual(hook_marker.read_text(encoding="utf-8"), "hook-ran\n")
         assert_caller_identity()
         self.assertEqual(findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH), tip)
+
+        hook.unlink()
+        self.assertEqual(
+            findings.file_findings(self.repo, art_fail, main_ref="origin/main", plan=PLAN, stream=io.StringIO()),
+            0,
+        )
+        assert_caller_identity()
+        retried_tip = findings._fetch_branch(self.repo, "origin", findings.DEFAULT_BRANCH)
+        self.assertNotEqual(retried_tip, tip)
 
     def test_fixture_strips_inherited_git_template_dir(self):
         with tempfile.TemporaryDirectory() as td:
@@ -832,6 +849,7 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
         (alt_seed / findings.sidecar_rel_path(rel)).write_text(json.dumps(entry) + "\n", encoding="utf-8")
         _git(alt_seed, "add", "--", rel, findings.sidecar_rel_path(rel))
         _git(alt_seed, "commit", "-m", "alt open finding")
+        alt_tip = _git(alt_seed, "rev-parse", "HEAD").strip()
         _git(alt_seed, "push", "origin", "HEAD:refs/heads/alt-findings")
         _git(self.repo, "remote", "add", "alt", str(alt_remote))
 
@@ -869,10 +887,26 @@ class FindingsGateAndClearTests(GitFixtureMixin, unittest.TestCase):
                     self.assertEqual(json.loads(explicit_receipt.read_text(encoding="utf-8"))["open_count"], 0)
                     self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
 
+                    alt_receipt = self.root / "alt-explicit-receipt.json"
                     self.assertEqual(
-                        findings.main(["check", "--repo", str(self.repo), "--remote", "alt", "--branch", "alt-findings"]),
+                        findings.main([
+                            "check",
+                            "--repo", str(self.repo),
+                            "--remote", "alt",
+                            "--branch", "alt-findings",
+                            "--receipt", str(alt_receipt),
+                        ]),
                         1,
                     )
+                    self.assertTrue(alt_receipt.is_file())
+                    alt_doc = json.loads(alt_receipt.read_text(encoding="utf-8"))
+                    self.assertEqual(alt_doc["branch"], "alt-findings")
+                    self.assertEqual(alt_doc["commit"], alt_tip)
+                    self.assertEqual(alt_doc["open_count"], 1)
+                    self.assertEqual(alt_doc["unresolved_count"], 1)
+                    self.assertEqual(alt_doc["unresolved"], [rel])
+                    self.assertEqual(sentinel_receipt.read_text(encoding="utf-8"), "caller-untouched\n")
+                    self.assertEqual(caller_summary.read_text(encoding="utf-8"), "caller-summary\n")
             finally:
                 iso.stop()
             # Parent environment is restored after isolation teardown.

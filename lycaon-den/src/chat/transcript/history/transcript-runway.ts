@@ -274,6 +274,7 @@ export type TranscriptRunwayBudget = {
     originPx: number,
     residentHeightPx: number,
   ) => void;
+  clearLanding: () => void;
   state: () => TranscriptRunwayState;
 };
 
@@ -389,9 +390,14 @@ export function createTranscriptRunwayBudget(
     }
   };
 
+  const clearLanding = (): void => {
+    landing = null;
+  };
+
   return {
     observe,
     prepareLanding,
+    clearLanding,
     state: () => state,
   };
 }

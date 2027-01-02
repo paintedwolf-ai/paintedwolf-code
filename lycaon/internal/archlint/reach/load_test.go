@@ -5,8 +5,10 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,4 +145,42 @@ func Helper() {}
 	if len(keys) != len(want) || keys[0] != want[0] || keys[1] != want[1] {
 		t.Fatalf("sources = %v, want %v", keys, want)
 	}
+}
+
+func TestRunTypeChecksBodiesOfUnimportedReportedPackages(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":           "module example.com/broken\n\ngo 1.23\n",
+		"cmd/app/main.go":  "package main\n\nfunc main() {}\n",
+		"orphan/orphan.go": "package orphan\n\nfunc Broken() int {\n\treturn unknownIdent\n}\n",
+	}
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o755))
+		testutil.FailErr(t, "write file", os.WriteFile(full, []byte(body), 0o600))
+	}
+
+	_, err := Run(Config{
+		Dir:      dir,
+		Patterns: []string{"./cmd/..."},
+		Scope:    []string{"./..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/broken/`),
+	})
+	if err == nil {
+		t.Fatal("reach.Run must fail on a type error inside an unimported reported package body")
+	}
+	if !strings.Contains(err.Error(), "unknownIdent") {
+		t.Fatalf("error = %v, want reference to unknownIdent", err)
+	}
+
+	// Unreported unimported packages are still skipped.
+	_, err = Run(Config{
+		Dir:      dir,
+		Patterns: []string{"./cmd/..."},
+		Scope:    []string{"./..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/broken/cmd/`),
+	})
+	testutil.FailErr(t, "reach.Run with unreported orphan failed", err)
 }

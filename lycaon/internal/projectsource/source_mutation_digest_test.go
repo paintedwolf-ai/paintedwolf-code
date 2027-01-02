@@ -112,7 +112,11 @@ func TestVerifyAndCreateBoundedDigest(t *testing.T) {
 	if err := verifySourceMutationApplied(context.Background(), createPlan, nil); !errors.Is(err, ErrSourceMutationDiverged) {
 		t.Fatalf("oversized create verify err = %v, want ErrSourceMutationDiverged", err)
 	}
-	if err := applySourceCreate(context.Background(), createPlan); !errors.Is(err, ErrSourceExists) {
+	identity, err := fspath.EntryIdentity(abs)
+	testutil.FailErr(t, "identify created file", err)
+	createPlan.DestinationIdentity = identity
+	createRow := &sourceMutationRow{Status: SourceMutationPrepared, Plan: *createPlan}
+	if err := applySourceCreate(context.Background(), nil, createRow); !errors.Is(err, ErrSourceExists) {
 		t.Fatalf("oversized idempotent create err = %v, want ErrSourceExists", err)
 	}
 	for _, n := range observedReads {
@@ -123,7 +127,7 @@ func TestVerifyAndCreateBoundedDigest(t *testing.T) {
 
 	// Idempotent create converges when file holds matching after-image.
 	testutil.FailErr(t, "restore matching create file", os.WriteFile(abs, after, 0o600))
-	testutil.FailErr(t, "idempotent create converge", applySourceCreate(context.Background(), createPlan))
+	testutil.FailErr(t, "idempotent create converge", applySourceCreate(context.Background(), nil, createRow))
 	testutil.FailErr(t, "verify matching create", verifySourceMutationApplied(context.Background(), createPlan, nil))
 }
 

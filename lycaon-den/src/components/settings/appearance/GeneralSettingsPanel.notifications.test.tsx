@@ -1,5 +1,6 @@
 import { stubClient } from "../../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GeneralSettingsPanel } from "./GeneralSettingsPanel.tsx";
 import {
@@ -160,5 +161,61 @@ describe("GeneralSettingsPanel notifications tab", () => {
     await waitFor(() =>
       expect(updateFileSummariesSettings).toHaveBeenCalledWith({ enabled: false }),
     );
+  });
+
+  it("ignores a late test notification outcome superseded by a newer click", async () => {
+    render(() => (
+      <GeneralSettingsPanel initialTab="notifications" version="0.0.0-test" />
+    ));
+    const button = await screen.findByTestId("notifications-send-test");
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+
+    let resolveFirst!: (outcome: "delivered" | "inhibited" | "skipped") => void;
+    ensurePermission.mockResolvedValue("granted");
+    sendTest
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce("delivered");
+
+    fireEvent.click(button);
+    await waitFor(() => expect(sendTest).toHaveBeenCalledTimes(1));
+    fireEvent.click(button);
+    await waitFor(() => expect(sendTest).toHaveBeenCalledTimes(2));
+
+    resolveFirst("inhibited");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.queryByTestId("notifications-inhibited")).toBeNull();
+  });
+
+  it("ignores a test notification outcome that arrives after the panel was closed and used again", async () => {
+    const outcomes: Array<(outcome: "delivered" | "inhibited" | "skipped") => void> = [];
+    ensurePermission.mockResolvedValue("granted");
+    sendTest.mockImplementation(() => new Promise((resolve) => { outcomes.push(resolve); }));
+    const open = async () => {
+      const view = render(() => (
+        <GeneralSettingsPanel initialTab="notifications" version="0.0.0-test" />
+      ));
+      const button = await screen.findByTestId("notifications-send-test");
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      const sent = outcomes.length;
+      fireEvent.click(button);
+      await waitFor(() => expect(outcomes).toHaveLength(sent + 1));
+      return view;
+    };
+    (await open()).unmount();
+    await open();
+
+    outcomes[1]!("inhibited");
+    await screen.findByTestId("notifications-inhibited");
+    outcomes[0]!("delivered");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+    expect(screen.getByTestId("notifications-inhibited")).toBeTruthy();
   });
 });

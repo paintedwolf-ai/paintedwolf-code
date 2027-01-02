@@ -22,39 +22,53 @@ func shapeMCPOutput(providerID, toolName, text string) (string, error) {
 	if previewCap <= 0 {
 		previewCap = 64 << 10
 	}
-	preview := text
-	if len(preview) > previewCap {
-		preview = preview[:previewCap]
-	}
-	value := map[string]any{
-		"truncated":      true,
-		"original_bytes": len(text),
-		"cap_bytes":      max,
-		"preview":        preview,
-	}
 	var parsed any
-	if err := json.Unmarshal([]byte(text), &parsed); err == nil {
-		value["json"] = true
-		// Keep a compact note rather than re-embedding the full tree.
-		value["note"] = "MCP CallTool result exceeded the host output-size cap; preview only."
-	} else {
-		value["json"] = false
-		value["note"] = "MCP CallTool result exceeded the host output-size cap; non-JSON preview only."
+	isJSON := json.Unmarshal([]byte(text), &parsed) == nil
+	note := "MCP CallTool result exceeded the host output-size cap; non-JSON preview only."
+	if isJSON {
+		note = "MCP CallTool result exceeded the host output-size cap; preview only."
 	}
-	out, err := safecmd.Shape(safecmd.ShapeInput{
-		Tool:      qualified,
-		Truncated: true,
-		Banner:    fmt.Sprintf("MCP result truncated at %d bytes (was %d).", max, len(text)),
-		Value:     value,
-	})
-	if err != nil {
-		// Preserve the output cap.
-		if len(text) > max {
-			return runeclamp.CutBytes(text, max) + runeclamp.TruncatedSuffix, nil
+	shapeWithPreview := func(limit int) (string, error) {
+		preview := runeclamp.CutBytes(text, limit)
+		return safecmd.Shape(safecmd.ShapeInput{
+			Tool:      qualified,
+			Truncated: true,
+			Banner:    fmt.Sprintf("MCP result truncated at %d bytes (was %d).", max, len(text)),
+			Value: map[string]any{
+				"truncated":      true,
+				"original_bytes": len(text),
+				"cap_bytes":      max,
+				"preview":        preview,
+				"json":           isJSON,
+				"note":           note,
+			},
+		})
+	}
+	out, err := shapeWithPreview(min(len(text), previewCap))
+	if err == nil && len(out) <= max {
+		return out, nil
+	}
+	if err == nil {
+		// Control characters and quotes expand under JSON encoding; binary-search
+		// the longest valid UTF-8 preview whose finished JSON stays within max.
+		lo, hi := 0, min(len(text), previewCap)
+		best := ""
+		for lo <= hi {
+			mid := lo + (hi-lo)/2
+			candidate, candErr := shapeWithPreview(mid)
+			if candErr == nil && len(candidate) <= max {
+				best = candidate
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
 		}
-		return text, nil
+		if best != "" {
+			return best, nil
+		}
 	}
-	return out, nil
+	// Preserve the output cap.
+	return runeclamp.FitBytesWithMarker(text, max, runeclamp.TruncatedSuffix), nil
 }
 
 // MCPServerCodePrefix namespaces a server-declared reject code.

@@ -11,6 +11,7 @@ import { bindRevealHighlightCleanup, paintRevealHighlight } from "./reveal-highl
 import { focusWithoutScroll } from "../../../platform/interaction/focus.ts";
 import type {
   TranscriptRevealAnchor,
+  TranscriptRevealResult,
   TranscriptRevealTarget,
 } from "./transcript-reveal-target.ts";
 import { transcriptToolTarget } from "../projection/activity-group-anchors.ts";
@@ -23,6 +24,10 @@ type PinnedRevealTool = {
 
 const [pinnedTool, setPinnedTool] = createSignal<PinnedRevealTool | null>(null);
 export const pinnedRevealTool = pinnedTool;
+
+const disclosureCall = new WeakMap<TranscriptViewportController, number>();
+const latestRevealCallBySession = new Map<string, number>();
+let nextRevealSeq = 0;
 
 const DEFAULT_TIMEOUT_MS = 6000;
 
@@ -169,91 +174,119 @@ export async function revealChicklet(
   container: ContainerSource,
   target: TranscriptRevealTarget,
   opts: { timeoutMs?: number; waitForMount?: boolean; isCurrent?: () => boolean } = {},
-): Promise<boolean> {
+): Promise<TranscriptRevealResult> {
   const anchor = target.anchor;
-  if (!anchor?.anchorId.trim()) return false;
+  if (!anchor?.anchorId.trim()) return "missing";
+  const callSeq = ++nextRevealSeq;
+  latestRevealCallBySession.set(target.sessionId, callSeq);
+  const isLatestCall = () => latestRevealCallBySession.get(target.sessionId) === callSeq;
+  const releaseCall = () => {
+    if (isLatestCall()) latestRevealCallBySession.delete(target.sessionId);
+  };
   const controller = opts.waitForMount
     ? await waitForRevealController(target.sessionId, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     : transcriptViewportForSession(target.sessionId);
-  if (!controller || opts.isCurrent?.() === false) return false;
-  const controllerStillTargetsSession = () =>
-    opts.isCurrent?.() !== false &&
-    controller.sessionId() === target.sessionId &&
-    transcriptViewportForSession(target.sessionId) === controller;
-
+  if (opts.isCurrent?.() === false || !isLatestCall()) {
+    releaseCall();
+    return "superseded";
+  }
+  if (!controller) {
+    releaseCall();
+    return "missing";
+  }
   const pinToken = anchor.chicklet === "tool"
     ? { sessionId: target.sessionId, toolCallId: anchor.anchorId.trim(), path: anchor.path }
     : null;
   if (pinToken) setPinnedTool(pinToken);
-  const clearPin = () => {
+  const release = () => {
     if (pinToken && pinnedTool() === pinToken) setPinnedTool(null);
+    if (disclosureCall.get(controller) === callSeq) {
+      disclosureCall.delete(controller);
+      // Closing a finished jump's cards must not cancel a later page load.
+      controller.setNavigationDisclosures([]);
+    }
   };
-
-  if (!(await controller.revealAnchor(anchor, { align: "start" }))) {
-    clearPin();
-    return false;
-  }
-  if (!controllerStillTargetsSession()) {
-    clearPin();
-    return false;
-  }
-  let element = await waitForRevealElement(
-    container,
-    anchor,
-    opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  );
-  if (!element || !controllerStillTargetsSession()) {
-    clearPin();
-    return false;
-  }
-
   const applyDisclosures = (el: HTMLElement) => {
     const keys = disclosureKeys(el);
+    disclosureCall.set(controller, callSeq);
     controller.setNavigationDisclosures(keys);
     if (anchor.persistExpansion) {
       for (const key of keys) controller.disclosures.setUserOpen(key, true);
     }
   };
-  applyDisclosures(element);
-  await nextPaint();
-  if (!controllerStillTargetsSession()) {
-    clearPin();
-    controller.clearNavigationDisclosures();
-    return false;
-  }
 
-  if (anchor.chicklet === "tool") {
-    const root = typeof container === "function" ? container() : container;
-    const inner = root ? revealElement(root, anchor) : null;
-    if (inner && inner !== element) {
-      element = inner;
-      applyDisclosures(element);
-      await nextPaint();
-      if (!controllerStillTargetsSession()) {
-        clearPin();
-        controller.clearNavigationDisclosures();
-        return false;
+  let keepHighlight = false;
+  try {
+    const pending = controller.revealAnchor(anchor, { align: "start" });
+    const sequence = controller.revealSequence();
+    const current = () =>
+      isLatestCall() && opts.isCurrent?.() !== false &&
+      controller.revealSequence() === sequence &&
+      controller.sessionId() === target.sessionId &&
+      transcriptViewportForSession(target.sessionId) === controller;
+    let result: TranscriptRevealResult;
+    try {
+      result = await pending;
+    } catch (error) {
+      if (!current()) return "superseded";
+      throw error;
+    }
+    if (!current()) return "superseded";
+    if (result !== "revealed") return result;
+
+    let element = await waitForRevealElement(container, anchor, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    if (!current()) return "superseded";
+    if (!element) return "missing";
+
+    const resolveLiveElement = (): HTMLElement | null => {
+      const root = typeof container === "function" ? container() : container;
+      if (!root) return null;
+      const live = revealElement(root, anchor);
+      return live && live.isConnected ? live : null;
+    };
+
+    applyDisclosures(element);
+    await nextPaint();
+    if (!current()) return "superseded";
+    if (!element.isConnected || anchor.chicklet === "tool") {
+      const live = resolveLiveElement();
+      if (live && live !== element) {
+        element = live;
+        applyDisclosures(element);
+        await nextPaint();
+        if (!current()) return "superseded";
+      } else if (!element.isConnected) {
+        const retried = await waitForRevealElement(
+          container,
+          anchor,
+          Math.min(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, 250),
+        );
+        if (!current()) return "superseded";
+        if (!retried || !retried.isConnected) return "missing";
+        element = retried;
+        applyDisclosures(element);
+        await nextPaint();
+        if (!current()) return "superseded";
       }
     }
-  }
+    if (!element.isConnected) return "missing";
 
-  flashRevealTarget(element);
-  const row = element.closest<HTMLElement>("[data-msg-id]") ?? element;
-  if (!highlightMatchInRow(controller, row, anchor.matchText)) {
-    controller.ensureVisible(element, { align: "start", smooth: true });
-    setTimeout(() => {
-      clearPin();
-      controller.clearNavigationDisclosures();
-    }, REVEAL_FLASH_MS);
-  } else {
-    bindRevealHighlightCleanup(() => {
-      clearPin();
-      controller.clearNavigationDisclosures();
-    });
+    flashRevealTarget(element);
+    const row = element.closest<HTMLElement>("[data-msg-id]") ?? element;
+    if (highlightMatchInRow(controller, row, anchor.matchText)) {
+      bindRevealHighlightCleanup(release);
+    } else {
+      controller.ensureVisible(element, { align: "start", smooth: true });
+      setTimeout(release, REVEAL_FLASH_MS);
+    }
+    keepHighlight = true;
+    if (!element.matches("button, a, input, select, textarea, [tabindex]")) {
+      element.tabIndex = -1;
+    }
+    focusWithoutScroll(element);
+    return "revealed";
+  } finally {
+    releaseCall();
+    if (!keepHighlight) release();
   }
-  if (!element.matches("button, a, input, select, textarea, [tabindex]")) {
-    element.tabIndex = -1;
-  }
-  focusWithoutScroll(element);
-  return true;
 }

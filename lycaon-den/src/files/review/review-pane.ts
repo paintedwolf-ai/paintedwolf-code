@@ -24,9 +24,8 @@ type PaneState = {
   seenLimit: number;
 };
 
-/** One page of the Seen list. The host caps a request at 100. */
+/** One page of the Seen list. The host caps each request at 100. */
 export const SEEN_PAGE = 25;
-const SEEN_MAX = 100;
 
 const byProject = new Map<string, PaneState>();
 
@@ -166,9 +165,7 @@ export function showMoreSeen(projectId: string): void {
   const id = projectId.trim();
   if (!id) return;
   const s = ensure(id);
-  const next = Math.min(s.seenLimit + SEEN_PAGE, SEEN_MAX);
-  if (next === s.seenLimit) return;
-  s.seenLimit = next;
+  s.seenLimit += SEEN_PAGE;
   notify(scopeListeners, id);
 }
 

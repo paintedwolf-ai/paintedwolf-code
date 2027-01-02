@@ -79,8 +79,9 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(summary["in_process_slots"], 6)
         self.assertEqual(summary["base_slots"], 34)
         self.assertEqual(summary["sidecar_d5_runs"], 84)
-        self.assertEqual(summary["in_process_d5_runs"], 18)
-        self.assertEqual(summary["d5_runs_total"], 102)
+        self.assertEqual(summary["in_process_d5_runs"], 0)
+        self.assertEqual(summary["in_process_state_checks"], 6)
+        self.assertEqual(summary["d5_runs_total"], 84)
 
         sidecar_catalog = {s.selector for s in ALL_GB07_SLOTS if s.lane == "sidecar"}
         inproc_catalog = {s.selector for s in ALL_GB07_SLOTS if s.lane == "in_process"}
@@ -88,7 +89,7 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(set(INPROCESS_SLOTS), inproc_catalog)
         self.assertEqual(set(GB07_EXECUTION_SPECS_BY_SELECTOR.keys()) | set(INPROCESS_SLOTS), set(SLOTS_BY_SELECTOR.keys()))
 
-        # Verify test-only Go overlays exist, pass Decision 010 validation, and reference all 6 in-process slots + 3 D5 wordings
+        # Verify test-only Go overlays exist, pass Decision 010 validation, and reference all 6 in-process slots as state checks
         grounding_dir = pathlib.Path(__file__).resolve().parents[2]
         combined_go_src = ""
         replacements: dict[str, str] = {}
@@ -101,8 +102,6 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertEqual(len(validated), len(INPROCESS_OVERLAYS))
         for sel in INPROCESS_SLOTS:
             self.assertIn(sel, combined_go_src)
-        for w in WORDING_VARIANTS:
-            self.assertIn(f'"{w}"', combined_go_src)
 
     def test_full_runner_sharding_partitions_84_sidecar_runs_disjointly(self) -> None:
         all_runs = select_gb07_runs()
@@ -512,6 +511,63 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
             self.assertEqual(hit_del_snap["source"], "source_snapshot_heads")
             self.assertEqual(hit_del_snap["snapshot_id"], "snap-3")
             conn.close()
+
+    def test_selection_rejects_duplicates_and_normalizes_empty_families_once(self) -> None:
+        with self.assertRaises(ValueError):
+            select_gb07_runs(families=("G01", "G01"))
+        with self.assertRaises(ValueError):
+            select_gb07_runs(wordings=("W1", "W1"))
+        args = parse_and_validate_args(
+            ["--product-root", "/tmp", "--out-dir", "/tmp/gb07-out", "--dry-run", "--families", ""]
+        )
+        self.assertIn("G04", args.parsed_families)
+
+    def test_main_exits_nonzero_on_zero_slots_or_missing_passed(self) -> None:
+        from unittest import mock
+        from grounding.suites.gb07_freshness_gates import full_runner as gb07_runner
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = [
+                "--engine-bin", "/bin/true",
+                "--product-root", td,
+                "--out-dir", td,
+                "--sidecar-only",
+                "--families", "G01",
+            ]
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 0,
+                    "passed_count": 0,
+                    "divergence_count": 0,
+                    "wording_invariance_failures": 0,
+                    "passed": True,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 1)
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 3,
+                    "passed_count": 3,
+                    "divergence_count": 0,
+                    "wording_invariance_failures": 0,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 0)
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 3,
+                    "passed_count": 2,
+                    "divergence_count": 1,
+                    "wording_invariance_failures": 0,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 1)
 
 
 if __name__ == "__main__":

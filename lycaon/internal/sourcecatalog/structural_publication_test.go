@@ -187,7 +187,7 @@ func TestForegroundPublicationCompletesWhileBulkCoverageWaits(t *testing.T) {
 	}
 	bulkDone := make(chan error, 1)
 	go func() { bulkDone <- store.publishStructure(t.Context(), bulk, pin.Generation) }()
-	<-coverageStarted
+	testutil.AwaitClosed(t, "bulk coverage did not start", coverageStarted)
 	writeIndexFile(t, root.Path, "foreground/new.txt", "source")
 	store.fenceObservationSubtree("foreground")
 	foreground, err := catalog.Directories.ObserveDirectory(t.Context(), "p", root, "foreground", DirectoryRead{})
@@ -196,7 +196,7 @@ func TestForegroundPublicationCompletesWhileBulkCoverageWaits(t *testing.T) {
 		t.Fatalf("foreground observation = %+v", foreground)
 	}
 	close(coverageRelease)
-	testutil.FailErr(t, "publish bulk after foreground", <-bulkDone)
+	testutil.FailErr(t, "publish bulk after foreground", testutil.Receive(t, "bulk publication did not finish", bulkDone))
 	navigation, err := catalog.Directories.OpenNavigation(t.Context(), "p", root)
 	testutil.FailErr(t, "open merged navigation", err)
 	defer func() { _ = navigation.Close() }()

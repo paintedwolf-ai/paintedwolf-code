@@ -8,6 +8,7 @@ import noShowAccessorPropLeak from "./rules/no-show-accessor-prop-leak.js";
 import noRedeclaredVocabGroups from "./rules/no-redeclared-vocab-groups.js";
 import noVocabLiteralComparisons from "./rules/no-vocab-literal-comparisons.js";
 import requireExhaustiveVocabDefaults from "./rules/require-exhaustive-vocab-defaults.js";
+import noUnscopedRealTimeInTests from "./rules/no-unscoped-real-time-in-tests.js";
 import invariants from "./rules/invariants.js";
 
 export default {
@@ -22,6 +23,7 @@ export default {
     "no-redeclared-vocab-groups": noRedeclaredVocabGroups,
     "no-vocab-literal-comparisons": noVocabLiteralComparisons,
     "require-exhaustive-vocab-defaults": requireExhaustiveVocabDefaults,
+    "no-unscoped-real-time-in-tests": noUnscopedRealTimeInTests,
     invariants,
   },
 };

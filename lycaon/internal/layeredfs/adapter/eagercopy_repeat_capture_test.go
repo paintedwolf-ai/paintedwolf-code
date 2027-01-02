@@ -305,7 +305,7 @@ func TestEagerCopyRepeatCaptureSymlinksAndXattrErrorPropagation(t *testing.T) {
 	}
 	_ = rel2()
 
-	// Capture #3: delete new-link and verifyreadPathXattrs error propagation preserves existing xattrs in Core.
+	// Capture #3: delete new-link and verify readPathXattrs error propagation preserves existing xattrs in Core.
 	if err := os.Remove(newLinkPath); err != nil {
 		testutil.FailErr(t, "os.Remove failed", err)
 	}
@@ -313,8 +313,14 @@ func TestEagerCopyRepeatCaptureSymlinksAndXattrErrorPropagation(t *testing.T) {
 	if err := view.Core.SetXattr(qpA, "user.keep", []byte("preserved"), true); err != nil {
 		testutil.FailErr(t, "view.Core.SetXattr failed", err)
 	}
+	// Change a.txt's mode in the work copy so stat_manifest cannot skip it as unchanged.
+	if err := os.Chmod(filepath.Join(view.PrimaryWorkPath, "a.txt"), 0o600); err != nil {
+		testutil.FailErr(t, "os.Chmod a.txt failed", err)
+	}
+	hookHit := false
 	readPathXattrsHook = func(p string) error {
 		if strings.HasSuffix(p, "a.txt") {
+			hookHit = true
 			return syscall.EIO
 		}
 		return nil
@@ -323,6 +329,9 @@ func TestEagerCopyRepeatCaptureSymlinksAndXattrErrorPropagation(t *testing.T) {
 
 	if _, _, err := adp.CheckpointBarrier(ctx, view.ViewID); !errors.Is(err, syscall.EIO) {
 		t.Fatalf("expected CheckpointBarrier to propagate readPathXattrs EIO error, got %v", err)
+	}
+	if !hookHit {
+		t.Fatalf("expected readPathXattrsHook to be invoked for modified a.txt")
 	}
 	gotAttr, err := view.Core.GetXattr(qpA, "user.keep", true)
 	if err != nil || string(gotAttr) != "preserved" {

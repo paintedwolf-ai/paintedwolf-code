@@ -26,8 +26,15 @@ type KeyboardPorts = {
   clearViewport(): void;
   scrollToDisplayIndex(index: number, align?: "nearest" | "start", complete?: () => void): boolean;
   reportTreeError(error: unknown): void;
+  collapseFolder(rootId: string, path: string, workspaceKey?: string): void;
   openRowMenuAt(anchor: ContextMenuAnchor, target: FilesContextTarget): void;
 };
+/** A row that scrolled out of the page leaves focus on the body without the person moving it. */
+function focusLeft(origin: Element | null): boolean {
+  const active = document.activeElement;
+  return active !== origin && (active !== document.body || origin?.isConnected === true);
+}
+
 export function createFilesTreeKeyboard(ports: KeyboardPorts) {
   let focusNavigation: AbortController | undefined;
   onCleanup(() => focusNavigation?.abort());
@@ -46,6 +53,11 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
     ports.cancelScrollbarNavigation();
     const abort = new AbortController(); focusNavigation = abort;
     const navigation = ports.advanceNavigation();
+    const origin = document.activeElement;
+    // Focus that moves within the tree still belongs to this navigation.
+    const leftTree = () => focusLeft(origin) && !nav.contains(document.activeElement);
+    const superseded = () => abort.signal.aborted || navigation !== ports.navigationGeneration() ||
+      view !== ports.sourceView() || nav !== ports.navElement() || !ports.surfaceLive() || leftTree();
     ports.setNavigatingViewport(true);
     ports.cancelRebase();
     ports.clearViewport();
@@ -60,7 +72,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       const at = ports.displayModel().sourceIndex(displayIndex);
       await view.range(at, at + 1, abort.signal);
     }
-    if (abort.signal.aborted || navigation !== ports.navigationGeneration() || view !== ports.sourceView() || nav !== ports.navElement() || !ports.surfaceLive()) return;
+    if (superseded()) return;
     row = ports.displayModel().rowAt(displayIndex);
     if (row?.kind !== "entry") {
       displayIndex = ports.displayModel().nextEntryIndex(displayIndex, displayIndex === ports.displayModel().length - 1 ? -1 : 1);
@@ -81,7 +93,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
     if (missing) {
       // Destination context uses the displayed coordinates.
       await view.range(model.sourceIndex(first), model.sourceIndex(last), abort.signal);
-      if (abort.signal.aborted || navigation !== ports.navigationGeneration() || view !== ports.sourceView() || nav !== ports.navElement() || !ports.surfaceLive()) return;
+      if (superseded()) return;
       displayIndex = ports.displayModel().indexOfEntry(entry.rootId, entry.path, undefined, entry.workspaceKey);
       if (displayIndex < 0) return;
     }
@@ -89,6 +101,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       ? ".den-files-tree__label--workspace"
       : row.entry.isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
     const focus = () => queueMicrotask(() => {
+      if (leftTree()) return;
       const button = [...nav.querySelectorAll<HTMLButtonElement>(selector)].find(
         (candidate) =>
           candidate.dataset.root === entry.rootId &&
@@ -218,7 +231,13 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       case "ArrowLeft":
         e.preventDefault();
         if (isDir && expanded) {
-          target.click();
+          if (target.getAttribute("aria-disabled") === "true") break;
+          ports.advanceNavigation();
+          ports.collapseFolder(rootId, path, workspaceKey);
+          // A pinned row goes away with its open folder; its own row keeps the focus.
+          if (target.closest(".den-files-tree__row--sticky")) {
+            void focusEntryByDisplayIndex(model.indexOfEntry(rootId, path, undefined, workspaceKey)).catch(ports.reportTreeError);
+          }
           break;
         }
         if (rootId) {
@@ -230,9 +249,12 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
           if (view) {
             const navigation = ports.advanceNavigation();
             void view.locate(parentAddr).then(index => {
-              if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive() || index < 0) return;
+              if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive() || index < 0 || focusLeft(target)) return;
               return focusEntryByDisplayIndex(ports.displayModel().displayIndex(index));
-            }).catch(ports.reportTreeError);
+            }).catch((err) => {
+              if (navigation !== ports.navigationGeneration() || view !== ports.sourceView() || !ports.surfaceLive()) return;
+              ports.reportTreeError(err);
+            });
           }
         }
         break;

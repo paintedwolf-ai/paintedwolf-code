@@ -54,6 +54,10 @@ func buildBaseObservationLocked(
 	if layer == "" {
 		layer = layeredfs.LayerTrunk
 	}
+	watchEpoch := watchEpochLocked(t, qpath.RootID)
+	if ev.HasWatchEpoch || (ev.WatchEpochBootID != "" && ev.WatchEpochValue != 0) {
+		watchEpoch = WatchEpoch{BootID: ev.WatchEpochBootID, Value: ev.WatchEpochValue}
+	}
 	obs := SourceObservation{
 		ObservationID:    obsID,
 		Path:             qpath,
@@ -66,6 +70,7 @@ func buildBaseObservationLocked(
 		ModTimeNS:        ev.ModTimeNS,
 		Ino:              ev.Ino,
 		SourceGeneration: rootGenLocked(t, qpath.RootID),
+		WatchEpoch:       watchEpoch,
 	}
 	if layer == layeredfs.LayerTrunk {
 		enrichTrunkObservationLocked(t, &obs)
@@ -73,9 +78,12 @@ func buildBaseObservationLocked(
 	if obs.Kind == layeredfs.ObserveRead && obs.SHA256 == "" {
 		obs.Uncertain = true
 	}
-	if reasons := t.coherence.overflowByRoot[qpath.RootID]; len(reasons) > 0 && layer == layeredfs.LayerTrunk {
-		obs.Uncertain = true
-		obs.Provenance = ProvenanceUncertainOverflow
+	if layer == layeredfs.LayerTrunk && !isPrivateOrRetainedPathLocked(t, qpath) {
+		if openEp := t.coherence.openingEpochByRoot[qpath.RootID]; openEp.Valid() && obs.WatchEpoch.Before(openEp) {
+			obs.Uncertain = true
+			obs.Provenance = ProvenanceUncertainOverflow
+			t.coherence.staleObsIDs[obs.ObservationID] = StaleReasonWatcherOverflowUncertain
+		}
 	}
 	if layer == layeredfs.LayerTrunk {
 		hasDigest := obs.Kind != layeredfs.ObserveRead || obs.SHA256 != ""

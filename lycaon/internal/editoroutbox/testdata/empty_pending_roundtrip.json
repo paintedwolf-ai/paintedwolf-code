@@ -1,0 +1,28 @@
+{
+  "header": {
+    "format": 1,
+    "address": {
+      "documentId": "document",
+      "fileId": "file",
+      "path": "a.txt",
+      "projectId": "project",
+      "rootId": "root"
+    },
+    "updatedAt": 0,
+    "synchronized": true,
+    "log": "records-2.log",
+    "logBytes": 226,
+    "frames": [
+      {
+        "name": "33ba91428c4148de3e39fc3647f07cc42930b39f2658ce5769d25f3a9c844ab3",
+        "kind": "checkpoint",
+        "offset": 0,
+        "length": 226,
+        "sha256": "dab5d1de52ce267f4cf6e738f6b9a1e7ae5f1f00ef071b3332c0e75d683f7511",
+        "pending": [],
+        "synchronized": true
+      }
+    ]
+  },
+  "logLine": "{\"clientId\":\"window\",\"documentId\":\"document\",\"fileId\":\"file\",\"kind\":\"checkpoint\",\"operationId\":\"operation\",\"path\":\"a.txt\",\"pendingOperations\":[\"op-1\"],\"projectId\":\"project\",\"rootId\":\"root\",\"synchronized\":false,\"text\":\"draft\"}\n"
+}

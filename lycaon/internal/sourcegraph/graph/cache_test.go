@@ -347,26 +347,21 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 	}
 }
 
-type refusedParser struct{ calls atomic.Int64 }
-
-func (*refusedParser) Version() string { return "failed" }
-func (p *refusedParser) Parse(context.Context, File, []byte) (Syntax, error) {
-	p.calls.Add(1)
-	return Syntax{}, ErrSyntax
-}
-
 // Failed parses are charged only while they run. However many fail, each
 // file is attempted once per source and reported with its own failure; no
 // file is left out for a project-wide total.
 func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
 	const failed = 64
-	files := map[string]string{"a.py": strings.Repeat(" ", MaxFileBytes+1)}
+	files := map[string]string{
+		"a.py":      strings.Repeat(" ", MaxFileBytes+1),
+		"z_good.py": "def ok():\n    return 1\n",
+	}
 	for i := range failed {
-		files[fmt.Sprintf("bad%d.py", i)] = "!"
+		files[fmt.Sprintf("bad%02d.py", i)] = "!"
 	}
 	budget := &heldBudget{}
 	cache := NewCacheWithBudget(budget)
-	p := &refusedParser{}
+	p := &refusedUnlessGoodParser{}
 	src := NewSourceWithBudget(cache, fixture(files), p, cache.memory.external)
 	for range 2 {
 		snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
@@ -377,8 +372,11 @@ func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
 		for _, row := range snap.Tables["diagnostics"] {
 			gaps[row[0]]++
 		}
-		if len(gaps) != 2 || gaps["oversized"] != 1 || gaps["parse_error"] != failed || p.calls.Load() != failed {
+		if len(gaps) != 2 || gaps["oversized"] != 1 || gaps["parse_error"] != failed || p.calls.Load() != failed+1 {
 			t.Fatalf("attempts=%d gaps=%v", p.calls.Load(), gaps)
+		}
+		if budget.bytes.Load() == 0 {
+			t.Fatal("good file z_good.py was not retained in cache budget")
 		}
 	}
 	src.Close()
@@ -386,6 +384,20 @@ func TestFailedParsesLeaveLaterFilesToTheBudget(t *testing.T) {
 	if budget.bytes.Load() != 0 {
 		t.Fatalf("retained after refusal: %d", budget.bytes.Load())
 	}
+}
+
+type refusedUnlessGoodParser struct {
+	calls atomic.Int64
+}
+
+func (*refusedUnlessGoodParser) Version() string { return "failed-with-good" }
+
+func (p *refusedUnlessGoodParser) Parse(_ context.Context, f File, b []byte) (Syntax, error) {
+	p.calls.Add(1)
+	if f.Path == "z_good.py" {
+		return Syntax{Nodes: []Node{{Kind: "module", Line: 1, Column: 1, End: len(b), Parent: -1}}}, nil
+	}
+	return Syntax{}, ErrSyntax
 }
 
 type retiringParser struct {

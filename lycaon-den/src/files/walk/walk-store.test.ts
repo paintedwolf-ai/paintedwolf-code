@@ -197,12 +197,16 @@ describe("entering and leaving", () => {
     expect(s.walk.steps).toHaveLength(2);
     expect(s.at).toBe(1);
     expect(effectIdOf(currentWalkStep(PID))).toBe("c2");
+    expect(s.notice).toBeNull();
   });
 
   it("explains a selected Git-only file without inventing a timeline step", async () => {
     await enterWalk(PID, fakeClient(), SID, { rootId: "r1", path: "unobserved.ts" });
-    expect(walkState(PID).walk.steps).toHaveLength(2);
-    expect(walkState(PID).walk.steps.some((step) => step.key.includes("unobserved"))).toBe(false);
+    const s = walkState(PID);
+    expect(s.walk.steps).toHaveLength(2);
+    expect(s.walk.steps.some((step) => step.key.includes("unobserved"))).toBe(false);
+    expect(typeof s.notice).toBe("string");
+    expect(s.notice!.trim().length).toBeGreaterThan(0);
   });
 
   it("honors a selected file from an earlier turn", async () => {
@@ -1185,6 +1189,54 @@ describe("git steps in the walk", () => {
     expect(walkState(PID).comparison).toBeNull();
   });
 
+  it("settles onto a regrouped outside step without error when the superseded comparison fails", async () => {
+    const outside = (id: string, path: string, ordinal: number) =>
+      effect(id, path, ordinal, {
+        origin: "external", cause: "filesystem_reconcile", session_id: undefined, turn: 0,
+      });
+    const pages = [
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })]), file("gen/x.ts", [outside("o1", "gen/x.ts", 2)])] },
+      { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })]), file("gen/x.ts", [outside("o1", "gen/x.ts", 2)]), file("gen/y.ts", [outside("o2", "gen/y.ts", 3)])] },
+    ];
+    let page = 0;
+    let rejectComparison!: (reason: Error) => void;
+    let comparisonPromise!: Promise<unknown>;
+    const readComparison = vi.fn((_project: string, _selector: unknown) => {
+      if (readComparison.mock.calls.length === 1) {
+        return Promise.resolve({ path: "a.ts", before: "", after: "a" });
+      }
+      comparisonPromise = new Promise((_resolve, reject) => {
+        rejectComparison = reject;
+      });
+      return comparisonPromise;
+    });
+    const client = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => ({
+        ...pages[page]!, git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+      })),
+      readComparison: readComparison as never,
+    });
+
+    await enterWalk(PID, client, SID);
+    setWalkAt(PID, 1);
+    expect(walkState(PID).targetAt).toBe(1);
+
+    page = 1;
+    await refreshWalk(PID);
+    expect(walkState(PID).walk.steps[1]?.key).toBe("outside:o1");
+
+    rejectComparison(new Error("old effect comparison unavailable"));
+    await Promise.allSettled([comparisonPromise]);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(walkState(PID).status).toBe("ready");
+    expect(walkState(PID).at).toBe(1);
+    expect(walkState(PID).targetAt).toBe(1);
+    expect(currentWalkStep(PID)?.key).toBe("outside:o1");
+    expect(walkState(PID).comparison).toBeNull();
+    expect(noticeRows()).toEqual([]);
+  });
+
   it("retains unseen steps when walkToLatest fails and preserves mid-flight arrivals when it succeeds", async () => {
     const pages = [
       { files: [file("a.ts", [effect("c1", "a.ts", 1, { tool_call_id: "t1" })])] },
@@ -1292,16 +1344,23 @@ describe("git steps in the walk", () => {
     });
 
     // Scenario 1: A's pending walkToLatest comparison resolves AFTER B's refresh swap.
+    const waitForSelectionSettlement = async (pending: Promise<unknown>) => {
+      await Promise.allSettled([pending]);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    };
+
     let resolveASuccess!: (value: { path: string; before: string; after: string }) => void;
+    let pendingASuccess!: Promise<unknown>;
     let callsA1 = 0;
     const clientA1 = fakeClient({
       listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
       readComparison: vi.fn(() => {
         callsA1 += 1;
         if (callsA1 === 1) return Promise.resolve({ path: "a.ts", before: "", after: "A-c1" });
-        return new Promise((resolve) => {
+        pendingASuccess = new Promise((resolve) => {
           resolveASuccess = resolve;
         });
+        return pendingASuccess;
       }) as never,
     });
     const clientB1 = fakeClient({
@@ -1331,8 +1390,7 @@ describe("git steps in the walk", () => {
 
     // Late success from A must NOT overwrite B's comparison, move at, or clear B's unseen keys.
     resolveASuccess({ path: "a.ts", before: "", after: "stale-A-c2" });
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitForSelectionSettlement(pendingASuccess);
     expect(walkState(PID).at).toBe(0);
     expect(walkState(PID).targetAt).toBe(0);
     expect(walkState(PID).comparison?.after).toBe("B-c1");
@@ -1341,15 +1399,17 @@ describe("git steps in the walk", () => {
     // Scenario 2: A's pending selection rejects AFTER B's refresh swap.
     resetWalkForTests();
     let rejectAFail!: (reason: Error) => void;
+    let pendingAFail!: Promise<unknown>;
     let callsA2 = 0;
     const clientA2 = fakeClient({
       listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
       readComparison: vi.fn(() => {
         callsA2 += 1;
         if (callsA2 === 1) return Promise.resolve({ path: "a.ts", before: "", after: "A-c1" });
-        return new Promise((_resolve, reject) => {
+        pendingAFail = new Promise((_resolve, reject) => {
           rejectAFail = reject;
         });
+        return pendingAFail;
       }) as never,
     });
     const clientB2 = fakeClient({
@@ -1365,11 +1425,140 @@ describe("git steps in the walk", () => {
 
     // Late rejection from A must NOT report a surface failure or flip B to error.
     rejectAFail(new Error("stale client A failure"));
-    await Promise.resolve();
-    await Promise.resolve();
+    await waitForSelectionSettlement(pendingAFail);
     expect(walkState(PID).status).toBe("ready");
     expect(walkState(PID).comparison?.after).toBe("B-c1-fresh");
     expect(noticeRows()).toEqual([]);
+
+    // Control: without a client swap, the same wait helper observes the selection error callback.
+    resetWalkForTests();
+    let rejectControl!: (reason: Error) => void;
+    let pendingControl!: Promise<unknown>;
+    let controlCalls = 0;
+    const controlClient = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn(() => {
+        controlCalls += 1;
+        if (controlCalls === 1) return Promise.resolve({ path: "a.ts", before: "", after: "A-c1" });
+        pendingControl = new Promise((_resolve, reject) => {
+          rejectControl = reject;
+        });
+        return pendingControl;
+      }) as never,
+    });
+
+    await enterWalk(PID, controlClient, SID);
+    setWalkAt(PID, 1);
+    rejectControl(new Error("active selection failure"));
+    await waitForSelectionSettlement(pendingControl);
+    expect(walkState(PID).status).toBe("error");
+    expect(noticeRows().map((n) => n.code)).toContain("walk_step_unavailable");
+  });
+
+  it("applies the refreshed list to a newer selection made while a reconnect refresh loads the old step", async () => {
+    const walkTwoSteps = () => ({
+      files: [
+        file("a.ts", [
+          effect("c1", "a.ts", 1, { tool_call_id: "t1" }),
+          effect("c2", "a.ts", 2, { tool_call_id: "t2" }),
+        ]),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+    const walkThreeSteps = () => ({
+      files: [
+        file("a.ts", [
+          effect("c1", "a.ts", 1, { tool_call_id: "t1" }),
+          effect("c2", "a.ts", 2, { tool_call_id: "t2" }),
+          effect("c3", "a.ts", 3, { tool_call_id: "t3" }),
+        ]),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+
+    const clientA = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn(async () => ({ path: "a.ts", before: "", after: "A-c1" })) as never,
+    });
+    let resolveB1!: (value: { path: string; before: string; after: string }) => void;
+    const clientB = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkThreeSteps()) as never,
+      readComparison: vi.fn((_project: string, target: { effectId: string }) => {
+        if (target.effectId === "c1") {
+          return new Promise((resolve) => {
+            resolveB1 = resolve;
+          });
+        }
+        return Promise.resolve({ path: "a.ts", before: "", after: `B-${target.effectId}` });
+      }) as never,
+    });
+
+    await enterWalk(PID, clientA, SID);
+    const reconnect = refreshWalk(PID, clientB);
+    await vi.waitFor(() => expect(resolveB1).toBeTypeOf("function"));
+
+    // User selects step 1 (c2) while reconnect is still awaiting c1's comparison; c2 finishes first.
+    setWalkAt(PID, 1);
+    await vi.waitFor(() => expect(walkState(PID).at).toBe(1));
+    expect(walkState(PID).comparison?.after).toBe("B-c2");
+
+    // Reconnect's old c1 comparison now finishes: must keep user on c2 and apply the refreshed 3-step list.
+    resolveB1({ path: "a.ts", before: "", after: "B-c1" });
+    await reconnect;
+
+    expect(walkState(PID).walk.steps.map(stepEffectId)).toEqual(["c1", "c2", "c3"]);
+    expect(walkState(PID).at).toBe(1);
+    expect(walkState(PID).targetAt).toBe(1);
+    expect(walkState(PID).comparison?.after).toBe("B-c2");
+    expect(walkState(PID).unseenStepKeys).toEqual(["c3"]);
+  });
+
+  it("completes a reconnect refresh with comparison and updated list when the user reselects the current step during the wait", async () => {
+    const walkTwoSteps = () => ({
+      files: [
+        file("a.ts", [
+          effect("c1", "a.ts", 1, { tool_call_id: "t1" }),
+          effect("c2", "a.ts", 2, { tool_call_id: "t2" }),
+        ]),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+    const walkThreeSteps = () => ({
+      files: [
+        file("a.ts", [
+          effect("c1", "a.ts", 1, { tool_call_id: "t1" }),
+          effect("c2", "a.ts", 2, { tool_call_id: "t2" }),
+          effect("c3", "a.ts", 3, { tool_call_id: "t3" }),
+        ]),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+
+    const clientA = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkTwoSteps()) as never,
+      readComparison: vi.fn(async () => ({ path: "a.ts", before: "", after: "A-c1" })) as never,
+    });
+    let resolveB1!: (value: { path: string; before: string; after: string }) => void;
+    const clientB = fakeClient({
+      listProjectSourceWalk: vi.fn(async () => walkThreeSteps()) as never,
+      readComparison: vi.fn(() => new Promise((resolve) => {
+        resolveB1 = resolve;
+      })) as never,
+    });
+
+    await enterWalk(PID, clientA, SID);
+    const reconnect = refreshWalk(PID, clientB);
+    await vi.waitFor(() => expect(resolveB1).toBeTypeOf("function"));
+
+    // Clicking the current step while reconnect loads c1's comparison must not cancel the refresh.
+    setWalkAt(PID, 0);
+    resolveB1({ path: "a.ts", before: "", after: "B-c1" });
+    await reconnect;
+
+    expect(walkState(PID).walk.steps.map(stepEffectId)).toEqual(["c1", "c2", "c3"]);
+    expect(walkState(PID).at).toBe(0);
+    expect(walkState(PID).comparison?.after).toBe("B-c1");
+    expect(walkState(PID).unseenStepKeys).toEqual(["c3"]);
   });
   it("drops client-A comparison and pending target when first client-B refresh fails at loadWalk or loadStepComparison, then loads B on retry", async () => {
     const walkTwoSteps = () => ({
@@ -1442,5 +1631,77 @@ describe("git steps in the walk", () => {
 
     await refreshWalk(PID, clientB2);
     expect(walkState(PID).comparison?.after).toBe("B2-c1");
+  });
+
+  it("commits the refreshed walk list when the old step's comparison fails before the newly selected step settles", async () => {
+    resetWalkForTests();
+    const walkSteps = (count: number) => ({
+      files: [
+        file("a.ts", Array.from({ length: count }, (_, idx) =>
+          effect(`c${idx + 1}`, "a.ts", idx + 1, { tool_call_id: `t${idx + 1}` }),
+        )),
+      ],
+      git_changes: [], commands: [], turns: [], commit_available: false, next_cursor: undefined,
+    });
+
+    let rejectOldRefreshComp!: (err: Error) => void;
+    let resolveNewStepComp!: (value: unknown) => void;
+    let c1Calls = 0;
+    const client = fakeClient({
+      listProjectSourceWalk: vi.fn()
+        .mockResolvedValueOnce(walkSteps(2))
+        .mockResolvedValueOnce(walkSteps(3)) as never,
+      readComparison: vi.fn((_project: string, sel: { effectId?: string }) => {
+        if (sel.effectId === "c1") {
+          c1Calls++;
+          if (c1Calls === 1) {
+            return Promise.resolve({
+              in_range: true,
+              before: { state: "absent", size_bytes: 0, availability: "absent", content: "" },
+              after: { state: "content", size_bytes: 2, availability: "available", content: "c1" },
+              location_changed: false,
+            });
+          }
+          return new Promise((_resolve, reject) => {
+            rejectOldRefreshComp = reject;
+          });
+        }
+        return new Promise((resolve) => {
+          resolveNewStepComp = resolve;
+        });
+      }) as never,
+    });
+
+    await enterWalk(PID, client, SID);
+    expect(walkState(PID).at).toBe(0);
+    expect(walkState(PID).walk.steps).toHaveLength(2);
+
+    // Start refresh with a swapped client instance so it reloads c1's comparison.
+    const refreshClient = fakeClient({
+      listProjectSourceWalk: vi.fn().mockResolvedValueOnce(walkSteps(3)) as never,
+      readComparison: client.readComparison as never,
+    });
+    const refreshPromise = refreshWalk(PID, refreshClient);
+    await vi.waitFor(() => expect(c1Calls).toBe(2));
+
+    // User selects step 1 (c2) whose comparison is still pending, so at is still 0 while targetAt is 1.
+    setWalkAt(PID, 1);
+    expect(walkState(PID).at).toBe(0);
+    expect(walkState(PID).targetAt).toBe(1);
+
+    // The old step's comparison fails during refresh; the refreshed 3-step walk must still commit.
+    rejectOldRefreshComp(new Error("old step comparison failed"));
+    const afterRefresh = await refreshPromise;
+    expect(afterRefresh.status).toBe("ready");
+    expect(afterRefresh.walk.steps).toHaveLength(3);
+
+    // Finish the newly chosen step cleanly.
+    resolveNewStepComp({
+      in_range: true,
+      before: { state: "content", size_bytes: 2, availability: "available", content: "c1" },
+      after: { state: "content", size_bytes: 2, availability: "available", content: "c2" },
+      location_changed: false,
+    });
+    await vi.waitFor(() => expect(walkState(PID).at).toBe(1));
   });
 });

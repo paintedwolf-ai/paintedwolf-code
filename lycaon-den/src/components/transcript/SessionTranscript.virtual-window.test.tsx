@@ -152,15 +152,34 @@ describe("SessionTranscript virtual window", () => {
       <SessionTranscript layout="chat" sessionId="s-swap" messages={messages()} />
     ));
 
-    // Replace a row without changing the list length.
-    setMessages((prev) => prev.map((m, i) => (i === 10 ? mk("m-swapped", 10) : m)));
+    const beforeRows = [
+      ...container.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]"),
+    ];
+    expect(beforeRows.length).toBeGreaterThanOrEqual(3);
+    const beforeIds = beforeRows.map((row) => row.dataset.msgId ?? "");
+    const targetSlot = Math.min(Math.floor(beforeRows.length / 2), beforeRows.length - 2);
+    const targetId = beforeIds[targetSlot]!;
+    const targetIndex = messages().findIndex((m) => m.id === targetId);
+    expect(targetIndex).toBeGreaterThan(0);
+    const beforeNeighborEl = beforeRows[targetSlot - 1]!;
+    const afterNeighborEl = beforeRows[targetSlot + 1]!;
+
+    // Replace a mounted interior row without changing the list length.
+    setMessages((prev) =>
+      prev.map((m, i) => (i === targetIndex ? mk("m-swapped", targetIndex) : m)),
+    );
     await Promise.resolve();
 
     const rows = [
       ...container.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]"),
     ];
-    expect(rows.length).toBeGreaterThan(0);
-    const ids = rows.map((row) => row.dataset.msgId);
+    const ids = rows.map((row) => row.dataset.msgId ?? "");
+    expect(ids).toEqual(beforeIds.map((id) => (id === targetId ? "m-swapped" : id)));
+    expect(ids).toContain("m-swapped");
+    expect(ids).not.toContain(targetId);
+    // Unchanged neighbors keep their mounted DOM nodes and adjacent order.
+    expect(rows[targetSlot - 1]).toBe(beforeNeighborEl);
+    expect(rows[targetSlot + 1]).toBe(afterNeighborEl);
     // A stale index resolution renders a neighbouring item under two row keys.
     expect(new Set(ids).size).toBe(ids.length);
     for (const row of rows) {
@@ -455,11 +474,13 @@ describe("SessionTranscript virtual window", () => {
       const mounted = [
         ...container.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]"),
       ];
+      expect(mounted.length).toBeGreaterThan(0);
       expect(
         mounted.some((el) =>
           firstMountedIds.includes(el.getAttribute("data-msg-id")),
         ),
       ).toBe(false);
+      expect(mounted.some((el) => /^m-([0-9]|[1-3][0-9])$/.test(el.getAttribute("data-msg-id") ?? ""))).toBe(true);
       const unmeasured = mounted.filter(
         (el) =>
           transcriptRowHeightForScope(
@@ -735,8 +756,11 @@ describe("SessionTranscript virtual window", () => {
     const mounted = [
       ...container.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]"),
     ];
-    const forgotten = mounted
-      .map((el) => el.getAttribute("data-msg-id") ?? "")
+    const afterMounted = mounted.map((el) => el.getAttribute("data-msg-id") ?? "");
+    expect(afterMounted.length).toBeGreaterThan(0);
+    expect(afterMounted.some((key) => firstMounted.includes(key))).toBe(false);
+    expect(afterMounted.some((key) => /^u-([0-9]|[12][0-9])$/.test(key))).toBe(true);
+    const forgotten = afterMounted
       .filter((key) => !hasTranscriptEntryMemory("s-fade", key));
     expect(forgotten).toEqual([]);
     clearTranscriptEntryMemory("s-fade");

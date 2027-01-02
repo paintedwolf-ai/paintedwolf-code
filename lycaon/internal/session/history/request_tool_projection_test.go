@@ -239,3 +239,35 @@ func TestFitRequestRetainsActiveTurnToolExchangesAcrossPriorTurns(t *testing.T) 
 		t.Fatalf("heaviest load tail retention = %d, want 2", got)
 	}
 }
+
+func TestNonRecallToolWithHistoryEntriesIsNotProjectedAsRecallPage(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{
+		"history": map[string]any{
+			"format":      "text",
+			"through_ord": 1,
+			"recorded":    true,
+			"entries": []map[string]any{{
+				"message_id": "bogus-cursor-target",
+				"ord":        1,
+				"content":    strings.Repeat("payload ", 600),
+				"runes":      4800,
+			}},
+		},
+	})
+	testutil.FailErr(t, "encode non-recall history payload", err)
+	row := api.Message{
+		ID:              "read-result",
+		Ord:             5,
+		Role:            api.MessageRoleTool,
+		Content:         string(raw),
+		EvidenceHandles: []string{"read#1"},
+		ToolResult:      &api.ToolResult{Tool: "read", Content: string(raw), Outcome: api.ToolResultOutcomeCompleted},
+	}
+	projected := projectRecordedToolBodies(recallReachCtx(t), true, []api.Message{row})[0].Content
+	if strings.Contains(projected, `"next_offset"`) || strings.Contains(projected, `"next_request"`) {
+		t.Fatalf("non-recall tool output was projected as a recall history page: %s", projected)
+	}
+	if !strings.Contains(projected, `"wire_compacted":true`) || !strings.Contains(projected, `"message_id":"read-result"`) {
+		t.Fatalf("expected normal structured compaction for non-recall tool output: %s", projected)
+	}
+}

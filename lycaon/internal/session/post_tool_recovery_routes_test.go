@@ -192,6 +192,8 @@ type sessionSysVPrivateResult struct {
 	SemAfter     int    `json:"sem_after"`
 }
 
+// The probe runs before TestMain, whose own fixtures write outside the sandbox
+// and would add refusals that the probe did not cause.
 func init() {
 	if os.Getenv(sessionSysVProbeEnv) != "private" {
 		return

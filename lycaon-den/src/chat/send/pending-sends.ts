@@ -1,6 +1,7 @@
 import type { Message, QueueDraft } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { isChatActivityLive } from "../session/session-activity.ts";
+import { recordPromptMessageEchoes } from "./prompt-receipt-retry.ts";
 
 export interface PendingSend {
   /** Composer destination, or a host-reserved queue head entering the transcript. */
@@ -29,10 +30,12 @@ export function reconcilePendingOnUserRow(
   sessionId: string,
   row: Message,
 ): void {
+  const id = row.id?.trim();
+  if (!id) return;
+  recordPromptMessageEchoes(appStore, sessionId, [id]);
   const pending = appStore.state.pendingSends[sessionId];
   if (!pending?.length) return;
-  const id = row.id?.trim();
-  if (!id || !pending.some((entry) => entry.operationId === id)) return;
+  if (!pending.some((entry) => entry.operationId === id)) return;
   appStore.actions.removePendingSends(sessionId, [id]);
 }
 
@@ -63,6 +66,11 @@ export function reconcilePendingOnQueueDraft(
 ): void {
   const pending = appStore.state.pendingSends[sessionId] ?? [];
   const items = draft.queue_items ?? (draft as { items?: typeof draft.queue_items }).items ?? [];
+  recordPromptMessageEchoes(
+    appStore,
+    sessionId,
+    items.map((item) => item.id),
+  );
   const queued = new Set(items.map((item) => item.id));
   const head = reservedHead(draft);
   const released = pending
@@ -96,9 +104,14 @@ export function reconcilePendingOnBaseline(
   appStore: AppStore,
   sessionId: string,
 ): void {
+  if (appStore.state.transcriptSessionId?.trim() !== sessionId.trim()) return;
+  recordPromptMessageEchoes(
+    appStore,
+    sessionId,
+    appStore.state.messages.map((m) => m.id),
+  );
   const pending = appStore.state.pendingSends[sessionId];
   if (!pending?.length) return;
-  if (appStore.state.transcriptSessionId?.trim() !== sessionId.trim()) return;
   const present = pending
     .filter((entry) =>
       appStore.state.messages.some((m) => m.id === entry.operationId),

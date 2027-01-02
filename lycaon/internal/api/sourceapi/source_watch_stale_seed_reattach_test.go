@@ -175,7 +175,7 @@ func newStaleSeedReattachFixture(t *testing.T, partialDetach bool) *staleSeedRea
 	}
 
 	// Bind first so first-bind resync is separated from coverage notifications.
-	bindCoverageFixture(t, f.watch, f.targetProj)
+	f.eventsCount = bindCoverageFixture(t, f.watch, f.targetProj, f.sink)
 	t.Cleanup(func() {
 		testutil.FailErr(t, "stop watch", f.watch.StopProjectWatch(context.Background(), f.proj.ID))
 	})
@@ -239,7 +239,7 @@ func (f *staleSeedReattachFixture) reattachAndPublishDegraded(failDelivery bool)
 	f.t.Helper()
 	// Reattach the original generated root and exercise replacement coverage
 	// directly through the production publication path before releasing the stale seed.
-	bindCoverageFixture(f.t, f.watch, f.targetProj)
+	f.eventsCount = bindCoverageFixture(f.t, f.watch, f.targetProj, f.sink)
 	f.setCov(f.rootA, f.degradedA)
 	if failDelivery {
 		f.sink.setHook(func(context.Context, wire.SourceChangesEvent) error {

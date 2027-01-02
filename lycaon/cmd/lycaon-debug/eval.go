@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 )
 
 const evalUsage = `usage: lycaon-debug eval {tool-usage|training-contract|training-bundle|cost} [flags]
@@ -58,12 +57,4 @@ func runEval(args []string) error {
 	default:
 		return fmt.Errorf("unknown eval subcommand %q\n%s", args[0], evalUsage)
 	}
-}
-
-func isTTY() bool {
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
 }

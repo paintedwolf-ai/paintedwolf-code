@@ -1,8 +1,9 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
-import type { Session } from "../../api/types.ts";
+import type { Message, Session, WorkerTask } from "../../api/types.ts";
 import {
   SESSION_CHAT_CACHE_MAX,
+  applySessionChatSnapshot,
   captureSessionChatFromStore,
   clearSessionChatCacheForTests,
   dropSessionChatCacheForProject,
@@ -11,6 +12,13 @@ import {
   putSessionChatCache,
   rememberSessionChatFromStore,
 } from "./session-chat-cache.ts";
+import { clearTranscriptEntryMemory } from "../transcript/presentation/transcript-entry.ts";
+import { resetVisualArtifactSessionMemoryForTests } from "../visual/visual-artifact-reveal.ts";
+import {
+  getAppStateSnapshot,
+  persistAppState,
+  resetAppStateSnapshotForTests,
+} from "../../store/app-state-snapshot.ts";
 import { toSessionChatSnapshot, trimSnapshotForPersist } from "./session-chat-persist.ts";
 import { applyMessageEvent } from "../transcript/projection/message-events.ts";
 import { advanceTranscriptAnnouncement } from "../transcript/presentation/transcript-live-announcement.ts";
@@ -159,6 +167,7 @@ describe("session-chat-cache", () => {
     putSessionChatCache(sampleSnapshot("sess-c", 3, "proj-2"));
     dropSessionChatCacheForProject("proj-1");
     expect(getSessionChatCache({ projectId: "proj-1", sessionId: "sess-a" })).toBeUndefined();
+    expect(getSessionChatCache({ projectId: "proj-1", sessionId: "sess-b" })).toBeUndefined();
     expect(getSessionChatCache({ projectId: "proj-2", sessionId: "sess-c" })).toBeDefined();
   });
 
@@ -243,5 +252,141 @@ describe("session-chat-cache", () => {
       restored!.messages,
     );
     expect(initial.announcement).toBeUndefined();
+  });
+
+  describe("applySessionChatSnapshot", () => {
+    function damagedSnapshot(
+      mutate: (snap: SessionChatSnapshot) => void,
+    ): SessionChatSnapshot {
+      const snap = sampleSnapshot("sess-damaged", 10, "proj-1");
+      mutate(snap);
+      return snap;
+    }
+
+    it.each([
+      [
+        "turnClocks with null entry",
+        () => damagedSnapshot((s) => {
+          (s as unknown as { turnClocks: unknown[] }).turnClocks = [null];
+        }),
+      ],
+      [
+        "turnLoads with null entry",
+        () => damagedSnapshot((s) => {
+          (s as unknown as { turnLoads: unknown[] }).turnLoads = [null];
+        }),
+      ],
+      [
+        "worker with non-string parent_session_id",
+        () => damagedSnapshot((s) => {
+          (s as unknown as { workers: unknown[] }).workers = [
+            { id: "w-bad-parent", label: "Worker", parent_session_id: 5 },
+          ];
+        }),
+      ],
+      [
+        "image attachment content_part with non-string media_type",
+        () => damagedSnapshot((s) => {
+          const msg = {
+            ...s.messages[0]!,
+            content_parts: [
+              {
+                origin: "attachment",
+                attachment_kind: "image",
+                artifact_id: "art-1",
+                media_type: 5,
+              },
+            ],
+          } as unknown as Message;
+          s.messages = [msg];
+          s.transcript.tail = [msg];
+        }),
+      ],
+      [
+        "assistant message with tool_calls [null]",
+        () => damagedSnapshot((s) => {
+          const msg = {
+            id: "a-bad-tc",
+            role: "assistant",
+            origin: "model",
+            authority: "none",
+            trust_tier: "trusted",
+            content: "calling tool",
+            created_at: "t",
+            seq: 2,
+            tool_calls: [null],
+          } as unknown as Message;
+          s.messages = [msg];
+          s.transcript.tail = [msg];
+        }),
+      ],
+      [
+        "worker with non-string child_session_id",
+        () => damagedSnapshot((s) => {
+          (s as unknown as { workers: unknown[] }).workers = [
+            {
+              id: "w-bad-child",
+              label: "Worker",
+              parent_session_id: "sess-damaged",
+              child_session_id: 5,
+            },
+          ];
+        }),
+      ],
+    ])("returns false, drops cache, warns once, and leaves store untouched on %s", (_label, build) => {
+      clearTranscriptEntryMemory();
+      resetVisualArtifactSessionMemoryForTests();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const store = createAppStore();
+        const existingSession: Session = { ...demoSession, id: "sess-existing" };
+        const existingMsg: Message = {
+          id: "existing-msg",
+          role: "user",
+          origin: "user",
+          authority: "user",
+          trust_tier: "trusted",
+          content: "existing",
+          created_at: "t",
+          seq: 1,
+        };
+        const existingWorker = {
+          id: "existing-worker",
+          label: "Existing",
+          parent_session_id: "sess-existing",
+          child_session_id: "child-existing",
+        } as unknown as WorkerTask;
+        store.actions.setCurrentSession(existingSession);
+        store.actions.installTranscriptBaseline("sess-existing", [existingMsg], 1);
+        store.actions.setWorkers([existingWorker]);
+        const existingQueue = { revision: 9, queue_items: [], hold: false, sending: false };
+        store.actions.setQueueDraft("sess-existing", store.state.sessionViewEpoch, existingQueue);
+
+        const snap = build();
+        putSessionChatCache(snap);
+        expect(getSessionChatCache(snap.scope)).toBeDefined();
+        resetAppStateSnapshotForTests();
+        void persistAppState({
+          lastActiveProjectId: snap.scope.projectId,
+          lastActiveSessionId: snap.scope.sessionId,
+          lastSessionSnapshot: { scope: snap.scope } as never,
+        });
+        expect(getAppStateSnapshot().lastSessionSnapshot).toBeDefined();
+
+        expect(applySessionChatSnapshot(store, snap)).toBe(false);
+
+        expect(warn).toHaveBeenCalledOnce();
+        expect(getSessionChatCache(snap.scope)).toBeUndefined();
+        expect(getAppStateSnapshot().lastSessionSnapshot).toBeUndefined();
+        expect(store.state.currentSession?.id).toBe("sess-existing");
+        expect(store.state.transcriptSessionId).toBe("sess-existing");
+        expect(store.state.messages.map((m) => m.id)).toEqual(["existing-msg"]);
+        expect(store.state.workers.map((w) => w.id)).toEqual(["existing-worker"]);
+        expect(store.state.queueDraft?.revision).toBe(9);
+      } finally {
+        resetAppStateSnapshotForTests();
+        warn.mockRestore();
+      }
+    });
   });
 });

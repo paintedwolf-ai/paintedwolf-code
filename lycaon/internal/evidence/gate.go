@@ -15,7 +15,8 @@ func IsCitationChannel(key string) bool {
 	return key == CitedEvidenceArtifactKey || key == CitedURLsArtifactKey
 }
 
-// GateRecord builds an inspector gate row in the unified Record shape.
+// GateRecord builds a new inspector gate row in the unified Record shape,
+// defaulting a zero timestamp to the current UTC time.
 func GateRecord(
 	gateType GateType,
 	slot, runID string,
@@ -29,6 +30,28 @@ func GateRecord(
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
+	return StoredGateRecord(
+		gateType, slot, runID, verdict, summary, artifacts,
+		inspectorAgent, model, headSHA, attempt, at,
+	)
+}
+
+// StoredGateRecord reconstructs a persisted inspector gate row without
+// fabricating a timestamp when the stored row omitted one.
+func StoredGateRecord(
+	gateType GateType,
+	slot, runID string,
+	verdict GateVerdict,
+	summary string,
+	artifacts map[string]any,
+	inspectorAgent, model, headSHA string,
+	attempt int,
+	at time.Time,
+) Record {
+	recordedAt := ""
+	if !at.IsZero() {
+		recordedAt = at.UTC().Format(time.RFC3339Nano)
+	}
 	return Record{
 		GateType:       string(gateType),
 		Slot:           slot,
@@ -40,7 +63,7 @@ func GateRecord(
 		GateModel:      model,
 		Attempt:        attempt,
 		HeadSHA:        headSHA,
-		RecordedAt:     at.UTC().Format(time.RFC3339Nano),
+		RecordedAt:     recordedAt,
 	}
 }
 

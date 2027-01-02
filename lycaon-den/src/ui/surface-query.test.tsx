@@ -133,6 +133,23 @@ describe("surface queries", () => {
     expect(query.value()).toEqual(["first"]);
     expect(query.error()).toBe("Unavailable");
     expect(query.ready()).toBe(true);
+
+    // Cold failure leaves value undefined and ready true so the surface can show the error.
+    const coldLoad = vi.fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error("Cold offline"))
+      .mockResolvedValueOnce(["recovered"]);
+    let coldQuery!: ReturnType<typeof createSurfaceQuery<{ client: object; key: string }, string[]>>;
+    render(() => {
+      coldQuery = createSurfaceQuery({ name: "cold-rows", source: () => ({ client, key: "b" }), load: coldLoad });
+      return null;
+    });
+    await waitFor(() => expect(coldQuery.error()).toBe("Cold offline"));
+    expect(coldQuery.value()).toBeUndefined();
+    expect(coldQuery.ready()).toBe(true);
+    await coldQuery.refresh();
+    expect(coldQuery.value()).toEqual(["recovered"]);
+    expect(coldQuery.error()).toBeUndefined();
+    expect(coldQuery.ready()).toBe(true);
   });
 
   it("stops idle acquisition and revalidates a retained view once on activation", async () => {
@@ -191,6 +208,37 @@ describe("surface queries", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("starts a fresh load when a surface remounts immediately after aborting an in-flight read", async () => {
+    const client = {};
+    const firstPending = deferred<string>();
+    const secondPending = deferred<string>();
+    const signals: AbortSignal[] = [];
+    const load = vi.fn((_source: { client: object; key: string }, signal: AbortSignal) => {
+      signals.push(signal);
+      return signals.length === 1 ? firstPending.promise : secondPending.promise;
+    });
+    const Consumer = () => {
+      const query = createSurfaceQuery({ name: "rows", source: () => ({ client, key: "a" }), load });
+      return <span>{query.value() ?? ""}</span>;
+    };
+
+    const first = render(Consumer);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Unmount aborts the in-flight read; remount immediately before the abandoned read settles.
+    first.unmount();
+    expect(signals[0]?.aborted).toBe(true);
+
+    const second = render(Consumer);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(signals[1]?.aborted).toBe(false);
+
+    secondPending.resolve("loaded-after-remount");
+    await waitFor(() => expect(second.container.textContent).toBe("loaded-after-remount"));
+    second.unmount();
+  });
+
   it("restores retained data when remounting after a failed refresh", async () => {
     const client = {};
     const pending = deferred<string>();
@@ -228,5 +276,50 @@ describe("surface queries", () => {
     expect(query.loading()).toBe(false);
     await Promise.resolve();
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the currently displayed record in cache while a replacement key loads", async () => {
+    const client = {};
+    const [key, setKey] = createSignal("page:0");
+    const pendingReplacement = deferred<string>();
+    let query!: ReturnType<typeof createSurfaceQuery<{ client: object; key: string }, string>>;
+    render(() => {
+      query = createSurfaceQuery({
+        name: "paged-cache-retention",
+        source: () => ({ client, key: key() }),
+        scope: () => "shared",
+        load: ({ key: k }) =>
+          k === "page:replacement" ? pendingReplacement.promise : Promise.resolve(`loaded:${k}`),
+      });
+      return null;
+    });
+
+    await waitFor(() => expect(query.value()).toBe("loaded:page:0"));
+    setKey("page:replacement");
+    flush();
+    expect(query.displayed()?.source.key).toBe("page:0");
+
+    // Fill the same domain beyond default 64-entry cache capacity while page:0 is still displayed.
+    const [fillerKey, setFillerKey] = createSignal("filler:0");
+    const filler = render(() => {
+      createSurfaceQuery({
+        name: "paged-cache-retention",
+        source: () => ({ client, key: fillerKey() }),
+        load: ({ key: k }) => Promise.resolve(k),
+      });
+      return null;
+    });
+    for (let i = 1; i <= 70; i++) {
+      setFillerKey(`filler:${i}`);
+      flush();
+    }
+    filler.unmount();
+
+    // If page:0 was evicted and disposed, captureDisplayed().publish is silently dropped.
+    const displayed = query.captureDisplayed();
+    expect(displayed.source?.key).toBe("page:0");
+    displayed.publish("loaded:page:0+more");
+    flush();
+    expect(query.value()).toBe("loaded:page:0+more");
   });
 });

@@ -48,10 +48,11 @@ type FollowEngine struct {
 	seenSession     map[string]bool
 	seenMsg         map[string]bool // tool/reject/say/user message IDs already emitted (or baselined)
 	primed          map[string]bool // a session whose backlog has been baselined
-	emitAll         bool            // BuildEventLog: emit the whole history, not just new activity
-	primeConfigured bool            // true once PrimeLLM establishes the attach boundary
-	primedComplete  bool            // true when pre-attach priming scanned from byte 0
-	attachTime      time.Time       // attach timestamp for bounded-cap fallback on unprimed sessions
+	bodies          captureBodyResolver
+	emitAll         bool      // BuildEventLog: emit the whole history, not just new activity
+	primeConfigured bool      // true once PrimeLLM establishes the attach boundary
+	primedComplete  bool      // true when pre-attach priming scanned from byte 0
+	attachTime      time.Time // attach timestamp for bounded-cap fallback on unprimed sessions
 }
 
 // BuildEventLog produces the full chronological event stream for a capture (every
@@ -155,6 +156,7 @@ func (e *FollowEngine) PrimeLLM(recs []LLMRecord, completeScan bool, attachTime 
 	for _, rec := range recs {
 		e.primed[rec.SessionID] = true
 		for _, m := range rec.Messages {
+			e.bodies.resolve(messageText(m.Content))
 			if m.ID != "" {
 				e.seenMsg[m.ID] = true
 			}
@@ -206,12 +208,12 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 		e.primed[sid] = true
 
 		// Legacy unprimed engines baseline the first record per session.
-		// Primed engines with a complete pre-attach scan never drop the first
-		// post-attach record; under a bounded cap fallback (!primedComplete) for an
-		// unseen session, only pre-attach or untimestamped messages are baselined.
+		// Primed engines with a complete pre-attach scan know every pre-attach
+		// message ID, so any unseen message is genuinely new. Under partial
+		// history (!primedComplete), track what is known per message (seenMsg)
+		// and judge unseen messages by their message time against attachTime.
 		baselineAll := !e.emitAll && !e.primeConfigured && !wasPrimed
-		capFallback := !e.emitAll && e.primeConfigured && !e.primedComplete && !wasPrimed &&
-			!(rec.Iteration == 1 && !rec.TS.IsZero() && !rec.TS.Before(e.attachTime))
+		partialHistory := !e.emitAll && e.primeConfigured && !e.primedComplete
 
 		var pending []LLMToolCall // calls seen in this walk, awaiting their result
 		for _, m := range rec.Messages {
@@ -219,12 +221,13 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 			if ts.IsZero() {
 				ts = rec.TS
 			}
-			suppress := baselineAll || (capFallback && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
+			suppress := baselineAll || (partialHistory && (m.TS.IsZero() || m.TS.Before(e.attachTime)))
+			content := e.bodies.resolve(messageText(m.Content))
 			switch m.Role {
 			case "assistant":
 				pending = append(pending, m.ToolCalls...)
 				// The model's prose — its reasoning and conclusions — is a step too.
-				if text := strings.TrimSpace(messageText(m.Content)); text != "" {
+				if text := strings.TrimSpace(content); text != "" {
 					if e.claim(m.ID) && !suppress {
 						out = append(out, Event{Time: ts, Kind: EventSay, Agent: rec.AgentType, SessionID: sid,
 							Turn: rec.Iteration, MsgID: m.ID, Summary: truncate(oneLine(text), 96)})
@@ -240,9 +243,9 @@ func (e *FollowEngine) LLMEvents(recs []LLMRecord) []Event {
 				if !e.claim(m.ID) || suppress {
 					continue
 				}
-				out = append(out, toolEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, call, messageText(m.Content)))
+				out = append(out, toolEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, call, content))
 			case "user":
-				if ev, ok := userEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, messageText(m.Content)); ok {
+				if ev, ok := userEvent(rec.AgentType, sid, rec.Iteration, m.ID, ts, content); ok {
 					if e.claim(m.ID) && !suppress {
 						out = append(out, ev)
 					}

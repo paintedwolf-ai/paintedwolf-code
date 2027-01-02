@@ -216,6 +216,20 @@ func policyFileName(at extpacks.Source) string {
 
 // List reads and validates JSON or YAML policy documents under dir.
 func List(dir extpacks.Source) ([]Entry, error) {
+	files, err := Files(dir)
+	if err != nil {
+		return nil, err
+	}
+	return entriesFromFiles(files)
+}
+
+// LoadFile reads and validates one policy document.
+func LoadFile(file extpacks.Source) ([]Entry, error) {
+	return entriesFromFiles([]extpacks.Source{file})
+}
+
+// Files names the policy documents directly under dir without reading them.
+func Files(dir extpacks.Source) ([]extpacks.Source, error) {
 	info, err := dir.Stat()
 	if err != nil {
 		return nil, err
@@ -229,38 +243,38 @@ func List(dir extpacks.Source) ([]Entry, error) {
 	}
 	// A bare directory has no pack identity — this path is for project overlays
 	// and tests, where there is nothing to win or lose an `own` against.
-	var files []extpacks.PackFile
+	var files []extpacks.Source
 	for _, ent := range names {
 		if ent.IsDir() || extpacks.UnitIDFor("", "policy/"+ent.Name()) == "" {
 			continue
 		}
-		files = append(files, extpacks.PackFile{Path: dir.Join(ent.Name())})
+		files = append(files, dir.Join(ent.Name()))
 	}
-	return entriesFromFiles(files)
+	return files, nil
 }
 
-func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
+func entriesFromFiles(files []extpacks.Source) ([]Entry, error) {
 	seen := map[string]bool{}
 	var out []Entry
 	for _, f := range files {
-		data, err := f.Path.Read()
+		data, err := f.Read()
 		if err != nil {
 			return nil, err
 		}
-		trusted := !f.Path.Empty() && f.Path.IsBundled()
-		code, flat, err := parsePolicyFile(f.Path, data, trusted)
+		trusted := !f.Empty() && f.IsBundled()
+		code, flat, err := parsePolicyFile(f, data, trusted)
 		if err != nil {
 			return nil, err
 		}
 		if seen[code] {
-			return nil, fmt.Errorf("%s: duplicate policy code %q", f.Path, code)
+			return nil, fmt.Errorf("%s: duplicate policy code %q", f, code)
 		}
 		seen[code] = true
 		props, err := decodeProperties(flat, trusted)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Path, err)
+			return nil, fmt.Errorf("%s: %w", f, err)
 		}
-		out = append(out, Entry{Code: code, Path: f.Path, Body: flat, Properties: props})
+		out = append(out, Entry{Code: code, Path: f, Body: flat, Properties: props})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("policy registry: no policy entries found")

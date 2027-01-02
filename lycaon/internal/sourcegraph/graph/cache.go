@@ -114,12 +114,12 @@ func (e *entry) drop() {
 func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
 	id := v.Identity()
 	item, err := c.acquire(ctx, k, p, v, transient)
-	if !errors.Is(err, errCallerCanceled) {
+	if !errors.Is(err, errCallerCanceled) && !errors.Is(err, errCallerLimit) {
 		return item, err
 	}
-	// The initiating reader's analysis scope ended while a different
-	// authorized reader was waiting. Reacquire once using that reader's
-	// context, its own view and a new file validation and digest check.
+	// The initiating reader's analysis scope or transient limit ended while a
+	// different authorized reader was waiting. Reacquire once using that
+	// reader's context, budget, view, and a new file validation and digest check.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -132,6 +132,9 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 	item, err = c.acquire(ctx, k, p, v, transient)
 	if errors.Is(err, errCallerCanceled) {
 		return nil, errParse
+	}
+	if errors.Is(err, errCallerLimit) {
+		return nil, ErrLimit
 	}
 	return item, err
 }
@@ -159,20 +162,19 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 	}
 	c.mu.Unlock()
 	var err error
-	resident := true
+	parsedBySelf := false
 	switch {
 	case hit != nil:
 	case w != nil:
 		hit, err = c.wait(ctx, k, w, true)
 	default:
-		resident = false
-		hit, err = c.read(ctx, k, p, v, transient)
+		hit, parsedBySelf, err = c.read(ctx, k, p, v, transient)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if resident {
-		err = c.admitResident(ctx, k.root, hit.data, transient)
+	if !parsedBySelf {
+		err = c.admitResident(ctx, k.root, hit.data.scratch, transient)
 	}
 	if err == nil {
 		err = validateFile(ctx, v, k.file)
@@ -192,14 +194,14 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 	return hit, nil
 }
 
-// A resident unit is admitted against the caller's account exactly as its
-// parse was, so whether a statement keeps a file never depends on what
-// earlier statements cached. Nothing is allocated, so nothing is evicted.
-func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transient relation.Budget) error {
-	if transient == nil {
+// A resident unit or summary is admitted against the caller's account with
+// the parse's real need, so whether a statement keeps a file never depends on
+// what earlier statements cached. Nothing is allocated, so nothing is evicted.
+func (c *Cache) admitResident(ctx context.Context, root string, need int64, transient relation.Budget) error {
+	if transient == nil || need <= 0 {
 		return nil
 	}
-	release, err := transient.Reserve(ctx, root, u.scratch)
+	release, err := transient.Reserve(ctx, root, need)
 	if err != nil {
 		return err
 	}
@@ -209,35 +211,37 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
-func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
+// Returns parsedBySelf=true only when this caller ran the parse under its own
+// transient budget.
+func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, bool, error) {
 	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	data, err := v.Read(ctx, k.file)
 	if err != nil {
 		done()
-		return nil, err
+		return nil, false, err
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
 		done()
-		return nil, ErrRevoked
+		return nil, false, ErrRevoked
 	}
 	if err := ctx.Err(); err != nil {
 		done()
-		return nil, err
+		return nil, false, err
 	}
 	c.mu.Lock()
 	if c.closed || c.retired[k.root] {
 		c.mu.Unlock()
 		done()
-		return nil, ErrRevoked
+		return nil, false, ErrRevoked
 	}
 	if item := c.pin(k); item != nil {
 		c.mu.Unlock()
 		done()
-		return item, nil
+		return item, false, nil
 	}
 	w := c.pending[k]
 	joined := w != nil
@@ -253,7 +257,8 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 	}
 	w.users++
 	c.mu.Unlock()
-	return c.wait(ctx, k, w, joined)
+	item, err := c.wait(ctx, k, w, joined)
+	return item, !joined, err
 }
 
 func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, error) {
@@ -266,6 +271,12 @@ func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, 
 			if !joined {
 				return nil, errParse
 			}
+		}
+		if errors.Is(w.err, errCallerLimit) {
+			if !joined {
+				return nil, ErrLimit
+			}
+			return nil, errCallerLimit
 		}
 		return w.item, w.err
 	case <-ctx.Done():
@@ -370,6 +381,7 @@ func (c *Cache) discard(root string) {
 }
 
 var errCallerCanceled = errors.New("source parse caller canceled")
+var errCallerLimit = errors.New("source parse caller limit")
 var errParse = errors.New("source parse unavailable")
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {
@@ -381,6 +393,9 @@ func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error)
 		return nil, ErrRevoked
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	if errors.Is(err, errCallerLimit) {
 		return nil, err
 	}
 	if errors.Is(err, ErrLimit) {

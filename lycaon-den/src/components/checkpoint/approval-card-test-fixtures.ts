@@ -139,14 +139,21 @@ export function secretCheckpoint(): PendingCheckpoint {
           reveal_tool_call_id: "call_read_1",
         },
       },
-      recommendedOptionId: "send_redacted",
-      options: [approvalOptionFixture({
-        id: "send_redacted",
-        kind: "redacted",
-        rung: "redacted",
-        title: "Send redacted",
-        decision_action: "redact",
-      })],
+      recommendedOptionId: "send_unchanged",
+      options: [
+        approvalOptionFixture({
+          id: "send_redacted",
+          kind: "redacted",
+          rung: "redacted",
+          title: "Send redacted",
+          decision_action: "redact",
+        }),
+        approvalOptionFixture({
+          id: "send_unchanged",
+          rung: "unchanged",
+          title: "Send unchanged",
+        }),
+      ],
     }),
   };
 }
@@ -178,7 +185,7 @@ export function unredactableSecretCheckpoint(note: string): PendingCheckpoint {
         impact: "This action would expose a credential outside protected secret storage.",
         option_note: note,
       },
-      recommendedOptionId: "send_redacted",
+      recommendedOptionId: "send_unchanged",
       options: [
         approvalOptionFixture({
           id: "send_redacted",

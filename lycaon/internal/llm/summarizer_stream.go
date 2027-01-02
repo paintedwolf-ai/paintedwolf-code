@@ -12,24 +12,32 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// StreamEvent describes one incremental update from a streaming lite-model call.
+// When Reset is true, a retry discarded the prior attempt's partial output and
+// the caller must clear any text accumulated from earlier deltas.
+type StreamEvent struct {
+	Delta string
+	Reset bool
+}
+
 // StreamingSummarizer delivers completion fragments incrementally.
 type StreamingSummarizer interface {
 	compaction.Summarizer
-	// SummarizeStream delivers fragments and returns the full content.
-	SummarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) (string, error)
+	// SummarizeStream delivers stream events and returns the full content.
+	SummarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onEvent func(StreamEvent)) (string, error)
 }
 
 // SummarizeStream streams a lite-model completion with blocking fallback.
-func (r *RegistrySummarizer) SummarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) (string, error) {
-	return r.summarizeStream(ctx, systemPrompt, userPrompt, maxTokens, onDelta, true)
+func (r *RegistrySummarizer) SummarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onEvent func(StreamEvent)) (string, error) {
+	return r.summarizeStream(ctx, systemPrompt, userPrompt, maxTokens, onEvent, true)
 }
 
 // SummarizeStreamOnce performs one streaming lite-model attempt.
-func (r *RegistrySummarizer) SummarizeStreamOnce(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) (string, error) {
-	return r.summarizeStream(ctx, systemPrompt, userPrompt, maxTokens, onDelta, false)
+func (r *RegistrySummarizer) SummarizeStreamOnce(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onEvent func(StreamEvent)) (string, error) {
+	return r.summarizeStream(ctx, systemPrompt, userPrompt, maxTokens, onEvent, false)
 }
 
-func (r *RegistrySummarizer) summarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string), allowFallback bool) (string, error) {
+func (r *RegistrySummarizer) summarizeStream(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, onEvent func(StreamEvent), allowFallback bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -49,7 +57,7 @@ func (r *RegistrySummarizer) summarizeStream(ctx context.Context, systemPrompt, 
 		}
 		return "", ErrLiteUnavailable
 	}
-	out := r.streamLite(ctx, p, model, systemPrompt, userPrompt, maxTokens, onDelta)
+	out := r.streamLite(ctx, p, model, systemPrompt, userPrompt, maxTokens, onEvent)
 	if out.preemptErr != nil {
 		return out.content, preserveCallerContextError(out.preemptErr, ctx.Err())
 	}
@@ -75,7 +83,7 @@ type streamLiteResult struct {
 	preemptErr error
 }
 
-func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) streamLiteResult {
+func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int, onEvent func(StreamEvent)) streamLiteResult {
 	observe := r.observingLiteSlot(ctx, p)
 	rules := r.catalogRules()
 	today, todayErr := guidance.RenderTodayLine(ctx, time.Now(), rules.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
@@ -127,8 +135,11 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 	for chunk := range chunks {
 		if chunk.ResetAttempt() {
 			content = nil
+			if onEvent != nil {
+				onEvent(StreamEvent{Reset: true})
+			}
 		}
-		if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 {
+		if chunk.Usage.Reported() {
 			collected.Usage = chunk.Usage
 		}
 		if chunk.Err != nil {
@@ -137,8 +148,8 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		}
 		if chunk.Content != "" {
 			content = append(content, chunk.Content...)
-			if onDelta != nil {
-				onDelta(chunk.Content)
+			if onEvent != nil {
+				onEvent(StreamEvent{Delta: chunk.Content})
 			}
 		}
 		if chunk.Done {

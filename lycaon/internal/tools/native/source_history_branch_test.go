@@ -229,24 +229,24 @@ func TestSourceHistoryPagesFullWhileCursorSet(t *testing.T) {
 
 func TestForeignChangesCountsPastTheSessionsOwnEffects(t *testing.T) {
 	dir := t.TempDir()
-	abs, sha := writeProvenanceFile(t, dir, "main.go", "package main\n")
+	abs, sha := nativefixture.WriteFile(t, dir, "main.go", "package main\n")
 	var effects []sourceledger.Effect
 	for ordinal := int64(500); ordinal > 3; ordinal-- {
 		effects = append(effects, sourceledger.Effect{Origin: api.SourceChangeOriginAgent, SessionID: "test-session", Op: api.SourceChangeOpWrite, Ordinal: ordinal})
 	}
 	effects = append(effects, sourceledger.Effect{Origin: api.SourceChangeOriginUser, Op: api.SourceChangeOpWrite, Ordinal: 3})
-	ledger := &fakeSourceLedger{
-		floor: 1, floorFound: true,
-		heads:   map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", SHA256: sha, State: "content"}},
-		effects: map[string][]sourceledger.Effect{"f1": effects},
+	ledger := &nativefixture.SourceLedger{
+		Floor: 1, FloorFound: true,
+		Heads:   map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", SHA256: sha, State: "content"}},
+		Effects: map[string][]sourceledger.Effect{"f1": effects},
 	}
-	changes, total, ok := sourceview.ForeignChanges(t.Context(), provenanceCtx(dir, ledger), abs)
+	changes, total, ok := sourceview.ForeignChanges(t.Context(), nativefixture.LedgerContext(dir, ledger), abs)
 	if !ok || total != 1 || len(changes) != 1 || changes[0].Actor != "user" {
 		t.Fatalf("changes = %+v, total = %d, ok = %v, want the one user change", changes, total, ok)
 	}
 
-	ledger.effectsErr = errors.New("ledger read failed")
-	if _, _, ok := sourceview.ForeignChanges(t.Context(), provenanceCtx(dir, ledger), abs); ok {
+	ledger.EffectsErr = errors.New("ledger read failed")
+	if _, _, ok := sourceview.ForeignChanges(t.Context(), nativefixture.LedgerContext(dir, ledger), abs); ok {
 		t.Fatal("a failed lookup reported complete foreign changes")
 	}
 }

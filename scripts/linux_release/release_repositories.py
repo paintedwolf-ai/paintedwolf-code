@@ -214,7 +214,7 @@ def retain_generation(receipt: dict, directory: Path, base_url: str, catalog: Pa
         store = Path(temporary) / "origin"
         local(receipt, directory, store, origin, catalog, None, rehearsal)
         generation = store / "generations" / identity(receipt)
-        for source in sorted(generation.rglob("*")):
+        for source in sorted(generation.rglob("*"), key=lambda path: (path.name == "generation.json", path.as_posix())):
             if source.is_file():
                 key = f"{storage_prefix}/{source.relative_to(store).as_posix()}"
                 upload(key, source)
@@ -242,23 +242,45 @@ def publish(generations: list[Path], artifacts: Path, version: str, source_commi
         publishers = repository_publishers()
     selected = [{**row, "directory": root / row["name"]} for root in generations
                 for row in json.loads((root / "generations.json").read_text())]
-    expected_names = {channel + "/" + row["name"] for channel in channels
-                      for row in plan(artifacts, version, source_commit, read_version=lambda *_: "")}
-    if sorted(row["name"] for row in selected) != sorted(expected_names):
+    planned_rows = plan(artifacts, version, source_commit, read_version=lambda *_: "")
+    expected_rows = {
+        channel + "/" + row["name"]: {
+            "family": row["family"],
+            "channel": channel,
+            "architecture": row["manifest"].get("architecture") if row["family"] == "pacman" else None,
+        }
+        for channel in channels
+        for row in planned_rows
+    }
+    if sorted(row["name"] for row in selected) != sorted(expected_rows):
         raise ValueError("assembled Linux repositories differ from the catalog-public Linux platforms")
-    results = []
     loaded = {row["name"]: json.loads((row["directory"] / "generation.json").read_text()) for row in selected}
+    authorities = {}
+    for row in selected:
+        expected_row = expected_rows[row["name"]]
+        receipt = loaded[row["name"]]
+        if (
+            row.get("family") != expected_row["family"]
+            or receipt.get("family") != expected_row["family"]
+            or receipt.get("channel") != expected_row["channel"]
+            or receipt.get("architecture") != expected_row["architecture"]
+        ):
+            raise ValueError("assembled Linux repository differs from the selected release generation")
+        if not row["name"].endswith("-withdrawal"):
+            authority = ReleaseAuthority(
+                artifacts, version, source_commit, expected_row["channel"], base_url, qualified,
+                rehearsal=rehearsal, catalog=catalog, storage_prefix=storage_prefix,
+            )
+            authority.check(receipt, rehearsal=rehearsal)
+            authorities[row["name"]] = authority
+    results = []
     with tempfile.TemporaryDirectory(prefix="paintedwolf-linux-repositories-") as temporary:
         for row in selected:
             if row["name"].endswith("-withdrawal"):
                 continue
             directory = row["directory"]
             receipt = loaded[row["name"]]
-            if receipt.get("family") != row["family"]:
-                raise ValueError("assembled Linux repository index differs from its generation")
-            channel = row["name"].split("/")[0]
-            authority = ReleaseAuthority(artifacts, version, source_commit, channel, base_url, qualified, rehearsal=rehearsal, catalog=catalog, storage_prefix=storage_prefix)
-            authority.check(receipt, rehearsal=rehearsal)
+            authority = authorities[row["name"]]
             companion = next(item for item in selected if item["name"] == row["name"] + "-withdrawal")
             retain(loaded[companion["name"]], receipt, companion["directory"], base_url, qualified,
                    rehearsal=rehearsal, catalog=catalog, storage_prefix=storage_prefix, transport=transport)

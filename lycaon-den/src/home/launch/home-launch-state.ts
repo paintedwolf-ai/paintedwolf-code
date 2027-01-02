@@ -43,9 +43,31 @@ type State = {
   foregroundLaunchId?: string;
 };
 
-type PendingCompositionWrite =
-  | { kind: "save"; composition: CompositionRecord }
-  | { kind: "clear"; id?: string; maxRevision?: number };
+export type CompositionContent = Pick<CompositionRecord, "text" | "mode" | "chips">;
+
+export type CompositionSaveOutcome =
+  | { status: "saved" }
+  | { status: "refused"; stored: CompositionRecord }
+  | { status: "superseded" };
+
+export type PendingCompositionSave = {
+  kind: "save";
+  composition: CompositionRecord;
+  base: CompositionContent | null;
+  predecessor?: PendingCompositionSave;
+  outcome?: CompositionSaveOutcome;
+};
+
+export type PendingCompositionClear = {
+  kind: "clear";
+  id?: string;
+  maxRevision?: number;
+  expected: CompositionContent | null;
+  predecessor?: PendingCompositionSave;
+  outcome?: CompositionSaveOutcome;
+};
+
+export type PendingCompositionWrite = PendingCompositionSave | PendingCompositionClear;
 
 const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
 
@@ -55,6 +77,9 @@ export const launchStore = {
   /** Launches removed in this window; persistence drops them from the shared manifest. */
   removedHere: new Set<string>(),
   pendingSubmissions: new Map<string, Promise<void>>(),
+  submittedContent: new Map<string, Pick<CompositionRecord, "text" | "mode" | "chips">>(),
+  takenCompositionBases: new Map<string, CompositionContent>(),
+  failedStateFields: new Set<string>(),
   heldBytes: new Map<string, Blob>(),
   compositionToSave: undefined as PendingCompositionWrite | undefined,
   writeChain: Promise.resolve(),

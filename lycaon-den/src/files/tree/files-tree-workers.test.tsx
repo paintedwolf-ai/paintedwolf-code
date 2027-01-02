@@ -16,6 +16,7 @@ import type {
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
 import { buildPagedTreeModel } from "./files-tree-paged-model.ts";
 import { FilesTree } from "./FilesTree.tsx";
+import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import type { FilesTreeHandle } from "./files-tree-context.ts";
 import { FilesNavigationPane } from "../components/FilesNavigationPane.tsx";
 import { briefingSelectionForBuffer } from "../components/file-briefing-target.ts";
@@ -29,6 +30,7 @@ import { applySourceChangesEvent } from "../source/source-events.ts";
 import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
+  requestWorkerWorkspacesRefresh,
   restoreWorkerWorkspace,
 } from "../source/worker-workspaces.ts";
 import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
@@ -420,13 +422,54 @@ describe("FilesTree Workers section UI", () => {
       ],
       worker_workspaces: [readyWs],
     });
+    let currentRev = "pr-1";
+    let currentDisclosures: NonNullable<SourceTreeIntent["disclosures"]> = [];
+    const buildView = (): SourceTreeView => ({
+      kind: "tree",
+      id: "view-1",
+      workspace_id: "w1",
+      roots: ROOTS,
+      outside_locations: [],
+      worker_workspaces: [readyWs],
+      intent: { include_workers: true, disclosures: currentDisclosures },
+      state: "ready",
+      intent_revision: currentDisclosures.length ? "ir-2" : "ir-1",
+      projection_revision: currentRev,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      extent: { rows: rows.length, complete: true },
+      loading_directories: 0,
+    });
+    vi.mocked(fixture.client.getSourceView).mockImplementation(async () => buildView());
+    vi.mocked(fixture.client.createSourcePresentation).mockImplementation(async () => ({
+      id: `pres-${currentRev}`,
+      view: buildView(),
+    }));
+    vi.mocked(fixture.client.getSourceViewRows).mockImplementation(async (_project, id, query) => {
+      const start = query.offset ?? 0;
+      const end = Math.min(rows.length, start + (query.limit ?? 200));
+      const view = buildView();
+      return {
+        kind: "tree",
+        view_id: id,
+        intent_revision: view.intent_revision,
+        projection_revision: view.projection_revision,
+        sections: [
+          { kind: "project", start: 0 },
+          { kind: "workers", start: 1 },
+        ],
+        extent: view.extent,
+        span: { start, end },
+        anchor: rows[start]?.address ?? { root_id: "r1", path: "." },
+        rows: rows.slice(start, end),
+        ancestors: [],
+      };
+    });
     // Simulate applySourceViewIntent persisting the replayed disclosure on viewState.
     vi.mocked(fixture.client.applySourceViewIntent).mockImplementation(async (_project, _id, req) => {
-      const base = await fixture.client.getSourceView("p1", "view-1");
-      if (base.kind === "tree" && req.kind === "tree" && req.command.kind === "disclose") {
-        return { ...base, intent: { ...base.intent, disclosures: req.command.disclosures } };
+      if (req.kind === "tree" && req.command.kind === "disclose") {
+        currentDisclosures = req.command.disclosures;
       }
-      return base;
+      return buildView();
     });
 
     render(() => (
@@ -446,9 +489,43 @@ describe("FilesTree Workers section UI", () => {
 
     // Replayed saved worker disclosure triggers applySourceViewIntent.
     await waitFor(() => expect(fixture.client.applySourceViewIntent).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText("Audit imports")).toBeTruthy());
 
-    // Firing a worker-kind source event for the disclosed binding invalidates the view.
-    const getCallsBefore = vi.mocked(fixture.client.getSourceView).mock.calls.length;
+    // An event for an unrelated worker must not trigger a view refresh.
+    const getCallsAfterReplay = vi.mocked(fixture.client.getSourceView).mock.calls.length;
+    const rowCallsAfterReplay = vi.mocked(fixture.client.getSourceViewRows).mock.calls.length;
+    applySourceChangesEvent({
+      project_id: "p1",
+      workspace_id: "ws-other",
+      workspace_kind: "worker",
+      resync: false,
+      changes: [{
+        op: "write",
+        root_id: "r1",
+        path: "src/unrelated.ts",
+        worker_id: "job-other",
+        origin: "agent",
+        changed_at: "2026-01-01T00:00:00Z",
+      }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vi.mocked(fixture.client.getSourceView).mock.calls.length).toBe(getCallsAfterReplay);
+    expect(screen.queryByText("imports.ts")).toBeNull();
+
+    // Firing a worker-kind source event for the disclosed binding invalidates the view
+    // and loads the updated worker rows.
+    rows.push({
+      address: { workspace_key: "ws-replay", root_id: "ws-replay", path: "src/imports.ts" },
+      name: "imports.ts",
+      kind: "file",
+      depth: 1,
+      expanded: false,
+      workspace_key: "ws-replay",
+      workspace_state: "ready",
+      incarnation: "inc-1",
+    });
+    currentRev = "pr-2";
     applySourceChangesEvent({
       project_id: "p1",
       workspace_id: "ws-replay",
@@ -463,8 +540,139 @@ describe("FilesTree Workers section UI", () => {
         changed_at: "2026-01-01T00:00:00Z",
       }],
     });
-    await waitFor(() => expect(vi.mocked(fixture.client.getSourceView).mock.calls.length).toBeGreaterThanOrEqual(getCallsBefore));
+    await waitFor(() => expect(vi.mocked(fixture.client.getSourceView).mock.calls.length).toBeGreaterThan(getCallsAfterReplay));
+    await waitFor(() => expect(vi.mocked(fixture.client.getSourceViewRows).mock.calls.length).toBeGreaterThan(rowCallsAfterReplay));
+    await waitFor(() => expect(screen.getByText("imports.ts")).toBeTruthy());
     localStorage.clear();
+  });
+
+  it("tracks saved worker disclosures per worker until host-accepted, reports errors, and keeps user-closed folders closed", async () => {
+    localStorage.clear();
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+    const wsA = workerDescriptor({
+      workspace_key: "ws-a",
+      binding_job_id: "job-a",
+      label: "Worker A",
+      worker_name: "Worker A",
+      state: "ready",
+      incarnation: "inc-a1",
+    });
+    const wsBPreparing = workerDescriptor({
+      workspace_key: "ws-b",
+      binding_job_id: "job-b",
+      label: "Worker B",
+      worker_name: "Worker B",
+      state: "preparing",
+      incarnation: undefined,
+    });
+    const wsBReady = workerDescriptor({
+      workspace_key: "ws-b",
+      binding_job_id: "job-b",
+      label: "Worker B",
+      worker_name: "Worker B",
+      state: "ready",
+      incarnation: "inc-b1",
+    });
+
+    saveWorkerTreeDisclosures("w1", "chat-per-worker", [
+      { address: { workspace_key: "ws-a", root_id: "ws-a", path: "." }, open: true, recursive: false },
+      { address: { workspace_key: "ws-b", root_id: "ws-b", path: "." }, open: true, recursive: false },
+    ]);
+
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+    ];
+    let currentWorkers: WorkerWorkspaceDescriptor[] = [wsA, wsBPreparing];
+    let currentDisclosures: NonNullable<SourceTreeIntent["disclosures"]> = [];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [{ kind: "project", start: 0 }],
+      worker_workspaces: currentWorkers,
+    });
+
+    let rev = 1;
+    const makeTreeView = (): SourceTreeView => ({
+      kind: "tree",
+      id: "view-1",
+      workspace_id: "w1",
+      roots: ROOTS,
+      outside_locations: [],
+      worker_workspaces: currentWorkers,
+      intent: { include_workers: true, chat_id: "chat-per-worker", disclosures: currentDisclosures },
+      state: "ready",
+      intent_revision: `ir-${rev}`,
+      projection_revision: `pr-${rev}`,
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      extent: { rows: rows.length, complete: true },
+      loading_directories: 0,
+    });
+    vi.mocked(fixture.client.createSourceView).mockImplementation(async (_p, req) => {
+      if (req.kind !== "tree") throw new Error("expected tree");
+      currentDisclosures = req.intent.disclosures ?? [];
+      return makeTreeView();
+    });
+    vi.mocked(fixture.client.getSourceView).mockImplementation(async () => makeTreeView());
+
+    const replayedWorkspaces: string[] = [];
+    let failFirstA = true;
+    vi.mocked(fixture.client.applySourceViewIntent).mockImplementation(async (_project, _id, req) => {
+      if (req.kind === "tree" && req.command.kind === "disclose") {
+        const keys = req.command.disclosures.map((d) => d.address.workspace_key ?? "");
+        if (failFirstA && keys.includes("ws-a")) {
+          failFirstA = false;
+          throw new Error("transient host failure");
+        }
+        replayedWorkspaces.push(...keys);
+        currentDisclosures = [...(currentDisclosures ?? []), ...req.command.disclosures];
+        rev += 1;
+      }
+      return makeTreeView();
+    });
+
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={fixture.client}
+        chatId="chat-per-worker"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    // First replay for ws-a fails and must report the error rather than swallowing it.
+    await waitFor(() => expect(notices.index().size).toBeGreaterThan(0));
+    expect(replayedWorkspaces).toEqual([]);
+
+    // Next update: ws-b becomes ready; BOTH ws-a (unaccepted after error) and ws-b (newly ready) replay.
+    currentWorkers = [wsA, wsBReady];
+    rev += 1;
+    requestWorkerWorkspacesRefresh();
+    await waitFor(() => {
+      expect(replayedWorkspaces).toContain("ws-a");
+      expect(replayedWorkspaces).toContain("ws-b");
+    });
+
+    // Once accepted, closing ws-a must stay closed on later updates.
+    const countAfterAccept = replayedWorkspaces.length;
+    currentDisclosures = currentDisclosures.filter((d) => d.address.workspace_key !== "ws-a");
+    rev += 1;
+    requestWorkerWorkspacesRefresh();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(replayedWorkspaces.length).toBe(countAfterAccept);
+    } finally {
+      registerNoticePublisher(null);
+      localStorage.clear();
+    }
   });
 
   it("passes worker selection, open, and row menu through FilesNavigationPane without outside-root translation", async () => {
@@ -560,6 +768,7 @@ describe("FilesTree Workers section UI", () => {
         selectedEntry={{ rootId: "r1", path: "src/imports.ts", kind: "file", workspaceKey: "ws-nav" }}
         onSelectEntry={vi.fn()}
         onOpenFile={onOpenFile}
+        onRevertFile={vi.fn()}
         onRowMenu={onRowMenu}
         createEntry={vi.fn(async () => "x")}
       />

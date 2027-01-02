@@ -20,26 +20,29 @@ func TestWriteSettingsFileCreatesPrivateParentAndReplacesContent(t *testing.T) {
 	}
 	info, err := os.Stat(path)
 	testutil.FailErr(t, "stat settings", err)
-	if got := info.Mode().Perm(); got != settingsFileMode {
-		t.Fatalf("settings mode = %o, want %o", got, settingsFileMode)
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("settings mode = %o, want 600", got)
 	}
 	parentInfo, err := os.Stat(filepath.Dir(path))
 	testutil.FailErr(t, "stat settings parent", err)
 	if got := parentInfo.Mode().Perm(); got != 0o700 {
 		t.Fatalf("settings parent mode = %o, want 700", got)
 	}
-	matches, err := filepath.Glob(path + ".*.tmp")
-	testutil.FailErr(t, "glob temporary settings", err)
-	if len(matches) != 0 {
-		t.Fatalf("temporary settings remain: %v", matches)
+	entries, err := os.ReadDir(filepath.Dir(path))
+	testutil.FailErr(t, "read settings directory", err)
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+		names := make([]string, len(entries))
+		for i, entry := range entries {
+			names[i] = entry.Name()
+		}
+		t.Fatalf("settings directory entries = %v, want only [%s]", names, filepath.Base(path))
 	}
 }
 
 func TestReviewStorePutGlobalUsesConfiguredPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom", "review.yaml")
 	store := &ReviewStore{
-		globalPath:   path,
-		projectCache: make(map[string]ReviewConfig),
+		globalPath: path,
 	}
 	testutil.FailErr(t, "put global review settings", store.PutGlobal(ReviewConfig{
 		ReviewPaths: []ContentReviewRule{{Path: "docs/**"}},

@@ -2,10 +2,13 @@ package profiles
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -261,6 +264,75 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 	for _, p := range zeroed {
 		if p.CommandEffects != 0 {
 			t.Fatalf("profile %s kept command effects %v on root-resolution failure", p.ID, p.CommandEffects.Classes())
+		}
+	}
+}
+
+// A worker is projected before its session exists. Its command surface must be
+// the one the created worker gets, whatever round its parent is running.
+func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
+	registry, err := LoadPostureRegistry()
+	testutil.FailErr(t, "load actual postures", err)
+	shipped, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load shipped profiles", err)
+	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	mem := storetest.New(t, "proj-1")
+	service := New(mem.Sessions, nil, nil)
+	service.SetPostureRegistry(registry)
+	effects := func(ctx context.Context, sess *api.Session) []toolcontract.CommandEffects {
+		var out []toolcontract.CommandEffects
+		for _, p := range service.ConstrainSessionProfiles(ctx, sess, shipped) {
+			out = append(out, p.CommandEffects)
+		}
+		return out
+	}
+	var allowed, readOnly, closed []toolcontract.CommandEffects
+	for _, p := range shipped {
+		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects&read), append(closed, 0)
+	}
+	for _, tc := range []struct {
+		mode    api.SessionMode
+		posture api.SessionPosture
+		agent   string
+		want    []toolcontract.CommandEffects
+	}{
+		{api.SessionModeAgent, api.SessionPostureBuild, "implementer", allowed},
+		{api.SessionModeAsk, api.SessionPostureBuild, "implementer", readOnly},
+		// An implementer works in build posture whatever its chat's posture is.
+		{api.SessionModeAgent, api.SessionPostureVet, "implementer", allowed},
+		{api.SessionModeAsk, api.SessionPostureVet, "implementer", readOnly},
+		{api.SessionModeAgent, api.SessionPostureVet, "path-explorer", readOnly},
+	} {
+		name := fmt.Sprintf("%s for %s %s chat", tc.agent, tc.mode, tc.posture)
+		root, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{Mode: &tc.mode, Posture: tc.posture}, "proj-1")
+		testutil.FailErr(t, "create root", err)
+		worker, err := mem.Sessions.CreateChild(t.Context(), root, api.SpawnChildRequest{AgentType: tc.agent})
+		testutil.FailErr(t, "create worker", err)
+		uncreated := store.NewChild(root, tc.agent)
+		unstored := *worker
+		unstored.ID, unstored.Status = "", ""
+		unstored.CreatedAt, unstored.ActivityAt, unstored.UpdatedAt = time.Time{}, time.Time{}, time.Time{}
+		if !reflect.DeepEqual(*uncreated, unstored) {
+			t.Errorf("%s: uncreated worker = %+v, created one = %+v", name, *uncreated, unstored)
+		}
+		otherMode := api.SessionModeAsk
+		if tc.mode == api.SessionModeAsk {
+			otherMode = api.SessionModeAgent
+		}
+		for round, ctx := range map[string]context.Context{
+			"no round":     t.Context(),
+			"parent round": hostctx.WithRoundMode(t.Context(), root.ID, otherMode),
+		} {
+			if got := effects(ctx, worker); !slices.Equal(got, tc.want) {
+				t.Errorf("%s, %s: created worker effects = %v, want %v", name, round, got, tc.want)
+			}
+			if got := effects(ctx, uncreated); !slices.Equal(got, tc.want) {
+				t.Errorf("%s, %s: uncreated worker effects = %v, want %v", name, round, got, tc.want)
+			}
+		}
+		uncreated.ParentSessionID = "unknown"
+		if got := effects(t.Context(), uncreated); !slices.Equal(got, closed) {
+			t.Errorf("%s: worker of an unknown parent keeps %v, want no command effects", name, got)
 		}
 	}
 }

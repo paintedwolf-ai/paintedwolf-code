@@ -3,18 +3,21 @@ package filebriefing
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type generationFunc func(context.Context, GenerationRequest, func(string)) (string, error)
+type generationFunc func(context.Context, GenerationRequest, func(llm.StreamEvent)) (string, error)
 
-func (f generationFunc) Generate(ctx context.Context, req GenerationRequest, emit func(string)) (string, error) {
+func (f generationFunc) Generate(ctx context.Context, req GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 	return f(ctx, req, emit)
 }
 
@@ -58,7 +61,7 @@ func awaitGeneration(t *testing.T, started <-chan context.Context) context.Conte
 func TestGetCoalescesPendingAttemptAndRequestCancellationDoesNotStopIt(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 2)
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -98,7 +101,7 @@ func TestGetCoalescesPendingAttemptAndRequestCancellationDoesNotStopIt(t *testin
 func TestAutomaticSupersessionLeavesManualJobRunning(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 3)
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-ctx.Done()
 		return "", ctx.Err()
@@ -124,11 +127,14 @@ func TestDisablePurgesAndFencesLateGenerationAcrossReenable(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
-	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(string)) (string, error) {
+	var releaseOnce sync.Once
+	releaseGen := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGen)
+	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-release
-		emit("Late model output.")
-		return "Late model output.", nil
+		emit(llm.StreamEvent{Delta: "Purpose: Late model output."})
+		return "Purpose: Late model output.", nil
 	}))
 	target := serviceTarget("main.go")
 	projectID := target.ProjectID
@@ -145,14 +151,17 @@ func TestDisablePurgesAndFencesLateGenerationAcrossReenable(t *testing.T) {
 		t.Fatal("disable did not cancel generation")
 	}
 	testutil.FailErr(t, "reenable", service.SetEnabled(t.Context(), true))
-	close(release)
+	releaseGen()
 	service.Wait(t.Context())
 	if _, err := store.Get(t.Context(), first.ProjectID, first.RootID, first.Path, first.TargetKey); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("late generation recreated purged record: %v", err)
 	}
 	// Re-enabling summaries does not admit results from canceled jobs.
 	select {
-	case <-stream:
+	case ev := <-stream:
+		if !strings.Contains(string(ev.Data), `"pending"`) {
+			t.Fatalf("first event = %s, want pending payload", ev.Data)
+		}
 	default:
 		t.Fatal("missing pending event")
 	}
@@ -167,10 +176,10 @@ func TestStopFencesLateResultAndLeavesAttemptResumable(t *testing.T) {
 	t.Parallel()
 	started := make(chan context.Context, 1)
 	release := make(chan struct{})
-	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(string)) (string, error) {
+	service, store, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, emit func(llm.StreamEvent)) (string, error) {
 		started <- ctx
 		<-release
-		emit("Purpose: Build the application.")
+		emit(llm.StreamEvent{Delta: "Purpose: Build the application."})
 		return "Purpose: Build the application.", nil
 	}))
 	target := serviceTarget("main.go")
@@ -187,7 +196,7 @@ func TestStopFencesLateResultAndLeavesAttemptResumable(t *testing.T) {
 	}
 	resumed := make(chan context.Context, 1)
 	next := NewService(t.Context(), Dependencies{Store: store, Config: service.config,
-		Generator: generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+		Generator: generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 			resumed <- ctx
 			return "Purpose: Build the application.", nil
 		}),
@@ -209,7 +218,7 @@ func TestReturningToSupersededBriefingDoesNotWaitForRetiredGenerator(t *testing.
 	started := make(chan context.Context, 3)
 	releaseFirst := make(chan struct{})
 	var calls atomic.Int32
-	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(string)) (string, error) {
+	service, _, _ := serviceFixture(t, generationFunc(func(ctx context.Context, _ GenerationRequest, _ func(llm.StreamEvent)) (string, error) {
 		index := calls.Add(1)
 		started <- ctx
 		if index == 1 {

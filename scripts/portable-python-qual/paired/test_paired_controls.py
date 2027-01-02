@@ -2,6 +2,7 @@
 """Negative-control and identity-verification tests for run-paired.sh --mode compare."""
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -118,6 +119,28 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             self.assertFalse(idents["same_root"])
             self.assertFalse(idents["same_image_and_engine_digest"])
 
+    def test_folder_with_foreign_files_is_refused_untouched(self) -> None:
+        for mode in ("baseline", "compare"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                out_dir = Path(tmp) / "out"
+                notes = [out_dir / name / "notes.txt" for name in ("attempt-notes", "cold-rounds")]
+                for note in notes:
+                    note.parent.mkdir(parents=True)
+                    note.write_text("mine", encoding="utf-8")
+                before = sorted(out_dir.rglob("*"))
+                missing = str(Path(tmp) / "missing-engine")
+                proc = subprocess.run(
+                    [
+                        "bash", str(RUN_PAIRED), "--mode", mode, "--repo-root", str(REPO_ROOT),
+                        "--out-dir", str(out_dir), "--engine-root", missing,
+                        "--baseline-dir", missing, "--candidate-dir", missing,
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn("no paired run created", proc.stderr)
+                self.assertEqual(sorted(out_dir.rglob("*")), before)
+
     def test_real_receipt_grader_blocks_malformed_warm_and_same_image(self) -> None:
         grader = SCRIPT_DIR / "grade_paired_receipt.py"
         fixture = REPO_ROOT / "lycaon" / "test" / "contract" / "portablepython" / "testdata" / "py14" / "paired-baseline-receipt-sanitized.json"
@@ -178,6 +201,79 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             )
             self.assertNotEqual(fail_inv.returncode, 0)
             self.assertIn("duplicate invocation_id", fail_inv.stderr)
+
+    def test_baseline_attempt_fails_immediately_without_retry_and_clears_stale_receipts(self) -> None:
+        fixture = REPO_ROOT / "lycaon" / "test" / "contract" / "portablepython" / "testdata" / "py14" / "paired-baseline-receipt-sanitized.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            bin_dir = t / "bin"
+            bin_dir.mkdir()
+            engine_root = t / "engine-root"
+            make_fake_staged_root(engine_root, "pp-cpython-3.12.0-wasi-test", b"engine-bytes")
+            out_dir = t / "out"
+            attempt1 = out_dir / "attempt-1"
+            attempt1.mkdir(parents=True)
+            old_contaminated = out_dir / "contaminated-attempt-1"
+            old_contaminated.mkdir(parents=True)
+            (out_dir / ".paired-run-output").touch()
+            # Pre-seed stale final receipt, attempt-1 raw receipt, and old contaminated dir.
+            (out_dir / "paired-baseline-receipt.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+            (attempt1 / "paired-baseline-raw.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+            (old_contaminated / "stale.txt").write_text("stale\n", encoding="utf-8")
+            counter_file = t / "test-bin-calls.txt"
+
+            # Stub `go` to emit a test binary that fails on call 1 and would pass on call 2.
+            stub_go = bin_dir / "go"
+            stub_go.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, shlex, stat, sys\n"
+                "out = sys.argv[sys.argv.index('-o') + 1]\n"
+                f"fixture = {json.dumps(str(fixture))}\n"
+                f"counter = {json.dumps(str(counter_file))}\n"
+                "script = (\n"
+                "    '#!/usr/bin/env bash\\n'\n"
+                "    'n=0\\n'\n"
+                "    'if [[ -f ' + shlex.quote(counter) + ' ]]; then n=$(cat ' + shlex.quote(counter) + '); fi\\n'\n"
+                "    'n=$((n + 1))\\n'\n"
+                "    'printf \"%s\" \"$n\" > ' + shlex.quote(counter) + '\\n'\n"
+                "    'cp ' + shlex.quote(fixture) + ' \"$PW_PAIRED_OUT_JSON\"\\n'\n"
+                "    'if [[ \"$n\" -eq 1 ]]; then exit 1; fi\\n'\n"
+                "    'exit 0\\n'\n"
+                ")\n"
+                "with open(out, 'w', encoding='utf-8') as f:\n"
+                "    f.write(script)\n"
+                "os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR)\n",
+                encoding="utf-8",
+            )
+            stub_go.chmod(0o755)
+
+            env = dict(os.environ)
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                [
+                    "bash", str(RUN_PAIRED),
+                    "--mode", "baseline",
+                    "--repo-root", str(REPO_ROOT),
+                    "--engine-root", str(engine_root),
+                    "--out-dir", str(out_dir),
+                    "--samples", "5",
+                    "--precheck-seconds", "1",
+                    "--min-idle", "0",
+                    "--max-attempts", "2",
+                    "--retry-wait", "0",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0, "baseline attempt must fail when test binary exits non-zero")
+            self.assertIn("paired baseline test exited with status 1", proc.stderr)
+            self.assertNotIn("marked CONTAMINATED", proc.stderr)
+            self.assertEqual(counter_file.read_text(encoding="utf-8").strip(), "1", "failed test must not be retried")
+            self.assertFalse((out_dir / "paired-baseline-receipt.json").exists(), "stale final receipt must be cleared")
+            self.assertFalse(old_contaminated.exists(), "stale contaminated-attempt-1 dir must be cleared")
+            self.assertTrue((out_dir / "failed-attempt-1").is_dir(), "failed attempt files must be kept under failed-attempt-1")
 
 
 if __name__ == "__main__":

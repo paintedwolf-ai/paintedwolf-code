@@ -1073,3 +1073,47 @@ func TestAnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 		}
 	})
 }
+
+func TestCaptureLLMStreamLogsZeroReportedUsage(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "stream-zero-usage.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", logPath)
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
+
+	req := modelcall.CompletionRequest{
+		Model:    "mock",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+	}
+	ch, err := captureLLMStream(t.Context(), "mock", providerprofile.Default(), req, func() (<-chan modelcall.StreamChunk, error) {
+		inner := make(chan modelcall.StreamChunk, 2)
+		inner <- modelcall.StreamChunk{Content: "ok"}
+		inner <- modelcall.StreamChunk{Usage: modelcall.TokenUsage{Present: true}, Done: true}
+		close(inner)
+		return inner, nil
+	})
+	testutil.FailErr(t, "captureLLMStream reported zero usage", err)
+	for range ch {
+	}
+
+	var data []byte
+	testutil.WaitFor(t, "zero-usage stream capture is written", func() bool {
+		var readErr error
+		data, readErr = os.ReadFile(logPath)
+		return readErr == nil && len(data) > 0
+	})
+	var entry struct {
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	testutil.FailErr(t, "unmarshal stream capture", json.Unmarshal(data[:len(data)-1], &entry))
+	if entry.Usage == nil {
+		t.Fatal("stream with reported zero usage omitted usage from capture")
+	}
+	if entry.Usage.PromptTokens != 0 || entry.Usage.CompletionTokens != 0 {
+		t.Fatalf("usage = %+v, want zero counts", entry.Usage)
+	}
+}

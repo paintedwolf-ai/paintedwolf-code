@@ -73,6 +73,9 @@ func TestProjectRemovalEndpointRetriesInterruptedPartialDeletion(t *testing.T) {
 	}
 	var assessment wire.ProjectRemovalAssessment
 	testutil.FailErr(t, "decode assessment", json.Unmarshal(assessRec.Body.Bytes(), &assessment))
+	if assessment.BackgroundProcessesState != wire.ProjectRemovalCheckStateChecked {
+		t.Fatalf("running commands of an interrupted removal = %q, want checked", assessment.BackgroundProcessesState)
+	}
 
 	req := wire.ProjectRemovalRequest{
 		OperationID:      uuid.NewString(),

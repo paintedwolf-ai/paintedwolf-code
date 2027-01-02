@@ -8,6 +8,7 @@ import type {
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
 import { pickProjectFolder } from "../../../platform/files/folder.ts";
 import { DETECTIONS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DetectionPackImportDialog } from "./DetectionPackImportDialog.tsx";
@@ -119,35 +120,49 @@ export function DetectionsPanel(props: Props) {
   const [importPath, setImportPath] = createSignal<string | null>(null);
 
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+  });
+
   const onToggle = async (pack: DetectionPack, next: boolean) => {
     setBusyId(pack.id);
     setSaveError(undefined);
     setPacks((prev) =>
       prev.map((p) => (p.id === pack.id ? { ...p, enabled: next } : p)),
     );
-    try {
-      const updated = await props.client.updateDetectionPack(pack.id, { enabled: next });
-      setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
-    } catch {
-      setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
-      setSaveError(DETECTIONS_COPY.saveError);
-    } finally {
-      setBusyId(undefined);
-    }
+    await writer.run({
+      setting: "Detection pack",
+      write: ({ client: c }) => c.updateDetectionPack(pack.id, { enabled: next }),
+      formatError: () => DETECTIONS_COPY.saveError,
+      showInline: setSaveError,
+      onSuccess: (updated) => {
+        setPacks((prev) => prev.map((p) => (p.id === pack.id ? updated : p)));
+      },
+      rollback: () => {
+        setPacks((prev) => prev.map((p) => (p.id === pack.id ? pack : p)));
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusyId(undefined);
+      },
+    });
   };
 
   const onRemove = async (pack: DetectionPack) => {
     if (!(await confirmRemove(pack.label))) return;
     setBusyId(pack.id);
     setRemoveError(undefined);
-    try {
-      await props.client.deleteDetectionPack(pack.id);
-      setPacks((prev) => prev.filter((p) => p.id !== pack.id));
-    } catch {
-      setRemoveError(DETECTIONS_COPY.removeError);
-    } finally {
-      setBusyId(undefined);
-    }
+    await writer.run({
+      setting: "Detection pack removal",
+      write: ({ client: c }) => c.deleteDetectionPack(pack.id),
+      formatError: () => DETECTIONS_COPY.removeError,
+      showInline: setRemoveError,
+      onSuccess: () => {
+        setPacks((prev) => prev.filter((p) => p.id !== pack.id));
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusyId(undefined);
+      },
+    });
   };
 
   const onAddPack = async () => {

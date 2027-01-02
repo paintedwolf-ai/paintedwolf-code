@@ -15,7 +15,7 @@ what: 'Pending row "{{ paintedwolf.label }}" appears after a `state: "optional"`
 cause: Optional rows must trail the plan — a `"pending"` row after `"optional"` would order active work behind non-blocking notes
 why: '`state: "optional"` marks trailing non-blocking notes; any still-open deliverable must precede them'
 fix: Place required `"pending"` rows before `"optional"` rows (for example by inserting with `after_id` before the first optional row or reordering via `replace`). Mark a row `"optional"` only when it is outside required completion; do not relabel required work to clear this rejection.
-instead: '{% if paintedwolf.can_update_progress %}Branch on Code; place `"pending"` rows before `"optional"` rows and retry update_progress{% else %}Branch on Code; place `"pending"` rows before `"optional"` rows{% endif %}'
+instead: '{% if paintedwolf.can_update_progress %}Branch on Code; place `"pending"` rows before `"optional"` rows and retry `update_progress`{% else %}Branch on Code; place `"pending"` rows before `"optional"` rows{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:

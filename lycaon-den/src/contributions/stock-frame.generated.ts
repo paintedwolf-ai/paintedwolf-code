@@ -1109,7 +1109,14 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "action_kind": "editor_action",
       "action_ref": "painted-wolf/platform:action-fix-finding",
       "when": {
-        "fact": "files_stage_active"
+        "all": [
+          {
+            "fact": "files_stage_active"
+          },
+          {
+            "fact": "editor_has_finding"
+          }
+        ]
       },
       "result_treatment": "receipt"
     },
@@ -4692,8 +4699,7 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "slot": "app_menu.window",
       "command": "painted-wolf/platform:files-toggle-pin",
       "group": "0",
-      "order": 3,
-      "label": "Pin files tab"
+      "order": 3
     },
     {
       "id": "painted-wolf/platform:app-menu-window-view-close",

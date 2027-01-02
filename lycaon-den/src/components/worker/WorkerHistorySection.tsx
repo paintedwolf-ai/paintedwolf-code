@@ -36,6 +36,37 @@ import { WORKER_MESSAGE_SENDER_ROLE } from "../../api/vocab.generated.ts";
 
 export type { WorkerHistoryFocusTarget };
 
+function createHistoryStream<T>(
+  merge: (existing: readonly T[], incoming: readonly T[]) => T[],
+  key: (row: T) => number,
+  onChange?: (rows: readonly T[]) => void,
+) {
+  const [rows, setRows] = createSignal<T[]>([]);
+  const [gaps, setGaps] = createSignal<number[]>([]);
+
+  function reset() {
+    setGaps([]);
+    setRows([]);
+    onChange?.([]);
+  }
+
+  function receive(incoming: readonly T[], next = 0, requested?: number) {
+    if (requested !== undefined && !gaps().includes(requested)) return;
+    // A page covers the rows below its request down to its oldest row.
+    // Preserve gaps outside that span, including ones opened by a newer refresh.
+    const remaining = gaps().filter((cursor) => cursor > (requested ?? Infinity) || cursor <= next);
+    if (next > 0 && !remaining.includes(next) && !rows().some((row) => key(row) === next)) {
+      remaining.push(next);
+    }
+    setGaps(remaining.sort((a, b) => b - a));
+    const combined = merge(rows(), incoming);
+    setRows(combined);
+    onChange?.(combined);
+  }
+
+  return { rows, reset, receive, before: () => gaps()[0] };
+}
+
 export function WorkerHistorySection(props: {
   worker: Accessor<WorkerTask>;
   board?: Accessor<BoardView | undefined>;
@@ -49,17 +80,29 @@ export function WorkerHistorySection(props: {
   /** Each round entry's actions, drawn inside the entry. */
   roundActions?: (round: WorkerHistoryRound) => JSX.Element;
 }) {
-  const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
-  const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
-  const [before, setBefore] = createSignal<number | undefined>();
-  const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
+  const roundHistory = createHistoryStream(
+    mergeWorkerHistoryRounds,
+    (row) => row.ordinal,
+    (rows) => props.onRoundsChange?.(rows),
+  );
+  const messageHistory = createHistoryStream(mergeWorkerHistoryMessages, (row) => row.seq);
+  const rounds = roundHistory.rows;
+  const messages = messageHistory.rows;
   const [loading, setLoading] = createSignal(false);
   const [loadingEarlier, setLoadingEarlier] = createSignal(false);
   const [expandedSummaries, setExpandedSummaries] = createSignal<Record<number, boolean>>({});
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
   let highlightTimer: number | undefined;
-  onCleanup(() => window.clearTimeout(highlightTimer));
+  let earlierController: AbortController | null = null;
+  const abortEarlier = () => {
+    earlierController?.abort();
+    earlierController = null;
+  };
+  onCleanup(() => {
+    window.clearTimeout(highlightTimer);
+    abortEarlier();
+  });
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
@@ -96,12 +139,11 @@ export function WorkerHistorySection(props: {
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
-      setRounds([]);
-      props.onRoundsChange?.([]);
+      abortEarlier();
+      setLoadingEarlier(false);
+      roundHistory.reset();
       props.onBriefChange?.(undefined);
-      setMessages([]);
-      setBefore(undefined);
-      setBeforeRound(undefined);
+      messageHistory.reset();
       setExpandedSummaries({});
     }
     const controller = new AbortController();
@@ -115,21 +157,8 @@ export function WorkerHistorySection(props: {
       .then((page) => {
         if (controller.signal.aborted) return;
         props.onBriefChange?.(page.brief);
-        setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
-          props.onRoundsChange?.(next);
-          return next;
-        });
-        setMessages((prev) =>
-          mergeWorkerHistoryMessages(switchedWorker ? [] : prev, page.messages ?? []),
-        );
-        if (switchedWorker) {
-          setBefore(page.before);
-          setBeforeRound(page.before_round);
-        } else {
-          setBefore((prev) => prev ?? page.before);
-          setBeforeRound((prev) => prev ?? page.before_round);
-        }
+        roundHistory.receive(page.rounds ?? [], page.before_round);
+        messageHistory.receive(page.messages ?? [], page.before);
       })
       .catch(() => {
         // Keep previously loaded rows visible when a background refresh fails.
@@ -144,33 +173,45 @@ export function WorkerHistorySection(props: {
     props.onMessagesChange?.(rows);
   });
 
-  const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
+  const hasMoreEarlier = () => messageHistory.before() !== undefined || roundHistory.before() !== undefined;
 
   const loadEarlier = async () => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
+    const before = messageHistory.before();
+    const beforeRound = roundHistory.before();
+    if (!pid || !sid || !target || !client || loadingEarlier() || (!before && !beforeRound)) return;
+    const controller = new AbortController();
+    earlierController = controller;
     setLoadingEarlier(true);
     try {
-      const page = await client.getWorkerHistory(pid, {
-        sessionId: sid,
-        worker: target,
-        before: (before() ?? 0) > 0 ? before() : undefined,
-        beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
-        limit: WORKER_HISTORY_PAGE_LIMIT,
-      });
-      setRounds((prev) => {
-        const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
-        props.onRoundsChange?.(next);
-        return next;
-      });
-      setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
-      setBefore(page.before);
-      setBeforeRound(page.before_round);
+      // Omitting an exhausted cursor makes the host return newest rows for that
+      // stream; discard unrequested stream rows and cursors on response.
+      const page = await client.getWorkerHistory(
+        pid,
+        {
+          sessionId: sid,
+          worker: target,
+          before,
+          beforeRound,
+          limit: WORKER_HISTORY_PAGE_LIMIT,
+        },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      if (beforeRound) roundHistory.receive(page.rounds ?? [], page.before_round, beforeRound);
+      if (before) messageHistory.receive(page.messages ?? [], page.before, before);
+    } catch {
+      // Keep previously loaded rows and cursors visible so the user can retry.
     } finally {
-      setLoadingEarlier(false);
+      if (earlierController === controller) {
+        earlierController = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoadingEarlier(false);
+      }
     }
   };
 

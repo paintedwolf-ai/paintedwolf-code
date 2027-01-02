@@ -3,12 +3,12 @@ import { wireProject } from "./mocks/project-fixture.ts";
 import {
   longestMatchingRoot,
   normalizeRepoRelativePath,
+  relativeUnderRoot,
   resolveProjectFile,
 } from "./project-path.ts";
 
 describe("normalizeRepoRelativePath", () => {
-  it("normalizes backslashes and strips leading slashes", () => {
-    expect(normalizeRepoRelativePath("src\\foo.ts")).toBe("src/foo.ts");
+  it("strips leading slashes", () => {
     expect(normalizeRepoRelativePath("/src/foo.ts")).toBe("src/foo.ts");
     expect(normalizeRepoRelativePath("  a/b  ")).toBe("a/b");
   });
@@ -137,13 +137,16 @@ describe("resolveProjectFile", () => {
     });
   });
 
-  it("accepts backslash-relative paths", () => {
-    const project = wireProject("/Users/me/repo");
-    const got = resolveProjectFile(project, "src\\lib\\a.ts", "macos");
-    expect(got).toEqual({
-      absolutePath: "/Users/me/repo/src/lib/a.ts",
+  it.each([
+    ["macos", "/Users/me/repo", "/Users/me/repo/src/a\\b.ts", "src/a\\b.ts"],
+    ["linux", "/Users/me/repo", "/Users/me/repo/src/a\\b.ts", "src/a\\b.ts"],
+    ["windows", "C:/Users/me/repo", "C:\\Users\\me\\repo\\src\\a\\b.ts", "src/a/b.ts"],
+  ] as const)("reads a backslash as the %s host does", (platform, root, absolutePath, relative) => {
+    expect(resolveProjectFile(wireProject(root), "src/a\\b.ts", platform)).toEqual({
+      absolutePath,
       rootId: "proj-1-root",
     });
+    expect(relativeUnderRoot(`${root}/src/a\\b.ts`, root, platform)).toBe(relative);
   });
 
   it("picks longest matching root for absolute paths (nested roots)", () => {
@@ -214,6 +217,27 @@ describe("resolveProjectFile", () => {
     expect(got).toEqual({
       absolutePath: "C:\\Users\\me\\repo\\src\\a.ts",
       rootId: "win",
+    });
+  });
+
+  it("always preserves trailing whitespace in paths while rejecting blank-only paths", () => {
+    const project = wireProject("/Users/me/repo");
+    expect(resolveProjectFile(project, "brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/repo/brief.pdf ",
+      rootId: "proj-1-root",
+    });
+    expect(resolveProjectFile(project, "/Users/me/repo/brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/repo/brief.pdf ",
+      rootId: "proj-1-root",
+    });
+    expect(resolveProjectFile(twoRoots, "@app/brief.pdf ", "macos")).toEqual({
+      absolutePath: "/Users/me/app/brief.pdf ",
+      rootId: "root-app",
+    });
+    expect(relativeUnderRoot("/Users/me/repo/brief.pdf ", "/Users/me/repo", "macos")).toBe("brief.pdf ");
+    expect(longestMatchingRoot("/Users/me/repo/brief.pdf ", twoRoots.roots, "macos")?.id).toBe("root-main");
+    expect(resolveProjectFile(project, "   ", "macos")).toEqual({
+      error: "empty_path",
     });
   });
 

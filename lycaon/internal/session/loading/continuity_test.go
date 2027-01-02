@@ -116,14 +116,26 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 
 	// Continuation on implement_park (closed floor, no discovery).
 	parkSurf, _ := svc.turnToolSets(t.Context(), sess, "coordinator", "implement_park", 1)
+	offered := svc.Ledger.OfferOrder(sess.ID, promSurf.Immediate)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_park", parkSurf, "")
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park must have no active deferred tools: %v", svc.Ledger.Active(sess.ID))
 	}
+	if len(repo.receipts) != 2 {
+		t.Fatalf("expected park to persist a fresh visibility receipt, got %d receipts", len(repo.receipts))
+	}
+	parkReceipt := repo.receipts[1]
+	if parkReceipt.ID == repo.receipts[0].ID || parkReceipt.Trigger != store.TurnLoadTriggerVisibility ||
+		parkReceipt.OpeningMessageID != "u1" || parkReceipt.SurfaceID != "implement_park" {
+		t.Fatalf("unexpected park visibility receipt: prev=%+v park=%+v", repo.receipts[0], parkReceipt)
+	}
 
 	// Restart from the park visibility receipt and return to implement_investigate.
 	var recorded turnload.Standing
-	testutil.FailErr(t, "decode park standing", json.Unmarshal([]byte(repo.receipts[len(repo.receipts)-1].Standing), &recorded))
+	testutil.FailErr(t, "decode park standing", json.Unmarshal([]byte(parkReceipt.Standing), &recorded))
+	if len(offered) == 0 || !slices.Equal(recorded.Offered, offered) {
+		t.Fatalf("park standing offered = %v, want the order last offered %v", recorded.Offered, offered)
+	}
 	restarted := turnload.NewLedger()
 	restarted.Restore(sess.ID, recorded, nil)
 	svc.Ledger = restarted

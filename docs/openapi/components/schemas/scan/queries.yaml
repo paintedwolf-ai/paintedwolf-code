@@ -73,6 +73,9 @@ components:
           type: boolean
         next_cursor:
           type: string
+        details_unavailable:
+          type: boolean
+          description: True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings.
         fixed_findings:
           type: array
           description: Findings fixed since the requested time, as they were last observed.

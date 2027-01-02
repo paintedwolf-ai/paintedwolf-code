@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -60,7 +61,6 @@ func (s *Service) settleRun(ctx context.Context, req ToolRequest, execID string,
 		ExecutionID:    execID,
 		Store:          store,
 		Roots:          rootSpecs,
-		CWD:            req.CWD,
 		BlockedPaths:   req.TempLayout.BlockedPaths,
 		SharedTempPath: req.TempLayout.SharedTempDir,
 		Evidence:       docEvidence,
@@ -371,6 +371,12 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 	}
 }
 
+// runtimePrepareTimeout bounds shared runtime preparation independently of the
+// guest execution timeout so a hanging Prepare always ends.
+const runtimePrepareTimeout = 5 * time.Minute
+
+var errRuntimePrepareTimedOut = errors.New("runtime preparation timed out")
+
 type runtimePreparer interface {
 	Prepare(ctx context.Context, metered bool) error
 }
@@ -378,8 +384,21 @@ type runtimePreparer interface {
 func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonruntime.StopLatch, limits *pythonruntime.ResourceLimits, end context.CancelCauseFunc) (context.Context, error) {
 	if stopLatch == nil || !stopLatch.Stopped() {
 		if p, ok := s.runtime.(runtimePreparer); ok {
-			if err := p.Prepare(ctx, limits.MaxGuestWork > 0); err != nil {
+			prepCtx, cancelPrep := context.WithCancelCause(ctx)
+			prepCtx, stopPrepBudget := limitRunTimeWithCause(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep, errRuntimePrepareTimedOut)
+			err := p.Prepare(prepCtx, limits.MaxGuestWork > 0)
+			stopPrepBudget()
+			prepErr := prepCtx.Err()
+			prepCause := context.Cause(prepCtx)
+			cancelPrep(nil)
+			if err != nil {
 				return nil, err
+			}
+			if prepErr != nil {
+				if ctx.Err() == nil && prepCause != nil {
+					end(prepCause)
+				}
+				return ctx, nil
 			}
 		}
 	}
@@ -391,14 +410,32 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
 func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	limited, _ := limitRunTimeWithCause(ctx, clock, limit, end, context.DeadlineExceeded)
+	return limited
+}
+
+func limitRunTimeWithCause(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc, cause error) (context.Context, func()) {
 	budget := hitl.NewWorkBudget(clock, limit)
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			budget.Close()
+		})
+	}
 	go func() {
 		defer budget.Close()
 		select {
 		case <-budget.Expired():
-			end(context.DeadlineExceeded)
+			select {
+			case <-stopCh:
+			default:
+				end(cause)
+			}
+		case <-stopCh:
 		case <-ctx.Done():
 		}
 	}()
-	return hitl.WithHumanWaitObserver(ctx, budget)
+	return hitl.WithHumanWaitObserver(ctx, budget), stop
 }

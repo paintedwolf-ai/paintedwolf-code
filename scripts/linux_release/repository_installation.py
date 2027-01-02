@@ -14,6 +14,49 @@ import threading
 from .openpgp import selection
 
 
+APT_SIGNATURE_REFUSAL_MARKERS = (
+    "no_pubkey",
+    "badsig",
+    "expkeysig",
+    "revkeysig",
+    "signature verification failed",
+    "signatures couldn't be verified",
+)
+DNF_SIGNATURE_REFUSAL_MARKERS = (
+    "gpg signature verification error",
+    "bad gpg signature",
+    "gpg check failed",
+    "public key for",
+)
+
+
+class PackageManagerRefusal(subprocess.CalledProcessError):
+    """Typed refusal raised only when apt or dnf rejects repository metadata or package signatures."""
+
+    def __init__(self, returncode: int, cmd, *, detail: str, reason: str = "signature_refused", output=None, stderr=None):
+        super().__init__(returncode, cmd, output=output, stderr=stderr)
+        self.detail = detail
+        self.reason = reason
+
+    def __str__(self) -> str:
+        return f"{super().__str__()}: {self.detail}"
+
+
+def _signature_refusal_detail(manager: str, exc: subprocess.CalledProcessError) -> str | None:
+    markers = APT_SIGNATURE_REFUSAL_MARKERS if manager == "apt" else DNF_SIGNATURE_REFUSAL_MARKERS
+    chunks = []
+    for stream in (exc.stderr, exc.output):
+        if isinstance(stream, bytes):
+            chunks.append(stream.decode("utf-8", errors="replace"))
+        elif isinstance(stream, str):
+            chunks.append(stream)
+    for line in "\n".join(chunks).splitlines():
+        lowered = line.lower()
+        if any(marker in lowered for marker in markers):
+            return line.strip()
+    return None
+
+
 class RepositoryTLSServer(ThreadingHTTPServer):
     def shutdown_request(self, request):
         # Strict package managers distinguish close_notify from a truncated TLS response.
@@ -87,6 +130,7 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
     command = ["sudo", "-n", "env", "APT_CONFIG=" + str(config), "apt-get", "--assume-yes",
                "-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any",
                "--no-install-recommends"]
+    refusal: PackageManagerRefusal | None = None
     try:
         # Clear cached APT index files so rapid consecutive generations published within
         # the same 1-second HTTP Last-Modified window never hit a stale 304 Not Modified.
@@ -94,11 +138,22 @@ DPkg::Options {{ "--root={root}"; "--log={root}/dpkg.log"; }};
         for entry in lists_dir.iterdir():
             if entry.is_file():
                 entry.unlink()
-        subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
-        subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            subprocess.run([*command, "update"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            action = ["upgrade"] if (root / "usr/share" / package / "value").exists() else ["install", package]
+            subprocess.run([*command, *action], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            detail = _signature_refusal_detail("apt", exc)
+            if detail is not None:
+                refusal = PackageManagerRefusal(
+                    exc.returncode, exc.cmd, detail=detail, output=exc.output, stderr=exc.stderr,
+                )
+            else:
+                raise
     finally:
         restore_owner(root)
+    if refusal is not None:
+        raise refusal
     value = subprocess.check_output(["dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"),
                                      "--show", "--showformat=${Package} ${Version}", package], text=True)
     if value != package + " " + version + "-1":
@@ -136,10 +191,22 @@ metadata_expire=0
     action = "upgrade" if (root / "usr/share" / package / "value").exists() else "install"
     command = ["sudo", "-n", "dnf", "--config", str(config), "--installroot", str(root),
                "--releasever=0", "--refresh", "--assumeyes", action, package]
+    refusal: PackageManagerRefusal | None = None
     try:
-        subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            detail = _signature_refusal_detail("dnf", exc)
+            if detail is not None:
+                refusal = PackageManagerRefusal(
+                    exc.returncode, exc.cmd, detail=detail, output=exc.output, stderr=exc.stderr,
+                )
+            else:
+                raise
     finally:
         restore_owner(root)
+    if refusal is not None:
+        raise refusal
     value = subprocess.check_output(["sudo", "-n", "rpm", "--root", str(root), "-q", "--qf",
                                      "%{NAME} %{VERSION}-%{RELEASE}", package], text=True)
     if value != package + " " + version + "-1":

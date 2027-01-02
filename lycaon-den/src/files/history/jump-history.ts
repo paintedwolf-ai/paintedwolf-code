@@ -1,4 +1,5 @@
 /** Session-scoped File Editor jump history. */
+import { linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 
 export type JumpEntry = {
   bufferKey: string;
@@ -32,8 +33,7 @@ export function createJumpHistory(): JumpHistory {
 function sameScope(a: JumpEntry, b: JumpEntry): boolean {
   return (
     a.bufferKey === b.bufferKey &&
-    (a.worktreeId ?? "") === (b.worktreeId ?? "") &&
-    (a.branchId ?? "") === (b.branchId ?? "")
+    (linkedCheckoutWorktreeId(a) ?? "") === (linkedCheckoutWorktreeId(b) ?? "")
   );
 }
 

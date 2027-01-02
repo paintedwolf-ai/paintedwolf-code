@@ -170,10 +170,12 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
 	}
-	if err := validateWaitConditions(raw.ID, tools, raw.WaitConditions); err != nil {
+	waitConditions, err := validateWaitConditions(raw.ID, tools, raw.WaitConditions)
+	if err != nil {
 		return ToolProfile{}, err
 	}
-	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
+	watchConditions, err := validateWatchConditions(raw.ID, tools, raw.WatchConditions)
+	if err != nil {
 		return ToolProfile{}, err
 	}
 	if err := validateRecordsContract(raw.ID, raw.Records, raw.CommandScope, raw.RootRelations); err != nil {
@@ -201,8 +203,8 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		MCPDeny:              raw.MCPDeny,
 		ReadGlobs:            readGlobs,
 		WriteGlobs:           writeGlobs,
-		WaitConditions:       append([]string(nil), raw.WaitConditions...),
-		WatchConditions:      append([]string(nil), raw.WatchConditions...),
+		WaitConditions:       waitConditions,
+		WatchConditions:      watchConditions,
 		CommandEffects:       effects,
 		MergeReconcileWrites: raw.MergeReconcileWrites,
 		Records:              records,
@@ -241,40 +243,50 @@ func validateRecordsContract(profileID string, records []recordrelations.Kind, s
 	return nil
 }
 
-func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {
+func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) ([]string, error) {
 	if len(conditions) > 0 && !tools["wait"] {
-		return fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
+		return nil, fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
+	}
+	if len(conditions) == 0 {
+		return nil, nil
 	}
 	seen := make(map[string]struct{}, len(conditions))
+	normalized := make([]string, 0, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
 		if k, ok := watchkind.Lookup(condition); !ok || !k.Wait {
-			return fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
+			return nil, fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {
-			return fmt.Errorf("profile %q repeats wait condition %q", profileID, condition)
+			return nil, fmt.Errorf("profile %q repeats wait condition %q", profileID, condition)
 		}
 		seen[condition] = struct{}{}
+		normalized = append(normalized, condition)
 	}
-	return nil
+	return normalized, nil
 }
 
-func validateWatchConditions(profileID string, tools map[string]bool, conditions []string) error {
+func validateWatchConditions(profileID string, tools map[string]bool, conditions []string) ([]string, error) {
 	if len(conditions) > 0 && !tools["watch"] {
-		return fmt.Errorf("profile %q declares watch_conditions without the watch tool", profileID)
+		return nil, fmt.Errorf("profile %q declares watch_conditions without the watch tool", profileID)
+	}
+	if len(conditions) == 0 {
+		return nil, nil
 	}
 	seen := make(map[string]struct{}, len(conditions))
+	normalized := make([]string, 0, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
 		if k, ok := watchkind.Lookup(condition); !ok || !k.Watch {
-			return fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
+			return nil, fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {
-			return fmt.Errorf("profile %q repeats watch condition %q", profileID, condition)
+			return nil, fmt.Errorf("profile %q repeats watch condition %q", profileID, condition)
 		}
 		seen[condition] = struct{}{}
+		normalized = append(normalized, condition)
 	}
-	return nil
+	return normalized, nil
 }
 
 func resolveProfileScopes(raw toolProfileFile, scopes PathScopeRegistry) (read, write []string, err error) {

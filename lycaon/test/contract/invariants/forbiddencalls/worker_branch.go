@@ -24,90 +24,91 @@ var workerBranchReferences = []invariants.Invariant{{
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
-		{Key: "internal/workspace/evict.go:withdrawReplacement:removeEmptySkeleton", Reason: "withdraws only the empty replacement when the old record remains"},
-		{Key: "internal/workspace/branch_removal.go:withdrawEmptyRecord:Remove", Reason: "only the original empty folder held across a failed first write"},
-		{Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:withdrawEmptyRecord", Reason: "keeps a committed record with the tree it identifies"},
-		{Key: "internal/workspace/sandbox_layout.go:prepareReserved:withdrawEmptyRecord", Reason: "withdraws an empty mirror after a failed first write"},
-		{Key: "internal/workspace/overlay_copy.go:DestroyWorkerWorkspace:removeHeldLocks", Reason: "withdraws both locks after release of the last binding"},
-		{Key: "internal/workspace/placement.go:forgetPlacedBranch:removeHeldLocks", Reason: "withdraws logical locks only after the checked mirror is gone"},
-		{Key: "internal/workspace/reconcile.go:sweepFolder:removeHeldLocks", Reason: "both sweeps withdraw the locks only after the worker and its record are gone"},
-		{Key: "internal/workspace/unfinished.go:DiscardUnboundBranch:removeHeldLocks", Reason: "retires a confirmed unbound preparation"},
-		{Key: "internal/workspace/branch_removal.go:removeVerifiedTree:stageWorkerRemoval", Reason: "stages the verified identity under the device lock"},
-		{Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:Remove", Reason: "takes back an empty directory before a record exists"},
-		{Key: "internal/workspace/branch_removal.go:finishTreeRemoval:Remove", Reason: "clears the staged manifest"},
-		{Key: "internal/workspace/reconcile_roots.go:reconcileDetachedBranchBucket:Remove", Reason: "removes only an empty detached bucket"},
-		{Key: "internal/workspace/branch_folder.go:removeBranchLock:Remove", Reason: "removes a checked lock name from the held project"},
-		{Key: "internal/workspace/unfinished.go:rollbackPreparation:removeBranchMetadata", Reason: "withdraws a failed preparation through metadata release"},
-		{Key: "internal/workspace/branch_create.go:removeCreated:removeBranchLock", Reason: "withdraws the lock created by this attempt"},
-		{Key: "internal/workspace/branch_use.go:removeHeldLocks:removeBranchLock", Reason: "clears the two lock names after release"},
-		{Key: "internal/workspace/branch_release.go:removeReleasedTree:removeEmptySkeleton", Reason: "takes back an empty branch without a record"},
-		{Key: "internal/workspace/branch_removal.go:removeVerifiedTree:removeEmptySkeleton", Reason: "checks an unstaged branch without metadata"},
-		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeEmptySkeleton", Reason: "withdraws an empty branch before its first record"},
-		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:permitsCopyRemoval", Reason: "checks before releasing references"},
-		{Key: "internal/workspace/branch_release.go:removeReleasedTree:permitsCopyRemoval", Reason: "checks before using a saved receipt"},
-		{Key: "internal/layeredfs/adapter/eagercopy_git.go:cleanupFailedPrepare:RemoveAllForceWritable", Reason: "withdraws a failed preparation"},
-		{Key: "internal/layeredfs/adapter/eagercopy_release.go:settleRelease:RemoveAllForceWritable", Reason: "clears private runtime files only"},
-		{Key: "internal/workspace/overlay_copy.go:markSnapshotCompleteWithClaim:ParentCheckpointIDs", Reason: "records the preparation that created this folder"},
-		{Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
-		{Key: "internal/workspace/stacked_parent.go:checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
-		{Key: "internal/workspace/stacked_parent.go:surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
-		{Key: "internal/layeredfs/recovery/stacked.go:stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
-		{Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
-		{Key: "internal/workspace/stacked_parent.go:PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
-		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeReleasedTree", Reason: "checks the physical folder after settlement"},
-		{Key: "internal/workspace/branch_storage.go:releaseFolder:removeBranchMetadata", Reason: "removes the record after both moves"},
-		{Key: "internal/workspace/branch_storage.go:releaseFolder:releaseBranchRetention", Reason: "keeps the journal through storage verification"},
-		{Key: "internal/workspace/branch_storage.go:checkStorage:ProveWorkerRelease", Reason: "checks the journal and branch address together"},
-		{Key: "internal/workspace/reconcile.go:sweepFolder:releaseFolder", Reason: "passes the second reference check through settlement"},
-		{Key: "internal/workspace/overlay_copy.go:releaseWorkerFiles:releaseFolder", Reason: "uses the same release as the sweeps"},
-		{Key: "internal/workspace/branch_removal.go:removeVerifiedTree:finishTreeRemoval", Reason: "stages the tree before storage"},
-		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:ParentCheckpointIDs", Reason: "carries the checked parent chain through interrupted preparation"},
-		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:removeVerifiedTree", Reason: "finishes prior eviction before reusing the address"},
-		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:evictCheckpointStorage", Reason: "completes interrupted retirement under the provision lock"},
-		{Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:MoveToRemoving", Reason: "moves working storage before clearing either location"},
-		{Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:RenameGuarded", Reason: "moves a verified tree by identity"},
-		{Key: "internal/layeredfs/recovery/retire_storage.go:MoveToRemoving:RenameGuarded", Reason: "moves only the proven storage"},
-		{Key: "internal/layeredfs/recovery/retire_storage.go:retireBacking:MoveToRemoving", Reason: "resumes retirement through the same identity check"},
-		{Key: "internal/layeredfs/recovery/retire_storage.go:retireBacking:clearDirEntries", Reason: "clears only staged storage"},
-		{Key: "internal/layeredfs/recovery/runtime_recovery.go:ReleaseWorkerResult:retireBacking", Reason: "releases the backing before the journal"},
-		{Key: "internal/layeredfs/recovery/retention_gc.go:EvictDisposableWorkingMaterial:retireBacking", Reason: "evicts storage after the tree moves"},
-		{Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:Evicted", Reason: "records eviction while staging the verified tree"},
-		{Key: "internal/workspace/evict_checkpoint.go:RebuildWorkerWorkspaceFromCheckpoint:RecoverWorkerView", Reason: "rebuilds the leased branch"},
-		{Key: "internal/layeredfs/recovery/recover.go:RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and identity checks"},
-		{Key: "internal/layeredfs/recovery/recover.go:recoverWorkerView:reconstructViewFromManifest", Reason: "uses the verified checkpoint"},
-		{Key: "internal/layeredfs/recovery/recover_helpers.go:reconstructViewFromManifest:ApplyCheckpointToView", Reason: "fills the newly prepared view"},
-		{Key: "internal/layeredfs/recovery/reconstruct.go:ApplyCheckpointToView:applyCheckpointToView", Reason: "reconstructs the checkpoint"},
-		{Key: "internal/layeredfs/recovery/reconstruct.go:applyCheckpointToView:applySingleEntryToView", Reason: "writes entries in reconstruction order"},
-		{Key: "internal/workspace/branch_release.go:removeReleasedTree:removeVerifiedTree", Reason: "matches the release proof or verifies the remaining files"},
-		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeReleasedTree", Reason: "checks a previous folder before replacing it"},
-		{Key: "internal/workspace/evict.go:discardFailedCopy:removeReleasedTree", Reason: "checks a failed rebuild before cleanup"},
-		{Key: "internal/workspace/branch_create.go:createBranchSkeleton:removeBranchMetadata", Reason: "replaces the record after checking the previous folder"},
-		{Key: "internal/workspace/overlay_copy.go:releaseBranchRetention:ReleaseWorkerResult", Reason: "releases the journal through its coordinator"},
-		{Key: "internal/workspace/evict_checkpoint.go:EvictWorkerBranch:EvictJobTree", Reason: "verifies the saved baseline and overlay"},
-		{Key: "internal/workspace/evict_checkpoint.go:EvictWorkerBranch:evictCheckpointStorage", Reason: "uses the verified journal checkpoint"},
-		{Key: "internal/workspace/evict_checkpoint.go:evictCheckpointStorage:EvictDisposableWorkingMaterial", Reason: "releases working storage under checkpoint inspection"},
-		{Key: "internal/workspace/placement.go:forgetPlacedBranch:ForgetBranch", Reason: "ends the placement after releasing the physical branch"},
-		{Key: "internal/workspace/branch_removal.go:finishTreeRemoval:RemoveAllForceWritable", Reason: "removes only the verified folder"},
-		{Key: "internal/workspace/placement.go:removeLayoutMirror:removeBranchMetadata", Reason: "releases the registered layout only"},
-		{Key: "internal/workspace/metadata_release.go:removeBranchMetadata:RemoveAll", Reason: "removes only known working directories under the held root"},
-		{Key: "internal/workspace/metadata_release.go:removeBranchMetadata:Remove", Reason: "removes files before the worker record"},
-		{Key: "internal/workspace/materialized_branch.go:reopenMaterializedBranch:RemoveAll", Reason: "replaces the backing of a materialized view"},
-		{Key: "internal/worker/sql_workspace.go:SetWorkerWorkspace:BindWorkerRoundStart", Reason: "records what the bound folder already contained"},
-		{Key: "internal/worker/sql_workspace.go:SetWorkerWorkspace:SetWorkerJobWorkspace", Reason: "binds the job in the same transaction as the round start"},
-		{Key: "internal/workerrecords/branch_references.go:BranchReferences:ListReferencedWorkerBranches", Reason: "reads jobs and lane preparations in one snapshot"},
-		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ClearWorkerJobWorkspaceRoot", Reason: "checks remaining holders inside the release transaction"},
-		{Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ReleaseWorkerPreparationFolder", Reason: "checks remaining holders inside the release transaction"},
-		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
-		{Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
-		{Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
-		{Key: "internal/worker/branch_disposal.go:releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
-		{Key: "internal/workspace/branch_storage.go:PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
-		{Key: "internal/workspace/reconcile_views.go:SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
-		{Key: "internal/workspace/reconcile_views.go:settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
-		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
-		{Key: "internal/workspace/evict.go:evictTree:removeVerifiedTree", Reason: "verifies the saved files under exclusive use"},
-		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
-		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Binding).withdrawReplacement:removeEmptySkeleton", Reason: "withdraws only the empty replacement when the old record remains"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:withdrawEmptyRecord:Remove", Reason: "only the original empty folder held across a failed first write"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:withdrawEmptyRecord", Reason: "keeps a committed record with the tree it identifies"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/sandbox_layout.go:(*Manager).prepareReserved:withdrawEmptyRecord", Reason: "withdraws an empty mirror after a failed first write"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_copy.go:(*Manager).DestroyWorkerWorkspace:removeHeldLocks", Reason: "withdraws both locks after release of the last binding"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/placement.go:forgetPlacedBranch:removeHeldLocks", Reason: "withdraws logical locks only after the checked mirror is gone"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:sweepFolder:removeHeldLocks", Reason: "both sweeps withdraw the locks only after the worker and its record are gone"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/unfinished.go:(*Manager).DiscardUnboundBranch:removeHeldLocks", Reason: "retires a confirmed unbound preparation"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:removeVerifiedTree:stageWorkerRemoval", Reason: "stages the verified identity under the device lock"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:Remove", Reason: "takes back an empty directory before a record exists"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:finishTreeRemoval:Remove", Reason: "clears the staged manifest"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_roots.go:reconcileDetachedBranchBucket:Remove", Reason: "removes only an empty detached bucket"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_folder.go:removeBranchLock:Remove", Reason: "removes a checked lock name from the held project"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/unfinished.go:(*Manager).rollbackPreparation:removeBranchMetadata", Reason: "withdraws a failed preparation through metadata release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*provisionLock).removeCreated:removeBranchLock", Reason: "withdraws the lock created by this attempt"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_use.go:(*exclusiveBranch).removeHeldLocks:removeBranchLock", Reason: "clears the two lock names after release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree:removeEmptySkeleton", Reason: "takes back an empty branch without a record"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:removeVerifiedTree:removeEmptySkeleton", Reason: "checks an unstaged branch without metadata"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton:removeEmptySkeleton", Reason: "withdraws an empty branch before its first record"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles:permitsCopyRemoval", Reason: "checks before releasing references"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree:permitsCopyRemoval", Reason: "checks before using a saved receipt"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_git.go:cleanupFailedPrepare:RemoveAllForceWritable", Reason: "withdraws a failed preparation"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_release.go:(*eagerViewState).settleRelease:RemoveAllForceWritable", Reason: "clears private runtime files only"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/tree_writer.go:(*TreeWriter).remove:RemoveAllForceWritable", Reason: "replaces one entry inside the copied tree that is being rebuilt"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_copy.go:(*JobMeta).markSnapshotCompleteWithClaim:ParentCheckpointIDs", Reason: "records the preparation that created this folder"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.surveyParents:ParentCheckpointIDs", Reason: "locates the store for read-only inspection and checks its claim"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go:(*Coordinator).stackedParents:OpenCheckpointChainLayers", Reason: "opens the preparation in its original order"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked_promote.go:resolveStackedPromotionPlan:OpenCheckpointChainLayers", Reason: "plans promotion from the selected publication"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:(*Manager).PublishSealedOverlayCheckpoint:OpenCheckpointChainLayers", Reason: "publishes a named overlay and its explicit base"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:releaseFolder:removeReleasedTree", Reason: "checks the physical folder after settlement"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:releaseFolder:removeBranchMetadata", Reason: "removes the record after both moves"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:releaseFolder:releaseBranchRetention", Reason: "keeps the journal through storage verification"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:branchStorage.checkStorage:ProveWorkerRelease", Reason: "checks the journal and branch address together"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:sweepFolder:releaseFolder", Reason: "passes the second reference check through settlement"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_copy.go:(*Manager).releaseWorkerFiles:releaseFolder", Reason: "uses the same release as the sweeps"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:removeVerifiedTree:finishTreeRemoval", Reason: "stages the tree before storage"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Manager).rebuildWorkerWorkspace:ParentCheckpointIDs", Reason: "carries the checked parent chain through interrupted preparation"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Manager).rebuildWorkerWorkspace:removeVerifiedTree", Reason: "finishes prior eviction before reusing the address"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Manager).rebuildWorkerWorkspace:evictCheckpointStorage", Reason: "completes interrupted retirement under the provision lock"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:MoveToRemoving", Reason: "moves working storage before clearing either location"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:RenameGuarded", Reason: "moves a verified tree by identity"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/retire_storage.go:(*WorkingProof).MoveToRemoving:RenameGuarded", Reason: "moves only the proven storage"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/retire_storage.go:(*WorkingProof).retireBacking:MoveToRemoving", Reason: "resumes retirement through the same identity check"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/retire_storage.go:(*WorkingProof).retireBacking:clearDirEntries", Reason: "clears only staged storage"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/runtime_recovery.go:(*Coordinator).ReleaseWorkerResult:retireBacking", Reason: "releases the backing before the journal"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/retention_gc.go:(*Coordinator).EvictDisposableWorkingMaterial:retireBacking", Reason: "evicts storage after the tree moves"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:stageWorkerRemoval:Evicted", Reason: "records eviction while staging the verified tree"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict_checkpoint.go:(*Manager).RebuildWorkerWorkspaceFromCheckpoint:RecoverWorkerView", Reason: "rebuilds the leased branch"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/recover.go:(*Coordinator).RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and identity checks"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/recover.go:recoverWorkerView:reconstructViewFromManifest", Reason: "uses the verified checkpoint"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/recover_helpers.go:reconstructViewFromManifest:ApplyCheckpointToView", Reason: "fills the newly prepared view"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go:(*Coordinator).ApplyCheckpointToView:applyCheckpointToView", Reason: "reconstructs the checkpoint"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go:applyCheckpointToView:applySingleEntryToView", Reason: "writes entries in reconstruction order"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree:removeVerifiedTree", Reason: "matches the release proof or verifies the remaining files"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton:removeReleasedTree", Reason: "checks a previous folder before replacing it"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:(*Binding).discardFailedCopy:removeReleasedTree", Reason: "checks a failed rebuild before cleanup"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_create.go:(*Manager).createBranchSkeleton:removeBranchMetadata", Reason: "replaces the record after checking the previous folder"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_copy.go:(*Manager).releaseBranchRetention:ReleaseWorkerResult", Reason: "releases the journal through its coordinator"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict_checkpoint.go:(*Manager).EvictWorkerBranch:EvictJobTree", Reason: "verifies the saved baseline and overlay"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict_checkpoint.go:(*Manager).EvictWorkerBranch:evictCheckpointStorage", Reason: "uses the verified journal checkpoint"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict_checkpoint.go:branchStorage.evictCheckpointStorage:EvictDisposableWorkingMaterial", Reason: "releases working storage under checkpoint inspection"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/placement.go:forgetPlacedBranch:ForgetBranch", Reason: "ends the placement after releasing the physical branch"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_removal.go:finishTreeRemoval:RemoveAllForceWritable", Reason: "removes only the verified folder"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/placement.go:removeLayoutMirror:removeBranchMetadata", Reason: "releases the registered layout only"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/metadata_release.go:removeBranchMetadata:RemoveAll", Reason: "removes only known working directories under the held root"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/metadata_release.go:removeBranchMetadata:Remove", Reason: "removes files before the worker record"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/materialized_branch.go:(*Manager).reopenMaterializedBranch:RemoveAll", Reason: "replaces the backing of a materialized view"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/sql_workspace.go:(*SQLStore).SetWorkerWorkspace:BindWorkerRoundStart", Reason: "records what the bound folder already contained"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/sql_workspace.go:(*SQLStore).SetWorkerWorkspace:SetWorkerJobWorkspace", Reason: "binds the job in the same transaction as the round start"},
+		{Call: "check", Finding: "violation", Key: "internal/workerrecords/branch_references.go:BranchReferences:ListReferencedWorkerBranches", Reason: "reads jobs and lane preparations in one snapshot"},
+		{Call: "check", Finding: "violation", Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ClearWorkerJobWorkspaceRoot", Reason: "checks remaining holders inside the release transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/workerrecords/branch_references.go:ReleaseBranchReference:ReleaseWorkerPreparationFolder", Reason: "checks remaining holders inside the release transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseFolder:releaseVerifiedBranch", Reason: "settles the last holder through workspace destruction under exclusive use"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_storage.go:(*Manager).PrepareFolderRelease:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_views.go:(*Manager).settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
+		{Call: "check", Finding: "violation", Key: "internal/worker/branch_disposal.go:(*SQLStore).releaseVerifiedBranch:ReleaseBranchReference", Reason: "withdraws only the checked reference and verifies the remaining holders in one transaction"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/evict.go:evictTree:removeVerifiedTree", Reason: "verifies the saved files under exclusive use"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:sweepFolder", Reason: "rechecks references and settles the live project branch"},
+		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:sweepFolder", Reason: "rechecks references and settles the detached project branch"},
 	},
 	Check: checkBranchReferences,
 }, {
@@ -216,17 +217,17 @@ func checkBranchReferences(r *invariants.Run) {
 				ast.Inspect(file, func(n ast.Node) bool {
 					sel, ok := n.(*ast.SelectorExpr)
 					if ok && ownedFolderField(pkg.Info.Uses[sel.Sel]) {
-						r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":"+sel.Sel.Name, "read folder readiness through JobMeta.folderState and parents through the retained claim")
+						r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos()) + ":" + sel.Sel.Name}, "read folder readiness through JobMeta.folderState and parents through the retained claim")
 					}
 					return true
 				})
 			}
 			r.RefsTo(f, file, func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "uses %s outside branch reference control", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "uses %s outside branch reference control", ref.Object)
 			}, doors...)
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				if !sweepReadsReferences(pkg.Info, file, ref, reader) {
-					r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s must receive Store.ReferencedBranchNames directly", ref.Object)
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s must receive Store.ReferencedBranchNames directly", ref.Object)
 				}
 			}, sweeps...)
 		}
@@ -307,12 +308,12 @@ func checkWorkerChangeProof(r *invariants.Run) {
 						return
 					}
 					if !logicalEnumeration(pkg.Info, f.Syntax(), ref) {
-						r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "use the logical checkpoint list for worker changes")
+						r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "use the logical checkpoint list for worker changes")
 					}
 					return
 				case inventory:
 					if caller.Pkg != consumer || caller.Recv != "Engine" || (caller.Name != "BuildOrientationInventory" && caller.Name != "SurveyBranch" && caller.Name != "SearchWorkspace") {
-						r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "only inventory and search need hidden names")
+						r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "only inventory and search need hidden names")
 					}
 					return
 
@@ -334,7 +335,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 						return
 					}
 				}
-				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "read the committed worker report instead of %s", ref.Object)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "read the committed worker report instead of %s", ref.Object)
 			}, enumerate, inventory, inspect, round, live, invariants.Identity{Pkg: outcomes, Recv: "SummaryVerification", Name: "Revision"})
 			if pkg.Path != outcomes {
 				continue
@@ -357,7 +358,7 @@ func checkWorkerChangeProof(r *invariants.Run) {
 						continue
 					}
 				}
-				r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":inspectEntries", "only a decision request can survey an unfinished worker")
+				r.ReportAt(sel.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(sel.Pos()) + ":inspectEntries"}, "only a decision request can survey an unfinished worker")
 			}
 		}
 	}

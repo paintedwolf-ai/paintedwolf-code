@@ -123,19 +123,47 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 		t.Fatalf("release license or descriptor provenance lost: %+v", selected)
 	}
 
-	for _, target := range []string{"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"} {
-		if err := run([]string{"-mode", "resolve", "-manifest", manifestPath, "-cache-dir", cacheDir, "-target", target}); err != nil {
-			t.Fatalf("resolve(%s) failed: %v", target, err)
+	identities := make(map[string]string, 2)
+	for _, tc := range []struct {
+		target string
+		goos   string
+		goarch string
+	}{
+		{target: "aarch64-apple-darwin", goos: "darwin", goarch: "arm64"},
+		{target: "x86_64-unknown-linux-gnu", goos: "linux", goarch: "amd64"},
+	} {
+		if err := run([]string{"-mode", "resolve", "-manifest", manifestPath, "-cache-dir", cacheDir, "-target", tc.target}); err != nil {
+			t.Fatalf("resolve(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "stage", "-manifest", manifestPath, "-cache-dir", cacheDir, "-root", stageRoot, "-target", target}); err != nil {
-			t.Fatalf("stage(%s) failed: %v", target, err)
+		if err := run([]string{"-mode", "stage", "-manifest", manifestPath, "-cache-dir", cacheDir, "-root", stageRoot, "-target", tc.target}); err != nil {
+			t.Fatalf("stage(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", target}); err != nil {
-			t.Fatalf("verify(%s) failed: %v", target, err)
+		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", tc.target}); err != nil {
+			t.Fatalf("verify(%s) failed: %v", tc.target, err)
 		}
-		if err := run([]string{"-mode", "identity", "-manifest", manifestPath, "-target", target}); err != nil {
-			t.Fatalf("identity(%s) failed: %v", target, err)
+		var out bytes.Buffer
+		if err := runWithOutput([]string{"-mode", "identity", "-manifest", manifestPath, "-target", tc.target}, &out); err != nil {
+			t.Fatalf("identity(%s) failed: %v", tc.target, err)
 		}
+		printed := strings.TrimSpace(out.String())
+		if printed == "" {
+			t.Fatalf("identity(%s) printed empty output", tc.target)
+		}
+		wantIdentity, err := selected.EncodedBuildIdentity(tc.goos, tc.goarch)
+		testutil.FailErr(t, "encode expected identity for "+tc.target, err)
+		if printed != wantIdentity {
+			t.Fatalf("identity(%s) = %q, want %q", tc.target, printed, wantIdentity)
+		}
+		if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", tc.target, "-build-identity", printed}); err != nil {
+			t.Fatalf("verify(%s) rejected its own printed identity: %v", tc.target, err)
+		}
+		identities[tc.target] = printed
+	}
+	if identities["aarch64-apple-darwin"] == identities["x86_64-unknown-linux-gnu"] {
+		t.Fatalf("distinct targets printed identical build identities: %q", identities["aarch64-apple-darwin"])
+	}
+	if err := run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", stageRoot, "-target", "aarch64-apple-darwin", "-build-identity", identities["x86_64-unknown-linux-gnu"]}); err == nil {
+		t.Fatalf("verify(aarch64-apple-darwin) accepted linux build identity")
 	}
 }
 
@@ -286,5 +314,155 @@ portable_python_engine_selection:
 	err = run([]string{"-mode", "verify-bundle", "-manifest", manifestPath, "-image-dir", emptyDir, "-engine-dir", engineDir, "-goos", "linux", "-goarch", "amd64"})
 	if err == nil {
 		t.Fatalf("expected error for invalid explicit -image-dir / -engine-dir pair")
+	}
+}
+
+func TestStageBundlePreservesExistingPairOnEngineFetchFailure(t *testing.T) {
+	baseManifest, err := pythonruntime.LoadBundledEngineManifest()
+	testutil.FailErr(t, "load bundled manifest", err)
+
+	work := t.TempDir()
+	srcImg := filepath.Join(work, "src-image")
+	for _, sub := range []string{"bin", "lib", "packages/__pycache__"} {
+		testutil.FailErr(t, "mkdir src-image subdir", os.MkdirAll(filepath.Join(srcImg, sub), 0o755))
+	}
+	wasmBytes := []byte("fake-cpython-wasm")
+	siteBytes := []byte("# stdlib\n")
+	pkgBytes := []byte("X = 1\n")
+	validPyc := []byte{
+		0xcb, 0x0d, 0x0d, 0x0a,
+		0x03, 0x00, 0x00, 0x00,
+		0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+		0xe3, 0x00, 0x00, 0x00,
+	}
+	for rel, content := range map[string][]byte{
+		filepath.Join("bin", "python.wasm"):                             wasmBytes,
+		filepath.Join("lib", "site.py"):                                 siteBytes,
+		filepath.Join("packages", "mod.py"):                             pkgBytes,
+		filepath.Join("packages", "__pycache__", "mod.cpython-312.pyc"): validPyc,
+	} {
+		testutil.FailErr(t, "write src-image file", os.WriteFile(filepath.Join(srcImg, rel), content, 0o644))
+	}
+
+	stdlibSHA, err := testutil.HashTree(filepath.Join(srcImg, "lib"))
+	testutil.FailErr(t, "hash stdlib tree", err)
+	pkgSHA, err := testutil.HashTree(filepath.Join(srcImg, "packages"))
+	testutil.FailErr(t, "hash packages tree", err)
+	pycHash := sha256.New()
+	pycHash.Write([]byte("packages/__pycache__/mod.cpython-312.pyc"))
+	pycHash.Write([]byte{0})
+	pycHash.Write([]byte(sumHex(validPyc)))
+	pycHash.Write([]byte{'\n'})
+	pycTreeSHA := hex.EncodeToString(pycHash.Sum(nil))
+
+	im := pythonruntime.ImageManifest{
+		SchemaVersion: pythonruntime.ImageManifestSchemaVersion,
+		ImageID:       "pp-cpython-3.12.0-wasi-testatomic",
+		Interpreter: pythonruntime.InterpreterSpec{
+			Name:              "cpython",
+			Version:           "3.12.0",
+			WasmPath:          "bin/python.wasm",
+			WasmSHA256:        sumHex(wasmBytes),
+			MeteredWasmSHA256: baseManifest.Engine.MeteredWasmSHA256,
+			StdlibPath:        "lib",
+			StdlibSHA256:      stdlibSHA,
+		},
+		PackagesRoot:          "packages",
+		PackagesTreeSHA256:    pkgSHA,
+		ImportInventorySHA256: pythonruntime.ExpectedNativeEngineImportInventorySHA256,
+		Bytecode: &pythonruntime.BytecodeSpec{
+			InvalidationMode: "checked-hash",
+			CPythonVersion:   "3.12",
+			MagicHex:         pythonruntime.CPython312BytecodeMagicHex,
+			PycCount:         1,
+			PycTreeSHA256:    pycTreeSHA,
+		},
+	}
+	manBytes, err := json.MarshalIndent(im, "", "  ")
+	testutil.FailErr(t, "marshal synthetic image manifest", err)
+	testutil.FailErr(t, "write synthetic image-manifest.json", os.WriteFile(filepath.Join(srcImg, "image-manifest.json"), manBytes, 0o644))
+
+	stubLib := []byte("fake-engine-payload")
+	syntheticYAML := fmt.Sprintf(`portable_python_engine:
+  version: %s
+  origin: downstream
+  upstream_version: %s
+  base_revision: 6a55cbd00d0b5137e64046b1fe7b40093819f818
+  revision: %d
+  abi_version: %d
+  abi_header_sha256: %s
+  cpython_wasm_sha256: %s
+  metered_wasm_sha256: %s
+  import_inventory_count: %d
+  import_inventory_sha256: %s
+  license: PSF-2.0
+  artifacts:
+    - goos: linux
+      goarch: amd64
+      library_name: libpw_cpython_wasi.so
+      url: http://127.0.0.1:1/unreachable-engine.tar.gz
+      sha256: %s
+      bytes: %d
+portable_python_image:
+  image_id: %s
+  archive_name: synthetic-image.tar.gz
+  archive_sha256: %s
+  archive_bytes: 123
+  manifest_sha256: %s
+  packages_tree_sha256: %s
+  bytecode_invalidation_mode: checked-hash
+  bytecode_magic_hex: cb0d0d0a
+  pyc_count: 1
+  pyc_tree_sha256: %s
+  cpython_wasm_sha256: %s
+  metered_wasm_sha256: %s
+  import_inventory_sha256: %s
+  url: https://releases.example.invalid/synthetic-image.tar.gz
+`,
+		baseManifest.Engine.Version, baseManifest.Engine.UpstreamVersion, baseManifest.Engine.Revision,
+		baseManifest.Engine.ABIVersion, baseManifest.Engine.ABIHeaderSHA256, sumHex(wasmBytes),
+		baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventoryCount, baseManifest.Engine.ImportInventorySHA256,
+		sumHex(stubLib), len(stubLib),
+		im.ImageID, sumHex([]byte("archive")), sumHex(manBytes), pkgSHA, pycTreeSHA,
+		sumHex(wasmBytes), baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventorySHA256)
+
+	manifestPath := filepath.Join(work, "broken-engine-manifest.yaml")
+	testutil.FailErr(t, "write broken manifest", os.WriteFile(manifestPath, []byte(syntheticYAML), 0o644))
+
+	bundleRoot := filepath.Join(work, "bundle-root")
+	priorImageDir := pythonruntime.StagedImageDir(bundleRoot)
+	priorEngineDir := pythonruntime.StagedEngineDir(bundleRoot)
+	testutil.FailErr(t, "mkdir prior image", os.MkdirAll(priorImageDir, 0o755))
+	testutil.FailErr(t, "mkdir prior engine", os.MkdirAll(priorEngineDir, 0o755))
+	const priorImageSentinel = "prior-image-sentinel"
+	const priorEngineSentinel = "prior-engine-sentinel"
+	testutil.FailErr(t, "write prior image sentinel", os.WriteFile(filepath.Join(priorImageDir, "sentinel.txt"), []byte(priorImageSentinel), 0o644))
+	testutil.FailErr(t, "write prior engine sentinel", os.WriteFile(filepath.Join(priorEngineDir, "sentinel.txt"), []byte(priorEngineSentinel), 0o644))
+
+	err = run([]string{
+		"-mode", "stage-bundle",
+		"-manifest", manifestPath,
+		"-image-source", srcImg,
+		"-cache-dir", filepath.Join(work, "empty-cache"),
+		"-root", bundleRoot,
+		"-goos", "linux",
+		"-goarch", "amd64",
+	})
+	if err == nil {
+		t.Fatalf("expected stage-bundle to fail when engine fetch fails")
+	}
+	if strings.Contains(err.Error(), "stage image") || !strings.Contains(err.Error(), "unreachable-engine.tar.gz") {
+		t.Fatalf("expected failure during engine fetch, got %v", err)
+	}
+
+	gotImage, err := os.ReadFile(filepath.Join(priorImageDir, "sentinel.txt"))
+	testutil.FailErr(t, "read preserved prior image sentinel", err)
+	if string(gotImage) != priorImageSentinel {
+		t.Fatalf("prior staged image was overwritten before engine fetch failed: got %q", string(gotImage))
+	}
+	gotEngine, err := os.ReadFile(filepath.Join(priorEngineDir, "sentinel.txt"))
+	testutil.FailErr(t, "read preserved prior engine sentinel", err)
+	if string(gotEngine) != priorEngineSentinel {
+		t.Fatalf("prior staged engine was disturbed on failed stage-bundle: got %q", string(gotEngine))
 	}
 }

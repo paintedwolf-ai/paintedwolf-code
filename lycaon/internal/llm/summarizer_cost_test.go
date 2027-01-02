@@ -316,7 +316,7 @@ func TestSummarizeStreamCancellationRecordsHostMeasuredUsage(t *testing.T) {
 	r := newTestRegistrySummarizer(t, provider)
 	r.Cost = ledger
 
-	got, err := r.SummarizeStream(ctx, "system", "user", 100, func(string) { cancel() })
+	got, err := r.SummarizeStream(ctx, "system", "user", 100, func(StreamEvent) { cancel() })
 	if got != "partial" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("SummarizeStream = (%q, %v), want partial content and cancellation", got, err)
 	}

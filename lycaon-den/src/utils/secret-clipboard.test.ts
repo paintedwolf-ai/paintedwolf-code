@@ -298,20 +298,102 @@ describe("secret clipboard lease", () => {
     expect(board.currentValue()).toBeNull();
   });
 
-  it("cancels pending expiry timers on dispose", async () => {
+  it("retries clearing an expired secret and notifies the user if retries are exhausted while still owned", async () => {
     vi.useFakeTimers();
-    const board = createDummyNativeClipboard();
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async () => {
+      throw new Error("clipboard busy");
+    });
+    const lease = secretClipboardLease({
+      write: vi.fn(async () => 42),
+      clear,
+      onClearFailed,
+    });
+
+    expect(await lease.write("top-secret")).toBe(true);
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(onClearFailed).not.toHaveBeenCalled();
+
+    // Advance through limited retries; user is notified once retries exhaust.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(clear.mock.calls.length).toBeGreaterThan(1);
+    expect(clear.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(onClearFailed).toHaveBeenCalledOnce();
+  });
+
+  it("stops retrying and does not notify when a newer copy supersedes a failed clear", async () => {
+    vi.useFakeTimers();
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async (copy: number) => {
+      if (copy === 1) throw new Error("clipboard busy");
+    });
+    let nextCopy = 0;
+    const lease = secretClipboardLease({
+      write: vi.fn(async () => ++nextCopy),
+      clear,
+      onClearFailed,
+    });
+
+    expect(await lease.write("first")).toBe(true);
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS);
+    expect(clear).toHaveBeenCalledTimes(1);
+
+    // A newer copy takes ownership before retries exhaust.
+    expect(await lease.write("second")).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(clear.mock.calls.filter(([c]) => c === 1)).toHaveLength(1);
+    expect(onClearFailed).not.toHaveBeenCalled();
+  });
+
+  it("retries and reports clear failure for the highest native copy even when answers arrive in reverse order (newer request owns higher copy)", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async (copy: number) => {
+      if (copy === 2) throw new Error("clear failed for 2");
+    });
     const adapter = {
-      write: vi.fn(async (value: string) => board.acquire(value)),
-      clear: board.clear,
+      write: vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(2),
+      clear,
+      onClearFailed,
     };
     const lease = secretClipboardLease(adapter);
+    const p1 = lease.write("first");
+    expect(await lease.write("second")).toBe(true);
+    // Older request resolves late with lower native copy 1.
+    first.resolve(1);
+    expect(await p1).toBe(false);
 
-    expect(await lease.write("disposed-secret")).toBe(true);
-    lease.dispose();
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS + 10_000);
+    // Copy 2 is the highest native copy, so it must retry and report failure.
+    expect(clear.mock.calls.filter(([c]) => c === 2)).toHaveLength(4);
+    expect(onClearFailed).toHaveBeenCalledTimes(1);
+  });
 
-    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS * 2);
-    expect(board.clear).not.toHaveBeenCalled();
+  it("retries and reports clear failure for the highest native copy when an older request reaches the clipboard last", async () => {
+    vi.useFakeTimers();
+    const first = deferred<number>();
+    const onClearFailed = vi.fn();
+    const clear = vi.fn(async (copy: number) => {
+      if (copy === 2) throw new Error("clear failed for older-but-last 2");
+    });
+    const adapter = {
+      write: vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(1),
+      clear,
+      onClearFailed,
+    };
+    const lease = secretClipboardLease(adapter);
+    const p1 = lease.write("first");
+    expect(await lease.write("second")).toBe(true);
+    // Older request actually reached the native clipboard last, receiving higher copy 2.
+    first.resolve(2);
+    expect(await p1).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(SECRET_COPY_LIFETIME_MS + 10_000);
+    // Copy 2 holds the clipboard, so it must retry and report failure.
+    expect(clear.mock.calls.filter(([c]) => c === 2)).toHaveLength(4);
+    expect(onClearFailed).toHaveBeenCalledTimes(1);
   });
 });
 

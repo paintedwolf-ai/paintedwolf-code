@@ -83,26 +83,32 @@ class StagingTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("stage_generation", Path(__file__).with_name("stage.py"))
         command = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(command)
-        with patch.object(command.runtime, "build") as build, \
-                patch.object(command.runtime, "paths", return_value=(Path("source"), Path("build"))), \
-                patch.object(command.runtime, "native_environment", return_value=({}, "vulkan")), \
-                patch.object(command, "stage_runtime") as stage_runtime:
-            with patch.dict(command.os.environ, {}, clear=True):
-                command.stage(Path("nativegen"), Path("generation"))
-            build.assert_called_once()
-            stage_runtime.assert_called_once_with(
-                Path("build"), Path("build/release/nativegen"), Path("nativegen"),
-                Path("generation"), "vulkan")
-            build.reset_mock()
-            for environment in ({"BIALY_GENERATION_BUNDLE": "/seed"},
-                                {"BIALY_GENERATION_AUTHORITY": "/keys"}):
-                with patch.dict(command.os.environ, environment, clear=True):
-                    with self.assertRaisesRegex(ValueError, "requires"):
-                        command.stage(Path("nativegen"), Path("generation"), "12b")
-            build.assert_not_called()
         with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "nativegen"
+            resources = root / "generation"
+            source_dir = root / "source"
+            build_dir = root / "build"
+            build_dir.mkdir()
+            with patch.object(command.runtime, "build") as build, \
+                    patch.object(command.runtime, "paths", return_value=(source_dir, build_dir)), \
+                    patch.object(command.runtime, "native_environment", return_value=({}, "vulkan")), \
+                    patch.object(command, "stage_runtime") as stage_runtime:
+                with patch.dict(command.os.environ, {}, clear=True):
+                    command.stage(output, resources)
+                build.assert_called_once()
+                stage_runtime.assert_called_once_with(
+                    build_dir, build_dir / "release/nativegen", output,
+                    resources, "vulkan")
+                build.reset_mock()
+                for environment in ({"BIALY_GENERATION_BUNDLE": "/seed"},
+                                    {"BIALY_GENERATION_AUTHORITY": "/keys"}):
+                    with patch.dict(command.os.environ, environment, clear=True):
+                        with self.assertRaisesRegex(ValueError, "requires"):
+                            command.stage(output, resources, "12b")
+                build.assert_not_called()
             with patch.object(command.runtime, "build"), \
-                    patch.object(command.runtime, "paths", return_value=(Path("source"), Path(temporary))), \
+                    patch.object(command.runtime, "paths", return_value=(source_dir, build_dir)), \
                     patch.object(command.runtime, "native_environment", return_value=({}, "vulkan")), \
                     patch.object(command, "stage_runtime"), patch.object(command.runtime, "run") as run, \
                     patch.object(command, "stage_seed") as stage_seed, \
@@ -110,11 +116,30 @@ class StagingTests(unittest.TestCase):
                         "BIALY_GENERATION_BUNDLE": "/seed",
                         "BIALY_GENERATION_AUTHORITY": "/keys",
                     }, clear=True):
-                command.stage(Path("nativegen"), Path("generation"), "26b")
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0][:2], ["go", "build"])
-        self.assertEqual(stage_seed.call_args.args[1:], (
-            Path("/seed"), Path("/keys"), Path("generation"), "vulkan", "gemma4-26b-paintedwolf"))
+                command.stage(output, resources, "26b")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][:2], ["go", "build"])
+            self.assertEqual(stage_seed.call_args.args[1:], (
+                Path("/seed"), Path("/keys"), resources, "vulkan", "gemma4-26b-paintedwolf"))
+
+    def test_seed_option_test_preserves_working_directory_generation_tree(self):
+        import os
+        with tempfile.TemporaryDirectory() as temporary:
+            cwd_root = Path(temporary)
+            gen = cwd_root / "generation"
+            (gen / "models").mkdir(parents=True)
+            (gen / "offline-model").write_text("keep-offline")
+            (gen / "models" / "weights.bin").write_text("keep-model")
+            (gen / "release-keys.json").write_text("keep-keys")
+            previous = Path.cwd()
+            os.chdir(cwd_root)
+            try:
+                self.test_seed_is_optional_but_requires_complete_trust_inputs()
+            finally:
+                os.chdir(previous)
+            self.assertEqual((gen / "offline-model").read_text(), "keep-offline")
+            self.assertEqual((gen / "models" / "weights.bin").read_text(), "keep-model")
+            self.assertEqual((gen / "release-keys.json").read_text(), "keep-keys")
 
     def test_vulkan_library_is_staged_for_build_and_installed_layouts(self):
         with tempfile.TemporaryDirectory() as temporary:

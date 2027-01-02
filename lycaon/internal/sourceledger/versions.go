@@ -16,19 +16,19 @@ import (
 
 // Version is one immutable state of a logical file.
 type Version struct {
-	Contributors                                             []Contributor
-	ID, FileID, ProjectID, ParentVersionID                   string
-	DerivedFromVersionID, OperationID, EffectID              string
-	BranchID                                                 sourcebranch.ID
-	RootID, Path, ContentSHA256                              string
-	State                                                    api.SourceVersionState
-	ByteSize                                                 int64
-	CaptureState                                             api.SourceCaptureState
-	CaptureReason, CaptureQuality                            string
-	Op                                                       api.SourceChangeOp
-	Ordinal                                                  int64
-	Origin                                                   api.SourceChangeOrigin
-	Cause, ActorLabel, SessionID, JobID, ToolCallID, BatchID string
+	Contributors                                              []Contributor
+	ID, FileID, ProjectID, ParentVersionID                    string
+	DerivedFromVersionID, OperationID, OperationKey, EffectID string
+	BranchID                                                  sourcebranch.ID
+	RootID, Path, ContentSHA256                               string
+	State                                                     api.SourceVersionState
+	ByteSize                                                  int64
+	CaptureState                                              api.SourceCaptureState
+	CaptureReason, CaptureQuality                             string
+	Op                                                        api.SourceChangeOp
+	Ordinal                                                   int64
+	Origin                                                    api.SourceChangeOrigin
+	Cause, ActorLabel, SessionID, JobID, ToolCallID, BatchID  string
 	// GitTransitionID links the state to its recorded ref movement.
 	GitTransitionID string
 	// CommandWindowID links the state to the command observation window the
@@ -270,7 +270,7 @@ func (s *History) QueryFileVersions(
 			ID: row.VersionID, FileID: row.FileID, ProjectID: row.ProjectID,
 			BranchID:        sourcebranch.ID(row.BranchID),
 			ParentVersionID: row.ParentVersionID, DerivedFromVersionID: row.DerivedFromVersionID,
-			OperationID: row.OperationID, EffectID: row.EffectID, RootID: row.RootID,
+			OperationID: row.OperationID, OperationKey: row.OperationKey, EffectID: row.EffectID, RootID: row.RootID,
 			Path: row.Path, State: api.SourceVersionState(row.State), ContentSHA256: row.ContentSha256,
 			ByteSize: row.ByteSize, CaptureState: api.SourceCaptureState(row.CaptureState),
 			CaptureReason: row.CaptureReason, CaptureQuality: row.CaptureQuality,
@@ -330,6 +330,7 @@ type History struct {
 	sqlDB           db.Handle
 	readTx          *sql.Tx
 	commands        historyCommandsPort
+	viewCommands    *Commands
 	comparisons     historyComparisonsPort
 	viewComparisons *Comparisons
 	git             historyGitPort
@@ -337,6 +338,7 @@ type History struct {
 	retention       historyRetentionPort
 	viewRetention   *Retention
 	walk            historyWalkPort
+	viewWalk        *Walk
 }
 
 type historyCommandsPort interface {
@@ -374,5 +376,5 @@ type historyComparisonsPort interface {
 	withTx(tx *sql.Tx) historyComparisonsPort
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
 	versionTextState(ctx context.Context, versionID string) (*TextState, error)
-	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)
+	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, bool, error)
 }

@@ -371,7 +371,7 @@ func runRecoveredWholeSetRecheck(
 	loop.settleRefreshLease(lease)
 	activity := loop.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
 	delivery := loop.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
-	loop.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
+	loop.Waits.BreakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if delivery != nil {
 		if loop.Deliveries.sameWaitWinner(lease.SessionID, delivery) && delivery.deliveryActive.CompareAndSwap(false, true) {
 			defer delivery.deliveryActive.Store(false)

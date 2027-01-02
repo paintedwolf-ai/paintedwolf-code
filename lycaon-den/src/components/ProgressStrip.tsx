@@ -34,7 +34,16 @@ export type ProgressStripProps = {
   archivedInTranscript?: boolean;
 };
 
-type DisplayRow = ProgressStep & { leaving: boolean };
+type DisplayRow = ProgressStep & { leaving: boolean; key: string };
+
+function keyedSteps(items: readonly ProgressStep[]): Array<{ step: ProgressStep; key: string }> {
+  const seen = new Map<string, number>();
+  return items.map((step) => {
+    const count = seen.get(step.label) ?? 0;
+    seen.set(step.label, count + 1);
+    return { step, key: `${step.label}\0${count}` };
+  });
+}
 
 function sameVerification(
   previous: ProgressStep["verification"],
@@ -78,7 +87,7 @@ export function ProgressStrip(props: ProgressStripProps) {
 
   const ITEM_EXIT_MS = 240;
   const [rows, setRows] = createSignal<DisplayRow[]>(
-    untrack(steps).map((s) => ({ ...s, leaving: false })),
+    keyedSteps(untrack(steps)).map(({ step, key }) => ({ ...step, key, leaving: false })),
   );
   const exitTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const itemCount = () =>
@@ -89,55 +98,56 @@ export function ProgressStrip(props: ProgressStripProps) {
     // Keep terminal rows until transcript archival.
     retainTerminalRows: props.archivedInTranscript !== true,
   }), ({ incoming, embedded, retainTerminalRows }) => {
-    const incomingByLabel = new Map(incoming.map((s) => [s.label, s]));
+    const nextItems = keyedSteps(incoming);
+    const incomingByKey = new Map(nextItems.map(({ step, key }) => [key, step]));
     setRows((prev) => {
+      const prevByKey = new Map(prev.map((row) => [row.key, row]));
       const result: DisplayRow[] = [];
-      const seen = new Set<string>();
-      for (const row of prev) {
-        if (seen.has(row.label)) continue;
-        seen.add(row.label);
-        const live = incomingByLabel.get(row.label);
+      const activeKeys = new Set<string>();
+      for (const { step, key } of nextItems) {
+        if (!retainTerminalRows && isTerminalProgressStep(step.state)) continue;
+        activeKeys.add(key);
+        const t = exitTimers.get(key);
+        if (t) {
+          clearTimeout(t);
+          exitTimers.delete(key);
+        }
+        const existing = prevByKey.get(key);
         if (
-          live &&
-          (retainTerminalRows || !isTerminalProgressStep(live.state))
+          existing &&
+          !existing.leaving &&
+          existing.state === step.state &&
+          sameVerification(existing.verification, step.verification)
         ) {
-          const t = exitTimers.get(row.label);
+          result.push(existing);
+        } else {
+          result.push({ ...step, key, leaving: false });
+        }
+      }
+      for (const [index, row] of prev.entries()) {
+        if (activeKeys.has(row.key)) continue;
+        if (embedded) {
+          const t = exitTimers.get(row.key);
           if (t) {
             clearTimeout(t);
-            exitTimers.delete(row.label);
-          }
-          if (!row.leaving && row.state === live.state && sameVerification(row.verification, live.verification)) {
-            result.push(row);
-          } else {
-            result.push({ ...live, leaving: false });
-          }
-        } else if (embedded) {
-          const t = exitTimers.get(row.label);
-          if (t) {
-            clearTimeout(t);
-            exitTimers.delete(row.label);
+            exitTimers.delete(row.key);
           }
         } else {
-          const departing = live ?? row;
-          if (!exitTimers.has(row.label)) {
+          const departing = incomingByKey.get(row.key) ?? row;
+          if (!exitTimers.has(row.key)) {
             exitTimers.set(
-              row.label,
+              row.key,
               setTimeout(() => {
-                exitTimers.delete(row.label);
-                setRows((cur) => cur.filter((r) => r.label !== row.label));
+                exitTimers.delete(row.key);
+                setRows((cur) => cur.filter((r) => r.key !== row.key));
               }, ITEM_EXIT_MS),
             );
           }
-          result.push({ ...departing, leaving: true });
-        }
-      }
-      for (const s of incoming) {
-        if (
-          !seen.has(s.label) &&
-          (retainTerminalRows || !isTerminalProgressStep(s.state))
-        ) {
-          seen.add(s.label);
-          result.push({ ...s, leaving: false });
+          result.splice(Math.min(index, result.length), 0, {
+            ...departing,
+            key: row.key,
+            leaving: true,
+          });
         }
       }
       return result;

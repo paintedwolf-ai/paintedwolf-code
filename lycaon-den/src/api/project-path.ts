@@ -4,12 +4,12 @@ import {
   isAbsolutePath,
   normalizePathForJail,
   pathIsUnderProjectRoots,
+  slashPath,
 } from "../platform/files/reveal-in-file-manager.ts";
 import { tauriPlatform, type TauriPlatform } from "../platform/runtime.ts";
 
-/** Both path separators are accepted in labels. */
-export function basenameOfPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+export function basenameOfPath(path: string, platform: TauriPlatform | null = tauriPlatform()): string {
+  const parts = slashPath(path, platform).split("/").filter(Boolean);
   return parts[parts.length - 1] || path || "file";
 }
 
@@ -54,15 +54,23 @@ export type ResolveProjectFileResult =
 export function projectMatchesDir(
   project: Project,
   projectDir: string,
+  platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  const normalized = projectDir.replace(/\/$/, "");
-  return project.roots.some(
-    (r) => r.path.replace(/\/$/, "") === normalized,
-  );
+  if (!projectDir.trim()) return false;
+  const normalized = normalizePathForJail(projectDir, platform);
+  if (!normalized) return false;
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
+  const same = (a: string, b: string) =>
+    windows ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return project.roots.some((r) => {
+    if (!r.path?.trim()) return false;
+    const rootNormalized = normalizePathForJail(r.path, platform);
+    return Boolean(rootNormalized) && same(rootNormalized, normalized);
+  });
 }
 
 export function normalizeRepoRelativePath(relPath: string): string {
-  return relPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  return slashPath(relPath.trim()).replace(/^\/+/, "");
 }
 
 function joinRootRelative(
@@ -135,17 +143,16 @@ export function resolveProjectFile(
     return { error: "no_roots" };
   }
 
-  const raw = relPath.trim();
-  if (!raw) {
+  if (relPath.trim() === "") {
     return { error: "empty_path" };
   }
 
   let candidate: string;
-  if (isAbsolutePath(raw, platform)) {
-    candidate = normalizePathForJail(raw, platform);
+  if (isAbsolutePath(relPath, platform)) {
+    candidate = normalizePathForJail(relPath, platform);
   } else {
-    const rel = normalizeRepoRelativePath(raw);
-    if (!rel) {
+    const rel = slashPath(relPath, platform).replace(/^\/+/, "");
+    if (rel.trim() === "") {
       return { error: "empty_path" };
     }
     const qualified = splitQualifiedRootPath(rel);
@@ -199,5 +206,5 @@ export function relativeUnderRoot(
   if (equal) return ".";
   const sep = windows ? "\\" : "/";
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  return abs.slice(prefix.length).replace(/\\/g, "/");
+  return slashPath(abs.slice(prefix.length), platform);
 }

@@ -31,14 +31,15 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	}
 	var digest string
 	resultBytes := input.SourceBytes
+	var commitErr error
 	if input.Append && current.Mode != toolcontract.AbsentRevision {
 		landed, err := landPinnedAppend(ctx, tc, resolved, input.Destination, input.Source, input.SourceBytes, admitSources)
-		if err != nil {
+		if err != nil && !landed.committed {
 			return WriteResult{}, err
 		}
-		digest, resultBytes = landed.publishedSHA256, int64(landed.bytes)
+		digest, resultBytes, commitErr = landed.publishedSHA256, int64(landed.bytes), err
 	} else {
-		result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newFileMode(input.Mode),
+		result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode),
 			BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 				if staged.Bytes != input.SourceBytes {
 					return errors.New("exact write stream length changed")
@@ -48,12 +49,12 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 				}
 				return admitSources()
 			}})
-		if err != nil {
+		if err != nil && !result.Publication.Committed() {
 			return WriteResult{}, err
 		}
-		digest = result.SHA256
+		digest, commitErr = result.SHA256, err
 	}
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return WriteResult{Path: resolved.DisplayPath, Appended: input.Append, InputBytes: int(input.SourceBytes), ResultBytes: int(resultBytes),
-		Accepted: true, Saved: true, PublishedSHA256: digest}, nil
+		Accepted: true, Saved: true, PublishedSHA256: digest}, commitErr
 }

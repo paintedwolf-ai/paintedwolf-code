@@ -18,14 +18,14 @@ func TestMergePostureOverlayBoundaries(t *testing.T) {
 	}
 
 	// Negative / absent: empty projectDir or missing postures.yaml returns base unchanged.
-	got, err := mergePostureOverlay(base, "")
+	got, err := loadPostureOverlaysOn(base, "")
 	testutil.FailErr(t, "empty projectDir", err)
 	if got != base {
 		t.Fatal("expected base registry for empty projectDir")
 	}
 
 	proj := t.TempDir()
-	got, err = mergePostureOverlay(base, proj)
+	got, err = loadPostureOverlaysOn(base, proj)
 	testutil.FailErr(t, "absent postures.yaml", err)
 	if got != base {
 		t.Fatal("expected base registry when postures.yaml absent")
@@ -34,7 +34,7 @@ func TestMergePostureOverlayBoundaries(t *testing.T) {
 	// Negative: postures.yaml as a directory is safely ignored (returns base).
 	posturesPath := filepath.Join(proj, settingsoverlay.DirName(), "postures.yaml")
 	testutil.FailErr(t, "mkdir postures.yaml dir", os.MkdirAll(posturesPath, 0o755))
-	got, err = mergePostureOverlay(base, proj)
+	got, err = loadPostureOverlaysOn(base, proj)
 	testutil.FailErr(t, "directory postures.yaml", err)
 	if got != base {
 		t.Fatal("expected base registry when postures.yaml is a directory")
@@ -43,13 +43,13 @@ func TestMergePostureOverlayBoundaries(t *testing.T) {
 
 	// Negative: unknown posture ID in postures.yaml is rejected.
 	testutil.FailErr(t, "write unknown posture", os.WriteFile(posturesPath, []byte("postures:\n  bogus_posture:\n    command_effects: []\n"), 0o644))
-	if _, err := mergePostureOverlay(base, proj); err == nil {
-		t.Fatal("mergePostureOverlay accepted unknown posture ID")
+	if _, err := loadPostureOverlaysOn(base, proj); err == nil {
+		t.Fatal("posture overlay accepted unknown posture ID")
 	}
 
 	// Positive: valid overlay merges cleanly into a new registry copy.
 	testutil.FailErr(t, "write valid posture", os.WriteFile(posturesPath, []byte("postures:\n  build:\n    command_effects: []\n"), 0o644))
-	merged, err := mergePostureOverlay(base, proj)
+	merged, err := loadPostureOverlaysOn(base, proj)
 	testutil.FailErr(t, "merge valid overlay", err)
 	if merged == nil || merged == base {
 		t.Fatal("expected cloned merged PostureRegistry")

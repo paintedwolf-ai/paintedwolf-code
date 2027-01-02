@@ -11,6 +11,11 @@ mod dialog;
 #[path = "confirmation/native.rs"]
 mod dialog;
 
+#[cfg(target_os = "macos")]
+pub(super) fn verify_macos_quit_dialog_on_main_thread() {
+    dialog::verify_macos_quit_dialog_on_main_thread();
+}
+
 pub(super) const TITLE: &str = "Quit Painted Wolf Code?";
 pub(super) const QUIT: &str = "Quit";
 pub(super) const CANCEL: &str = "Cancel";
@@ -18,12 +23,76 @@ pub(super) const KEEP_WORKING: &str = "Keep working";
 pub(super) const DONT_ASK_AGAIN: &str = "Don't ask again";
 pub(super) const OPEN_RUNNING: &str = "Open Running";
 const QUIT_PREFERENCES_FILE: &str = "quit-preferences.json";
+const MAX_POWER_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Quit { dont_ask_again: bool },
     OpenRunning,
     KeepWorking,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DialogAction {
+    Quit,
+    OpenRunning,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DialogButton {
+    pub label: &'static str,
+    pub action: DialogAction,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DialogSpec {
+    pub title: &'static str,
+    pub description: String,
+    pub buttons: Vec<DialogButton>,
+    pub dont_ask_again_label: Option<&'static str>,
+}
+
+pub(super) fn build_dialog_spec(prompt: &ConfirmationPrompt) -> DialogSpec {
+    let mut buttons = Vec::with_capacity(3);
+    buttons.push(DialogButton {
+        label: prompt.confirm_label,
+        action: DialogAction::Quit,
+        is_default: false,
+    });
+    if let Some(open_label) = prompt.open_running_label {
+        buttons.push(DialogButton {
+            label: open_label,
+            action: DialogAction::OpenRunning,
+            is_default: false,
+        });
+    }
+    buttons.push(DialogButton {
+        label: prompt.cancel_label,
+        action: DialogAction::Cancel,
+        is_default: true,
+    });
+    DialogSpec {
+        title: prompt.title,
+        description: prompt.description.clone(),
+        buttons,
+        dont_ask_again_label: prompt.allow_dont_ask_again.then_some(DONT_ASK_AGAIN),
+    }
+}
+
+pub(super) fn choice_for_action(
+    action: DialogAction,
+    dont_ask_again: bool,
+    prompt: &ConfirmationPrompt,
+) -> Choice {
+    match action {
+        DialogAction::Quit => Choice::Quit {
+            dont_ask_again: prompt.allow_dont_ask_again && dont_ask_again,
+        },
+        DialogAction::OpenRunning if prompt.open_running_label.is_some() => Choice::OpenRunning,
+        _ => Choice::KeepWorking,
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -124,7 +193,7 @@ async fn fetch(info: &crate::sidecar::SidecarInfo) -> Result<WorkFacts, ()> {
     }
     let mut raw = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-        if raw.len() + chunk.len() > 4096 {
+        if raw.len() + chunk.len() > MAX_POWER_RESPONSE_BYTES {
             return Err(());
         }
         raw.extend_from_slice(&chunk);
@@ -416,7 +485,6 @@ mod tests {
             ("200 OK", "{}".to_string(), Err(())),
             ("401 Unauthorized", r#"{"active_work_count":0}"#.to_string(), Err(())),
             ("302 Found", r#"{"active_work_count":0}"#.to_string(), Err(())),
-            ("200 OK", " ".repeat(4097), Err(())),
         ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
@@ -446,6 +514,151 @@ mod tests {
             assert_eq!(fetch(&info).await, expected);
             server.join().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn work_observation_accepts_large_valid_list_rejects_over_limit_and_refuses_live_redirect() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // Realistic valid JSON payload exceeding the old 4096-byte cap.
+        let processes: Vec<serde_json::Value> = (0..30)
+            .map(|idx| {
+                serde_json::json!({
+                    "process_id": format!("bg_{idx:03}"),
+                    "project_id": format!("proj-{idx:03}"),
+                    "project_name": format!("Project {idx:03}"),
+                    "session_id": format!("session-{idx:03}"),
+                    "session_title": format!("Development server session {idx:03}"),
+                    "command": format!("cargo watch --exec 'run --port {}'", 8000 + idx),
+                    "ports": [format!("127.0.0.1:{}", 8000 + idx)],
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "active_work_count": 2,
+            "background_processes": processes,
+        })
+        .to_string();
+        assert!(body.len() > 4096, "fixture must exceed old 4096-byte cap");
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body_server = body.clone();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                connection.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_server}",
+                body_server.len()
+            );
+            let _ = connection.write_all(response.as_bytes());
+        });
+        let info = crate::sidecar::SidecarInfo {
+            port,
+            api_token: "fixture-token".into(),
+            generation: 1,
+        };
+        let facts = fetch(&info).await.expect("realistic running list must be accepted");
+        assert_eq!(facts.active_work_count, 2);
+        assert_eq!(facts.background_processes.len(), 30);
+        server.join().unwrap();
+
+        // Valid JSON right at MAX_POWER_RESPONSE_BYTES is accepted; +1 byte is rejected.
+        let prefix = r#"{"active_work_count":1,"background_processes":[]}"#;
+        let at_limit = format!(
+            "{}{}",
+            " ".repeat(MAX_POWER_RESPONSE_BYTES - prefix.len()),
+            prefix
+        );
+        assert_eq!(at_limit.len(), MAX_POWER_RESPONSE_BYTES);
+        let over_limit = format!(" {at_limit}");
+        assert_eq!(over_limit.len(), MAX_POWER_RESPONSE_BYTES + 1);
+        for (payload, expected) in [
+            (
+                at_limit,
+                Ok(WorkFacts {
+                    active_work_count: 1,
+                    background_processes: Vec::new(),
+                }),
+            ),
+            (over_limit, Err(())),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut connection, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    connection.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = connection.write_all(response.as_bytes());
+            });
+            let info = crate::sidecar::SidecarInfo {
+                port,
+                api_token: "fixture-token".into(),
+                generation: 1,
+            };
+            assert_eq!(fetch(&info).await, expected);
+            server.join().unwrap();
+        }
+
+        // Redirect with a live, usable target must be refused without contacting target.
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_hit = Arc::new(AtomicBool::new(false));
+        let target_hit_clone = target_hit.clone();
+        let target_task = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            if let Ok((mut socket, _)) = target_listener.accept().await {
+                target_hit_clone.store(true, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let ok_body = r#"{"active_work_count":0}"#;
+                let ok_resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+                    ok_body.len()
+                );
+                let _ = socket.write_all(ok_resp.as_bytes()).await;
+            }
+        });
+        let redirect_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect_port = redirect_listener.local_addr().unwrap().port();
+        let redirect_server = std::thread::spawn(move || {
+            let (mut connection, _) = redirect_listener.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                connection.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/v1/settings/power\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = connection.write_all(response.as_bytes());
+        });
+        let redirect_info = crate::sidecar::SidecarInfo {
+            port: redirect_port,
+            api_token: "fixture-token".into(),
+            generation: 1,
+        };
+        assert_eq!(fetch(&redirect_info).await, Err(()));
+        redirect_server.join().unwrap();
+        tokio::task::yield_now().await;
+        target_task.abort();
+        assert!(!target_hit.load(Ordering::SeqCst), "redirect target must never be contacted");
     }
 
     #[test]

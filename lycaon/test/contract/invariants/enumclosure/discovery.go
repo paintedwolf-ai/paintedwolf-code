@@ -2,6 +2,7 @@ package enumclosure
 
 import (
 	"go/ast"
+	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -39,10 +40,78 @@ var discoveryRule = invariants.Invariant{
 			}
 			documented = append(documented, snib.GoItem(strategy, pair.Key.Pos()))
 			if strings.TrimSpace(rationale) == "" {
-				r.ReportAt(pair.Value.Pos(), strategy, "discovery strategy %q has no rationale", strategy)
+				r.ReportAt(pair.Value.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: strategy}, "discovery strategy %q has no rationale", strategy)
 			}
 		}
-		r.Agree(snib.Side{Name: "declared strategies", Items: enumItems(declared)}, snib.Side{Name: "documented strategies", Items: documented})
+		r.ExactCoverage("agree_1", snib.Side{Name: "declared strategies", Items: enumItems(declared)}, snib.Side{Name: "documented strategies", Items: documented})
+	},
+}
+
+var discoveryDispatchRule = invariants.Invariant{
+	Name:    "provider-discovery-strategies-are-dispatched",
+	Claim:   "fetchDiscoveredModels dispatches every declared DiscoveryStrategy in a single explicit switch.",
+	Anchors: []invariants.Anchor{invariants.Decl(providerProfileDir, "DiscoveryStrategy"), invariants.Decl("internal/llm", "fetchDiscoveredModels")},
+	Check: func(r *invariants.Run) {
+		declared := stringEnumValues(r, providerProfileDir, "DiscoveryStrategy")
+		profilePkg := r.TypedPackage(providerProfileDir)
+		strategyObj, ok := profilePkg.Types.Scope().Lookup("DiscoveryStrategy").(*types.TypeName)
+		if !ok {
+			r.Fatalf("DiscoveryStrategy type not found in %s", providerProfileDir)
+		}
+		strategyType := strategyObj.Type()
+
+		d := r.Declaration("internal/llm", "fetchDiscoveredModels")
+		fn, ok := d.Node.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			r.Fatalf("fetchDiscoveredModels is not a function with a body")
+		}
+		info := r.TypedPackage("internal/llm").Info
+
+		var (
+			switches int
+			handled  []snib.Item
+		)
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok || sw.Tag == nil {
+				return true
+			}
+			tagType := info.TypeOf(sw.Tag)
+			if tagType == nil || !types.Identical(tagType, strategyType) {
+				return true
+			}
+			switches++
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok || cc.List == nil {
+					continue
+				}
+				for _, expr := range cc.List {
+					if exprType := info.TypeOf(expr); exprType == nil || !types.Identical(exprType, strategyType) {
+						r.ReportAt(expr.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "discovery-case-type:" + d.File.Site(expr.Pos())}, "fetchDiscoveredModels case must have type DiscoveryStrategy")
+						continue
+					}
+					val, status := r.StringValue(d.File, expr, snib.ReportUse("fetchDiscoveredModels case must be a constant DiscoveryStrategy"))
+					if status != snib.StringConstant {
+						continue
+					}
+					handled = append(handled, snib.GoItem(val, expr.Pos()))
+				}
+			}
+			return false
+		})
+		if switches != 1 {
+			r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "fetchDiscoveredModels-switch-count"}, "fetchDiscoveredModels must have exactly one DiscoveryStrategy switch, found %d", switches)
+			return
+		}
+		r.ExactCoverage(
+			"agree_2",
+			snib.Side{Name: "declared discovery strategies", Items: enumItems(declared)},
+			snib.Side{Name: "fetchDiscoveredModels switch arms", Items: handled},
+		)
 	},
 }
 

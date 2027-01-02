@@ -19,12 +19,16 @@ import (
 
 // HandleGitCommitMessage drafts a commit message from the current diff via the lite model.
 func (s *Handler) HandleGitCommitMessage(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
+	mgr := s.diffManager()
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
 	}
-	diff := combinedDiff(r.Context(), mgr, target.Repo.Toplevel)
+	diff, err := combinedDiff(r.Context(), mgr, target.Repo.Toplevel)
+	if err != nil {
+		s.gitCommandFailed(w, r, wire.ApiErrorCodeGitDraftFailed, "could not read repository changes to draft a commit message", err)
+		return
+	}
 	if strings.TrimSpace(diff) == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeGitNoChanges, "no changes to summarize")
 		return
@@ -47,25 +51,42 @@ func (s *Handler) HandleGitCommitMessage(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// combinedDiff concatenates staged and unstaged hunks for the commit-message draftsman.
-func combinedDiff(ctx context.Context, mgr git.GitManager, dir string) string {
-	var b strings.Builder
-	if staged, err := mgr.Diff(ctx, dir, git.GitDiffOpts{Staged: true}); err == nil {
-		b.WriteString(staged)
+func (s *Handler) diffManager() git.GitManager {
+	if s.Board != nil && s.Board.Git != nil {
+		return s.Board.Git
 	}
-	if unstaged, err := mgr.Diff(ctx, dir, git.GitDiffOpts{}); err == nil {
-		if b.Len() > 0 && unstaged != "" {
+	return s.git
+}
+
+// combinedDiff concatenates staged, unstaged, and untracked hunks for the commit-message draftsman.
+func combinedDiff(ctx context.Context, mgr git.GitManager, dir string) (string, error) {
+	staged, err := mgr.Diff(ctx, dir, git.GitDiffOpts{Staged: true})
+	if err != nil {
+		return "", err
+	}
+	unstaged, err := mgr.Diff(ctx, dir, git.GitDiffOpts{})
+	if err != nil {
+		return "", err
+	}
+	untracked, err := mgr.UntrackedDiff(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(staged)
+	if unstaged != "" {
+		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString(unstaged)
 	}
-	if untracked, err := mgr.UntrackedDiff(ctx, dir); err == nil {
-		if b.Len() > 0 && untracked != "" {
+	if untracked != "" {
+		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
 		b.WriteString(untracked)
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // errEmptyDraft reports a lite model that answered with nothing usable.

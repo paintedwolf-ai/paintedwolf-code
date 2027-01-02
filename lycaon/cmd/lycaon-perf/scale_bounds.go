@@ -95,6 +95,15 @@ func (vs *violations) check(size, bound string, ok bool, format string, args ...
 	}
 }
 
+func (vs *violations) counter(size, bound, phase string, work map[string]int64, key string) (int64, bool) {
+	v, ok := work[key]
+	if !ok {
+		vs.check(size, bound, false, "%s %s counter is missing", phase, key)
+		return 0, false
+	}
+	return v, true
+}
+
 // evaluateScale checks every bound on one size, then the spreads and growth
 // between the small and the large size.
 func evaluateScale(base scaleUpgrade, small, large scaleMeasurement) []scaleViolation {
@@ -107,27 +116,40 @@ func evaluateScale(base scaleUpgrade, small, large scaleMeasurement) []scaleViol
 		bound, counter string
 		limit          int64
 	}{{boundBootPagesSpread, "pages_fetched", bootPagesSpread}, {boundBootStatements, "statements", bootStatementsSpread}, {boundBootRowsSpread, "rows_returned", bootRowsSpread}} {
-		difference := large.Boot.Work[spread.counter] - small.Boot.Work[spread.counter]
-		vs.check("", spread.bound, difference <= spread.limit, "boot %s grew by %d between sizes, above %d", spread.counter, difference, spread.limit)
+		smallVal, smallOK := vs.counter(small.Size.Name, spread.bound, "boot", small.Boot.Work, spread.counter)
+		largeVal, largeOK := vs.counter(large.Size.Name, spread.bound, "boot", large.Boot.Work, spread.counter)
+		if smallOK && largeOK {
+			difference := largeVal - smallVal
+			vs.check("", spread.bound, difference <= spread.limit, "boot %s grew by %d between sizes, above %d", spread.counter, difference, spread.limit)
+		}
 	}
 	for _, counter := range []string{"statements", "pages_fetched", "rows_changed"} {
-		smallRate := perUnit(small.Delete.Work[counter], small.Delete.OwnedRows)
-		largeRate := perUnit(large.Delete.Work[counter], large.Delete.OwnedRows)
-		vs.check("", boundDeleteGrowth, largeRate <= smallRate*scaleGrowth,
-			"delete %s per owned row grew from %.3f to %.3f between sizes", counter, smallRate, largeRate)
+		smallVal, smallOK := vs.counter(small.Size.Name, boundDeleteGrowth, "delete", small.Delete.Work, counter)
+		largeVal, largeOK := vs.counter(large.Size.Name, boundDeleteGrowth, "delete", large.Delete.Work, counter)
+		if smallOK && largeOK {
+			smallRate := perUnit(smallVal, small.Delete.OwnedRows)
+			largeRate := perUnit(largeVal, large.Delete.OwnedRows)
+			vs.check("", boundDeleteGrowth, largeRate <= smallRate*scaleGrowth,
+				"delete %s per owned row grew from %.3f to %.3f between sizes", counter, smallRate, largeRate)
+		}
 	}
-	smallRate, largeRate := upgradeRate(base, small.Upgrade), upgradeRate(base, large.Upgrade)
-	vs.check("", boundGrowth, largeRate <= smallRate*scaleGrowth,
-		"upgrade pages fetched per entry grew from %.3f to %.3f between sizes", smallRate, largeRate)
-	resident := large.Upgrade.Work["peak_resident_bytes"] - small.Upgrade.Work["peak_resident_bytes"]
-	vs.check("", boundUpgradeResident, resident <= upgradeResidentSpread,
-		"upgrade peak resident memory grew by %d bytes between sizes, above %d", resident, upgradeResidentSpread)
+	basePages, baseOK := vs.counter("", boundGrowth, "upgrade base", base.Work, "pages_fetched")
+	smallPages, smallPagesOK := vs.counter(small.Size.Name, boundGrowth, "upgrade", small.Upgrade.Work, "pages_fetched")
+	largePages, largePagesOK := vs.counter(large.Size.Name, boundGrowth, "upgrade", large.Upgrade.Work, "pages_fetched")
+	if baseOK && smallPagesOK && largePagesOK {
+		smallRate := perUnit(smallPages-basePages, int64(small.Upgrade.Entries))
+		largeRate := perUnit(largePages-basePages, int64(large.Upgrade.Entries))
+		vs.check("", boundGrowth, largeRate <= smallRate*scaleGrowth,
+			"upgrade pages fetched per entry grew from %.3f to %.3f between sizes", smallRate, largeRate)
+	}
+	smallResident, smallResOK := vs.counter(small.Size.Name, boundUpgradeResident, "upgrade", small.Upgrade.Work, "peak_resident_bytes")
+	largeResident, largeResOK := vs.counter(large.Size.Name, boundUpgradeResident, "upgrade", large.Upgrade.Work, "peak_resident_bytes")
+	if smallResOK && largeResOK {
+		resident := largeResident - smallResident
+		vs.check("", boundUpgradeResident, resident <= upgradeResidentSpread,
+			"upgrade peak resident memory grew by %d bytes between sizes, above %d", resident, upgradeResidentSpread)
+	}
 	return vs
-}
-
-// upgradeRate is the pages an upgrade fetched per entry beyond the base's.
-func upgradeRate(base, u scaleUpgrade) float64 {
-	return perUnit(u.Work["pages_fetched"]-base.Work["pages_fetched"], int64(u.Entries))
 }
 
 func evaluateSize(vs *violations, base scaleUpgrade, m scaleMeasurement) {
@@ -147,18 +169,32 @@ func evaluateSize(vs *violations, base scaleUpgrade, m scaleMeasurement) {
 
 	d := m.Delete
 	vs.check(size, boundDeleteOwnsRows, d.OwnedRows > 0, "the deleted project owned no rows")
-	vs.check(size, boundDeleteRows, d.Work["rows_changed"] <= deleteRowsPerOwnedRow*d.OwnedRows,
-		"delete changed %d rows for %d owned rows", d.Work["rows_changed"], d.OwnedRows)
+	if rowsChanged, ok := vs.counter(size, boundDeleteRows, "delete", d.Work, "rows_changed"); ok {
+		vs.check(size, boundDeleteRows, rowsChanged <= deleteRowsPerOwnedRow*d.OwnedRows,
+			"delete changed %d rows for %d owned rows", rowsChanged, d.OwnedRows)
+	}
 	for _, peak := range []string{"peak_statement_rows_changed", "peak_transaction_rows_changed", "peak_statement_rows_returned"} {
-		vs.check(size, boundDeleteStepRows, d.Work[peak] <= deleteStepRows, "delete %s is %d, above %d", peak, d.Work[peak], deleteStepRows)
+		if peakVal, ok := vs.counter(size, boundDeleteStepRows, "delete", d.Work, peak); ok {
+			vs.check(size, boundDeleteStepRows, peakVal <= deleteStepRows, "delete %s is %d, above %d", peak, peakVal, deleteStepRows)
+		}
 	}
 
 	u := m.Upgrade
-	vs.check(size, boundUpgradeRate, upgradeRate(base, u) <= upgradePagesPerEntry,
-		"upgrade fetched %.3f pages per entry beyond the base, above %d", upgradeRate(base, u), upgradePagesPerEntry)
-	vs.check(size, boundUpgradeStepRows, u.Work["peak_statement_rows_returned"] <= upgradeStepRows,
-		"upgrade peak_statement_rows_returned is %d, above %d", u.Work["peak_statement_rows_returned"], upgradeStepRows)
-	vs.check(size, boundUpgradeMeasured, u.Work["peak_resident_bytes"] > 0, "upgrade peak resident memory was not measured")
+	basePages, baseOK := vs.counter(size, boundUpgradeRate, "upgrade base", base.Work, "pages_fetched")
+	upgradePages, upgradeOK := vs.counter(size, boundUpgradeRate, "upgrade", u.Work, "pages_fetched")
+	if baseOK && upgradeOK {
+		rate := perUnit(upgradePages-basePages, int64(u.Entries))
+		vs.check(size, boundUpgradeRate, rate <= upgradePagesPerEntry,
+			"upgrade fetched %.3f pages per entry beyond the base, above %d", rate, upgradePagesPerEntry)
+	}
+	if stepRows, ok := vs.counter(size, boundUpgradeStepRows, "upgrade", u.Work, "peak_statement_rows_returned"); ok {
+		vs.check(size, boundUpgradeStepRows, stepRows <= upgradeStepRows,
+			"upgrade peak_statement_rows_returned is %d, above %d", stepRows, upgradeStepRows)
+	}
+	resident, residentOK := vs.counter(size, boundUpgradeMeasured, "upgrade", u.Work, "peak_resident_bytes")
+	if residentOK {
+		vs.check(size, boundUpgradeMeasured, resident > 0, "upgrade peak resident memory was not measured")
+	}
 }
 
 func perUnit(count, units int64) float64 {

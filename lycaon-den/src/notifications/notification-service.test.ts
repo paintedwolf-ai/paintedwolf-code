@@ -175,6 +175,38 @@ describe("device-wide chat notifications", () => {
     expect(ensurePermission).toHaveBeenCalledTimes(1);
   });
 
+  it("allows reappearance when focus suppresses delivery during permission request", async () => {
+    let focused = false;
+    const firstPermission = deferred<EnsureNotificationPermissionResult>();
+    let calls = 0;
+    const ensurePermission = vi.fn(async (): Promise<EnsureNotificationPermissionResult> => {
+      calls += 1;
+      return calls === 1 ? firstPermission.promise : "granted";
+    });
+    const { svc, sends, cancel } = setup({ isFocused: () => focused, ensurePermission });
+
+    const ask = { ...row("s1", "ask", "2026-10-18T00:00:00Z"), title: "mid-permission-reappearance" };
+    svc.observe([]);
+    svc.observe([ask]);
+    await vi.waitFor(() => expect(ensurePermission).toHaveBeenCalledTimes(1));
+
+    // Focus arrives before permission resolves, suppressing delivery just like pre-permission focus.
+    focused = true;
+    firstPermission.resolve("granted");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sends).toHaveLength(0);
+
+    // After withdrawal and unfocusing, reappearance must still notify.
+    svc.observe([]);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    focused = false;
+    svc.observe([ask]);
+
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0]?.sessionId).toBe("s1");
+    expect(sends[0]?.body).toContain("mid-permission-reappearance");
+  });
+
   it("drops all classes while focused and honors enabled and per-class preferences", async () => {
     let prefs: DenNotificationPrefs = { enabled: false };
     let focused = false;
@@ -232,6 +264,29 @@ describe("device-wide chat notifications", () => {
       await Promise.resolve(); await Promise.resolve();
       expect(sends).toHaveLength(0);
     }
+  });
+
+  it("drops delivery cleanly when notification permission is refused without a subsequent clear", async () => {
+    const permission = deferred<EnsureNotificationPermissionResult>();
+    const started = vi.fn();
+    const { svc, sends, cancel } = setup({
+      isFocused: () => false,
+      prefs: () => ({ enabled: true }),
+      ensurePermission: async () => {
+        started();
+        return permission.promise;
+      },
+    });
+    svc.observe([]);
+    svc.observe([row("s1", "ask")]);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    permission.resolve("denied");
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sends).toHaveLength(0);
+    expect(cancel).not.toHaveBeenCalled();
+    svc.dispose();
   });
 
   it("serializes withdrawal after an outstanding send and before its replacement", async () => {

@@ -235,8 +235,7 @@ func unionSorted(existing, added []string) []string {
 	seen := make(map[string]struct{}, len(existing)+len(added))
 	out := make([]string, 0, len(existing)+len(added))
 	for _, path := range append(append([]string(nil), existing...), added...) {
-		path = strings.TrimSpace(path)
-		if path == "" {
+		if strings.TrimSpace(path) == "" {
 			continue
 		}
 		if _, ok := seen[path]; ok {
@@ -252,7 +251,7 @@ func unionSorted(existing, added []string) []string {
 func subtractSorted(existing, removed []string) []string {
 	drop := make(map[string]struct{}, len(removed))
 	for _, path := range removed {
-		drop[strings.TrimSpace(path)] = struct{}{}
+		drop[path] = struct{}{}
 	}
 	out := make([]string, 0, len(existing))
 	for _, path := range existing {

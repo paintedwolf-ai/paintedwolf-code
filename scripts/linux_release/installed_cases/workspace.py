@@ -15,7 +15,7 @@ from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window
 from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT, NativeInput
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, require_complete_capture, retain
 from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
@@ -283,6 +283,7 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     """Verify the installed product persists and restores the opened project across restart."""
     from .profile_observer import project_for_owned_root
     path = fixture_path(root)
+    seeded_sha256 = observed_file(path)['sha256']
     project_root = path.parent
     app1 = InstalledApp(binding)
     before_project = None
@@ -336,6 +337,7 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         after_project = project_for_owned_root(app2, project_root)
         streams2 = app2.streams()
     disk = observed_file(path)
+    fixture_intact = disk['regular_owned_file'] is True and disk['sha256'] == seeded_sha256
     project_restored = (
         before_project is not None
         and after_project is not None
@@ -353,7 +355,7 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         and pid1 != pid2
         and isinstance(w1, dict) and w1.get('visible') is True
         and isinstance(w2, dict) and w2.get('visible') is True
-        and disk['regular_owned_file'] is True
+        and fixture_intact
         and project_restored
         and captures_ok
     )
@@ -365,7 +367,9 @@ def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
         'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2,
                           'engine_pid': pid2, 'project': after_project},
         'project_restored': project_restored,
-        'fixture_intact': disk['regular_owned_file'],
+        'fixture_intact': fixture_intact,
+        'seeded_sha256': seeded_sha256,
+        'observed_sha256': disk['sha256'],
     }, {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}})
 
 
@@ -398,11 +402,14 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         error.observations = {**app.observations, **observations, **getattr(error, 'observations', {})}
         error.streams = {**app.streams(), **streams, **getattr(error, 'streams', {})}
         raise
-    if app.observations.get('exit_code') is None or app.observations.get('capture_complete') is not True:
-        raise CaseFailed('owned editor application did not stop cleanly after the installed review')
+    app_streams = require_complete_capture(
+        app,
+        'owned editor application did not stop cleanly after the installed review',
+        require_exit_code=True,
+    )
     observations['fixture_root'] = str(path.parent)
     path.unlink()
     path.parent.rmdir()
     observations['owned_fixture_removed'] = True
     observations.pop('remaining_requirements')
-    return retain(binding, capability, case, root, 'passed', observations, {**app.streams(), **streams})
+    return retain(binding, capability, case, root, 'passed', observations, {**app_streams, **streams})

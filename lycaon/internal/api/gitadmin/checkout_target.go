@@ -77,7 +77,18 @@ func (s *Handler) writeMutationGuardOrCommandError(
 	fallbackMessage string,
 	err error,
 ) {
-	writeCheckoutMutationError(s, w, r, fallbackCode, fallbackMessage, err)
+	writeCheckoutMutationError(s, w, r, fallbackCode, nil, fallbackMessage, err)
+}
+
+func (s *Handler) writeMutationGuardOrCommandErrorDetails(
+	w http.ResponseWriter,
+	r *http.Request,
+	fallbackCode wire.ApiErrorCode,
+	details map[string]any,
+	fallbackMessage string,
+	err error,
+) {
+	writeCheckoutMutationError(s, w, r, fallbackCode, details, fallbackMessage, err)
 }
 
 func resolveCheckoutProject(
@@ -347,17 +358,18 @@ func writeCheckoutMutationError(
 	w http.ResponseWriter,
 	r *http.Request,
 	fallbackCode wire.ApiErrorCode,
+	details map[string]any,
 	fallbackMessage string,
 	err error,
 ) {
 	switch {
 	case errors.Is(err, worktrees.ErrCheckoutNotFound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeNotFound, WorktreeNotFoundMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeNotFound, details, WorktreeNotFoundMsg)
 	case errors.Is(err, worktrees.ErrCheckoutRetired), errors.Is(err, worktrees.ErrCheckoutUnavailable):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeUnavailable, WorktreeUnavailableMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeUnavailable, details, WorktreeUnavailableMsg)
 	case errors.Is(err, git.ErrExpectedHeadMismatch):
-		s.responses.Fail(w, wire.ApiErrorCodeGitStateChanged, GitStateChangedMsg)
+		s.responses.FailDetails(w, wire.ApiErrorCodeGitStateChanged, details, GitStateChangedMsg)
 	default:
-		s.gitCommandFailed(w, r, fallbackCode, fallbackMessage, err)
+		s.gitCommandFailedDetails(w, r, fallbackCode, details, fallbackMessage, err)
 	}
 }

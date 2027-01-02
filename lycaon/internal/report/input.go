@@ -476,13 +476,16 @@ func positive(n int) int {
 
 // ReportScanRule is one scanner rule the listed rows reference.
 type ReportScanRule struct {
-	Details       []string `json:"details,omitempty"`
-	GroupID       string   `json:"group_id,omitempty"`
-	Package       string   `json:"package,omitempty"`
-	Occurrences   int      `json:"occurrences,omitempty"`
-	LocationCount int      `json:"location_count,omitempty"`
-	ID            string   `json:"id"`
-	Scanner       string   `json:"scanner,omitempty"`
+	Details []string `json:"details,omitempty"`
+	GroupID string   `json:"group_id,omitempty"`
+	// Folder names the scanned folder the rows' files are in; empty when the
+	// report's scans cover one folder.
+	Folder        string `json:"folder,omitempty"`
+	Package       string `json:"package,omitempty"`
+	Occurrences   int    `json:"occurrences,omitempty"`
+	LocationCount int    `json:"location_count,omitempty"`
+	ID            string `json:"id"`
+	Scanner       string `json:"scanner,omitempty"`
 	// Description is the rule's message when every row under it carries the
 	// same one; empty when they differ, in which case each row prints its own.
 	Description string `json:"description,omitempty"`

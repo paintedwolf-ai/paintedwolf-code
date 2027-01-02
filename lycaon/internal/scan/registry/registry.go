@@ -261,15 +261,28 @@ func (r *Impl) List(categories ...api.ScanCategory) []scan.ScannerMeta {
 	return r.ListForProject(context.Background(), "", categories...)
 }
 
+// ListVisible returns the enabled visible scanner inventory or any catalog load error.
+func (r *Impl) ListVisible(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
+	return r.listForProjectErr(context.Background(), "", categories...)
+}
+
 // ListForProject applies trusted project scanner settings.
 func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) []scan.ScannerMeta {
+	out, err := r.listForProjectErr(ctx, projectDir, categories...)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+func (r *Impl) listForProjectErr(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	overlayDir := ""
 	if strings.TrimSpace(projectDir) != "" && r.opts.ProjectTierApplies != nil && r.opts.ProjectTierApplies(ctx, projectDir) {
 		overlayDir = projectDir
 	}
 	cfg, err := r.mergedConfig(overlayDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []scan.ScannerMeta
 	for _, entry := range cfg.Scanners {
@@ -290,7 +303,7 @@ func (r *Impl) ListForProject(ctx context.Context, projectDir string, categories
 			Contract:   entry.Contract(),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // RunBest selects the best enabled scanner for requested categories and runs it.

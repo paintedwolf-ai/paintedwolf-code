@@ -420,4 +420,36 @@ describe("projectActivityGroups", () => {
     const workerDisplay = finalizeTranscriptItems(workerRaw);
     expect(workerDisplay.map((i) => i.kind)).toEqual(["user", "activity_group"]);
   });
+
+  it("gives a late omitted-files group a distinct key from the earlier tool call group", () => {
+    noteToolCallShownInFlight("s1", "a-omit:call-omit");
+    const messages: Message[] = [
+      userMsg("u1", 1),
+      assistantCallsMsg("a-omit", 2, [{ id: "call-omit", name: "edit", args: { path: "a.ts" } }]),
+      {
+        id: "p-mid",
+        ord: 3,
+        role: "system",
+        kind: "progress_update",
+        origin: "host",
+        authority: "system",
+        trust_tier: "trusted",
+        content: "",
+        progress_update: {
+          initial: true,
+          steps: [{ label: "Working on updates", state: "pending" }],
+          changes: [],
+        },
+        created_at: "2026-11-23T00:00:02Z",
+      },
+      toolResultMsg("r-omit", 4, "a-omit", "call-omit", "edit", {
+        file_edits_omitted: 2,
+      }),
+    ];
+    const items = projectChat(messages, { sessionId: "s1" });
+    const groups = items.filter((item): item is ActivityGroupItem => item.kind === "activity_group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]!.key).not.toBe(groups[1]!.key);
+    expect(groups[1]!.filesOmitted).toBe(2);
+  });
 });

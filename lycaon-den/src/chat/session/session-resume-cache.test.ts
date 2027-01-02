@@ -187,15 +187,15 @@ describe("resumeChatSession cache", () => {
   it("resumeChatSession drops a cache row that fails to rebind and loads from the server", async () => {
     clearSessionChatCacheForTests();
     const appStore = createAppStore();
+    const scope = { projectId: "proj-1", sessionId: "sess-a" };
     putSessionChatCache({
-      scope: { projectId: "proj-1", sessionId: "sess-a" },
+      scope,
       touchedAt: 1,
-      // Corrupt / mismatched session payload — restore cannot bind sess-a.
       session: {
         mode: "agent" as const,
         started: true,
-        root_session_id: "",
-        id: "",
+        root_session_id: "sess-a",
+        id: "sess-a",
         owner_person_id: "00000000-0000-4000-8000-000000000002",
         project_id: "proj-1",
         workspace_path: "/tmp/p",
@@ -223,6 +223,12 @@ describe("resumeChatSession cache", () => {
       blueprints: [],
       pendingCheckpoints: [],
     });
+    expect(getSessionChatCache(scope)).toBeDefined();
+    // Simulate a rebind failure on the cached restore attempt while allowing the server fallback to bind.
+    const originalSetSession = appStore.actions.setCurrentSession.bind(appStore.actions);
+    vi.spyOn(appStore.actions, "setCurrentSession")
+      .mockImplementationOnce(() => {})
+      .mockImplementation((session) => originalSetSession(session));
 
     const ambientRun = {
       id: "run-1",

@@ -25,7 +25,7 @@ var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWa
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
 	{Name: "summarize-caps-are-read", Claim: "Production code reads each active summary cap so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
-		{Key: "Version", Reason: "the schema version LoadCaps checks"},
+		{Call: "check", Finding: "violation", Key: "Version", Reason: "the schema version LoadCaps checks"},
 	}, Check: summarizeCapsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
@@ -58,9 +58,9 @@ func captureScriptsNameOnlyCatalogFiles(r *invariants.Run) {
 			base := word[strings.LastIndexByte(word, '/')+1:]
 			switch {
 			case (strings.HasSuffix(word, ".jsonl") || strings.HasSuffix(word, ".log")) && !names[base]:
-				r.ReportInput(site, "%s writes %s, which the debug path catalog does not declare", rel, word)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s writes %s, which the debug path catalog does not declare", rel, word)
 			case strings.HasPrefix(word, "LYCAON_") && strings.HasSuffix(word, "_FILE") && !envs[word]:
-				r.ReportInput(site, "%s exports %s, which the debug path catalog does not declare", rel, word)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "%s exports %s, which the debug path catalog does not declare", rel, word)
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 		return false
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
-	r.Agree(snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
+	r.ExactCoverage("agree_1", snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
 }
 
 // Every summarize.yaml cap leaf is read by production code outside the
@@ -153,7 +153,7 @@ func summarizeCapsAreRead(r *invariants.Run) {
 	}
 	slices.SortFunc(missing, func(a, b *types.Var) int { return int(a.Pos() - b.Pos()) })
 	for _, field := range missing {
-		r.ReportAt(field.Pos(), field.Name(), "summarize cap field %s is defined but never read", field.Name())
+		r.ReportAt(field.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: field.Name()}, "summarize cap field %s is defined but never read", field.Name())
 	}
 }
 
@@ -222,7 +222,7 @@ func eventTopicsHavePublishSites(r *invariants.Run) {
 		count++
 		topic := constant.StringVal(c.Val())
 		if !published[topic] {
-			r.ReportAt(c.Pos(), topic, "event topic %s has no publish or enqueue call in internal/", topic)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: topic}, "event topic %s has no publish or enqueue call in internal/", topic)
 		}
 	}
 	r.Expect(count, "declared event topics")
@@ -244,7 +244,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 	exists := func(rel string) bool { _, err := os.Stat(r.Path(rel)); return err == nil }
 	for _, f := range r.Tree("lycaon/config/packs/painted-wolf", ".yaml") {
 		if at := strings.Index(f.Text(), "requires_scanners:"); strings.HasSuffix(f.Rel, "extension.yaml") && at >= 0 {
-			r.ReportInput(invariants.TextSite("lycaon/config/packs/painted-wolf/"+f.Rel, f.Text(), at, "requires_scanners"), "stock pack %s ships requires_scanners", f.Rel)
+			r.ReportInput(invariants.TextSite("lycaon/config/packs/painted-wolf/"+f.Rel, f.Text(), at, "requires_scanners"), invariants.ID{Call: "check", Finding: "violation", Key: "requires_scanners"}, "stock pack %s ships requires_scanners", f.Rel)
 		}
 	}
 	for _, e := range r.Entries("lycaon/config/packs") {
@@ -252,14 +252,14 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 		parts := strings.Split(rel, "/")
 		switch {
 		case e.Mode.IsDir() && strings.HasSuffix(rel, "/scanners/engines"):
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, "packs may not ship engines: %s", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel}, "packs may not ship engines: %s", e.Rel)
 		case !e.Mode.IsDir() && len(parts) == 3 && parts[2] == "scanners.yaml":
-			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, "packs may not ship a root scanners.yaml: %s", e.Rel)
+			r.ReportInput(snib.InputSite{File: e.Rel, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel}, "packs may not ship a root scanners.yaml: %s", e.Rel)
 		}
 	}
 	for _, rel := range []string{"scanners.yaml", "bundled-manifest.yaml", "opengrep-gates.yaml", "rules-provenance.yaml", "rules/lycaon", "rules/vendor"} {
 		if !exists("lycaon/config/runtime/scanners/" + rel) {
-			r.ReportInput(snib.InputSite{File: "lycaon/config/runtime/scanners/" + rel, Key: rel}, "stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
+			r.ReportInput(snib.InputSite{File: "lycaon/config/runtime/scanners/" + rel, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel}, "stock scanner asset lycaon/config/runtime/scanners/%s is missing", rel)
 		}
 	}
 	for _, script := range r.Glob("scripts/*.sh") {
@@ -267,7 +267,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 		for _, span := range scriptConfigPath.FindAllStringIndex(text, -1) {
 			match := text[span[0]:span[1]]
 			if rel := "lycaon/" + strings.TrimSuffix(match, "/"); !exists(rel) {
-				r.ReportInput(invariants.TextSite(script, text, span[0], match), "%s names %s, which does not exist", script, rel)
+				r.ReportInput(invariants.TextSite(script, text, span[0], match), invariants.ID{Call: "check", Finding: "violation", Key: match}, "%s names %s, which does not exist", script, rel)
 			}
 		}
 	}
@@ -286,7 +286,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 				continue
 			}
 			if !exists(scanners + "/" + trimmed) {
-				r.ReportInput(invariants.TextSite("lycaon/"+f.Rel, text, m[2], ref), "%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
+				r.ReportInput(invariants.TextSite("lycaon/"+f.Rel, text, m[2], ref), invariants.ID{Call: "check", Finding: "violation", Key: ref}, "%s names scanner asset %s, which is not under %s", f.Rel, ref, scanners)
 			}
 		}
 	}

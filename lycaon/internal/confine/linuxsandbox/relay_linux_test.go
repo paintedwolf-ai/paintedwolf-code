@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -187,11 +188,15 @@ func runRelaunchErrorMarkerHelper() int {
 
 func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
 	if os.Getenv("PW_TEST_RELAUNCH_MARKER_HELPER") != "1" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker$")
+		cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^"+t.Name()+"$")
 		cmd.Env = append(os.Environ(), "PW_TEST_RELAUNCH_MARKER_HELPER=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("relaunch error helper failed: %v\n%s", err, out)
+		}
+		// A run that matches no test also exits with 0.
+		if !strings.Contains(string(out), "=== RUN   "+t.Name()) {
+			t.Fatalf("relaunch error helper did not run:\n%s", out)
 		}
 		return
 	}

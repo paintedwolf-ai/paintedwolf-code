@@ -20,10 +20,11 @@ type VarsWriter interface {
 }
 
 type Variables struct {
-	reads    VarsReader
-	writes   VarsWriter
-	sessions Sessions
-	guards   sync.Map
+	reads         VarsReader
+	writes        VarsWriter
+	sessions      Sessions
+	guards        sync.Map
+	sessionGuards sync.Map
 }
 
 func NewVariables(reads VarsReader, writes VarsWriter, sessions Sessions) *Variables {
@@ -39,6 +40,27 @@ func (m *Variables) Lock(runID string) func() {
 
 func (m *Variables) LockOnce(runID string) func() {
 	unlock := m.Lock(runID)
+	var once sync.Once
+	return func() { once.Do(unlock) }
+}
+
+// LockSession acquires a per-session mutex ordered strictly outside per-run
+// Lock/LockOnce so lineage-wide SQL cancellations (CancelActiveRootWorkflowLineage
+// and CancelActiveWorkflowLineage) serialize with child-run obligation admission
+// without blocking unrelated sessions.
+func (m *Variables) LockSession(sessionID string) func() {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return func() {}
+	}
+	value, _ := m.sessionGuards.LoadOrStore(sessionID, &sync.Mutex{})
+	mutex := value.(*sync.Mutex)
+	mutex.Lock()
+	return mutex.Unlock
+}
+
+func (m *Variables) LockSessionOnce(sessionID string) func() {
+	unlock := m.LockSession(sessionID)
 	var once sync.Once
 	return func() { once.Do(unlock) }
 }

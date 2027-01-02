@@ -1,5 +1,9 @@
 import { isTauriRuntime } from "../runtime.ts";
-import { buildAppMenuSpec, type AppMenuSpec } from "../../shortcuts/app-menu-model.ts";
+import {
+  buildAppMenuSpec,
+  type AppMenuItemSpec,
+  type AppMenuSpec,
+} from "../../shortcuts/app-menu-model.ts";
 import { appMenuSurface } from "./app-menu-surface.ts";
 import {
   contributionCommand,
@@ -18,18 +22,19 @@ let appliedSections: AppMenuSpec[] = [];
 /** The shell's activation surface, shared by native and in-window menus. */
 let activateCommand: ((commandId: string) => void) | null = null;
 
+type HostAppMenuItemSpec = {
+  id: string;
+  title: string;
+  accelerator: string | null;
+  enabled: boolean;
+  checked?: boolean;
+  submenu?: HostAppMenuItemSpec[];
+};
+
 type HostAppMenuSpec = {
   menu: string;
   title: string;
-  groups: Array<
-    Array<{
-      id: string;
-      title: string;
-      accelerator: string | null;
-      enabled: boolean;
-      checked?: boolean;
-    }>
-  >;
+  groups: HostAppMenuItemSpec[][];
 };
 
 type QueuedMenu = {
@@ -55,20 +60,38 @@ export function invalidateAppMenuProjection(): void {
   lastPushed = null;
 }
 
+function hostMenuItem(item: AppMenuItemSpec): HostAppMenuItemSpec {
+  const { id, title, accelerator, enabled, checked, submenu } = item;
+  return {
+    id,
+    title,
+    accelerator,
+    enabled,
+    ...(checked !== undefined ? { checked } : {}),
+    ...(submenu ? { submenu: submenu.map(hostMenuItem) } : {}),
+  };
+}
+
 function hostMenuSections(sections: AppMenuSpec[]): HostAppMenuSpec[] {
   return sections.map((section) => ({
     menu: section.menu,
     title: section.title,
-    groups: section.groups.map((group) =>
-      group.map(({ id, title, accelerator, enabled, checked }) => ({
-        id,
-        title,
-        accelerator,
-        enabled,
-        checked,
-      })),
-    ),
+    groups: section.groups.map((group) => group.map(hostMenuItem)),
   }));
+}
+
+function findMenuItem(
+  items: readonly AppMenuItemSpec[],
+  id: string,
+): AppMenuItemSpec | undefined {
+  for (const item of items) {
+    if (item.id === id) return item;
+    if (item.submenu) {
+      const nested = findMenuItem(item.submenu, id);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
 }
 
 /** An in-window menu builds its spec when opened. */
@@ -117,8 +140,11 @@ async function drainAppMenu(): Promise<void> {
         if (applied) {
           lastPushed = next.serialized;
           appliedSections = next.sections;
+        } else {
+          lastPushed = null;
         }
       } catch (err) {
+        lastPushed = null;
         console.error("[app-menu] set failed — menu bar is the host default", err);
       }
     }
@@ -137,9 +163,12 @@ export function activateAppMenuCommand(id: string): boolean {
   if (!activateCommand || !contributionCommand(id)) return false;
   if (shortcutCommandsSuspended()) return false;
   if (!contributionCommandAvailable(id)) return false;
-  const item = appliedSections
-    .flatMap((section) => section.groups.flat())
-    .find((row) => row.id === id);
+  const item = findMenuItem(
+    appliedSections.flatMap((section) => section.groups.flat()),
+    id,
+  );
+  if (item?.submenu) return false;
+  if (item && !item.enabled) return false;
   if (
     item?.accelerator &&
     (!item.bindingId ||

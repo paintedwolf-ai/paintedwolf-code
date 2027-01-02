@@ -53,7 +53,7 @@ if (mode === "seed") {
   await fs.writeFile(path.join(projectRoot, "editor-fixture.txt"), "editor base\n");
   const project = await request("");
   const clientId = "window:upgrade-fixture";
-  let document = await request("/editor-documents", { path: "editor-fixture.txt", root_id: project.roots[0].id, client_id: clientId });
+  let document = await request("/editor-documents?checkout_target=project", { path: "editor-fixture.txt", root_id: project.roots[0].id, client_id: clientId });
   const endpoint = `/editor-documents/${document.id}`;
   const doc = new Y.Doc();
   Y.applyUpdate(doc, decode(document.crdt_update));
@@ -201,7 +201,15 @@ if (mode === "seed") {
       replica_id: pending.replicaId, epoch: pending.epoch, operation_id: pending.operationId,
       update: pending.update, session_id: pending.sessionId });
     const first = await submit(), duplicate = await submit();
-    if (first.accepted_operation_id !== pending.operationId || duplicate.accepted_revision !== first.accepted_revision) {
+    if (
+      !pending?.operationId ||
+      pending.operationId !== evidence.pending_operation_id ||
+      first.accepted_operation_id !== pending.operationId ||
+      duplicate.accepted_operation_id !== pending.operationId ||
+      !Number.isInteger(first.accepted_revision) ||
+      first.accepted_revision <= 0 ||
+      duplicate.accepted_revision !== first.accepted_revision
+    ) {
       throw new Error("Restored update replay lost its acknowledgement identity");
     }
     const saved = await request(endpoint + "/save", command.request);

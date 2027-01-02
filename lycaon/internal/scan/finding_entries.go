@@ -52,7 +52,7 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 			return fmt.Errorf("finding rollup missing for set %s", summary.FindingSetID)
 		}
 		summary.FindingsCount = rollup.Count
-		summary.FindingsStored = rollup.Count
+		summary.FindingsStored = new(rollup.Count)
 		summary.FindingsByLevel = rollup.ByLevel
 		summary.FindingsByKind = rollup.ByKind
 		summary.UnmappedCount = rollup.Unmapped
@@ -62,10 +62,7 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 	if err != nil {
 		return err
 	}
-	list := *summary
-	list.Guidance = nil
-	list.TargetPaths = nil
-	list.DeletedPaths = nil
+	list := *ProjectListScan(summary)
 	listRaw, err := literaljson.Marshal(list)
 	if err != nil {
 		return err
@@ -89,5 +86,10 @@ func (c *CoordinatorImpl) Summary(ctx context.Context, id string) (*api.CodeScan
 	if err := json.Unmarshal([]byte(raw), &summary); err != nil {
 		return nil, err
 	}
+	pruned, err := c.reads.tx.queries.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: summary.ID})
+	if err != nil && !db.IsNoRows(err) {
+		return nil, err
+	}
+	summary.DetailPrunedAt = pruned
 	return &summary, nil
 }

@@ -17,6 +17,7 @@ import (
 // Family is the enum-closure rule table.
 var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.Invariant{
 	discoveryRule,
+	discoveryDispatchRule,
 	emitDoorRule,
 	{Name: "extension-diagnostics-are-registered-and-graded", Claim: "Every extension diagnostic has a registration and severity so clients can display it consistently.", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
 	{Name: "worker-promote-outcomes-are-emitted", Claim: "Workers emit each declared promotion outcome so clients handle only reachable results.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
@@ -24,6 +25,7 @@ var Family = invariants.Family{Name: "enum-closure", Invariants: []invariants.In
 	approvalGrantCategoriesRule,
 	executionCapabilitiesRule,
 	approvalTargetKindsRule,
+	approvalSubjectKindsRule,
 	verificationVocabularyRule,
 	objectsNotKeptRule,
 }}
@@ -62,12 +64,12 @@ func stringConstValues(r *invariants.Run, dir string, selected map[string]*types
 	for _, name := range sortedKeys(selected) {
 		c := selected[name]
 		if c.Val().Kind() != constant.String {
-			r.ReportAt(c.Pos(), name, "%s.%s must have a string value", dir, name)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s.%s must have a string value", dir, name)
 			continue
 		}
 		value := constant.StringVal(c.Val())
 		if previous, duplicate := values[value]; duplicate {
-			r.ReportAt(c.Pos(), name, "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
+			r.ReportAt(c.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s.%s duplicates %s with value %q", dir, name, previous.Name(), value)
 		}
 		values[value] = c
 	}
@@ -129,14 +131,14 @@ func extensionDiagnosticsRegisteredAndGraded(r *invariants.Run) {
 				}
 				id, ok := elt.(*ast.Ident)
 				if !ok {
-					r.ReportAt(elt.Pos(), name, "%s needs a named diagnostic", name)
+					r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s needs a named diagnostic", name)
 					continue
 				}
 				rows = append(rows, snib.GoItem(id.Name, id.Pos()))
 			}
 			return false
 		})
-		r.Agree(codes, snib.Side{Name: name, Items: rows})
+		r.ExactCoverage("diagnostics_"+strings.ToLower(name), codes, snib.Side{Name: name, Items: rows})
 	}
 }
 
@@ -172,7 +174,7 @@ func workerPromoteOutcomesAreEmitted(r *invariants.Run) {
 	}
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.ReportAt(declared[name].Pos(), name, "api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
+			r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "api.%s is never produced in internal/worker; emit it from a production path or remove it", name)
 		}
 	}
 }
@@ -193,7 +195,7 @@ func workerPromoteReasonsAreReferenced(r *invariants.Run) {
 	used := referenced(r, declared, "internal/worker", "internal/session")
 	for _, name := range sortedKeys(declared) {
 		if !used[name] {
-			r.ReportAt(declared[name].Pos(), name, "api.%s is never referenced in worker or session production code", name)
+			r.ReportAt(declared[name].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: name}, "api.%s is never referenced in worker or session production code", name)
 		}
 	}
 }

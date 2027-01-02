@@ -159,14 +159,11 @@ func (s *SourceEffects) applySourceRestore(ctx context.Context, row *sourceMutat
 	if err != nil {
 		return err
 	}
-	err = s.publishSourceStage(ctx, row, plan.Path)
+	err = publishAndRemoveStage(ctx, s, row, plan.Path)
 	if os.IsExist(err) {
 		return ErrSourceMutationDiverged
 	}
-	if err != nil {
-		return err
-	}
-	return s.removeSourceStage(plan)
+	return err
 }
 
 func (s *sourceRecovery) walkRecovery(ctx context.Context, plan *sourceMutationPlan, reverse bool, visit func(sourceledger.RecoveryEntry) error) error {

@@ -35,7 +35,7 @@ func FormatOffenderReport(tokens []string) evidence.OffenderReport {
 		}
 		extra := len(tok)
 		if len(display) > 0 {
-			extra++ // comma separator
+			extra += len(", ")
 		}
 		if len(display) > 0 && remaining-extra < 0 {
 			break

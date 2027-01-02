@@ -51,37 +51,11 @@ jobs:
         with:
           ref: ${{ inputs.source-sha || github.sha }}
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-verification
+        timeout-minutes: 15
         with:
-          go-version-file: lycaon/go.mod
-          cache: false
-
-      - uses: ./.github/actions/cache-go
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      - name: Install frontend dependencies
-        working-directory: lycaon-den
-        run: bun install --frozen-lockfile
-
-      - name: Use a reachable Ubuntu archive for browser packages
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          python3 scripts/ci_policy/apt_origins.py canonical
-          python3 scripts/ci_policy/apt_origins.py update
-
-      - name: Install Playwright browsers
-        working-directory: lycaon-den
-        timeout-minutes: 20
-        run: bunx playwright install chromium webkit --with-deps
-
-      # The containers' engine runs the maintained scanner.
-      - name: Set up maintained OpenGrep
-        uses: ./.github/actions/setup-opengrep
+          ocr-engine: 'false'
+          playwright: 'true'
 
       - name: Allow E2E engines to create user namespaces
         if: runner.os == 'Linux'

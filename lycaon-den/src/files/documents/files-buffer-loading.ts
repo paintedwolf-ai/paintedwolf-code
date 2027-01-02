@@ -1,9 +1,11 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, branchIdForWorktree, bufferCheckoutWorktreeId, isDisplayedRootCheckout, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
 import { onCleanup } from "solid-js";
+import type { LycaonClient } from "../../api/client.ts";
+import type { EditorDocument } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { loadFormatSettingsForBuffer } from "../../components/source/editor/format-settings-load.ts";
@@ -37,6 +39,21 @@ type BufferLoadingDependencies = Pick<FilesScope, "projectId" | "client" | "sour
   "filesWorkspaceId" | "dropFileVersionState" | "loadVersionHistory" | "setSaveError"> & {
   refreshProjectWorkspace: (workspaceId: string) => boolean;
 };
+
+/** OpenByID resolves the document's branch alone, without picks for other repositories. */
+async function matchesDocumentWorkspace(client: LycaonClient, projectId: string, buffer: FileBuffer, document: EditorDocument) {
+  if (document.id !== buffer.documentId || document.project_id !== projectId || document.root_id !== buffer.rootId) return false;
+  const roots = projectFilesState(projectId).rootCheckouts;
+  const shown = roots[buffer.rootId];
+  if (!shown || shown.branchId !== (document.branch_id ?? "")) return false;
+  const checkout = linkedCheckoutWorktreeId(shown);
+  if (!Object.values(roots).some(root => root.branchId && root.branchId !== shown.branchId)) return false;
+  const workspace = await client.getSourceWorkspace(projectId, undefined, checkout).catch(() => undefined);
+  if (!workspace || workspace.workspace_id !== document.workspace_id) return false;
+  const root = workspace.roots.find(entry => entry.id === buffer.rootId);
+  return root !== undefined && root.path === shown.path && (root.branch_id ?? "") === shown.branchId &&
+    root.worktree_id === shown.worktreeId;
+}
 
 export function createBufferLoading({ projectId, client, sourceSessionId, dropFileVersionState,
   loadVersionHistory, setSaveError, live, filesWorkspaceId,
@@ -105,11 +122,26 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
-        const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
-          refreshProjectWorkspace(res.workspace_id);
+        const expectedBranchId = buf.branchId ?? (buf.worktreeId ? branchIdForWorktree(projectId(), buf.rootId, buf.worktreeId) : undefined);
+        if (!isWorker && opened.document && expectedBranchId !== undefined && (opened.document.branch_id ?? "") !== expectedBranchId) {
           releaseOpened();
-          return;
+          throw new Error("The opened document belongs to a different checkout.");
+        }
+        if (!isWorker && isDisplayedRootCheckout(projectId(), buf)) {
+          if (res.workspace_id !== filesWorkspaceId()) {
+            const matches = opened.document && await matchesDocumentWorkspace(c, projectId(), buf, opened.document);
+            if (!isCurrent()) { releaseOpened(); return; }
+            if (!matches) {
+              refreshProjectWorkspace(res.workspace_id);
+              releaseOpened();
+              return;
+            }
+          }
+        } else if (!isWorker && !opened.document) {
+          const displayedWs = filesWorkspaceId();
+          if (displayedWs && res.workspace_id === displayedWs) {
+            throw new Error("Source read returned a different checkout.");
+          }
         }
         flushFilesDraftSyncFor(projectId(), bufferKey);
         const beforeLoad = projectFilesState(projectId()).byKey[bufferKey];

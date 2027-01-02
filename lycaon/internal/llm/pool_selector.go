@@ -27,8 +27,17 @@ func (s *PoolSelector) UpdatePolicy(policy ModelPolicy) {
 	s.policy = normalizePolicy(policy)
 }
 
-// SelectOne picks one model for single-agent dispatch.
+// SelectOne picks one model for single-agent dispatch and moves a round robin on.
 func (s *PoolSelector) SelectOne(ctx context.Context) (*ModelSelection, error) {
+	return s.pick(ctx, true)
+}
+
+// Peek answers a pool model without moving a round robin on.
+func (s *PoolSelector) Peek(ctx context.Context) (*ModelSelection, error) {
+	return s.pick(ctx, false)
+}
+
+func (s *PoolSelector) pick(ctx context.Context, assign bool) (*ModelSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -49,7 +58,9 @@ func (s *PoolSelector) SelectOne(ctx context.Context) (*ModelSelection, error) {
 		return selectionFromRef(pool[idx], ModelRolePool, false), nil
 	default: // round_robin
 		idx := s.cursor % len(pool)
-		s.cursor++
+		if assign {
+			s.cursor++
+		}
 		return selectionFromRef(pool[idx], ModelRolePool, false), nil
 	}
 }

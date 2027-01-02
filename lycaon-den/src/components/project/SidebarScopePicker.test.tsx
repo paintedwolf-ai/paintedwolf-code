@@ -587,4 +587,346 @@ describe("the scope picker", () => {
     await waitFor(() => expect(screen.getByTestId("sidebar-scope-pins-empty")).toBeTruthy());
     expect(screen.queryByTestId("sidebar-scope-pins-load-error")).toBeNull();
   });
+
+  it("merges a late initial pin list and cursor with a newly created pin", async () => {
+    let finishInitial!: (
+      value: Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>,
+    ) => void;
+    const api = mockClient({
+      listProjectSourcePins: vi.fn(
+        () =>
+          new Promise<Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>>(
+            (resolve) => {
+              finishInitial = resolve;
+            },
+          ),
+      ),
+    });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
+    ));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    clickScopeControl(screen.getByTestId("sidebar-scope-pin-current"));
+    await waitFor(() =>
+      expect(getSidebarScope("p1")).toEqual({
+        kind: "pin",
+        pinId: "pin-new",
+        label: "Before the big refactor",
+      }),
+    );
+
+    finishInitial({
+      pins: [
+        {
+          id: "pin-older-1",
+          project_id: "p1",
+          label: "Older pin 1",
+          created_at: "2026-07-29T00:00:00Z",
+        },
+        {
+          id: "pin-older-2",
+          project_id: "p1",
+          label: "Older pin 2",
+          created_at: "2026-07-28T00:00:00Z",
+        },
+      ],
+      next_cursor: "cursor-page-2",
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-new")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-older-1")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-older-2")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-scope-load-older-pins")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("sidebar-scope-pins-empty")).toBeNull();
+  });
+
+  it("preserves an in-flight older page and resets loading when creating a pin", async () => {
+    type PinsPage = Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>;
+    let finishOlder!: (value: PinsPage) => void;
+    const api = mockClient({
+      listProjectSourcePins: vi.fn((_projectId: string, opts?: { cursor?: string }): Promise<PinsPage> => {
+        if (!opts?.cursor) {
+          return Promise.resolve({
+            pins: [
+              {
+                id: "pin-1",
+                project_id: "p1",
+                label: "First pin",
+                created_at: "2026-07-29T00:00:00Z",
+              },
+            ],
+            next_cursor: "cursor-2",
+          });
+        }
+        return new Promise<PinsPage>((resolve) => {
+          finishOlder = resolve;
+        });
+      }),
+    });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
+    ));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    await screen.findByTestId("sidebar-scope-opt-pin-pin-1");
+
+    const loadOlderBtn = screen.getByTestId("sidebar-scope-load-older-pins") as HTMLButtonElement;
+    clickScopeControl(loadOlderBtn);
+    await waitFor(() => expect(finishOlder).toBeDefined());
+    expect(loadOlderBtn.disabled).toBe(true);
+    expect(loadOlderBtn.textContent).toContain("Loading");
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-pin-current"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-new")).toBeTruthy(),
+    );
+
+    finishOlder({
+      pins: [
+        {
+          id: "pin-2",
+          project_id: "p1",
+          label: "Second page pin",
+          created_at: "2026-07-28T00:00:00Z",
+        },
+      ],
+      next_cursor: "cursor-3",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-new")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-1")).toBeTruthy();
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-2")).toBeTruthy();
+      const btn = screen.getByTestId("sidebar-scope-load-older-pins") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      expect(btn.textContent).toContain("Load older pins");
+    });
+  });
+
+  it("resets older-pins loading and ignores the stale page when the project changes mid-load", async () => {
+    type PinsPage = Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>;
+    let finishOlderP1!: (value: PinsPage) => void;
+    const api = mockClient({
+      listProjectSourcePins: vi.fn((projectId: string, opts?: { cursor?: string }): Promise<PinsPage> => {
+        if (projectId === "p1" && !opts?.cursor) {
+          return Promise.resolve({
+            pins: [
+              {
+                id: "pin-p1-1",
+                project_id: "p1",
+                label: "Project one first pin",
+                created_at: "2026-07-29T00:00:00Z",
+              },
+            ],
+            next_cursor: "p1-cursor-2",
+          });
+        }
+        if (projectId === "p1" && opts?.cursor === "p1-cursor-2") {
+          return new Promise<PinsPage>((resolve) => {
+            finishOlderP1 = resolve;
+          });
+        }
+        return Promise.resolve({
+          pins: [
+            {
+              id: "pin-p2-1",
+              project_id: "p2",
+              label: "Project two first pin",
+              created_at: "2026-07-29T00:00:00Z",
+            },
+          ],
+          next_cursor: "p2-cursor-2",
+        });
+      }),
+    });
+    const [projectId, setProjectId] = createSignal("p1");
+    render(() => (
+      <SidebarScopePicker projectId={projectId()} client={api} appStore={mockAppStore()} />
+    ));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    await screen.findByTestId("sidebar-scope-opt-pin-pin-p1-1");
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-load-older-pins"));
+    await waitFor(() => expect(finishOlderP1).toBeDefined());
+
+    setProjectId("p2");
+    flush();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-p2-1")).toBeTruthy();
+      const btn = screen.getByTestId("sidebar-scope-load-older-pins") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      expect(btn.textContent).toContain("Load older pins");
+    });
+
+    finishOlderP1({
+      pins: [
+        {
+          id: "pin-p1-old",
+          project_id: "p1",
+          label: "Project one stale older pin",
+          created_at: "2026-07-27T00:00:00Z",
+        },
+      ],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+
+    expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-p1-old")).toBeNull();
+    expect(screen.getByTestId("sidebar-scope-opt-pin-pin-p2-1")).toBeTruthy();
+    const btn = screen.getByTestId("sidebar-scope-load-older-pins") as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+  });
+
+  it("does not resurrect a pin removed while an older page is loading", async () => {
+    type PinsPage = Awaited<ReturnType<LycaonClient["listProjectSourcePins"]>>;
+    let finishOlder!: (value: PinsPage) => void;
+    const api = mockClient({
+      listProjectSourcePins: vi.fn((_projectId: string, opts?: { cursor?: string }): Promise<PinsPage> => {
+        if (!opts?.cursor) {
+          return Promise.resolve({
+            pins: [
+              {
+                id: "pin-1",
+                project_id: "p1",
+                label: "First pin",
+                created_at: "2026-07-30T00:00:00Z",
+              },
+              {
+                id: "pin-2",
+                project_id: "p1",
+                label: "Second pin",
+                created_at: "2026-07-29T00:00:00Z",
+              },
+            ],
+            next_cursor: "cursor-2",
+          });
+        }
+        return new Promise<PinsPage>((resolve) => {
+          finishOlder = resolve;
+        });
+      }),
+    });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={api} appStore={mockAppStore()} />
+    ));
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    await screen.findByTestId("sidebar-scope-opt-pin-pin-2");
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-load-older-pins"));
+    await waitFor(() => expect(finishOlder).toBeDefined());
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-remove-pin-pin-2"));
+    expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-2")).toBeNull();
+
+    finishOlder({
+      pins: [
+        {
+          id: "pin-2",
+          project_id: "p1",
+          label: "Second pin",
+          created_at: "2026-07-29T00:00:00Z",
+        },
+        {
+          id: "pin-3",
+          project_id: "p1",
+          label: "Third pin",
+          created_at: "2026-07-28T00:00:00Z",
+        },
+      ],
+    });
+
+    await screen.findByTestId("sidebar-scope-opt-pin-pin-3");
+    expect(screen.queryByTestId("sidebar-scope-opt-pin-pin-2")).toBeNull();
+    expect(screen.getByTestId("sidebar-scope-opt-pin-pin-1")).toBeTruthy();
+  });
+
+  it("resets the pin button after a successful pin so another snapshot can be saved", async () => {
+    let finishFirst!: (value: Awaited<ReturnType<LycaonClient["createProjectSourcePin"]>>) => void;
+    const createProjectSourcePin = vi.fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Awaited<ReturnType<LycaonClient["createProjectSourcePin"]>>>((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        id: "pin-second",
+        project_id: "p1",
+        label: "Second snapshot",
+        created_at: "2026-07-31T00:01:00Z",
+      });
+    const client = mockClient({ createProjectSourcePin });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={client} appStore={mockAppStore()} />
+    ));
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    const pinButton = screen.getByTestId("sidebar-scope-pin-current") as HTMLButtonElement;
+    clickScopeControl(pinButton);
+
+    expect(pinButton.disabled).toBe(true);
+    expect(pinButton.textContent).toContain("Saving pin");
+
+    finishFirst({
+      id: "pin-first",
+      project_id: "p1",
+      label: "First snapshot",
+      created_at: "2026-07-31T00:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-first")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+
+    clickScopeControl(pinButton);
+    await waitFor(() => {
+      expect(createProjectSourcePin).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-second")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+    expect(getSidebarScope("p1")).toEqual({
+      kind: "pin",
+      pinId: "pin-second",
+      label: "Second snapshot",
+    });
+  });
+
+  it("resets the pin button after a failed pin so the user can retry", async () => {
+    const createProjectSourcePin = vi.fn()
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValueOnce({
+        id: "pin-retry",
+        project_id: "p1",
+        label: "Retried snapshot",
+        created_at: "2026-07-31T00:02:00Z",
+      });
+    const client = mockClient({ createProjectSourcePin });
+    render(() => (
+      <SidebarScopePicker projectId="p1" client={client} appStore={mockAppStore()} />
+    ));
+
+    clickScopeControl(screen.getByTestId("sidebar-scope-picker"));
+    const pinButton = screen.getByTestId("sidebar-scope-pin-current") as HTMLButtonElement;
+    clickScopeControl(pinButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-scope-pin-error")).toBeTruthy();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+
+    clickScopeControl(pinButton);
+    await waitFor(() => {
+      expect(createProjectSourcePin).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("sidebar-scope-opt-pin-pin-retry")).toBeTruthy();
+      expect(screen.queryByTestId("sidebar-scope-pin-error")).toBeNull();
+      expect(pinButton.disabled).toBe(false);
+      expect(pinButton.textContent).toContain("Pin current state");
+    });
+  });
 });

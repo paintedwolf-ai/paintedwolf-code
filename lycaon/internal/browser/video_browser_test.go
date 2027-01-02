@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -76,18 +77,107 @@ func TestDecodeVideoDrawsTheFrameAtEachRequestedTime(t *testing.T) {
 	}
 }
 
+// quadrantVideoFixture records a 320x180 WebM whose four corners have distinct colors:
+// top-left red, top-right green, bottom-left blue, bottom-right yellow.
+func quadrantVideoFixture(t *testing.T, pool *Pool) VideoMedia {
+	t.Helper()
+	page, err := pool.NewPage(t.Context(), 320, 180)
+	testutil.FailErr(t, "open quadrant video page", err)
+	defer func() { _ = closePage(t.Context(), page) }()
+	res, err := page.Context(t.Context()).Eval(`async () => {
+		const c = document.createElement("canvas");
+		c.width = 320;
+		c.height = 180;
+		const g = c.getContext("2d");
+		const draw = (tick) => {
+			g.fillStyle = "#ff0000"; g.fillRect(0, 0, 160, 90);
+			g.fillStyle = "#00ff00"; g.fillRect(160, 0, 160, 90);
+			g.fillStyle = "#0000ff"; g.fillRect(0, 90, 160, 90);
+			g.fillStyle = "#ffff00"; g.fillRect(160, 90, 160, 90);
+			g.fillStyle = tick % 2 === 0 ? "#000000" : "#ffffff";
+			g.fillRect(159, 89, 2, 2);
+		};
+		draw(0);
+		const stream = c.captureStream(30);
+		const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
+		const chunks = [];
+		rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+		const done = new Promise((resolve, reject) => {
+			rec.onstop = () => resolve();
+			rec.onerror = (e) => reject(e.error || new Error("recorder failed"));
+		});
+		rec.start();
+		for (let i = 1; i <= 6; i++) {
+			draw(i);
+			await new Promise((r) => requestAnimationFrame(r));
+		}
+		rec.stop();
+		await done;
+		const blob = new Blob(chunks, { type: "video/webm" });
+		const bytes = new Uint8Array(await blob.arrayBuffer());
+		let bin = "";
+		for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+		return btoa(bin);
+	}`)
+	testutil.FailErr(t, "record quadrant video", err)
+	raw, err := base64.StdEncoding.DecodeString(res.Value.Str())
+	testutil.FailErr(t, "decode quadrant video base64", err)
+	if len(raw) == 0 {
+		t.Fatal("recorded quadrant video is empty")
+	}
+	return VideoMedia{MIME: "video/webm", Bytes: raw}
+}
+
+func cornerColor(t *testing.T, frame []byte) string {
+	t.Helper()
+	img, err := jpeg.Decode(bytes.NewReader(frame))
+	testutil.FailErr(t, "decode frame", err)
+	b := img.Bounds()
+	r, g, bl, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2).RGBA()
+	switch {
+	case r > 0x8000 && g > 0x8000 && bl < 0x4000:
+		return "yellow"
+	case r > 0x8000 && g < 0x4000 && bl < 0x4000:
+		return "red"
+	case g > 0x8000 && r < 0x4000 && bl < 0x4000:
+		return "green"
+	case bl > 0x8000 && r < 0x4000 && g < 0x4000:
+		return "blue"
+	default:
+		return "other"
+	}
+}
+
 func TestDecodeVideoCropsToARegion(t *testing.T) {
 	pool := drivePool(t)
-	_, frames, err := pool.DecodeVideo(t.Context(), videoFixture(t, "rgb.mp4", "video/mp4"),
-		VideoFrameRequest{TimesMS: []float64{1500}, Crop: &VideoCrop{X: 160, Y: 90, Width: 100, Height: 50}, FrameWidth: 960})
-	testutil.FailErr(t, "decode crop", err)
-	img, err := jpeg.Decode(bytes.NewReader(frames[0].JPEG))
-	testutil.FailErr(t, "decode frame", err)
-	// A crop is never enlarged past its own pixels.
-	if img.Bounds().Dx() != 100 || img.Bounds().Dy() != 50 || dominant(t, frames[0].JPEG) != "green" {
-		t.Fatalf("crop = %v", img.Bounds())
+	quad := quadrantVideoFixture(t, pool)
+	for _, tc := range []struct {
+		name string
+		crop VideoCrop
+		want string
+	}{
+		{name: "top-left", crop: VideoCrop{X: 20, Y: 15, Width: 100, Height: 50}, want: "red"},
+		{name: "top-right", crop: VideoCrop{X: 180, Y: 15, Width: 100, Height: 50}, want: "green"},
+		{name: "bottom-left", crop: VideoCrop{X: 20, Y: 110, Width: 100, Height: 50}, want: "blue"},
+		{name: "bottom-right", crop: VideoCrop{X: 180, Y: 110, Width: 100, Height: 50}, want: "yellow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crop := tc.crop
+			_, frames, err := pool.DecodeVideo(t.Context(), quad,
+				VideoFrameRequest{TimesMS: []float64{0}, Crop: &crop, FrameWidth: 960})
+			testutil.FailErr(t, "decode crop", err)
+			img, err := jpeg.Decode(bytes.NewReader(frames[0].JPEG))
+			testutil.FailErr(t, "decode frame", err)
+			// A crop is never enlarged past its own pixels.
+			if img.Bounds().Dx() != 100 || img.Bounds().Dy() != 50 {
+				t.Fatalf("crop size = %v, want 100x50", img.Bounds())
+			}
+			if got := cornerColor(t, frames[0].JPEG); got != tc.want {
+				t.Fatalf("crop %+v color = %s, want %s", crop, got, tc.want)
+			}
+		})
 	}
-	_, _, err = pool.DecodeVideo(t.Context(), videoFixture(t, "rgb.mp4", "video/mp4"),
+	_, _, err := pool.DecodeVideo(t.Context(), videoFixture(t, "rgb.mp4", "video/mp4"),
 		VideoFrameRequest{TimesMS: []float64{0}, Crop: &VideoCrop{X: 400, Y: 0, Width: 10, Height: 10}})
 	var rej *browserengine.RejectError
 	if !errors.As(err, &rej) || rej.Code != policycode.VideoWindowInvalid || rej.Data["reason"] != "crop_outside_video" || rej.Data["width"] != 320 {

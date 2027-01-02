@@ -77,3 +77,19 @@ func TestParseTranscriptRejectsPartialToolBatch(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTranscriptPreservesChannelMarkersInsideFinalJSONString(t *testing.T) {
+	t.Parallel()
+	finalJSON := `{"status":"complete","note":"observed assistantfinal and assistantcommentary to=functions.read in output"}`
+	raw := `analysisChecking logs.` + `assistantfinal` + finalJSON
+	segs, ok := harmony.ParseTranscript(raw)
+	if !ok {
+		t.Fatal("expected Harmony transcript")
+	}
+	if len(segs) != 2 || segs[1].Channel != harmony.ChannelFinal {
+		t.Fatalf("segs = %+v, want [analysis, final]", segs)
+	}
+	if segs[1].Text != finalJSON {
+		t.Fatalf("final text = %q, want complete JSON %q", segs[1].Text, finalJSON)
+	}
+}

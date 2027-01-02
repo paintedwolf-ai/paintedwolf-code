@@ -135,7 +135,8 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				t.Logf("--- visual-show-the-design.md ---\n%s", strings.TrimSpace(visualUnit))
 			}
 
-			facts := prompts.ExtractCommandGuidanceFacts(vars)
+			facts, err := prompts.ExtractCommandGuidanceFacts(vars)
+			contractcheck.FailErr(t, "extract facts", err)
 			for key, want := range map[string]bool{
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,
@@ -169,9 +170,10 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 			Offered:   offered,
 		})
 		contractcheck.FailErr(t, "new reader", err)
-		templates, facts := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
+		templates, facts, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 			Posture: gate.PostureStrict,
 		})
+		contractcheck.FailErr(t, "build snapshot", err)
 		if slices.Contains(templates, "partials/command-surface.md") || slices.Contains(templates, "tools/schemas/command.yaml") {
 			t.Fatalf("no-folder snapshot must not render command guidance: %v", templates)
 		}

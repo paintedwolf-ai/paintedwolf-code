@@ -143,15 +143,18 @@ validate_release_catalog(Path(sys.argv[1]).read_bytes())' "${ROOT}/scripts" "${R
       type == "object"
       and (keys == ["restores_from", "signing_generation", "version", "withdraws"])
       and ([.version, .withdraws, .restores_from] | all(type == "string" and length > 0))
+      and (.signing_generation | type == "number" and . == floor and . >= 1)
     ' "${recovery}" >/dev/null; then
       echo "error: .release/recovery.json does not satisfy the recovery metadata schema" >&2
       fail=1
     else
-      local recovery_version withdraws restores_from
+      local recovery_version recovery_generation withdraws restores_from
       recovery_version="$(jq -r '.version' "${recovery}")"
+      recovery_generation="$(jq -r '.signing_generation' "${recovery}")"
       withdraws="$(jq -r '.withdraws' "${recovery}")"
       restores_from="$(jq -r '.restores_from' "${recovery}")"
       check_equal "recovery version" "${recovery_version}" "${version}"
+      check_equal "recovery signing generation" "${recovery_generation}" "${SIGNING_GENERATION}"
       python3 "${ROOT}/scripts/semver-compare.py" gt "${version}" "${withdraws}" >/dev/null || {
         echo "error: recovery VERSION=${version} must be newer than withdrawn ${withdraws}" >&2
         fail=1

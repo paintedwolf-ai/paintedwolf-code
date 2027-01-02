@@ -24,7 +24,7 @@ func (p *Publisher) Close(ctx context.Context) error {
 	p.messagePatchesMu.Unlock()
 	done := make(chan struct{})
 	go func() {
-		p.waitAttentionIdle()
+		p.waitAttentionIdle(ctx)
 		if patches != nil {
 			patches.wg.Wait()
 		}
@@ -32,6 +32,12 @@ func (p *Publisher) Close(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		if p.AttentionBusy() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return context.Canceled
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

@@ -1,6 +1,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ExtensionsWriteTarget } from "../../../api/http-capabilities/extensions.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import type {
   ExtensionPackSummary,
   ExtensionPackUpdateStatus,
@@ -52,25 +53,33 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
   const copyNotice = (message: string) =>
     noticeFromInput({ title: message, message }, APP_SCOPE);
+  const writer = createSettingsWriter({
+    client,
+    formatError: (err) => catchNotice(err, C.actionError).message,
+    showInline: (message, err, phase) =>
+      setActionError(phase === "write" ? catchNotice(err, C.actionError) : copyNotice(message)),
+  });
   // Committed writes invalidate older reloads.
   const runAction = async (
-    fn: () => Promise<{ view: ExtensionsCatalogView } | void>,
+    spec: { write: () => Promise<{ view: ExtensionsCatalogView } | void> },
   ) => {
     setBusy(true);
     setActionError(undefined);
     setActionStatus(undefined);
-    try {
-      const target = captureCatalog();
-      const res = await fn();
-      if (res) {
-        target.publish(res.view);
-      }
-      setDetailRevision((n) => n + 1);
-    } catch (err) {
-      setActionError(catchNotice(err, C.actionError));
-    } finally {
-      setBusy(false);
-    }
+    const target = captureCatalog();
+    await writer.run({
+      setting: "Extension",
+      write: spec.write,
+      onSuccess: (res) => {
+        if (res) {
+          target.publish(res.view);
+        }
+        setDetailRevision((n) => n + 1);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setBusy(false);
+      },
+    });
   };
 
   const warnDisablePack = async (pack: ExtensionPackSummary): Promise<boolean> => {
@@ -100,59 +109,77 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
     if (input) input.checked = pack.enabled;
     void (async () => {
       if (!enabled && !(await warnDisablePack(pack))) return;
-      await runAction(async () => {
-        const updateExtensionPackRes = await client().updateExtensionPack(
-          pack.id,
-          { enabled, expected_revision: stateRevision() },
-        );
-        setActionStatus(C.deviceBanner);
-        return updateExtensionPackRes;
+      await runAction({
+        write: async () => {
+          const updateExtensionPackRes = await client().updateExtensionPack(
+            pack.id,
+            { enabled, expected_revision: stateRevision() },
+          );
+          setActionStatus(C.deviceBanner);
+          return updateExtensionPackRes;
+        },
       });
     })();
   };
 
   const removePack = (pack: ExtensionPackSummary) => {
     if (!pack.removable) return;
-    void runAction(async () => {
-      const removeExtensionPackRes = await client().deleteExtensionPack(
-        pack.id,
-        stateRevision(),
-      );
-      if (selectedPackId() === pack.id) setSelectedPackId(undefined);
-      return removeExtensionPackRes;
+    void runAction({
+      write: async () => {
+        const removeExtensionPackRes = await client().deleteExtensionPack(
+          pack.id,
+          stateRevision(),
+        );
+        if (selectedPackId() === pack.id) setSelectedPackId(undefined);
+        return removeExtensionPackRes;
+      },
     });
   };
 
   const beginUpdate = (pack: ExtensionPackSummary) => {
-    void runAction(async () => {
-      const res = await client().getExtensionPackUpdate(pack.id);
-      setUpdatePlan((prev) => ({ ...prev, [pack.id]: res }));
-      setActionStatus(
-        res.message || (res.available ? "Update available" : C.upToDate),
-      );
-    });
+    void (async () => {
+      setBusy(true);
+      setActionError(undefined);
+      setActionStatus(undefined);
+      try {
+        const res = await client().getExtensionPackUpdate(pack.id);
+        if (!writer.isMounted()) return;
+        setUpdatePlan((prev) => ({ ...prev, [pack.id]: res }));
+        setActionStatus(
+          res.message || (res.available ? "Update available" : C.upToDate),
+        );
+      } catch (err) {
+        if (writer.isMounted()) setActionError(catchNotice(err, C.actionError));
+      } finally {
+        if (writer.isMounted()) setBusy(false);
+      }
+    })();
   };
 
   const confirmUpdate = (pack: ExtensionPackSummary) => {
-    void runAction(async () => {
-      const updateExtensionPackRes = await client().updateExtensionPack(
-        pack.id,
-        { expected_revision: stateRevision() },
-      );
-      setUpdatePlan((prev) => ({ ...prev, [pack.id]: undefined }));
-      setActionStatus(C.updatePack);
-      return updateExtensionPackRes;
+    void runAction({
+      write: async () => {
+        const updateExtensionPackRes = await client().updateExtensionPack(
+          pack.id,
+          { expected_revision: stateRevision() },
+        );
+        setUpdatePlan((prev) => ({ ...prev, [pack.id]: undefined }));
+        setActionStatus(C.updatePack);
+        return updateExtensionPackRes;
+      },
     });
   };
 
   const reloadPack = (pack: ExtensionPackSummary) => {
-    void runAction(async () => {
-      const reloadExtensionPackRes = await client().reloadExtensionPack(
-        pack.id,
-        { expected_revision: stateRevision() },
-      );
-      setActionStatus(C.reloadFromDisk);
-      return reloadExtensionPackRes;
+    void runAction({
+      write: async () => {
+        const reloadExtensionPackRes = await client().reloadExtensionPack(
+          pack.id,
+          { expected_revision: stateRevision() },
+        );
+        setActionStatus(C.reloadFromDisk);
+        return reloadExtensionPackRes;
+      },
     });
   };
 
@@ -167,36 +194,38 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
       return;
     }
     setAddError(undefined);
-    void runAction(async () => {
-      const installExtensionPackRes = await client().installExtensionPack(
-        {
-          source: url,
-          version: addVersion().trim() || undefined,
-          ref: addRef().trim() || undefined,
-          expected_revision: stateRevision(),
-        },
-      );
-      setAddOpen(false);
-      setAddUrl("");
-      setAddVersion("");
-      setAddRef("");
-      setActionStatus(C.deviceBanner);
-      return installExtensionPackRes;
+    void runAction({
+      write: async () => {
+        const installExtensionPackRes = await client().installExtensionPack(
+          {
+            source: url,
+            version: addVersion().trim() || undefined,
+            ref: addRef().trim() || undefined,
+            expected_revision: stateRevision(),
+          },
+        );
+        setAddOpen(false);
+        setAddUrl("");
+        setAddVersion("");
+        setAddRef("");
+        setActionStatus(C.deviceBanner);
+        return installExtensionPackRes;
+      },
     });
   };
 
   const installFromFolder = () => {
-    void runAction(async () => {
-      const folder = await pickProjectFolder();
-      if (!folder) return;
-      const source = folder.startsWith("path:") || folder.startsWith("file:")
-        ? folder
-        : `path:${folder}`;
-      const installExtensionPackRes = await client().installExtensionPack(
-        { source, expected_revision: stateRevision() },
-      );
-      setActionStatus(C.deviceBanner);
-      return installExtensionPackRes;
+    void runAction({
+      write: async () => {
+        const folder = await pickProjectFolder();
+        if (!folder) return;
+        const source = `path:${folder}`;
+        const installExtensionPackRes = await client().installExtensionPack(
+          { source, expected_revision: stateRevision() },
+        );
+        setActionStatus(C.deviceBanner);
+        return installExtensionPackRes;
+      },
     });
   };
 
@@ -219,43 +248,49 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
       return;
     }
     setSuiteInstallError(undefined);
-    void runAction(async () => {
-      const installExtensionMetaPackRes = await client().installExtensionMetaPack(
-        {
-          source: url,
-          version: suiteInstallVersion().trim() || undefined,
-          ref: suiteInstallRef().trim() || undefined,
-          expected_revision: stateRevision(),
-        },
-      );
-      setSuiteInstallOpen(false);
-      setSuiteInstallUrl("");
-      setSuiteInstallVersion("");
-      setSuiteInstallRef("");
-      setActionStatus(C.deviceBanner);
-      return installExtensionMetaPackRes;
+    void runAction({
+      write: async () => {
+        const installExtensionMetaPackRes = await client().installExtensionMetaPack(
+          {
+            source: url,
+            version: suiteInstallVersion().trim() || undefined,
+            ref: suiteInstallRef().trim() || undefined,
+            expected_revision: stateRevision(),
+          },
+        );
+        setSuiteInstallOpen(false);
+        setSuiteInstallUrl("");
+        setSuiteInstallVersion("");
+        setSuiteInstallRef("");
+        setActionStatus(C.deviceBanner);
+        return installExtensionMetaPackRes;
+      },
     });
   };
 
   const enableSuite = (metaId: string) => {
-    void runAction(async () => {
-      const applyExtensionMetaPackRes = await client().applyExtensionMetaPack(
-        metaId,
-        { expected_revision: stateRevision() },
-      );
-      setActionStatus(C.deviceBanner);
-      return applyExtensionMetaPackRes;
+    void runAction({
+      write: async () => {
+        const applyExtensionMetaPackRes = await client().applyExtensionMetaPack(
+          metaId,
+          { expected_revision: stateRevision() },
+        );
+        setActionStatus(C.deviceBanner);
+        return applyExtensionMetaPackRes;
+      },
     });
   };
 
   const disableSuite = (metaId: string) => {
-    void runAction(async () => {
-      const response = await client().updateExtensionMetaPack(metaId, {
-        enabled: false,
-        expected_revision: stateRevision(),
-      });
-      setActionStatus(C.deviceBanner);
-      return response;
+    void runAction({
+      write: async () => {
+        const response = await client().updateExtensionMetaPack(metaId, {
+          enabled: false,
+          expected_revision: stateRevision(),
+        });
+        setActionStatus(C.deviceBanner);
+        return response;
+      },
     });
   };
 
@@ -268,12 +303,14 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
         okLabel: "Remove suite",
       });
       if (!confirmed) return;
-      await runAction(async () => {
-        const removeExtensionMetaPackRes = await client().deleteExtensionMetaPack(
-          meta.id,
-          stateRevision(),
-        );
-        return removeExtensionMetaPackRes;
+      await runAction({
+        write: async () => {
+          const removeExtensionMetaPackRes = await client().deleteExtensionMetaPack(
+            meta.id,
+            stateRevision(),
+          );
+          return removeExtensionMetaPackRes;
+        },
       });
     })();
   };
@@ -290,15 +327,17 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
       return;
     }
     setProfileError(undefined);
-    void runAction(async () => {
-      const applyExtensionPackProfileRes = await client().applyExtensionPackProfile(
-        packId,
-        name,
-        { expected_revision: stateRevision() },
-      );
-      setProfileOpen(false);
-      setActionStatus(C.deviceBanner);
-      return applyExtensionPackProfileRes;
+    void runAction({
+      write: async () => {
+        const applyExtensionPackProfileRes = await client().applyExtensionPackProfile(
+          packId,
+          name,
+          { expected_revision: stateRevision() },
+        );
+        setProfileOpen(false);
+        setActionStatus(C.deviceBanner);
+        return applyExtensionPackProfileRes;
+      },
     });
   };
 
@@ -319,25 +358,29 @@ export function createExtensionActions(options: ExtensionActionsOptions) {
   };
 
   const setUnitDisabled = (unitId: string, disabled: boolean) => {
-    void runAction(async () => {
-      const updateExtensionUnitRes = await client().updateExtensionUnit(
-        unitId,
-        { enabled: !disabled, expected_revision: stateRevision() },
-        unitWriteTarget(),
-      );
-      if (!isProject()) setActionStatus(C.deviceBanner);
-      return updateExtensionUnitRes;
+    void runAction({
+      write: async () => {
+        const updateExtensionUnitRes = await client().updateExtensionUnit(
+          unitId,
+          { enabled: !disabled, expected_revision: stateRevision() },
+          unitWriteTarget(),
+        );
+        if (!isProject()) setActionStatus(C.deviceBanner);
+        return updateExtensionUnitRes;
+      },
     });
   };
 
   const setUnitOwn = (unitId: string, packId: string | null) => {
-    void runAction(async () => {
-      const result = await client().updateExtensionUnit(
-        unitId,
-        { own_pack_id: packId, expected_revision: stateRevision() },
-      );
-      setActionStatus(C.deviceBanner);
-      return result;
+    void runAction({
+      write: async () => {
+        const result = await client().updateExtensionUnit(
+          unitId,
+          { own_pack_id: packId, expected_revision: stateRevision() },
+        );
+        setActionStatus(C.deviceBanner);
+        return result;
+      },
     });
   };
 

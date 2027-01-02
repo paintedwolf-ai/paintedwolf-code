@@ -39,8 +39,13 @@ func TestPlatformPublicationPreservesHeldTargetAndAuthoritativeJournal(t *testin
 	testutil.FailErr(t, "publish later user edit", os.WriteFile(path, []byte("later"), 0o600))
 	err = journal.Finish(t.Context(), &result.Publication, completionErr)
 	var applied *sourceeffect.AppliedError
-	if !errors.As(err, &applied) || applied.OperationID != journal.ID() {
+	if !errors.As(err, &applied) || applied.OperationID != journal.ID() || !errors.Is(err, completionErr) {
 		t.Fatalf("publication completion = %v", err)
+	}
+	after, err := os.ReadFile(path)
+	testutil.FailErr(t, "reread later user edit", err)
+	if string(after) != "later" {
+		t.Fatalf("later user edit overwritten: %q", after)
 	}
 	row, found, err := service.Journal.load(t.Context(), journal.ID())
 	testutil.FailErr(t, "read authoritative journal", err)

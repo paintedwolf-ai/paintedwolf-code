@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -33,11 +34,25 @@ func TestLoadMergedScannerConfigWithUserExternal(t *testing.T) {
 }
 
 func TestValidateExternalRejectsShellMetacharacters(t *testing.T) {
-	cfg := &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{{
-		ID: "bad", Driver: scancatalog.DriverExternal, Categories: []string{"sast", "security"},
-		Command: []string{"echo", ";rm"}, OutputParser: scanoutput.OutputParserSARIF,
-	}}}
-	if err := scancatalog.ValidateScannerConfig(cfg); err == nil {
-		t.Fatal("expected shell metachar rejection")
+	valid := scancatalog.ScannerEntry{
+		ID:           "ext-sast",
+		Driver:       scancatalog.DriverExternal,
+		Engine:       "custom",
+		ScopeKind:    string(scancatalog.ScopeSourceDriver),
+		Categories:   []string{"sast", "security"},
+		Command:      []string{"echo", scancatalog.ArgTokenScanTarget},
+		OutputParser: scanoutput.OutputParserSARIF,
+	}
+	testutil.FailErr(t, "valid baseline entry must pass validation", scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{
+		Scanners: []scancatalog.ScannerEntry{valid},
+	}))
+
+	bad := valid
+	bad.Command = []string{"echo", ";rm", scancatalog.ArgTokenScanTarget}
+	err := scancatalog.ValidateScannerConfig(&scancatalog.ScannerConfig{
+		Scanners: []scancatalog.ScannerEntry{bad},
+	})
+	if err == nil || !strings.Contains(err.Error(), "shell metacharacters") {
+		t.Fatalf("ValidateScannerConfig(shell metachar) = %v, want shell metacharacters rejection", err)
 	}
 }

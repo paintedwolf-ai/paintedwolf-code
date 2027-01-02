@@ -37,6 +37,7 @@ export type ReplaceApplySummary = {
 type Props = {
   preview: SearchReplacePreviewResponse | null;
   selection: ReplaceSelection | null;
+  rootLabels?: Readonly<Record<string, string>>;
   onSelectionChange: (next: ReplaceSelection) => void;
   applying: boolean;
   previewCurrent: boolean;
@@ -71,6 +72,29 @@ export function SearchReplacePreview(props: Props) {
       : { matches: 0, files: 0 };
 
   const files = (): SearchReplaceFilePreview[] => props.preview?.files ?? [];
+
+  const rootLabel = (rootId: string): string =>
+    props.rootLabels?.[rootId] || rootId;
+
+  const hasMultiplePreviewRoots = (): boolean => {
+    const roots = new Set<string>();
+    for (const f of props.selection?.files ?? []) {
+      if (f.rootId) roots.add(f.rootId);
+      if (roots.size > 1) return true;
+    }
+    return false;
+  };
+
+  const hasMultipleSummaryRoots = (summary: ReplaceApplySummary): boolean => {
+    const roots = new Set<string>();
+    for (const f of summary.applied) {
+      if (f.root_id) roots.add(f.root_id);
+    }
+    for (const f of summary.skipped) {
+      if (f.root_id) roots.add(f.root_id);
+    }
+    return roots.size > 1 || hasMultiplePreviewRoots();
+  };
 
   const verb = () => (props.renameFrom ? "Rename" : "Replace");
   const verbed = () => (props.renameFrom ? "Renamed" : "Replaced");
@@ -166,7 +190,12 @@ export function SearchReplacePreview(props: Props) {
                 <ul>
                   <For each={summary.skipped}>
                     {(row) => (
-                      <li data-testid="search-replace-skipped-row">
+                      <li data-testid="search-replace-skipped-row" data-root-id={row.root_id}>
+                        <Show when={hasMultipleSummaryRoots(summary) && row.root_id}>
+                          <span data-testid="search-replace-skipped-root">
+                            {rootLabel(row.root_id)}
+                          </span>{" "}
+                        </Show>
                         <span class="den-search-replace__skipped-path">
                           {row.path}
                         </span>
@@ -259,6 +288,7 @@ export function SearchReplacePreview(props: Props) {
                   <div
                     class="den-search-replace__file"
                     data-testid="search-replace-file"
+                    data-root-id={file.rootId}
                   >
                     <div class="den-search-replace__file-row">
                       <button
@@ -295,6 +325,11 @@ export function SearchReplacePreview(props: Props) {
                             )
                           }
                         />
+                        <Show when={hasMultiplePreviewRoots() && file.rootId}>
+                          <span data-testid="search-replace-file-root">
+                            {rootLabel(file.rootId)}
+                          </span>
+                        </Show>
                         <span class="den-search-replace__path">{file.path}</span>
                         <span class="den-search-replace__count">
                           {file.hunks.filter(Boolean).length}/

@@ -55,43 +55,63 @@ func TestRepeatedInterruptsStayBounded(t *testing.T) {
 	scanner := newScanner(t, "stress-repeat", scancatalog.RuntimePolicy{})
 	project := writeCorpus(t, corpusSpec{Files: corpusFiles(), VulnPerFile: 3})
 
+	var allRunDirs []string
+
 	// One interrupted run first, so lazily allocated resources exist before the baseline.
-	warmCtx, warmCancel := context.WithCancel(t.Context())
-	warmObs := startObserver(t, 200*time.Millisecond)
-	go func() {
-		_, _ = scanner.Run(warmCtx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
+	func() {
+		warmCtx, warmCancel := context.WithCancel(t.Context())
+		defer warmCancel()
+		warmObs := startObserver(t, 200*time.Millisecond)
+		defer warmObs.finish()
+		warmDone := make(chan error, 1)
+		go func() {
+			_, err := scanner.Run(warmCtx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
+			warmDone <- err
+		}()
+		awaitEngineRunning(t)
+		warmDir := awaitEngineWorking(t, os.Getpid())
+		warmCancel()
+		if err := testutil.Receive(t, "warm-up scan returns after cancellation", warmDone); !errors.Is(err, context.Canceled) {
+			t.Fatalf("warm-up canceled scan returned %v, want context.Canceled", err)
+		}
+		awaitNoEngineProcesses(t)
+		warmObs.finish()
+		owned := warmObs.seenRunDirs()
+		if !slices.Contains(owned, warmDir) {
+			owned = append(owned, warmDir)
+		}
+		allRunDirs = append(allRunDirs, owned...)
 	}()
-	awaitEngineRunning(t)
-	warmCancel()
-	awaitNoEngineProcesses(t)
-	warmObs.finish()
 	runtime.GC()
 
 	baseGoroutines := runtime.NumGoroutine()
 	baseFDs := openFDs(t)
-	var allRunDirs []string
 
 	for i := 0; i < repeatCount(); i++ {
-		ctx, cancel := context.WithCancel(t.Context())
-		obs := startObserver(t, 150*time.Millisecond)
-		done := make(chan error, 1)
-		go func() {
-			_, err := scanner.Run(ctx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
-			done <- err
+		func() {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			obs := startObserver(t, 150*time.Millisecond)
+			defer obs.finish()
+			done := make(chan error, 1)
+			go func() {
+				_, err := scanner.Run(ctx, scan.ScanRequest{ProjectDir: project, Categories: []api.ScanCategory{api.ScanCategorySAST}})
+				done <- err
+			}()
+			awaitEngineRunning(t)
+			workingDir := awaitEngineWorking(t, os.Getpid())
+			cancel()
+			if err := testutil.Receive(t, "repeated scan returns after cancellation", done); !errors.Is(err, context.Canceled) {
+				t.Errorf("iteration %d: canceled scan returned %v, want context.Canceled", i, err)
+			}
+			awaitNoEngineProcesses(t)
+			obs.finish()
+			owned := obs.seenRunDirs()
+			if !slices.Contains(owned, workingDir) {
+				owned = append(owned, workingDir)
+			}
+			allRunDirs = append(allRunDirs, owned...)
 		}()
-		awaitEngineRunning(t)
-		workingDir := awaitEngineWorking(t, os.Getpid())
-		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Errorf("iteration %d: canceled scan returned %v, want context.Canceled", i, err)
-		}
-		awaitNoEngineProcesses(t)
-		obs.finish()
-		owned := obs.seenRunDirs()
-		if !slices.Contains(owned, workingDir) {
-			owned = append(owned, workingDir)
-		}
-		allRunDirs = append(allRunDirs, owned...)
 	}
 
 	// Sampling goroutines wind down after their observers finish; a leak never does.

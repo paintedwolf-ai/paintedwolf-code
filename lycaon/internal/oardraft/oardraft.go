@@ -7,7 +7,9 @@ package oardraft
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,7 +34,10 @@ var dropped = map[string]bool{"status": true, "related": true}
 // rewrites in the OAR 1.0 shape. A candidate document that relies on
 // something OAR 1.0 removed is refused with an *Unconvertible error.
 func Upgrade(data []byte) ([]byte, bool, error) {
-	root, ok := candidate(data)
+	root, ok, err := candidate(data)
+	if err != nil {
+		return nil, false, err
+	}
 	if !ok {
 		return data, false, nil
 	}
@@ -48,14 +53,45 @@ func Upgrade(data []byte) ([]byte, bool, error) {
 }
 
 // candidate parses data as a single mapping that names its version with "oar"
-// and not "spec_version". Anything else is not a candidate document.
-func candidate(data []byte) (*yaml.Node, bool) {
+// and not "spec_version". Anything else is not a candidate document; a file
+// containing multiple YAML documents with a candidate rule is refused so later
+// documents are never dropped.
+func candidate(data []byte) (*yaml.Node, bool, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
-	if yaml.Unmarshal(data, &root) != nil || root.Kind != yaml.DocumentNode || len(root.Content) != 1 {
-		return nil, false
+	if err := dec.Decode(&root); err != nil {
+		return nil, false, nil //nolint:nilerr // Text that is not YAML is not a candidate document.
+	}
+	firstCandidate := isCandidateDoc(&root)
+	var extra yaml.Node
+	err := dec.Decode(&extra)
+	if errors.Is(err, io.EOF) {
+		return &root, firstCandidate, nil
+	}
+	if firstCandidate || (err == nil && isCandidateDoc(&extra)) {
+		return nil, false, &Unconvertible{
+			Field:  "document",
+			Reason: "contains multiple YAML documents; split each rule into its own file",
+		}
+	}
+	for err == nil {
+		err = dec.Decode(&extra)
+		if err == nil && isCandidateDoc(&extra) {
+			return nil, false, &Unconvertible{
+				Field:  "document",
+				Reason: "contains multiple YAML documents; split each rule into its own file",
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+func isCandidateDoc(root *yaml.Node) bool {
+	if root == nil || root.Kind != yaml.DocumentNode || len(root.Content) != 1 {
+		return false
 	}
 	doc := root.Content[0]
-	return &root, doc.Kind == yaml.MappingNode && index(doc, "oar") >= 0 && index(doc, "spec_version") < 0
+	return doc.Kind == yaml.MappingNode && index(doc, "oar") >= 0 && index(doc, "spec_version") < 0
 }
 
 func upgrade(doc *yaml.Node) error {

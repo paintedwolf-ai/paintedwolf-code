@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -131,6 +132,9 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	parserVersion := extractor.ParserVersion()
 	if parserVersion == "" {
 		parserVersion = "v1"
+	}
+	if maxBytes, _ := scanLimits(req); maxBytes != maxDeclarationFileBytes {
+		parserVersion = fmt.Sprintf("%s|maxBytes=%d", parserVersion, maxBytes)
 	}
 	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
 		return res, nil
@@ -618,6 +622,20 @@ func finalizeResult(
 		filtered := persistedRows[:0]
 		for _, r := range persistedRows {
 			if _, ok := admittedSet[r.Path]; !ok {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		rows = filtered
+	}
+	if len(result.Errors) > 0 {
+		failedPaths := make(map[string]struct{}, len(result.Errors))
+		for _, fe := range result.Errors {
+			failedPaths[fe.Path] = struct{}{}
+		}
+		filtered := rows[:0]
+		for _, r := range rows {
+			if _, failed := failedPaths[r.Path]; failed {
 				continue
 			}
 			filtered = append(filtered, r)

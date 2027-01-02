@@ -36,9 +36,8 @@ function isClipped(el: HTMLElement): boolean {
 }
 
 function tooltipIsUseful(anchor: HTMLElement): boolean {
-  if (anchor.hasAttribute("aria-haspopup") && anchor.getAttribute("aria-expanded") === "true") {
-    return false;
-  }
+  // A label inside an open popup's button is covered by the same popup.
+  if (anchor.closest('[aria-haspopup][aria-expanded="true"]')) return false;
   if (!("tipWhenClipped" in anchor.dataset)) return true;
   const selector = anchor.dataset.tipWhenClipped?.trim();
   const labels = selector
@@ -96,7 +95,9 @@ export function TooltipHost() {
     showTimer = window.setTimeout(() => {
       showTimer = undefined;
       if ((focused ?? hovered ?? probed) !== anchor || !anchor.isConnected) return;
-      setOpen({ anchor, label, ...tooltipPlacement(anchor) });
+      const currentLabel = anchor.dataset.tip?.trim() ?? "";
+      if (!currentLabel || !tooltipIsUseful(anchor)) return;
+      setOpen({ anchor, label: currentLabel, ...tooltipPlacement(anchor) });
     }, TOOLTIP_DELAY_MS);
   };
 

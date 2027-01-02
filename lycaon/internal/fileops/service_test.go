@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -51,6 +52,137 @@ func TestFileOperationDurableReceiptAndRestart(t *testing.T) {
 	testutil.FailErr(t, "list other person's requests", err)
 	if len(other) != 0 {
 		t.Fatal("request crossed owner scope")
+	}
+}
+
+func TestListOrdersSameSecondCompletionsBySubsecondTimestamp(t *testing.T) {
+	database := testdbfixture.Open(t, "operations.db")
+	testdbseed.InsertProject(t, database, "project")
+	var personID string
+	testutil.FailErr(t, "read host owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&personID))
+
+	store := NewStore(database)
+	// Seed >100 older rows so ordering must happen before the LIMIT 100 cutoff.
+	olderBase := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	for i := range 102 {
+		ts := olderBase.Add(time.Duration(i) * time.Second)
+		r := requestFixture()
+		r.ID, r.PersonID, r.State = fmt.Sprintf("op-old-%03d", i), personID, "completed"
+		r.CreatedAt, r.UpdatedAt, r.CompletedAt = ts, ts, &ts
+		testutil.FailErr(t, "insert older request", store.Insert(t.Context(), r))
+	}
+
+	t0 := time.Date(2026, 12, 29, 0, 0, 1, 0, time.UTC)
+	t1 := time.Date(2026, 12, 29, 0, 0, 1, 500_000_000, time.UTC)
+	t2 := time.Date(2026, 12, 29, 0, 0, 2, 0, time.UTC)
+
+	first := requestFixture()
+	first.ID, first.PersonID, first.State = "op-whole-second", personID, "completed"
+	first.CreatedAt, first.UpdatedAt, first.CompletedAt = t0, t0, &t0
+	second := requestFixture()
+	second.ID, second.PersonID, second.State = "op-half-second", personID, "completed"
+	second.CreatedAt, second.UpdatedAt, second.CompletedAt = t1, t1, &t1
+	legacy := requestFixture()
+	legacy.ID, legacy.PersonID, legacy.State = "op-legacy-offset", personID, "completed"
+	legacy.CreatedAt, legacy.UpdatedAt, legacy.CompletedAt = t2, t2, &t2
+
+	testutil.FailErr(t, "insert whole-second request", store.Insert(t.Context(), first))
+	testutil.FailErr(t, "insert half-second request", store.Insert(t.Context(), second))
+	testutil.FailErr(t, "insert legacy-offset request", store.Insert(t.Context(), legacy))
+	t1a := t1.Add(100 * time.Microsecond)
+	sameMillisecond := requestFixture()
+	sameMillisecond.ID, sameMillisecond.PersonID, sameMillisecond.State = "op-same-millisecond", personID, "completed"
+	sameMillisecond.CreatedAt, sameMillisecond.UpdatedAt, sameMillisecond.CompletedAt = t1a, t1a, &t1a
+	testutil.FailErr(t, "insert same-millisecond request", store.Insert(t.Context(), sameMillisecond))
+	// Rewrite whole-second and legacy-offset rows to legacy RFC3339 formats
+	// (no fractional seconds, and +02:00 offset for 00:00:02Z) to prove instant ordering.
+	_, err := database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T00:00:01Z' WHERE id = 'op-whole-second'`)
+	testutil.FailErr(t, "rewrite legacy whole-second timestamp", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T00:00:01.5Z' WHERE id = 'op-half-second'`)
+	testutil.FailErr(t, "rewrite legacy half-second timestamp", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T02:00:02+02:00' WHERE id = 'op-legacy-offset'`)
+	testutil.FailErr(t, "rewrite legacy offset timestamp", err)
+
+	listed, err := NewService(store).List(t.Context(), "project", personID)
+	testutil.FailErr(t, "list requests", err)
+	if len(listed) != 100 {
+		t.Fatalf("listed count = %d, want 100", len(listed))
+	}
+	wantTop := []string{"op-legacy-offset", "op-same-millisecond", "op-half-second", "op-whole-second"}
+	gotTop := []string{listed[0].ID, listed[1].ID, listed[2].ID, listed[3].ID}
+	if !slices.Equal(gotTop, wantTop) {
+		t.Fatalf("top order = %v, want %v", gotTop, wantTop)
+	}
+}
+
+func TestStoredAndAPISourceStatesAgreeOnRecovery(t *testing.T) {
+	apiStates := api.AllSourceOperationStateValues()
+	dbStates := db.AllSourceFileRequestStateValues()
+	if len(apiStates) != len(dbStates) {
+		t.Fatalf("state count mismatch: api=%v db=%v", apiStates, dbStates)
+	}
+	for i, apiState := range apiStates {
+		dbState := dbStates[i]
+		if string(apiState) != string(dbState) {
+			t.Fatalf("state[%d] mismatch: api=%q db=%q", i, apiState, dbState)
+		}
+		if apiState.IsRecoverable() != dbState.IsRecoverable() {
+			t.Fatalf("state %q recoverable mismatch: api=%t db=%t", apiState, apiState.IsRecoverable(), dbState.IsRecoverable())
+		}
+		if apiState.IsTerminal() != dbState.IsTerminal() {
+			t.Fatalf("state %q terminal mismatch: api=%t db=%t", apiState, apiState.IsTerminal(), dbState.IsTerminal())
+		}
+	}
+
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			var store *Store
+			personID := "person"
+			if backend == "memory" {
+				store = NewStore(nil)
+			} else {
+				database := testdbfixture.Open(t, "operations.db")
+				testdbseed.InsertProject(t, database, "project")
+				testutil.FailErr(t, "read host owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&personID))
+				store = NewStore(database)
+			}
+			now := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+			for _, st := range apiStates {
+				r := requestFixture()
+				r.ID = "op-" + string(st)
+				r.PersonID = personID
+				r.State = st
+				r.CreatedAt, r.UpdatedAt = now, now
+				if st.IsTerminal() {
+					c := now
+					r.CompletedAt = &c
+				}
+				testutil.FailErr(t, "insert "+string(st), store.Insert(t.Context(), r))
+			}
+			visited := make(map[api.SourceOperationState]bool)
+			testutil.FailErr(t, "recover", store.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, api.SourceOperationState, error) {
+				visited[r.State] = true
+				if r.State == api.SourceOperationStateFailed {
+					return Outcome{Status: 200}, api.SourceOperationStateCompleted, nil
+				}
+				return Outcome{}, r.State, nil
+			}))
+			for _, st := range apiStates {
+				if visited[st] != st.IsRecoverable() {
+					t.Errorf("%s: state %q visited=%t, want %t", backend, st, visited[st], st.IsRecoverable())
+				}
+			}
+			gotFailed, err := store.Get(t.Context(), "op-failed")
+			testutil.FailErr(t, "get recovered failed", err)
+			if gotFailed.State != api.SourceOperationStateCompleted {
+				t.Fatalf("%s: failed request reconciled to completed became %q", backend, gotFailed.State)
+			}
+			gotCanceled, err := store.Get(t.Context(), "op-canceled")
+			testutil.FailErr(t, "get canceled", err)
+			if gotCanceled.State != api.SourceOperationStateCanceled {
+				t.Fatalf("%s: canceled request changed to %q", backend, gotCanceled.State)
+			}
+		})
 	}
 }
 

@@ -23,6 +23,7 @@ export const API_OPERATIONS = {
   beginProjectManagedSecretReveal: { method: "POST", path: "/v1/projects/{id}/secrets/{secret_id}/reveal-challenges" },
   bindGitWorktree: { method: "PUT", path: "/v1/sessions/{id}/git-worktree" },
   browseProjectSource: { method: "GET", path: "/v1/projects/{id}/source/browse", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"dir","type":"string"},
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
@@ -35,6 +36,7 @@ export const API_OPERATIONS = {
     {"name":"project_id","type":"string"},
   ] },
   cancelProjectPromotion: { method: "DELETE", path: "/v1/projects/{id}/promotion" },
+  cancelProjectRemoval: { method: "DELETE", path: "/v1/projects/{id}/removals/{operation_id}" },
   cancelSourceOperation: { method: "POST", path: "/v1/projects/{id}/source/operations/{operation_id}/cancel" },
   cancelWatch: { method: "POST", path: "/v1/sessions/{id}/watches/{watch_handle}/cancel" },
   cancelWorker: { method: "POST", path: "/v1/workers/{id}/cancel" },
@@ -66,6 +68,7 @@ export const API_OPERATIONS = {
     {"name":"dry_run","type":"boolean"},
   ] },
   copyProjectSource: { method: "POST", path: "/v1/projects/{id}/source/copy", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -86,6 +89,7 @@ export const API_OPERATIONS = {
   createProjectRemoval: { method: "POST", path: "/v1/projects/{id}/removals" },
   createProjectSecretIgnore: { method: "POST", path: "/v1/projects/{id}/secret-ignores" },
   createProjectSourceEntry: { method: "POST", path: "/v1/projects/{id}/source", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -122,10 +126,13 @@ export const API_OPERATIONS = {
   deleteProjectFindingIgnore: { method: "DELETE", path: "/v1/projects/{id}/findings/ignores/{entry_id}", query: [
     {"name":"root_id","type":"string"},
   ] },
+  deleteProjectScanners: { method: "DELETE", path: "/v1/projects/{id}/scanners" },
   deleteProjectSecretIgnore: { method: "DELETE", path: "/v1/projects/{id}/secret-ignores/{entry_id}", query: [
     {"name":"root_id","type":"string","required":true},
   ] },
   deleteProjectSource: { method: "DELETE", path: "/v1/projects/{id}/source", query: [
+    {"name":"base_sha256","type":"string","minLength":1},
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"operation_id","type":"string","required":true},
     {"name":"path","type":"string","required":true,"minLength":1},
     {"name":"recursive","type":"boolean"},
@@ -138,12 +145,16 @@ export const API_OPERATIONS = {
   deleteProvider: { method: "DELETE", path: "/v1/providers/{provider_id}" },
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
-  deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
+  deleteSession: { method: "DELETE", path: "/v1/sessions/{id}", query: [
+    {"name":"background_admission","type":"string","enum":["reviewed","uncertain"]},
+    {"name":"expected_background_processes","type":"string","repeatable":true},
+  ] },
   deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
     {"name":"revision","type":"integer","required":true,"minimum":1},
   ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
   detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
+    {"name":"dependents_digest","type":"string","minLength":1},
     {"name":"force","type":"boolean"},
   ] },
   detectFolder: { method: "GET", path: "/v1/projects/detect", query: [
@@ -232,6 +243,7 @@ export const API_OPERATIONS = {
     {"name":"project_id","type":"string"},
   ] },
   getFileBriefing: { method: "GET", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"document_id","type":"string"},
     {"name":"document_revision","type":"integer","minimum":1},
     {"name":"expected_incarnation","type":"string","minLength":1},
@@ -241,6 +253,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"version_id","type":"string"},
     {"name":"workspace_key","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getFileSummariesSettings: { method: "GET", path: "/v1/settings/file-summaries" },
   getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
@@ -293,6 +306,7 @@ export const API_OPERATIONS = {
     {"name":"root_id","type":"string"},
   ] },
   getProjectSource: { method: "GET", path: "/v1/projects/{id}/source", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"decode_as","type":"string","enum":["utf-16le","utf-16be"]},
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
@@ -330,6 +344,7 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string"},
   ] },
   getProjectSourceFormatSettings: { method: "GET", path: "/v1/projects/{id}/source/format-settings", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"path","type":"string","required":true,"minLength":1},
     {"name":"root_id","type":"string","required":true},
     {"name":"session_id","type":"string"},
@@ -348,6 +363,7 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", imageMediaTypes: ["image/avif","image/bmp","image/gif","image/jpeg","image/png","image/svg+xml","image/vnd.microsoft.icon","image/webp","image/x-icon"], query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
@@ -425,7 +441,10 @@ export const API_OPERATIONS = {
   installExtensionMetaPack: { method: "POST", path: "/v1/extensions/meta-packs" },
   installExtensionPack: { method: "POST", path: "/v1/extensions/packs" },
   invokeProjectCommand: { method: "POST", path: "/v1/projects/{id}/commands/{command_id}/invoke" },
-  invokeSessionCommand: { method: "POST", path: "/v1/sessions/{id}/commands/{command_id}/invoke" },
+  invokeSessionCommand: { method: "POST", path: "/v1/sessions/{id}/commands/{command_id}/invoke", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
+  ] },
   keepWatch: { method: "POST", path: "/v1/sessions/{id}/watches/{watch_handle}/keep" },
   landGitWorktree: { method: "POST", path: "/v1/sessions/{id}/git-worktree/land" },
   launchBlueprint: { method: "POST", path: "/v1/projects/{id}/blueprints/{blueprint_id}/launch" },
@@ -443,7 +462,7 @@ export const API_OPERATIONS = {
   listCheckpoints: { method: "GET", path: "/v1/sessions/{id}/checkpoints", query: [
     {"name":"include_children","type":"boolean"},
     {"name":"kind","type":"string","enum":["tool_approval","content_apply"]},
-    {"name":"status","type":"string","enum":["pending","approved","rejected","expired","canceled"]},
+    {"name":"status","type":"string","enum":["pending"]},
   ] },
   listCodeScans: { method: "GET", path: "/v1/projects/{id}/scans", query: [
     {"name":"cursor","type":"string"},
@@ -538,6 +557,7 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   listProjectSourceVersions: { method: "GET", path: "/v1/projects/{id}/source/versions", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"cursor","type":"string"},
     {"name":"file_id","type":"string","required":true},
     {"name":"lane","type":"string","enum":["all","retained","git"]},
@@ -618,6 +638,7 @@ export const API_OPERATIONS = {
   lockChatVault: { method: "POST", path: "/v1/sessions/{id}/vault/lock" },
   lockVault: { method: "POST", path: "/v1/vault/lock" },
   makeProjectSourceEditable: { method: "POST", path: "/v1/projects/{id}/source/editable", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -626,6 +647,7 @@ export const API_OPERATIONS = {
   observeEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/observe" },
   openChatLocationFile: { method: "POST", path: "/v1/projects/{id}/source/outside-locations/{location_id}/files" },
   openEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -636,11 +658,15 @@ export const API_OPERATIONS = {
   persistWorkflow: { method: "POST", path: "/v1/sessions/{id}/workflows/{workflow_id}/persist" },
   prepareHomeStart: { method: "POST", path: "/v1/home-starts/preparation" },
   previewEditorSecretMark: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview" },
-  previewHistoryRetention: { method: "POST", path: "/v1/history-storage/preview" },
+  previewHistoryRetention: { method: "POST", path: "/v1/history-storage/preview", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   previewSearchReplacement: { method: "POST", path: "/v1/search/replace/preview" },
   previewSessionRewind: { method: "POST", path: "/v1/sessions/{id}/rewind/preview" },
   promoteProject: { method: "POST", path: "/v1/projects/{id}/promotion" },
-  pruneHistory: { method: "POST", path: "/v1/history-storage/prune" },
+  pruneHistory: { method: "POST", path: "/v1/history-storage/prune", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   publishEditorDocumentPresence: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/presence" },
   pullGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/pull", query: [
     {"name":"ref","type":"string"},
@@ -661,7 +687,9 @@ export const API_OPERATIONS = {
   readEditorDocumentStatuses: { method: "POST", path: "/v1/projects/{id}/editor-documents/status" },
   recordDenPerfEvents: { method: "POST", path: "/v1/debug/den-perf" },
   redoProjectSourceHistory: { method: "POST", path: "/v1/projects/{id}/source/history/redo", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   refreshHostResources: { method: "POST", path: "/v1/host-resources/refresh" },
   refreshMcpProvider: { method: "POST", path: "/v1/mcp/providers/{provider_id}/refresh", query: [
@@ -674,11 +702,13 @@ export const API_OPERATIONS = {
   releaseSourceView: { method: "DELETE", path: "/v1/projects/{id}/source/views/{view_id}" },
   releaseSourceViewportInterest: { method: "DELETE", path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}" },
   reloadEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/reload", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   reloadExtensionPack: { method: "POST", path: "/v1/extensions/packs/{pack_id}/reload" },
   renameProjectSource: { method: "POST", path: "/v1/projects/{id}/source/rename", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -687,6 +717,7 @@ export const API_OPERATIONS = {
   replaceEditorDocumentRetention: { method: "PUT", path: "/v1/projects/{id}/editor-documents/retention" },
   replaceProjectManagedSecretValue: { method: "PUT", path: "/v1/projects/{id}/secrets/{secret_id}/value" },
   replaceProjectSource: { method: "PUT", path: "/v1/projects/{id}/source", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
@@ -698,13 +729,16 @@ export const API_OPERATIONS = {
   replaceWebResearchCredential: { method: "PUT", path: "/v1/web-research/providers/{provider_id}/credential" },
   requestBriefing: { method: "POST", path: "/v1/projects/{id}/briefings" },
   requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   reserveHomeStart: { method: "PUT", path: "/v1/home-starts/{launch_id}" },
   resetStore: { method: "POST", path: "/v1/store/reset" },
   resolveCheckpoint: { method: "POST", path: "/v1/sessions/{id}/checkpoints/{checkpoint_id}" },
   resolveContributionChoices: { method: "POST", path: "/v1/projects/{id}/commands/{command_id}/choices/{step_id}" },
   resolveEditorDocumentConflict: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/resolve", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -724,10 +758,12 @@ export const API_OPERATIONS = {
   resolveWorkflowSecret: { method: "POST", path: "/v1/workflow-runs/{id}/feedback/{phase_id}/secret" },
   restoreBackup: { method: "POST", path: "/v1/backup/restore" },
   restoreProjectSourceCommitState: { method: "POST", path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   restoreProjectSourceVersion: { method: "POST", path: "/v1/projects/{id}/source/versions/{version_id}/restore", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -746,6 +782,7 @@ export const API_OPERATIONS = {
   rewindSession: { method: "POST", path: "/v1/sessions/{id}/rewind" },
   runStandingWatchNow: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/run" },
   saveEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/save", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
@@ -786,6 +823,9 @@ export const API_OPERATIONS = {
   ] },
   selectLocalModel: { method: "POST", path: "/v1/providers/{provider_id}/local-model/select" },
   sendPrompt: { method: "POST", path: "/v1/sessions/{id}/prompts" },
+  skipReviewPath: { method: "POST", path: "/v1/settings/review/skip-path", query: [
+    {"name":"project_id","type":"string"},
+  ] },
   startFullScan: { method: "POST", path: "/v1/projects/{id}/scans", query: [
     {"name":"root_id","type":"string"},
   ] },
@@ -813,7 +853,9 @@ export const API_OPERATIONS = {
   testProvider: { method: "POST", path: "/v1/providers/{provider_id}/test" },
   testWebResearchProvider: { method: "POST", path: "/v1/web-research/providers/{provider_id}/test" },
   undoProjectSourceHistory: { method: "POST", path: "/v1/projects/{id}/source/history/undo", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   updateApprovalsSettings: { method: "PATCH", path: "/v1/settings/approvals", query: [
     {"name":"project_id","type":"string"},
@@ -828,9 +870,7 @@ export const API_OPERATIONS = {
     {"name":"scope","type":"string","enum":["project","device"]},
   ] },
   updateFileSummariesSettings: { method: "PATCH", path: "/v1/settings/file-summaries" },
-  updateHistoryStorage: { method: "PATCH", path: "/v1/history-storage", query: [
-    {"name":"project_id","type":"string"},
-  ] },
+  updateHistoryStorage: { method: "PATCH", path: "/v1/history-storage" },
   updateHostResource: { method: "PATCH", path: "/v1/host-resources/{resource_id}", query: [
     {"name":"project_id","type":"string"},
   ] },
@@ -904,6 +944,7 @@ export type OperationPathParameters = {
   cancelLocalModelTransfer: { provider_id: string | number; };
   cancelMcpOAuth: { provider_id: string | number; };
   cancelProjectPromotion: { id: string | number; };
+  cancelProjectRemoval: { id: string | number; operation_id: string | number; };
   cancelSourceOperation: { id: string | number; operation_id: string | number; };
   cancelWatch: { id: string | number; watch_handle: string | number; };
   cancelWorker: { id: string | number; };
@@ -952,6 +993,7 @@ export type OperationPathParameters = {
   deleteMcpProvider: { provider_id: string | number; };
   deleteProjectArtifact: { id: string | number; artifact_id: string | number; };
   deleteProjectFindingIgnore: { id: string | number; entry_id: string | number; };
+  deleteProjectScanners: { id: string | number; };
   deleteProjectSecretIgnore: { id: string | number; entry_id: string | number; };
   deleteProjectSource: { id: string | number; };
   deleteProjectSourcePin: { id: string | number; pin_id: string | number; };
@@ -1208,6 +1250,7 @@ export type OperationPathParameters = {
   searchSourceView: { id: string | number; view_id: string | number; presentation_id: string | number; };
   selectLocalModel: { provider_id: string | number; };
   sendPrompt: { id: string | number; };
+  skipReviewPath: Record<string, never>;
   startFullScan: { id: string | number; };
   startMcpOAuth: { provider_id: string | number; };
   startWorkflowRun: { id: string | number; };

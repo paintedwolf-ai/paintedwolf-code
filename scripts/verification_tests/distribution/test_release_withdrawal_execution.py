@@ -44,6 +44,55 @@ class WebsiteWithdrawalTests(unittest.TestCase):
         self.assertEqual(api.call_args_list[1].args[3]['client_payload']['last_good_version'], '2.0.0-rc.1')
         self.assertEqual(wait.call_count, 1)
 
+    def test_multiple_repository_failures_still_attempt_all_remaining_targets(self):
+        import release_withdrawal as withdrawal
+        stable = self.prepared(channel='stable', bad='2.0.0', good=None)['channels'][0]
+        preview = self.prepared(channel='preview', bad='2.0.0', good='1.9.0', content='replacement')['channels'][0]
+        stable['path'] = 'Casks/painted-wolf-code.rb'
+        stable['bad_distribution_sha256'] = 'a' * 64
+        preview['path'] = 'Casks/painted-wolf-code@preview.rb'
+        mirror_release = {'id': 7, 'tag_name': 'v2.0.0', 'draft': False, 'body': 'Notes', 'immutable': False}
+        prepared = {
+            'channels': [stable, preview],
+            'mirrors': [{'version': '2.0.0', 'action': 'withdraw', 'release': mirror_release}],
+        }
+        calls = []
+
+        def fake_api(token, endpoint, method='GET', body=None):
+            calls.append((method, endpoint, body))
+            if method == 'GET' and 'releases/tags/v2.0.0' in endpoint:
+                return mirror_release
+            if method == 'DELETE':
+                raise ValueError('stable tap unavailable')
+            if method == 'POST' and body['client_payload']['channel'] == 'preview':
+                raise ValueError('preview website unavailable')
+            if method == 'PATCH':
+                raise ValueError('mirror patch unavailable')
+            return None
+
+        env = {'HOMEBREW_TAP_TOKEN': 'tap', 'WWW_DISPATCH_TOKEN': 'site',
+               'GITHUB_REPOSITORY': 'owner/product', 'GH_TOKEN': 'fixture'}
+        with patch.dict(withdrawal.os.environ, env), \
+             patch.object(withdrawal, 'api', side_effect=fake_api), \
+             patch.object(withdrawal, 'identities', side_effect=[
+                 {'distribution_sha256': None, 'bad_distribution_sha256': 'a' * 64, 'last_good_legacy': False, 'bad_legacy': False},
+                 {'distribution_sha256': 'c' * 64, 'bad_distribution_sha256': 'b' * 64, 'last_good_legacy': False, 'bad_legacy': False},
+             ]), \
+             patch.object(withdrawal, 'wait_for_withdrawal') as wait:
+            with self.assertRaises(ValueError) as raised:
+                withdrawal.apply(prepared)
+        message = str(raised.exception)
+        self.assertIn('stable tap unavailable', message)
+        self.assertIn('preview website unavailable', message)
+        self.assertIn('mirror patch unavailable', message)
+        put_calls = [(ep, body) for m, ep, body in calls if m == 'PUT']
+        self.assertEqual(len(put_calls), 1)
+        self.assertIn('painted-wolf-code@preview.rb', put_calls[0][0])
+        self.assertNotIn('painted-wolf-code.rb', put_calls[0][0])
+        self.assertIn(('PATCH', 'repos/owner/product/releases/7'), [(m, ep) for m, ep, _ in calls])
+        self.assertEqual(wait.call_count, 1)
+        self.assertEqual(wait.call_args.args[0]['channel'], 'stable')
+
     def test_missing_github_object_is_distinct_from_permission_failure(self):
         import release_withdrawal as withdrawal
         import urllib.error

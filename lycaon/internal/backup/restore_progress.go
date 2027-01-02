@@ -113,33 +113,20 @@ func (r *pendingRestore) readProgress() error {
 		if index < len(r.marker.Files) {
 			entry := r.marker.Files[index]
 			rel = entry.RelPath
-			destination := filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(r.marker.liveRelPath(rel)))
-			info, err := os.Lstat(destination)
-			if os.IsNotExist(err) {
-				return errInvalidRestoreProgress
-			}
+			valid, err := r.verifyInstalledEntry(entry)
 			if err != nil {
-				return fmt.Errorf("inspect checkpointed file: %w", err)
+				return err
 			}
-			if (entry.Kind == fileKindSymlink && info.Mode()&os.ModeSymlink == 0) || (entry.Kind != fileKindSymlink && !info.Mode().IsRegular()) {
-				return errInvalidRestoreProgress
-			}
-			sum, size, err := installedDigest(destination, entry.Kind)
-			if os.IsNotExist(err) {
-				return errInvalidRestoreProgress
-			}
-			if err != nil {
-				return fmt.Errorf("verify checkpointed file: %w", err)
-			}
-			if sum != entry.SHA256 || size != entry.Size {
+			if !valid {
 				return fmt.Errorf("checkpointed file does not match restore decision: %w", errInvalidRestoreProgress)
 			}
 		} else {
 			rel = r.marker.DeleteRelPaths[index-len(r.marker.Files)]
-			if _, err := os.Lstat(filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(rel))); !os.IsNotExist(err) {
-				if err != nil {
-					return fmt.Errorf("inspect checkpointed deletion: %w", err)
-				}
+			valid, err := r.verifyDeletedPath(rel)
+			if err != nil {
+				return err
+			}
+			if !valid {
 				return fmt.Errorf("checkpointed deletion is not complete: %w", errInvalidRestoreProgress)
 			}
 		}
@@ -150,4 +137,55 @@ func (r *pendingRestore) readProgress() error {
 	}
 	r.completed = progress.Completed
 	return nil
+}
+
+func (r *pendingRestore) verifyInstalledEntry(entry PendingFile) (bool, error) {
+	root := filepath.Dir(r.markerPath)
+	rel := filepath.FromSlash(r.marker.liveRelPath(entry.RelPath))
+	// A file seen through a linked folder is not installed: applying replaces
+	// that link with an empty folder.
+	destination := filepath.Join(root, rel)
+	replaced := errors.New("no usable folder at this name")
+	err := walkFolders(root, filepath.Dir(destination), func(_ string, info os.FileInfo) error {
+		// Applying also opens a folder that nothing below can be read through.
+		if info == nil || !info.IsDir() || info.Mode().Perm()&0o100 == 0 {
+			return replaced
+		}
+		return nil
+	})
+	if errors.Is(err, replaced) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect folder of checkpointed file: %w", err)
+	}
+	info, err := os.Lstat(destination)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect checkpointed file: %w", err)
+	}
+	if (entry.Kind == fileKindSymlink && info.Mode()&os.ModeSymlink == 0) || (entry.Kind != fileKindSymlink && !info.Mode().IsRegular()) {
+		return false, nil
+	}
+	sum, size, err := installedDigest(destination, entry.Kind)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("verify checkpointed file: %w", err)
+	}
+	return sum == entry.SHA256 && size == entry.Size, nil
+}
+
+func (r *pendingRestore) verifyDeletedPath(rel string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(rel)))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect checkpointed deletion: %w", err)
+	}
+	return false, nil
 }

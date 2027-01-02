@@ -117,7 +117,10 @@ fn resource_inspection_and_rejection_precede_model_loading() {
     let mut output = Vec::new();
     runner.serve(Cursor::new(frames(&[
         json!({"version":3,"id":1,"command":{"method":"inspect","context_tokens":4096,"prefill_chunk":128}}),
-        json!({"version":3,"id":2,"command":{"method":"load","context_tokens":4096,"prefill_chunk":128,"device_budget_bytes":1,"host_budget_bytes":1}}),
+        // Device budget alone too small (host budget generous).
+        json!({"version":3,"id":2,"command":{"method":"load","context_tokens":4096,"prefill_chunk":128,"device_budget_bytes":1,"host_budget_bytes":u64::MAX}}),
+        // Host budget alone too small (device budget generous).
+        json!({"version":3,"id":3,"command":{"method":"load","context_tokens":4096,"prefill_chunk":128,"device_budget_bytes":u64::MAX,"host_budget_bytes":1}}),
     ])), &mut output).unwrap();
     let mut output = Cursor::new(output);
     let plan: Value =
@@ -128,9 +131,14 @@ fn resource_inspection_and_rejection_precede_model_loading() {
             .unwrap()
             > 3 << 30
     );
-    let rejection: Value =
+    let device_rejection: Value =
         serde_json::from_slice(&protocol::read_frame(&mut output).unwrap().unwrap()).unwrap();
-    assert_eq!(rejection["code"], "capacity");
+    assert_eq!(device_rejection["id"], 2);
+    assert_eq!(device_rejection["code"], "capacity");
+    let host_rejection: Value =
+        serde_json::from_slice(&protocol::read_frame(&mut output).unwrap().unwrap()).unwrap();
+    assert_eq!(host_rejection["id"], 3);
+    assert_eq!(host_rejection["code"], "capacity");
 }
 
 #[test]

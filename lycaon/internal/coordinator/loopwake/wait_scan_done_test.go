@@ -51,7 +51,7 @@ func TestSessionsSleepingOnScanDone(t *testing.T) {
 		t.Fatalf("SessionsSleepingOn = %v want [scan-waiter]", got)
 	}
 
-	loop.Waits.breakSleep(t.Context(), "scan-waiter", "scan_done", true)
+	loop.Waits.BreakSleep(t.Context(), "scan-waiter", "scan_done", true)
 	if got := loop.Waits.SessionsSleepingOn(WaitTriggerScanDone); len(got) != 0 {
 		t.Fatalf("after break SessionsSleepingOn = %v want empty", got)
 	}

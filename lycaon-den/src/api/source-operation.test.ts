@@ -51,6 +51,16 @@ describe("durable source operations", () => {
   it.each(["canceled", "interrupted"] as const)("stops on a %s receipt even without an HTTP result", async (state) => {
     await expect(sourceOperationResult(status({ complete: true, state }))).rejects.toBeInstanceOf(SourceOperationStoppedError);
   });
+
+  it("rejects a failed receipt even when no structured error payload was recorded", async () => {
+    await expect(sourceOperationResult(status({ complete: true, state: "failed" }))).rejects.toBeInstanceOf(LycaonApiError);
+
+    vi.mocked(lycaonFetch).mockResolvedValueOnce(Response.json(status(), { status: 202 }));
+    vi.mocked(lycaonJson).mockResolvedValueOnce(status({ complete: true, state: "failed" }));
+    const polled = sourceOperation(connection, "project", id, path, { method: "DELETE" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(await polled).toBeInstanceOf(LycaonApiError);
+  });
 });
 
 it("settles from an authenticated completion before HTTP admission returns", async () => {

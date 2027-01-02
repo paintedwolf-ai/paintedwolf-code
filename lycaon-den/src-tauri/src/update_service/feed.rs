@@ -372,6 +372,16 @@ fn offer(
     }))
 }
 
+fn days_in_month(year: i64, month: u32) -> Option<u32> {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
+        4 | 6 | 9 | 11 => Some(30),
+        2 => Some(if leap { 29 } else { 28 }),
+        _ => None,
+    }
+}
+
 /// Parses `YYYY-MM-DDThh:mm:ss[.frac](Z|±hh:mm)` into unix seconds.
 pub(super) fn parse_rfc3339(value: &str) -> Option<i64> {
     let value = value.trim();
@@ -380,12 +390,21 @@ pub(super) fn parse_rfc3339(value: &str) -> Option<i64> {
     let year: i64 = date_parts.next()?.parse().ok()?;
     let month: u32 = date_parts.next()?.parse().ok()?;
     let day: u32 = date_parts.next()?.parse().ok()?;
-    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let max_day = days_in_month(year, month)?;
+    if date_parts.next().is_some() || day == 0 || day > max_day {
         return None;
     }
     let offset_at = rest.find(['Z', 'z', '+', '-'])?;
     let (time, offset) = rest.split_at(offset_at);
-    let time = time.split('.').next()?;
+    let time = match time.split_once('.') {
+        Some((whole, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            whole
+        }
+        None => time,
+    };
     let mut time_parts = time.split(':');
     let hour: i64 = time_parts.next()?.parse().ok()?;
     let minute: i64 = time_parts.next()?.parse().ok()?;
@@ -619,23 +638,79 @@ mod tests {
             parse_rfc3339("2026-01-31T23:00:00-01:00"),
             Some(1_769_904_000)
         );
+        // Valid leap day is accepted.
+        assert_eq!(parse_rfc3339("2024-02-29T00:00:00Z"), Some(1_709_164_800));
+        assert_eq!(parse_rfc3339("2000-02-29T00:00:00Z"), Some(951_782_400));
+        // Invalid calendar days (including day 0) and non-leap February 29 are rejected.
+        assert_eq!(parse_rfc3339("2026-02-00T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339("2025-02-29T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339("2025-02-31T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339("2025-04-31T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339("1900-02-29T00:00:00Z"), None);
+        // Malformed or nonnumeric fractional seconds are rejected.
+        assert_eq!(parse_rfc3339("2026-02-01T00:00:00.abcZ"), None);
+        assert_eq!(parse_rfc3339("2026-02-01T00:00:00.Z"), None);
+        assert_eq!(parse_rfc3339("2026-02-01T00:00:00.1.2Z"), None);
         assert_eq!(parse_rfc3339("2026-02-01"), None);
         assert_eq!(parse_rfc3339("2026-13-01T00:00:00Z"), None);
+
+        // Offer age falls back to None (unknown) on invalid pub_date and computes age on valid leap day.
+        let invalid_pub = String::from_utf8(manifest("1.1.0", ""))
+            .unwrap()
+            .replace("2026-02-01T00:00:00Z", "2025-02-31T00:00:00Z");
+        let offered_invalid = offer(
+            invalid_pub.as_bytes(),
+            "1.1.0",
+            UpdateChannel::Stable,
+            &trust(1),
+            &running(),
+            1_770_000_000,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(offered_invalid.published_age_secs, None);
+
+        let leap_pub = String::from_utf8(manifest("1.1.0", ""))
+            .unwrap()
+            .replace("2026-02-01T00:00:00Z", "2024-02-29T00:00:00Z");
+        let offered_leap = offer(
+            leap_pub.as_bytes(),
+            "1.1.0",
+            UpdateChannel::Stable,
+            &trust(1),
+            &running(),
+            1_709_164_800 + 3600,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(offered_leap.published_age_secs, Some(3600));
     }
     #[test]
     fn build_target_matches_the_release_platform_catalog() {
         let catalog: serde_json::Value =
             serde_json::from_str(include_str!("../../../../packaging/release-platforms.json"))
                 .unwrap();
-        let keys: Vec<&str> = catalog["platforms"]
+        let expected_goos = match std::env::consts::OS {
+            "macos" => "darwin",
+            other => other,
+        };
+        let expected_arch = std::env::consts::ARCH;
+        let matching: Vec<&str> = catalog["platforms"]
             .as_array()
             .unwrap()
             .iter()
+            .filter(|row| {
+                row["goos"].as_str() == Some(expected_goos)
+                    && row["artifact_arch"].as_str() == Some(expected_arch)
+            })
             .map(|row| row["updater_key"].as_str().unwrap())
             .collect();
-        assert!(
-            keys.contains(&target()),
-            "{} is not a release platform",
+        assert_eq!(
+            matching,
+            vec![target()],
+            "target() {} must uniquely match catalog row for {expected_goos}/{expected_arch}",
             target()
         );
     }

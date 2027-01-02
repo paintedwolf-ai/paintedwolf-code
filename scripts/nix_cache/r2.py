@@ -21,6 +21,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from ci_policy.download import stream_digest
+from scripts.release_assembly.refusal import RefusalError
 LOCK = "publication-lock.json"
 
 
@@ -104,7 +105,7 @@ class R2Transport:
         return self.prefix + "/" + relative_name(name)
 
     def listing(self, prefix: str = "") -> list[dict]:
-        rows, token, seen = [], None, set()
+        rows, token, seen, seen_tokens = [], None, set(), set()
         while True:
             arguments = ["list-objects-v2", "--prefix", self.prefix + "/" + prefix, "--max-keys", "1000", "--no-paginate"]
             if token:
@@ -121,8 +122,9 @@ class R2Transport:
             if not page.get("IsTruncated", False):
                 return rows
             next_token = page.get("NextContinuationToken")
-            if not next_token or next_token == token:
+            if not next_token or next_token == token or next_token in seen_tokens:
                 raise ValueError("cache listing did not advance")
+            seen_tokens.add(next_token)
             token = next_token
 
     def _read(self, name: str) -> tuple[bytes, str] | None:
@@ -221,7 +223,7 @@ class R2Transport:
             elif previous[0] == free:
                 condition = ["--if-match", previous[1]]
             else:
-                raise ValueError("cache publisher is locked; explicit interrupted-operation recovery is required")
+                raise RefusalError("publication-lock-held", "cache publisher is locked; explicit interrupted-operation recovery is required")
             result = json.loads(self._write(LOCK, path, "application/json", "no-store", *condition))
             try:
                 yield self
@@ -234,7 +236,7 @@ class R2Transport:
             raise ValueError("cache lock recovery requires its exact previous operation")
         previous = self._read(LOCK)
         if previous is None or previous[0] != json.dumps({"schema_version": 1, "operation": previous_operation}, sort_keys=True).encode():
-            raise ValueError("cache lock no longer belongs to the selected interrupted operation")
+            raise RefusalError("lock-recovery-operation-mismatch", "cache lock no longer belongs to the selected interrupted operation")
         with tempfile.TemporaryDirectory(prefix="nix-cache-recovery-") as directory:
             path = Path(directory) / "lock"
             path.write_bytes(b'{"schema_version": 1, "state": "free"}')

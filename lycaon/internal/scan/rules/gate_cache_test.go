@@ -40,15 +40,30 @@ func TestGateCachePreservesInputIdentityAndOutputIsolation(t *testing.T) {
 
 func TestGateCacheConcurrentReuseAndEviction(t *testing.T) {
 	c := &gateCache{entries: make(map[string]*list.Element)}
+	const n = 24
+	errs := make(chan error, n)
 	var workers sync.WaitGroup
-	for i := range 24 {
+	for i := range n {
 		workers.Go(func() {
-			files := []GateRuleFile{{Name: "rule", Data: fmt.Appendf(nil, "rules:\n- id: rule%d\n  languages: [go]\n  severity: ERROR\n  pattern: sink(...)\n", i%12)}}
-			_, err := c.compile(files)
-			testutil.FailErr(t, "concurrent compile", err)
+			wantID := fmt.Sprintf("rule%d", i%12)
+			files := []GateRuleFile{{Name: "rule", Data: fmt.Appendf(nil, "rules:\n- id: %s\n  languages: [go]\n  severity: ERROR\n  pattern: sink(...)\n", wantID)}}
+			compiled, err := c.compile(files)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !bytes.Contains(compiled, []byte("id: "+wantID)) {
+				errs <- fmt.Errorf("compiled bundle missing requested rule %s", wantID)
+				return
+			}
+			errs <- nil
 		})
 	}
 	workers.Wait()
+	close(errs)
+	for err := range errs {
+		testutil.FailErr(t, "concurrent compile", err)
+	}
 	if c.order.Len() > 8 || c.bytes > gateCacheBytes {
 		t.Fatal("cache exceeded bounds")
 	}

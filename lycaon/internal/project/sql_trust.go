@@ -17,6 +17,10 @@ func (r *SQLRegistry) MarkTrustSeen(ctx context.Context, id string, expected *Pr
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -59,6 +63,7 @@ func (r *SQLRegistry) MarkTrustSeen(ctx context.Context, id string, expected *Pr
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
@@ -71,6 +76,10 @@ func (r *SQLRegistry) MarkTrustSeen(ctx context.Context, id string, expected *Pr
 
 func (r *SQLRegistry) SetTrustEnabled(ctx context.Context, id string, updates map[string]bool) (*Project, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -105,6 +114,7 @@ func (r *SQLRegistry) SetTrustEnabled(ctx context.Context, id string, updates ma
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}

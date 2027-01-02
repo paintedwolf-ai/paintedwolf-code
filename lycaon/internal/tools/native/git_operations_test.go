@@ -183,8 +183,23 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	if out := gittest.Run(t, wtDir, "stash", "list"); !strings.Contains(out, "wip-stash") {
 		t.Fatalf("stash list missing entry: %s", out)
 	}
+	if got, err := os.ReadFile(filepath.Join(wtDir, "README.md")); err != nil || string(got) != "hello\n" {
+		t.Fatalf("README.md after stash save = (%q, %v), want %q", got, err, "hello\n")
+	}
+	if status := strings.TrimSpace(gittest.Run(t, wtDir, "status", "--porcelain")); status != "" {
+		t.Fatalf("status after stash save = %q, want clean", status)
+	}
 	runOp(git.OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
+	if got, err := os.ReadFile(filepath.Join(wtDir, "README.md")); err != nil || string(got) != "hello worker\n" {
+		t.Fatalf("README.md after stash apply = (%q, %v), want %q", got, err, "hello worker\n")
+	}
+	if status := strings.TrimSpace(gittest.Run(t, wtDir, "status", "--porcelain")); !strings.Contains(status, "README.md") {
+		t.Fatalf("status after stash apply = %q, want modified README.md", status)
+	}
 	runOp(git.OperationRequest{Kind: "stash", Action: "drop", Ref: "stash@{0}"})
+	if out := strings.TrimSpace(gittest.Run(t, wtDir, "stash", "list")); out != "" {
+		t.Fatalf("stash list after drop = %q, want empty", out)
+	}
 
 	verifyCommitAndRestore(t, tc, mutations, writeViewFile, asCommand)
 
@@ -209,6 +224,9 @@ func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMut
 	}
 
 	writeViewFile("README.md", "dirty before restore\n")
+	if got, err := os.ReadFile(filepath.Join(tc.Source.WorkerBranchRoot, "README.md")); err != nil || string(got) != "dirty before restore\n" {
+		t.Fatalf("README.md before restore = (%q, %v), want dirty content", got, err)
+	}
 	var restored []string
 	asCommand("restore", func() (err error) {
 		restored, err = mutations.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{"README.md"}})
@@ -216,6 +234,12 @@ func verifyCommitAndRestore(t *testing.T, tc tools.ToolContext, mutations GitMut
 	})
 	if !slices.Contains(restored, "README.md") {
 		t.Fatalf("restored paths = %v, want README.md", restored)
+	}
+	if got, err := os.ReadFile(filepath.Join(tc.Source.WorkerBranchRoot, "README.md")); err != nil || string(got) != "worker commit line\n" {
+		t.Fatalf("README.md after restore = (%q, %v), want %q", got, err, "worker commit line\n")
+	}
+	if status := strings.TrimSpace(gittest.Run(t, tc.Source.WorkerBranchRoot, "status", "--porcelain")); status != "" {
+		t.Fatalf("status after restore = %q, want clean", status)
 	}
 }
 

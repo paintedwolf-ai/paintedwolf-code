@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemo, createRoot, flush } from "solid-js";
+import { createLycaonClient } from "../../api/client-impl.ts";
+import { resetContributionStoreForTest, seedContributionFrameForTest } from "../../contributions/contribution-store.ts";
+import { dispatchContributionCommand } from "../../contributions/dispatch.ts";
+import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
 import { filesCommandContext } from "./files-command-context.ts";
 import { beginFilesEditorAttach, completeFilesEditorAttach, mountedFilesEditorView,
   notifyFilesEditorViewChanged, resetFilesEditorHostForTests, setFilesEditorPresented,
@@ -21,6 +25,44 @@ function attach(doc: string) {
 }
 
 describe("editor command targets", () => {
+  it.each([
+    { label: "chat default", branchId: undefined, query: "" },
+    { label: "project folder", branchId: "", query: "?checkout_target=project" },
+    { label: "linked tab", branchId: "worktree:11111111-1111-4111-8111-111111111111", query: "?worktree_id=11111111-1111-4111-8111-111111111111" },
+  ])("keeps the $label selection through command dispatch and an admission retry", async ({ branchId, query }) => {
+    const { view } = attach("one\ntwo");
+    view.dispatch({ selection: { anchor: 0, head: 4 } });
+    const tab = { ...buffer, branchId };
+    const captured = filesCommandContext(tab, view).context;
+    tab.branchId = "worktree:22222222-2222-4222-8222-222222222222";
+    tab.documentRevision++;
+    view.dispatch({ selection: { anchor: 5 } });
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "fixture" });
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(Response.json({ status: "accepted", message_id: "receipt", frame_revision: STOCK_FRAME.frame_revision }));
+    vi.stubGlobal("fetch", fetchMock);
+    seedContributionFrameForTest(STOCK_FRAME);
+    try {
+      const command = "painted-wolf/platform:editor-verb-summarize";
+      const result = await dispatchContributionCommand(command, { client, projectId: "project", sessionId: "chat" }, captured);
+      expect(result).toMatchObject({ ok: true, messageId: "receipt" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [first, retry] = fetchMock.mock.calls;
+      expect(first![0]).toBe(`http://127.0.0.1:8787/v1/sessions/chat/commands/${encodeURIComponent(command)}/invoke${query}`);
+      expect(retry![0]).toBe(first![0]);
+      expect(retry![1]?.body).toBe(first![1]?.body);
+      const sent = JSON.parse(String(first![1]?.body));
+      expect(sent.operation_id).toEqual(expect.any(String));
+      expect(sent.context).toEqual({
+        root_id: buffer.rootId, path: buffer.path, document_revision: 7, start_line: 1, end_line: 1,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      resetContributionStoreForTest();
+    }
+  });
+
   it("uses only host grammar metadata for the current path", () => {
     const { view } = attach("orchard");
     const language = { path: buffer.path, name: "typescript" };

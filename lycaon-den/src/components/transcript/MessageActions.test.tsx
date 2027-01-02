@@ -243,51 +243,83 @@ describe("MessageActions", () => {
 
 describe("SessionRecoverDialog", () => {
   it("names the action it is about to take", () => {
+    const validPreview = { plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 };
+    const onEditConfirm = vi.fn();
+    const onRewindConfirm = vi.fn();
+
     const { unmount } = render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "edit", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        preview={validPreview}
+        onConfirm={onEditConfirm}
         onCancel={() => {}}
       />
     ));
-    // Both Edit and Rewind put the ask back in the composer.
-    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("composer");
+    const editDialog = screen.getByRole("dialog", { name: "Edit this ask?" });
+    expect(editDialog.textContent).toContain("composer");
+    const editConfirm = screen.getByRole("button", { name: "Edit" });
+    expect(editConfirm).toBe(screen.getByTestId("session-recover-confirm"));
+    expect(screen.queryByRole("button", { name: "Rewind" })).toBeNull();
+    fireEvent.click(editConfirm);
+    expect(onEditConfirm).toHaveBeenCalledOnce();
+    expect(onRewindConfirm).not.toHaveBeenCalled();
     unmount();
 
     render(() => (
       <SessionRecoverDialog
-        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        target={{ operationId: "operation-2", action: "rewind", messageId: "u1", text: "x" }}
+        preview={validPreview}
+        onConfirm={onRewindConfirm}
         onCancel={() => {}}
       />
     ));
-    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("composer");
+    const rewindDialog = screen.getByRole("dialog", { name: "Rewind from here?" });
+    expect(rewindDialog.textContent).toContain("composer");
+    const rewindConfirm = screen.getByRole("button", { name: "Rewind" });
+    expect(rewindConfirm).toBe(screen.getByTestId("session-recover-confirm"));
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(rewindConfirm);
+    expect(onRewindConfirm).toHaveBeenCalledOnce();
+    expect(onEditConfirm).toHaveBeenCalledOnce();
   });
 
   it("blocks confirmation while a turn is live", () => {
+    const validPreview = { plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 };
+    const blockedConfirm = vi.fn();
     const { unmount } = render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        preview={validPreview}
         stopsLive
-        onConfirm={() => {}}
+        onConfirm={blockedConfirm}
         onCancel={() => {}}
       />
     ));
     expect(screen.getByTestId("session-recover-dialog").textContent).toContain(
       "Wait for the current response to finish.",
     );
+    const blockedBtn = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(blockedBtn.disabled).toBe(true);
+    fireEvent.click(blockedBtn);
+    expect(blockedConfirm).not.toHaveBeenCalled();
     unmount();
 
+    const allowedConfirm = vi.fn();
     render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        preview={validPreview}
+        onConfirm={allowedConfirm}
         onCancel={() => {}}
       />
     ));
     expect(screen.getByTestId("session-recover-dialog").textContent).not.toContain(
       "stops first",
     );
+    const allowedBtn = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(allowedBtn.disabled).toBe(false);
+    fireEvent.click(allowedBtn);
+    expect(allowedConfirm).toHaveBeenCalledOnce();
   });
 
   it("offers no file-vs-chat chooser and no don't-ask-again", () => {
@@ -359,16 +391,35 @@ describe("SessionRecoverDialog", () => {
   });
 
   it("requires a complete conflict-free host preview", () => {
-    const [preview, setPreview] = createSignal({ plan_digest: "", files: [], issues: [{ root_id: "root", path: "a.txt", code: "working_file_changed" }], truncated_message_count: 2 });
+    const [preview, setPreview] = createSignal<{
+      plan_digest: string;
+      files: never[];
+      issues: Array<{ root_id: string; path: string; code: string }>;
+      truncated_message_count: number;
+    }>({ plan_digest: "", files: [], issues: [], truncated_message_count: 2 });
     const confirm = vi.fn();
     render(() => <SessionRecoverDialog
       target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
       preview={preview()} onConfirm={confirm} onCancel={() => {}}
     />);
     const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    // Blank plan_digest alone blocks confirmation even when issues is empty.
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(confirm).not.toHaveBeenCalled();
+
+    // Non-empty issues alone blocks confirmation even when plan_digest is present.
+    flush(() => setPreview({
+      plan_digest: "reviewed",
+      files: [],
+      issues: [{ root_id: "root", path: "a.txt", code: "working_file_changed" }],
+      truncated_message_count: 2,
+    }));
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Both present and conflict-free enables confirmation.
     flush(() => setPreview({ plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 }));
     expect(button.disabled).toBe(false);
     fireEvent.click(button);
@@ -380,5 +431,118 @@ describe("SessionRecoverDialog", () => {
       <SessionRecoverDialog target={null} onConfirm={() => {}} onCancel={() => {}} />
     ));
     expect(screen.queryByTestId("session-recover-dialog")).toBeNull();
+  });
+
+  it("offers Continue instead of Retry restore when committed restoration has only unrestorable parts", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        committed
+        continueOnly
+        error="The rewind completed, but 1 attachment could not be restored."
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent?.trim()).toBe("Continue");
+  });
+
+  it("warns when unsent composer text or files will be replaced", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        replacesUnsentComposer
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    expect(screen.getByTestId("session-recover-unsent-warning").textContent).toContain(
+      "Unsent text or files in the composer will be replaced.",
+    );
+  });
+
+  it("enables confirm without a preview when replaying a pending rewind", () => {
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        preview={null}
+        canReplay
+        error="network error"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
+  it("shows Close and an explicit Discard button with loss copy when discarding an unfinished rewind", () => {
+    const onCancel = vi.fn();
+    const onDiscard = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        committed
+        canDiscard
+        onDiscard={onDiscard}
+        error="transcript failed"
+        onConfirm={() => {}}
+        onCancel={onCancel}
+      />
+    ));
+    expect(screen.getByTestId("session-recover-cancel").textContent?.trim()).toBe("Close");
+    const discard = screen.getByTestId("session-recover-discard") as HTMLButtonElement;
+    expect(discard.disabled).toBe(false);
+    expect(screen.getByTestId("session-recover-dialog").textContent).toContain("will not be restored");
+    fireEvent.click(discard);
+    expect(onDiscard).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("hides Discard while running but keeps Close enabled", () => {
+    const onCancel = vi.fn();
+    const onDiscard = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        busy
+        canDiscard
+        canClose
+        onDiscard={onDiscard}
+        onConfirm={() => {}}
+        onCancel={onCancel}
+      />
+    ));
+    expect(screen.queryByTestId("session-recover-discard")).toBeNull();
+    const closeBtn = screen.getByTestId("session-recover-cancel") as HTMLButtonElement;
+    expect(closeBtn.disabled).toBe(false);
+    expect(closeBtn.textContent?.trim()).toBe("Close");
+    fireEvent.click(closeBtn);
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it("offers Reload chat instead of Rewind when an unfinished rewind expired after reload", () => {
+    const onConfirm = vi.fn();
+    render(() => (
+      <SessionRecoverDialog
+        target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "" }}
+        expired
+        canDiscard
+        canClose
+        onDiscard={() => {}}
+        onRefresh={() => {}}
+        error="This rewind is older than 24 hours and may have already completed on the host."
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />
+    ));
+    const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent?.trim()).toBe("Reload chat");
+    expect(screen.queryByText("Refresh preview")).toBeNull();
+    fireEvent.click(button);
+    expect(onConfirm).toHaveBeenCalledOnce();
   });
 });

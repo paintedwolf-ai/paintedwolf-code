@@ -134,7 +134,11 @@ func TestSpentRunTimeEndsTheProgramAsTimedOut(t *testing.T) {
 
 func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 	const limit = time.Minute
+	testGuestRunTimeAccounting(t, limit)
+	testPreparationStopsBeforeExecution(t, limit)
+}
 
+func testGuestRunTimeAccounting(t *testing.T, limit time.Duration) {
 	t.Run("preparation longer than run time limit does not cancel execution", func(t *testing.T) {
 		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
 		rt := &preparingRuntime{
@@ -194,7 +198,9 @@ func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 			t.Fatalf("timed out response = clean:%v stop:%+v, want PYTHON_CANCELLED", resp.CleanCompletion, resp.Stop)
 		}
 	})
+}
 
+func testPreparationStopsBeforeExecution(t *testing.T, limit time.Duration) {
 	t.Run("caller cancellation during preparation stops without timing out", func(t *testing.T) {
 		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
 		callCtx, cancelCall := context.WithCancel(t.Context())
@@ -220,6 +226,64 @@ func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 		}
 		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("cancelled response = clean:%v stop:%+v, want PYTHON_CANCELLED", resp.CleanCompletion, resp.Stop)
+		}
+		if got := rt.execCalls.Load(); got != 0 {
+			t.Fatalf("Execute called %d times after cancelled Prepare, want 0", got)
+		}
+	})
+
+	t.Run("hanging preparation without caller deadline ends at preparation limit", func(t *testing.T) {
+		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
+		var prepareCause error
+		rt := &preparingRuntime{
+			onPrepare: func(ctx context.Context, _ bool) error {
+				if clock.advance(10*time.Minute) > 0 {
+					<-ctx.Done()
+					prepareCause = context.Cause(ctx)
+				}
+				return nil
+			},
+		}
+		svc := newTestServiceWithRuntime(rt, clock)
+		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print(1)",
+			Limits: pythonruntime.ResourceLimits{Timeout: limit},
+		})
+		testutil.FailErr(t, "execute tool with hanging preparation", err)
+		if !errors.Is(prepareCause, errRuntimePrepareTimedOut) {
+			t.Fatalf("hanging prepare cause = %v, want errRuntimePrepareTimedOut", prepareCause)
+		}
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("timed out prepare response = clean:%v stop:%+v, want PYTHON_WORK_LIMIT_EXCEEDED", resp.CleanCompletion, resp.Stop)
+		}
+		if got := rt.execCalls.Load(); got != 0 {
+			t.Fatalf("Execute called %d times after timed out Prepare, want 0", got)
+		}
+	})
+
+	t.Run("external caller deadline during preparation stays PYTHON_CANCELLED", func(t *testing.T) {
+		clock := &testWorkClock{now: time.Unix(0, 0), timers: map[int]testWorkTimer{}}
+		callCtx, cancelCall := context.WithDeadline(t.Context(), time.Now().Add(20*time.Millisecond))
+		defer cancelCall()
+		rt := &preparingRuntime{
+			onPrepare: func(ctx context.Context, _ bool) error {
+				<-ctx.Done()
+				return nil
+			},
+		}
+		svc := newTestServiceWithRuntime(rt, clock)
+		resp, err := svc.ExecuteTool(callCtx, ToolRequest{
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print(1)",
+			Limits: pythonruntime.ResourceLimits{Timeout: limit},
+		})
+		testutil.FailErr(t, "execute tool with external deadline during preparation", err)
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
+			t.Fatalf("external deadline prepare response = clean:%v stop:%+v, want PYTHON_CANCELLED", resp.CleanCompletion, resp.Stop)
+		}
+		if got := rt.execCalls.Load(); got != 0 {
+			t.Fatalf("Execute called %d times after external deadline, want 0", got)
 		}
 	})
 

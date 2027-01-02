@@ -84,13 +84,19 @@ export function projectLiveRows(
   return out;
 }
 
-/** A landing is the work of a row when the call, the worker job, or the chat that made it matches. */
+/** A landing matches by call/job or turn when known, falling back to chat only when neither is known. */
 function landingOf(row: ReviewLiveRow, change: SourceChange): boolean {
   const toolCallId = change.tool_call_id?.trim();
   const jobId = change.worker_id?.trim();
   if (toolCallId && row.toolCallIds.includes(toolCallId)) return true;
   if (jobId && row.jobIds.includes(jobId)) return true;
-  return change.origin === SOURCE_CHANGE_ORIGIN.AGENT && change.session_id?.trim() === row.chatId;
+  if (toolCallId || jobId) return false;
+  if (change.origin !== SOURCE_CHANGE_ORIGIN.AGENT || change.session_id?.trim() !== row.chatId) {
+    return false;
+  }
+  const turn = typeof change.turn === "number" && change.turn > 0 ? change.turn : undefined;
+  if (turn !== undefined) return row.turn === turn;
+  return true;
 }
 
 type Landing = {

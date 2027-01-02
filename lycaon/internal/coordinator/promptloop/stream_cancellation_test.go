@@ -79,26 +79,37 @@ func TestSessionRoutingClientHonorsWorkerPool(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
 	policy := policytest.New(t, llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "coordinator-provider", Model: "coordinator-model"},
-		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionFirst,
-			Models: []llm.ModelRef{{ProviderID: "worker-provider", Model: "worker-model"}}},
+		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionRoundRobin, Models: []llm.ModelRef{
+			{ProviderID: "worker-provider", Model: "worker-model"},
+			{ProviderID: "second-provider", Model: "second-model"},
+		}},
 	})
+	router := llm.NewStaticModelRouter(policy)
 	loop := NewPromptLoop(PromptLoopDeps{
 		Model: ModelDeps{
 			LLMService: &llm.Service{
-				Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy),
+				Registry: &llm.Registry{}, Router: router,
 			},
 		},
 	})
+	unassigned := api.Session{ParentSessionID: "parent"}
 	for _, tc := range []struct {
 		name     string
 		session  api.Session
+		assign   bool
 		provider string
 	}{
-		{"coordinator", api.Session{}, "coordinator-provider"},
-		{"worker", api.Session{ParentSessionID: "parent"}, "worker-provider"},
-		{"override", api.Session{ParentSessionID: "parent", ProviderID: "override-provider", Model: "override-model"}, "override-provider"},
+		{"coordinator", api.Session{}, false, "coordinator-provider"},
+		{"worker", unassigned, false, "worker-provider"},
+		{"worker read again", unassigned, false, "worker-provider"},
+		{"worker after an assignment", unassigned, true, "second-provider"},
+		{"override", api.Session{ParentSessionID: "parent", ProviderID: "override-provider", Model: "override-model"}, false, "override-provider"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.assign {
+				_, err := router.WithOverlayRoots(nil).Select(t.Context())
+				testutil.FailErr(t, "assign a worker model", err)
+			}
 			_, err := loop.Model.sessionRoutingClient(&tc.session).Stream(t.Context(), modelcall.CompletionRequest{})
 			var missing *failure.ProviderNotConfiguredError
 			if !errors.As(err, &missing) || missing.ProviderID != tc.provider {
@@ -158,12 +169,32 @@ func TestPromptObservationAcknowledgesOnlyDeliveredFrames(t *testing.T) {
 					deps.Model.LLM = &immediateFailingStreamLLM{err: errors.New("model unavailable")}
 				}
 				captures, acknowledgements := 0, 0
+				outputSettled := false
+				origAppend := deps.Projection.AppendMessages
+				deps.Projection.AppendMessages = func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+					for _, m := range msgs {
+						if m.Role == api.MessageRoleAssistant && m.Content == "done" {
+							outputSettled = true
+						}
+					}
+					return origAppend(ctx, sessionID, msgs...)
+				}
+				origUpdate := deps.Projection.UpdateMessage
+				deps.Projection.UpdateMessage = func(ctx context.Context, sessionID, msgID string, msg api.Message) error {
+					if msg.Role == api.MessageRoleAssistant && msg.Content == "done" {
+						outputSettled = true
+					}
+					return origUpdate(ctx, sessionID, msgID, msg)
+				}
 				deps.Context.ObservePrompt = func(context.Context, string) func(inject.CoordinatorTurnFrame) error {
 					captures++
 					if source.calls != captures-1 {
 						t.Errorf("capture happened after workflow read: reads=%d captures=%d", source.calls, captures)
 					}
 					return func(frame inject.CoordinatorTurnFrame) error {
+						if !outputSettled {
+							t.Errorf("observed prompt frame before canonical assistant output settled")
+						}
 						acknowledgements++
 						if frame.WorkflowRevision != int64(acknowledgements) {
 							t.Errorf("acknowledged frame=%+v", frame)

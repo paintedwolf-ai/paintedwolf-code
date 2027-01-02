@@ -47,11 +47,11 @@ func checkWorkerTouches(r *invariants.Run) {
 				want = tools + "/native:beginWorkerEffect"
 			}
 			if ref.Object == concrete {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "use the worker write coordinator at commit")
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "use the worker write coordinator at commit")
 				return
 			}
 			if fn == nil || path.Dir(f.Rel)+":"+invariants.FuncName(fn) != want {
-				r.ReportAt(ref.Pos, f.Site(ref.Pos), "%s belongs only in %s", ref.Object, want)
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "%s belongs only in %s", ref.Object, want)
 				return
 			}
 			seen[ref.Object]++

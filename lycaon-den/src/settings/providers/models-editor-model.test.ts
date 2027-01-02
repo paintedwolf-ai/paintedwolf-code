@@ -486,6 +486,10 @@ describe("models-editor-model", () => {
     expect(providerShowsApiKeyControls(remoteLiteLLM, providerKindProperties["litellm"])).toBe(true);
     expect(providerEndpointIsLoopback(remoteLiteLLM.base_url)).toBe(false);
     expect(providerEndpointIsLoopback("http://localhost:4000/v1")).toBe(true);
+    expect(providerEndpointIsLoopback("http://127.0.0.2:4000/v1")).toBe(true);
+    expect(providerEndpointIsLoopback("grpc://127.0.0.2:50051")).toBe(true);
+    expect(providerEndpointIsLoopback("https://127.example.org/v1")).toBe(false);
+    expect(providerEndpointIsLoopback("grpc://127.example.org:50051")).toBe(false);
     expect(remoteLiteLLM.secret_screen_trusted).toBeUndefined();
 
     const groups = modelAssignmentOptionGroups([remoteLiteLLM]);
@@ -898,6 +902,67 @@ describe("models-editor-model", () => {
     const disabled = setWorkerPoolEnabled(enabled, false);
     expect(usesWorkerPool(disabled)).toBe(false);
     expect(disabled.agent_pool.models).toHaveLength(1);
+  });
+
+  it("enabling worker pool from an empty or blank policy enters pool mode with two rows", () => {
+    const empty: ModelPolicy = {
+      coordinator: { provider_id: "", model: "" },
+      lite: { provider_id: "", model: "" },
+      agent_pool: { selection: "first", models: [] },
+    };
+    expect(usesWorkerPool(empty)).toBe(false);
+
+    const enabledFromEmpty = setWorkerPoolEnabled(empty, true);
+    expect(usesWorkerPool(enabledFromEmpty)).toBe(true);
+    expect(enabledFromEmpty.agent_pool.selection).toBe("random");
+    expect(enabledFromEmpty.agent_pool.models).toEqual([
+      { provider_id: "", model: "" },
+      { provider_id: "", model: "" },
+    ]);
+
+    const singleBlank: ModelPolicy = {
+      ...empty,
+      agent_pool: { selection: "first", models: [{ provider_id: "", model: "" }] },
+    };
+    const enabledFromBlank = setWorkerPoolEnabled(singleBlank, true);
+    expect(usesWorkerPool(enabledFromBlank)).toBe(true);
+    expect(enabledFromBlank.agent_pool.models).toHaveLength(2);
+
+    const disabled = setWorkerPoolEnabled(enabledFromEmpty, false);
+    expect(usesWorkerPool(disabled)).toBe(false);
+    expect(disabled.agent_pool.models).toEqual([{ provider_id: "", model: "" }]);
+  });
+
+  it("pool row helpers preserve exact remaining models when removing the middle row and floor at one row", () => {
+    const first = { provider_id: "openai", model: "gpt-4o-mini" };
+    const middle = { provider_id: "anthropic", model: "claude-sonnet-4" };
+    const last = { provider_id: "google", model: "gemini-2.5-pro" };
+    const threeRows: ModelPolicy = {
+      ...policy,
+      agent_pool: {
+        selection: "round_robin",
+        models: [first, middle, last],
+      },
+    };
+    const fourRows = addPoolRow(threeRows);
+    expect(fourRows.agent_pool.models).toEqual([
+      first,
+      middle,
+      last,
+      { provider_id: "", model: "" },
+    ]);
+    expect(usesWorkerPool(fourRows)).toBe(true);
+
+    const withoutMiddle = removePoolRow(threeRows, 1);
+    expect(withoutMiddle.agent_pool.models).toEqual([first, last]);
+    expect(usesWorkerPool(withoutMiddle)).toBe(true);
+
+    const backToOne = removePoolRow(withoutMiddle, 1);
+    expect(backToOne.agent_pool.models).toEqual([first]);
+    expect(usesWorkerPool(backToOne)).toBe(false);
+
+    const floored = removePoolRow(backToOne, 0);
+    expect(floored.agent_pool.models).toEqual([first]);
   });
 });
 

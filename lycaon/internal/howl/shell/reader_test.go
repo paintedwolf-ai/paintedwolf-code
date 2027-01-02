@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -457,6 +459,27 @@ func TestReaderRowCeiling(t *testing.T) {
 	}
 }
 
+// A reader names the size limit that a statement or a value passed.
+func TestReaderNamesTheSizeLimit(t *testing.T) {
+	for query, want := range map[string]hardening.Limit{
+		"SELECT 1 --" + strings.Repeat("x", sqlconn.MaxSQL):  {Bound: hardening.BoundStatement, Max: sqlconn.MaxSQL},
+		fmt.Sprintf("SELECT zeroblob(%d)", 2*ReaderRowLimit): {Bound: hardening.BoundValue, Max: ReaderRowLimit},
+	} {
+		h := graphHost(t)
+		r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+		testutil.FailErr(t, "open reader", err)
+		c, err := r.Execute(query, Parameters{})
+		if err == nil {
+			_, err = c.Next()
+		}
+		var got *hardening.Limit
+		if !errors.As(err, &got) || *got != want || Kind(err) != BudgetExceeded {
+			t.Fatalf("%.30s = %v, want %v", query, err, &want)
+		}
+		_ = r.Close()
+	}
+}
+
 // After a query that failed, a reader stands where one stands whose queries
 // all succeeded: nothing is locked, and it can open a transaction of its own.
 func TestReaderEndsTheTransactionOfAFailedQuery(t *testing.T) {
@@ -497,6 +520,40 @@ func TestReaderEndsTheTransactionOfAFailedQuery(t *testing.T) {
 			invoke(t, h, "add", 0, "", mainPath, "INSERT INTO saved VALUES(2)")
 			if err := read("SELECT n FROM saved"); Kind(err) != Stale {
 				t.Fatalf("read after another write: %v, want %v", err, Stale)
+			}
+		})
+	}
+}
+
+func TestReaderClosePreservesInnerTimeoutAndClosedPipe(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		innerErr error
+		wantNil  bool
+	}{
+		{"inner_timeout", context.DeadlineExceeded, false},
+		{"closed_pipe", io.ErrClosedPipe, false},
+		{"reader_cancel", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := graphHost(t)
+			r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+			testutil.FailErr(t, "open reader", err)
+			done := make(chan struct{})
+			close(done)
+			r.mu.Lock()
+			r.active = &Cursor{reader: r, done: done, err: tc.innerErr}
+			r.mu.Unlock()
+
+			closeErr := r.Close()
+			if tc.wantNil {
+				if closeErr != nil {
+					t.Fatalf("Close() = %v, want nil", closeErr)
+				}
+				return
+			}
+			if !errors.Is(closeErr, tc.innerErr) {
+				t.Fatalf("Close() = %v, want %v", closeErr, tc.innerErr)
 			}
 		})
 	}

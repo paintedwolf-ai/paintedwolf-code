@@ -19,9 +19,10 @@ import (
 )
 
 func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
-	var commitBeforeAppend bool
+	var events []string
 	reg := toolstest.NewRegistry()
 	_ = reg.Register("answer_decision", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		events = append(events, "tool_run")
 		return `{"status":"resumed"}`, nil
 	})
 
@@ -44,7 +45,7 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 
 	loop.Projection.Deps.UpdateMessage = func(_ context.Context, _, _ string, msg api.Message) error {
 		if msg.Visibility == api.MessageVisibilityTranscript {
-			commitBeforeAppend = true
+			events = append(events, "assistant_commit")
 		}
 		for i := range history {
 			if history[i].ID == msg.ID {
@@ -55,9 +56,7 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	}
 	var appended []api.Message
 	loop.Projection.Deps.AppendMessages = func(_ context.Context, _ string, msgs ...api.Message) error {
-		if !commitBeforeAppend {
-			t.Fatal("assistant must commit to transcript before tool result append")
-		}
+		events = append(events, "tool_append")
 		appended = append(appended, msgs...)
 		return nil
 	}
@@ -86,6 +85,10 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	}
 	if history[0].Visibility != api.MessageVisibilityTranscript {
 		t.Fatalf("assistant visibility = %q want transcript", history[0].Visibility)
+	}
+	wantEvents := []string{"assistant_commit", "tool_run", "tool_append"}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("events = %v, want %v (assistant must commit before tool runs)", events, wantEvents)
 	}
 }
 

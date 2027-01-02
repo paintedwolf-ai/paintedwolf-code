@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -245,10 +246,12 @@ func TestEditorDeletePendingAndUnappliedStateGuard(t *testing.T) {
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			t.Cleanup(unblock)
-			srv.Sources.Mutations.SourceMutations.Effects.SetTrashMover(func(ctx context.Context, path string) (desktoptrash.Receipt, error) {
+			trashDir := t.TempDir()
+			srv.Sources.Mutations.SourceMutations.Effects.SetTrashMover(func(_ context.Context, path string) (desktoptrash.Receipt, error) {
 				close(started)
 				<-release
-				return desktoptrash.MoveTo(ctx, path, desktoptrash.SystemTrash())
+				trashed := filepath.Join(trashDir, filepath.Base(path))
+				return desktoptrash.Receipt{Path: trashed}, os.Rename(path, trashed)
 			})
 			delID := uuid.NewString()
 			settledBeforeStart := make(chan error, 1)
@@ -310,7 +313,15 @@ func (c editorClient) raw(method, suffix string, body any) *httptest.ResponseRec
 		testutil.FailErr(c.t, "encode request", err)
 		reader = bytes.NewReader(encoded)
 	}
-	request := contractfixture.NewAuthedRequest(method, c.base+suffix, reader)
+	target := c.base + suffix
+	if method != http.MethodGet && !strings.Contains(target, "checkout_target=") && !strings.Contains(target, "worktree_id=") && !strings.Contains(target, "/operations/") {
+		if strings.Contains(target, "?") {
+			target += "&checkout_target=project"
+		} else {
+			target += "?checkout_target=project"
+		}
+	}
+	request := contractfixture.NewAuthedRequest(method, target, reader)
 	response := httptest.NewRecorder()
 	c.srv.ServeHTTP(response, request)
 	return response

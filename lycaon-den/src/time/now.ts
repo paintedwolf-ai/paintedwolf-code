@@ -40,7 +40,12 @@ function scheduleMinute(): void {
 
 // A sleeping machine or a hidden window misses ticks; resample when it returns.
 function resample(): void {
-  if (document.visibilityState === "visible") sample();
+  if (document.visibilityState !== "visible") return;
+  sample();
+  if (running === "minute") {
+    clearTimeout(timer);
+    scheduleMinute();
+  }
 }
 
 function clear(): void {
@@ -70,9 +75,12 @@ function reschedule(): void {
     }
   }
   const now = Date.now();
-  lastMinute = Math.floor(now / MINUTE_MS);
+  const currentMinute = Math.floor(now / MINUTE_MS);
   if (subscribers.second > 0) setNowSecondMs(now);
-  setNowMinuteMs(now);
+  if (wasIdle || currentMinute !== lastMinute) {
+    lastMinute = currentMinute;
+    setNowMinuteMs(now);
+  }
   if (next === "second") timer = setInterval(sample, SECOND_MS);
   else scheduleMinute();
 }

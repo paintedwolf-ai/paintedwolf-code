@@ -299,6 +299,15 @@ func measureCoordinatorInjectBlock(
 		)
 		contractcheck.FailErr(t, "RenderBoardOrientationInject", err)
 		return block
+	case "worker_board_orientation":
+		now := time.Date(2026, 5, 31, 14, 0, 0, 0, time.UTC)
+		workerReader, err := prompts.DeclaredReader(nil, "implement")
+		contractcheck.FailErr(t, "DeclaredReader worker_board_orientation", err)
+		block, err := inject.RenderWorkerBoardInject(
+			ctx, renderer, workerReader, "sess-inject-test", fatLangSnapshot(), packboard.InjectScopeFull, true, false, now,
+		)
+		contractcheck.FailErr(t, "RenderWorkerBoardInject", err)
+		return block
 	default:
 		t.Fatalf("PromptBudgetInjectMatrix missing measure hook for %q — add case in measureCoordinatorInjectBlock", spec.ID)
 		return ""

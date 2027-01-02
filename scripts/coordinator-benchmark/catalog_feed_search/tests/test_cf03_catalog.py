@@ -344,6 +344,11 @@ class TestCF03Families(unittest.TestCase):
                     self.assertEqual(result.exception.code, 2)
                     self.assertIn(message, errors.getvalue())
                     self.assertFalse(out.exists())
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as result:
+                cf03_cli.main(["--engine-bin", "lycaon-dev", "--out-dir", str(out), "--families", "K01", "--k01-count", "0"])
+            self.assertEqual(result.exception.code, 2)
+            self.assertIn("counts must be positive", errors.getvalue())
+            self.assertFalse(out.exists())
 
     def test_cli_binds_families_incidents_and_replay_to_retained_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:
@@ -393,7 +398,10 @@ class TestCF03Families(unittest.TestCase):
             self.assertFalse(summary["all_passed"])
             self.assertEqual(tuple(summary["families"]), expected)
             self.assertEqual(summary["incidents"], [incident])
-            self.assertEqual(manifest["summary"], {"all_passed": False, "families": list(expected)})
+            self.assertEqual(
+                manifest["summary"],
+                {"all_passed": False, "incomplete": False, "verdict": "defect", "families": list(expected)},
+            )
             self.assertEqual(manifest["launch_receipt"]["binary_sha256"], digest)
             self.assertEqual(tuple(manifest["launch_receipt"]["per_family_receipts"]), expected)
             self.assertIn(",".join(expected), manifest["replay_command"])
@@ -573,6 +581,136 @@ class TestCF03Families(unittest.TestCase):
                 json.loads(json.dumps(rep.to_dict()))["declared_gaps"],
                 {"catalog_failed": 1, "catalog_incomplete": 1, "catalog_refreshing": 1},
             )
+
+    def test_cf03_cli_reports_blocked_runs_as_incomplete_not_all_passed(self) -> None:
+        from catalog_feed_search.families.cf03_cli import summarize_verdict
+
+        rep = FamilyReport("K02", "sidecar", BASE_SEED_PRIMARY, 1, 0)
+        rep.record_blocked("fixture could not be established")
+        all_ok, incomplete, verdict = summarize_verdict({"K02": rep}, [])
+        self.assertFalse(all_ok)
+        self.assertTrue(incomplete)
+        self.assertEqual(verdict, "incomplete")
+
+        edge_rep = FamilyReport("K07", "sidecar", BASE_SEED_PRIMARY, 0, 1)
+        edge_rep.record_edge("edge_1", False, {"reason": "blocked"}, blocked=True)
+        all_ok2, incomplete2, verdict2 = summarize_verdict({"K07": edge_rep}, [])
+        self.assertFalse(all_ok2)
+        self.assertTrue(incomplete2)
+        self.assertEqual(verdict2, "incomplete")
+
+        # Skipped final generated record with planned=2 and only 1 pass must be incomplete, never passed.
+        short_rep = FamilyReport("K01", "sidecar", BASE_SEED_PRIMARY, 2, 0)
+        short_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        all_ok3, incomplete3, verdict3 = summarize_verdict({"K01": short_rep}, [])
+        self.assertFalse(all_ok3)
+        self.assertTrue(incomplete3)
+        self.assertEqual(verdict3, "incomplete")
+
+        # Complete generated and edge accounting passes.
+        complete_rep = FamilyReport("K01", "sidecar", BASE_SEED_PRIMARY, 2, 1)
+        complete_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        complete_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        complete_rep.record_edge("edge_1", True, {"ok": True})
+        all_ok4, incomplete4, verdict4 = summarize_verdict({"K01": complete_rep}, [])
+        self.assertTrue(all_ok4)
+        self.assertFalse(incomplete4)
+        self.assertEqual(verdict4, "passed")
+
+    def test_snapshot_reflects_edit_rejects_unchanged_snapshot(self) -> None:
+        from catalog_feed_search.families.cf03_k03_k04_k07 import _snapshot_reflects_edit
+
+        stale = {"latest_snapshot_id": "s1", "latest_manifest_id": "m1", "chunk_ids": ["c1"]}
+        same_manifest = {"latest_snapshot_id": "s2", "latest_manifest_id": "m1", "chunk_ids": ["c1"]}
+        edited = {"latest_snapshot_id": "s2", "latest_manifest_id": "m2", "chunk_ids": ["c1", "c2"]}
+        self.assertFalse(_snapshot_reflects_edit(stale, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+        self.assertFalse(_snapshot_reflects_edit(same_manifest, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+        self.assertTrue(_snapshot_reflects_edit(edited, prev_snapshot_id="s1", prev_manifest_id="m1", prev_chunk_ids={"c1"}))
+
+    def test_k03_http_409_without_error_code_is_defect(self) -> None:
+        import io
+
+        class _Untyped409Transport(_FakeSidecarTransport):
+            def request(self, path: str, body: dict[str, object] | None = None, *, method: str = "GET") -> dict[str, object]:
+                if "/source/search" in path and "cursor=" in path:
+                    raise urllib.error.HTTPError(path, 409, "Conflict", {}, io.BytesIO(b"{}"))
+                return super().request(path, body, method=method)
+
+        fake_sc = _FakeManagedSidecar(SidecarDriver(_Untyped409Transport(self.boundary_cfg)))
+        r3 = run_k03_sidecar(fake_sc, self.boundary_cfg, count=2)  # type: ignore[arg-type]
+        self.assertGreaterEqual(r3.failed, 1)
+
+    def test_f07_refined_outage_state_rule_accepts_only_explicit_outage_states(self) -> None:
+        from catalog_feed_search.families.cf04_f07_refined import outage_observed_in_polls
+
+        self.assertEqual(
+            outage_observed_in_polls([{"status": 200, "watch_state": "unknown"}]),
+            (True, False, False),
+        )
+        self.assertEqual(
+            outage_observed_in_polls([{"status": 500, "watch_state": None}]),
+            (False, False, False),
+        )
+        self.assertEqual(
+            outage_observed_in_polls([{"status": 200, "watch_state": "live"}, {"status": 200, "watch_state": "faulted"}]),
+            (True, False, True),
+        )
+        self.assertEqual(
+            outage_observed_in_polls([{"status": 200, "watch_state": "unwatched"}]),
+            (True, False, True),
+        )
+
+    def test_run_cf03_cli_marks_blocked_family_incomplete_and_preserves_replay_options(self) -> None:
+        from unittest.mock import patch
+        from catalog_feed_search.families import cf03_cli
+
+        blocked = FamilyReport("K07", "sidecar", BASE_SEED_PRIMARY, 1, 0)
+        blocked.record_blocked("pre-edit snapshot missing")
+
+        class _FakeSidecar:
+            def __init__(self, binary_path, *_a, **_kw):
+                self.started_utc = "2026-10-01T00:00:00Z"
+                self.proc = type("P", (), {"pid": 123})()
+                self.url = "http://127.0.0.1:1"
+                self.binary_path = binary_path
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def driver(self):
+                return self.driver
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            fake_bin = Path(tmp) / "lycaon-dev"
+            fake_bin.write_bytes(b"bin")
+            fake_rg = Path(tmp) / "rg"
+            fake_rg.write_text("#!/bin/sh\necho 'ripgrep 14.0.0'\n", encoding="utf-8")
+            fake_rg.chmod(0o755)
+            args = cf03_cli.build_parser().parse_args([
+                "--engine-bin", str(fake_bin),
+                "--out-dir", str(out),
+                "--families", "K07",
+                "--k07-count", "3",
+                "--rg-bin", str(fake_rg),
+            ])
+            with patch.object(cf03_cli, "ManagedSidecar", _FakeSidecar), \
+                    patch.object(cf03_cli, "run_k07_sidecar", return_value=blocked):
+                rc = cf03_cli.run_cf03_cli(args)
+            self.assertEqual(rc, 1)
+            summary = json.loads((out / "cf03_sidecar_summary.json").read_text(encoding="utf-8"))
+            self.assertFalse(summary["all_passed"])
+            self.assertTrue(summary["incomplete"])
+            self.assertEqual(summary["verdict"], "incomplete")
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            replay = manifest["replay_command"]
+            self.assertIn("--rg-bin", replay)
+            self.assertIn("--repo-root", replay)
+            self.assertIn("--k07-count", replay)
+            self.assertEqual(replay[replay.index("--k07-count") + 1], "3")
 
 
 if __name__ == "__main__":  # pragma: no cover

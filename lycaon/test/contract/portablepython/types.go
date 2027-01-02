@@ -28,6 +28,7 @@ type VerdictStatus string
 const (
 	VerdictPass          VerdictStatus = "pass"
 	VerdictFail          VerdictStatus = "fail"
+	VerdictUnknown       VerdictStatus = "unknown"
 	VerdictNotApplicable VerdictStatus = "not_applicable"
 )
 
@@ -127,10 +128,10 @@ type GradeReport struct {
 	Verdicts      map[Guarantee]GuaranteeVerdict `json:"verdicts"`
 }
 
-// Pass returns true when no guarantee has VerdictFail.
+// Pass returns true when no guarantee has VerdictFail or VerdictUnknown.
 func (r GradeReport) Pass() bool {
 	for _, v := range r.Verdicts {
-		if v.Status == VerdictFail {
+		if v.Status == VerdictFail || v.Status == VerdictUnknown {
 			return false
 		}
 	}

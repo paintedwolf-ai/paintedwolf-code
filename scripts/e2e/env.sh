@@ -17,3 +17,9 @@ _e2e_env_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../artifact-paths.sh
 source "${_e2e_env_root}/scripts/artifact-paths.sh"
 export LYCAON_E2E_GO_CACHE_DIR="${LYCAON_E2E_GO_CACHE_DIR:-${PW_ARTIFACT_ROOT}/e2e-go-cache}"
+if [[ -z "${TAURI_ENV_PLATFORM:-}" ]]; then
+  case "$(uname -s)" in
+    Darwin) export TAURI_ENV_PLATFORM="darwin" ;;
+    Linux) export TAURI_ENV_PLATFORM="linux" ;;
+  esac
+fi

@@ -33,6 +33,18 @@ func TestTurnLoadWireCacheReturnsDetachedClone(t *testing.T) {
 	if second.Floor[0] != "edit" || second.Tools[0].Tool != "edit" || second.Engine.Name != "local" || second.PreloadedSkill.Name != "debug" || second.Kind.Value != "code" || second.Boundary.IdleMs != 10 {
 		t.Fatalf("cache leaked caller mutation: %+v", second)
 	}
+	// Mutating a cache-hit result must also leave subsequent reads intact.
+	second.Floor[0] = "mutated-hit"
+	second.Tools[0].Tool = "mutated-hit"
+	second.Engine.Name = "mutated-hit"
+	second.PreloadedSkill.Name = "mutated-hit"
+	second.Kind.Value = "mutated-hit"
+	second.Boundary.IdleMs = 777
+
+	third := TurnLoadWire(receipt)
+	if third.Floor[0] != "edit" || third.Tools[0].Tool != "edit" || third.Engine.Name != "local" || third.PreloadedSkill.Name != "debug" || third.Kind.Value != "code" || third.Boundary.IdleMs != 10 {
+		t.Fatalf("cache hit leaked caller mutation to third read: %+v", third)
+	}
 
 	reqReceipt := store.TurnLoadReceipt{
 		ID:        2,
@@ -49,5 +61,10 @@ func TestTurnLoadWireCacheReturnsDetachedClone(t *testing.T) {
 	reqSecond := TurnLoadWire(reqReceipt)
 	if reqSecond.Match.Names[0] != "grep" {
 		t.Fatalf("request match cache leaked caller mutation: %+v", reqSecond.Match)
+	}
+	reqSecond.Match.Names[0] = "mutated-hit"
+	reqThird := TurnLoadWire(reqReceipt)
+	if reqThird.Match.Names[0] != "grep" {
+		t.Fatalf("request match cache hit leaked caller mutation to third read: %+v", reqThird.Match)
 	}
 }

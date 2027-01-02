@@ -53,8 +53,7 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		return mimeTextual, "svg"
 	}
 	if strings.HasPrefix(ct, "text/") ||
-		ct == "application/json" ||
-		ct == "application/ld+json" ||
+		jsonMediaType(ct) ||
 		ct == "application/javascript" ||
 		ct == "application/x-javascript" ||
 		ct == "application/ecmascript" ||

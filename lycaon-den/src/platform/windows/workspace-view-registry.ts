@@ -45,6 +45,7 @@ function setPresentations(next: readonly WorkspaceViewPresentation[]): void {
   publishPresentations(next);
 }
 let mirrorListening = false;
+let presentationGeneration = 0;
 let lastPublished = "";
 let lastRequested = "";
 let publicationRevision = 0;
@@ -168,11 +169,17 @@ export function setCurrentWorkspaceContexts(
   });
 }
 
+function applyPresentations(next: readonly WorkspaceViewPresentation[]): void {
+  presentationGeneration += 1;
+  setPresentations(next);
+}
+
 async function refreshWorkspaceViewPresentations(): Promise<void> {
   if (!isTauriRuntime()) return;
-  setPresentations(
-    await invoke<WorkspaceViewPresentation[]>("list_workspace_view_presentations"),
-  );
+  const startedAt = presentationGeneration;
+  const list = await invoke<WorkspaceViewPresentation[]>("list_workspace_view_presentations");
+  if (presentationGeneration !== startedAt) return;
+  applyPresentations(list);
 }
 
 /** Mirror every live window presentation from the host-managed registry. */
@@ -189,14 +196,16 @@ export async function startWorkspaceViewPresentationMirror(): Promise<
   try {
     unlisten = await listenHostEvent<WorkspaceViewPresentation[]>(
       "workspace-view-presentations-changed",
-      (event) => setPresentations(event.payload),
+      (event) => applyPresentations(event.payload),
     );
     await refreshWorkspaceViewPresentations();
     return () => {
+      presentationGeneration += 1;
       mirrorListening = false;
       unlisten?.();
     };
   } catch (err) {
+    presentationGeneration += 1;
     mirrorListening = false;
     unlisten?.();
     throw err;
@@ -206,6 +215,7 @@ export async function startWorkspaceViewPresentationMirror(): Promise<
 /** Test-only registry reset. */
 export function resetWorkspaceViewRegistryForTests(): void {
   publicationRevision += 1;
+  presentationGeneration += 1;
   hostPublication.cancel();
   pendingHostPublication = undefined;
   setCurrentContexts([]);

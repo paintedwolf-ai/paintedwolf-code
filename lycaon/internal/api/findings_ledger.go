@@ -130,18 +130,22 @@ func (s *Findings) handleExportProjectFindings(w http.ResponseWriter, r *http.Re
 			s.responses.InternalError(w, r, err)
 			return
 		}
-		writeExportDocument(w, "application/sarif+json", p.Name+"-findings.sarif", data)
+		s.writeExportDocument(w, r, "application/sarif+json", p.Name+"-findings.sarif", data)
 	case wire.FindingExportOpenVEX:
 		data, err := scanoutput.ExportLedgerOpenVEX(entries, p.Name, time.Now().UTC())
 		if err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}
-		writeExportDocument(w, "application/json", p.Name+"-findings.openvex.json", data)
+		s.writeExportDocument(w, r, "application/json", p.Name+"-findings.openvex.json", data)
 	}
 }
 
-func writeExportDocument(w http.ResponseWriter, contentType, filename string, data []byte) {
+func (s *Findings) writeExportDocument(w http.ResponseWriter, r *http.Request, contentType, filename string, data []byte) {
+	if err := r.Context().Err(); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", exportFilename(filename)))
 	w.WriteHeader(http.StatusOK)

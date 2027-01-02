@@ -50,7 +50,7 @@ func TestDepsFromManifestsAcrossFormats(t *testing.T) {
 
 	manifests, err := discoverManifests(context.Background(), dir)
 	testutil.FailErr(t, "discover", err)
-	deps := depsFromManifests(dir, manifests)
+	deps := depsFromManifestSnapshots(readManifestSnapshots(dir, manifests))
 	want := map[string]string{
 		"github.com/direct/dep": EcosystemGo,
 		"solid-js":              EcosystemNPM,
@@ -109,7 +109,7 @@ func TestManifestDependenciesDedupeWithinEcosystem(t *testing.T) {
 	writeFile(t, dir, "cpanfile", "requires 'Moose';\nrequires 'Moose';\n")
 	manifests, err := discoverManifests(context.Background(), dir)
 	testutil.FailErr(t, "discover", err)
-	deps := depsFromManifests(dir, manifests)
+	deps := depsFromManifestSnapshots(readManifestSnapshots(dir, manifests))
 	if !slices.Contains(deps, Dep{Name: "Moose", Ecosystem: EcosystemNPM}) ||
 		!slices.Contains(deps, Dep{Name: "Moose", Ecosystem: EcosystemMetaCPAN}) {
 		t.Fatalf("cross-ecosystem package names collapsed: %v", deps)

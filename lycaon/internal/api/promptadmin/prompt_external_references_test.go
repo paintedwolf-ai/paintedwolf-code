@@ -2,6 +2,7 @@ package promptadmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -179,10 +180,17 @@ func TestExplicitProtectedFileReferenceHasNoAgentGrant(t *testing.T) {
 }
 
 type memoryChatGrantStore struct {
-	recorded map[string]hitl.ApprovalGrant
+	recorded   map[string]hitl.ApprovalGrant
+	calls      int
+	failOnCall int
+	failErr    error
 }
 
 func (m *memoryChatGrantStore) RecordChatGrant(_ context.Context, _ string, grant hitl.ApprovalGrant) error {
+	m.calls++
+	if m.failOnCall > 0 && m.calls == m.failOnCall {
+		return m.failErr
+	}
 	if m.recorded == nil {
 		m.recorded = map[string]hitl.ApprovalGrant{}
 	}
@@ -242,6 +250,37 @@ func TestPromptGrantRollbackPreservesAnotherSubmission(t *testing.T) {
 		t.Fatalf("after full revoke: persisted=%d listed=%d, want 0", len(chatStore.recorded), len(gate.ListGrants(sess.ID)))
 	}
 
+	// Multi-reference install failure on the second persistence call must compensate
+	// the first grant while keeping an unrelated submission's grant intact.
+	kept, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, uuid.NewString(), parts)
+	testutil.FailErr(t, "kept grant", err)
+	otherDir := canonPath(t, t.TempDir())
+	pathA := filepath.Join(otherDir, "first.txt")
+	pathB := filepath.Join(otherDir, "second.txt")
+	chatStore.calls = 0
+	chatStore.failOnCall = 2
+	chatStore.failErr = errors.New("injected second grant persistence failure")
+	if _, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, uuid.NewString(), []wire.MessageContentPart{
+		{Path: pathA, ReferenceKind: wire.MessageReferenceKindExternalFile},
+		{Path: pathB, ReferenceKind: wire.MessageReferenceKindExternalFile},
+	}); err == nil || !strings.Contains(err.Error(), "injected second grant persistence failure") {
+		t.Fatalf("multi-reference grant with second failure = %v, want injected persistence error", err)
+	}
+	chatStore.failOnCall = 0
+	if _, ok := grantedRT.Covers(sess.ID, "", pathA, grantedpath.ModeWrite); ok {
+		t.Fatal("failed multi-reference install left first path grant active")
+	}
+	if _, ok := grantedRT.Covers(sess.ID, "", pathB, grantedpath.ModeWrite); ok {
+		t.Fatal("failed multi-reference install left second path grant active")
+	}
+	if _, ok := grantedRT.Covers(sess.ID, "", path, grantedpath.ModeWrite); !ok {
+		t.Fatal("failed multi-reference rollback revoked independent submission's grant")
+	}
+	if len(chatStore.recorded) != 1 || len(gate.ListGrants(sess.ID)) != 1 {
+		t.Fatalf("after failed multi-reference compensation: persisted=%d listed=%d, want 1 each", len(chatStore.recorded), len(gate.ListGrants(sess.ID)))
+	}
+	handler.Submission.revokePromptGrants(t.Context(), kept)
+
 	if _, err := handler.Submission.grantPromptReferences(t.Context(), "", uuid.NewString(), []wire.MessageContentPart{
 		{Path: path, ReferenceKind: wire.MessageReferenceKindExternalFile},
 		{Path: "relative.txt", ReferenceKind: wire.MessageReferenceKindExternalFile},
@@ -266,7 +305,7 @@ func TestReadReferenceImageValidatesProjectRootFile(t *testing.T) {
 	testutil.FailErr(t, "write text", os.WriteFile(filepath.Join(rootDir, "notes.txt"), []byte("hello"), 0o644))
 
 	refs := &References{Caps: promptattach.Active(), Projects: deps.Projects}
-	refDeps := refs.ReferenceDeps(t.Context(), &wire.Session{ID: "sess-1", ProjectID: p.ID})
+	refDeps := refs.ReferenceDepsForProject(t.Context(), &wire.Session{ID: "sess-1", ProjectID: p.ID}, p)
 	raw, mime, err := refDeps.ReadImage(p.ID, rootID, "pic.png")
 	testutil.FailErr(t, "read reference image", err)
 	if mime != "image/png" || len(raw) == 0 {

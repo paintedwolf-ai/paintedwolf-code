@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -55,28 +56,113 @@ func display(s string) string {
 	return s
 }
 
-// cargoMatches evaluates the first comparator of a Cargo version requirement.
-func cargoMatches(req, version string) bool {
-	req = strings.TrimSpace(strings.SplitN(req, ",", 2)[0])
-	if req == "" || req == "*" {
-		return true
+// cargoMatches evaluates every comma-separated comparator of a Cargo version
+// requirement and returns an error for any comparator it cannot parse.
+func cargoMatches(req, version string) (bool, error) {
+	baseVersion, _, _ := strings.Cut(version, "+")
+	isPrerelease := strings.Contains(baseVersion, "-")
+	trimmed := strings.TrimSpace(req)
+	if trimmed == "" {
+		return !isPrerelease, nil
 	}
-	if strings.Contains(version, "-") {
-		return false
+	v, vParts, ok := parseTriple(baseVersion)
+	parts := strings.Split(trimmed, ",")
+	matched := !isPrerelease && ok && vParts > 0
+	for _, raw := range parts {
+		comp := strings.TrimSpace(raw)
+		if comp == "" {
+			return false, fmt.Errorf("unsupported Cargo version requirement %q", req)
+		}
+		compMatch, err := matchCargoComparator(comp, v)
+		if err != nil {
+			return false, fmt.Errorf("unsupported Cargo version requirement %q: %w", req, err)
+		}
+		if !compMatch {
+			matched = false
+		}
 	}
-	v, _ := triple(version)
+	return matched, nil
+}
+
+func matchCargoComparator(comp string, v [3]int) (bool, error) {
+	if comp == "*" {
+		return true, nil
+	}
+	if strings.HasSuffix(comp, ".*") || strings.HasSuffix(comp, ".x") || strings.HasSuffix(comp, ".X") {
+		prefix := comp[:len(comp)-2]
+		r, parts, ok := parseTriple(prefix)
+		if !ok || parts > 2 {
+			return false, fmt.Errorf("invalid wildcard %q", comp)
+		}
+		return v[0] == r[0] && (parts < 2 || v[1] == r[1]), nil
+	}
 	switch {
-	case strings.HasPrefix(req, ">="):
-		r, _ := triple(req[2:])
-		return compareTriples(v, r) >= 0
-	case strings.HasPrefix(req, "="):
-		r, parts := triple(req[1:])
-		return v[0] == r[0] && (parts < 2 || v[1] == r[1]) && (parts < 3 || v[2] == r[2])
-	case strings.HasPrefix(req, "~"):
-		r, parts := triple(req[1:])
-		return compareTriples(v, r) >= 0 && v[0] == r[0] && (parts < 2 || v[1] == r[1])
+	case strings.HasPrefix(comp, ">="):
+		r, _, ok := parseTriple(comp[2:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return compareTriples(v, r) >= 0, nil
+	case strings.HasPrefix(comp, "<="):
+		r, parts, ok := parseTriple(comp[2:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		switch parts {
+		case 1:
+			return v[0] <= r[0], nil
+		case 2:
+			return v[0] < r[0] || (v[0] == r[0] && v[1] <= r[1]), nil
+		default:
+			return compareTriples(v, r) <= 0, nil
+		}
+	case strings.HasPrefix(comp, ">"):
+		r, parts, ok := parseTriple(comp[1:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		switch parts {
+		case 1:
+			return v[0] > r[0], nil
+		case 2:
+			return v[0] > r[0] || (v[0] == r[0] && v[1] > r[1]), nil
+		default:
+			return compareTriples(v, r) > 0, nil
+		}
+	case strings.HasPrefix(comp, "<"):
+		r, _, ok := parseTriple(comp[1:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return compareTriples(v, r) < 0, nil
+	case strings.HasPrefix(comp, "="):
+		r, parts, ok := parseTriple(comp[1:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return v[0] == r[0] && (parts < 2 || v[1] == r[1]) && (parts < 3 || v[2] == r[2]), nil
+	case strings.HasPrefix(comp, "~"):
+		r, parts, ok := parseTriple(comp[1:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return compareTriples(v, r) >= 0 && v[0] == r[0] && (parts < 2 || v[1] == r[1]), nil
+	case strings.HasPrefix(comp, "^"):
+		r, parts, ok := parseTriple(comp[1:])
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return matchCaret(v, r, parts), nil
+	default:
+		r, parts, ok := parseTriple(comp)
+		if !ok {
+			return false, fmt.Errorf("invalid comparator %q", comp)
+		}
+		return matchCaret(v, r, parts), nil
 	}
-	r, parts := triple(strings.TrimPrefix(req, "^"))
+}
+
+func matchCaret(v, r [3]int, parts int) bool {
 	if compareTriples(v, r) < 0 {
 		return false
 	}
@@ -90,19 +176,32 @@ func cargoMatches(req, version string) bool {
 	}
 }
 
-func triple(s string) ([3]int, int) {
+func parseTriple(s string) ([3]int, int, bool) {
 	var out [3]int
-	fields := strings.Split(strings.TrimSpace(s), ".")
-	parts := 0
-	for i := 0; i < len(fields) && i < 3; i++ {
-		n, err := strconv.Atoi(fields[i])
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return out, 0, false
+	}
+	fields := strings.Split(s, ".")
+	if len(fields) > 3 {
+		return out, 0, false
+	}
+	for i, field := range fields {
+		if field == "" {
+			return out, 0, false
+		}
+		for j := 0; j < len(field); j++ {
+			if field[j] < '0' || field[j] > '9' {
+				return out, 0, false
+			}
+		}
+		n, err := strconv.Atoi(field)
 		if err != nil {
-			break
+			return out, 0, false
 		}
 		out[i] = n
-		parts++
 	}
-	return out, parts
+	return out, len(fields), true
 }
 
 func compareTriples(a, b [3]int) int {

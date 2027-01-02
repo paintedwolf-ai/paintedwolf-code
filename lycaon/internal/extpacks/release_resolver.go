@@ -72,9 +72,17 @@ func newGraphResolver(ctx context.Context, projectDir string) *graphResolver {
 	}
 }
 
-func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (map[string]packageCandidate, string, error) {
+func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir string) (_ map[string]packageCandidate, _ string, err error) {
 	r := newGraphResolver(ctx, projectDir)
-	source = strings.TrimSpace(source)
+	defer func() {
+		if err != nil {
+			r.cleanupCandidates()
+		}
+	}()
+	source, err = normalizeInstallSource(source)
+	if err != nil {
+		return nil, "", err
+	}
 	constraint = strings.TrimSpace(constraint)
 	if constraint == "" {
 		constraint = "*"
@@ -111,20 +119,25 @@ func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir str
 	}
 	selected, err := r.solve(requirements, map[string]packageCandidate{})
 	if err != nil {
-		r.cleanupCandidates()
 		return nil, "", err
 	}
 	if err := rejectDependencyCycles(selected); err != nil {
-		r.cleanupCandidates()
 		return nil, "", err
 	}
 	r.cleanupUnselected(selected)
 	return cloneCandidates(selected), rootID, nil
 }
 
-func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (map[string]packageCandidate, string, error) {
+func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (_ map[string]packageCandidate, _ string, err error) {
 	r := newGraphResolver(ctx, projectDir)
-	root, err := r.exactCandidate(source, ref, "")
+	var root packageCandidate
+	defer func() {
+		if err != nil {
+			root.cleanup()
+			r.cleanupCandidates()
+		}
+	}()
+	root, err = r.exactCandidate(source, ref, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -132,13 +145,9 @@ func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (map
 	selected := map[string]packageCandidate{root.Manifest.ID: root}
 	selected, err = r.solve(requirements, selected)
 	if err != nil {
-		root.cleanup()
-		r.cleanupCandidates()
 		return nil, "", err
 	}
 	if err := rejectDependencyCycles(selected); err != nil {
-		root.cleanup()
-		r.cleanupCandidates()
 		return nil, "", err
 	}
 	result := cloneCandidates(selected)
@@ -624,17 +633,18 @@ func releaseRefs(ctx context.Context, source string) ([]string, error) {
 	if err := gitargv.ValidateCloneURL(source); err != nil {
 		return nil, err
 	}
+	runDir := os.TempDir()
 	// Version resolution reads the same refs a clone would; against a local
 	// source that read races this host's own writes exactly the same way.
-	releaseSource, err := gitlease.CloneSource(ctx, source)
+	resolvedSource, releaseSource, err := gitlease.CloneSource(ctx, runDir, source)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseSource()
 	networkCtx, cancel := gitNetworkContext(ctx)
 	defer cancel()
-	out, code, err := gitexec.Run(networkCtx, os.TempDir(), []string{"ls-remote", "--tags", "--refs", "--", source}, gitexec.Opts{
-		Profile: gitexec.ProfileNetwork, RemoteURL: source, Timeout: 10 * time.Minute,
+	out, code, err := gitexec.Run(networkCtx, runDir, []string{"ls-remote", "--tags", "--refs", "--", resolvedSource}, gitexec.Opts{
+		Profile: gitexec.ProfileNetwork, RemoteURL: resolvedSource, Timeout: 10 * time.Minute,
 	})
 	if err != nil {
 		return nil, err

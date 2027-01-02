@@ -59,15 +59,31 @@ class Reach:
         taken = [self.skipped(clauses, run) for run in runs]
         return None if None in taken else taken[-1]
 
+    def subtest_skipped(self, chain, run):
+        """The first clause certain to skip any subtest in chain (outermost to innermost) under run, or None."""
+        for subtest in chain:
+            for condition in subtest.conditions:
+                if self.condition(condition, subtest.file, run) is False:
+                    negated = type(condition)(condition.tokens, not condition.negated, condition.bindings)
+                    return [(negated, subtest.file)]
+            clause = self.skipped(self.index.clauses(subtest, test=True), run)
+            if clause is not None:
+                return clause
+        return None
+
     def skipped_subtests(self, file, function):
         """The subtests that skip in every run that reaches their test, each with its reason."""
         clauses = self.index.clauses(function, test=True)
         runs = [r for r in self.runs if r.selects_package(file.directory) and file.builds(r.goos, r.goarch, r.tags)
                 and r.selects_name(function.name) and self.skipped(clauses, r) is None]
-        for subtest in self.index.subtests(function):
-            clause = self.always_skipped(subtest, runs) if runs else None
-            if clause is not None:
-                yield subtest.name, f"every run that reaches its test skips it ({describe(clause)})"
+        for subtest, chain in self.index.subtest_chains(function):
+            sub_runs = [r for r in runs if r.selects_name(subtest.name, subtest.parts)]
+            if not sub_runs:
+                yield subtest.name, "no run's -run selects it"
+                continue
+            taken = [self.subtest_skipped(chain, run) for run in sub_runs]
+            if None not in taken:
+                yield subtest.name, f"every run that reaches its test skips it ({describe(taken[-1])})"
 
 
 def describe(clause):

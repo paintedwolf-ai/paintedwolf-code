@@ -32,7 +32,45 @@ type completionRetryState struct {
 }
 
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error) {
-	l.scheduleReadRetry(ctx, sessionID, &d, causeErr, l.loopDeps().OnReadRecoveryExhausted)
+	l.scheduleReadRetryWithBudget(ctx, sessionID, &d, causeErr, l.loopDeps().OnReadRecoveryExhausted, true)
+}
+
+func (l *Nudges) deferForPromoteWait(ctx context.Context, sessionID string, d pendingLoopWake) {
+	l.scheduleReadRetryWithBudget(ctx, sessionID, &d, nil, nil, false)
+}
+
+// stopRetryTimers ends every pending retry at host shutdown.
+func (l *Nudges) stopRetryTimers() {
+	if l == nil {
+		return
+	}
+	l.retriesStopped.Store(true)
+	l.pendingQueues.Range(func(_, value any) bool {
+		q, ok := value.(*sessionNudgeQueue)
+		if !ok || q == nil {
+			return true
+		}
+		st := &q.retry
+		st.mu.Lock()
+		if !st.stopped {
+			st.stopped = true
+			st.cancelReason = api.WakeReasonSessionClosed
+		}
+		cancelReason := st.cancelReason
+		st.armed = false
+		st.recheck = false
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		dropped := st.pending
+		st.pending = nil
+		st.mu.Unlock()
+		for _, item := range dropped {
+			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+		}
+		return true
+	})
 }
 
 type readRetryResult uint8
@@ -50,6 +88,10 @@ func (l *Nudges) RetrySettlementCheck(ctx context.Context, sessionID string, cau
 
 // Settlement handles synchronous exhaustion under its own lock.
 func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) readRetryResult {
+	return l.scheduleReadRetryWithBudget(ctx, sessionID, wake, causeErr, onExhausted, true)
+}
+
+func (l *Nudges) scheduleReadRetryWithBudget(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error), consumeAttempt bool) readRetryResult {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return readRetryDiscarded
@@ -75,6 +117,11 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 	if causeErr != nil {
 		st.lastErr = causeErr
 	}
+	// Checked under the lock so a queue created during shutdown cannot arm a timer.
+	if !st.stopped && l.retriesStopped.Load() {
+		st.stopped = true
+		st.cancelReason = api.WakeReasonSessionClosed
+	}
 	if st.stopped {
 		cancelReason := st.cancelReason
 		st.mu.Unlock()
@@ -95,7 +142,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 		}
 		d.retryEpisode = st.episode
 	}
-	if !st.armed && st.attempt >= maxAttempts {
+	if consumeAttempt && !st.armed && st.attempt >= maxAttempts {
 		st.exhaustedEpisode = st.episode
 		lastErr := st.lastErr
 		attempts := st.attempt
@@ -145,7 +192,9 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 			delay = maxReadRetryDelay
 		}
 	}
-	st.attempt++
+	if consumeAttempt {
+		st.attempt++
+	}
 	st.armed = true
 	st.timer = time.AfterFunc(delay, func() {
 		l.deliverReadRetries(retryCtx, sessionID, st)
@@ -164,6 +213,7 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 	st.armed = false
 	st.timer = nil
 	stopped := st.stopped
+	cancelReason := st.cancelReason
 	batch := st.pending
 	st.pending = nil
 	if !stopped {
@@ -171,7 +221,6 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 	}
 	st.mu.Unlock()
 	if stopped {
-		cancelReason := st.cancelReason
 		for _, item := range batch {
 			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
 		}

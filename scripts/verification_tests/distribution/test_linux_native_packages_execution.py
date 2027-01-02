@@ -86,9 +86,11 @@ elif 'install' in sys.argv:
     sys.exit(int(os.environ.get('NATIVE_INSTALL_EXIT', '0')))
 ''')
                 sudo.chmod(0o755)
+                summary = root / "summary.md"
                 env = {**os.environ, "RUNNER_OS": "Linux", "RUNNER_TEMP": str(root),
                        "ImageOS": "ubuntu24", "ImageVersion": "20261022.1", "RUNNER_ARCH": "X64",
-                       "GITHUB_OUTPUT": str(root / "output"), "NATIVE_CALLS": str(calls), "NATIVE_PLAN": PLAN,
+                       "GITHUB_OUTPUT": str(root / "output"), "GITHUB_STEP_SUMMARY": str(summary),
+                       "NATIVE_CALLS": str(calls), "NATIVE_PLAN": PLAN,
                        "NATIVE_RESTORED": str(restored).lower(), "PATH": str(root) + os.pathsep + os.environ["PATH"]}
                 def transfer(_uri, path, _row):
                     path.write_bytes(PAYLOAD)
@@ -105,6 +107,8 @@ elif 'install' in sys.argv:
                     NATIVE.main("install")
                     self.assertEqual(fetch.call_count, 0 if restored else 1)
                     self.assertEqual((archives / "a_1_amd64.deb").read_bytes(), b"cached archive")
+                    self.assertTrue(summary.exists())
+                    self.assertIn('"cached": 1' if restored else '"downloaded": 1', summary.read_text())
                     with patch.dict(os.environ, {"NATIVE_INSTALL_EXIT": "19"}), self.assertRaises(subprocess.CalledProcessError):
                         NATIVE.main("install")
                 records = [json.loads(line) for line in calls.read_text().splitlines()]

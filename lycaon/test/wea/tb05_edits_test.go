@@ -24,16 +24,20 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -341,36 +345,54 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 
 		// Next response freezes AFTER the read completed -> authorized!
 		frozen2 := tools.NewAgentReadBases(h.service.FreezeAgentReads(h.projectID, "chat-e01"))
-		basis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, frozen2.Basis)
-		if err != nil || basis.Revision != doc.Revision {
-			t.Fatalf("next response failed to use completed read: err=%v", err)
+		boundary := sandbox.NewBoundary(sandbox.Config{
+			ProjectRootRequired: true,
+			RejectSymlinkEscape: true,
+		}, []sandbox.ToolProfile{{
+			ID:    toolprofiles.DefaultToolProfileID,
+			Tools: map[string]bool{"write": true, "edit": true},
+		}})
+		editTool := &native.WriteTool{Boundary: boundary}
+		editCtx := func(callID string) tools.ToolContext {
+			return tools.ToolContext{
+				Identity: tools.InvocationIdentity{
+					Agent:      toolprofiles.DefaultToolProfileID,
+					ProjectID:  h.projectID,
+					SessionID:  "chat-e01",
+					ToolCallID: callID,
+					UserTurn:   2,
+				},
+				Source: tools.InvocationSource{
+					Roots:               []projectroot.RootRef{{ID: h.rootID, Label: "primary", Path: h.rootDir, IsPrimary: true}},
+					ActiveRootID:        h.rootID,
+					SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+					RepoFileCount:       100,
+					RepoFileCountKnown:  true,
+					EditorDocuments:     app.NewEditorDocumentsAdapter(h.service),
+					EditorReadBases:     frozen2,
+				},
+			}
 		}
-		// Tool 1 in response 2 writes the file; response advances its own frozen basis.
-		firstWrite := "line1_header\nline2_step1\nline3_middle\nline4_footer\n"
-		res1, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
-			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
-			Content: firstWrite, OperationID: uuid.NewString(),
-			SessionID: "chat-e01", Turn: 2, ToolCallID: "call-w1", ToolName: "edit",
-		})
-		if err != nil || !res1.Saved {
-			t.Fatalf("first write failed: res=%+v err=%v", res1, err)
-		}
-		h.service.RememberAgentRead(h.projectID, "chat-e01", res1.Document.ID, res1.Document.Revision)
-		frozen2.AdvanceBasis(res1.Document.ID, documentcore.ReadBasis{Revision: res1.Document.Revision, Whole: true})
 
-		// Tool 2 in SAME response 2 edits the file it just wrote -> MUST succeed!
-		basis2, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, frozen2.Basis)
-		if err != nil || basis2.Revision != res1.Document.Revision {
-			t.Fatalf("second edit in same response after own write failed: err=%v", err)
+		// Tool 1 in response 2 writes the file through the native tool; the adapter advances
+		// both the current session read basis and the response's frozen read basis automatically.
+		firstWrite := "line1_header\nline2_step1\nline3_middle\nline4_footer\n"
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "doc.txt", Content: firstWrite}, editCtx("call-w1")); err != nil {
+			t.Fatalf("first write via native tool failed: %v", err)
 		}
+		curBasis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, nil)
+		if err != nil || curBasis.Revision <= doc.Revision {
+			t.Fatalf("current read basis did not advance after native edit: rev=%d err=%v", curBasis.Revision, err)
+		}
+		frozenBasis, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e01", doc.ID, frozen2.Basis)
+		if err != nil || frozenBasis.Revision != curBasis.Revision {
+			t.Fatalf("frozen read basis did not advance after native edit: got=%d want=%d err=%v", frozenBasis.Revision, curBasis.Revision, err)
+		}
+
+		// Tool 2 in SAME response 2 edits the file it just wrote -> MUST succeed via the advanced frozen basis!
 		secondWrite := "line1_header\nline2_step2\nline3_middle\nline4_footer\n"
-		res2, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
-			ProjectID: h.projectID, DocumentID: basis2.ID, ExpectedRevision: basis2.Revision,
-			Content: secondWrite, OperationID: uuid.NewString(),
-			SessionID: "chat-e01", Turn: 2, ToolCallID: "call-w2", ToolName: "edit",
-		})
-		if err != nil || !res2.Saved {
-			t.Fatalf("second edit in same response failed: res=%+v err=%v", res2, err)
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "doc.txt", Content: secondWrite}, editCtx("call-w2")); err != nil {
+			t.Fatalf("second edit in same response via native tool failed: %v", err)
 		}
 		if got := h.diskSHA("doc.txt"); got != sha256Hex([]byte(secondWrite)) {
 			t.Fatalf("disk sha after chained same-response write mismatch")
@@ -543,28 +565,56 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("OpenText: ok=%v err=%v", ok, err)
 		}
 		h.service.RememberAgentRead(h.projectID, "chat-e02", doc.ID, doc.Revision)
+		frozen := tools.NewAgentReadBases(h.service.FreezeAgentReads(h.projectID, "chat-e02"))
 		if _, err := h.service.ReplaceSnapshot(ctx, doc.ID, h.projectID, editordoc.SnapshotReplacement{
 			DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
 			Content:         "L1_HUMAN\nL2_beta\nL3_gamma\nL4_delta\nL5_epsilon\n", EOL: "lf",
 		}); err != nil {
 			t.Fatalf("ReplaceSnapshot: %v", err)
 		}
+		boundary := sandbox.NewBoundary(sandbox.Config{
+			ProjectRootRequired: true,
+			RejectSymlinkEscape: true,
+		}, []sandbox.ToolProfile{{
+			ID:    toolprofiles.DefaultToolProfileID,
+			Tools: map[string]bool{"write": true, "edit": true},
+		}})
 		agentProposed := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
-			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
-			Content: agentProposed, OperationID: uuid.NewString(),
-			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-withdraw", ToolName: "edit",
-		})
-		if err != nil || !res.Saved {
-			t.Fatalf("ApplyAgentEdit: res=%+v err=%v", res, err)
+		editTool := &native.WriteTool{Boundary: boundary}
+		if _, err := editTool.Apply(ctx, native.WriteInput{Path: "shared.txt", Content: agentProposed}, tools.ToolContext{
+			Identity: tools.InvocationIdentity{
+				Agent:      toolprofiles.DefaultToolProfileID,
+				ProjectID:  h.projectID,
+				SessionID:  "chat-e02",
+				ToolCallID: "call-e02-withdraw",
+				UserTurn:   1,
+			},
+			Source: tools.InvocationSource{
+				Roots:               []projectroot.RootRef{{ID: h.rootID, Label: "primary", Path: h.rootDir, IsPrimary: true}},
+				ActiveRootID:        h.rootID,
+				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+				RepoFileCount:       100,
+				RepoFileCountKnown:  true,
+				EditorDocuments:     app.NewEditorDocumentsAdapter(h.service),
+				EditorReadBases:     frozen,
+			},
+		}); err != nil {
+			t.Fatalf("native edit tool merge failed: %v", err)
 		}
-		// Because accepted text != proposed text (contains L1_HUMAN), basis MUST be withdrawn.
-		if res.Document.Draft == agentProposed {
-			t.Fatalf("expected merged draft to differ from agentProposed")
+		// Because accepted text != proposed text (contains L1_HUMAN), the adapter MUST
+		// withdraw both the current read basis and the frozen read basis automatically.
+		mergedDoc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "shared.txt")
+		if err != nil || !ok {
+			t.Fatalf("OpenText after merge: ok=%v err=%v", ok, err)
 		}
-		h.service.DropAgentRead(h.projectID, "chat-e02", doc.ID)
+		if mergedDoc.Draft == agentProposed || !strings.Contains(mergedDoc.Draft, "L1_HUMAN") || !strings.Contains(mergedDoc.Draft, "L5_AGENT") {
+			t.Fatalf("expected merged draft to combine human and agent edits, got %q", mergedDoc.Draft)
+		}
 		if _, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e02", doc.ID, nil); !errors.Is(err, editordoc.ErrAgentReadRequired) {
-			t.Fatalf("expected ErrAgentReadRequired after basis withdrawal, got %v", err)
+			t.Fatalf("expected ErrAgentReadRequired for current read after merged result, got %v", err)
+		}
+		if _, err := h.service.AgentReadBase(ctx, h.projectID, "chat-e02", doc.ID, frozen.Basis); !errors.Is(err, editordoc.ErrAgentReadRequired) {
+			t.Fatalf("expected ErrAgentReadRequired for frozen read after merged result, got %v", err)
 		}
 	})
 

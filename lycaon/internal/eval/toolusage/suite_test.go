@@ -3,6 +3,9 @@ package toolusage
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,9 +46,14 @@ func TestSuiteLoadAndSelection(t *testing.T) {
 		t.Fatal("accepted nonexistent case")
 	}
 	path := filepath.Join(t.TempDir(), "bad.yaml")
-	testutil.FailErr(t, "write malformed suite", os.WriteFile(path, []byte("id: typo\ncasses: []\n"), 0o600))
+	validDoc := "id: valid\ncases:\n  - id: c1\n    prompt: inspect\n    project: .\n    outcomes: [reports what it found]\n"
+	testutil.FailErr(t, "write valid suite", os.WriteFile(path, []byte(validDoc), 0o600))
+	if _, err := LoadSuite(path); err != nil {
+		t.Fatalf("valid single-case suite rejected: %v", err)
+	}
+	testutil.FailErr(t, "write suite with unknown field", os.WriteFile(path, []byte(validDoc+"unknown_field: true\n"), 0o600))
 	if _, err := LoadSuite(path); err == nil {
-		t.Fatal("accepted unknown suite fields")
+		t.Fatal("accepted unknown suite field on otherwise valid document")
 	}
 }
 
@@ -170,20 +178,34 @@ func TestSuiteRetainsResultsAndStopsOnModelMismatch(t *testing.T) {
 			if mismatch {
 				model = "different"
 			}
-			suite := &Suite{ID: "suite", Digest: "digest", root: root, Cases: []SuiteCase{{CorpusTask: CorpusTask{ID: "case", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}}}}
+			suite := &Suite{
+				ID: "suite", Digest: "digest", root: root,
+				Cases: []SuiteCase{
+					{CorpusTask: CorpusTask{ID: "case-1", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}},
+					{CorpusTask: CorpusTask{ID: "case-2", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}},
+				},
+			}
 			out := filepath.Join(t.TempDir(), "report.json")
-			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
+			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 2}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
 			report, err := RunSuite(t.Context(), opts)
 			if mismatch != (err != nil) {
 				t.Fatalf("run error = %v, mismatch=%v, cases=%+v", err, mismatch, report.Cases)
 			}
-			if posts != 1 || len(report.Cases) != 1 || report.Cases[0].Final != "Useful answer" {
-				t.Fatalf("lost case result: %+v", report)
+			if mismatch {
+				if posts != 1 || len(report.Cases) != 1 || report.Cases[0].Final != "Useful answer" {
+					t.Fatalf("model mismatch did not stop later cases and runs: posts=%d report=%+v", posts, report)
+				}
+			} else if posts != 4 || len(report.Cases) != 4 || report.Cases[0].Final != "Useful answer" {
+				t.Fatalf("matching suite posts=%d cases=%d, want 4/4: %+v", posts, len(report.Cases), report)
 			}
 			stored, err := LoadSuiteReport(out)
 			testutil.FailErr(t, "read retained report", err)
-			if stored.PromptTokens != 22 {
-				t.Fatalf("tokens=%d", stored.PromptTokens)
+			wantTokens := 4 * 22
+			if mismatch {
+				wantTokens = 22
+			}
+			if stored.PromptTokens != wantTokens {
+				t.Fatalf("tokens=%d, want %d", stored.PromptTokens, wantTokens)
 			}
 			if !mismatch && stored.Cases[0].Status != "review_required" {
 				t.Fatal("tool completion must not fabricate an outcome pass")
@@ -301,5 +323,38 @@ func TestCacheHitRateUsesInclusiveInput(t *testing.T) {
 	}
 	if cacheHitRate(0, 0) != 0 || cacheHitRate(10, 20) != 1 || cacheHitRate(10, -1) != 0 {
 		t.Fatal("invalid cache counts escaped bounds")
+	}
+}
+
+func TestExplorationGuidanceExactSymbolExistsInSource(t *testing.T) {
+	corpus, err := LoadCorpus("../../../test/fixtures/eval/exploration-guidance.yaml")
+	testutil.FailErr(t, "load exploration-guidance corpus", err)
+	var prompt string
+	for _, task := range corpus.Tasks {
+		if task.ID == "exact-symbol-lookup" {
+			prompt = task.Prompt
+			break
+		}
+	}
+	if prompt == "" {
+		t.Fatal("exploration-guidance.yaml missing exact-symbol-lookup task")
+	}
+	const wantFile = "prompts/tool_profile_prompt_vars.go"
+	if !strings.Contains(prompt, wantFile) {
+		t.Fatalf("exact-symbol-lookup prompt does not reference %s: %q", wantFile, prompt)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "../../"+wantFile, nil, 0)
+	testutil.FailErr(t, "parse "+wantFile, err)
+	found := false
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name != nil && strings.Contains(prompt, fn.Name.Name) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("exact-symbol-lookup prompt does not name an existing function in %s: %q", wantFile, prompt)
 	}
 }

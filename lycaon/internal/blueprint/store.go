@@ -18,5 +18,6 @@ type Store interface {
 	Rename(ctx context.Context, projectID, from, to string) error
 	// FreePath returns a unique convention path for title, treating except as free.
 	FreePath(ctx context.Context, projectID, title, except string) (string, error)
+	// List returns ErrFolderUnread together with what it found in the other folders.
 	List(ctx context.Context, projectID string) ([]api.BlueprintSummary, error)
 }

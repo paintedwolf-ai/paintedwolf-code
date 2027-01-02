@@ -34,7 +34,7 @@ func TestCheckpointAutoExpiresToDenied(t *testing.T) {
 	testutil.FailErr(t, "mgr.RequestCheckpoint failed", err)
 
 	final := awaitCheckpointDecided(t, mgr, resp.CheckpointID)
-	if final.Status != hitl.DecisionStatusExpired {
+	if final.Status != api.CheckpointStatusExpired {
 		t.Fatalf("status = %q, want expired (fail-safe deny)", final.Status)
 	}
 	denied, derr := mgr.SessionApprovalDenied(ctx, sessionID)
@@ -56,7 +56,7 @@ func awaitCheckpointDecided(t *testing.T, mgr checkpointPoller, id string) *hitl
 		var err error
 		final, err = mgr.PollCheckpoint(t.Context(), id)
 		testutil.FailErr(t, "PollCheckpoint", err)
-		return final.Status != hitl.DecisionStatusPending
+		return final.Status != api.CheckpointStatusPending
 	})
 	return final
 }
@@ -67,12 +67,12 @@ func TestCheckpointExpiryNotifiesToolApprovalTerminal(t *testing.T) {
 	insertSession(t, sqlDB, sessionID)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 15 * time.Millisecond })
 
-	var gotChat, gotKey string
-	var gotStatus hitl.DecisionStatus
+	var gotChat, gotKey, gotCheckpointID string
+	var gotStatus api.CheckpointStatus
 	var calls int
-	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key string, status hitl.DecisionStatus) {
+	mgr.Authority.SetToolApprovalTerminalHook(func(chat, key, checkpointID string, status api.CheckpointStatus) {
 		calls++
-		gotChat, gotKey, gotStatus = chat, key, status
+		gotChat, gotKey, gotCheckpointID, gotStatus = chat, key, checkpointID, status
 	})
 
 	const grantKey = "command\x00\x00{\"command\":\"echo hi\"}"
@@ -94,16 +94,16 @@ func TestCheckpointExpiryNotifiesToolApprovalTerminal(t *testing.T) {
 	testutil.FailErr(t, "RequestCheckpoint", err)
 
 	final := awaitCheckpointDecided(t, mgr, resp.CheckpointID)
-	if final.Status != hitl.DecisionStatusExpired {
+	if final.Status != api.CheckpointStatusExpired {
 		t.Fatalf("status = %q want expired", final.Status)
 	}
 	if calls != 1 {
 		t.Fatalf("terminal hook calls = %d want 1", calls)
 	}
-	if gotChat != sessionID || gotKey != grantKey {
-		t.Fatalf("hook got chat=%q key=%q", gotChat, gotKey)
+	if gotChat != sessionID || gotKey != grantKey || gotCheckpointID != resp.CheckpointID {
+		t.Fatalf("hook got chat=%q key=%q checkpoint=%q want checkpoint=%q", gotChat, gotKey, gotCheckpointID, resp.CheckpointID)
 	}
-	if gotStatus != hitl.DecisionStatusExpired {
+	if gotStatus != api.CheckpointStatusExpired {
 		t.Fatalf("hook status = %q want expired", gotStatus)
 	}
 }
@@ -137,7 +137,7 @@ func TestRestorePendingExpiresFromOriginalCreationTime(t *testing.T) {
 	}
 	final, err := restarted.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "poll restored checkpoint", err)
-	if final.Status != hitl.DecisionStatusExpired {
+	if final.Status != api.CheckpointStatusExpired {
 		t.Fatalf("status = %q want expired", final.Status)
 	}
 }
@@ -169,7 +169,12 @@ func TestRestorePendingRebuildsCoalescingBeforeExpiry(t *testing.T) {
 		}
 		order <- "restore"
 	})
-	restarted.Authority.SetToolApprovalTerminalHook(func(_, _ string, _ hitl.DecisionStatus) { order <- "terminal" })
+	restarted.Authority.SetToolApprovalTerminalHook(func(_, _, checkpointID string, _ api.CheckpointStatus) {
+		if checkpointID != resp.CheckpointID {
+			t.Errorf("terminal hook checkpoint = %q, want %q", checkpointID, resp.CheckpointID)
+		}
+		order <- "terminal"
+	})
 	testutil.FailErr(t, "restore pending checkpoints", restarted.RestorePending(ctx))
 	if got := <-order; got != "restore" {
 		t.Fatalf("first hook = %q want restore", got)
@@ -202,7 +207,7 @@ func TestStoppedCheckpointsPreservePendingRowsForRestart(t *testing.T) {
 	testutil.FailErr(t, "stop original checkpoint expiries", original.StopExpiryTimers(ctx))
 	pending, err := original.PollCheckpoint(ctx, response.CheckpointID)
 	testutil.FailErr(t, "read after shutdown", err)
-	if pending.Status != hitl.DecisionStatusPending {
+	if pending.Status != api.CheckpointStatusPending {
 		t.Fatalf("shutdown status=%s, want pending", pending.Status)
 	}
 	_, err = database.ExecContext(ctx, "UPDATE checkpoints SET created_at = ? WHERE id = ?", timelayout.Format(time.Now().UTC().Add(-2*time.Hour)), response.CheckpointID)
@@ -215,7 +220,7 @@ func TestStoppedCheckpointsPreservePendingRowsForRestart(t *testing.T) {
 	testutil.FailErr(t, "restore approval after shutdown", restarted.RestorePending(ctx))
 	settled, err := restarted.PollCheckpoint(ctx, response.CheckpointID)
 	testutil.FailErr(t, "read restored expiry", err)
-	if settled.Status != hitl.DecisionStatusExpired {
+	if settled.Status != api.CheckpointStatusExpired {
 		t.Fatalf("restored status=%s, want expired from original deadline", settled.Status)
 	}
 }
@@ -317,7 +322,7 @@ func TestCanceledReviewDoesNotSuppressAnotherAsk(t *testing.T) {
 	testutil.FailErr(t, "cancel review", checkpoints.CancelPendingForSession(ctx, chat, "stop"))
 	final, err := checkpoints.PollCheckpoint(ctx, response.CheckpointID)
 	testutil.FailErr(t, "read canceled review", err)
-	if final.Status != hitl.DecisionStatusCanceled {
+	if final.Status != api.CheckpointStatusCanceled {
 		t.Fatalf("status = %s", final.Status)
 	}
 	suppressed, err := checkpoints.ApprovalReviewSuppressed(ctx, chat, "request")

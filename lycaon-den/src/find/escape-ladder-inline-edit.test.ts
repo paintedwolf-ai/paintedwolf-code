@@ -1,19 +1,40 @@
-import { beforeEach, describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flush } from "solid-js";
+import { tryConsumeEscapeLadder } from "./escape-ladder.ts";
 import {
-  registerEscapeLadderLayer,
-  resetEscapeLadderForTests,
-  tryConsumeEscapeLadder,
-} from "./escape-ladder.ts";
+  findController,
+  openFind,
+  registerFindableView,
+  resetFindControllerForTests,
+  setPrimaryFindableView,
+} from "./find-controller.ts";
 import {
-  closeInlineEdit,
+  inlineEditOpen,
   openInlineEdit,
   resetInlineEditForTests,
 } from "../components/source/inline-edit/inline-edit-controller.ts";
 
 describe("inline edit dismisses before find", () => {
   beforeEach(() => {
-    resetEscapeLadderForTests();
     resetInlineEditForTests();
+    resetFindControllerForTests();
+  });
+
+  afterEach(() => {
+    resetInlineEditForTests();
+    resetFindControllerForTests();
+  });
+
+  it("consumes Escape on the open inline-edit panel before the find bar", () => {
+    const root = document.createElement("div");
+    registerFindableView({
+      id: "stub",
+      rootEl: () => root,
+      scrollMatchIntoView: () => {},
+    });
+    setPrimaryFindableView("stub");
+    openFind();
     openInlineEdit({
       projectId: "p",
       rootId: "r",
@@ -23,19 +44,20 @@ describe("inline edit dismisses before find", () => {
       mode: { kind: "inline" },
       anchor: { top: 10, left: 10, width: 300 },
     });
-    registerEscapeLadderLayer("inlineEdit", {
-      isOpen: () => true,
-      dismiss: () => closeInlineEdit(),
-    });
-    registerEscapeLadderLayer("findBar", {
-      isOpen: () => true,
-      dismiss: () => {
-        throw new Error("Find dismissed before inline edit");
-      },
-    });
-  });
+    flush();
 
-  it("consumes Escape on the open inline-edit panel first", () => {
+    expect(inlineEditOpen()).not.toBeNull();
+    expect(findController.isOpen()).toBe(true);
+
     expect(tryConsumeEscapeLadder()).toBe(true);
+    flush();
+    expect(inlineEditOpen()).toBeNull();
+    expect(findController.isOpen()).toBe(true);
+
+    expect(tryConsumeEscapeLadder()).toBe(true);
+    flush();
+    expect(findController.isOpen()).toBe(false);
+
+    expect(tryConsumeEscapeLadder()).toBe(false);
   });
 });

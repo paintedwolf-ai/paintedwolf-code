@@ -155,6 +155,11 @@ func (h *redirectExecHarness) stageFrame(t *testing.T, visibleCount int, writabl
 
 func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec) (string, error) {
 	t.Helper()
+	return h.invokeWithOfferCheck(t, exec, spec, true)
+}
+
+func (h *redirectExecHarness) invokeWithOfferCheck(t *testing.T, exec DatabaseRedirectExecution, spec DatabaseRedirectSpec, enforceOffer bool) (string, error) {
+	t.Helper()
 	rt := h.rtNoPython
 	if exec.Python {
 		rt = h.rtWithPython
@@ -175,7 +180,7 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 			offered = append(offered, exec.LoadedTool)
 		}
 	}
-	if !slices.Contains(offered, exec.Tool) {
+	if enforceOffer && !slices.Contains(offered, exec.Tool) {
 		return "", fmt.Errorf("%w: %q (offered=%v)", errFrozenToolNotOffered, exec.Tool, offered)
 	}
 
@@ -316,8 +321,8 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 
 	if sum.DatabaseRedirectCells == 0 || sum.DatabaseRedirectNoCalls == 0 || len(sum.DatabaseRedirectCalls) == 0 {
 		t.Fatalf("incomplete redirect matrix: cells=%d noCalls=%d distinctCalls=%d", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(sum.DatabaseRedirectCalls))
@@ -388,14 +393,14 @@ func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, save
 	raw, err := h.invokeRaw(t, sqlWriteOnRO, saveSpec)
 	assertCommandTypedStop(t, raw, err, "COMMAND_DATABASE_STOPPED")
 	checkRO := saveOnly
-	checkRO.Command = `sqlite3 -readonly "$db/visible.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='ro_blocked'"`
+	checkRO.Command = `sqlite3 -readonly "$db/visible.db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ro_blocked'"`
 	checkRO.ArgsJSON = ""
 	checkRaw, checkErr := h.invokeRaw(t, checkRO, saveSpec)
 	contractcheck.FailErr(t, "verify no table created on read-only DB", checkErr)
 	var roOut command.ProgramOutcome
 	contractcheck.FailErr(t, "decode ro check", json.Unmarshal([]byte(checkRaw), &roOut))
-	if strings.TrimSpace(roOut.Stdout) != "" {
-		t.Fatalf("denied SQL write left table on read-only DB: %q", roOut.Stdout)
+	if roOut.Status != 0 || strings.TrimSpace(roOut.Stdout) != "0" {
+		t.Fatalf("read-only DB readback status=%d stdout=%q want status=0 count=0", roOut.Status, roOut.Stdout)
 	}
 
 	// 2. Real matrix cell with Save=false, Writable=true: SQL write creates rw_ok;
@@ -404,6 +409,16 @@ func verifyIndependentSaveAndSQLWrite(t *testing.T, h *redirectExecHarness, save
 	sqlWriteOK.Command = `sqlite3 "$db/visible.db" "CREATE TABLE rw_ok(x INT)"`
 	sqlWriteOK.ArgsJSON = ""
 	contractcheck.FailErr(t, "SQL write without file-save on writable DB", h.execute(t, sqlWriteOK, writeSpec))
+	checkRW := writeOnly
+	checkRW.Command = `sqlite3 -readonly "$db/visible.db" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rw_ok'"`
+	checkRW.ArgsJSON = ""
+	rwRaw, rwErr := h.invokeRaw(t, checkRW, writeSpec)
+	contractcheck.FailErr(t, "verify rw_ok table created on writable DB", rwErr)
+	var rwOut command.ProgramOutcome
+	contractcheck.FailErr(t, "decode rw check", json.Unmarshal([]byte(rwRaw), &rwOut))
+	if rwOut.Status != 0 || strings.TrimSpace(rwOut.Stdout) != "1" {
+		t.Fatalf("writable DB readback status=%d stdout=%q want status=0 count=1", rwOut.Status, rwOut.Stdout)
+	}
 	fileSaveDenied := writeOnly
 	fileSaveDenied.Command = `sqlite3 -readonly "$db/visible.db" .tables > blocked.txt`
 	fileSaveDenied.ArgsJSON = ""
@@ -420,8 +435,8 @@ func TestDatabaseRedirectUnavailableTargetFailsExecution(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 
 	var base DatabaseRedirectExecution
 	var spec DatabaseRedirectSpec
@@ -459,8 +474,8 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 	h := newRedirectExecHarness(t, stock.Catalog)
 
 	var loaderCell DatabaseRedirectExecution
@@ -512,5 +527,14 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	escalatedTool.Tool, escalatedTool.Module, escalatedTool.ArgsJSON, escalatedTool.AfterLoad = "python", "portablepython.help", `{"module":"portablepython.help","args":["sqlite3"]}`, false
 	if err := h.execute(t, escalatedTool, noPySpec); !errors.Is(err, errFrozenToolNotOffered) {
 		t.Fatalf("unoffered tool python: want %v, got %v", errFrozenToolNotOffered, err)
+	}
+	// Bypass the harness offer guard and prove the real executor refuses
+	// unoffered python under the cell's frozen offered plan.
+	if raw, execErr := h.invokeWithOfferCheck(t, escalatedTool, noPySpec, false); execErr == nil {
+		t.Fatalf("executor accepted unoffered tool python: raw=%s", raw)
+	} else if toolrejection.AsToolReject(execErr) == nil {
+		if _, ok := guidance.RefusalFromError(execErr); !ok {
+			t.Fatalf("executor returned untyped error for unoffered python: %v", execErr)
+		}
 	}
 }

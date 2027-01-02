@@ -15,8 +15,11 @@ paths:
       - name: status
         in: query
         required: false
+        description: Only `pending` (or omitted) is accepted; terminal checkpoints are not listed on this endpoint.
         schema:
-          $ref: ../../components/schemas/checkpoint.yaml#/components/schemas/CheckpointStatus
+          type: string
+          enum:
+          - pending
           default: pending
       - name: include_children
         in: query

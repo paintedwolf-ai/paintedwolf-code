@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import statistics
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -52,6 +54,8 @@ def grade_baseline_receipt(
         errs.append(f"receipt marked contaminated={receipt.get('contaminated')!r}: {receipt.get('contamination_reasons')}")
     if receipt.get("contamination_reasons"):
         errs.append(f"non-empty contamination_reasons: {receipt.get('contamination_reasons')}")
+    if receipt.get("workbook_gate_passed") is not True:
+        errs.append(f"workbook_gate_passed must be True (got {receipt.get('workbook_gate_passed')!r})")
 
     for field in ("image_id", "manifest_sha256", "selected_backend", "product_revision", "harness_revision"):
         if not receipt.get(field):
@@ -176,6 +180,25 @@ def grade_baseline_receipt(
                         if inv_id in all_invocations:
                             errs.append(f"{prefix}: duplicate invocation_id={inv_id!r}")
                         all_invocations.add(inv_id)
+                if wname == "frozen_workbook":
+                    warm_med = warm.get("median_tool_latency_ms")
+                    if not isinstance(warm_med, (int, float)) or isinstance(warm_med, bool):
+                        errs.append(f"{wname}/warm: missing or non-numeric median_tool_latency_ms={warm_med!r}")
+                    elif not math.isfinite(warm_med) or warm_med < 0:
+                        errs.append(f"{wname}/warm: invalid median_tool_latency_ms={warm_med!r}")
+                    else:
+                        sample_latencies = [s.get("tool_latency_ms") for s in samples]
+                        if sample_latencies and all(
+                            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+                            for v in sample_latencies
+                        ):
+                            computed_med = statistics.median(sample_latencies)
+                            if not math.isclose(warm_med, computed_med, rel_tol=1e-6, abs_tol=0.1):
+                                errs.append(
+                                    f"{wname}/warm: median_tool_latency_ms={warm_med} differs from sample median {computed_med}"
+                                )
+                        if warm_med > 5000.0:
+                            errs.append(f"{wname}/warm: median_tool_latency_ms={warm_med:.1f}ms exceeds 5000.0ms gate")
 
     return errs
 
@@ -252,6 +275,11 @@ def grade_compare_report(
                     )
             if not isinstance(inv_ids, list) or len(inv_ids) != want_samples or len(set(inv_ids)) != want_samples or any(not x for x in inv_ids):
                 errs.append(f"{wn}/{mk}: {side_name}_invocation_ids missing or non-distinct ({inv_ids})")
+            elif mk == "warm":
+                p = (priming.get(side_name) or {}).get(wn) or {}
+                p_inv = p.get("invocation_id")
+                if p_inv and p_inv in inv_ids:
+                    errs.append(f"{wn}/warm: {side_name} priming invocation_id={p_inv!r} leaked into measured samples")
         if mk == "warm":
             if float(comp.get("baseline_median_construct_ms", 0)) != 0.0:
                 errs.append(

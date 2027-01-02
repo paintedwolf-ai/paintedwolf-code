@@ -164,7 +164,18 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 						want = 1
 					}
 				}
-				for i, row := range out[key].([]map[string]any) {
+				outRows := out[key].([]map[string]any)
+				if len(outRows) != len(refs) {
+					t.Fatalf("audience=%s changed=%s kick=%t %s row count = %d, want %d", audience, mutation, kick, key, len(outRows), len(refs))
+				}
+				for i, row := range outRows {
+					wantLabel := refs[i].Label
+					if mutation == "label" && i == 0 {
+						wantLabel = "new"
+					}
+					if row["label"] != wantLabel {
+						t.Fatalf("audience=%s changed=%s kick=%t root=%d label=%v, want %q", audience, mutation, kick, i, row["label"], wantLabel)
+					}
 					folder, shown := row["python_folder"].(string)
 					if shown != (i == want) || shown && folder != strconv.Quote(refs[i].Variable) || row["python_folder_candidate"] != nil {
 						t.Fatalf("audience=%s changed=%s kick=%t root=%d key=%q want root %d", audience, mutation, kick, i, folder, want)
@@ -176,5 +187,79 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestDatabaseClaimAskModeAndRecordsOperand(t *testing.T) {
+	refs := []projectroot.RootRef{
+		{ID: "a", Label: "one", Variable: "one", Path: "/one", IsPrimary: true},
+	}
+	plan := toolsurface.Compile([]string{"command"}, nil)
+	profile := sandbox.ToolProfile{
+		ID:             prompts.CoordinatorProfileID,
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+	}
+	const folderOperand = `"$db/one.db"`
+	const recordsOperand = `"$db/records.db"`
+
+	makeRows := func() []map[string]any {
+		rows, _ := prompts.WorkspaceRootRows(refs, "a")
+		rows[0]["database_root_generation"] = int64(42)
+		rows[0]["database_candidate"] = prompts.DatabaseCandidate{
+			FolderBinding:  prompts.BindFolder(refs[0], profile.ID),
+			RootGeneration: 42,
+			Operand:        folderOperand,
+			Records:        recordsOperand,
+			Writable:       true,
+		}
+		return rows
+	}
+
+	for _, tc := range []struct {
+		mode         string
+		wantWritable bool
+	}{
+		{mode: "agent", wantWritable: true},
+		{mode: "ask", wantWritable: false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			reader, err := prompts.NewReader(
+				prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: tc.mode},
+				prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()},
+			)
+			testutil.FailErr(t, "NewReader", err)
+
+			out, err := prompts.Vars(reader, map[string]any{"workspace_roots": makeRows()})
+			testutil.FailErr(t, "Vars", err)
+			outRows := out["workspace_roots"].([]map[string]any)
+			if len(outRows) != 1 {
+				t.Fatalf("workspace_roots len = %d, want 1", len(outRows))
+			}
+			got, ok := outRows[0]["database"].(prompts.DatabaseClaim)
+			want := prompts.DatabaseClaim{
+				Operand:  folderOperand,
+				Records:  recordsOperand,
+				Index:    true,
+				Writable: tc.wantWritable,
+			}
+			if !ok || got != want {
+				t.Fatalf("mode=%s database claim = %+v (ok=%t), want %+v", tc.mode, got, ok, want)
+			}
+
+			gotRecords := prompts.RecordsOperand(reader.WithWorkspaceRoots(makeRows()))
+			if gotRecords != recordsOperand || gotRecords == folderOperand {
+				t.Fatalf("mode=%s RecordsOperand() = %q, want %q (distinct from folder %q)", tc.mode, gotRecords, recordsOperand, folderOperand)
+			}
+		})
+	}
+
+	noCommandReader, err := prompts.NewReader(
+		prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: "agent"},
+		prompts.TurnProjection{ProfileID: profile.ID, Plan: toolsurface.Compile([]string{"recall"}, nil), Offered: []string{"recall"}},
+	)
+	testutil.FailErr(t, "NewReader without command", err)
+	if got := prompts.RecordsOperand(noCommandReader.WithWorkspaceRoots(makeRows())); got != "" {
+		t.Fatalf("RecordsOperand() without command = %q, want empty", got)
 	}
 }

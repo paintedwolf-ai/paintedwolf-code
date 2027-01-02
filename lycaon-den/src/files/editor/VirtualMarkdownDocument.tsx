@@ -3,6 +3,7 @@ import { createElementVirtualizer } from "../../layout/element-virtualizer.ts";
 import { For, createEffect, createMemo, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 import type { Token } from "marked";
 import type { MarkdownPreviewBlock } from "../../chat/markdown/markdown-preview-document.ts";
+import type { LiteralHtmlMode } from "../../chat/markdown/markdown-render.ts";
 import { bufferedVirtualRange } from "../../layout/virtual-runway.ts";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { afterPaint } from "../../ui/surface-reveal.ts";
@@ -28,6 +29,7 @@ const SIZE_SWEEP_MAX_WAITS = 25;
 export function VirtualMarkdownDocument(props: {
   document: PreviewDocument;
   projectId: string;
+  literalHtml?: LiteralHtmlMode;
   scrollport: () => HTMLDivElement;
 }) {
   const cache = new Map<number, Token[]>();
@@ -39,7 +41,11 @@ export function VirtualMarkdownDocument(props: {
   let disposed = false;
   let published = false;
   let windowEl: HTMLDivElement | undefined;
-  const sizer = createMarkdownBlockSizer(() => windowEl, () => props.projectId);
+  const sizer = createMarkdownBlockSizer(
+    () => windowEl,
+    () => props.projectId,
+    () => props.literalHtml,
+  );
   const motion = () => scrollportMotionForViewport(props.scrollport());
   const estimateSize = (index: number) => {
     const block = props.document.blocks[index];
@@ -310,7 +316,11 @@ export function VirtualMarkdownDocument(props: {
                 "transition-property": "none",
               }}
             >
-              <MarkdownBody source={item().tokens} projectId={props.projectId} />
+              <MarkdownBody
+                source={item().tokens}
+                projectId={props.projectId}
+                literalHtml={props.literalHtml}
+              />
             </div>
           )}
         </For>

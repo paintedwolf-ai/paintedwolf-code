@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { SourceChatLocation } from "../../api/types.ts";
-import { ledgerAddress, locationRowPath, recordChatLocations, treeAddress } from "./chat-locations.ts";
+import { chatLocationDisplayPath, ledgerAddress, recordChatLocations, treeAddress } from "./chat-locations.ts";
 
 const folder: SourceChatLocation = { id: "loc-folder", session_id: "chat", root_id: "outside", anchor: "Users/me/site", path: "/Users/me/site", kind: "repository", label: "site", hidden: false, available: true };
 const file: SourceChatLocation = { id: "loc-file", session_id: "chat", root_id: "outside", anchor: "Users/me/.ssh/config", path: "/Users/me/.ssh/config", kind: "file", label: ".ssh", hidden: false, available: true };
@@ -12,17 +12,17 @@ describe("chat locations", () => {
     recordChatLocations("project", [folder]);
     expect(ledgerAddress("project", "outside", folder.id, ".")).toEqual({ rootId: "outside", path: folder.anchor });
     expect(ledgerAddress("project", "outside", folder.id, "src/app.ts")).toEqual({ rootId: "outside", path: "Users/me/site/src/app.ts" });
-    expect(locationRowPath(folder, "Users/me/site/src/app.ts")).toBe("src/app.ts");
-    expect(locationRowPath(folder, "Users/me/site")).toBe(".");
-    expect(locationRowPath(folder, "Users/me/sites/other")).toBeUndefined();
+    expect(chatLocationDisplayPath("project", "Users/me/site/src/app.ts")).toBe("site/src/app.ts");
+    expect(chatLocationDisplayPath("project", "Users/me/site")).toBe("site");
+    expect(chatLocationDisplayPath("project", "Users/me/sites/other")).toBeUndefined();
   });
 
   it("lists a file location as its one file", () => {
     recordChatLocations("project", [file]);
     expect(ledgerAddress("project", "outside", file.id, "config")).toEqual({ rootId: "outside", path: file.anchor });
     expect(ledgerAddress("project", "outside", file.id, ".")).toEqual({ rootId: "outside", path: "Users/me/.ssh" });
-    expect(locationRowPath(file, "Users/me/.ssh/config")).toBe("config");
-    expect(locationRowPath(file, "Users/me/.ssh/known_hosts")).toBeUndefined();
+    expect(chatLocationDisplayPath("project", "Users/me/.ssh/config")).toBe(".ssh/config");
+    expect(chatLocationDisplayPath("project", "Users/me/.ssh/known_hosts")).toBeUndefined();
   });
 
   it("translates between tree rows and source history addresses", () => {

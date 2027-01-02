@@ -26,7 +26,20 @@ type Journal interface {
 	// RemoveEntry retains an entry for Undo before removing its original path.
 	// It returns the operation identity.
 	RemoveEntry(context.Context, Removal) (string, error)
+	// InspectEffectReceipt reports the journaled receipt state of a previously
+	// admitted operation ID matching the plan.
+	InspectEffectReceipt(context.Context, Plan) (EffectReceiptStatus, error)
 }
+
+// EffectReceiptStatus describes the journaled state of a known operation ID.
+type EffectReceiptStatus string
+
+const (
+	EffectReceiptNotFound  EffectReceiptStatus = "not_found"
+	EffectReceiptCommitted EffectReceiptStatus = "committed"
+	EffectReceiptUnapplied EffectReceiptStatus = "unapplied"
+	EffectReceiptFailed    EffectReceiptStatus = "failed"
+)
 
 // RemovalSnapshot names the exact tree measured before removal review.
 type RemovalSnapshot struct {
@@ -95,6 +108,8 @@ type Plan struct {
 	Change sourcefeed.Change        `json:"change"`
 	Target fseffect.Location        `json:"target"`
 	From   fseffect.Location        `json:"from,omitempty"`
+	// BeforeEntryKind is set when the entry was of another kind than Record.EntryKind.
+	BeforeEntryKind string `json:"before_entry_kind,omitempty"`
 	// MetadataOnly effects cannot be inferred from content after interruption.
 	MetadataOnly bool `json:"metadata_only,omitempty"`
 }

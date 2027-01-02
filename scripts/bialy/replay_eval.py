@@ -185,6 +185,23 @@ def prf(tp, fp, fn):
     return round(prec, 3), round(rec, 3), round(f1, 3)
 
 
+RANK_SCORE_CEILING = 4.0
+
+
+def select_skill_preload(roster, scores, preload_at, margin):
+    """Match turnload.Ranking.Select: require preload_at > 0, top score in [preload_at, 4.0],
+    and top - runner_up >= margin when more than one skill is scored."""
+    if not roster or not scores or preload_at <= 0:
+        return None
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    top_score = scores[order[0]]
+    if not (preload_at <= top_score <= RANK_SCORE_CEILING):
+        return None
+    if len(order) > 1 and top_score - scores[order[1]] < margin:
+        return None
+    return roster[order[0]]
+
+
 def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=True):
     q = corpus.spec
     load_at = float(q["tools"]["load_at"])
@@ -200,6 +217,7 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
     roster_max = int(q.get("skills", {}).get("roster_max", 6))
     if preload_at is None:
         preload_at = float(q.get("skills", {}).get("preload_at", 3.0))
+    preload_margin = float(q.get("skills", {}).get("margin", 0.0))
     saved_turns = eligible_turns = 0
     bytes_saved = []
     latencies = []
@@ -277,7 +295,8 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         saved = 0
         for name in qs.get("tools", {}).get("options", {}):
             p, _ = option_answer(answers, "tools", name)
-            p = 0.0 if p is None else p
+            if p is None:
+                raise ValueError(f"engine did not answer tool option {name!r}")
             load = p >= load_at and not vetoed
             if load:
                 loaded.add(name)
@@ -305,21 +324,21 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         judged = {name for name in rowfile.relevant(rowfile.skill_pairs(ex)) if name in cards}
         if roster and (read or ex["labels"].get("skill_scores")):
             scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
-            best = max(range(len(scores)), key=lambda i: scores[i])
             order = sorted(range(len(scores)), key=lambda i: -scores[i])
             listed = [roster[i] for i in order[:roster_max] if scores[i] >= list_at]
+            preloaded = select_skill_preload(roster, scores, preload_at, preload_margin)
             roster_sizes.append(len(listed))
             if read:
                 skill_total += 1
-                if scores[best] >= preload_at and roster[best] == read[0]:
+                if preloaded == read[0]:
                     skill_hits += 1
                 if read[0] in listed:
                     skill_listed += 1
             if ex["labels"].get("skill_scores"):
                 judged_total += 1
-                if scores[best] >= preload_at:
+                if preloaded is not None:
                     preloads += 1
-                    preload_hits += roster[best] in judged
+                    preload_hits += preloaded in judged
                 if judged and judged & set(listed):
                     judged_listed += 1
     report = {"turns": len(examples), "tools": {}, "kind": {}, "skills": {}, "requests": {}, "savings": {}, "latency_ms": {}}

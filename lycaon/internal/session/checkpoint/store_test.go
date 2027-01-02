@@ -296,6 +296,51 @@ func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 	}
 }
 
+// Earlier versions stored a checkpoint under the folder's key rather than the
+// saved link path. Loading and updating that checkpoint after a move behind a
+// symlink must find it under its prior key while still refusing unrelated roots.
+func TestCheckpointOfAnEarlierVersionIsFoundAndUpdatedAfterAMove(t *testing.T) {
+	store, dir := newTestCheckpointStore(t)
+	canonicalDir, err := filepath.EvalSymlinks(dir)
+	testutil.FailErr(t, "resolve dir", err)
+	link := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "link the old path", os.Symlink(canonicalDir, link))
+	if enginepaths.SavedRootKey(link) == enginepaths.ProjectKey(link) {
+		t.Fatal("symlink did not separate SavedRootKey and ProjectKey")
+	}
+
+	writeProjectFile(t, canonicalDir, "first.txt", "first")
+	writeProjectFile(t, canonicalDir, "second.txt", "second")
+
+	// Earlier version saved the checkpoint under the resolved folder key.
+	earlier := New(store.stateRoot, canonicalDir, store.references)
+	_, err = earlier.Open(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "open earlier checkpoint", err)
+	testutil.FailErr(t, "capture earlier file", earlier.CapturePreImage(t.Context(), "session", "anchor", "first.txt", ""))
+
+	after := New(store.stateRoot, link, store.references)
+	man, err := after.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load earlier checkpoint via link", err)
+	if _, ok := man.Paths["first.txt"]; !ok {
+		t.Fatalf("loaded manifest missing first.txt: %+v", man.Paths)
+	}
+
+	testutil.FailErr(t, "update earlier checkpoint via link", after.CapturePreImage(t.Context(), "session", "anchor", "second.txt", ""))
+	man, err = after.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "reload updated checkpoint via link", err)
+	if _, ok := man.Paths["first.txt"]; !ok {
+		t.Fatalf("updated manifest missing first.txt: %+v", man.Paths)
+	}
+	if _, ok := man.Paths["second.txt"]; !ok {
+		t.Fatalf("updated manifest missing second.txt: %+v", man.Paths)
+	}
+
+	other := New(store.stateRoot, t.TempDir(), store.references)
+	if _, err := other.Load(t.Context(), "session", "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
+		t.Fatalf("unrelated root loaded moved checkpoint: %v", err)
+	}
+}
+
 func projectTreeSnapshot(t *testing.T, root string) string {
 	t.Helper()
 	var paths []string

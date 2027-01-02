@@ -1,12 +1,16 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/vaultidentity"
 )
 
 func TestDedicatedServiceRequiresExactlyTheVerificationCapability(t *testing.T) {
@@ -57,8 +61,83 @@ func TestDedicatedProtectionReadsActualKernelFacts(t *testing.T) {
 }
 
 func TestNegativeIdleExitIsRefusedBeforeListening(t *testing.T) {
-	if err := run([]string{"--state", t.TempDir(), "--idle-exit=-1s"}); err == nil {
-		t.Fatal("negative idle shutdown accepted")
+	stateDir := t.TempDir()
+	for _, tc := range []struct {
+		flag string
+		want time.Duration
+	}{
+		{flag: "--idle-exit=0", want: 0},
+		{flag: "--idle-exit=1s", want: time.Second},
+	} {
+		cfg, err := parseRunConfig([]string{"--state", stateDir, tc.flag})
+		testutil.FailErr(t, "accept "+tc.flag, err)
+		if cfg.idle != tc.want {
+			t.Fatalf("parseRunConfig(%q).idle = %v, want %v", tc.flag, cfg.idle, tc.want)
+		}
+	}
+	if _, err := parseRunConfig([]string{"--state", stateDir, "--idle-exit=-1s"}); !errors.Is(err, errNegativeIdleExit) {
+		t.Fatalf("parseRunConfig negative idle-exit = %v, want %v", err, errNegativeIdleExit)
+	}
+	sockPath := filepath.Join(t.TempDir(), "vault.sock")
+	if err := run([]string{"--state", stateDir, "--socket", sockPath, "--idle-exit=-1s"}); !errors.Is(err, errNegativeIdleExit) {
+		t.Fatalf("run negative idle-exit = %v, want %v", err, errNegativeIdleExit)
+	}
+	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
+		t.Fatalf("negative idle-exit created socket %q: %v", sockPath, err)
+	}
+}
+
+// An administrator who selects a custody policy the service cannot read gets
+// that refusal through the started command, never the installed default trust.
+func TestStartedServiceRefusesCallersWhenItsSelectedPolicyIsMissing(t *testing.T) {
+	// run makes the process non-dumpable; later tests get the earlier state back.
+	dumpable, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
+	testutil.FailErr(t, "read dumpable state", err)
+	t.Cleanup(func() {
+		if dumpable == 1 {
+			testutil.FailErr(t, "restore dumpable state", unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0))
+		}
+	})
+	sockDir, err := os.MkdirTemp("", "vi") //nolint:usetesting // Short socket path.
+	testutil.FailErr(t, "MkdirTemp", err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	socket, state := filepath.Join(sockDir, "s.sock"), t.TempDir()
+	policy := filepath.Join(t.TempDir(), "missing.json")
+	done := make(chan error, 1)
+	go func() {
+		done <- run([]string{"--socket", socket, "--state", state, "--idle-exit=0", "--trust-policy", policy})
+	}()
+	client := vaultidentity.NewClient(socket)
+	defer func() { _ = client.Close() }()
+	var resp vaultidentity.Response
+	testutil.WaitFor(t, "the started service answers", func() bool {
+		select {
+		case runErr := <-done:
+			t.Fatalf("the service ended before it answered: %v", runErr)
+		default:
+		}
+		answer, askErr := client.Do(vaultidentity.Request{Op: vaultidentity.OpCreate, Account: "age-x25519-identity-v1:0a", Value: []byte("identity")})
+		if askErr != nil && !errors.Is(askErr, vaultidentity.ErrServiceAbsent) {
+			t.Fatalf("request to the started service: %v", askErr)
+		}
+		resp = answer
+		return askErr == nil
+	})
+	if resp.Status != vaultidentity.StatusUnavailable || resp.Message != "the administrator-selected custody policy is unavailable" {
+		t.Fatalf("response with a missing custody policy = %+v", resp)
+	}
+	entries, err := os.ReadDir(state)
+	testutil.FailErr(t, "read state directory", err)
+	if len(entries) != 0 {
+		t.Fatalf("a refused caller stored %v", entries)
+	}
+	// An answered request proves the service handles the stop signal by now.
+	testutil.FailErr(t, "stop the service", unix.Kill(os.Getpid(), unix.SIGTERM))
+	select {
+	case err := <-done:
+		testutil.FailErr(t, "stopped service", err)
+	case <-t.Context().Done():
+		t.Fatal("the service did not stop on SIGTERM")
 	}
 }
 

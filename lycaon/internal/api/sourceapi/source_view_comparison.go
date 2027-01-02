@@ -28,9 +28,7 @@ func (s *ComparisonViews) newComparisonView(scope pagedview.Scope, p *project.Pr
 func (s *ComparisonViews) prepareComparisonView(view *sourceView, p *project.Project, release func()) {
 	s.background.Go(view.ctx, func(ctx context.Context) {
 		defer release()
-		ctx, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(view.ctx, cancel) //nolint:contextcheck // closing the view also cancels its preparation
-		defer cancel()
+		ctx, stop := untilViewEnds(ctx, view.ctx, context.Canceled)
 		defer stop()
 		err := s.prepareComparisonContent(ctx, view, p)
 		if err != nil {

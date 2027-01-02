@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -140,11 +143,50 @@ func securityScannerContract(id string) scancatalog.ScannerContract {
 	}
 }
 
-// ScanFixtureDir returns the bundled scan fixture.
-func ScanFixtureDir(t *testing.T) string {
+// TestdataDir returns the shared test/testdata directory in the repository.
+func TestdataDir(t *testing.T) string {
 	t.Helper()
 	file := testpath.CallerFile()
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "testdata", "scan"))
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "testdata"))
+}
+
+// ScanFixtureDir copies the bundled scan fixture into an isolated temporary
+// Git repository so project attachment indexes only the fixture files rather
+// than the enclosing source checkout.
+func ScanFixtureDir(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join(TestdataDir(t), "scan")
+	dst := t.TempDir()
+	err := filepath.Walk(src, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode())
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- reading checked-in test fixture
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode())
+	})
+	testutil.FailErr(t, "copy scan fixture to isolated repo", err)
+	gittest.InitCommit(t, dst, "scan fixture")
+	return dst
 }
 
 func SecurityToolContext(sessionID, dir, agent string) tools.ToolContext {
@@ -416,30 +458,32 @@ type EngineScanExpect struct {
 
 func AssertScanFindings(t *testing.T, got wire.CodeScan, wantFile string, minCount int) {
 	t.Helper()
+	if err := checkScanFindings(got, wantFile, minCount); err != nil {
+		testutil.FailErr(t, "checkScanFindings failed", err)
+	}
+}
+
+func checkScanFindings(got wire.CodeScan, wantFile string, minCount int) error {
 	if got.Status == wire.CodeScanStatusFailed {
-		t.Fatalf("scan failed: %s", got.Error)
+		return fmt.Errorf("scan failed: %s", got.Error)
 	}
 	if got.Status != wire.CodeScanStatusComplete {
-		t.Fatalf("scan status = %q", got.Status)
+		return fmt.Errorf("scan status = %q", got.Status)
 	}
 	if got.FindingsCount < minCount {
-		t.Fatalf("findings_count = %d, want >= %d", got.FindingsCount, minCount)
+		return fmt.Errorf("findings_count = %d, want >= %d", got.FindingsCount, minCount)
 	}
 	if wantFile == "" {
-		return
+		return nil
 	}
 	for _, f := range got.Findings {
 		for _, loc := range f.Locations {
 			if strings.Contains(loc.URI, wantFile) {
-				return
+				return nil
 			}
 		}
 	}
-	if len(got.Findings) == 0 {
-		// The finding count includes audit rows omitted by the view cap.
-		return
-	}
-	t.Fatalf("no finding with file containing %q (findings_count=%d, audit_rows=%d)", wantFile, got.FindingsCount, len(got.Findings))
+	return fmt.Errorf("no finding with file containing %q (findings_count=%d, rows=%d)", wantFile, got.FindingsCount, len(got.Findings))
 }
 
 // Empty catalogs isolate finding counts from bundled hints and suppressions.

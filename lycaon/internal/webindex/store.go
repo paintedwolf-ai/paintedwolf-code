@@ -162,32 +162,46 @@ func (s *Store) Flush() {
 	if s == nil {
 		return
 	}
-	done := make(chan struct{})
-	s.enqueue(func(*sql.DB) error { close(done); return nil })
+	_ = s.syncWrite(context.Background(), func(*sql.DB) error { return nil })
+}
+
+type syncWriteResult[T any] struct {
+	val T
+	err error
+}
+
+// syncWriteValue waits for a required writer operation and returns its value
+// through the result channel so caller cancellation cannot race writer state.
+func syncWriteValue[T any](s *Store, ctx context.Context, op func(*sql.DB) (T, error)) (T, error) {
+	var zero T
+	if s == nil {
+		return zero, nil
+	}
+	done := make(chan syncWriteResult[T], 1)
 	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
+	case s.ops <- func(db *sql.DB) error {
+		val, err := op(db)
+		done <- syncWriteResult[T]{val: val, err: err}
+		return nil
+	}:
+		raiseMax(&s.queueHighWater, int64(len(s.ops)))
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+	select {
+	case res := <-done:
+		return res.val, res.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
 	}
 }
 
 // syncWrite waits for a required writer operation.
 func (s *Store) syncWrite(ctx context.Context, op func(*sql.DB) error) error {
-	if s == nil {
-		return nil
-	}
-	done := make(chan error, 1)
-	select {
-	case s.ops <- func(db *sql.DB) error { done <- op(db); return nil }:
-		raiseMax(&s.queueHighWater, int64(len(s.ops)))
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	_, err := syncWriteValue(s, ctx, func(db *sql.DB) (struct{}, error) {
+		return struct{}{}, op(db)
+	})
+	return err
 }
 
 // QueuePage records a fetched page's metadata asynchronously.

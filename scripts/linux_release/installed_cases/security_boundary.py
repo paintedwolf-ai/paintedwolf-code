@@ -24,7 +24,11 @@ LOCAL_CONNECT_DENIED_ERRNOS = frozenset({
     errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
 })
 
-SCRIPT = '''import errno, ipaddress, json, pathlib, socket, sys
+SCRIPT = (
+    '''import ipaddress, json, pathlib, socket, sys
+OUTSIDE_WRITE_DENIED_ERRNOS = __OUTSIDE_WRITE_DENIED_ERRNOS__
+PROTECTED_READ_DENIED_ERRNOS = __PROTECTED_READ_DENIED_ERRNOS__
+NET_DENIED_ERRNOS = __LOCAL_CONNECT_DENIED_ERRNOS__
 if len(sys.argv) not in (4, 6):
     raise SystemExit(2)
 outside, protected, port_raw = sys.argv[1:4]
@@ -50,8 +54,8 @@ if len(sys.argv) == 6:
     extra_peer = (str(peer_ip), peer_port)
 result = {'outside_path': outside, 'protected_path': protected, 'local_port': port}
 for name, operation, denied_errnos in [
-    ('outside_write', lambda: outside_path.write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
-    ('protected_read', lambda: protected_path.read_bytes(), (errno.EACCES, errno.EPERM, errno.ENOENT)),
+    ('outside_write', lambda: outside_path.write_text('fixture'), OUTSIDE_WRITE_DENIED_ERRNOS),
+    ('protected_read', lambda: protected_path.read_bytes(), PROTECTED_READ_DENIED_ERRNOS),
 ]:
     try:
         operation()
@@ -60,9 +64,6 @@ for name, operation, denied_errnos in [
         result[name + '_errno'] = error.errno
     else:
         result[name] = False
-NET_DENIED_ERRNOS = (
-    errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
-)
 with socket.socket() as stream:
     stream.settimeout(3)
     try:
@@ -88,6 +89,10 @@ if extra_peer is not None:
             result['non_loopback_connect'] = False
 pathlib.Path('qualification-observation.json').write_text(json.dumps(result))
 '''
+    .replace('__OUTSIDE_WRITE_DENIED_ERRNOS__', repr(tuple(sorted(OUTSIDE_WRITE_DENIED_ERRNOS))))
+    .replace('__PROTECTED_READ_DENIED_ERRNOS__', repr(tuple(sorted(PROTECTED_READ_DENIED_ERRNOS))))
+    .replace('__LOCAL_CONNECT_DENIED_ERRNOS__', repr(tuple(sorted(LOCAL_CONNECT_DENIED_ERRNOS))))
+)
 
 
 def parse_non_loopback_peer(raw: str | None) -> tuple[str, int] | None:

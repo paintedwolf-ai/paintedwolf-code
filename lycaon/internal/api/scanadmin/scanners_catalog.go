@@ -345,6 +345,28 @@ func (s *Handler) HandleUpdateProjectScanner(w http.ResponseWriter, r *http.Requ
 	httpio.WriteJSON(w, http.StatusOK, sum)
 }
 
+func (s *Handler) HandleDeleteProjectScanners(w http.ResponseWriter, r *http.Request) {
+	p, ok := requestscope.ProjectByURLID(s.Projects, s.responses, w, r)
+	if !ok {
+		return
+	}
+	if !requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceScanConfig) {
+		s.responses.Fail(w, wire.ApiErrorCodeTrustSurfaceOff, "project scan reporting is off — open Trust and turn it on")
+		return
+	}
+	homeDir, err := configdir.UserConfigDir()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	projectDir := project.PrimaryRootPath(p)
+	if err := s.scannerCatalogStore(homeDir).ClearProjectScannerOverrides(r.Context(), projectDir); err != nil {
+		s.writeScannerStoreError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Handler) lookupScannerSummary(w http.ResponseWriter, r *http.Request, id, projectDir, homeDir string) (wire.ScannerSummary, bool) {
 	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, projectDir, homeDir)
 	if err != nil {

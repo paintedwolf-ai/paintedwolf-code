@@ -370,6 +370,12 @@ describe("watch formatting and schedule preview", () => {
     expect(promptPreviewOmitsContent("  First line\n   \n", 40)).toBe(false);
     expect(promptPreviewOmitsContent("Short prompt", 40)).toBe(false);
 
+    // Whole-character counting never splits surrogate-pair emojis and keeps text/shortened in sync.
+    expect(formatFirstPromptLine("🚀🔥🎉✅", 4)).toBe("🚀🔥🎉✅");
+    expect(promptPreviewOmitsContent("🚀🔥🎉✅", 4)).toBe(false);
+    expect(formatFirstPromptLine("🚀🔥🎉✅✨", 4)).toBe("🚀🔥🎉…");
+    expect(promptPreviewOmitsContent("🚀🔥🎉✅✨", 4)).toBe(true);
+
     expect(
       formatHostWatchError(
         new LycaonApiError("Daily cap reached.", 409, "watch_daily_cap_reached", {

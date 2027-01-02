@@ -465,14 +465,22 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		listingDeltaC := count(cl100k, p.afterListing) - count(cl100k, p.beforeListing)
 		totalDeltaC := schemaDeltaC + listingDeltaC
 
+		// Also render the actual delivered skill listing through agentSkillViews
+		// and verify the delivered token cost matches the per-profile listing budget.
+		renderedListing := renderedSkillListing(p.afterListing, convertDocs, writePDF)
+		renderedDeltaO := count(o200k, renderedListing) - count(o200k, p.beforeListing)
+		if renderedDeltaO != listingDeltaO {
+			t.Errorf("profile %s rendered skill view delta = %+d, want %+d (delivered listing=%q)", p.name, renderedDeltaO, listingDeltaO, renderedListing)
+		}
+
 		t.Logf("BUDGET profile=%s o200k(schema=%+d listing=%+d total=%+d) cl100k(schema=%+d listing=%+d total=%+d)",
 			p.name, schemaDeltaO, listingDeltaO, totalDeltaO, schemaDeltaC, listingDeltaC, totalDeltaC)
 
 		if p.conversionOnly && totalDeltaO > 5 {
 			t.Errorf("conversion-only profile %s exceeded +5 token budget: delta=%+d", p.name, totalDeltaO)
 		}
-		if p.newlyEligibleAuth && listingDeltaO > 20 {
-			t.Errorf("authoring profile %s listing delta too large: %+d", p.name, listingDeltaO)
+		if p.newlyEligibleAuth && renderedDeltaO > 20 {
+			t.Errorf("authoring profile %s rendered listing delta too large: %+d", p.name, renderedDeltaO)
 		}
 	}
 
@@ -496,4 +504,19 @@ func TestPDF01PromptBudgetDeltas(t *testing.T) {
 		count(o200k, helpReport), count(cl100k, helpReport),
 		count(o200k, helpMerge), count(cl100k, helpMerge),
 	)
+}
+
+// renderedSkillListing renders the skills a listing names as an agent receives them.
+func renderedSkillListing(listing string, offered ...skills.Skill) string {
+	var delivered []skills.Skill
+	for _, skill := range offered {
+		if strings.Contains(listing, skill.Name) {
+			delivered = append(delivered, skill)
+		}
+	}
+	var lines []string
+	for _, v := range agentSkillViews(delivered) {
+		lines = append(lines, "- `"+v.Name+"`: "+v.Description)
+	}
+	return strings.Join(lines, "\n")
 }

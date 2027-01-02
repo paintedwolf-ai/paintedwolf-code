@@ -46,7 +46,11 @@ where
             return Err(Failure::Cancelled.into());
         };
         let _pref_lock = record_lock::acquire(dir, persistence::PREFERENCES_LOCK_FILE)?;
-        if !persistence::automatic_updates_allowed_in(dir, true) {
+        if !persistence::automatic_update_allowed_for_channel_in(
+            dir,
+            true,
+            transaction.candidate.channel,
+        ) {
             return Err(Failure::Cancelled.into());
         }
         transaction.phase = Phase::Committed;
@@ -97,13 +101,17 @@ mod tests {
         Arc,
     };
 
-    fn prefs(enabled: bool) -> persistence::Preferences {
+    fn prefs_with_channel(enabled: bool, channel: UpdateChannel) -> persistence::Preferences {
         persistence::Preferences {
             format_version: 2,
             automatic_updates_enabled: enabled,
-            channel: UpdateChannel::Stable,
+            channel,
             rollout_bucket: 0,
         }
+    }
+
+    fn prefs(enabled: bool) -> persistence::Preferences {
+        prefs_with_channel(enabled, UpdateChannel::Stable)
     }
 
     #[test]
@@ -320,5 +328,96 @@ mod tests {
                 assert!(spawned.load(Ordering::SeqCst));
             }
         }
+    }
+
+    #[test]
+    fn automatic_commit_refuses_channel_switch_while_manual_and_recovery_proceed() {
+        let root = crate::test_support::TempDir::new("commit-channel-switch");
+        let prefs_dir = root.join("updates");
+        std::fs::create_dir_all(&prefs_dir).unwrap();
+        // Another installation switched the shared channel to Stable while Preview was prepared.
+        persistence::write_preferences(
+            &prefs_dir,
+            &prefs_with_channel(true, UpdateChannel::Stable),
+        )
+        .unwrap();
+
+        let mut preview_tx = super::super::tests::fixture(&root);
+        preview_tx.phase = Phase::Prepared;
+        preview_tx.candidate.channel = UpdateChannel::Preview;
+        let wrote = AtomicBool::new(false);
+        let spawned = AtomicBool::new(false);
+
+        let err = commit_with(
+            &mut preview_tx,
+            ActivationOrigin::Automatic,
+            Some(&prefs_dir),
+            |_| {
+                wrote.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| {
+                spawned.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Failure::Cancelled);
+        assert_eq!(preview_tx.phase, Phase::Prepared);
+        assert!(!wrote.load(Ordering::SeqCst));
+        assert!(!spawned.load(Ordering::SeqCst));
+
+        // Control: explicit install and committed recovery stay allowed regardless of channel change.
+        for origin in [ActivationOrigin::Explicit, ActivationOrigin::CommittedRecovery] {
+            let mut tx = super::super::tests::fixture(&root);
+            tx.candidate.channel = UpdateChannel::Preview;
+            tx.phase = if origin == ActivationOrigin::CommittedRecovery {
+                Phase::Committed
+            } else {
+                Phase::Prepared
+            };
+            let spawned = AtomicBool::new(false);
+            commit_with(
+                &mut tx,
+                origin,
+                Some(&prefs_dir),
+                |t| {
+                    assert_eq!(t.phase, Phase::Committed);
+                    Ok(())
+                },
+                |_| {
+                    spawned.store(true, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(spawned.load(Ordering::SeqCst));
+        }
+
+        // Control: when stored channel still matches Preview, automatic commit proceeds.
+        persistence::write_preferences(
+            &prefs_dir,
+            &prefs_with_channel(true, UpdateChannel::Preview),
+        )
+        .unwrap();
+        let mut matching_tx = super::super::tests::fixture(&root);
+        matching_tx.phase = Phase::Prepared;
+        matching_tx.candidate.channel = UpdateChannel::Preview;
+        let spawned = AtomicBool::new(false);
+        commit_with(
+            &mut matching_tx,
+            ActivationOrigin::Automatic,
+            Some(&prefs_dir),
+            |t| {
+                assert_eq!(t.phase, Phase::Committed);
+                Ok(())
+            },
+            |_| {
+                spawned.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(spawned.load(Ordering::SeqCst));
     }
 }

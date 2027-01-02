@@ -191,6 +191,7 @@ function installTauriCloseListener(): void {
     const appWindow = getCurrentWindow();
     if (!disposeCloseListener) {
       const release = await appWindow.onCloseRequested(async (event) => {
+        if (stale()) return;
         event.preventDefault();
         if (closing || appExit) return;
         const controller = new AbortController();
@@ -214,12 +215,18 @@ function installTauriCloseListener(): void {
       disposeCloseListener = release;
     }
     if (!disposeExitRequestedListener) {
-      const release = await listenHostEvent<ExitRequest>("app-exit-requested", ({ payload }) => { void prepareApplicationExit(payload); });
+      const release = await listenHostEvent<ExitRequest>("app-exit-requested", ({ payload }) => {
+        if (stale()) return;
+        void prepareApplicationExit(payload);
+      });
       if (stale()) { release(); return; }
       disposeExitRequestedListener = release;
     }
     if (!disposeExitCancelledListener) {
-      const release = await listenHostEvent<ExitRequest>("app-exit-cancelled", ({ payload }) => cancelApplicationExit(payload));
+      const release = await listenHostEvent<ExitRequest>("app-exit-cancelled", ({ payload }) => {
+        if (stale()) return;
+        cancelApplicationExit(payload);
+      });
       if (stale()) { release(); return; }
       disposeExitCancelledListener = release;
     }

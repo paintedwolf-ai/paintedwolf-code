@@ -18,7 +18,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
     "workspaceId" | "roots" | "sessionId" | "worktreeIds" | "retainPresentation" |
     "navigationRevision" | "navigationOrigin" | "onRevealMotionStart" |
     "selectedEntry" | "onSelectEntry" | "agentPresenceForPath" | "onOpenFile" |
-    "onRevertFile" | "createEntry" | "renaming" | "onCommitRename" |
+    "createEntry" | "renaming" | "onCommitRename" |
     "onCancelRename" | "onMovePath" | "onReady" | "onRowMenu" |
     "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled"> & {
       navigationRevision: number;
@@ -26,6 +26,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
       displayedTreeFile: ActiveFile;
       explicitTreeReveal: ActiveFile;
       scopeMarksVersion: number;
+      onRevertFile: (rootId: string, path: string, origin: "tree" | "review") => void;
       onOpenReviewFile: ComponentProps<typeof ReviewLens>["onOpenFile"];
       /** The selected chat, whose locations outside the project the tree lists. */
       chatId?: string;
@@ -86,7 +87,7 @@ export function FilesNavigationPane(props: Props) {
             setSelectedFileVersion(props.projectId, key, version);
             recordInventoryOpen(props.projectId, { rootId: version.rootId, path: version.path });
           }}
-          onRevertFile={props.onRevertFile}
+          onRevertFile={(rootId, path) => props.onRevertFile(rootId, path, "review")}
           onRowMenu={(anchor, row) => props.onRowMenu?.({ x: anchor.clientX, y: anchor.clientY },
             { surface: "changed-file", rootId: row.rootId, path: row.path, name: row.basename })}
         />
@@ -139,10 +140,10 @@ export function FilesNavigationPane(props: Props) {
               const outside = chatLocation(props.projectId, selection.rootId);
               props.onOpenFile({ ...selection, ...toLedger(selection.rootId, selection.path), ...(outside ? { rootLabel: OUTSIDE_ROOT_LABEL, locationId: outside.id } : {}) }, intent);
             }}
-            onRevertFile={props.onRevertFile ? (rootId, path) => {
+            onRevertFile={(rootId, path) => {
               const address = toLedger(rootId, path);
-              props.onRevertFile?.(address.rootId, address.path);
-            } : undefined}
+              props.onRevertFile(address.rootId, address.path, "tree");
+            }}
             createEntry={props.createEntry}
             renaming={props.renaming}
             onCommitRename={props.onCommitRename}

@@ -104,7 +104,7 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 		return active, stopGoesOn, err
 	}
 
-	if _, err := m.cancelTree(ctx, root, reason); err != nil {
+	if _, err := m.cancelTree(ctx, root, 0, reason); err != nil {
 		return root, stopGoesOn, err
 	}
 	return root, stopNeedsAmbient, nil

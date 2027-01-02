@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestBundledCatalogValidates(t *testing.T) {
@@ -50,6 +51,47 @@ func TestParseCatalogRefusesAnEarlierFormat(t *testing.T) {
 	earlier := strings.Replace(string(raw), "version: 3", "version: 2", 1)
 	if _, err := ParseCatalog([]byte(earlier)); err == nil || !strings.Contains(err.Error(), "version 2 is not 3") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestParseCatalogRejectsNaNThresholds(t *testing.T) {
+	raw, err := config.Read(config.Decisions)
+	testutil.FailErr(t, "read decisions", err)
+	base := string(raw)
+
+	for _, tc := range []struct {
+		name    string
+		section string
+		field   string
+		want    string
+	}{
+		{name: "request load_at", section: "request:", field: "load_at:", want: "request.load_at"},
+		{name: "lookup read_at", section: "lookup:", field: "read_at:", want: "lookup.read_at"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := strings.Split(base, "\n")
+			inSection := false
+			replaced := false
+			for i, line := range lines {
+				trimmed := strings.TrimSpace(line)
+				if !strings.HasPrefix(line, " ") && strings.HasSuffix(trimmed, ":") {
+					inSection = trimmed == tc.section
+					continue
+				}
+				if inSection && strings.HasPrefix(trimmed, tc.field) {
+					indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+					lines[i] = indent + tc.field + " .nan"
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				t.Fatalf("did not find %s %s in decisions catalog", tc.section, tc.field)
+			}
+			if _, err := ParseCatalog([]byte(strings.Join(lines, "\n"))); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ParseCatalog(.nan for %s) error = %v, want %q", tc.name, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -257,21 +299,40 @@ func TestToolAndSkillIdentifiersShareBoundaryMatching(t *testing.T) {
 func TestGitCommitSchemaRequestCandidateLeadsWithBranchCommitAndPushOperation(t *testing.T) {
 	raw, err := config.Read(config.PlatformTools + "/operation-schemas/git_commit.yaml")
 	testutil.FailErr(t, "read git_commit schema", err)
-	var desc string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(line, "description:") {
-			desc = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "description:")), `"`)
-			break
-		}
+	var schema struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
 	}
-	if desc == "" {
+	testutil.FailErr(t, "unmarshal git_commit schema", yaml.Unmarshal(raw, &schema))
+	if strings.TrimSpace(schema.Description) == "" {
 		t.Fatal("git_commit.yaml missing description")
 	}
-	candidate := RequestCandidate(ToolCard{Name: "git_commit", Description: desc})
+	card := ToolCard{Name: "git_commit", Description: schema.Description}
+	candidate := RequestCandidate(card)
+	if !strings.HasPrefix(candidate, "Tool git_commit: ") {
+		t.Fatalf("RequestCandidate = %q, want the prefix Tool git_commit:", candidate)
+	}
+	if words := len(strings.Fields(strings.TrimPrefix(candidate, "Tool git_commit: "))); words == 0 || words > CardMaxWords {
+		t.Fatalf("RequestCandidate description words = %d, want in 1..%d", words, CardMaxWords)
+	}
 	for _, want := range []string{"edited", "branch", "push"} {
 		if !strings.Contains(candidate, want) {
-			t.Fatalf("git_commit RequestCandidate %q missing %q within 60-word window", candidate, want)
+			t.Fatalf("git_commit RequestCandidate %q missing %q within %d-word window", candidate, want, CardMaxWords)
 		}
+	}
+	// Verify the live bounded card reaches the ranker unchanged when resolving free text.
+	fake := &decidetest.Fake{Scores: []float64{4.0}}
+	cat, err := LoadCatalog()
+	testutil.FailErr(t, "LoadCatalog", err)
+	res := ResolveRequest(t.Context(), fake, cat.Request, "commit edited files on a branch and push", []ToolCard{card})
+	if res.Abstained {
+		t.Fatalf("ResolveRequest abstained: %+v", res)
+	}
+	if len(fake.Ranks) != 1 || len(fake.Ranks[0].Candidates) != 1 || fake.Ranks[0].Candidates[0] != candidate {
+		t.Fatalf("ranker received %+v, want single live bounded candidate %q", fake.Ranks, candidate)
+	}
+	if loaded := res.Loaded(); len(loaded) != 1 || loaded[0] != "git_commit" {
+		t.Fatalf("ResolveRequest loaded = %v, want [git_commit]", loaded)
 	}
 }
 

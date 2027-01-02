@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { byTestid, isVisible, resolve } from "./core.ts";
 import { installLycaonDriver } from "./page-api.ts";
 
 class FakeXMLHttpRequest extends EventTarget {
@@ -68,6 +69,7 @@ describe("semantic driver XHR idle tracking", () => {
     fetchResolvers = [];
     delete window.__lycaonPending;
     delete window.__lycaonMutations;
+    delete window.__lycaonRequests;
     delete window.__lycaonDriver;
     // Fresh subclass per test so installIdleHooks wraps a clean prototype each run.
     class IsolatedFakeXHR extends FakeXMLHttpRequest {}
@@ -83,6 +85,7 @@ describe("semantic driver XHR idle tracking", () => {
     window.fetch = origFetch;
     delete window.__lycaonPending;
     delete window.__lycaonMutations;
+    delete window.__lycaonRequests;
     delete window.__lycaonDriver;
     document.body.replaceChildren();
   });
@@ -230,12 +233,88 @@ describe("semantic driver XHR idle tracking", () => {
     expect(first.seq).toBeLessThan(second.seq);
     expect(second.seq).toBeLessThan(third.seq);
   });
+
+  it("counts requests_total from the sequence delta across 8, 9, 32, and 33 requests", async () => {
+    const driver = installLycaonDriver();
+    for (const count of [8, 9, 32, 33]) {
+      const started = driver.beginEffect();
+      for (let i = 0; i < count; i++) {
+        const xhr = new XMLHttpRequest() as unknown as FakeXMLHttpRequest;
+        xhr.open("GET", `/api/req-${count}-${i}`);
+        xhr.send();
+        xhr.finish(200);
+      }
+      const effect = await driver.endEffect({ id: Number(started.id) });
+      const reported = (effect.requests ?? []) as unknown[];
+      expect(reported).toHaveLength(Math.min(count, 8));
+      expect(effect.requests_total).toBe(count > 8 ? count : undefined);
+    }
+  });
+});
+
+describe("semantic driver visibility and selector resolution", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("treats visibility:hidden HTML and SVG elements as invisible and resolves a following visible match", () => {
+    document.body.innerHTML = `
+      <div data-testid="dup" id="hidden-first" style="visibility: hidden">Hidden</div>
+      <div data-testid="dup" id="visible-second">Visible</div>
+      <span class="item" id="hidden-span" style="visibility: hidden">Hidden span</span>
+      <span class="item" id="visible-span">Visible span</span>
+      <svg><rect id="hidden-svg" style="visibility: hidden" width="10" height="10"></rect></svg>
+    `;
+    const hiddenFirst = document.getElementById("hidden-first")!;
+    const visibleSecond = document.getElementById("visible-second")!;
+    const hiddenSpan = document.getElementById("hidden-span")!;
+    const visibleSpan = document.getElementById("visible-span")!;
+    const hiddenSvg = document.getElementById("hidden-svg")!;
+    for (const el of [hiddenFirst, visibleSecond, hiddenSpan, visibleSpan]) {
+      Object.defineProperty(el, "offsetParent", { get: () => document.body });
+    }
+    hiddenSvg.getClientRects = () => ({ length: 1 }) as unknown as DOMRectList;
+
+    expect(isVisible(hiddenFirst)).toBe(false);
+    expect(isVisible(hiddenSvg)).toBe(false);
+    expect(isVisible(visibleSecond)).toBe(true);
+    expect(byTestid("dup")).toBe(visibleSecond);
+    expect(resolve("dup")).toBe(visibleSecond);
+    expect(resolve(".item")).toBe(visibleSpan);
+  });
+});
+
+describe("semantic driver state text", () => {
+  afterEach(() => {
+    delete window.__lycaonDriver;
+    document.body.replaceChildren();
+  });
+
+  it("names a field by its label and reports a text area's live value", () => {
+    document.body.innerHTML = `
+      <label for="note">Release note</label><textarea id="note">first draft</textarea>
+      <textarea id="unnamed">initial</textarea>
+      <button id="save">Save</button>
+    `;
+    for (const el of document.querySelectorAll("textarea, button")) {
+      Object.defineProperty(el, "offsetParent", { get: () => document.body });
+    }
+    document.querySelector<HTMLTextAreaElement>("#note")!.value = "typed since";
+    document.querySelector<HTMLTextAreaElement>("#unnamed")!.value = "";
+    const items = installLycaonDriver().state().interactive as { id: string; name?: string; text?: string }[];
+    expect(items.map(({ id, name, text }) => ({ id, name, text }))).toEqual([
+      { id: "note", name: "Release note", text: "typed since" },
+      { id: "unnamed", name: undefined, text: undefined },
+      { id: "save", name: "Save", text: "Save" },
+    ]);
+  });
 });
 
 describe("semantic driver select option identity and disabled guards", () => {
   beforeEach(() => {
     delete window.__lycaonPending;
     delete window.__lycaonMutations;
+    delete window.__lycaonRequests;
     delete window.__lycaonDriver;
     document.body.innerHTML = `
       <select data-testid="choice">
@@ -261,6 +340,7 @@ describe("semantic driver select option identity and disabled guards", () => {
   afterEach(() => {
     delete window.__lycaonPending;
     delete window.__lycaonMutations;
+    delete window.__lycaonRequests;
     delete window.__lycaonDriver;
     document.body.replaceChildren();
   });
@@ -344,5 +424,86 @@ describe("semantic driver select option identity and disabled guards", () => {
     expect(disabledGrp.error).toBe("option not enabled");
     expect(select.selectedIndex).toBe(4);
     expect(events).toBe(0);
+  });
+
+  it("revalidates control and option after focus handlers mutate them", async () => {
+    const driver = installLycaonDriver();
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="choice"]')!;
+    select.selectedIndex = 4; // Unique Enabled
+    let events = 0;
+    select.addEventListener("input", () => events++);
+    select.addEventListener("change", () => events++);
+
+    // Focus handler disables the requested option before write.
+    const disableOptionOnFocus = () => {
+      select.options[1]!.disabled = true;
+    };
+    select.addEventListener("focus", disableOptionOnFocus, { once: true });
+    const disabledOnFocus = await driver.select({ testid: "choice", value: "Beta" });
+    expect(disabledOnFocus.ok).toBe(false);
+    expect(disabledOnFocus.error).toBe("option not enabled");
+    expect(select.selectedIndex).toBe(4);
+    expect(events).toBe(0);
+    select.options[1]!.disabled = false;
+
+    // Focus handler removes the requested option before write.
+    select.blur();
+    select.addEventListener(
+      "focus",
+      () => {
+        select.options[1]!.remove();
+      },
+      { once: true },
+    );
+    const removedOnFocus = await driver.select({ testid: "choice", value: "Beta" });
+    expect(removedOnFocus.ok).toBe(false);
+    expect(removedOnFocus.error).toBe("no matching option");
+    expect(events).toBe(0);
+
+    // Focus handler disables the select control itself before write.
+    select.blur();
+    select.addEventListener(
+      "focus",
+      () => {
+        select.disabled = true;
+      },
+      { once: true },
+    );
+    const disabledControlOnFocus = await driver.select({ testid: "choice", value: "Alpha" });
+    expect(disabledControlOnFocus.ok).toBe(false);
+    expect(disabledControlOnFocus.error).toBe("control not enabled");
+    expect(events).toBe(0);
+  });
+
+  it("reports final observed selection when change handlers clear or revert it", async () => {
+    const driver = installLycaonDriver();
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="choice"]')!;
+    select.selectedIndex = 0;
+
+    // Controlled change handler clears selection to -1.
+    select.addEventListener(
+      "change",
+      () => {
+        select.selectedIndex = -1;
+      },
+      { once: true },
+    );
+    const cleared = await driver.select({ testid: "choice", value: "Beta" });
+    expect(cleared.ok).toBe(true);
+    expect(cleared.selected).toBeNull();
+    expect(select.selectedIndex).toBe(-1);
+
+    // Controlled change handler reverts selection to Alpha (index 0).
+    select.addEventListener(
+      "change",
+      () => {
+        select.selectedIndex = 0;
+      },
+      { once: true },
+    );
+    const reverted = await driver.select({ testid: "choice", value: "Beta" });
+    expect(reverted.ok).toBe(true);
+    expect(reverted.selected).toEqual({ value: "shared", label: "Alpha", index: 0 });
+    expect(select.selectedIndex).toBe(0);
   });
 });

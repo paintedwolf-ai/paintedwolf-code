@@ -2,10 +2,16 @@ package promptcache
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // SourceClassification pins the expected tier, lifetime, activation fixture,
@@ -17,27 +23,33 @@ type SourceClassification struct {
 	ExercisedBy       string
 }
 
-// assemblyEmissionClassifications is keyed to actual SourceIDs emitted by
-// assembly.BuildPromptProvenance (standing, history, and volatile tail blocks).
+// assemblyEmissionClassifications is keyed to canonical SourceIDs emitted by
+// assembly.BuildPromptProvenance (standing, project guidance, and volatile tail blocks).
 var assemblyEmissionClassifications = map[string]SourceClassification{
-	"standing:system_prompt":         {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:standing_system_prompt", ExercisedBy: "implementation_long"},
-	"standing:agents_md":             {Tier: "standing", Lifetime: "session_stable", ActivationFixture: "fixture:root_agents_md", ExercisedBy: "implementation_long"},
-	"tail:nested_agents_md_policies": {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:nested_agents_md_read", ExercisedBy: "implementation_long"},
-	"tail:mode_transition_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:mode_transition_notice", ExercisedBy: "implementation_long"},
-	"tail:command_jobs_inject":       {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:parked_command_job", ExercisedBy: "implementation_long"},
-	"tail:worker_round_inject":       {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_round_status", ExercisedBy: "worker_fanout"},
-	"tail:worker_messages_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_messages_delivery", ExercisedBy: "worker_fanout"},
-	"tail:watch_delivery_inject":     {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:watch_delivery_event", ExercisedBy: "implementation_long"},
-	"tail:synthesis_evidence_inject": {Tier: "tail", Lifetime: "phase_scoped", ActivationFixture: "fixture:synthesis_evidence_digest", ExercisedBy: "worker_fanout"},
-	"tail:turn_state_inject":         {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:turn_state_inject", ExercisedBy: "implementation_long"},
-	"tail:coordinator_run_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:coordinator_run_inject", ExercisedBy: "implementation_long"},
-	"tail:worker_board_inject":       {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_board_inject", ExercisedBy: "worker_fanout"},
-	"tail:worker_leg_inject":         {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_leg_inject", ExercisedBy: "worker_fanout"},
-	"tail:coordinator_board_inject":  {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:coordinator_board_inject", ExercisedBy: "implementation_long"},
-	"tail:execution_state_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:execution_state_inject", ExercisedBy: "implementation_long"},
-	"tail:tool_procedures_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:tool_procedures_inject", ExercisedBy: "implementation_long"},
-	"tail:completion_cue_inject":     {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:completion_cue_inject", ExercisedBy: "review_short"},
-	"tail:policy_feedback_inject":    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:policy_feedback_inject", ExercisedBy: "single_step:policy_feedback"},
+	modelcall.StandingSystemPromptSourceID:   {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:standing_system_prompt", ExercisedBy: "implementation_long"},
+	modelcall.StandingToolProceduresSourceID: {Tier: "standing", Lifetime: "phase_scoped", ActivationFixture: "fixture:standing_tool_procedures", ExercisedBy: "implementation_long"},
+	"standing:agents_md":                     {Tier: "standing", Lifetime: "session_stable", ActivationFixture: "fixture:agents_md_index", ExercisedBy: "implementation_long"},
+	"history:agents_md":                      {Tier: "history", Lifetime: "session_stable", ActivationFixture: "fixture:root_agents_md", ExercisedBy: "implementation_long"},
+	"tail:nested_agents_md_policies":         {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:nested_agents_md_read", ExercisedBy: "implementation_long"},
+	"tail:mode_transition_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:mode_transition_notice", ExercisedBy: "implementation_long"},
+	"tail:command_jobs_inject":               {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:parked_command_job", ExercisedBy: "implementation_long"},
+	"tail:worker_round_inject":               {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_round_status", ExercisedBy: "worker_fanout"},
+	"tail:worker_messages_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_messages_delivery", ExercisedBy: "worker_fanout"},
+	"tail:watch_delivery_inject":             {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:watch_delivery_event", ExercisedBy: "implementation_long"},
+	"tail:synthesis_evidence_inject":         {Tier: "tail", Lifetime: "phase_scoped", ActivationFixture: "fixture:synthesis_evidence_digest", ExercisedBy: "worker_fanout"},
+	"tail:" + hostmarker.TurnStateBlockID:    {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:turn_state_inject", ExercisedBy: "implementation_long"},
+	"tail:turn_state_inject":                 {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:turn_state_inject", ExercisedBy: "implementation_long"},
+	"tail:coordinator_run_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:coordinator_run_inject", ExercisedBy: "implementation_long"},
+	"tail:implement_spawn_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:implement_spawn_inject", ExercisedBy: "implementation_long"},
+	"tail:blueprint_inject":                  {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:blueprint_inject", ExercisedBy: "implementation_long"},
+	"tail:worker_board_inject":               {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_board_inject", ExercisedBy: "worker_fanout"},
+	"tail:worker_leg_inject":                 {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:worker_leg_inject", ExercisedBy: "worker_fanout"},
+	"tail:" + hostmarker.BoardBlockID:        {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:coordinator_board_inject", ExercisedBy: "implementation_long"},
+	"tail:coordinator_board_inject":          {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:coordinator_board_inject", ExercisedBy: "implementation_long"},
+	"tail:execution_state_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:execution_state_inject", ExercisedBy: "implementation_long"},
+	"tail:tool_procedures_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:tool_procedures_inject", ExercisedBy: "implementation_long"},
+	"tail:completion_cue_inject":             {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:completion_cue_inject", ExercisedBy: "review_short"},
+	"tail:policy_feedback_inject":            {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:policy_feedback_inject", ExercisedBy: "single_step:policy_feedback"},
 }
 
 var surfaceFactClassifications = map[string]SourceClassification{
@@ -114,33 +126,109 @@ func ClassifyOARFact(info oar.FactInfo, isOccurrence bool) (SourceClassification
 	}, nil
 }
 
-// VerifyEmittedAssemblySources checks every non-history source emitted by
-// assembly.BuildPromptProvenance against assemblyEmissionClassifications and
-// verifies both expected final placement (tier) and observed value change.
-func VerifyEmittedAssemblySources(baseline, mutated *modelcall.PromptProvenance, exercisedIDs map[string]bool) error {
+// canonicalAssemblySourceID resolves a prompt provenance entry to its declared
+// classification key. Blocks emitted without a message ID are recognized only
+// by their own structured frame role, content-part source, or host sentinel;
+// any other ID-less block keeps its raw SourceID and fails as undeclared.
+func canonicalAssemblySourceID(entry modelcall.PromptSourceEntry, msgs []api.Message) (string, bool) {
+	if entry.Tier == modelcall.PromptSourceTierTools {
+		return "", false
+	}
+	if entry.MessageIndex >= 0 && entry.MessageIndex < len(msgs) {
+		msg := msgs[entry.MessageIndex]
+		if msg.RequestAssembly.Role == requestframe.ProjectGuidance {
+			switch entry.Tier {
+			case modelcall.PromptSourceTierStanding:
+				return "standing:agents_md", true
+			case modelcall.PromptSourceTierHistory:
+				return "history:agents_md", true
+			case modelcall.PromptSourceTierTail:
+				return "tail:nested_agents_md_policies", true
+			case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierProviderInserted:
+			}
+		}
+		if entry.Tier == modelcall.PromptSourceTierHistory {
+			return "", false
+		}
+		if len(msg.ContentParts) > 0 && msg.ContentParts[0].Source == api.ContentSourceExecutionState {
+			return string(entry.Tier) + ":execution_state_inject", true
+		}
+		if strings.TrimSpace(msg.ID) == "" {
+			switch {
+			case strings.Contains(msg.Content, inject.ActiveWorkflowInjectSentinel):
+				return string(entry.Tier) + ":coordinator_run_inject", true
+			case strings.Contains(msg.Content, inject.ImplementSpawnInjectSentinel):
+				return string(entry.Tier) + ":implement_spawn_inject", true
+			case strings.Contains(msg.Content, inject.BlueprintInjectSentinel):
+				return string(entry.Tier) + ":blueprint_inject", true
+			case strings.Contains(msg.Content, inject.BoardOrientationInjectSentinel):
+				return string(entry.Tier) + ":worker_board_inject", true
+			case strings.Contains(msg.Content, inject.WorkerLegInjectSentinel):
+				return string(entry.Tier) + ":worker_leg_inject", true
+			}
+		}
+	} else if entry.Tier == modelcall.PromptSourceTierHistory {
+		return "", false
+	}
+	return entry.SourceID, true
+}
+
+// VerifyEmittedAssemblySources checks every non-history (plus project-guidance)
+// source emitted by assembly.BuildPromptProvenance against
+// assemblyEmissionClassifications, and verifies that every exercised source is
+// present on both sides at its expected tier with an observed value change.
+func VerifyEmittedAssemblySources(baseline, mutated *modelcall.PromptProvenance, baseMsgs, mutMsgs []api.Message, exercisedIDs map[string]bool) error {
 	if baseline == nil || mutated == nil {
 		return fmt.Errorf("nil provenance")
 	}
-	baseByID := make(map[string]modelcall.PromptSourceEntry, len(baseline.Sources))
-	for _, s := range baseline.Sources {
-		baseByID[s.SourceID] = s
-	}
-	for _, s := range mutated.Sources {
-		if s.Tier == modelcall.PromptSourceTierHistory || s.Tier == modelcall.PromptSourceTierTools {
-			continue
-		}
-		cls, declared := assemblyEmissionClassifications[s.SourceID]
-		if !declared {
-			return fmt.Errorf("undeclared assembly emission %q (tier=%s)", s.SourceID, s.Tier)
-		}
-		if string(s.Tier) != cls.Tier {
-			return fmt.Errorf("source %q placed in tier %q, expected %q", s.SourceID, s.Tier, cls.Tier)
-		}
-		if exercisedIDs[s.SourceID] {
-			prev, existed := baseByID[s.SourceID]
-			if existed && prev.ContentDigest == s.ContentDigest {
-				return fmt.Errorf("disabled activation fixture for %q: no observed value change", s.SourceID)
+	collect := func(label string, prov *modelcall.PromptProvenance, msgs []api.Message) (map[string]modelcall.PromptSourceEntry, error) {
+		byID := make(map[string]modelcall.PromptSourceEntry, len(prov.Sources))
+		for _, s := range prov.Sources {
+			id, inspect := canonicalAssemblySourceID(s, msgs)
+			if !inspect {
+				continue
 			}
+			cls, declared := assemblyEmissionClassifications[id]
+			if !declared {
+				return nil, fmt.Errorf("%s: undeclared assembly emission %q (tier=%s)", label, id, s.Tier)
+			}
+			if string(s.Tier) != cls.Tier {
+				return nil, fmt.Errorf("%s: source %q placed in tier %q, expected %q", label, id, s.Tier, cls.Tier)
+			}
+			byID[id] = s
+		}
+		return byID, nil
+	}
+	baseByID, err := collect("baseline", baseline, baseMsgs)
+	if err != nil {
+		return err
+	}
+	mutByID, err := collect("mutated", mutated, mutMsgs)
+	if err != nil {
+		return err
+	}
+
+	required := make([]string, 0, len(exercisedIDs))
+	for id, want := range exercisedIDs {
+		if want {
+			required = append(required, id)
+		}
+	}
+	slices.Sort(required)
+	for _, id := range required {
+		if _, declared := assemblyEmissionClassifications[id]; !declared {
+			return fmt.Errorf("exercised source %q is not declared in assemblyEmissionClassifications", id)
+		}
+		prev, inBase := baseByID[id]
+		if !inBase {
+			return fmt.Errorf("exercised source %q missing from baseline provenance", id)
+		}
+		cur, inMut := mutByID[id]
+		if !inMut {
+			return fmt.Errorf("exercised source %q missing from mutated provenance", id)
+		}
+		if prev.ContentDigest == cur.ContentDigest {
+			return fmt.Errorf("disabled activation fixture for %q: no observed value change", id)
 		}
 	}
 	return nil

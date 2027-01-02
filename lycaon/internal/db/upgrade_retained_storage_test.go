@@ -2,12 +2,14 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -52,19 +54,43 @@ func TestPrivatePageLimitDiscardsFullWorkWithoutChangingRecovery(t *testing.T) {
 	testutil.FailErr(t, "copy private work", os.WriteFile(replacement, before, 0600))
 	recovery := filepath.Join(t.TempDir(), "recovery.db")
 	testutil.FailErr(t, "capture recovery", os.WriteFile(recovery, before, 0600))
-	writer, err := openRetainedUpgradeWriter(t.Context(), replacement)
-	testutil.FailErr(t, "open private writer", err)
-	var pages uint64
-	testutil.FailErr(t, "read page count", writer.QueryRowContext(t.Context(), "PRAGMA page_count").Scan(&pages))
-	restore, err := limitUpgradePages(t.Context(), writer, pages)
-	testutil.FailErr(t, "cap private pages", err)
-	_, err = writer.ExecContext(t.Context(), "INSERT INTO history VALUES('full',zeroblob(1048576))")
+
+	// Build a step that writes 1 MiB into history and run it through production
+	// executeRetainedUpgrade with available space pinned to exact reserve so
+	// executeRetainedUpgrade itself enforces limitUpgradePages and hits SQLITE_FULL.
+	inspect, err := sql.Open("sqlite", fileDSN(replacement, "mode=ro"))
+	testutil.FailErr(t, "open inspect", err)
+	storage, err := InspectUpgradeStorage(t.Context(), inspect, replacement, true, false)
+	testutil.FailErr(t, "inspect storage", err)
+	testutil.FailErr(t, "close inspect", inspect.Close())
+	reserve, err := storage.RequiredBytes(plan.ScratchBytes())
+	testutil.FailErr(t, "compute exact reserve", err)
+
+	fullTarget := migrations.Baseline{Revision: plan.Source.Revision + 1, Shape: plan.Target.Shape}
+	fullStep := migrations.Step{
+		ID:       "fill-pages",
+		Source:   []byte("INSERT INTO history VALUES('full', zeroblob(1048576))"),
+		Revision: fullTarget.Revision,
+		Apply: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "INSERT INTO history VALUES('full', zeroblob(1048576))")
+			return err
+		},
+	}
+	fullRegistry, err := migrations.New(fullTarget, []migrations.Released{{Baseline: plan.Source}}, []migrations.Step{fullStep})
+	testutil.FailErr(t, "register full step", err)
+	fullPlan, err := fullRegistry.Plan(plan.Source)
+	testutil.FailErr(t, "plan full step", err)
+
+	prevAvailable := retainedUpgradeAvailableBytes
+	retainedUpgradeAvailableBytes = func(string) (uint64, bool, error) { return reserve, true, nil }
+	t.Cleanup(func() { retainedUpgradeAvailableBytes = prevAvailable })
+
+	err = executeRetainedUpgrade(t.Context(), replacement, fullPlan, nil, fullRegistry, true, false)
 	var full *sqlite.Error
 	if !errors.As(err, &full) || full.Code()&0xff != sqlite3.SQLITE_FULL {
-		t.Fatalf("private work did not hit page cap: %v", err)
+		t.Fatalf("executeRetainedUpgrade did not hit page cap: %v", err)
 	}
-	testutil.FailErr(t, "restore page cap", restore())
-	testutil.FailErr(t, "close failed private work", writer.Close())
+	retainedUpgradeAvailableBytes = prevAvailable
 	testutil.FailErr(t, "discard unpublished image", os.Remove(replacement))
 	for _, retained := range []string{path, recovery} {
 		after, err := os.ReadFile(retained)

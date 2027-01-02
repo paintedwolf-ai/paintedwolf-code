@@ -218,7 +218,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			}
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
-			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
+			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerSummaries: st.coordinatorFrame.WorkerSummaries, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
@@ -381,7 +381,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	st *promptLoopTurnState,
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
-) (_ *modelcall.Completion, _ []string, err error) {
+) (*modelcall.Completion, []string, error) {
 	st.clearCallObservations()
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
@@ -416,126 +416,154 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return nil, nil, context.Cause(ctx)
 	}
 	l.bindTurnRequest(ctx, sessionID, profileID, st, turn)
-	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
-	// One id joins usage and completion records.
-	req.Debug.CallID = llmCallID
-	closeReceipt, receiptErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)
-	if receiptErr != nil {
-		return nil, nil, receiptErr
-	}
-	defer closeReceipt()
+	surfaceID, transcriptEstimate := turn.SurfaceID, turn.TranscriptEstimate
 	proseFinish := st.proseTurn(sess, iterIndex, maxIter)
 	progressIterIndex := currentModelIteration(st, iterIndex) - 1
 	loopProgress := func() *api.CoordinatorLoopProgress {
 		return coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish)
 	}
-	// Measure the coordinator's outbound gate separately from local assembly
-	// and stop the local no-progress monitor as soon as transport dispatch begins.
-	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseOutboundGate, l.Deps.PrepClock)
-	prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
-	defer gateMon.Close()
-	var dispatched atomic.Bool
-	finishGateAndPreparing := func() {
-		dispatched.Store(true)
-		gateMon.Stop()
-		finishPreparing()
-	}
-	callStartedAt := time.Now().UTC()
-	ctx = attachStreamObservers(providerretry.WithDeliveryBudget(gateCtx), l, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, finishGateAndPreparing, loopProgress)
-	var terminalErr error
-	callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, loopProgress, func() error {
-		if terminalErr != nil {
-			return terminalErr
-		}
-		return err
-	})
-	suppressCallFailed := false
-	// Publish one terminal event even after cancellation.
-	defer func() {
-		if err != nil && !suppressCallFailed {
-			callFailed()
-		}
-	}()
 
-	req, sourceRequest := l.finishOutboundRequest(ctx, sess, sessionID, st, req)
-	if gateCtx.Err() != nil {
-		suppressCallFailed = true
-		return nil, nil, context.Cause(gateCtx)
-	}
-	initialProvider, initialModel := callProvider, callModel
-	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
-	gateMon.Stop()
-	if !dispatched.Load() && gateCtx.Err() != nil {
-		suppressCallFailed = true
-		return nil, nil, contextCauseOrErr(gateCtx)
-	}
-	callProvider, callModel = collected.providerID, collected.model
-	l.observeStreamRouteFailover(ctx, sess, st, initialProvider, initialModel, callProvider, callModel)
-	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
-	if collectErr != nil {
-		terminalErr = collectErr
-		if !overflowRecovered {
-			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
-				suppressCallFailed = true
-				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
-				return l.completeStreamWithOverflowRetry(
-					ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
-				)
+	// Finish each call, including its receipt and terminal event, before
+	// considering another request against the same watch limit.
+	var retryRequested bool
+	call := func(ctx context.Context, llmCallID string, req modelcall.CompletionRequest, retry bool) (_ *modelcall.Completion, _ []string, err error) {
+		// One id joins usage and completion records.
+		req.Debug.CallID = llmCallID
+		closeReceipt, receiptErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)
+		if receiptErr != nil {
+			return nil, nil, receiptErr
+		}
+		defer closeReceipt()
+		// Measure the coordinator's outbound gate separately from local assembly
+		// and stop the local no-progress monitor as soon as transport dispatch begins.
+		gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(ctx, observability.PhaseOutboundGate, l.Deps.PrepClock)
+		prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
+		defer gateMon.Close()
+		var dispatched atomic.Bool
+		finishGateAndPreparing := func() {
+			dispatched.Store(true)
+			gateMon.Stop()
+			finishPreparing()
+		}
+		callStartedAt := time.Now().UTC()
+		ctx = attachStreamObservers(providerretry.WithDeliveryBudget(gateCtx), l, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, finishGateAndPreparing, loopProgress)
+		var terminalErr error
+		callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, loopProgress, func() error {
+			if terminalErr != nil {
+				return terminalErr
+			}
+			return err
+		})
+		suppressCallFailed := false
+		// Publish one terminal event even after cancellation.
+		defer func() {
+			if err != nil && !suppressCallFailed {
+				callFailed()
+			}
+		}()
+
+		req, sourceRequest := l.finishOutboundRequest(ctx, sess, sessionID, st, req)
+		if gateCtx.Err() != nil {
+			suppressCallFailed = true
+			return nil, nil, context.Cause(gateCtx)
+		}
+		initialProvider, initialModel := callProvider, callModel
+		collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
+		gateMon.Stop()
+		if !dispatched.Load() && gateCtx.Err() != nil {
+			suppressCallFailed = true
+			return nil, nil, contextCauseOrErr(gateCtx)
+		}
+		callProvider, callModel = collected.providerID, collected.model
+		l.observeStreamRouteFailover(ctx, sess, st, initialProvider, initialModel, callProvider, callModel)
+		trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
+		if collectErr != nil {
+			terminalErr = collectErr
+			if !retry && !overflowRecovered {
+				if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
+					suppressCallFailed = true
+					history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
+					return l.completeStreamWithOverflowRetry(
+						ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
+					)
+				}
+			}
+			recovered, rerr := handleStreamCollectError(ctx, l, req, collected, collectErr, func() (*modelcall.Completion, error) {
+				return l.recoverRejectedResponse(ctx, sess, st, req, sourceRequest, collected.completion, collectErr, maxIter-iterIndex-1)
+			}, callFailed)
+			return recovered, nil, rerr
+		}
+		providerID, model := collected.providerID, collected.model
+		if truncErr := truncatedCompletionFault(ctx, l, sess, llmCallID, req, providerID, model, collected.completion); truncErr != nil {
+			return collected.completion, nil, truncErr
+		}
+
+		response, err := l.classifyAndAccountStream(ctx, sess, st, llmCallID, req, sourceRequest, collected)
+		if err != nil {
+			return nil, nil, err
+		}
+		completion := response.Completion
+		if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
+			return nil, nil, gateErr
+		}
+		if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
+			l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
+		}
+		st.observeDeliveredMessages(ctx, req.Messages)
+		if proseFinish {
+			retryRequested, err = finishProseResponse(sess, st, completion, providerID, model, retry)
+			if err != nil {
+				return nil, nil, err
 			}
 		}
-		recovered, rerr := handleStreamCollectError(ctx, l, req, collected, collectErr, func() (*modelcall.Completion, error) {
-			return l.recoverRejectedResponse(ctx, sess, st, req, sourceRequest, collected.completion, collectErr, maxIter-iterIndex-1)
-		}, callFailed)
-		return recovered, nil, rerr
+		// Empty completions fail before the terminal event.
+		if !modelcall.CompletionHasPayload(completion) {
+			return completion, nil, emptyOrTruncatedCompletionError(ctx, l, req, providerID, model, completion)
+		}
+		if isCoordinatorTurn {
+			writes := providerretry.RequestDeliveryBudget(ctx, nil).Writes()
+			l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, callStartedAt, writes, completion.Usage, loopProgress())
+		}
+		completion.ProviderID = providerID
+		completion.Model = model
+		return completion, collected.tokens, nil
 	}
-	completion, tokens := collected.completion, collected.tokens
-	providerID, model := collected.providerID, collected.model
-	// What the provider delivered, before the tool-call contract rewrites it.
-	delivered := completion
-	if truncErr := truncatedCompletionFault(ctx, l, sess, llmCallID, req, providerID, model, completion); truncErr != nil {
-		return completion, nil, truncErr
+	completion, tokens, err := call(prepBaseCtx, llmCallID, turn.Req, false)
+	if err != nil || !retryRequested {
+		return completion, tokens, err
 	}
+	// Start from the preparation context, without the first call's observers
+	// or delivery budget. A replacement is a distinct paid request.
+	retryCtx, retryID := withTurnCallIdentity(prepBaseCtx, sessionID, callRole, st)
+	return call(retryCtx, retryID, proseRetryRequest(turn.Req), true)
+}
 
-	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), completion, providerID, model)
+// Account for the delivered response before the output gate can reject it.
+// Failed classification uses the original completion, before any tool-call recovery.
+func (l *modelTurn) classifyAndAccountStream(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	llmCallID string,
+	req modelcall.CompletionRequest,
+	sourceRequest *modelcall.SourceRequestCapture,
+	collected promptStreamCollection,
+) (*llm.ToolResponse, error) {
+	providerID, model := collected.providerID, collected.model
+	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), collected.completion, providerID, model)
 	if err != nil {
-		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, delivered)
-		return nil, nil, err
+		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, collected.completion)
+		return nil, err
 	}
-	completion = response.Completion
+	completion := response.Completion
 	completion.SourceContext = sourceRequest.ForCompletion(completion)
 	if st != nil {
 		st.output.sourceContext = completion.SourceContext
 	}
-
 	if err := l.recordUsage(ctx, sess, llmCallID, providerID, model, req, completion); err != nil {
 		slog.WarnContext(ctx, "record llm call usage", "call_id", llmCallID, "error", err)
 	}
-	if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
-		return nil, nil, gateErr
-	}
-	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
-		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
-	}
-	st.observeDeliveredMessages(ctx, req.Messages)
-	if proseFinish {
-		completion, tokens, err = l.finalizeProseFinishCompletion(
-			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	// Empty completions fail before the terminal event.
-	if !modelcall.CompletionHasPayload(completion) {
-		return completion, nil, emptyOrTruncatedCompletionError(ctx, l, req, providerID, model, completion)
-	}
-	if isCoordinatorTurn {
-		writes := providerretry.RequestDeliveryBudget(ctx, nil).Writes()
-		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, callStartedAt, writes, completion.Usage, loopProgress())
-	}
-	completion.ProviderID = providerID
-	completion.Model = model
-	return completion, tokens, nil
+	return response, nil
 }
 
 func (l *modelTurn) resolveAndTrackTurnRoute(ctx context.Context, sess *api.Session, st *promptLoopTurnState) (string, string) {
@@ -570,37 +598,6 @@ func (l *modelTurn) observeStreamRouteFailover(
 	if st != nil && (actualProvider != "" || actualModel != "") {
 		st.lastProviderID, st.lastModel = actualProvider, actualModel
 	}
-}
-
-func (l *modelTurn) finalizeProseFinishCompletion(
-	ctx context.Context,
-	sess *api.Session,
-	st *promptLoopTurnState,
-	client modelcall.LLMClient,
-	req modelcall.CompletionRequest,
-	sourceRequest *modelcall.SourceRequestCapture,
-	onProgress func(*modelcall.Completion),
-	llmCallID, providerID, model string,
-	completion *modelcall.Completion,
-	tokens []string,
-) (*modelcall.Completion, []string, error) {
-	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
-	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
-		if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
-			retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
-			if st != nil {
-				st.output.sourceContext = retryComp.SourceContext
-			}
-			completion = retryComp
-			tokens = retryTokens
-		}
-	}
-	// Distinguish unoffered tool calls from an empty completion.
-	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-		return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
-	}
-	completion.ToolCalls = kept
-	return completion, tokens, nil
 }
 
 func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st *promptLoopTurnState, req modelcall.CompletionRequest, response *llm.ToolResponse, llmCallID, sessionID string) (bool, error) {

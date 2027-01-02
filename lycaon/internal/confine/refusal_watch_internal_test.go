@@ -453,3 +453,43 @@ func (w *refusalWatchT) currentState() watchState {
 	defer w.mu.Unlock()
 	return w.state
 }
+
+func TestRefusalFeedKeepsTruncatedPathSeparateFromExactTarget(t *testing.T) {
+	feed := newRefusalFeed(FilesystemRules{})
+	exact := kernelRefusal{
+		Operation: "file-read-data",
+		Target:    "/outside/prefix",
+		Process:   "cat",
+		Count:     1,
+	}
+	truncated := kernelRefusal{
+		Operation: "file-read-data",
+		Target:    "/outside/prefix",
+		Truncated: true,
+		Process:   "cat",
+		Count:     1,
+	}
+	feed.record(exact)
+	feed.record(truncated)
+
+	got := feed.snapshot()
+	if len(got.Refusals) != 2 {
+		t.Fatalf("exact + truncated refusals = %+v, want 2 separate refusals", got.Refusals)
+	}
+	if got.Refusals[0].Target != "/outside/prefix" || got.Refusals[0].Count != 1 {
+		t.Fatalf("first refusal = %+v, want exact /outside/prefix count 1", got.Refusals[0])
+	}
+	if got.Refusals[1].Target != "/outside/prefix"+truncatedReportSuffix || got.Refusals[1].Count != 1 {
+		t.Fatalf("second refusal = %+v, want truncated /outside/prefix count 1", got.Refusals[1])
+	}
+	if got.Refusals[1].Grant != "" || got.Refusals[1].Recovery != RecoverNone {
+		t.Fatalf("truncated refusal retained path grant/recovery: %+v", got.Refusals[1])
+	}
+
+	// A second truncated report increments the truncated entry and degrades witness.
+	feed.record(truncated)
+	after := feed.snapshot()
+	if len(after.Refusals) != 2 || after.Refusals[1].Count != 2 || after.Witness != WitnessIncomplete {
+		t.Fatalf("repeated truncated refusal = %+v (witness=%q), want count 2 and WitnessIncomplete", after.Refusals, after.Witness)
+	}
+}

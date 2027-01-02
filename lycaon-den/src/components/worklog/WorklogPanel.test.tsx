@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { WorklogPanel } from "./WorklogPanel.tsx";
-import { loadFailed, loaded } from "../../store/load-state.ts";
+import { loadFailed, loaded, loading, unloaded } from "../../store/load-state.ts";
+import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { ContextDrawerHost } from "../shell/ContextDrawer.tsx";
 import type { BoardView, Message } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
@@ -145,15 +147,122 @@ describe("WorklogPanel", () => {
     expect(rows[5]?.textContent).toContain("Verify build");
   });
 
-  it("shows empty states for findings, reservations, and progress", () => {
-    renderInChatStage(() => (
+  it("shows independent empty states for findings, reservations, and progress and clears only the populated section", () => {
+    const emptyBoard: BoardView = {
+      ...board,
+      workers: [{ ...board.workers![0]!, state: "idle", reservations: [] }],
+    };
+    const unrelatedMessage: Message = {
+      id: "user-1",
+      role: "user",
+      origin: "user",
+      authority: "user",
+      trust_tier: "trusted",
+      content: "hello",
+      ord: 1,
+      created_at: "2026-01-01T00:00:01Z",
+    };
+    const sectionOf = (name: string) => {
+      const el = document.querySelector(`[data-section="${name}"]`);
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    };
+
+    const { unmount: unmountAllEmpty } = renderInChatStage(() => (
       <WorklogPanel
         open
+        board={emptyBoard}
+        messages={[unrelatedMessage]}
         findings={loaded({ findings: [], revision: 0 })}
         onClose={() => undefined}
       />
     ));
     expect(screen.getByTestId("worklog-findings-empty")).toBeTruthy();
+    expect(sectionOf("reservations").textContent).toContain("No path reservations yet.");
+    expect(sectionOf("progress").textContent).toContain("No progress changes yet.");
+    unmountAllEmpty();
+
+    const { unmount: unmountFindingsOnly } = renderInChatStage(() => (
+      <WorklogPanel
+        open
+        board={emptyBoard}
+        messages={[unrelatedMessage]}
+        findings={loaded(findings)}
+        onClose={() => undefined}
+      />
+    ));
+    expect(screen.queryByTestId("worklog-findings-empty")).toBeNull();
+    expect(sectionOf("findings").textContent).toContain("Score class lives in score.py");
+    expect(sectionOf("reservations").textContent).toContain("No path reservations yet.");
+    expect(sectionOf("progress").textContent).toContain("No progress changes yet.");
+    unmountFindingsOnly();
+
+    const { unmount: unmountReservationsOnly } = renderInChatStage(() => (
+      <WorklogPanel
+        open
+        board={board}
+        messages={[unrelatedMessage]}
+        findings={loaded({ findings: [], revision: 0 })}
+        onClose={() => undefined}
+      />
+    ));
+    expect(sectionOf("reservations").textContent).toContain("shellsim/builtins.py");
+    expect(screen.getByTestId("worklog-findings-empty")).toBeTruthy();
+    expect(sectionOf("progress").textContent).toContain("No progress changes yet.");
+    unmountReservationsOnly();
+
+    const { unmount: unmountProgressOnly } = renderInChatStage(() => (
+      <WorklogPanel
+        open
+        board={emptyBoard}
+        messages={progressMessages}
+        findings={loaded({ findings: [], revision: 0 })}
+        onClose={() => undefined}
+      />
+    ));
+    expect(sectionOf("progress").textContent).toContain("Wire login form");
+    expect(screen.getByTestId("worklog-findings-empty")).toBeTruthy();
+    expect(sectionOf("reservations").textContent).toContain("No path reservations yet.");
+    unmountProgressOnly();
+  });
+
+  it("keeps findings empty state mutually exclusive with pending, populated, and failed states", () => {
+    const prior = loaded(findings);
+    const states = [
+      { label: "unloaded", value: unloaded<typeof findings>(), expectEmpty: false, expectRow: false, expectError: false },
+      { label: "loading", value: loading<typeof findings>(), expectEmpty: false, expectRow: false, expectError: false },
+      { label: "loaded empty", value: loaded({ findings: [], revision: 0 }), expectEmpty: true, expectRow: false, expectError: false },
+      { label: "loaded populated", value: prior, expectEmpty: false, expectRow: true, expectError: false },
+      { label: "failed without data", value: loadFailed<typeof findings>("network down"), expectEmpty: false, expectRow: false, expectError: true },
+      { label: "failed with retained rows", value: loadFailed("refresh failed", prior), expectEmpty: false, expectRow: true, expectError: true },
+    ];
+    for (const tc of states) {
+      const { unmount } = renderInChatStage(() => (
+        <WorklogPanel open findings={tc.value} onClose={() => undefined} />
+      ));
+      const findingsSection = document.querySelector(`[data-section="findings"]`) as HTMLElement;
+      expect(Boolean(screen.queryByTestId("worklog-findings-empty")), tc.label).toBe(tc.expectEmpty);
+      expect(findingsSection.textContent?.includes("Score class lives in score.py") ?? false, tc.label).toBe(tc.expectRow);
+      expect(Boolean(screen.queryByTestId("worklog-findings-load-error")), tc.label).toBe(tc.expectError);
+      unmount();
+    }
+  });
+
+  it("announces a findings refresh that fails while the panel is open", async () => {
+    const prior = loaded(findings);
+    const [value, setValue] = createSignal(prior);
+    renderInChatStage(() => <WorklogPanel open findings={value()} onClose={() => undefined} />);
+    const announce = vi.fn();
+    const stop = installLiveRegionBridge(document.body, announce);
+    try {
+      setValue(loadFailed("refresh failed", prior));
+      flush();
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith(
+        expect.stringContaining("refresh findings"), "polite",
+      ));
+    } finally {
+      stop();
+    }
   });
 
   it("links a worker approval entry to the child checkpoint", () => {

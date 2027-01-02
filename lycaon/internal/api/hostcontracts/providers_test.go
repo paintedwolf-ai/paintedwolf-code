@@ -459,7 +459,7 @@ func TestPutModelPolicyCoordinatorPatchLeavesLite(t *testing.T) {
 	_, base := contractfixture.NewProviderTestServer(t)
 	seed := `{
         "coordinator": {"provider_id":"` + contractfixture.TestProviderID + `","model":"model-x"},
-        "lite":        {"provider_id":"` + contractfixture.TestProviderID + `","model":"model-y"},
+        "lite":        {"provider_id":"` + contractfixture.TestProviderID + `","model":"model-x"},
         "agent_pool":  {"selection":"first","models":[{"provider_id":"` + contractfixture.TestProviderID + `","model":"model-x"}]}
     }`
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, base+"/v1/settings/model-policy", strings.NewReader(seed))
@@ -494,8 +494,8 @@ func TestPutModelPolicyCoordinatorPatchLeavesLite(t *testing.T) {
 	if policy.Coordinator.Model != "model-y" {
 		t.Fatalf("coordinator = %+v", policy.Coordinator)
 	}
-	if policy.Lite.Model != "model-y" || policy.Lite.ProviderID != contractfixture.TestProviderID {
-		t.Fatalf("lite = %+v, coordinator patch must leave lite stored", policy.Lite)
+	if policy.Lite == nil || policy.Lite.Model != "model-x" || policy.Lite.ProviderID != contractfixture.TestProviderID {
+		t.Fatalf("lite = %+v, coordinator patch must leave lite stored as model-x", policy.Lite)
 	}
 }
 

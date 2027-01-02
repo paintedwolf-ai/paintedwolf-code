@@ -24,7 +24,7 @@ from .repository_transaction import publish
 from .repository_r2 import publish_r2
 from .r2_objects import (cleanup_rehearsal_prefix, rehearsal_environment, warm_absence,
                          tamper_fixture_object, delete_fixture_object)
-from .repository_installation import apt as install_apt, dnf as install_dnf, serve
+from .repository_installation import PackageManagerRefusal, apt as install_apt, dnf as install_dnf, serve
 from .signing import digest
 
 PACKAGE = "paintedwolf-repository-fixture"
@@ -217,10 +217,14 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
         installer = install_apt if family == "deb" else install_dnf
         uri = origin + ("/channels/deb/preview" if family == "deb" else "/channels/rpm/preview/mirrorlist")
         installer(work / (family + "-rotated-root"), uri, certificate, rotation, PACKAGE, "0.0.3")
+        wrong_key_root = work / (family + "-wrong-key-root")
         try:
-            installer(work / (family + "-wrong-key-root"), uri, certificate, catalog, PACKAGE, "0.0.3")
-        except subprocess.CalledProcessError:
-            pass
+            installer(wrong_key_root, uri, certificate, catalog, PACKAGE, "0.0.3")
+        except PackageManagerRefusal as exc:
+            if not exc.detail:
+                raise ValueError("native package manager refusal omitted signature diagnostic") from exc
+            if (wrong_key_root / "usr/share" / PACKAGE / "value").exists():
+                raise ValueError("native package manager installed payload despite refusing successor signing key")
         else:
             raise ValueError("native package manager accepted an unavailable successor signing key")
         old_receipt, old_destination = retained[family]

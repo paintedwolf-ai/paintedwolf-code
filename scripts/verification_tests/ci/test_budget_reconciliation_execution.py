@@ -198,6 +198,81 @@ class ReconciliationTests(unittest.TestCase):
                                            'report_source': 'a' * 40, 'main': 'e' * 40}])
         self.assertNotIn('checkpoint', result)
 
+    def test_named_boundary_file_in_another_folder_holds_before_planning_and_before_writing(self):
+        base_review = {
+            'kind': 'runtime_service',
+            'workstream': 'host-lifecycle',
+            'disposition': 'retain',
+            'reason': 'Boundary contract lives in another folder.',
+            'reviewed_commit': 'a' * 40,
+            'ceiling': 500,
+            'boundaries': {'other/contract_test.go': 'd' * 64},
+            'state': 'ceiling_exceeded',
+        }
+        cases = [
+            ('type', {
+                **row('pkg/pkg.Server', 'go_struct_fields'),
+                'measured': 550,
+                'sources': ['pkg/server.go'],
+                'spans': [{'file': 'pkg/server.go', 'first': 1, 'last': 10}],
+                'review': {**base_review, 'reviewed_shape': 'c' * 64},
+            }),
+            ('file', {
+                **row('pkg/server.go', 'source_files'),
+                'measured': 550,
+                'sources': ['pkg/server.go'],
+                'review': {**base_review, 'reviewed_shape': ''},
+            }),
+            ('folder', {
+                **row('pkg', 'source_directories'),
+                'measured': 550,
+                'sources': ['pkg'],
+                'review': {**base_review, 'reviewed_shape': 'c' * 64},
+            }),
+            ('local_imports', {
+                **row('pkg/app.ts', 'ts_local_dependencies'),
+                'measured': 550,
+                'sources': ['pkg/app.ts'],
+                'review': {**base_review, 'reviewed_shape': 'c' * 64},
+            }),
+        ]
+        for label, reviewed in cases:
+            with self.subTest(kind=label):
+                snap = report([reviewed])
+                expected_held = [{'category': reviewed['category'], 'id': reviewed['id'],
+                                  'report_source': 'a' * 40, 'main': 'e' * 40}]
+
+                # Named boundary file changes before planning -> held during planning.
+                before, calls, _ = self.invoke(snapshot=snap, main=advanced('e' * 40, {'other/contract_test.go'}))
+                self.assertEqual(self.writes(calls), [])
+                self.assertEqual(before['operations'], [])
+                self.assertEqual(before['held'], expected_held)
+                self.assertNotIn('checkpoint', before)
+
+                # Named boundary file changes between planning and writing -> held before writing.
+                commits = iter([advanced('a' * 40), advanced('e' * 40, {'other/contract_test.go'})])
+                during, calls, _ = self.invoke(snapshot=snap, main=lambda root, source: next(commits)(root, source))
+                self.assertEqual(self.writes(calls), [])
+                self.assertEqual(during['applied_operations'], 0)
+                self.assertEqual(during['held_operations'], 1)
+                self.assertEqual(during['held'], expected_held)
+                self.assertNotIn('checkpoint', during)
+
+                # Unrelated file in that same other folder changes -> not held in either phase.
+                unrelated_before, calls, _ = self.invoke(snapshot=snap, main=advanced('e' * 40, {'other/unrelated_test.go'}))
+                self.assertEqual(len(self.writes(calls)), 1)
+                self.assertEqual(unrelated_before['held'], [])
+                self.assertEqual(unrelated_before['held_operations'], 0)
+                self.assertIn('checkpoint', unrelated_before)
+
+                commits_unrelated = iter([advanced('a' * 40), advanced('e' * 40, {'other/unrelated_test.go'})])
+                unrelated_during, calls, _ = self.invoke(snapshot=snap, main=lambda root, source: next(commits_unrelated)(root, source))
+                self.assertEqual(len(self.writes(calls)), 1)
+                self.assertEqual(unrelated_during['applied_operations'], 1)
+                self.assertEqual(unrelated_during['held'], [])
+                self.assertEqual(unrelated_during['held_operations'], 0)
+                self.assertIn('checkpoint', unrelated_during)
+
     def test_applied_create_is_idempotent_on_repeated_run(self):
         first, _, _ = self.invoke()
         current = issue(body=first['operations'][0]['body']['body'])

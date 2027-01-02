@@ -325,7 +325,11 @@ class TestCF07G01Controls(unittest.TestCase):
                 if command.startswith("find "):
                     return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):
-                    return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
+                    return _make_call(
+                        stdout=""
+                        if project_id == "moving_repo"
+                        else "\n".join(f"{p}:1:alpha" for p in sorted(cf07_g01._walk_matching_files(root, None)))
+                    )
                 if command.startswith("wc "):
                     path = command.removeprefix("wc -l ")
                     return _make_call(stdout=f"{len((root / path).read_text().splitlines())} {path}\n")
@@ -353,7 +357,9 @@ class TestCF07G01Controls(unittest.TestCase):
         self.assertEqual(incident["sidecar_disposition"], "confirmed_cold_boundary")
         self.assertTrue(incident["routes"]["find"]["observed_warming_state"])
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
-        self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+        expected_edges = [f"G01-edge-cold-{route}" for route in cf07_g01.G01_COMMANDS]
+        self.assertEqual([edge["edge"] for edge in report["edges"]], expected_edges)
+        self.assertEqual([edge["evaluation"]["verdict"] for edge in report["edges"]], ["PASS"] * len(expected_edges))
 
     def test_g01_cold_and_settled_live_tree_regression_matrix(self) -> None:
         # Both cold (no complete generation -> live tree walk) and settled calls must answer
@@ -686,25 +692,37 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
         roots = {}
         calls = []
         closed = []
+        reference_flags = []
 
         def attach(paths):
             project_id = str(len(roots))
             roots[project_id] = paths[0]
             return project_id, [f"root-{project_id}"]
 
-        def hit_lines(root, scope, literal):
-            return [
-                (str(path.relative_to(root)), line_no, line)
-                for path in (root / scope).rglob("*.txt")
-                for line_no, line in enumerate(path.read_text().splitlines(), 1)
-                if literal in line
-                and not any(part.startswith(".") for part in path.relative_to(root).parts)
-            ]
+        def hit_lines(root, scope, literal, *, include_hidden=False, exclude_paintedwolf=True):
+            hits = []
+            for path in sorted((root / scope).rglob("*.txt")):
+                rel = path.relative_to(root)
+                parts = rel.parts
+                if exclude_paintedwolf and ".paintedwolf" in parts:
+                    continue
+                if not include_hidden and any(part.startswith(".") for part in parts):
+                    continue
+                for line_no, line in enumerate(path.read_text().splitlines(), 1):
+                    if literal in line:
+                        hits.append((str(rel), line_no, line))
+            return hits
 
         def search(literal, *, origin_project_id, include=("**",), **_kwargs):
-            scope = include[0].removesuffix("/**") if include != ("**",) else "."
-            hits = [{"path": path, "line": no, "project_id": origin_project_id}
-                    for path, no, _line in hit_lines(roots[origin_project_id], scope, literal)]
+            scoped = include != ("**",)
+            scope = include[0].removesuffix("/**") if scoped else "."
+            hits = [
+                {"path": path, "line": no, "project_id": origin_project_id}
+                for path, no, _line in hit_lines(
+                    roots[origin_project_id], scope, literal,
+                    include_hidden=scoped, exclude_paintedwolf=True,
+                )
+            ]
             if origin_project_id == "0" and scope == "corp_001":
                 return {"hits": [], "issues": [{"executor": "code", "reason": "time_budget"}]}
             if origin_project_id == "0" and scope == "corp_002":
@@ -718,39 +736,84 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
                 calls.append((project_id, scope, literal))
                 if len(calls) == 1:
                     return _make_call(model_msg='{"state":"running","handle":"cold"}')
-                stdout = "\n".join(f"{p}:{n}:{line}" for p, n, line in hit_lines(roots[project_id], scope, literal))
+                stdout = "\n".join(
+                    f"{p}:{n}:{line}"
+                    for p, n, line in hit_lines(roots[project_id], scope, literal, include_hidden=False)
+                )
                 return _make_call(stdout=stdout)
 
             return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
 
         def reference(root, query, *, include_hidden, rg_bin):
-            self.assertFalse(include_hidden)
+            reference_flags.append((root.name, include_hidden))
             self.assertEqual(rg_bin, "fixture-rg")
-            name = "visible.txt" if root.name.startswith("G04-edge-") else "positive_anchor.txt"
-            path = root / "src" / name
-            self.assertIn(query.pattern, path.read_text().splitlines()[0])
-            return SimpleNamespace(hits=[SimpleNamespace(path=f"src/{name}", line_number=1)])
+            matches = hit_lines(
+                root, ".", query.pattern,
+                include_hidden=include_hidden, exclude_paintedwolf=False,
+            )
+            return SimpleNamespace(
+                hits=[SimpleNamespace(path=path, line_number=line_no) for path, line_no, _ in matches]
+            )
 
         sidecar = SimpleNamespace(driver=SimpleNamespace(
             attach_project=attach, get_source_index=lambda _pid: {"revision": 9}, search_raw=search,
         ))
-        empty_fixture = cf07_g04.TreeSpec(cf07_g04.ReplaySelector("fixture", "G04", 0), ())
+        scoped_fixture = cf07_g04.TreeSpec(
+            cf07_g04.ReplaySelector("fixture", "G04", 0),
+            (
+                cf07_g04.TreeEntrySpec("src/visible.txt", "file", b"alpha visible\n"),
+                cf07_g04.TreeEntrySpec(".hidden/secret.txt", "file", b"alpha hidden\n"),
+                cf07_g04.TreeEntrySpec(".paintedwolf/internal.txt", "file", b"alpha pw\n"),
+            ),
+        )
         with patch.object(cf07_g04, "AgentToolSession", side_effect=open_session), \
                 patch.object(cf07_g04, "wait_catalog_settled") as settle, \
                 patch.object(cf07_g04, "reference_search", side_effect=reference), \
-                patch.object(cf07_g04, "generate_tree_spec", return_value=empty_fixture), \
-                patch.object(cf07_g04, "DEFAULT_TEXT_TOKENS", ()):
+                patch.object(cf07_g04, "generate_tree_spec", return_value=scoped_fixture), \
+                patch.object(cf07_g04, "DEFAULT_TEXT_TOKENS", ("alpha",)):
             report = cf07_g04.run_g04_sidecar(sidecar, base_seed="qualification", instances=3, rg_bin="fixture-rg")
 
         self.assertEqual(settle.call_count, 3)
         self.assertEqual(closed, ["0", "1", "2"])
         self.assertEqual(calls[0], calls[1])
+        self.assertIn(("corp_000", True), reference_flags)
+        self.assertIn(("corp_000", False), reference_flags)
         self.assertEqual(len(report["detached_cold_replays"]), 1)
         self.assertEqual(report["detached_cold_replays"][0]["instance"], 0)
         self.assertEqual(report["verdict_counts"], {"PASS": 1, "PASS_DECLARED_GAP": 1, "DEFECT": 1})
         self.assertEqual(report["declared_gap_samples"][0]["instance"], 1)
         self.assertEqual(report["defects"][0]["selector"]["instance_index"], 2)
         self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
+
+        # Verify omitting ordinary hidden matches from the scoped search stage triggers a DEFECT.
+        roots.clear()
+        calls.clear()
+        closed.clear()
+
+        def search_missing_hidden(literal, *, origin_project_id, include=("**",), **_kwargs):
+            scope = include[0].removesuffix("/**") if include != ("**",) else "."
+            hits = [
+                {"path": path, "line": no, "project_id": origin_project_id}
+                for path, no, _line in hit_lines(
+                    roots[origin_project_id], scope, literal,
+                    include_hidden=False, exclude_paintedwolf=True,
+                )
+            ]
+            return {"hits": hits}
+
+        sidecar_missing_hidden = SimpleNamespace(driver=SimpleNamespace(
+            attach_project=attach, get_source_index=lambda _pid: {"revision": 9}, search_raw=search_missing_hidden,
+        ))
+        with patch.object(cf07_g04, "AgentToolSession", side_effect=open_session), \
+                patch.object(cf07_g04, "wait_catalog_settled"), \
+                patch.object(cf07_g04, "reference_search", side_effect=reference), \
+                patch.object(cf07_g04, "generate_tree_spec", return_value=scoped_fixture), \
+                patch.object(cf07_g04, "DEFAULT_TEXT_TOKENS", ("alpha",)):
+            missing_report = cf07_g04.run_g04_sidecar(
+                sidecar_missing_hidden, base_seed="qualification", instances=1, rg_bin="fixture-rg",
+            )
+        self.assertEqual(missing_report["verdict_counts"], {"DEFECT": 1})
+        self.assertIn("corp_000/.hidden/secret.txt", str(missing_report["defects"][0]["evaluation"]["issues"]))
 
     def test_g03_early_stop_visited_unvisited_and_inc02_visibility(self) -> None:
         ok_call = _make_call(
@@ -819,9 +882,10 @@ class TestCF07G03AndG04Controls(unittest.TestCase):
         ev_ok = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=5)
         self.assertEqual(ev_ok["verdict"], "PASS")
 
-        # Generation drift -> DEFECT
-        ev_drift = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
-        self.assertEqual(ev_drift["verdict"], "DEFECT")
+        # Different /source/index revision hashes with matching answers still PASS (recorded as info).
+        ev_rev = evaluate_g04_agreement(good_agent, good_stage, ref, generation_before=5, generation_after=6)
+        self.assertEqual(ev_rev["verdict"], "PASS")
+        self.assertEqual((ev_rev["generation_before"], ev_rev["generation_after"]), (5, 6))
 
         # Async detached handle detector
         detached = _make_call(model_msg='{"program_id":"p1","state":"running","handle":"h1"}')

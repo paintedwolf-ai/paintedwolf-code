@@ -8,6 +8,7 @@ import {
   composeFeedbackSubmitAnswer,
   isFeedbackNoLongerPendingError,
 } from "../../workflow/workflow-feedback-card-model.ts";
+import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
 import { MarkdownBody } from "../transcript/MarkdownBody.tsx";
 import { FeedbackArtifactThumb } from "./WorkflowFeedbackArtifacts.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
@@ -26,7 +27,17 @@ import { isImeComposition } from "../../platform/interaction/ime-composition.ts"
 export type AskUserDockSubmitFn = (
   composerText: string,
   secrets?: PromptSecretReferencePart[],
+  hasUnsupportedAttachments?: boolean,
 ) => Promise<boolean | "keep-draft">;
+
+function matchDeclaredOption(
+  options: readonly string[],
+  raw: string,
+): string | undefined {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return options.find((opt) => opt.trim().toLowerCase() === normalized);
+}
 
 type Props = {
   meta: WorkflowFeedbackMeta;
@@ -43,7 +54,10 @@ type Props = {
   ) => void;
   minimized?: boolean;
   onMinimizedChange?: (next: boolean) => void;
+  /** An answer is on its way to the host. */
+  onSubmitStart?: () => void;
   onResolved?: () => void;
+  onAnsweredElsewhere?: (message: string) => void;
 };
 
 
@@ -102,6 +116,7 @@ export function AskUserDock(props: Props) {
   const isMulti = () => responseType() === FEEDBACK_RESPONSE_TYPE.MULTI_CHOICE;
   const isText = () => responseType() === FEEDBACK_RESPONSE_TYPE.TEXT;
   const isSecret = () => responseType() === FEEDBACK_RESPONSE_TYPE.SECRET;
+  const allowOther = () => props.meta.allow_other === true;
   const compareOption = (index: number) =>
     options()[index] ?? ASK_COMPARE_LABELS[index] ?? String(index + 1);
 
@@ -148,11 +163,26 @@ export function AskUserDock(props: Props) {
     publishMulti(pickedMulti);
   };
 
-  const composedChoices = (composerText: string): string[] => {
+  const composedChoices = (composerText: string): { choices: string[] } | { error: string } => {
     const other = composerText.trim();
     const picked = options().filter((o) => pickedMulti.has(o));
-    if (other) picked.push(other);
-    return picked;
+    if (other) {
+      if (options().length === 0) {
+        picked.push(other);
+        return { choices: picked };
+      }
+      const matched = matchDeclaredOption(options(), other);
+      if (matched) {
+        if (!picked.some((p) => p.trim().toLowerCase() === matched.trim().toLowerCase())) {
+          picked.push(matched);
+        }
+      } else if (!allowOther()) {
+        return { error: "Choose from the listed options, or clear the composer text before sending." };
+      } else {
+        picked.push(other);
+      }
+    }
+    return { choices: picked };
   };
 
   // Returns an ownership token for the stored optimistic stamp so rollback
@@ -209,11 +239,33 @@ export function AskUserDock(props: Props) {
     });
   };
 
+  const answeredElsewhereMessage = (hasDraft: boolean) =>
+    hasDraft
+      ? "This question is no longer open. Your draft was kept."
+      : "This question is no longer open.";
+
+  const refreshRunAfterRejection = () => {
+    if (!props.appStore || typeof props.client.getActiveWorkflowRun !== "function") return;
+    void refreshWorkflowState(
+      props.appStore,
+      props.client,
+      props.sessionId,
+      "",
+      [],
+      { catalog: false, history: false, blueprints: false },
+    ).catch(() => {});
+  };
+
+  /** False once this dock shows another question; a late answer must not touch that one. */
+  const asksStill = (runId: string, phaseId: string) =>
+    props.runId === runId && props.meta.phase_id === phaseId;
+
   const resolveWith = async (
     rt: FeedbackResponseType,
     submittedText: string,
     submittedChoices: string[],
     secrets?: PromptSecretReferencePart[],
+    hasDraft = false,
   ) => {
     if (disposed || submittingNow) return false;
     const phaseId = props.meta.phase_id;
@@ -227,20 +279,23 @@ export function AskUserDock(props: Props) {
     } else if (submittedChoices.length === 0) {
       return false;
     }
+    const startRunId = props.runId;
+    const startPhaseId = phaseId;
     const optimistic = composeFeedbackSubmitAnswer(rt, submittedText, submittedChoices);
     const stampedId = stampOptimisticAnswer(optimistic, "user");
     submittingNow = true;
+    props.onSubmitStart?.();
     setSubmitting(true);
     setError(null);
     const submitAtRevision = (revision: number) => {
       if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
-        return props.client.resolveWorkflowFeedback(props.runId, phaseId, {
+        return props.client.resolveWorkflowFeedback(startRunId, startPhaseId, {
           expected_revision: revision,
           response: submittedText.trim(),
           secrets,
         });
       }
-      return props.client.resolveWorkflowDecision(props.runId, phaseId, {
+      return props.client.resolveWorkflowDecision(startRunId, startPhaseId, {
         expected_revision: revision,
         choices: submittedChoices,
         secrets,
@@ -248,17 +303,19 @@ export function AskUserDock(props: Props) {
     };
     try {
       await submitAtRevision(props.runRevision);
-      props.onResolved?.();
+      if (!disposed && asksStill(startRunId, startPhaseId)) props.onResolved?.();
       return true;
     } catch (err) {
-      if (isFeedbackNoLongerPendingError(err)) {
-        clearOptimisticAnswer(stampedId);
-        setError(null);
-        props.onResolved?.();
-        return true;
-      }
       clearOptimisticAnswer(stampedId);
-      setError(err instanceof Error ? err.message : String(err));
+      if (!asksStill(startRunId, startPhaseId)) return false;
+      if (isFeedbackNoLongerPendingError(err)) {
+        const message = answeredElsewhereMessage(hasDraft);
+        setError(message);
+        props.onAnsweredElsewhere?.(message);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -266,33 +323,44 @@ export function AskUserDock(props: Props) {
     }
   };
 
-  const resolveSecret = async () => {
+  const resolveSecret = async (hasDraft = false) => {
     if (disposed || submittingNow || secretDraft.length === 0) return false;
     const phaseId = props.meta.phase_id;
     if (!phaseId || !props.runId || props.runRevision < 1) {
       setError("This workflow changed. Refresh it before answering.");
       return false;
     }
+    const startRunId = props.runId;
     submittingNow = true;
+    props.onSubmitStart?.();
     setSubmitting(true);
     setError(null);
     try {
-      await props.client.resolveWorkflowSecret(props.runId, phaseId, {
+      await props.client.resolveWorkflowSecret(startRunId, phaseId, {
         expected_revision: props.runRevision,
         secret_value: secretDraft,
       });
       setSecretValue("");
       setSecretVisible(false);
-      props.onResolved?.();
+      if (!disposed && asksStill(startRunId, phaseId)) props.onResolved?.();
       return true;
     } catch (err) {
+      if (!asksStill(startRunId, phaseId)) {
+        // The value was typed for the earlier question; it must not be offered to this one.
+        setSecretValue("");
+        setSecretVisible(false);
+        return false;
+      }
       if (isFeedbackNoLongerPendingError(err)) {
         setSecretValue("");
         setSecretVisible(false);
-        props.onResolved?.();
-        return true;
+        const message = answeredElsewhereMessage(hasDraft);
+        setError(message);
+        props.onAnsweredElsewhere?.(message);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
       }
-      setError(err instanceof Error ? err.message : String(err));
+      refreshRunAfterRejection();
       return false;
     } finally {
       submittingNow = false;
@@ -300,8 +368,19 @@ export function AskUserDock(props: Props) {
     }
   };
 
-  const submitFromComposer: AskUserDockSubmitFn = async (composerText, secrets) => {
+  const submitFromComposer: AskUserDockSubmitFn = async (
+    composerText,
+    secrets,
+    hasUnsupportedAttachments,
+  ) => {
     const submittedProtectedField = isSecret() && secretDraft.length > 0;
+    if (!submittedProtectedField && hasUnsupportedAttachments) {
+      setError(
+        "Workflow answers cannot include staged files or pasted attachments. Remove them from the composer before sending.",
+      );
+      if (collapse.minimized()) collapse.setMinimized(false);
+      return false;
+    }
     const ok = await submitAnswer(composerText, secrets);
     // Reveal incomplete answers.
     if (!ok && collapse.minimized()) collapse.setMinimized(false);
@@ -310,21 +389,48 @@ export function AskUserDock(props: Props) {
 
   const submitAnswer: AskUserDockSubmitFn = async (composerText, secrets) => {
     const rt = responseType();
+    const hasDraft = composerText.trim().length > 0 || Boolean(secrets?.length);
     if (isSecret()) {
-      return secretDraft.length > 0 ? resolveSecret() : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, []);
+      return secretDraft.length > 0
+        ? resolveSecret(hasDraft)
+        : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], undefined, hasDraft);
     }
-    // Multi-choice includes typed text as an additional choice.
+    // Multi-choice validates typed text against declared options and allow_other.
     if (isMulti()) {
-      return resolveWith(rt, composerText, composedChoices(composerText), secrets);
+      const result = composedChoices(composerText);
+      if ("error" in result) {
+        setError(result.error);
+        return false;
+      }
+      return resolveWith(rt, "", result.choices, secrets, hasDraft);
     }
-    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT || (!isCompare() && options().length === 0)) {
-      return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets);
+    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
+      return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets, hasDraft);
     }
-    // Composer text overrides a selected option.
     const other = composerText.trim();
-    if (other) return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets);
     const picked = isCompare() ? pickedCompare : pickedSingle;
-    return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets);
+    const effectiveOptions = isCompare()
+      ? compareIds().map((_, index) => compareOption(index))
+      : options();
+    if (other) {
+      if (effectiveOptions.length === 0) {
+        return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets, hasDraft);
+      }
+      const matched = matchDeclaredOption(effectiveOptions, other);
+      if (allowOther()) {
+        return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [matched ?? other], secrets, hasDraft);
+      }
+      if (!matched) {
+        setError("Choose one of the listed options, or clear the composer text before sending.");
+        return false;
+      }
+      if (picked && picked.trim().toLowerCase() !== matched.trim().toLowerCase()) {
+        setError("Selected option and typed text disagree. Clear the composer text or select the matching option.");
+        return false;
+      }
+      return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [matched], secrets, hasDraft);
+    }
+    return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets, hasDraft);
   };
 
   createEffect(() => ({ register: props.registerSubmit }), ({ register }) => {
@@ -400,6 +506,9 @@ export function AskUserDock(props: Props) {
 
   const railText = createMemo(() => {
     if (!composerArmed()) return undefined;
+    if (!allowOther()) {
+      return "Only listed options are accepted for this question.";
+    }
     return isMulti()
       ? "Send adds what you typed to the options you picked."
       : "Send submits what you typed instead of an option.";

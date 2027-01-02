@@ -9,6 +9,7 @@ import (
 	"os"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
@@ -127,11 +128,25 @@ func (g *summarySources) scanSummaryChunks(ctx context.Context, abs string, chun
 		chunk = chunk[:0]
 		return nil
 	}
+	var carry []byte
 	for {
 		fragment, readErr := buffered.ReadSlice('\n')
 		atEOF := errors.Is(readErr, io.EOF)
+		if len(carry) > 0 {
+			combined := make([]byte, len(carry)+len(fragment))
+			copy(combined, carry)
+			copy(combined[len(carry):], fragment)
+			fragment = combined
+			carry = nil
+		}
 		if atEOF && limit < info.Size() {
 			fragment = trimSummaryUTF8Tail(fragment)
+		} else if errors.Is(readErr, bufio.ErrBufferFull) {
+			trimmed := trimSummaryUTF8Tail(fragment)
+			if len(trimmed) < len(fragment) {
+				carry = append([]byte(nil), fragment[len(trimmed):]...)
+				fragment = trimmed
+			}
 		}
 		if !validator.Add(fragment, atEOF && limit == info.Size()) {
 			return errUnsupportedSummaryText
@@ -160,10 +175,14 @@ func (g *summarySources) scanSummaryChunks(ctx context.Context, abs string, chun
 			}
 			take := summaryUTF8Prefix(fragment, min(space, len(fragment)))
 			if take == 0 {
-				if err := flush(); err != nil {
-					return err
+				if len(chunk) > 0 {
+					if err := flush(); err != nil {
+						return err
+					}
+					continue
 				}
-				continue
+				_, size := utf8.DecodeRune(fragment)
+				take = min(size, len(fragment))
 			}
 			chunk = append(chunk, fragment[:take]...)
 			fragment = fragment[take:]
@@ -190,14 +209,7 @@ func summaryUTF8Prefix(content []byte, limit int) int {
 	if limit >= len(content) {
 		return len(content)
 	}
-	for limit > 0 && !utf8.RuneStart(content[limit]) {
-		limit--
-	}
-	if limit == 0 {
-		_, size := utf8.DecodeRune(content)
-		return min(size, len(content))
-	}
-	return limit
+	return len(runeclamp.CutBytes(string(content), limit))
 }
 
 func summaryDecodedReader(reader io.Reader) io.Reader {

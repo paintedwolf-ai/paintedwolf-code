@@ -8,9 +8,16 @@ import {
 import { scheduleSessionFidelityPersist } from "../editor/editor-session-fidelity.ts";
 import { fileVersionFromSnapshot } from "../history/file-version.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
-import { applyFilesBufferLoad } from "./project-files-buffer-io.ts";
+import { applyFilesBufferDraft, applyFilesBufferLoad } from "./project-files-buffer-io.ts";
 import { focusedFilesBufferKey, setFilesActiveBuffer } from "./project-files-buffers.ts";
-import { projectFilesState } from "./files-buffer-state.ts";
+import { clientIdentity } from "../../platform/connection/client-identity.ts";
+import { editorReplica } from "./editor-document.ts";
+import {
+  filesBufferText,
+  projectFilesState,
+  registerFilesBufferReplicaReader,
+  setFilesStore,
+} from "./files-buffer-state.ts";
 import {
   flushFilesHotExitToDisk,
   restoreFilesHotExitForProject,
@@ -83,25 +90,85 @@ describe("Files hot exit", () => {
   );
 
   it("persists presentation identity without draft bytes", async () => {
-    openFilesBuffer(projectId, {
+    const key = openFilesBuffer(projectId, {
       rootId: "root-1",
       rootLabel: "repo",
       path: "a.txt",
       intent: "permanent",
     });
-    openFilesBuffer(projectId, {
-      rootId: "root-1",
-      rootLabel: "repo",
-      path: "worker.txt",
-      intent: "permanent",
-      jobId: "job-1",
+    applyFilesBufferLoad(projectId, key, {
+      file_id: "", version_id: "", workspace_id: "workspace-1", workspace_kind: "project",
+      path: "a.txt", content: "base-disk-content", over_limit: false, writable: true, binary: false,
+      size_bytes: 17, sha256: "sha-base",
     });
-    scheduleFilesHotExitPersist(projectId);
-    await flushFilesHotExitToDisk();
+    applyFilesBufferDraft(projectId, key, "unsaved-local-draft-bytes");
+    setFilesStore(projectId, (state) => {
+      const buf = state.byKey[key]!;
+      buf.documentId = "doc-hot-exit-a";
+      buf.content = { state: "suspended", generation: buf.editRevision };
+    });
+    registerFilesBufferReplicaReader((documentId) =>
+      documentId === "doc-hot-exit-a"
+        ? {
+            currentText: "unsaved-local-draft-bytes",
+            baseText: "base-disk-content",
+            dirty: true,
+          }
+        : undefined,
+    );
+    try {
+      expect(filesBufferText(projectFilesState(projectId).byKey[key]!)).toBe(
+        "unsaved-local-draft-bytes",
+      );
+      openFilesBuffer(projectId, {
+        rootId: "root-1",
+        rootLabel: "repo",
+        path: "worker.txt",
+        intent: "permanent",
+        jobId: "job-1",
+      });
+      scheduleFilesHotExitPersist(projectId);
+      await flushFilesHotExitToDisk();
+    } finally {
+      registerFilesBufferReplicaReader(editorReplica);
+    }
 
     const persisted = getAppStateSnapshot().filesHotExit?.byProject[projectId];
-    expect(persisted?.buffers).toHaveLength(1);
-    expect(JSON.stringify(persisted)).not.toContain("draft");
+    expect(persisted).toStrictEqual({
+      buffers: [
+        {
+          documentId: "doc-hot-exit-a",
+          clientId: clientIdentity(),
+          rootId: "root-1",
+          path: "a.txt",
+          kind: "text",
+          rootLabel: "repo",
+        },
+      ],
+    });
+    const serialized = JSON.stringify(persisted);
+    expect(serialized).not.toContain("unsaved-local-draft-bytes");
+    expect(serialized).not.toContain("base-disk-content");
+    expect(serialized).not.toContain("worker.txt");
+
+    // Restoring against reordered/expanded roots keeps documentId and matches the exact rootId.
+    resetProjectFilesForTests();
+    const reorderedRoots = [
+      { id: "root-0", path: "/first", label: "first", is_primary: false, added_at: "2026-01-02T00:00:00Z", kind: "attached" as const },
+      { id: "root-1", path: "/repo", label: "renamed-repo", is_primary: true, added_at: "2026-01-01T00:00:00Z", kind: "attached" as const },
+      { id: "root-2", path: "/last", label: "last", is_primary: false, added_at: "2026-01-03T00:00:00Z", kind: "attached" as const },
+    ];
+    restoreFilesHotExitForProject(projectId, reorderedRoots);
+    const restored = projectFilesState(projectId);
+    expect(restored.order).toHaveLength(1);
+    const restoredBuf = restored.byKey[restored.activeKey!]!;
+    expect(restoredBuf).toMatchObject({
+      rootId: "root-1",
+      rootLabel: "renamed-repo",
+      path: "a.txt",
+      documentId: "doc-hot-exit-a",
+      kind: "text",
+    });
   });
 
   it("persists the active index for stable-id buffers", async () => {
@@ -224,7 +291,18 @@ describe("Files hot exit", () => {
     await flushFilesHotExitToDisk();
 
     resetProjectFilesForTests();
-    restoreFilesHotExitForProject(projectId, roots);
+    const updatedRoots = [
+      ...roots,
+      {
+        id: "root-2",
+        path: "/repo-secondary",
+        label: "secondary",
+        is_primary: false,
+        added_at: "2026-01-02T00:00:00Z",
+        kind: "attached" as const,
+      },
+    ];
+    restoreFilesHotExitForProject(projectId, updatedRoots);
     expect(projectFilesState(projectId).order).toHaveLength(1);
   });
 });

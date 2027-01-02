@@ -135,7 +135,7 @@ func (g claimGrammar) checkCall(ex CallExample, calls []toolvocab.Call, report f
 		reach, mut = g.postReach, g.postMut
 	}
 	if ok {
-		for _, iss := range validateCallAgainstSchema(ex, schema) {
+		for _, iss := range ValidateCallExample(ex, schema) {
 			report(claimOf(iss), ex.Start, iss.Reason)
 		}
 	}

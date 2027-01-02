@@ -116,7 +116,8 @@ func TestCommandEntryAssigningDefaultAndPositionalRefusal(t *testing.T) {
 }
 
 // TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments runs the
-// catalog's golden programs for these forms through the composed entry.
+// catalog's golden programs for these forms and every excluded-* golden entry
+// through the composed entry.
 func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing.T) {
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "catalog", err)
@@ -125,10 +126,20 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 			ID       string `json:"id"`
 			Program  string `json:"program"`
 			Expected struct {
-				Stdout     string  `json:"stdout"`
-				Status     int     `json:"status"`
-				Diagnostic *string `json:"diagnostic"`
-				Span       *struct {
+				Stdout          string  `json:"stdout"`
+				Stderr          string  `json:"stderr"`
+				Status          int     `json:"status"`
+				Diagnostic      *string `json:"diagnostic"`
+				SemanticEffects []struct {
+					Kind  string `json:"kind"`
+					Path  string `json:"path"`
+					Bytes string `json:"bytes"`
+				} `json:"semantic_effects"`
+				Receipts struct {
+					ZeroProgramEffects          bool     `json:"zero_program_effects"`
+					RequiredCompletedOperations []string `json:"required_completed_operations"`
+				} `json:"receipts"`
+				Span *struct {
 					Start int `json:"start_byte"`
 					End   int `json:"end_byte"`
 				} `json:"source_span"`
@@ -136,12 +147,45 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 		} `json:"golden_programs"`
 	}
 	testutil.FailErr(t, "golden contract", json.Unmarshal(catalog.Contracts["golden"], &contract))
+	seenIDs := map[string]bool{}
 	ran := map[string]bool{}
+	expectedIDs := map[string]bool{
+		"brace-expansion":               true,
+		"brace-field-bound":             true,
+		"brace-zero-step":               true,
+		"brace-mixed-range":             true,
+		"here-string":                   true,
+		"until-loop":                    true,
+		"parameter-assign-default":      true,
+		"parameter-assign-positional":   true,
+		"excluded-trap":                 true,
+		"excluded-array":                true,
+		"excluded-options":              true,
+		"excluded-arithmetic":           true,
+		"excluded-case":                 true,
+		"excluded-tilde-user":           true,
+		"excluded-brace":                true,
+		"excluded-here-string":          true,
+		"excluded-until":                true,
+		"excluded-parameter-assignment": true,
+	}
+	inFamily := func(id string) bool {
+		return strings.HasPrefix(id, "brace-") ||
+			strings.HasPrefix(id, "here-string") ||
+			strings.HasPrefix(id, "until-") ||
+			strings.HasPrefix(id, "parameter-assign") ||
+			strings.HasPrefix(id, "excluded-")
+	}
 	for _, golden := range contract.Golden {
-		switch golden.ID {
-		case "brace-expansion", "brace-field-bound", "brace-zero-step", "brace-mixed-range", "here-string", "until-loop", "parameter-assign-default", "parameter-assign-positional":
-		default:
+		if seenIDs[golden.ID] {
+			t.Fatalf("duplicate golden program id %q", golden.ID)
+		}
+		seenIDs[golden.ID] = true
+		if !inFamily(golden.ID) {
 			continue
+		}
+		if !expectedIDs[golden.ID] {
+			t.Errorf("unhandled golden program %q in brace/here-string/until/parameter-assign/excluded family", golden.ID)
 		}
 		ran[golden.ID] = true
 		t.Run(golden.ID, func(t *testing.T) {
@@ -151,7 +195,23 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 				rejected := toolrejection.AsToolReject(err)
 				if rejected == nil || rejected.Code.String() != *golden.Expected.Diagnostic || golden.Expected.Span == nil ||
 					rejected.Data["source_start_byte"] != golden.Expected.Span.Start || rejected.Data["source_end_byte"] != golden.Expected.Span.End {
-					t.Fatalf("refusal %v, want %s at %+v", err, *golden.Expected.Diagnostic, golden.Expected.Span)
+					var gotData map[string]any
+					if rejected != nil {
+						gotData = rejected.Data
+					}
+					t.Fatalf("refusal %v (data=%v out=%s), want %s at %+v", err, gotData, out, *golden.Expected.Diagnostic, golden.Expected.Span)
+				}
+				if len(golden.Expected.SemanticEffects) != 0 || len(golden.Expected.Receipts.RequiredCompletedOperations) != 0 {
+					t.Fatalf("refused golden program %q unexpectedly declared effects %v or operations %v",
+						golden.ID, golden.Expected.SemanticEffects, golden.Expected.Receipts.RequiredCompletedOperations)
+				}
+				if golden.Expected.Receipts.ZeroProgramEffects {
+					if programs := f.Programs(t); len(programs) != 0 {
+						t.Fatalf("refused golden program recorded programs %v", programs)
+					}
+					if executions := f.Executions(t); len(executions) != 0 {
+						t.Fatalf("refused golden program recorded executions %v", executions)
+					}
 				}
 				if _, statErr := os.Stat(filepath.Join(f.Dir, "never")); !os.IsNotExist(statErr) {
 					t.Fatal("a refused golden program wrote before admission")
@@ -159,12 +219,48 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 				return
 			}
 			testutil.FailErr(t, "run golden program", err)
-			if got := decodeProgramOutcome(t, out); got.Status != golden.Expected.Status || got.Stdout != golden.Expected.Stdout {
-				t.Fatalf("golden outcome: %+v", got)
+			got := decodeProgramOutcome(t, out)
+			if got.Status != golden.Expected.Status || got.Stdout != golden.Expected.Stdout || got.Stderr != golden.Expected.Stderr {
+				t.Fatalf("golden outcome = {status:%d stdout:%q stderr:%q}, want {status:%d stdout:%q stderr:%q}",
+					got.Status, got.Stdout, got.Stderr, golden.Expected.Status, golden.Expected.Stdout, golden.Expected.Stderr)
+			}
+			if golden.Expected.Receipts.ZeroProgramEffects {
+				if programs := f.Programs(t); len(programs) != 0 {
+					t.Fatalf("zero_program_effects golden program recorded programs %v", programs)
+				}
+			} else if programs := f.Programs(t); len(programs) == 0 {
+				t.Fatalf("golden program %q recorded no program receipt", golden.ID)
+			}
+			executions := f.Executions(t)
+			for _, op := range golden.Expected.Receipts.RequiredCompletedOperations {
+				if !strings.HasPrefix(executions[op], "completed;") {
+					t.Fatalf("required completed operation %q missing from executions %v", op, executions)
+				}
+			}
+			wroteNever := false
+			for _, effect := range golden.Expected.SemanticEffects {
+				if effect.Path == "" {
+					t.Fatalf("semantic_effects entry %+v missing path in golden program %q", effect, golden.ID)
+				}
+				data, readErr := os.ReadFile(filepath.Join(f.Dir, filepath.FromSlash(effect.Path)))
+				testutil.FailErr(t, "read published effect "+effect.Path, readErr)
+				if string(data) != effect.Bytes {
+					t.Fatalf("%s content = %q, want %q", effect.Path, string(data), effect.Bytes)
+				}
+				if filepath.Clean(effect.Path) == "never" {
+					wroteNever = true
+				}
+			}
+			if !wroteNever {
+				if _, statErr := os.Stat(filepath.Join(f.Dir, "never")); !os.IsNotExist(statErr) {
+					t.Fatalf("golden program %q wrote ./never without declaring it in semantic_effects", golden.ID)
+				}
 			}
 		})
 	}
-	if len(ran) != 8 {
-		t.Fatalf("golden programs exercised: %v", ran)
+	for id := range expectedIDs {
+		if !ran[id] {
+			t.Errorf("expected golden program %q was not present in catalog", id)
+		}
 	}
 }

@@ -28,10 +28,11 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 	testutil.FailErr(t, "create relative symlink", os.Symlink("target.txt", relLink))
 	observedRel, err := os.Readlink(relLink)
 	testutil.FailErr(t, "readlink rel", err)
-	testutil.FailErr(t, "remove matching rel link", Remove(RemoveRequest{Kind: RemoveLink,
+	_, err = Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "rel.txt"},
 		LinkSHA256: windowsLinkDigestHex(observedRel),
-	}))
+	})
+	testutil.FailErr(t, "remove matching rel link", err)
 	if _, statErr := os.Lstat(relLink); !os.IsNotExist(statErr) {
 		t.Fatalf("rel link still exists: %v", statErr)
 	}
@@ -46,10 +47,11 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 	testutil.FailErr(t, "create absolute symlink", os.Symlink(targetPath, absLink))
 	observedAbs, err := os.Readlink(absLink)
 	testutil.FailErr(t, "readlink abs", err)
-	testutil.FailErr(t, "remove matching abs link", Remove(RemoveRequest{Kind: RemoveLink,
+	_, err = Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "abs.txt"},
 		LinkSHA256: windowsLinkDigestHex(observedAbs),
-	}))
+	})
+	testutil.FailErr(t, "remove matching abs link", err)
 	if _, statErr := os.Lstat(absLink); !os.IsNotExist(statErr) {
 		t.Fatalf("abs link still exists: %v", statErr)
 	}
@@ -57,7 +59,7 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 	// 3. Regular file replacing an approved link survives with conflict.
 	stalePath := filepath.Join(root, "stale.txt")
 	testutil.FailErr(t, "seed replacement file", os.WriteFile(stalePath, []byte("replacement"), 0o600))
-	if err := Remove(RemoveRequest{Kind: RemoveLink,
+	if _, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "stale.txt"},
 		LinkSHA256: windowsLinkDigestHex("target.txt"),
 	}); err == nil || !strings.Contains(err.Error(), "symbolic link changed before removal") {
@@ -72,7 +74,7 @@ func TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement
 	// 4. Changed symlink target survives with conflict.
 	changedLink := filepath.Join(root, "changed.txt")
 	testutil.FailErr(t, "create changed symlink", os.Symlink("other.txt", changedLink))
-	if err := Remove(RemoveRequest{Kind: RemoveLink,
+	if _, err := Remove(RemoveRequest{Kind: RemoveLink,
 		Location:   Location{Root: root, Rel: "changed.txt"},
 		LinkSHA256: windowsLinkDigestHex("target.txt"),
 	}); err == nil || !strings.Contains(err.Error(), "symbolic link changed before removal") {

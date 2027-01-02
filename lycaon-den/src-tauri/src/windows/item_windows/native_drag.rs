@@ -99,6 +99,9 @@ fn tab_event(phase: &str, token: &str, view: &ItemWindowView, x: f64, y: f64, tr
         project_id: view.project_id.clone(),
         root_id: view.root_id.clone().unwrap_or_default(),
         path: view.path.clone().unwrap_or_default(),
+        file_id: view.file_id.clone(),
+        worktree_id: view.worktree_id.clone(),
+        branch_id: view.branch_id.clone(),
         title: view.title.clone(),
         position_x: x,
         position_y: y,
@@ -106,16 +109,17 @@ fn tab_event(phase: &str, token: &str, view: &ItemWindowView, x: f64, y: f64, tr
     }
 }
 
-fn deliver_carried_tear_off_with<FPromote, FClose, FNotify>(
+fn deliver_carried_tear_off_with<FPendingView, FPromote, FClose, FNotify>(
     transfers: &Mutex<Transfers>,
     torn_off: &Mutex<HashMap<String, String>>,
     token: &str,
-    view: &ItemWindowView,
+    pending_view: FPendingView,
     promote: FPromote,
     close: FClose,
     mut notify: FNotify,
 ) -> bool
 where
+    FPendingView: FnOnce(&str) -> Option<ItemWindowView>,
     FPromote: FnOnce(&str, &ItemWindowView) -> Result<(), String>,
     FClose: FnOnce(&str),
     FNotify: FnMut(Notice),
@@ -124,7 +128,9 @@ where
     let Some(label) = carried else {
         return false;
     };
-    let promoted = promote(&label, view);
+    let promoted = pending_view(&label)
+        .ok_or_else(|| "the torn-off window closed".to_string())
+        .and_then(|view| promote(&label, &view));
     if let Err(err) = &promoted {
         eprintln!("Could not keep the torn-off file window: {err}");
         close(&label);
@@ -154,7 +160,7 @@ fn deliver(app: &AppHandle, token: &str, delivery: Delivery) {
                 &TRANSFERS,
                 &TORN_OFF,
                 &token,
-                &view,
+                pending_view,
                 |label, view| {
                     app.get_webview_window(label)
                         .ok_or_else(|| "the torn-off window closed".to_string())
@@ -175,6 +181,9 @@ fn deliver(app: &AppHandle, token: &str, delivery: Delivery) {
                     None,
                     view.root_id.clone(),
                     view.path.clone(),
+                    view.file_id.clone(),
+                    view.worktree_id.clone(),
+                    view.branch_id.clone(),
                     None,
                     view.title.clone(),
                     None,
@@ -202,6 +211,9 @@ pub fn ipc_begin_native_file_tab_drag(
     project_id: String,
     root_id: String,
     path: String,
+    file_id: Option<String>,
+    worktree_id: Option<String>,
+    branch_id: Option<String>,
     title: String,
 ) -> Result<String, String> {
     if !valid_id(&project_id) || !valid_id(&root_id) || path.trim().is_empty() {
@@ -223,6 +235,9 @@ pub fn ipc_begin_native_file_tab_drag(
             session_id: None,
             root_id: Some(root_id),
             path: Some(path),
+            file_id: file_id.filter(|value| valid_id(value)),
+            worktree_id: worktree_id.filter(|v| !v.trim().is_empty()),
+            branch_id: branch_id.map(|v| v.trim().to_string()),
             stage_id: None,
         };
         transfers().begin(token.clone(), &initiator, view).map_err(refused)?;
@@ -279,6 +294,9 @@ fn carry_window(app: AppHandle, token: String) {
             None,
             view.root_id.clone(),
             view.path.clone(),
+            view.file_id.clone(),
+            view.worktree_id.clone(),
+            view.branch_id.clone(),
             None,
             view.title.clone(),
             None,
@@ -433,19 +451,19 @@ pub fn ipc_abandon_file_tab_transfer(app: AppHandle, window: WebviewWindow, toke
     )
 }
 
-/// The recipient opened the delivered file.
-#[tauri::command(rename = "commit_file_tab_transfer")]
-pub fn ipc_commit_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let notice = transfers().commit(&token, window.label()).map_err(refused)?;
-    notify(&app, notice);
-    Ok(())
-}
-
-/// The recipient could not open the delivered file.
-#[tauri::command(rename = "return_file_tab_transfer")]
-pub fn ipc_return_file_tab_transfer(app: AppHandle, window: WebviewWindow, token: String) -> Result<(), String> {
-    let notice = transfers().give_back(&token, window.label()).map_err(refused)?;
-    notify(&app, notice);
+/// Settles a Linux native file tab transfer from the recipient window.
+pub(super) fn settle_file_tab_transfer(
+    app: &AppHandle,
+    recipient: &str,
+    token: &str,
+    accepted: bool,
+) -> Result<(), String> {
+    let notice = if accepted {
+        transfers().commit(token, recipient).map_err(refused)?
+    } else {
+        transfers().give_back(token, recipient).map_err(refused)?
+    };
+    notify(app, notice);
     Ok(())
 }
 
@@ -459,16 +477,20 @@ fn window_destroyed_with<FClose, FNotify>(
     FClose: FnMut(&str),
     FNotify: FnMut(Notice),
 {
-    let notices = lock_transfers(transfers).window_destroyed(label);
+    let mut notices = lock_transfers(transfers).window_destroyed(label);
     let snapshot: Vec<(String, String)> = lock_torn_off(torn_off)
         .iter()
         .map(|(token, carried)| (token.clone(), carried.clone()))
         .collect();
     let mut stale_tokens = Vec::new();
+    let mut destroyed_carried_tokens = Vec::new();
     {
         let map = lock_transfers(transfers);
         for (token, carried) in snapshot {
-            if map.view_of(&token).is_none() || carried == label {
+            if carried == label {
+                stale_tokens.push(token.clone());
+                destroyed_carried_tokens.push(token);
+            } else if map.view_of(&token).is_none() {
                 stale_tokens.push(token);
             }
         }
@@ -482,6 +504,15 @@ fn window_destroyed_with<FClose, FNotify>(
                     stale_carried.push(carried);
                 }
             }
+        }
+    }
+    for token in destroyed_carried_tokens {
+        let cancelled = {
+            let mut map = lock_transfers(transfers);
+            map.torn_off(&token, false).or_else(|| map.cancel(&token))
+        };
+        if let Some(notice) = cancelled {
+            notices.push(notice);
         }
     }
     for carried in stale_carried {

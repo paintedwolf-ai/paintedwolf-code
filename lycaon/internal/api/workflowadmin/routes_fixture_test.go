@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/sessionadmin"
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
@@ -35,6 +36,7 @@ import (
 // routesFixture mounts the workflow handlers over durable stores sharing one
 // disposable database.
 type routesFixture struct {
+	db         *db.Store
 	router     chi.Router
 	server     *hostapi.Server
 	handler    workflowadmin.Handler
@@ -71,8 +73,33 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	})
 	h := server.Admin.Workflow
 	return &routesFixture{
-		router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		db: sqlDB, router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
 		blueprints: deps.Workflow.Blueprints, project: p, workDir: workDir,
+	}
+}
+
+func reconstructRoutesFixtureOnSameDB(t *testing.T, prev *routesFixture) *routesFixture {
+	t.Helper()
+	sqlDB := prev.db
+	sessions := store.NewSQL(sqlDB)
+	projects := project.NewSQLRegistry(sqlDB)
+	deps := apitest.Dependencies(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions, Projects: projects}})
+	deps.Workflow.Workflows.Blueprints.Getter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Presentation.BlueprintGetter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Approvals.Getter = deps.Workflow.Blueprints
+	deps.Workflow.Workflows.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: deps.Workflow.Blueprints}
+	deps.Workflow.Workflows.Blueprints.Scaffold.Store = workflowpersistence.NewSessionScaffoldSQLStore(sqlDB)
+	server := hostapi.NewServer(deps, slog.New(slog.DiscardHandler), hostapi.TestAPIToken)
+	t.Cleanup(func() {
+		server.StopBackground(t.Context())
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		testutil.FailErr(t, "drain restarted workflow fixture background", server.WaitForBackground(ctx))
+	})
+	h := server.Admin.Workflow
+	return &routesFixture{
+		db: sqlDB, router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		blueprints: deps.Workflow.Blueprints, project: prev.project, workDir: prev.workDir,
 	}
 }
 

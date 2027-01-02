@@ -1,6 +1,8 @@
 package evidence
 
 import (
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -43,10 +45,13 @@ func ResolveHandleTokens(ev Ledger, tokens []string) []string {
 // When kinds is empty, any kind matches.
 func HandleForPath(ev Ledger, path string, kinds ...string) (string, bool) {
 	path = NormalizeLedgerPath(path)
-	if path == "" || ev.ByPath == nil {
+	if path == "" {
 		return "", false
 	}
-	handles := ev.ByPath[path]
+	handles := ev.byPathOrder[path]
+	if len(handles) == 0 {
+		handles = ev.ByPath[path]
+	}
 	if len(handles) == 0 {
 		return "", false
 	}
@@ -160,6 +165,16 @@ func NamespaceLedger(ev Ledger, legID string) Ledger {
 	for path, tier := range ev.PathFidelity {
 		out.PathFidelity[path] = mergePathFidelity(out.PathFidelity[path], tier)
 	}
+	if len(ev.unavailableBodies) > 0 {
+		out.unavailableBodies = make(map[string]struct{}, len(ev.unavailableBodies))
+		for handle := range ev.unavailableBodies {
+			if prefixed, ok := handleMap[handle]; ok {
+				out.unavailableBodies[prefixed] = struct{}{}
+			} else if trimmed := strings.TrimSpace(handle); trimmed != "" {
+				out.unavailableBodies[legID+":"+trimmed] = struct{}{}
+			}
+		}
+	}
 	return out
 }
 
@@ -207,16 +222,11 @@ func cloneRecord(rec Record) Record {
 		}
 	}
 	if rec.rooted.owners != nil {
-		out.rooted.owners = make(map[string]string, len(rec.rooted.owners))
-		for path, rootID := range rec.rooted.owners {
-			out.rooted.owners[path] = rootID
+		out.rooted.owners = make(map[string][]string, len(rec.rooted.owners))
+		for path, rootIDs := range rec.rooted.owners {
+			out.rooted.owners[path] = slices.Clone(rootIDs)
 		}
 	}
-	if rec.rooted.display != nil {
-		out.rooted.display = make(map[string]string, len(rec.rooted.display))
-		for path, display := range rec.rooted.display {
-			out.rooted.display[path] = display
-		}
-	}
+	out.rooted.display = maps.Clone(rec.rooted.display)
 	return out
 }

@@ -109,7 +109,7 @@ export type FilesContextMenuActions = {
   addTabToChat: (bufferKey: string) => void;
   showTabChanges?: (bufferKey: string) => void;
   openFile?: (rootId: string, path: string) => void;
-  revertChangedFile?: (rootId: string, path: string) => void;
+  revertChangedFile?: (rootId: string, path: string, origin?: "tree" | "review") => void;
   copyPathLine: (path: string, line: number) => void;
   copyRelativePathLine: (path: string, line: number) => void;
   addPathLineToChat: (path: string, line: number) => void;
@@ -125,7 +125,7 @@ export type FilesContextMenuActions = {
   editorAddSelectionToChat?: () => void;
   editorSymbol: {
     target: EditorSymbolTarget;
-    rename: () => void;
+    rename?: () => void;
     goToDefinition: () => void;
   };
   editorSelectionVerb?: (verb: import("../../components/source/verbs/selection-verbs.ts").SelectionVerbId) => void;
@@ -394,7 +394,7 @@ export function filesContextMenuItems(
           contextAction("restoreComparisonBaseline", {
             testId: "files-ctx-changed-revert",
 
-            onSelect: () => revertChangedFile(target.rootId, target.path),
+            onSelect: () => revertChangedFile(target.rootId, target.path, "review"),
           }),
         );
       }
@@ -428,12 +428,16 @@ export function filesContextMenuItems(
       const defHint = actions.goToDefinitionShortcutHint?.trim();
       const symbolItems: ContextMenuItem[] = symbol && !readOnly
         ? [
-            bindContextAction({
-              label: `Rename “${symbol}”…`,
-              shortcut: renameHint,
-              testId: "files-ctx-editor-rename",
-              onSelect: actions.editorSymbol.rename,
-            }),
+            ...(actions.editorSymbol.rename
+              ? [
+                  bindContextAction({
+                    label: `Rename “${symbol}”…`,
+                    shortcut: renameHint,
+                    testId: "files-ctx-editor-rename",
+                    onSelect: actions.editorSymbol.rename,
+                  }),
+                ]
+              : []),
             bindContextAction({
               label: `Go to definition of “${symbol}”`,
               shortcut: defHint,
@@ -457,14 +461,12 @@ export function filesContextMenuItems(
       ];
       items.push(...editorSecretItems(actions.editorSecret));
       if (contributions.length > 0) items.push(...contributions, { separator: true });
-      if (!readOnly) {
+      if (selectionVerb && !readOnly) {
         items.push(contextAction("inlineEdit", {
           testId: "files-ctx-editor-inline-edit",
           onHighlight: actions.editorEmphasizeScope,
           onSelect: () => invokeCommand("editor.inlineEdit"),
         }));
-      }
-      if (selectionVerb && !readOnly) {
         items.push(contextAction("askAboutSelection", {
           testId: "files-ctx-editor-ask",
           submenu: askSelectionVerbs({

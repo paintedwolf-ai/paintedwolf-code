@@ -1,8 +1,11 @@
 package workflowadmin
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -22,14 +25,13 @@ const (
 
 // summarizeScans folds a scan set into the scan section: the rows it lists,
 // the rules they reference, and the arithmetic accounting for every row the
-// scanners reported.
-func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.ReportScanRule, *report.ReportScan, string) {
+// scanners reported. roots are the project's folders, which name the scanned ones.
+func summarizeScans(scans []wire.CodeScan, roots []project.Root) ([]report.ReportScanRow, []report.ReportScanRule, *report.ReportScan, string) {
 	if len(scans) == 0 {
 		return nil, nil, nil, ""
 	}
 	summary := &report.ReportScan{ByLevel: map[string]int{}}
 	var headSHA string
-	var findings []wire.SecurityFinding
 	for _, cs := range scans {
 		if headSHA == "" {
 			headSHA = strings.TrimSpace(cs.HeadSHA)
@@ -43,13 +45,9 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		for level, count := range cs.FindingsByLevel {
 			summary.ByLevel[level] += count
 		}
-		for _, f := range cs.Findings {
-			if f.Tool.DriverID == "" {
-				f.Tool.DriverID = findingScanner(f, cs)
-			}
-			findings = append(findings, f)
-		}
 	}
+	findings := scanfindings.InventoryFindings(scans)
+	names := scannedFolderNames(findings, roots)
 	groups := scanfindings.GroupFindings(findings, 10)
 	summary.Groups = len(groups)
 	var rows []report.ReportScanRow
@@ -61,7 +59,7 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 		if len(rules) >= maxListedScanGroups {
 			break
 		}
-		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
+		rule := report.ReportScanRule{ID: g.RuleID, GroupID: g.ID, Scanner: g.Scanner, Folder: names[g.Folder], Description: ruleDescription(g.Message), Occurrences: g.Count, LocationCount: g.LocationCount}
 		rule.Details = reportAdvisoryDetails(g.Advisory)
 		if g.Advisory != nil && g.Advisory.Package != nil {
 			p := g.Advisory.Package
@@ -82,6 +80,46 @@ func summarizeScans(scans []wire.CodeScan) ([]report.ReportScanRow, []report.Rep
 	return rows, rules, summary, headSHA
 }
 
+// scannedFolderNames names each folder when the scans cover more than one: by
+// its label in the project, or, when it is no longer attached, by the shortest
+// end of its path that no other scanned folder has.
+func scannedFolderNames(folders []scanfindings.FolderFindings, roots []project.Root) map[string]string {
+	if len(folders) < 2 {
+		return nil
+	}
+	names := make(map[string]string, len(folders))
+	for _, root := range roots {
+		if root.Kind != project.RootKindOutside && root.Label != "" {
+			names[root.Path] = root.Label
+		}
+	}
+	labels := maps.Clone(names)
+	for _, f := range folders {
+		if labels[f.Folder] == "" {
+			names[f.Folder] = shortestDistinctEnd(f.Folder, folders, labels)
+		}
+	}
+	return names
+}
+
+func shortestDistinctEnd(folder string, folders []scanfindings.FolderFindings, labels map[string]string) string {
+	for i := strings.LastIndex(folder, "/"); i > 0; i = strings.LastIndex(folder[:i], "/") {
+		end := folder[i+1:]
+		if !slices.ContainsFunc(folders, func(other scanfindings.FolderFindings) bool {
+			if other.Folder == folder {
+				return false
+			}
+			if label := labels[other.Folder]; label != "" {
+				return label == end
+			}
+			return strings.HasSuffix(other.Folder, "/"+end)
+		}) {
+			return end
+		}
+	}
+	return folder
+}
+
 // ruleDescription folds a scanner's message onto one line and keeps its first
 // sentence. Newlines in a message render as missing glyphs, and a rule's
 // remediation guide is not the report's to reproduce.
@@ -99,18 +137,6 @@ func ruleDescription(msg string) string {
 		}
 	}
 	return strings.TrimRight(string(runes[:cut]), " ,;:") + runeclamp.Marker
-}
-
-// findingScanner names the scanner a finding came from: its own tool stamp,
-// else the scan's scanner id.
-func findingScanner(f wire.SecurityFinding, cs wire.CodeScan) string {
-	if id := strings.TrimSpace(f.Tool.DriverID); id != "" {
-		return id
-	}
-	if name := strings.TrimSpace(f.Tool.Name); name != "" {
-		return name
-	}
-	return strings.TrimSpace(cs.ScannerID)
 }
 
 // appendScanner names what produced a scan's findings: its scanner id when one

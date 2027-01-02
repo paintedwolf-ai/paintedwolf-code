@@ -13,8 +13,8 @@ func RangeObserved(rec Record, path string, start, end int) bool {
 	if start <= 0 || end < start {
 		return false
 	}
-	claim := effectiveClaimPath(rec, path)
-	if claim == "" || !pathObservedInRecord(rec, claim) {
+	claim, observed := claimedPath(rec, path)
+	if !observed {
 		return false
 	}
 	if lines, ok := rec.grepLines[claim]; ok {
@@ -23,7 +23,7 @@ func RangeObserved(rec Record, path string, start, end int) bool {
 	if len(rec.LineRanges) > 0 {
 		return LineRangesCover(rec.LineRanges, []LineRange{{Start: start, End: end}})
 	}
-	return linesCoverRange(lineContentIndex(rec, claim), start, end)
+	return linesCoverRange(lineContentIndex(rec, path), start, end)
 }
 
 func linesCoverRange(lines map[int]string, start, end int) bool {
@@ -70,8 +70,8 @@ func UnionObserved(records []Record, path string, start, end int) bool {
 
 // observedLines lists the lines a record observed for path.
 func observedLines(rec Record, path string) []LineRange {
-	claim := effectiveClaimPath(rec, path)
-	if claim == "" || !pathObservedInRecord(rec, claim) {
+	claim, observed := claimedPath(rec, path)
+	if !observed {
 		return nil
 	}
 	lines, indexed := rec.grepLines[claim]
@@ -80,7 +80,7 @@ func observedLines(rec Record, path string) []LineRange {
 	case len(rec.LineRanges) > 0:
 		return rec.LineRanges
 	default:
-		lines = lineContentIndex(rec, claim)
+		lines = lineContentIndex(rec, path)
 	}
 	out := make([]LineRange, 0, len(lines))
 	for line := range lines {
@@ -92,6 +92,7 @@ func observedLines(rec Record, path string) []LineRange {
 // ExcerptAnchors returns, in order, the lines at which excerpt begins in the
 // observation of path. A trivially short excerpt anchors nowhere.
 func ExcerptAnchors(rec Record, path, excerpt string) []int {
+	excerpt = strings.TrimSpace(excerpt)
 	if len(excerpt) < EvidenceMinMeaningfulSpan {
 		return nil
 	}
@@ -102,7 +103,14 @@ func ExcerptAnchors(rec Record, path, excerpt string) []int {
 	index := lineContentIndex(rec, path)
 	var out []int
 	for line := range index {
-		if excerptLinesMatchAtAnchor(index, line, want) {
+		if line <= 0 {
+			continue
+		}
+		matches := excerptLinesMatchAtAnchor(index, line, want)
+		if rec.SourceDelivery != nil {
+			matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
+		}
+		if matches {
 			out = append(out, line)
 		}
 	}
@@ -138,8 +146,7 @@ func CoordinateSupport(rec Record, path string, start, end int) CoordinateFact {
 	if RangeObserved(rec, path, start, end) {
 		return CoordinateObserved
 	}
-	claim := effectiveClaimPath(rec, path)
-	if start > 0 && end >= start && claim != "" && pathObservedInRecord(rec, claim) &&
+	if _, observed := claimedPath(rec, path); start > 0 && end >= start && observed &&
 		ActiveBinding().IsMutationKind(rec.Kind) && rec.Kind != "delete" && len(rec.LineRanges) == 0 && len(rec.Body) == 0 {
 		return CoordinateOnMutatedPath
 	}

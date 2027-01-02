@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +197,10 @@ func TestCheckpointGitImportPackedRefsConcurrentCASAndAuthorizedGitDirs(t *testi
 	}
 
 	// 4. Crash/retry recovery: pre-seed incomplete GitRefImportRecord and one ref already applied, then retry.
+	workerRefPath := filepath.Join(commonGit, "refs", "lycaon", "workers", "w-1", "heads", "ok")
+	testutil.FailErr(t, "mkdir worker ref dir", os.MkdirAll(filepath.Dir(workerRefPath), 0o755))
+	testutil.FailErr(t, "pre-apply worker ref", os.WriteFile(workerRefPath, []byte(oidA+"\n"), 0o644))
+	intentPath := filepath.Join(storeDir, "promotions", "git-import-w-1--chk-crash.json")
 	intentRec := GitRefImportRecord{
 		CheckpointID: "chk-crash", WorkerID: "w-1",
 		PlannedRefs: map[string]string{
@@ -204,7 +209,7 @@ func TestCheckpointGitImportPackedRefsConcurrentCASAndAuthorizedGitDirs(t *testi
 		},
 	}
 	rawIntent, _ := json.Marshal(intentRec)
-	testutil.FailErr(t, "write intent", os.WriteFile(filepath.Join(storeDir, "promotions", "git-import-w-1--chk-crash.json"), rawIntent, 0o600))
+	testutil.FailErr(t, "write intent", os.WriteFile(intentPath, rawIntent, 0o600))
 	if _, err := ImportAndValidateCheckpointGitRefs(
 		t.Context(), GitObjectSources{StoreDir: storeDir}, "chk-crash", "w-1",
 		PrivateGitSnapshot{Refs: map[string]string{"refs/heads/ok": oidA}},
@@ -213,6 +218,24 @@ func TestCheckpointGitImportPackedRefsConcurrentCASAndAuthorizedGitDirs(t *testi
 		worktreeGit, commonGit,
 	); err != nil {
 		t.Fatalf("crash recovery retry failed: %v", err)
+	}
+	for _, refName := range []string{
+		"refs/lycaon/workers/w-1/heads/ok",
+		"refs/lycaon/checkpoints/chk-crash/heads/ok",
+	} {
+		rawRef, err := os.ReadFile(filepath.Join(commonGit, filepath.FromSlash(refName)))
+		testutil.FailErr(t, "read recovered ref "+refName, err)
+		if got := strings.TrimSpace(string(rawRef)); got != oidA {
+			t.Fatalf("recovered ref %s = %q, want %q", refName, got, oidA)
+		}
+	}
+	// The intent stays as the record of the finished import.
+	rawDone, err := os.ReadFile(intentPath)
+	testutil.FailErr(t, "read import record", err)
+	var done GitRefImportRecord
+	testutil.FailErr(t, "decode import record", json.Unmarshal(rawDone, &done))
+	if !done.Completed || !maps.Equal(done.PlannedRefs, intentRec.PlannedRefs) {
+		t.Fatalf("import record after recovery = %+v, want completed", done)
 	}
 
 	// 5. Concurrent conflicting imports racing on the same destination ref.

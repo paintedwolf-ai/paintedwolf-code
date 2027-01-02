@@ -25,8 +25,9 @@ const (
 // fetchThinNote is appended when an HTML page yields effectively no text.
 const fetchThinNote = "note: page yielded almost no readable text — likely rendered client-side by JavaScript; re-fetching will not return more."
 
-// FormatFetchResult shows small pages in full and maps larger cached pages.
-func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit bool) string {
+// FormatFetchResult shows small pages in full and maps larger pages, noting
+// when the body was not cached for offset/limit paging.
+func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit, cached bool) string {
 	var b strings.Builder
 	if res.Title != "" {
 		fmt.Fprintf(&b, "# %s\n\n", res.Title)
@@ -51,8 +52,12 @@ func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit 
 	}
 	fmt.Fprintf(&b, "[%s] %s\n", verb, res.URL)
 	writeFooter(&b, res, total)
-	b.WriteString("\nFull body cached. Read any range with fetch_url(url, offset, limit) — 1-based lines, no re-download.\n")
-	writeOutlineMap(&b, outline)
+	if cached {
+		b.WriteString("\nFull body cached. Read any range with fetch_url(url, offset, limit) — 1-based lines, no re-download.\n")
+	} else {
+		b.WriteString("\nCache unavailable; paging with fetch_url(url, offset, limit) is not available for this response.\n")
+	}
+	writeOutlineMap(&b, outline, cached)
 
 	head := lines
 	if len(head) > headLines {
@@ -65,10 +70,15 @@ func FormatFetchResult(res FetchURLResult, outline fileoutline.Result, cacheHit 
 }
 
 // writeOutlineMap locates sections for cached line paging.
-func writeOutlineMap(b *strings.Builder, outline fileoutline.Result) {
+func writeOutlineMap(b *strings.Builder, outline fileoutline.Result, cached bool) {
 	if outline.Kind == api.OutlineKindLogDigest {
-		fmt.Fprintf(b, "\nlog digest (format %s, %d/%d records parsed) — page clusters with fetch_url offset/limit\n",
-			outline.LogDigest.Format, outline.LogDigest.ParsedCount, outline.LogDigest.RecordCount)
+		if cached {
+			fmt.Fprintf(b, "\nlog digest (format %s, %d/%d records parsed) — page clusters with fetch_url offset/limit\n",
+				outline.LogDigest.Format, outline.LogDigest.ParsedCount, outline.LogDigest.RecordCount)
+		} else {
+			fmt.Fprintf(b, "\nlog digest (format %s, %d/%d records parsed)\n",
+				outline.LogDigest.Format, outline.LogDigest.ParsedCount, outline.LogDigest.RecordCount)
+		}
 		return
 	}
 	if len(outline.Symbols) == 0 {
@@ -80,12 +90,20 @@ func writeOutlineMap(b *strings.Builder, outline fileoutline.Result) {
 		syms = syms[:maxMapEntries]
 		truncated = true
 	}
-	fmt.Fprintf(b, "\nmap (%s outline — fetch_url with offset/limit to read any range):\n", outline.Source)
+	if cached {
+		fmt.Fprintf(b, "\nmap (%s outline — fetch_url with offset/limit to read any range):\n", outline.Source)
+	} else {
+		fmt.Fprintf(b, "\nmap (%s outline):\n", outline.Source)
+	}
 	for _, s := range syms {
 		fmt.Fprintf(b, "  L%-5d %s %s\n", s.Line, s.Kind, s.Name)
 	}
 	if truncated {
-		b.WriteString("  … more — page later ranges with fetch_url offset/limit\n")
+		if cached {
+			b.WriteString("  … more — page later ranges with fetch_url offset/limit\n")
+		} else {
+			b.WriteString("  … more\n")
+		}
 	}
 }
 

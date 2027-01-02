@@ -50,10 +50,10 @@ export function sortAriaValue(
 
 /** Parses persisted sort preferences. */
 export function toSortState(
-  key: string | undefined,
-  dir: string | undefined,
+  key: unknown,
+  dir: unknown,
 ): SortState {
-  if (!key?.trim()) return null;
+  if (typeof key !== "string" || !key.trim()) return null;
   if (dir !== "asc" && dir !== "desc") return null;
   return { key: key.trim(), dir };
 }

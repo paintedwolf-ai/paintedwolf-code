@@ -15,7 +15,6 @@ import { LycaonApiError } from "../../api/http.ts";
 import { pickProjectFolder } from "../../platform/files/folder.ts";
 import {
   formatBackgroundCommandWithChat,
-  sameRunningCommandList,
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
 import { type createProjectsStore } from "../../store/projects-store.ts";
@@ -47,6 +46,31 @@ export function extractRootBusyBackgroundProcesses(
     }));
 }
 
+function extractRootBusyDependentsDigest(
+  details: Record<string, unknown> | undefined,
+): string | undefined {
+  const raw = details?.dependents_digest;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractDependentLabels(
+  details: Record<string, unknown>,
+  key: string,
+  describe: (item: Record<string, unknown>) => string | undefined,
+): string[] {
+  const raw = details[key];
+  if (!Array.isArray(raw)) return [];
+  const labels: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const label = describe(item as Record<string, unknown>);
+    if (label) labels.push(label);
+  }
+  return labels;
+}
+
 export function formatForcedLifecycleMessage(
   details: Record<string, unknown> | undefined,
 ): string {
@@ -56,6 +80,30 @@ export function formatForcedLifecycleMessage(
     return Array.isArray(value) ? value.length : 0;
   };
   const bgProcesses = extractRootBusyBackgroundProcesses(record);
+  const documents = extractDependentLabels(record, "documents", (item) =>
+    typeof item.path === "string" && item.path.trim()
+      ? item.path.trim()
+      : typeof item.document_id === "string" && item.document_id.trim()
+        ? item.document_id.trim()
+        : undefined,
+  );
+  const sessions = extractDependentLabels(record, "sessions", (item) =>
+    typeof item.session_id === "string" && item.session_id.trim()
+      ? item.session_id.trim()
+      : undefined,
+  );
+  const workers = extractDependentLabels(record, "workers", (item) =>
+    typeof item.job_id === "string" && item.job_id.trim()
+      ? item.job_id.trim()
+      : undefined,
+  );
+  const overlays = extractDependentLabels(record, "overlays", (item) =>
+    typeof item.overlay_id === "string" && item.overlay_id.trim()
+      ? item.overlay_id.trim()
+      : typeof item.job_id === "string" && item.job_id.trim()
+        ? item.job_id.trim()
+        : undefined,
+  );
   const parts = [
     [count("documents"), "open or unsaved file"],
     [count("sessions"), "active turn"],
@@ -67,16 +115,27 @@ export function formatForcedLifecycleMessage(
     .map(([amount, label]) => `${amount} ${label}${amount === 1 ? "" : "s"}`);
   const blockers = parts.length > 0 ? parts.join(", ") : "in-flight project work";
   const summary = `${blockers} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
-  if (bgProcesses.length === 0) {
-    return summary;
+  const lines = [summary];
+  if (documents.length > 0) {
+    lines.push("Open or unsaved files:", ...documents.map((item) => `• ${item}`));
   }
-  const lines = [
-    summary,
-    bgProcesses.length === 1
-      ? "1 background command bound to this folder will stop:"
-      : `${bgProcesses.length} background commands bound to this folder will stop:`,
-    ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
-  ];
+  if (sessions.length > 0) {
+    lines.push("Active chats of this project that may use this folder:", ...sessions.map((item) => `• ${item}`));
+  }
+  if (workers.length > 0) {
+    lines.push("Workers:", ...workers.map((item) => `• ${item}`));
+  }
+  if (overlays.length > 0) {
+    lines.push("Unmerged worker results:", ...overlays.map((item) => `• ${item}`));
+  }
+  if (bgProcesses.length > 0) {
+    lines.push(
+      bgProcesses.length === 1
+        ? "1 background command bound to this folder will stop:"
+        : `${bgProcesses.length} background commands bound to this folder will stop:`,
+      ...bgProcesses.map((proc) => `• ${formatBackgroundCommandWithChat(proc)}`),
+    );
+  }
   return lines.join("\n");
 }
 
@@ -263,38 +322,23 @@ export function createProjectLifecycle(options: {
         if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {
           return;
         }
-        if (typeof client.listProjectBackgroundProcesses === "function") {
-          const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
-          let liveForRoot: RunningCommandSummary[] | null = null;
-          try {
-            const resp = await client.listProjectBackgroundProcesses(projectId);
-            liveForRoot = (resp.processes ?? []).filter(
-              (p) =>
-                p.running &&
-                (p.root_id === rootId ||
-                  currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
-            );
-          } catch {
-            liveForRoot = null;
-          }
-          if (liveForRoot !== null && !sameRunningCommandList(currentBg, liveForRoot)) {
-            busyError = new LycaonApiError(
-              busyError.message,
-              busyError.status,
-              busyError.code,
-              {
-                suggestedAction: busyError.suggestedAction,
-                details: { ...(busyError.details ?? {}), background_processes: liveForRoot },
-              },
-            );
+        const dependentsDigest = extractRootBusyDependentsDigest(busyError.details);
+        if (!dependentsDigest) {
+          throw busyError;
+        }
+        try {
+          await mutateProjectRoots(() =>
+            client.detachProjectRoot(projectId, rootId, { force: true, dependentsDigest }),
+          );
+          break;
+        } catch (forceErr) {
+          if (forceErr instanceof LycaonApiError && forceErr.code === API_ERROR_CODE.ROOT_BUSY) {
+            busyError = forceErr;
             continue;
           }
+          throw forceErr;
         }
-        break;
       }
-      await mutateProjectRoots(() =>
-        client.detachProjectRoot(projectId, rootId, { force: true }),
-      );
     }
     dropFilesBuffersForRoot(projectId, rootId);
     await options.projects.refreshProject(projectId).catch(() => undefined);
@@ -314,11 +358,12 @@ export function createWorkspaceProjectRemoval(
 ) {
   const projectRemovalReview = createProjectRemovalReview();
   const deleteProject = createProjectRemoval({
-    review: (assessment, projectId) =>
+    review: (assessment, projectId, backgroundProcesses) =>
       projectRemovalReview.show(
         assessment,
         props.projects.summary(projectId)?.displayName ?? "this project",
         onOpenRunning ? () => onOpenRunning(projectId) : undefined,
+        backgroundProcesses,
       ),
     client: getLycaonClient,
     confirm: confirmDestructive,
@@ -335,23 +380,42 @@ export function createWorkspaceProjectRemoval(
     },
     report: (error) => noticeReporterFor(APP_SCOPE).reportError(error),
     notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
-    progress: (projectId, progress) => {
+    progress: (projectId, progress, cancel) => {
       if (!progress) {
         withdrawNotice("project_removal_running");
         return;
       }
-      const phase = {
-        preparing: "Preparing deletion",
-        chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
-        project_data: "Deleting project data",
-        files: "Removing managed project files",
-        extensions: "Removing selected extensions",
-      }[progress.phase];
+      const phase =
+        cancel === null && progress.phase === "preparing"
+          ? "Cancelling"
+          : {
+              preparing: "Preparing deletion",
+              chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
+              project_data: "Deleting project data",
+              files: "Removing managed project files",
+              extensions: "Removing selected extensions",
+            }[progress.phase];
       noticeReporterFor(APP_SCOPE).publish({
         code: "project_removal_running",
         title: CLIENT_NOTICES.project_removal_running.title,
         message: `${props.projects.summary(projectId)?.displayName ?? "Project"}: ${phase}. You can keep using other projects.`,
         severity: "info",
+        interaction:
+          typeof cancel === "function"
+            ? {
+                actions: [
+                  {
+                    id: "cancel-project-removal",
+                    label: "Cancel deletion",
+                    variant: "secondary",
+                    dismiss: false,
+                    run: () => {
+                      void cancel();
+                    },
+                  },
+                ],
+              }
+            : undefined,
       });
     },
     extensionsChanged: () => { void invalidateContributionFrame(); },

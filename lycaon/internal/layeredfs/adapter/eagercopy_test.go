@@ -140,9 +140,28 @@ func verifyFixedSourceVisibilityAndCheckpoint(t *testing.T, ctx context.Context,
 	if len(changes) != 2 {
 		t.Fatalf("expected 2 logical changes (main.go and sub/lib.go), got %d: %+v", len(changes), changes)
 	}
+	wantFinal := map[layeredfs.QualifiedPath][]byte{
+		{RootID: "repo", Rel: "main.go"}:    []byte("package main\n// updated\n"),
+		{RootID: "repo", Rel: "sub/lib.go"}: []byte("package sub\n// direct edit\n"),
+	}
+	seen := make(map[layeredfs.QualifiedPath]bool, len(wantFinal))
 	for _, ch := range changes {
-		if ch.Base.Kind != layeredfs.EntryRegular || ch.Base.SHA256 == "" || ch.Final.SHA256 == ch.Base.SHA256 {
-			t.Fatalf("expected pre-captured seed base and distinct final SHA256 for %v, got %+v", ch.Path, ch)
+		wantBytes, ok := wantFinal[ch.Path]
+		if !ok {
+			t.Fatalf("unexpected change path %+v", ch.Path)
+		}
+		seen[ch.Path] = true
+		if ch.Base.Kind != layeredfs.EntryRegular || ch.Base.SHA256 == "" || ch.Final.SHA256 != sha256Hex(wantBytes) {
+			t.Fatalf("unexpected base/final for %v: got base=%+v final=%+v wantSHA=%s", ch.Path, ch.Base, ch.Final, sha256Hex(wantBytes))
+		}
+		gotBytes, err := view.Core.ReadFile(ch.Path)
+		if err != nil || string(gotBytes) != string(wantBytes) {
+			t.Fatalf("Core.ReadFile(%v) = %q err=%v, want %q", ch.Path, string(gotBytes), err, string(wantBytes))
+		}
+	}
+	for qp := range wantFinal {
+		if !seen[qp] {
+			t.Fatalf("missing expected change %v", qp)
 		}
 	}
 	if err := releaseBarrier(); err != nil {

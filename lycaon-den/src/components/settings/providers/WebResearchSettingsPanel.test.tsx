@@ -7,6 +7,11 @@ import {
   waitFor,
 } from "@solidjs/testing-library";
 import { WebResearchSettingsPanel } from "./WebResearchSettingsPanel.tsx";
+
+const confirmDestructive = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock("../../../platform/interaction/confirm-dialog.ts", () => ({
+  confirmDestructive,
+}));
 import { WEB_RESEARCH_ACTIVITY_PAGE_SIZE } from "../../../settings/research/web-research-activity.ts";
 import { WEB_RESEARCH_SETTINGS_COPY } from "../../../settings/research/web-research-settings-copy.ts";
 import { WEB_RESEARCH_CATALOG } from "../../../settings/web-research-catalog.generated.ts";
@@ -352,17 +357,19 @@ describe("WebResearchSettingsPanel", () => {
     expect(getByTestId("web-research-key-status-github").getAttribute("data-configured")).toBe("true");
   });
 
-  it("puts Guess domains on Direct detail and Warming on Local index", async () => {
+  it("puts Guess domains on Direct detail and Warming on Local index, and guessing turns warming on", async () => {
+    const enabled_providers = ["marginalia", "direct", "brave"];
     const put = vi.fn().mockImplementation(
       async (req: { warming: boolean; guess_domains: boolean }) =>
         sampleStatus({
           warming: req.warming,
           guess_domains: req.guess_domains,
+          enabled_providers,
         }),
     );
     const client = {
-      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus()),
-      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus({ enabled_providers })),
+      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus({ enabled_providers })),
       getWebResearchIndex: vi.fn().mockResolvedValue({ available: false }),
       updateWebResearchSettings: put,
     };
@@ -410,6 +417,17 @@ describe("WebResearchSettingsPanel", () => {
       const last = calls[calls.length - 1]?.[0];
       expect(last?.warming).toBe(false);
       expect(last?.guess_domains).toBe(false);
+    });
+
+    fireEvent.click(getByTestId("web-research-tab-providers"));
+    fireEvent.click(getByTestId("web-research-domain-guess-toggle"));
+    await waitFor(() => {
+      expect(put.mock.lastCall?.[0]).toEqual({
+        warming: true,
+        guess_domains: true,
+        search_enabled: true,
+        enabled_providers: ["brave", "direct", "marginalia"],
+      });
     });
   });
 
@@ -508,5 +526,126 @@ describe("WebResearchSettingsPanel", () => {
     expect(queryByTestId("web-research-row-hn")).toBeNull();
     expect(queryByTestId("web-research-card-wikipedia")).toBeNull();
     expect(queryByTestId("web-research-card-hn")).toBeNull();
+  });
+
+  it("shows an error alert when clearing the web index returns a failed item", async () => {
+    const populatedIndex = {
+      available: true,
+      docs: 4,
+      hosts: 2,
+      bytes: 1 << 20,
+      verified: 1,
+      warmed: 2,
+      warm_hits: 0,
+      warming: true,
+      health: {
+        writes_applied: 1,
+        writes_dropped: 0,
+        queue_high_water: 0,
+        last_evict_ms: 0,
+        last_evict_rows: 0,
+        last_evict_bytes: 0,
+        last_search_ms: 1,
+        max_search_ms: 2,
+      },
+      activity: [],
+    };
+    const getWebResearchIndex = vi.fn().mockResolvedValue(populatedIndex);
+    const clearLocalData = vi.fn().mockResolvedValue({
+      results: [{ id: "web_index", ok: false, code: "busy", message: "index locked" }],
+    });
+    const client = {
+      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchIndex,
+      clearLocalData,
+      updateWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+    };
+
+    const { getByTestId } = render(() => (
+      <WebResearchSettingsPanel client={client as never} initialTab="index" />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("web-research-clear-index")).toBeTruthy();
+    });
+    expect(getWebResearchIndex).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(getByTestId("web-research-clear-index"));
+    await waitFor(() => {
+      const alert = getByTestId("web-research-clear-index-error");
+      expect(alert.getAttribute("role")).toBe("alert");
+      expect(alert.textContent).toContain("index locked");
+    });
+    expect(clearLocalData).toHaveBeenCalledWith({ buckets: ["web_index"] });
+    expect(getWebResearchIndex).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes index status after a successful web index clear", async () => {
+    const baseHealth = {
+      writes_applied: 1,
+      writes_dropped: 0,
+      queue_high_water: 0,
+      last_evict_ms: 0,
+      last_evict_rows: 0,
+      last_evict_bytes: 0,
+      last_search_ms: 1,
+      max_search_ms: 2,
+    };
+    const getWebResearchIndex = vi
+      .fn()
+      .mockResolvedValueOnce({
+        available: true,
+        docs: 4,
+        hosts: 2,
+        bytes: 1 << 20,
+        verified: 1,
+        warmed: 2,
+        warm_hits: 0,
+        warming: true,
+        health: baseHealth,
+        activity: [],
+      })
+      .mockResolvedValueOnce({
+        available: true,
+        docs: 0,
+        hosts: 0,
+        bytes: 0,
+        verified: 0,
+        warmed: 0,
+        warm_hits: 0,
+        warming: true,
+        health: baseHealth,
+        activity: [],
+      });
+    const clearLocalData = vi.fn().mockResolvedValue({
+      results: [{ id: "web_index", ok: true }],
+    });
+    const client = {
+      getWebResearchProviders: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+      getWebResearchIndex,
+      clearLocalData,
+      updateWebResearchSettings: vi.fn().mockResolvedValue(sampleStatus()),
+    };
+
+    const { getByTestId, queryByTestId } = render(() => (
+      <WebResearchSettingsPanel client={client as never} initialTab="index" />
+    ));
+
+    await waitFor(() => {
+      expect(
+        (getByTestId("web-research-clear-index") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(getByTestId("web-research-clear-index"));
+    await waitFor(() => {
+      expect(getWebResearchIndex).toHaveBeenCalledTimes(2);
+      expect(
+        (getByTestId("web-research-clear-index") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+    expect(queryByTestId("web-research-clear-index-error")).toBeNull();
   });
 });

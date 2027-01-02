@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -96,17 +95,15 @@ type flags struct {
 
 // Run is the logs viewer entrypoint. prog is the argv0 shown in usage.
 func Run(prog string, args []string) error {
-	return runWithOptions(os.Stdout, defaultFollowWait, prog, args)
+	return runWithFollowHooks(os.Stdout, defaultFollowHooks(), prog, args)
 }
 
-func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []string) error {
-	if wait == nil {
-		wait = defaultFollowWait
-	}
+func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args []string) (runErr error) {
+	hooks = hooks.withDefaults()
 	u := usage(prog)
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		_, _ = fmt.Fprintln(stdout, u)
-		return nil
+		_, err := fmt.Fprintln(stdout, u)
+		return err
 	}
 
 	sub := ""
@@ -128,16 +125,22 @@ func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []stri
 		return err
 	}
 
+	out := bufio.NewWriter(stdout)
+	// Rows still in the buffer are part of the output: losing them fails the command.
+	defer func() {
+		if err := out.Flush(); runErr == nil {
+			runErr = err
+		}
+	}()
+
 	if sub == "config" {
-		return runConfig(prog, f, cfg)
+		return runConfig(out, prog, f, cfg)
 	}
 	if f.list {
-		return listCaptures()
+		return listCaptures(out)
 	}
 
-	d := f.display(cfg)
-	out := bufio.NewWriter(stdout)
-	defer func() { _ = out.Flush() }()
+	d := f.display(cfg, stdout)
 
 	// dump renders synthetic prompts from templates and needs no capture.
 	if sub == "dump" {
@@ -192,7 +195,7 @@ func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []stri
 		}
 		return d.RenderOverview(out, capt)
 	case "follow":
-		return runFollow(out, f, d)
+		return runFollow(out, f, d, hooks)
 	case "timeline":
 		return runTimeline(out, f, d)
 	case "tools":
@@ -200,13 +203,13 @@ func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []stri
 	case "prompt":
 		return runPrompt(out, f, d)
 	case "llm":
-		return runLLM(out, f, d, wait)
+		return runLLM(out, f, d, hooks)
 	case "http":
-		return runHTTP(out, f, d, wait)
+		return runHTTP(out, f, d, hooks)
 	case "sse":
-		return runSSE(out, f, d, wait)
+		return runSSE(out, f, d, hooks)
 	case "den-perf":
-		return runDenPerf(out, f, d, wait)
+		return runDenPerf(out, f, d, hooks)
 	case "sessions":
 		capt, err := logview.Resolve(f.dir)
 		if err != nil {
@@ -222,9 +225,9 @@ func runWithOptions(stdout io.Writer, wait func() bool, prog string, args []stri
 	}
 }
 
-func runLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
+func runLLM(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	if f.follow && f.file == "" {
-		return followLLM(out, f, d, wait)
+		return followLLM(out, f, d, hooks)
 	}
 	recs, err := loadStream[logview.LLMRecord](f, func(c *logview.Capture) ([]logview.LLMRecord, error) { return c.LLM() })
 	if err != nil {
@@ -236,14 +239,13 @@ func runLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) err
 	return d.RenderLLMList(out, recs, f.filter())
 }
 
-func runHTTP(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
+func runHTTP(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.HTTPPath })
 		if err != nil {
 			return err
 		}
-		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.HTTPRecords, d.HTTPRow, wait)
+		return followRows(out, path, f.json, f.limit, f.followFilter().HTTPRecords, d.HTTPRow, hooks)
 	}
 	recs, err := loadStream[logview.HTTPRecord](f, func(c *logview.Capture) ([]logview.HTTPRecord, error) { return c.HTTP() })
 	if err != nil {
@@ -255,14 +257,13 @@ func runHTTP(out *bufio.Writer, f flags, d logview.Display, wait func() bool) er
 	return d.RenderHTTP(out, recs, f.filter())
 }
 
-func runSSE(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
+func runSSE(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.SSEPath })
 		if err != nil {
 			return err
 		}
-		flt := f.followFilter()
-		return followRows(out, path, f.json, flt.SSERecords, d.SSERow, wait)
+		return followRows(out, path, f.json, f.limit, f.followFilter().SSERecords, d.SSERow, hooks)
 	}
 	recs, err := loadStream[logview.SSERecord](f, func(c *logview.Capture) ([]logview.SSERecord, error) { return c.SSE() })
 	if err != nil {
@@ -274,13 +275,13 @@ func runSSE(out *bufio.Writer, f flags, d logview.Display, wait func() bool) err
 	return d.RenderSSE(out, recs, f.filter())
 }
 
-func runDenPerf(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
+func runDenPerf(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	if f.follow && f.file == "" {
 		path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.DenPerfPath })
 		if err != nil {
 			return err
 		}
-		return followRows(out, path, f.json, nil, d.DenPerfRow, wait)
+		return followRows(out, path, f.json, f.limit, nil, d.DenPerfRow, hooks)
 	}
 	recs, err := loadStream[logview.DenPerfRecord](f, func(c *logview.Capture) ([]logview.DenPerfRecord, error) { return c.DenPerf() })
 	if err != nil {
@@ -331,32 +332,17 @@ func runSession(out *bufio.Writer, capt *logview.Capture, d logview.Display) err
 // session/spawn/tool/result/done/reject events as they happen — re-attaching to the
 // newest capture if the sidecar restarts. Ctrl-C to stop. --json emits one event
 // per line; --agent filters to one agent type.
-func runFollow(out *bufio.Writer, f flags, d logview.Display) error {
+func runFollow(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
+	hooks = hooks.withDefaults()
 	enc := json.NewEncoder(out)
-	eng := logview.NewFollowEngine()
-	var (
-		curDir   string
-		llmTail  *logview.Tailer[logview.LLMRecord]
-		sessTail *logview.Tailer[logview.SessionRecord]
-	)
+	live := logview.NewLiveFollow()
+	announce := live.Capture() != nil
 	for {
-		if newest, err := logview.NewestCapture(); err == nil && newest.Dir != curDir {
-			curDir = newest.Dir
-			eng, llmTail, sessTail = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
-			fmt.Fprintf(os.Stderr, "— following %s (Ctrl-C to stop) —\n", filepathBaseCLI(newest.Dir))
+		if live.Refresh() || announce {
+			announce = false
+			fmt.Fprintf(os.Stderr, "— following %s (Ctrl-C to stop) —\n", filepathBaseCLI(live.Capture().Dir))
 		}
-
-		var events []logview.Event
-		if sessTail != nil {
-			if recs, err := sessTail.Poll(); err == nil {
-				events = append(events, eng.SessionEvents(recs)...)
-			}
-			if recs, err := llmTail.Poll(); err == nil {
-				events = append(events, eng.LLMEvents(recs)...)
-			}
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
-		for _, ev := range events {
+		for _, ev := range live.Poll() {
 			if f.agent != "" && ev.Agent != f.agent {
 				continue
 			}
@@ -365,11 +351,17 @@ func runFollow(out *bufio.Writer, f flags, d logview.Display) error {
 					return err
 				}
 			} else {
-				fmt.Fprintln(out, d.EventLine(ev))
+				if _, err := fmt.Fprintln(out, d.EventLine(ev)); err != nil {
+					return err
+				}
 			}
 		}
-		_ = out.Flush()
-		time.Sleep(500 * time.Millisecond)
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if !hooks.waitIdle() {
+			return nil
+		}
 	}
 }
 
@@ -532,13 +524,41 @@ func writeJSONL[T any](out *bufio.Writer, recs []T) error {
 }
 
 func isTerminalWriter(w io.Writer) bool {
-	file, ok := w.(*os.File)
-	return ok && file != nil && logview.IsTTY(file)
+	return logview.IsTerminalWriter(w)
+}
+
+type followHooks struct {
+	// shouldContinue is checked after each flushed chunk while draining so
+	// callers can stop promptly without introducing an idle sleep.
+	shouldContinue func() bool
+	// waitIdle is called only when caught up to sleep before the next poll.
+	waitIdle func() bool
+}
+
+func defaultFollowContinue() bool {
+	return true
 }
 
 func defaultFollowWait() bool {
 	time.Sleep(600 * time.Millisecond)
 	return true
+}
+
+func defaultFollowHooks() followHooks {
+	return followHooks{
+		shouldContinue: defaultFollowContinue,
+		waitIdle:       defaultFollowWait,
+	}
+}
+
+func (h followHooks) withDefaults() followHooks {
+	if h.shouldContinue == nil {
+		h.shouldContinue = defaultFollowContinue
+	}
+	if h.waitIdle == nil {
+		h.waitIdle = defaultFollowWait
+	}
+	return h
 }
 
 func (f flags) followFilter() logview.Filter {
@@ -547,95 +567,240 @@ func (f flags) followFilter() logview.Filter {
 	return flt
 }
 
+var (
+	followChunkBytes     = logview.DefaultFollowChunkBytes
+	followChunkRecords   = logview.DefaultFollowChunkRecords
+	followOnBacklogChunk func()
+)
+
+// followStream drains existing records up to the captured initial extent to
+// honor -n with bounded retention, then drains subsequent live chunks without
+// sleeping while more bytes remain and sleeps only when caught up.
+func followStream[T, Item any](
+	out *bufio.Writer,
+	path string,
+	limit int,
+	selectItems func([]T) []Item,
+	onReset func(),
+	emit func([]Item) error,
+	hooks followHooks,
+) error {
+	hooks = hooks.withDefaults()
+	t := logview.NewTailer[T](path, true)
+
+	var initialExtent int64
+	if info, err := os.Stat(path); err == nil {
+		initialExtent = info.Size()
+	}
+
+	var backlog []Item
+	inBacklog := initialExtent > 0
+
+	for {
+		if inBacklog {
+			fresh, st, err := t.PollChunkUpTo(followChunkBytes, followChunkRecords, initialExtent)
+			if err != nil {
+				return err
+			}
+			if st.Reset {
+				if onReset != nil {
+					onReset()
+				}
+				backlog = nil
+				inBacklog = false
+				if err := emit(selectItems(fresh)); err != nil {
+					return err
+				}
+				if err := out.Flush(); err != nil {
+					return err
+				}
+				if st.More || st.FileSize > st.Offset {
+					if !hooks.shouldContinue() {
+						return nil
+					}
+					continue
+				}
+				if !hooks.waitIdle() {
+					return nil
+				}
+				continue
+			}
+
+			items := selectItems(fresh)
+			if limit > 0 {
+				backlog = append(backlog, items...)
+				if len(backlog) > limit {
+					backlog = backlog[len(backlog)-limit:]
+				}
+			} else {
+				if err := emit(items); err != nil {
+					return err
+				}
+				if err := out.Flush(); err != nil {
+					return err
+				}
+			}
+
+			if st.Offset >= initialExtent || !st.More {
+				inBacklog = false
+				if len(backlog) > 0 {
+					if err := emit(backlog); err != nil {
+						return err
+					}
+					backlog = nil
+				}
+				if err := out.Flush(); err != nil {
+					return err
+				}
+				if st.FileSize > st.Offset {
+					if !hooks.shouldContinue() {
+						return nil
+					}
+					continue
+				}
+				if !hooks.waitIdle() {
+					return nil
+				}
+				continue
+			}
+
+			if followOnBacklogChunk != nil {
+				followOnBacklogChunk()
+			}
+			if !hooks.shouldContinue() {
+				return nil
+			}
+			continue
+		}
+
+		fresh, st, err := t.PollChunk(followChunkBytes, followChunkRecords)
+		if err != nil {
+			return err
+		}
+		if st.Reset && onReset != nil {
+			onReset()
+		}
+		if err := emit(selectItems(fresh)); err != nil {
+			return err
+		}
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		if st.More {
+			if !hooks.shouldContinue() {
+				return nil
+			}
+			continue
+		}
+		if !hooks.waitIdle() {
+			return nil
+		}
+	}
+}
+
 // followLLM streams existing then newly-captured LLM rows from a single cursor,
-// applying active filters and honoring --json.
-func followLLM(out *bufio.Writer, f flags, d logview.Display, wait func() bool) error {
+// draining bounded chunks strictly up to the captured initial extent to honor -n
+// with bounded retention, preserving global decoded indices matching `logs prompt N`,
+// and resetting indices on file rotation/truncation.
+func followLLM(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	path, err := resolveCapturePath(f, func(c *logview.Capture) string { return c.LLMPath })
 	if err != nil {
 		return err
 	}
 	flt := f.followFilter()
-	t := logview.NewTailer[logview.LLMRecord](path, true)
-	n := 0
-	for {
-		fresh, err := t.Poll()
-		if err != nil {
-			return err
-		}
-		matched := flt.LLMRecords(fresh)
-		if f.json {
-			if err := writeJSONL(out, matched); err != nil {
-				return err
-			}
-		} else {
-			for _, r := range matched {
-				n++
-				if _, err := fmt.Fprintln(out, d.LLMRow(n, r)); err != nil {
-					return err
-				}
-			}
-		}
-		if err := out.Flush(); err != nil {
-			return err
-		}
-		if !wait() {
+	decoded := 0
+
+	emitIndexed := func(items []logview.IndexedLLMRecord) error {
+		if len(items) == 0 {
 			return nil
 		}
+		if f.json {
+			recs := make([]logview.LLMRecord, len(items))
+			for i, item := range items {
+				recs[i] = item.Record
+			}
+			return writeJSONL(out, recs)
+		}
+		for _, item := range items {
+			if _, err := fmt.Fprintln(out, d.LLMRow(item.Index, item.Record)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
+
+	return followStream[logview.LLMRecord, logview.IndexedLLMRecord](
+		out,
+		path,
+		f.limit,
+		func(fresh []logview.LLMRecord) []logview.IndexedLLMRecord {
+			selected := flt.SelectLLMRecords(fresh, decoded)
+			decoded += len(fresh)
+			return selected
+		},
+		func() { decoded = 0 },
+		emitIndexed,
+		hooks,
+	)
 }
 
-// followRows streams existing then newly-captured rows from a single cursor,
-// applying any stream filter and honoring --json.
-func followRows[T any](out *bufio.Writer, path string, asJSON bool, filter func([]T) []T, render func(T) string, wait func() bool) error {
-	t := logview.NewTailer[T](path, true)
-	for {
-		fresh, err := t.Poll()
-		if err != nil {
-			return err
-		}
-		if filter != nil {
-			fresh = filter(fresh)
-		}
-		if asJSON {
-			if err := writeJSONL(out, fresh); err != nil {
-				return err
-			}
-		} else {
-			for _, r := range fresh {
-				if _, err := fmt.Fprintln(out, render(r)); err != nil {
-					return err
-				}
-			}
-		}
-		if err := out.Flush(); err != nil {
-			return err
-		}
-		if !wait() {
+// followRows streams existing then newly-captured rows from a single cursor in
+// bounded chunks, applying -n strictly up to the captured initial extent via
+// bounded retention and streaming subsequent live matches without limit.
+func followRows[T any](out *bufio.Writer, path string, asJSON bool, limit int, filter func([]T) []T, render func(T) string, hooks followHooks) error {
+	emit := func(recs []T) error {
+		if len(recs) == 0 {
 			return nil
 		}
+		if asJSON {
+			return writeJSONL(out, recs)
+		}
+		for _, r := range recs {
+			if _, err := fmt.Fprintln(out, render(r)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
+
+	return followStream[T, T](
+		out,
+		path,
+		limit,
+		func(fresh []T) []T {
+			if filter != nil {
+				return filter(fresh)
+			}
+			return fresh
+		},
+		nil,
+		emit,
+		hooks,
+	)
 }
 
 // listCaptures prints the available capture session names newest-first; each can
 // be passed to any logs command via --dir.
-func listCaptures() error {
+func listCaptures(out io.Writer) error {
 	names, err := logview.SessionDirs()
 	if err != nil {
 		return err
 	}
 	if len(names) == 0 {
-		_, _ = fmt.Fprintln(os.Stdout, "no captures found — run ./task den:sidecar:full-debug first")
-		return nil
+		_, err := fmt.Fprintln(out, "no captures found — run ./task den:sidecar:full-debug first")
+		return err
 	}
 	for _, n := range names {
-		_, _ = fmt.Fprintln(os.Stdout, n)
+		if _, err := fmt.Fprintln(out, n); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 // display builds the render context from config with flag overrides applied.
-func (f flags) display(cfg logview.Config) logview.Display {
-	d := logview.NewDisplay(cfg, f.colorEnabled(cfg))
+func (f flags) display(cfg logview.Config, out io.Writer) logview.Display {
+	d := logview.NewDisplay(cfg, f.colorEnabled(cfg, out))
 	if f.unescape {
 		d.UnescapeHTML = true
 	}
@@ -653,7 +818,7 @@ func (f flags) tuiConfig(cfg logview.Config) logview.Config {
 	return cfg
 }
 
-func (f flags) colorEnabled(cfg logview.Config) bool {
+func (f flags) colorEnabled(cfg logview.Config, out io.Writer) bool {
 	mode := cfg.Color
 	if f.color != "" {
 		mode = f.color
@@ -667,7 +832,7 @@ func (f flags) colorEnabled(cfg logview.Config) bool {
 	case "never":
 		return false
 	default:
-		return logview.IsTTY(os.Stdout)
+		return logview.IsTerminalWriter(out)
 	}
 }
 

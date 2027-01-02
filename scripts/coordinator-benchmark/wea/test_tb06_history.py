@@ -18,6 +18,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea.observers import sha256_bytes
 from wea import tb06_sidecar_runner
 from wea.tb06_history import (
@@ -28,7 +29,6 @@ from wea.tb06_history import (
     evaluate_e09_worktrees_and_outside,
     observe_attribution_state,
     observe_files_marks_counts,
-    parse_go_tb06_receipts,
     run_tb06_qualification_controls,
     snapshot_rewind_boundary,
 )
@@ -217,18 +217,6 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
             {"e09_checkout_branch_mismatch", "e09_outside_not_refused", "e09_outside_mutated"},
         )
 
-    def test_parse_go_tb06_receipts(self) -> None:
-        sample = "\n".join([
-            "=== RUN   TestWEATB06E04AttributionAndBranchIdentity",
-            '    tb06_history_test.go:100: WEA_TB06_RECEIPT:{"family":"E04","head_sha256":"abc"}',
-            "--- PASS: TestWEATB06E04AttributionAndBranchIdentity (0.12s)",
-            '    tb06_history_test.go:200: WEA_TB06_RECEIPT:{"family":"E05","disk_conflict_refused":true}',
-        ])
-        parsed = parse_go_tb06_receipts(sample)
-        self.assertEqual(sorted(parsed.keys()), ["E04", "E05"])
-        self.assertEqual(parsed["E04"]["head_sha256"], "abc")
-        self.assertTrue(parsed["E05"]["disk_conflict_refused"])
-
 
 class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
     def test_inproc_manifest_matches_go_selectors_and_pinned_owner(self) -> None:
@@ -368,6 +356,7 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
                     _seed_tb06_sqlite(db)
 
                     def request(path, body, *, method):
+                        path = host_route(method, path)
                         if author == "person":
                             self.assertEqual((method, path), ("PUT", "/v1/projects/p1/source"))
                             self.assertEqual((body["path"], body["root_id"]), (target.name, "r1"))

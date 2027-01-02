@@ -45,8 +45,9 @@ func readOutbox(t *testing.T, sqlDB db.Handle) []outboxRow {
 	return out
 }
 
-// assertRowsSeeRunRevision requires each row's run revision to appear first.
-func assertRowsSeeRunRevision(t *testing.T, sqlDB db.Handle, runID string, want uint64) {
+// assertRowsSeeRunRevision requires the run revision to appear before each of
+// its rows written after outbox row after.
+func assertRowsSeeRunRevision(t *testing.T, sqlDB db.Handle, after int64, runID string, want uint64) {
 	t.Helper()
 	var announced uint64
 	checked := 0
@@ -59,7 +60,7 @@ func assertRowsSeeRunRevision(t *testing.T, sqlDB db.Handle, runID string, want 
 		case api.EventTopicMessage:
 			var ev api.MessageEvent
 			testutil.FailErr(t, "decode message event", json.Unmarshal([]byte(row.data), &ev))
-			if ev.Message.WorkflowRunID != runID {
+			if ev.Message.WorkflowRunID != runID || row.id <= after {
 				continue
 			}
 			checked++
@@ -165,6 +166,9 @@ func TestSupersedingStartAnnouncesEveryRunBeforeItsRows(t *testing.T) {
 		runstate.StartMutation{Messages: []api.Message{h.row(first.ID, "/plan one")}})
 	testutil.FailErr(t, "ActivateStart first", err)
 
+	firstRows := readOutbox(t, h.db)
+	beforeReplacement := firstRows[len(firstRows)-1].id
+
 	// Replacing cancels the first run and writes a boundary row naming it.
 	second := h.run("run-second")
 	replaced, err := h.runs.Starts.ActivateStart(ctx, uuid.NewString(), "digest-2", first, second,
@@ -176,6 +180,9 @@ func TestSupersedingStartAnnouncesEveryRunBeforeItsRows(t *testing.T) {
 
 	// Two prompts, plus the superseded run's boundary row.
 	assertRunEventsPrecedeTheirRows(t, h.db, 3)
+	// The canceled run's row sees its raised revision, the second run's rows see its first.
+	assertRowsSeeRunRevision(t, h.db, beforeReplacement, first.ID, uint64(first.Revision+1))
+	assertRowsSeeRunRevision(t, h.db, 0, second.ID, uint64(second.Revision))
 }
 
 func TestCommitCommandAnnouncesTheRunBeforeItsRows(t *testing.T) {
@@ -195,7 +202,7 @@ func TestCommitCommandAnnouncesTheRunBeforeItsRows(t *testing.T) {
 
 	// The advance takes the run to revision 2; its boundary row names that phase.
 	assertRunEventsPrecedeTheirRows(t, h.db, 1)
-	assertRowsSeeRunRevision(t, h.db, run.ID, 2)
+	assertRowsSeeRunRevision(t, h.db, 0, run.ID, 2)
 }
 
 func TestStartChildAnnouncesBothRunsBeforeItsRows(t *testing.T) {
@@ -213,6 +220,18 @@ func TestStartChildAnnouncesBothRunsBeforeItsRows(t *testing.T) {
 	}))
 
 	assertRunEventsPrecedeTheirRows(t, h.db, 1)
+	parentSeen := false
+	for _, row := range readOutbox(t, h.db) {
+		if row.topic == string(api.EventTopicWorkflow) && row.facet == parent.ID && row.revision == 2 {
+			parentSeen = true
+		}
+		if row.topic == string(api.EventTopicMessage) && !parentSeen {
+			t.Fatalf("outbox row %d shows the child before the parent's new revision", row.id)
+		}
+	}
+	if !parentSeen {
+		t.Fatal("the parent's new revision was not announced")
+	}
 }
 
 func TestCancelActiveTreeAnnouncesCancellationBeforeItsBoundaries(t *testing.T) {
@@ -231,5 +250,5 @@ func TestCancelActiveTreeAnnouncesCancellationBeforeItsBoundaries(t *testing.T) 
 
 	// The exit boundary is the only stamped row, and names revision 2.
 	assertRunEventsPrecedeTheirRows(t, h.db, 1)
-	assertRowsSeeRunRevision(t, h.db, run.ID, 2)
+	assertRowsSeeRunRevision(t, h.db, 0, run.ID, 2)
 }

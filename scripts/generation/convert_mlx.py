@@ -42,26 +42,43 @@ def digest(path):
     return result.hexdigest()
 
 
+def shard_path(source, shard):
+    """Validate that an indexed shard stays flat inside the source directory."""
+    if (not isinstance(shard, str) or not shard or shard in {".", "..", INDEX}
+            or "/" in shard or "\\" in shard or Path(shard).name != shard):
+        raise ValueError("shard path must be a flat file in source: %r" % (shard,))
+    return source / shard
+
+
 def weight_files(source):
     """Every source tensor's shard when an index names them, or None for one model.safetensors."""
     source = Path(source)
     if (source / INDEX).exists():
         weight_map = json.loads((source / INDEX).read_text())["weight_map"]
-        return {name: source / shard for name, shard in weight_map.items()}
+        return {name: shard_path(source, shard) for name, shard in weight_map.items()}
     if not (source / SINGLE).exists():
         raise ValueError("source has neither %s nor %s" % (SINGLE, INDEX))
     return None
+
+
+def source_shards(source):
+    """The canonical sorted shard list and index map (or None for one model.safetensors)."""
+    source = Path(source)
+    files = weight_files(source)
+    if files is None:
+        return [source / SINGLE], None
+    return sorted(set(files.values())), files
 
 
 def source_identity(source):
     """The SHA-256 a caller pins: of model.safetensors itself, or of the sorted
     `<name>  <sha256>` lines of the index and every shard."""
     source = Path(source)
-    files = weight_files(source)
+    paths, files = source_shards(source)
     if files is None:
-        return digest(source / SINGLE)
-    names = sorted({INDEX, *(path.name for path in files.values())})
-    lines = "".join("%s  %s\n" % (name, digest(source / name)) for name in names)
+        return digest(paths[0])
+    entries = sorted([source / INDEX, *paths], key=lambda path: path.name)
+    lines = "".join("%s  %s\n" % (path.name, digest(path)) for path in entries)
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
@@ -92,15 +109,20 @@ def read_header(path):
 
 def source_tensors(source):
     """(name, file, header size, spec) for every tensor of the source checkpoint."""
-    files = weight_files(source)
-    paths = sorted(set(files.values())) if files is not None else [Path(source) / SINGLE]
+    paths, files = source_shards(source)
     out = []
+    seen = set()
     for path in paths:
         size, header = read_header(path)
         for name, spec in header.items():
             if files is not None and files.get(name) != path:
                 raise ValueError("tensor %s is not in the shard the index names" % name)
+            seen.add(name)
             out.append((name, path, size, spec))
+    if files is not None:
+        missing = sorted(set(files) - seen)
+        if missing:
+            raise ValueError("indexed tensor missing from shard: " + ", ".join(missing))
     return out
 
 

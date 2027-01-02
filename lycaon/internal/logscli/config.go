@@ -3,9 +3,11 @@ package logscli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/configdir"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/logview"
@@ -14,10 +16,11 @@ import (
 func configUsage(prog string) string {
 	return fmt.Sprintf(`usage: %s config [get KEY | set KEY VALUE | path | edit]
 
-With no arguments, prints all settings. Config lives at %s/logview.yaml.`, prog, configdir.Label())
+With no arguments, prints all settings. Config lives at %s/logview.yaml.
+edit opens it in $EDITOR: a program with optional arguments, such as "code --wait".`, prog, configdir.Label())
 }
 
-func runConfig(prog string, f flags, cfg logview.Config) error {
+func runConfig(out io.Writer, prog string, f flags, cfg logview.Config) error {
 	args := f.pos
 	if len(args) == 0 {
 		for _, k := range logview.ConfigKeys() {
@@ -25,7 +28,9 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(os.Stdout, "%-14s %s\n", k, v)
+			if _, err := fmt.Fprintf(out, "%-14s %s\n", k, v); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -36,8 +41,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(os.Stdout, p)
-		return nil
+		_, err = fmt.Fprintln(out, p)
+		return err
 	case "get":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: %s config get KEY", prog)
@@ -46,8 +51,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(os.Stdout, v)
-		return nil
+		_, err = fmt.Fprintln(out, v)
+		return err
 	case "set":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: %s config set KEY VALUE", prog)
@@ -58,8 +63,8 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if err := cfg.Save(); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "set %s = %s\n", args[1], args[2])
-		return nil
+		_, err := fmt.Fprintf(out, "set %s = %s\n", args[1], args[2])
+		return err
 	case "edit":
 		return editConfig(cfg)
 	default:
@@ -75,12 +80,12 @@ func editConfig(cfg logview.Config) error {
 	if err != nil {
 		return err
 	}
-	editor := strings.TrimSpace(os.Getenv("EDITOR"))
-	if editor == "" {
-		editor = "vi"
+	editor, args, err := editorCommand(os.Getenv("EDITOR"))
+	if err != nil {
+		return err
 	}
 	ctx := context.Background()
-	cmd, cleanup, err := execpkg.PrepareCommand(ctx, editor, []string{path}, execpkg.ExecOpts{
+	cmd, cleanup, err := execpkg.PrepareCommand(ctx, editor, append(args, path), execpkg.ExecOpts{
 		Launch: execpkg.HostLaunch("log_config_editor"),
 	})
 	if err != nil {
@@ -89,4 +94,25 @@ func editConfig(cfg logview.Config) error {
 	defer cleanup()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return execpkg.RunPrepared(ctx, cmd)
+}
+
+// editorCommand reads $EDITOR as a program with optional arguments. A value that
+// names an executable as written is that program, so a path with spaces needs no
+// quotes.
+func editorCommand(value string) (string, []string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "vi", nil, nil
+	}
+	if _, err := execpkg.LookPath(value); err == nil {
+		return value, nil, nil
+	}
+	env, name, args, err := argv.SplitCommandLine(value)
+	if err != nil {
+		return "", nil, fmt.Errorf("read EDITOR: %w", err)
+	}
+	if len(env) > 0 {
+		return "", nil, fmt.Errorf("read EDITOR: %w", argv.ErrEnvAssignmentCommand)
+	}
+	return name, args, nil
 }

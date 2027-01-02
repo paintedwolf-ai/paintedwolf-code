@@ -113,3 +113,37 @@ func TestTranscriptFileEditsPreserveCheckoutLocation(t *testing.T) {
 		t.Fatalf("round-tripped Checkout = %#v, want %#v", restored.ToolResult.FileEditPreviews, checkout)
 	}
 }
+
+func TestTranscriptFileEditsReferenceIndicesAfterBridging(t *testing.T) {
+	aBefore, bBefore, cBefore := "A\n", "B\n", "C\n"
+	var edits []api.FileEditSnapshot
+	var held bool
+	for _, snap := range []api.FileEditSnapshot{
+		{RootID: "r1", Path: "a.go", Before: &aBefore, After: "B\n"},
+		{RootID: "r1", Path: "b.go", After: "new\n"},
+		{RootID: "r1", Path: "a.go", Before: &cBefore, After: "D\n"},
+		{RootID: "r1", Path: "a.go", Before: &bBefore, After: "C\n"},
+	} {
+		edits, held = api.RecordFileEdit(edits, snap)
+		if !held {
+			t.Fatalf("edit %s not held", snap.Path)
+		}
+	}
+	if len(edits) != 2 || edits[0].Path != "a.go" || edits[1].Path != "b.go" {
+		t.Fatalf("coalesced edits = %+v, want [a.go, b.go]", edits)
+	}
+	msg := api.Message{ID: "bridge-msg", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+		ToolCallID: "bridge-call",
+		FileEdits:  edits,
+	}}
+	view := TranscriptMessage(msg)
+	previews := view.ToolResult.FileEditPreviews
+	if len(previews) != 2 {
+		t.Fatalf("FileEditPreviews len = %d, want 2", len(previews))
+	}
+	for i, wantPath := range []string{"a.go", "b.go"} {
+		if previews[i].Path != wantPath || previews[i].Reference.Index != i || previews[i].Reference.Source != api.FileEditSourceFileEdit {
+			t.Fatalf("preview[%d] = %+v, want path=%q index=%d", i, previews[i], wantPath, i)
+		}
+	}
+}

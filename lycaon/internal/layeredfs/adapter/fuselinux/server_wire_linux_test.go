@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -331,13 +332,26 @@ func TestSaturatedWorkersStillServeUnlockInterruptAndRelease(t *testing.T) {
 }
 
 func TestCloseSettlesWaitersQueuedAndGatedRequests(t *testing.T) {
-	w, _, unblock := holdWorker(t)
-	w.send(fuseOpStatfs, fuseRootID, nil)
+	w := newWireServer(t, ServerConfig{MaxConcurrentRequests: 1, MaxLockWaiters: 2})
 	w.wantErrno("hold", w.call(fuseOpSetlk, fuseRootID, lockBody(1, 0, 99, syscall.F_WRLCK)), 0)
 	w.send(fuseOpSetlkw, fuseRootID, lockBody(2, 0, 49, syscall.F_WRLCK))
 	w.await("waiter parked", func() bool { return w.srv.LockWaiterCountForTest() == 1 })
-	unblock()
-	if err := w.srv.Close(); err != nil {
+
+	relGate, err := w.srv.BeginBarrierDrain(t.Context(), "view-close-gated")
+	if err != nil {
+		t.Fatalf("BeginBarrierDrain: %v", err)
+	}
+	defer relGate()
+
+	// Send a mutation that parks on the active barrier gate and a queued request,
+	// then call Close without releasing the barrier gate first.
+	w.send(fuseOpMkdir, fuseRootID, append(make([]byte, 8), cName("gated")...))
+	w.send(fuseOpStatfs, fuseRootID, nil)
+	w.await("mutation held at the gate", func() bool { return w.srv.GatedMutationsForTest() == 1 })
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- w.srv.Close() }()
+	if err := testutil.Receive(t, "Close settles gated and queued requests", closeDone); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	if got := w.srv.LockWaiterCountForTest(); got != 0 {

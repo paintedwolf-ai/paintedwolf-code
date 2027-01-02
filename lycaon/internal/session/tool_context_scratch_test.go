@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -486,7 +488,7 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 		api.Message{Role: api.MessageRoleTool, WorkerSummary: &api.WorkerSummaryMeta{
 			WorkerID: "job-1", LegID: "leg-skeptic", ChildSessionID: child.ID,
 			AgentType: "skeptic", Status: api.WorkerSummaryStatusComplete, Envelope: envelope,
-			Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1"}}},
+			Grounding: &api.CitationGrounding{Traced: true, Findings: []api.CitationGroundingFinding{{Handle: "read#1"}}},
 		}},
 	))
 
@@ -660,5 +662,74 @@ func TestWorkerAndParentSameNameScratchPersistReloadAndOpenDistinctBytes(t *test
 		if string(got) != parentBytes {
 			t.Fatalf("parent opened bytes = %q, want %q", got, parentBytes)
 		}
+	}
+}
+
+func TestTouchPathAppliesToProjectGlobPrefixBeforeDoubleStar(t *testing.T) {
+	dir := t.TempDir()
+	for _, rel := range []string{
+		"packages/app/index.ts",
+		"docs/guide.md",
+	} {
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(abs, []byte("ok\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	if !TouchPathAppliesToProject(dir, "packages/*/**") {
+		t.Fatal("expected packages/*/** to match packages/app/index.ts")
+	}
+	if TouchPathAppliesToProject(dir, "packages/*/src/**") {
+		t.Fatal("expected packages/*/src/** not to match when no src directory exists")
+	}
+	if !TouchPathAppliesToProject(dir, "docs/**") {
+		t.Fatal("expected literal prefix docs/** to match existing docs directory")
+	}
+	if TouchPathAppliesToProject(dir, "missing/**") {
+		t.Fatal("expected missing/** not to match")
+	}
+
+	got := FilterTouchPathsForProject(dir, []string{"packages/*/**", "missing/*/**", "docs/**"})
+	want := []string{"packages/*/**", "docs/**"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("FilterTouchPathsForProject = %v want %v", got, want)
+	}
+}
+
+func TestTouchPathAppliesToProjectKeepsPatternOnWalkExhaustionAndSkipsGit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile := func(rel string) {
+		t.Helper()
+		abs := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(abs, []byte("ok\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	for i := range touchPathWalkMaxFiles + 20 {
+		writeFile(fmt.Sprintf(".git/objects/f%04d", i))
+		writeFile(fmt.Sprintf("aaa/f%04d.txt", i))
+		writeFile(fmt.Sprintf("packages/aaa/f%04d.txt", i))
+	}
+	writeFile("packages/zzz/index.ts")
+	writeFile("small/one.txt")
+
+	if !TouchPathAppliesToProject(dir, "packages/*/*.ts") {
+		t.Fatal("expected packages/*/*.ts to be kept when walk limit is exhausted before packages/zzz/index.ts")
+	}
+	if !TouchPathAppliesToProject(dir, "packages/*/**") {
+		t.Fatal("expected packages/*/** to match under literal prefix even with 500+ .git and aaa files")
+	}
+	if TouchPathAppliesToProject(dir, "small/*/*.ts") {
+		t.Fatal("expected complete walk without a match to drop small/*/*.ts")
+	}
+	if TouchPathAppliesToProject(dir, "missing/*/**") {
+		t.Fatal("expected missing fixed folder to drop missing/*/** immediately")
 	}
 }

@@ -15,19 +15,57 @@ import (
 // receipt. Retry through the deadline heap with fresh cursors and backoff.
 func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
 	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		_ = s.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
+		s.deadlines.scheduleWatchReplay(ctx, reg.WatchID, err)
 	}
+}
+
+// ScheduleSessionReplay schedules producer-fact replay for every live watch in
+// sessionID when reading live facts or watch registrations failed.
+func (s *Store) ScheduleSessionReplay(ctx context.Context, sessionID string, err error) {
+	if !s.Configured() || strings.TrimSpace(sessionID) == "" || err == nil || isNonRetryableError(err) {
+		return
+	}
+	s.deadlines.scheduleDeadlineRetry(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindSessionReplay, ID: strings.TrimSpace(sessionID)}}, err)
+}
+
+func retrySessionProducerFacts(ctx context.Context, s *Store, sessionID string) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id=? AND (state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%')) ORDER BY seq ASC`,
+		sessionID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var regs []Registration
+	for rows.Next() {
+		reg, sErr := scanRegistration(rows)
+		if sErr != nil {
+			return sErr
+		}
+		regs = append(regs, reg)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_ = rows.Close()
+	for _, reg := range regs {
+		replayAfterSubscription(ctx, s, reg)
+	}
+	return nil
 }
 
 func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
 	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=? AND slot_released=0`, watchID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return s.deadlines.flushPendingWorkerWakes(ctx, watchID)
 	}
 	if err != nil {
 		return err
 	}
-	return replayProducerFacts(ctx, s, reg)
+	if err := replayProducerFacts(ctx, s, reg); err != nil {
+		return err
+	}
+	return s.deadlines.flushPendingWorkerWakes(ctx, watchID)
 }
 
 // Subscribe first, then replay producer facts through the same deduplication

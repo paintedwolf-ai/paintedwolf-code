@@ -104,5 +104,12 @@ describe("trustItemTree", () => {
       ["folder", "@api", "@api"],
       ["folder", "@web", "@web"],
     ]);
+    expect(
+      tree.map((node) =>
+        node.kind === "folder"
+          ? node.children.map((child) => (child.kind === "item" ? child.item.root_id : null))
+          : [],
+      ),
+    ).toEqual([["root-api"], ["root-web"]]);
   });
 });

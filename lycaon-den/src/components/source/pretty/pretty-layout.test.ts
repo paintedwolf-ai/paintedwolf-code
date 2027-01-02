@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { indentUnit } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { languageExtensionForPath } from "../editor/codemirror-lang.ts";
 import { finishFixtureParsing } from "../../../test/codemirror-parsing-fixture.ts";
 import { createPrettyExtension, prettyOutcomeOf, prettyWorkOf } from "./pretty-layout.ts";
@@ -368,19 +368,41 @@ describe("bounded work", () => {
     expect(prettyOutcomeOf(state).kind).toBe("active");
   });
 
-  it("handles edits crossing the size cap and recovering without scanning while over cap", () => {
+  it("handles edits crossing the size cap and recovering without scanning or stringifying while over cap", () => {
     const initial = '{"a":1,"b":2}';
     let state = open(initial, { path: "events.log" });
     configs.set(state, { enabled: true, path: "events.log" });
     expect(prettyOutcomeOf(state).kind).toBe("active");
 
-    // Cross the size cap via an edit.
+    const editWatchingStringify = (from: number, to: number, insert: string) => {
+      const tr = state.update({ changes: { from, to, insert } });
+      const stringifySpy = vi.spyOn(tr.newDoc, "toString");
+      try {
+        const next = tr.state;
+        return { next, stringifyCalls: stringifySpy.mock.calls.length };
+      } finally {
+        stringifySpy.mockRestore();
+      }
+    };
+
+    // Cross the size cap via an edit without stringifying the over-cap document.
     const padding = "x".repeat(PRETTY_MAX_INPUT + 128);
-    state = edit(state, state.doc.length, state.doc.length, `\n${padding}`);
+    const crossed = editWatchingStringify(state.doc.length, state.doc.length, `\n${padding}`);
+    state = crossed.next;
+    expect(crossed.stringifyCalls).toBe(0);
     expect(prettyOutcomeOf(state)).toMatchObject({ kind: "limit", reason: "size" });
 
-    // Growing further while over cap performs no scan.
-    state = edit(state, state.doc.length, state.doc.length, "y");
+    // Growing further while over cap performs neither scan nor full stringify.
+    const grown = editWatchingStringify(state.doc.length, state.doc.length, "y");
+    state = grown.next;
+    expect(grown.stringifyCalls).toBe(0);
+    expect(prettyOutcomeOf(state)).toMatchObject({ kind: "limit", reason: "size" });
+    expect(prettyWorkOf(state).visits).toBe(0);
+
+    // Partial shrink that remains over cap still performs neither scan nor full stringify.
+    const stillOver = editWatchingStringify(state.doc.length - 16, state.doc.length, "");
+    state = stillOver.next;
+    expect(stillOver.stringifyCalls).toBe(0);
     expect(prettyOutcomeOf(state)).toMatchObject({ kind: "limit", reason: "size" });
     expect(prettyWorkOf(state).visits).toBe(0);
 

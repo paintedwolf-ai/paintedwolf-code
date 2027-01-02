@@ -3,11 +3,13 @@ package promptloop_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -108,13 +110,29 @@ func TestLoopStopsOnNoToolCalls(t *testing.T) {
 func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	calls := 0
 	store := storetest.New(t, testdbseed.DefaultProjectID)
-	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", Text: "partial"}}})
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "file content", nil
+	}))
+	client := &sequentialLLMClient{completions: []*modelcall.Completion{
+		{
+			Content:   "checking",
+			ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.go"}}},
+		},
+		{Content: "should not run after abort"},
+	}}
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
+	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
+	var closeoutReason promptloop.TurnCloseoutReason
+	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
+		closeoutReason = cause.Reason
+		return promptloop.HostNudge{Content: "summarize"}
+	}
 	deps.Control.AssertRunnable = func(context.Context, string) error {
 		calls++
-		if calls > 1 {
+		if calls > 2 {
 			return errors.New("workflow blocked")
 		}
 		return nil
@@ -123,14 +141,32 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	ctx := context.Background()
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
-	result, err := loop.Run(ctx, promptloop.PromptRunInput{
+	_, err = loop.Run(ctx, promptloop.PromptRunInput{
 		SessionID: sess.ID,
 		Session:   sess,
 		History:   userHistory("go"),
-		ProfileID: "coordinator",
+		ProfileID: "explore_readonly",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
-	if result.LastAssistantContent != "partial" {
-		t.Fatalf("content = %q", result.LastAssistantContent)
+	if calls != 3 {
+		t.Fatalf("AssertRunnable calls = %d, want 3", calls)
+	}
+	if closeoutReason != promptloop.TurnCloseoutStopped {
+		t.Fatalf("closeout reason = %q, want %q", closeoutReason, promptloop.TurnCloseoutStopped)
+	}
+	if client.idx != 2 {
+		t.Fatalf("model calls = %d, want 2 (1 tool turn + 1 stopped closeout)", client.idx)
+	}
+	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "store.GetMessages failed", err)
+	toolSaved := false
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "file content") {
+			toolSaved = true
+		}
+	}
+	if !toolSaved {
+		t.Fatalf("expected saved tool result in transcript, got %+v", msgs)
 	}
 }

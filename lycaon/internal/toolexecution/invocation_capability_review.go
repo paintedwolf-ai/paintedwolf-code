@@ -118,7 +118,7 @@ func reviewPreInvokeApprovals(
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject
-		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
+		if final != nil && final.Status == api.CheckpointStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
 			reject = approvalRefusalReject(denialCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
 		} else {
 			reject = isolationCheckpointReject(denialCode, final)
@@ -220,11 +220,11 @@ func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
 		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	}
 	switch final.Status {
-	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
+	case api.CheckpointStatusRejected, api.CheckpointStatusApproved:
 		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	case hitl.DecisionStatusExpired:
+	case api.CheckpointStatusExpired:
 		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
-	case hitl.DecisionStatusCanceled:
+	case api.CheckpointStatusCanceled:
 		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return fmt.Errorf("approval decision unresolved: %s", final.Status)

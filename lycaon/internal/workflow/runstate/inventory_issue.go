@@ -44,6 +44,7 @@ func (i *InventoryIssue) Details() map[string]any {
 	details["unaccounted_group_ids"] = ids
 	details["unaccounted_omitted"] = max(0, len(i.Unaccounted)-inventoryIDLimit)
 	details["unaccounted_groups"] = rows
+	details["unaccounted_groups_omitted"] = max(0, len(i.Unaccounted)-inventoryRowLimit)
 	details["regressed_group_ids"] = append([]string(nil), i.Regressed...)
 	return details
 }

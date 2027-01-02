@@ -90,8 +90,7 @@ func NormalizeResultPaths(result *Result, scanRoot string) {
 }
 
 func normalizeResultPath(root, raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
 	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" {
@@ -99,6 +98,9 @@ func normalizeResultPath(root, raw string) string {
 			return raw
 		}
 		if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+			return raw
+		}
+		if parsed.RawQuery != "" || parsed.Fragment != "" {
 			return raw
 		}
 		raw = parsed.Path

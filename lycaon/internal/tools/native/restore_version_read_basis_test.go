@@ -24,13 +24,13 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 	dir := t.TempDir()
 	v1Content := "package main\n\nfunc main() {}\n"
 	v2Content := "package main\n\nfunc broken() {}\n"
-	writeProvenanceFile(t, dir, "main.go", v2Content)
+	nativefixture.WriteFile(t, dir, "main.go", v2Content)
 
-	ledger := &fakeSourceLedger{
-		heads: map[string]sourceledger.BranchHead{
+	ledger := &nativefixture.SourceLedger{
+		Heads: map[string]sourceledger.BranchHead{
 			"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"},
 		},
-		versions: map[string]sourceledger.RestorableVersion{
+		Versions: map[string]sourceledger.RestorableVersion{
 			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte(v1Content)},
 			"v2": {ID: "v2", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte(v2Content)},
 		},
@@ -42,7 +42,7 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 		},
 	}
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}
-	tctx := provenanceCtx(dir, ledger)
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.ProjectID = "p1"
 	tctx.Identity.SessionID = "chat-restore"
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

@@ -296,8 +296,10 @@ type AgentActivity struct {
 	Tool     string `json:"tool"`
 	RootID   string `json:"root_id"`
 	// Root-relative path.
-	Path string            `json:"path"`
-	Kind AgentActivityKind `json:"kind"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
+	BranchID string            `json:"branch_id,omitempty"`
+	Kind     AgentActivityKind `json:"kind"`
 }
 
 // AgentContextInstruction
@@ -328,6 +330,8 @@ type AgentIntent struct {
 	RootID       string `json:"root_id"`
 	// Root-relative target path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Root-relative destination for move and copy.
 	ToPath     string              `json:"to_path,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
@@ -384,6 +388,8 @@ type AgentRead struct {
 	RootID     string `json:"root_id"`
 	// Root-relative path.
 	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID string `json:"branch_id,omitempty"`
 	// Editor document the text came from; omitted when no document served the read.
 	DocumentID string `json:"document_id,omitempty"`
 	// Document epoch the anchors belong to.
@@ -526,7 +532,9 @@ type AgentWorkerDraft struct {
 	State    AgentWorkerDraftState `json:"state"`
 	RootID   string                `json:"root_id"`
 	// Root-relative path.
-	Path       string              `json:"path"`
+	Path string `json:"path"`
+	// Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
+	BranchID   string              `json:"branch_id,omitempty"`
 	DocumentID string              `json:"document_id,omitempty"`
 	Epoch      int64               `json:"epoch,omitempty"`
 	Insertions *int                `json:"insertions,omitempty"`
@@ -622,8 +630,10 @@ type ApprovalGrant struct {
 	// Host-classified elevated authority; empty for ordinary approvals.
 	ElevatedEffects []ElevatedAccessEffect `json:"elevated_effects,omitempty"`
 	// Opaque id bound to the complete authority and security witness.
-	ID       string                `json:"id"`
-	Scope    ApprovalGrantScope    `json:"scope"`
+	ID    string             `json:"id"`
+	Scope ApprovalGrantScope `json:"scope"`
+	// Host-classified enforcement reach of the lease across chats and projects. Filter, scope label, and device-scope note read only this field.
+	Reach    ApprovalGrantReach    `json:"reach"`
 	Category ApprovalGrantCategory `json:"category"`
 	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
 	Subject ApprovalSubject `json:"subject"`
@@ -1282,12 +1292,20 @@ type Blueprint struct {
 	ProjectID      string `json:"project_id"`
 	Title          string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
-	Path                string          `json:"path"`
-	SourceWorkflowID    string          `json:"source_workflow_id,omitempty"`
-	Content             string          `json:"content"`
-	Status              BlueprintStatus `json:"status"`
-	Version             int             `json:"version"`
-	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
+	Path             string `json:"path"`
+	SourceWorkflowID string `json:"source_workflow_id,omitempty"`
+	Content          string `json:"content"`
+	// Blueprint content with the server-read tasks block removed for preview rendering.
+	DisplayContent *string `json:"display_content,omitempty"`
+	// SHA-256 hex digest of content, matching the digest approval binds to.
+	ContentDigest string `json:"content_digest,omitempty"`
+	// Parsed and validated task list from content. Omitted when task parsing was refused.
+	Tasks []BlueprintTask `json:"tasks,omitempty"`
+	// Reason the server refused the task block in content.
+	TasksError          *BlueprintTasksError `json:"tasks_error,omitempty"`
+	Status              BlueprintStatus      `json:"status"`
+	Version             int                  `json:"version"`
+	CompatibleWorkflows []string             `json:"compatible_workflows,omitempty"`
 	// When the blueprint file was last written. A file carries no creation time.
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1346,6 +1364,25 @@ type BlueprintSummary struct {
 	Version             int             `json:"version"`
 	CompatibleWorkflows []string        `json:"compatible_workflows,omitempty"`
 	UpdatedAt           time.Time       `json:"updated_at"`
+}
+
+// BlueprintTask
+type BlueprintTask struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Files     []string `json:"files,omitempty"`
+	DependsOn []string `json:"depends_on,omitempty"`
+	Verify    []string `json:"verify,omitempty"`
+	// True when synthesized because the blueprint declared no explicit task list.
+	Default bool `json:"default"`
+}
+
+// BlueprintTasksError
+type BlueprintTasksError struct {
+	Reason    string `json:"reason"`
+	Task      string `json:"task,omitempty"`
+	OtherTask string `json:"other_task,omitempty"`
+	Message   string `json:"message"`
 }
 
 // BoardEvent
@@ -3583,10 +3620,11 @@ type CreateProjectRootInput struct {
 	IsPrimary *bool  `json:"is_primary,omitempty"`
 }
 
-// CreateProjectSourceEntryRequest In-app creation of one new, empty project file or folder. Missing parent
+// CreateProjectSourceEntryRequest In-app creation of one new project file or folder. Missing parent
 // folders are created along the way, so a nested path needs no separate
-// call per level. A new file starts empty — its content arrives through
-// PUT /source like any later edit.
+// call per level. A new file starts empty when content is omitted, or
+// carries initial text content and encoding bounded to the 4 MiB encoded
+// file limit, matching PUT /source.
 type CreateProjectSourceEntryRequest struct {
 	// Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict.
 	OperationID string `json:"operation_id"`
@@ -3597,6 +3635,9 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Optional initial text content when creating a file (kind=file); written atomically with absent-only semantics and zero intermediate empty write. Refused for folders.
+	Content  string         `json:"content,omitempty"`
+	Encoding SourceEncoding `json:"encoding,omitempty"`
 	// Worker workspace selector; always refused with 403 source_read_only.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
@@ -5898,7 +5939,7 @@ type InvocationReceipt struct {
 	Evidence       InvocationEvidence   `json:"evidence"`
 	Failure        *InvocationFailure   `json:"failure,omitempty"`
 	Isolation      *InvocationIsolation `json:"isolation,omitempty"`
-	// Host worktree generation after this invocation settled. Verification evidence applies only while this exact generation remains current.
+	// Source revision recorded when this invocation settled; a content digest for verification checks, or a host worktree generation for other tools.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// SHA-256 identity of the workspace root, without exposing its local path.
 	SourceRootDigest string `json:"source_root_digest,omitempty"`
@@ -7419,6 +7460,8 @@ type ProjectRemovalAssessment struct {
 	Extensions        []ProjectRemovalExtension `json:"extensions"`
 	// Active background commands running in this project that removing the project will terminate.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running.
+	BackgroundProcessesState ProjectRemovalCheckState `json:"background_processes_state,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7480,6 +7523,8 @@ type ProjectRemovalRequest struct {
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
 	Force            bool     `json:"force"`
+	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7508,8 +7553,14 @@ type ProjectRemovalResult struct {
 	Sessions          int                       `json:"sessions"`
 	Workers           int                       `json:"workers"`
 	Overlays          int                       `json:"overlays"`
+	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
+	DocumentPaths []string `json:"document_paths,omitempty"`
+	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
+	SessionTitles []string `json:"session_titles,omitempty"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -7544,12 +7595,16 @@ type ProjectSettingsRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
-// ProjectSourceEntryCreatedResponse Completed in-app creation. Only the normalized path comes back — a new
-// file is read through GET /source like any other, which is where the
-// editor gets the sha256 its first save must echo.
+// ProjectSourceEntryCreatedResponse Completed in-app creation. File creations also return the committed
+// sha256 and byte length so callers can guard subsequent mutations without
+// a separate read.
 type ProjectSourceEntryCreatedResponse struct {
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
+	// Lowercase hex SHA-256 of the created file bytes (omitted for folders)
+	SHA256 string `json:"sha256,omitempty"`
+	// Size in bytes of the created file (omitted for folders)
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // ProjectSourceLifecycleResponse Canonical address a rename or copy landed on.
@@ -8061,7 +8116,7 @@ type QueueItem struct {
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
 	Mode *SessionMode  `json:"mode,omitempty"`
-	Op   QueueMutateOp `json:"op,omitempty"`
+	Op   QueueMutateOp `json:"op"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
@@ -8342,7 +8397,13 @@ type RevertEditorDocumentChangeRequest struct {
 type ReviewSettingsResponse struct {
 	Scope       SettingsScope       `json:"scope"`
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
-	MergedFrom  []string            `json:"merged_from"`
+	// Rules owned directly by the requested scope (editable layer).
+	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
+	// Read-only rules inherited from lower layers (bundled or global).
+	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
+	Revision   string   `json:"revision,omitempty"`
+	MergedFrom []string `json:"merged_from"`
 	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
@@ -8353,6 +8414,12 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.ReviewPaths == nil {
 		value.ReviewPaths = []ContentReviewRule{}
+	}
+	if value.OwnedReviewPaths == nil {
+		value.OwnedReviewPaths = []ContentReviewRule{}
+	}
+	if value.InheritedReviewPaths == nil {
+		value.InheritedReviewPaths = []ContentReviewRule{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -8606,6 +8673,8 @@ type ScanQueryResponse struct {
 	TotalMatch int                   `json:"total_match"`
 	Truncated  bool                  `json:"truncated,omitempty"`
 	NextCursor string                `json:"next_cursor,omitempty"`
+	// True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings.
+	DetailsUnavailable bool `json:"details_unavailable,omitempty"`
 	// Findings fixed since the requested time, as they were last observed.
 	FixedFindings []SecurityFinding `json:"fixed_findings,omitempty"`
 }
@@ -9830,6 +9899,13 @@ type SkillActivation struct {
 	Compatibility string `json:"compatibility,omitempty"`
 	// Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission.
 	AllowedTools string `json:"allowed_tools,omitempty"`
+}
+
+// SkipReviewPathRequest
+type SkipReviewPathRequest struct {
+	Path string `json:"path"`
+	Tool string `json:"tool,omitempty"`
+	Mode string `json:"mode"`
 }
 
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
@@ -12512,6 +12588,8 @@ type UpdateProviderRequest struct {
 // UpdateReviewSettingsRequest
 type UpdateReviewSettingsRequest struct {
 	ReviewPaths []ContentReviewRule `json:"review_paths,omitempty"`
+	// Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 
 // UpdateScannerRequest
@@ -13849,6 +13927,10 @@ const DefaultWorkflowID = "default"
 
 // Bounds declared by the schemas marked x-export-bounds.
 const (
+	UpdateBlueprintRequestTitleMinLength              = 1
+	UpdateBlueprintRequestTitleMaxLength              = 120
+	UpdateProviderRequestLabelMaxLength               = 64
+	UpdateProviderRequestMaxConcurrentRequestsMin     = 1
 	WatchCalendarScheduleDaysMinItems                 = 1
 	WatchCalendarScheduleDaysMaxItems                 = 7
 	WatchCalendarScheduleTimesMinItems                = 1
@@ -13883,4 +13965,9 @@ const (
 	CreateStandingWatchRequestDailyRunCapMin          = 1
 	CreateStandingWatchRequestDailyRunCapMax          = 96
 	CreateStandingWatchRequestTimeZoneMinLength       = 1
+	UpdateSessionRequestTitleMinLength                = 1
+	UpdateSessionRequestTitleMaxLength                = 80
+	UpdateSessionRequestPinPositionMin                = 1
+	UpdateProjectRootRequestLabelMinLength            = 1
+	UpdateProjectRootRequestLabelMaxLength            = 64
 )

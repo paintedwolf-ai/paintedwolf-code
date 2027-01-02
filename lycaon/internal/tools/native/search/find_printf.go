@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // printfPrimary compiles -printf FORMAT. It supports %p (path), %f (name),
@@ -97,9 +98,22 @@ var printfDirectives = map[byte]func(entry) string{
 	'U': func(e entry) string { return strconv.FormatUint(uint64(e.stat.UID), 10) },
 	'G': func(e entry) string { return strconv.FormatUint(uint64(e.stat.GID), 10) },
 	'T': func(e entry) string {
-		return fmt.Sprintf("%d.%010d", e.stat.ModTime.Unix(), e.stat.ModTime.Nanosecond())
+		return formatEpochTime(e.stat.ModTime)
 	},
 	'%': func(entry) string { return "%" },
+}
+
+func formatEpochTime(t time.Time) string {
+	sec := t.Unix()
+	nsec := t.Nanosecond()
+	if sec < 0 {
+		if nsec > 0 {
+			sec++
+			nsec = 1_000_000_000 - nsec
+		}
+		return fmt.Sprintf("-%d.%09d", uint64(-sec), nsec)
+	}
+	return fmt.Sprintf("%d.%09d", sec, nsec)
 }
 
 // typeLetterOf is find's %y letter.

@@ -47,15 +47,22 @@ describe("transcript row content revision", () => {
     expect(settled).not.toBe(running);
   });
 
-  it("changes when a reply's text changes", () => {
-    expect(transcriptRowContentRevision({ kind: "assistant", key: "a", text: "Draft" }))
-      .not.toBe(transcriptRowContentRevision({ kind: "assistant", key: "a", text: "Draft, revised" }));
+  it("changes when a reply's text or metadata changes", () => {
+    const base: TranscriptItem = { kind: "assistant", key: "a", text: "Draft" };
+    expect(transcriptRowContentRevision(base))
+      .not.toBe(transcriptRowContentRevision({ ...base, text: "Draft, revised" }));
+    expect(transcriptRowContentRevision(base))
+      .not.toBe(transcriptRowContentRevision({
+        ...base,
+        note: { kind: "check_in", detail: "checking" } as never,
+      }));
   });
 
-  it("covers all row kinds", () => {
-    const items = [
+  it("covers all row kinds and detects content changes", () => {
+    const items: TranscriptItem[] = [
       { kind: "user", key: "u", text: "hi", artifactIds: ["art-1"] },
       { kind: "pending_user", key: "pu", text: "pending", pending: {} as never },
+      { kind: "host_notice", key: "hn", code: "rate_limit", text: "slow down" },
       { kind: "fallback", key: "fb", text: "fallback", role: "system" },
       { kind: "draft", key: "d", text: "draft", draftStatus: "live", draftVersionCount: 2 },
       { kind: "tool", key: "t", part: part("t", { error: "err", fileEdits: [{ path: "a", added: 1, removed: 2 } as never] }) },
@@ -99,16 +106,29 @@ describe("transcript row content revision", () => {
         summary: { change_count: 1, total_steps: 1, pending: 0, done: 1, na: 0 },
       },
       { kind: "workflow_feedback", key: "wf", meta: { prompt: "q" } as never },
+      { kind: "workflow_explain", key: "we", meta: { phase: "plan" } as never },
+      { kind: "index_warming", key: "iw2", meta: { status: "warming" } as never },
+      { kind: "checkpoint", key: "cp", parentMessageId: "m1", meta: { status: "pending" } as never },
       { kind: "blueprint_card", key: "bc", content: "# plan", meta: {} as never, view: { revisionKey: "r1", phase: "review", collapsed: false } as never },
       { kind: "workflow_boundary", key: "wb", label: "done" },
       { kind: "turn_load", key: "tl2", row: { load: { tokens: 5 } } as never },
-      { kind: "time_marker", key: "tm", variant: "day", at: 100 },
-      { kind: "unread_marker", key: "um", seenAt: 200 },
-      { kind: "turn_tail", key: "tt", anchorMessageId: "a", settledAt: 300, activeMs: 10, workMs: 20 },
-    ] as unknown as TranscriptItem[];
+      { kind: "time_marker", key: "tm", variant: "day", at: 100, anchorMessageId: "m1" },
+      { kind: "unread_marker", key: "um", seenAt: 200, anchorMessageId: "m1" },
+      { kind: "turn_tail", key: "tt", openingMessageId: "m0", anchorMessageId: "a", startedAt: 250, settledAt: 300, activeMs: 10, workMs: 20 },
+    ];
     for (const item of items) {
       expect(transcriptRowContentRevision(item)).toMatch(/^[0-9a-z]+\.[0-9a-z]+$/);
     }
+    expect(
+      transcriptRowContentRevision({ kind: "host_notice", key: "hn", code: "rate_limit", text: "slow down" }),
+    ).not.toBe(
+      transcriptRowContentRevision({ kind: "host_notice", key: "hn", code: "rate_limit", text: "resumed" }),
+    );
+    expect(
+      transcriptRowContentRevision({ kind: "checkpoint", key: "cp", parentMessageId: "m1", meta: { status: "pending" } as never }),
+    ).not.toBe(
+      transcriptRowContentRevision({ kind: "checkpoint", key: "cp", parentMessageId: "m1", meta: { status: "approved" } as never }),
+    );
   });
 
   it("re-estimates an unmounted row when its content revision changes", () => {

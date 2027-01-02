@@ -26,15 +26,15 @@ export type QueueController = {
   arranging: Accessor<boolean>;
   /** Preserves an explicit pause across arrangement holds. */
   beginArrange: () => void;
-  endArrange: () => void;
+  endArrange: (opts?: { discard?: boolean }) => void;
   /** Sets the persistent pause state. */
   setPaused: (paused: boolean) => void;
   fireNow: (itemId: string) => void;
-  remove: (itemId: string) => void;
+  remove: (itemId: string) => Promise<boolean>;
   link: (itemIds: string[]) => void;
   unlink: (itemIds: string[]) => void;
   reorder: (orderedIds: string[]) => void;
-  update: (itemId: string, text: string) => void;
+  update: (itemId: string, text: string) => Promise<boolean>;
   send: () => void;
   /** Releases a reservation the turn has not taken yet. */
   cancelSend: () => void;
@@ -69,7 +69,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   const [arranging, setArranging] = createSignal(false);
   let arrangeDepth = 0;
   let activeArrange: ArrangeCycle | undefined;
-  const sessionChains = new Map<string, Promise<void>>();
+  const sessionChains = new Map<string, Promise<unknown>>();
   const sessionRevisions = new Map<string, number>();
   const pendingReleases = new Map<string, number>();
 
@@ -100,22 +100,22 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       onFailure?: () => void;
       onSettled?: () => void;
     },
-  ) => {
+  ): Promise<boolean> => {
     const client = getLycaonClient();
     if (!client) {
       opts?.onSettled?.();
-      return;
+      return Promise.resolve(false);
     }
     const sessionId = (opts?.sessionId ?? deps.sessionId()).trim();
     if (!sessionId) {
       opts?.onSettled?.();
-      return;
+      return Promise.resolve(false);
     }
     const projectId = opts?.projectId ?? (deps.appStore.state.currentSession?.project_id ?? "");
     rememberActiveRevision(sessionId);
 
-    const exec = async () => {
-      if (opts?.shouldRun && !opts.shouldRun()) return;
+    const exec = async (): Promise<boolean> => {
+      if (opts?.shouldRun && !opts.shouldRun()) return false;
       try {
         const revision = matchesActiveSession(sessionId)
           ? undefined
@@ -123,10 +123,12 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         const draft = await action(deps.appStore, client, sessionId, revision);
         if (draft) sessionRevisions.set(sessionId, draft.revision);
         opts?.onSuccess?.();
+        return true;
       } catch (err: unknown) {
         opts?.onFailure?.();
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
+        return false;
       }
     };
 
@@ -140,6 +142,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       }
     });
     sessionChains.set(sessionId, settled);
+    return run;
   };
 
   const releaseArrangeCycle = (cycle: ArrangeCycle) => {
@@ -148,7 +151,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       return;
     }
     pendingReleases.set(cycle.sessionId, (pendingReleases.get(cycle.sessionId) ?? 0) + 1);
-    runQueueAction(
+    void runQueueAction(
       (s, c, sid, rev) => callWithRevision(setQueueHold, rev, s, c, sid, false),
       {
         sessionId: cycle.sessionId,
@@ -196,7 +199,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     activeArrange = cycle;
     setArranging(true);
     if (!holdBeforeArrange) {
-      runQueueAction(
+      void runQueueAction(
         (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, true),
         {
           sessionId: cycle.sessionId,
@@ -213,14 +216,17 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
   };
 
-  const endArrange = () => {
+  const endArrange = (opts?: { discard?: boolean }) => {
     if (arrangeDepth === 0) return;
     arrangeDepth -= 1;
     if (arrangeDepth > 0) return;
     setArranging(false);
     const cycle = activeArrange;
     activeArrange = undefined;
-    if (cycle) releaseArrangeCycle(cycle);
+    if (cycle) {
+      if (opts?.discard) cycle.mutationFailed = false;
+      releaseArrangeCycle(cycle);
+    }
   };
 
   // Release transient holds when the card unmounts.
@@ -233,14 +239,19 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     }
   });
 
-  const runArrangeMutation = (action: QueueActionFn) => {
+  const runArrangeMutation = (action: QueueActionFn): Promise<boolean> => {
     const cycle = activeArrange;
     const sid = deps.sessionId().trim();
     const targetCycle = cycle && cycle.sessionId === sid ? cycle : undefined;
-    runQueueAction(action, {
+    const startedAfterHoldFailure = targetCycle?.holdFailed ?? false;
+    return runQueueAction(action, {
       sessionId: sid,
-      // Do not silently replay an edit against competing changes if the cycle's initial hold failed.
-      shouldRun: () => !targetCycle || !targetCycle.holdFailed,
+      // Do not silently replay an edit queued before the cycle's initial hold failed;
+      // an explicit retry after the conflict settles runs against the refreshed revision.
+      shouldRun: () => !targetCycle || startedAfterHoldFailure || !targetCycle.holdFailed,
+      onSuccess: () => {
+        if (targetCycle) targetCycle.mutationFailed = false;
+      },
       onFailure: () => {
         if (targetCycle) targetCycle.mutationFailed = true;
       },
@@ -258,27 +269,27 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         activeArrange.holdBeforeArrange = paused;
       }
       if (paused) pendingReleases.delete(sid);
-      runQueueAction(
+      void runQueueAction(
         (s, c, sId, rev) => callWithRevision(setQueueHold, rev, s, c, sId, paused),
         { sessionId: sid },
       );
     },
     fireNow: (id) => {
       deps.onSend?.();
-      runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
+      void runQueueAction((s, c, sid, rev) => callWithRevision(fireQueueItemNow, rev, s, c, sid, id));
     },
     remove: (id) => runArrangeMutation((s, c, sid, rev) =>
       callWithRevision(removeQueueItems, rev, s, c, sid, [id]),
     ),
-    link: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(linkQueueItems, rev, s, c, sid, ids),
-    ),
-    unlink: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(unlinkQueueItems, rev, s, c, sid, ids),
-    ),
-    reorder: (ids) => runArrangeMutation((s, c, sid, rev) =>
-      callWithRevision(reorderQueue, rev, s, c, sid, ids),
-    ),
+    link: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(linkQueueItems, rev, s, c, sid, ids));
+    },
+    unlink: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(unlinkQueueItems, rev, s, c, sid, ids));
+    },
+    reorder: (ids) => {
+      void runArrangeMutation((s, c, sid, rev) => callWithRevision(reorderQueue, rev, s, c, sid, ids));
+    },
     update: (id, text) => runArrangeMutation((s, c, sid, rev) =>
       callWithRevision(updateQueueItem, rev, s, c, sid, id, text),
     ),
@@ -287,10 +298,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       arrangeDepth = 0;
       activeArrange = undefined;
       setArranging(false);
-      runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
+      void runQueueAction((s, c, sid, rev) => callWithRevision(sendQueue, rev, s, c, sid));
     },
-    cancelSend: () => runQueueAction((s, c, sid, rev) =>
-      callWithRevision(cancelQueueSend, rev, s, c, sid),
-    ),
+    cancelSend: () => {
+      void runQueueAction((s, c, sid, rev) => callWithRevision(cancelQueueSend, rev, s, c, sid));
+    },
   };
 }

@@ -477,10 +477,16 @@ describe("ProjectFilesView tab commands follow the aim", () => {
   it("does not join a document when its source arrives after the tab closed", async () => {
     const opened = deferred<EditorDocument>();
     const leaveEditorDocument = vi.fn(async () => joinedDocument("b.ts"));
+    // The host holds an opened document until the window publishes the set it keeps.
+    let held = new Set<string>();
     const { client } = listingClient({
       overrides: {
-        openEditorDocument: vi.fn(async (_projectId: string, request: { path: string }) =>
-          request.path === "b.ts" ? opened.promise : joinedDocument(request.path)),
+        openEditorDocument: vi.fn(async (_projectId: string, request: { path: string }) => {
+          const document = await (request.path === "b.ts" ? opened.promise : joinedDocument(request.path));
+          held.add(document.id);
+          return document;
+        }),
+        replaceEditorDocumentRetention: vi.fn(async (_projectId: string, _clientId: string, ids: string[]) => { held = new Set(ids); }),
         leaveEditorDocument,
       },
     });
@@ -492,17 +498,22 @@ describe("ProjectFilesView tab commands follow the aim", () => {
       expect(client.openEditorDocument).toHaveBeenCalledWith(
         PROJECT,
         expect.objectContaining({ path: "b.ts" }),
-        expect.anything(),
+        "session-aim",
+        { checkoutTarget: "project" },
       ),
     );
     expect(invokeCommand("files.closeTab")).toBe("ran");
     expect(projectFilesState(PROJECT).order).toEqual([readKey("a.ts")]);
 
+    // The published set already names a.ts alone, so only the late open can add b.ts.
+    await waitFor(() => expect([...held]).toEqual([`document:${PROJECT}:r1:a.ts`]));
+    const published = vi.mocked(client.replaceEditorDocumentRetention).mock.calls.length;
     opened.resolve(joinedDocument("b.ts"));
     await opened.promise;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(client.replaceEditorDocumentRetention).toHaveBeenCalledTimes(published + 1));
+    expect([...held]).toEqual([`document:${PROJECT}:r1:a.ts`]);
     expect(leaveEditorDocument).not.toHaveBeenCalledWith(
-      PROJECT, "document:r1:b.ts", expect.anything(),
+      PROJECT, `document:${PROJECT}:r1:b.ts`, expect.anything(),
     );
     expect(projectFilesState(PROJECT).order).toEqual([readKey("a.ts")]);
   });
@@ -519,7 +530,7 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     await paint("a.ts");
     reveal("b.ts");
     await waitFor(() => expect(client.openEditorDocument).toHaveBeenCalledWith(
-      PROJECT, expect.objectContaining({ path: "b.ts" }), expect.anything(),
+      PROJECT, expect.objectContaining({ path: "b.ts" }), "session-aim", { checkoutTarget: "project" },
     ));
 
     expect(invokeCommand("files.closeTab")).toBe("ran");
@@ -527,8 +538,21 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     opened.resolve(joinedDocument("b.ts"));
     await expectPresented(readKey("b.ts"));
     await waitFor(() => expect(projectFilesState(PROJECT).byKey[readKey("b.ts")]?.documentId)
-      .toBe("document:r1:b.ts"));
+      .toBe(`document:${PROJECT}:r1:b.ts`));
     expect(projectFilesState(PROJECT).byKey[readKey("b.ts")]?.loading).toBe(false);
+  });
+
+  it("isolates editor document fixtures across projects sharing root and path while reusing within one project", () => {
+    const projAFirst = editorDocumentFixtureFor("proj-a", "r1", "shared.ts");
+    projAFirst.replace("bytes-for-project-a");
+    const projAReopen = editorDocumentFixtureFor("proj-a", "r1", "shared.ts");
+    const projB = editorDocumentFixtureFor("proj-b", "r1", "shared.ts");
+    projB.replace("bytes-for-project-b");
+
+    expect(projAReopen).toBe(projAFirst);
+    expect(projB).not.toBe(projAFirst);
+    expect(projAFirst.text.toString()).toBe("bytes-for-project-a");
+    expect(projB.text.toString()).toBe("bytes-for-project-b");
   });
 });
 

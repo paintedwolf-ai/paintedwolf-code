@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,7 +46,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
 
-	var preview worker.OverlayToolResult
+	var preview tooloutput.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
 		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)
@@ -93,6 +93,19 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 	}
 }
 
+func toolResultByCallID(t *testing.T, f *workerFlow, sessionID, callID string) *api.ToolResult {
+	t.Helper()
+	messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
+	testutil.FailErr(t, "load worker transcript", err)
+	for _, msg := range messages {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+			return msg.ToolResult
+		}
+	}
+	t.Fatalf("session %s has no tool result for call %s", sessionID, callID)
+	return nil
+}
+
 // Flow 10. A reviewer is bound to the exact result it was started on: it
 // cannot change it, starting the review accounts for the result, and the
 // implementer's later round does not move the review's subject.
@@ -106,8 +119,10 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	f.drain()
 	r1 := f.result("impl", 1)
 
-	// The reviewer tries to edit its subject before it reports.
-	f.scripts.Push("code-reviewer", writes("handler.go", "package h\n\nvar Tampered = true\n"), delivers("complete", "Version should be 2."))
+	// The reviewer reads its sealed subject and tries to edit it before reporting.
+	readV1 := reads("handler.go")
+	tamper := writes("handler.go", "package h\n\nvar Tampered = true\n")
+	f.scripts.Push("code-reviewer", readV1, tamper, delivers("complete", "Version should be 2."))
 	f.run("task", map[string]any{
 		"name": "reviewer", "agent_type": "code-reviewer", "review_of": r1.ResultID,
 		"scope": map[string]any{"mode": "read"},
@@ -126,10 +141,39 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	if round := f.result("reviewer", 1); round.CheckpointID != "" || len(review.Rounds) != 1 {
 		t.Fatalf("the reviewer's round changed files: %+v", round)
 	}
+	readRes := toolResultByCallID(t, f, review.Worker.ChildSessionID, readV1.ID)
+	if readRes.Outcome != api.ToolResultOutcomeCompleted {
+		t.Fatalf("reviewer read outcome = %s (codes %v), want completed", readRes.Outcome, readRes.Codes)
+	}
+	if got := f.h.SettledCommandOutcome(t, review.Worker.ChildSessionID, readRes.Content); got.Status != 0 || got.Stdout != v1 {
+		t.Fatalf("reviewer read handler.go = status %d stdout %q, want %q", got.Status, got.Stdout, v1)
+	}
+	writeRes := toolResultByCallID(t, f, review.Worker.ChildSessionID, tamper.ID)
+	if writeRes.Outcome != api.ToolResultOutcomeRejected || len(writeRes.Codes) == 0 {
+		t.Fatalf("reviewer write attempt outcome = %s (codes %v), want rejected", writeRes.Outcome, writeRes.Codes)
+	}
 	f.wantPrimary("handler.go", seed)
 
-	// Both results still hold exactly what their rounds wrote.
+	// After v2 exists, reading the sealed r1 result still returns v1.
 	r2 := f.result("impl", 2)
+	readAfterV2 := reads("handler.go")
+	f.scripts.Push("code-reviewer", readAfterV2, delivers("complete", "Sealed result still holds version 1."))
+	f.run("task", map[string]any{
+		"name": "reviewer-after-v2", "agent_type": "code-reviewer", "review_of": r1.ResultID,
+		"scope": map[string]any{"mode": "read"},
+		"brief": map[string]any{"goal": "Re-read the sealed handler.", "done_when": []any{"The sealed handler is inspected."}},
+	})
+	f.drain()
+	afterReview := f.wantState("reviewer-after-v2", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	afterRes := toolResultByCallID(t, f, afterReview.Worker.ChildSessionID, readAfterV2.ID)
+	if afterRes.Outcome != api.ToolResultOutcomeCompleted {
+		t.Fatalf("reviewer-after-v2 read outcome = %s (codes %v), want completed", afterRes.Outcome, afterRes.Codes)
+	}
+	if got := f.h.SettledCommandOutcome(t, afterReview.Worker.ChildSessionID, afterRes.Content); got.Status != 0 || got.Stdout != v1 {
+		t.Fatalf("reviewer-after-v2 read handler.go = status %d stdout %q, want %q", got.Status, got.Stdout, v1)
+	}
+
+	// Both results still hold exactly what their rounds wrote.
 	f.run("promote_overlay", map[string]any{"overlay_id": r2.ResultID})
 	f.wantPrimary("handler.go", v2)
 	f.wantChange("impl", r1.ResultID, workerrecords.ChangeLanded)

@@ -128,9 +128,7 @@ func checkWordExpansionInvariants(t *testing.T, expr string, globRoot string, li
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "new program memory", err)
 	scope, err := commandprogram.NewVariables(t.Context(), memory, "fuzz", []string{"HOME=/tmp", "A=alpha beta", "NUM=42", "EMPTY="}, []string{"pos1", "pos2"})
-	if err != nil {
-		return
-	}
+	testutil.FailErr(t, "new variables", err)
 	defer scope.Close()
 
 	expander, err := commandprogram.NewWordExpander(commandprogram.ExpanderPorts{

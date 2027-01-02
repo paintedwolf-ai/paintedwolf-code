@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -230,6 +231,84 @@ func (e *workerHistoryTestEnv) listedResult(t *testing.T, id string) *wire.Worke
 	return nil
 }
 
+func TestGetWorkerHistoryProjectsParkedAndDistinctWireReasons(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+
+	parentSess, err := env.store.Sessions.Get(ctx, env.sessionID)
+	testutil.FailErr(t, "get parent session", err)
+	controlChild, err := env.store.Sessions.CreateChild(ctx, parentSess, wire.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create control child session", err)
+
+	seedWorker := func(name, childID string, status wire.WorkerStatus) string {
+		t.Helper()
+		created, cErr := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "op-create-" + name}, workerrecords.WorkerSpec{
+			Name:           name,
+			AgentType:      "implementer",
+			ScopeMode:      "write",
+			Charter:        wire.WorkerTaskCharter{Goal: "goal " + name},
+			ChildSessionID: childID,
+		})
+		testutil.FailErr(t, "create worker "+name, cErr)
+		jobID := uuid.NewString()
+		_, eErr := env.queue.Enqueue(ctx, wire.WorkerTask{
+			ID:              jobID,
+			ProjectID:       env.projectID,
+			ParentSessionID: env.sessionID,
+			ChildSessionID:  childID,
+			AgentType:       "implementer",
+			Status:          status,
+			ExecutionTarget: wire.ExecutionTargetLocal,
+			Prompt:          "work " + name,
+			Brief:           "goal " + name,
+		})
+		testutil.FailErr(t, "enqueue "+name, eErr)
+		_, aErr := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-" + name}, created.WorkerID, workerrecords.RoundSpec{
+			JobID:           jobID,
+			ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit "+name, aErr)
+		return created.WorkerID
+	}
+
+	parkedWorkerID := seedWorker("parked-worker", env.childID, wire.WorkerStatusWaiting)
+	queuedWorkerID := seedWorker("queued-worker", controlChild.ID, wire.WorkerStatusPending)
+
+	recParked, histParked := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {parkedWorkerID},
+	})
+	if recParked.Code != http.StatusOK {
+		t.Fatalf("parked history status = %d: %s", recParked.Code, recParked.Body.String())
+	}
+	if histParked.State != wire.WorkerStateWorking ||
+		histParked.Reason != wire.WorkerStateReasonParked ||
+		string(histParked.Reason) != string(workerstate.ReasonParked) {
+		t.Fatalf("parked history state=%q reason=%q, want state=%q reason=%q",
+			histParked.State, histParked.Reason, wire.WorkerStateWorking, wire.WorkerStateReasonParked)
+	}
+
+	recQueued, histQueued := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {queuedWorkerID},
+	})
+	if recQueued.Code != http.StatusOK {
+		t.Fatalf("queued history status = %d: %s", recQueued.Code, recQueued.Body.String())
+	}
+	if histQueued.State != wire.WorkerStateWorking ||
+		histQueued.Reason != wire.WorkerStateReasonQueued ||
+		string(histQueued.Reason) != string(workerstate.ReasonQueued) {
+		t.Fatalf("queued history state=%q reason=%q, want state=%q reason=%q",
+			histQueued.State, histQueued.Reason, wire.WorkerStateWorking, wire.WorkerStateReasonQueued)
+	}
+	if histParked.Reason == histQueued.Reason {
+		t.Fatalf("control reason must be distinct from parked reason: both %q", histParked.Reason)
+	}
+}
+
 func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) {
 	ctx := t.Context()
 	env := newWorkerHistoryTestEnv(t)
@@ -342,6 +421,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[1].ResultDisposition != wire.WorkerResultUnaccounted || page.Rounds[1].ResultHandle != res2 {
 			t.Fatalf("round 2 disposition = %+v", page.Rounds[1])
 		}
+		assertRoundChangedOnWire(t, rec.Body.Bytes(), job1, job2, job3)
 		if page.Messages[0].Seq != int(started2.InstructionSeq) || page.Messages[0].InstructionStatus != wire.WorkerInstructionStatusApplied {
 			t.Fatalf("msg 0 = %+v", page.Messages[0])
 		}
@@ -376,6 +456,31 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	testutil.FailErr(t, "delivered through", err)
 	if delivered != 0 {
 		t.Fatalf("GET /v1/workers/history advanced coordinator delivery watermark to %d", delivered)
+	}
+}
+
+// assertRoundChangedOnWire reads "changed" as the client receives it.
+func assertRoundChangedOnWire(t *testing.T, body []byte, sealed, empty, running string) {
+	t.Helper()
+	// Wire JSON must distinguish sealed changed=true, settled empty checkpoint changed=false, and running absent changed.
+	var rawWire struct {
+		Rounds []map[string]any `json:"rounds"`
+	}
+	testutil.FailErr(t, "decode raw rounds JSON", json.Unmarshal(body, &rawWire))
+	byJob := make(map[string]map[string]any, len(rawWire.Rounds))
+	for _, r := range rawWire.Rounds {
+		if id, _ := r["worker_id"].(string); id != "" {
+			byJob[id] = r
+		}
+	}
+	if v, ok := byJob[sealed]["changed"]; !ok || v != true {
+		t.Fatalf("sealed round %s changed = (%v, ok=%v), want (true, true)", sealed, v, ok)
+	}
+	if v, ok := byJob[empty]["changed"]; !ok || v != false {
+		t.Fatalf("settled empty-checkpoint round %s changed = (%v, ok=%v), want (false, true)", empty, v, ok)
+	}
+	if v, ok := byJob[running]["changed"]; ok {
+		t.Fatalf("running round %s unexpectedly serialized changed=%v, want absent", running, v)
 	}
 }
 

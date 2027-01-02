@@ -11,12 +11,21 @@ import (
 // RequestBudget uses the same projection and calibration as native dispatch.
 func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRequest) modelcall.RequestBudget {
 	req.AttemptBudget, req.ControlCapture = nil, nil
+	rules := req.EffectiveCatalogRules()
 	model := p.ResolveModel(req)
 	entry, _ := p.ModelEntry(model)
+	var temperature *float64
+	if entry.Temperature != nil {
+		t := *entry.Temperature
+		temperature = &t
+	}
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model, ModelIDNamespace: p.profile.ModelIDNamespace})
-	_, output := p.resolveControls(req, model)
+	messages := ProjectMessages(req.Messages, MessageProjection{
+		Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id,
+		Model: model, ModelIDNamespace: p.profile.ModelIDNamespace, Rules: rules,
+	})
+	_, output := p.resolveControlsWith(rules, req, model, temperature, entry)
 	if output <= 0 {
 		output = ollamaDefaultCompletionReserve
 	}

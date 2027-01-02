@@ -261,22 +261,37 @@ type Requests struct {
 	RequestTextScreen func(context.Context, string, string) string
 }
 
-func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, manifest workflowdef.Manifest, response string) (*api.WorkflowRun, error) {
+func requestSequenceFromVars(vars map[string]any) int {
+	if state, ok := runstate.RequestStateFromVars(vars); ok && state != nil && state.Sequence > 0 {
+		return state.Sequence
+	}
+	return 1
+}
+
+func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, manifest workflowdef.Manifest, response string, expectedSequence int) (*api.WorkflowRun, error) {
+	if expectedSequence <= 0 {
+		return nil, runstate.ErrFeedbackNotPending
+	}
 	storedResponse := m.ScreenRequest(ctx, sessionID, response)
 	phaseWasActive := false
+	target := answerTarget{phase: run.CurrentPhase, key: runstate.WorkflowRequestFeedbackID}
+	var messageID string
 	var card *api.Message
 	var resolvedVars map[string]any
 	stamped, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		card = nil
 		resolvedVars = nil
-		if !runstate.FeedbackPending(vars, runstate.WorkflowRequestFeedbackID) || !runstate.RequestPending(vars) {
+		if err := target.check(ctx, current, vars); err != nil {
+			return nil, false, err
+		}
+		if !runstate.RequestPending(vars) {
 			return nil, false, runstate.ErrFeedbackNotPending
 		}
-		state, _ := runstate.RequestStateFromVars(vars)
-		sequence := 1
-		if state != nil && state.Sequence > 0 {
-			sequence = state.Sequence
+		sequence := requestSequenceFromVars(vars)
+		if sequence != expectedSequence {
+			return nil, false, runstate.ErrFeedbackNotPending
 		}
+		messageID = runstate.FeedbackMessageID(vars, target.key)
 		phaseWasActive = runstate.RequestPhaseActive(vars)
 		vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, storedResponse)
 		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, storedResponse, "answer", sequence, phaseWasActive)
@@ -316,7 +331,7 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 		return nil, err
 	}
 	m.NotifyAccepted(ctx, sessionID, response)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, run.ID, runstate.WorkflowRequestFeedbackID, response, answererID)
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, run.ID, runstate.WorkflowRequestFeedbackID, messageID, response, answererID)
 	m.Feedback.NotifyResolved(ctx, sessionID, run.ID, runstate.WorkflowRequestFeedbackID, response)
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 	m.Feedback.NotifyPending(ctx, sessionID, resolvedVars)

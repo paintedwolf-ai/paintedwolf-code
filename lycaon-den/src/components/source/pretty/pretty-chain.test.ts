@@ -70,4 +70,39 @@ describe("Shell and Dockerfile command-chain layout", () => {
     expect(pos).toContain(sh.indexOf("| grep"));
     expect(breaks(open(writtenOut(state), "deploy.sh"))).toEqual([]);
   });
+
+  it("ignores <<EOF inside quotes and comments so following lines keep their layout", () => {
+    const pad = "arg_".repeat(45);
+    const sh = [
+      `echo '<<EOF' && echo "<<EOF2" # <<EOF3`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+    ].join("\n") + "\n";
+    const state = open(sh, "deploy.sh");
+    const pos = breaks(state);
+    expect(pos).toContain(sh.indexOf(`&& echo "${pad}second"`));
+    expect(pos).toContain(sh.indexOf("| grep"));
+  });
+
+  it("treats <<< here-strings as normal lines while real <<EOF heredocs still protect their body", () => {
+    const pad = "arg_".repeat(45);
+    const hereString = [
+      `cat <<<word`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+    ].join("\n") + "\n";
+    const hereStringBreaks = breaks(open(hereString, "deploy.sh"));
+    expect(hereStringBreaks).toContain(hereString.indexOf(`&& echo "${pad}second"`));
+    expect(hereStringBreaks).toContain(hereString.indexOf("| grep"));
+
+    const heredoc = [
+      `cat <<EOF`,
+      `echo "${pad}first" && echo "${pad}second" | grep -v foo`,
+      `EOF`,
+      `echo "${pad}after1" && echo "${pad}after2" | grep -v bar`,
+    ].join("\n") + "\n";
+    const heredocBreaks = breaks(open(heredoc, "deploy.sh"));
+    expect(heredocBreaks).not.toContain(heredoc.indexOf(`&& echo "${pad}second"`));
+    expect(heredocBreaks).not.toContain(heredoc.indexOf("| grep -v foo"));
+    expect(heredocBreaks).toContain(heredoc.indexOf(`&& echo "${pad}after2"`));
+    expect(heredocBreaks).toContain(heredoc.indexOf("| grep -v bar"));
+  });
 });

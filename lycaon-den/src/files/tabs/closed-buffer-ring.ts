@@ -97,6 +97,8 @@ function parseClosedBufferEntry(value: unknown): DenClosedBufferEntry | null {
     path: row.path,
   };
   if (typeof row.rootLabel === "string") entry.rootLabel = row.rootLabel;
+  if (typeof row.branchId === "string") entry.branchId = row.branchId;
+  if (typeof row.checkoutLabel === "string" && row.checkoutLabel.trim()) entry.checkoutLabel = row.checkoutLabel.trim();
   if (row.pinned === true) entry.pinned = true;
   if (row.decodeAs === "utf-16le" || row.decodeAs === "utf-16be") entry.decodeAs = row.decodeAs;
   if (row.viewState != null) {
@@ -112,6 +114,8 @@ function cloneEntry(e: DenClosedBufferEntry): DenClosedBufferEntry {
     rootId: e.rootId,
     path: e.path,
     ...(e.rootLabel != null ? { rootLabel: e.rootLabel } : {}),
+    ...(e.branchId !== undefined ? { branchId: e.branchId } : {}),
+    ...(e.checkoutLabel ? { checkoutLabel: e.checkoutLabel } : {}),
     ...(e.viewState != null ? { viewState: { ...e.viewState, folds: [...e.viewState.folds] } } : {}),
     ...(e.pinned ? { pinned: true } : {}),
     ...(e.decodeAs ? { decodeAs: e.decodeAs } : {}),
@@ -124,8 +128,8 @@ export function closedEntryFromBuffer(args: {
   rootId: string;
   path: string;
   rootLabel?: string;
-  worktreeId?: string;
   branchId?: string;
+  checkoutLabel?: string;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
   source?: FileBufferSource["source"];
@@ -135,17 +139,18 @@ export function closedEntryFromBuffer(args: {
 }): DenClosedBufferEntry | null {
   if (
     args.source ||
-    isWorkerFileBuffer(args) ||
-    args.worktreeId?.trim() ||
-    args.branchId?.trim().startsWith("worktree:")
+    isWorkerFileBuffer(args)
   ) {
     return null;
   }
+  const checkoutLabel = args.checkoutLabel?.trim() || undefined;
   return {
     key: args.key,
     rootId: args.rootId,
     path: args.path,
     ...(args.rootLabel != null ? { rootLabel: args.rootLabel } : {}),
+    ...(args.branchId !== undefined ? { branchId: args.branchId } : {}),
+    ...(checkoutLabel ? { checkoutLabel } : {}),
     ...(args.viewState != null ? { viewState: args.viewState } : {}),
     ...(args.pinned ? { pinned: true } : {}),
     ...(args.decodeAs ? { decodeAs: args.decodeAs } : {}),

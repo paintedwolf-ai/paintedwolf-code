@@ -68,7 +68,7 @@ func TestProjectSourceEncodingPipelineE2E(t *testing.T) {
 		opened := OpenAPIGetJSON[wire.ProjectSourceReadResponse](t, httpSrv.URL, readPath, params, http.StatusOK)
 		assertSourceJourneyRead(t, opened, journey.path, journey.originalText, journey.encoding, journey.originalBytes)
 		written := OpenAPIPutJSON[wire.ProjectSourceWriteResponse](t, httpSrv.URL,
-			"/v1/projects/{id}/source", params,
+			"/v1/projects/{id}/source?checkout_target=project", params,
 			sourcePipelinePutBody(t, journey.path, journey.editedText, journey.encoding, opened.SHA256), http.StatusOK)
 		if written.SHA256 != sourcePipelineSHA(journey.editedBytes) || written.SizeBytes != int64(len(journey.editedBytes)) {
 			t.Fatalf("%s write result = %+v", journey.encoding, written)
@@ -100,16 +100,16 @@ func TestProjectSourceEncodingPipelineE2E(t *testing.T) {
 			t.Fatalf("%s history comparison = %+v", journey.encoding, comparison)
 		}
 		OpenAPIPutJSON[wire.ProjectSourceWriteResponse](t, httpSrv.URL,
-			"/v1/projects/{id}/source", params,
+			"/v1/projects/{id}/source?checkout_target=project", params,
 			sourcePipelinePutBody(t, journey.path, journey.originalText, journey.encoding, sourcePipelineSHA(journey.editedBytes)), http.StatusOK)
 		assertSourcePipelineDisk(t, root, journey.path, journey.originalBytes)
 	}
 
 	first := journeys[0]
-	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source", params,
+	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source?checkout_target=project", params,
 		sourcePipelinePutBody(t, first.path, "wrong encoding", "utf-16be-bom", sourcePipelineSHA(first.originalBytes)),
 		http.StatusBadRequest)
-	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source", params,
+	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source?checkout_target=project", params,
 		sourcePipelinePutBody(t, first.path, "binary\x00text", first.encoding, sourcePipelineSHA(first.originalBytes)),
 		http.StatusUnsupportedMediaType)
 	assertSourcePipelineDisk(t, root, first.path, first.originalBytes)
@@ -119,7 +119,7 @@ func TestProjectSourceEncodingPipelineE2E(t *testing.T) {
 	newerBytes, err := testutil.ReferenceEncodeText("newer\n世界", "utf-16be-bom")
 	testutil.FailErr(t, "encode concurrent source", err)
 	testutil.FailErr(t, "write concurrent source", os.WriteFile(filepath.Join(root, "conflict.txt"), newerBytes, 0o644))
-	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source", params,
+	OpenAPIDo(t, httpSrv.URL, http.MethodPut, "/v1/projects/{id}/source?checkout_target=project", params,
 		sourcePipelinePutBody(t, "conflict.txt", "stale", "utf-16be-bom", conflictOpened.SHA256),
 		http.StatusConflict)
 	assertSourcePipelineDisk(t, root, "conflict.txt", newerBytes)

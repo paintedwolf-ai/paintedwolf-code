@@ -36,11 +36,10 @@ func TestProjectBudgetEvidenceRecordsResolvedDeadline(t *testing.T) {
 	budget, err := resolveProjectBudget(defaultProjectTimeout)
 	testutil.FailErr(t, "resolve evidence budget", err)
 	root := t.TempDir()
-	binary, corpus := filepath.Join(root, "scanner"), filepath.Join(root, "corpus.yaml")
+	binary := filepath.Join(root, "scanner")
 	testutil.FailErr(t, "write scanner identity fixture", os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0o700))
-	testutil.FailErr(t, "write corpus identity fixture", os.WriteFile(corpus, []byte("projects: []\n"), 0o600))
 	var output bytes.Buffer
-	testutil.FailErr(t, "write evaluation identity", writeEvaluationIdentity(json.NewEncoder(&output), binary, nil, corpus, false, budget))
+	testutil.FailErr(t, "write evaluation identity", writeEvaluationIdentity(json.NewEncoder(&output), binary, nil, []byte("projects: []\n"), false, budget))
 	var identity map[string]string
 	testutil.FailErr(t, "decode evaluation identity", json.Unmarshal(output.Bytes(), &identity))
 	if identity["project_deadline"] != defaultProjectTimeout.String() {

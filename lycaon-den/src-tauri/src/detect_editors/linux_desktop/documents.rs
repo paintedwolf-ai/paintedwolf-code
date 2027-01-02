@@ -116,19 +116,34 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, DocumentExport
         return Ok(Output { success: output.status.success(), stdout: output.stdout, stderr: output.stderr });
     }
     crate::child_credentials::prepare(&mut command);
-    let mut child = command
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| DocumentExportError::Unavailable(error.to_string()))?;
+    wait_with_pipes(child, timeout, Child::try_wait)
+}
+
+fn wait_with_pipes<F>(
+    mut child: Child,
+    timeout: Duration,
+    mut try_wait: F,
+) -> Result<Output, DocumentExportError>
+where
+    F: FnMut(&mut Child) -> std::io::Result<Option<std::process::ExitStatus>>,
+{
+    let stdout_rx = spawn_bounded_reader(child.stdout.take());
+    let stderr_rx = spawn_bounded_reader(child.stderr.take());
     let deadline = Instant::now() + timeout;
     let status = loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|error| DocumentExportError::Unavailable(error.to_string()))?
-        {
-            break status;
+        match try_wait(&mut child) {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                stop(&mut child);
+                return Err(DocumentExportError::Unavailable(error.to_string()));
+            }
         }
         if Instant::now() >= deadline {
             stop(&mut child);
@@ -136,10 +151,12 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, DocumentExport
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    let stdout = recv_reader_until(stdout_rx, deadline)?;
+    let stderr = recv_reader_until(stderr_rx, deadline)?;
     Ok(Output {
         success: status.success(),
-        stdout: bounded(child.stdout.take()),
-        stderr: bounded(child.stderr.take()),
+        stdout,
+        stderr,
     })
 }
 
@@ -148,10 +165,48 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn bounded(stream: Option<impl Read>) -> Vec<u8> {
+fn spawn_bounded_reader<R: Read + Send + 'static>(
+    stream: Option<R>,
+) -> Option<std::sync::mpsc::Receiver<Vec<u8>>> {
+    stream.map(|stream| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(drain_bounded(stream));
+        });
+        rx
+    })
+}
+
+fn recv_reader_until(
+    rx: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+    deadline: Instant,
+) -> Result<Vec<u8>, DocumentExportError> {
+    let Some(rx) = rx else {
+        return Ok(Vec::new());
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(bytes) => Ok(bytes),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(DocumentExportError::TimedOut),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(Vec::new()),
+    }
+}
+
+fn drain_bounded(mut stream: impl Read) -> Vec<u8> {
     let mut bytes = Vec::new();
-    if let Some(stream) = stream {
-        let _ = stream.take(OUTPUT_LIMIT as u64).read_to_end(&mut bytes);
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let remaining = OUTPUT_LIMIT.saturating_sub(bytes.len());
+                if remaining > 0 {
+                    bytes.extend_from_slice(&chunk[..n.min(remaining)]);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
     }
     bytes
 }

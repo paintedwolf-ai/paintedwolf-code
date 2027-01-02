@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,11 +24,8 @@ type SQLRegistry struct {
 	rootsChangedObserver RootsChangedObserver
 	folders              folderLocks
 	databases            databaseNames
-	retiredMu            sync.Mutex // guards rootHistory and retiredVars
-	rootHistory          *projectroot.History
-	retiredVars          map[string]map[string]struct{}
-	// promotionOutcomes maps a project ID to its PromotionOutcome.
-	promotionOutcomes sync.Map
+	retired              retiredVariables
+	outcomes             promotionOutcomes
 	// leftoverDraftFn overrides leftoverDraft inspection in tests.
 	leftoverDraftFn func(context.Context, *Project) (string, error)
 }
@@ -41,58 +37,34 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 	return leftoverDraft(ctx, p)
 }
 
+// leftoverDraftForProject reads the project's leftover-draft notice before a
+// write transaction begins so disk lookups never block an open transaction.
+func (r *SQLRegistry) leftoverDraftForProject(ctx context.Context, id string) (string, error) {
+	p, err := r.loadProject(ctx, r.queries, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return r.inspectLeftoverDraft(ctx, p)
+}
+
 // SetRootHistory binds the engine's in-memory root history so new attaches and
 // renames never reuse a folder variable name retired in this engine run.
 func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
-	if r == nil {
-		return
+	if r != nil {
+		r.retired.bind(history)
 	}
-	r.retiredMu.Lock()
-	r.rootHistory = history
-	r.retiredMu.Unlock()
 }
 
-// retiredVariables returns the union of variables retired by committed
-// registry mutations and any recorded in rootHistory for projectID.
-func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
+// RetiredVariables returns the union of variables retired by committed
+// registry mutations and any recorded in the root history for projectID.
+func (r *SQLRegistry) RetiredVariables(projectID string) map[string]struct{} {
 	if r == nil {
 		return nil
 	}
-	r.retiredMu.Lock()
-	defer r.retiredMu.Unlock()
-	var out map[string]struct{}
-	if r.rootHistory != nil {
-		out = r.rootHistory.RetiredVariables(projectID)
-	}
-	if local := r.retiredVars[projectID]; len(local) > 0 {
-		if out == nil {
-			out = make(map[string]struct{}, len(local))
-		}
-		for name := range local {
-			out[name] = struct{}{}
-		}
-	}
-	return out
-}
-
-// recordRetiredVariable records name as retired for projectID after a
-// root detach, rename, or promotion transaction has committed.
-// Caller must hold the project's folder lock.
-func (r *SQLRegistry) recordRetiredVariable(projectID, name string) {
-	if r == nil || projectID == "" || name == "" {
-		return
-	}
-	r.retiredMu.Lock()
-	defer r.retiredMu.Unlock()
-	if r.retiredVars == nil {
-		r.retiredVars = map[string]map[string]struct{}{}
-	}
-	set := r.retiredVars[projectID]
-	if set == nil {
-		set = map[string]struct{}{}
-		r.retiredVars[projectID] = set
-	}
-	set[name] = struct{}{}
+	return r.retired.names(projectID)
 }
 
 func NewSQLRegistry(database db.Handle) *SQLRegistry {
@@ -308,7 +280,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		promotion.Outcome = r.promotionOutcomeFor(promotion)
+		promotion.Outcome = r.outcomes.of(promotion)
 		promotions[promotion.ProjectID] = promotion
 	}
 	out := make([]Project, 0, len(rows))
@@ -348,6 +320,10 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -374,6 +350,7 @@ func (r *SQLRegistry) Patch(ctx context.Context, id string, params PatchParams) 
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}

@@ -181,13 +181,31 @@ func TestBB05_M09_ReconnectWithoutRestartAndRestartAfterParkedWork(t *testing.T)
 			t.Fatalf("expected parked program, got %+v", parked)
 		}
 		recPark := <-parkedCh
+		// Capture the live parked state in the DB BEFORE ending the wait,
+		// simulating an abrupt host restart while parked work is still running.
+		var parkedState string
+		testutil.FailErr(t, "read live parked state", host1.database.QueryRowContext(ctx, `SELECT state FROM invocation_programs WHERE id=?`, parked.ProgramID).Scan(&parkedState))
+		if parkedState != "running" && parkedState != "waiting" {
+			t.Fatalf("live parked program state = %q, want running or waiting", parkedState)
+		}
+		_, err = host1.database.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		testutil.FailErr(t, "checkpoint live parked DB", err)
+		snapPath := filepath.Join(t.TempDir(), "parked-crash.db")
+		rawDB, err := os.ReadFile(env.dbPath)
+		testutil.FailErr(t, "snapshot live parked DB bytes", err)
+		testutil.FailErr(t, "write parked crash snapshot", os.WriteFile(snapPath, rawDB, 0o600))
+
 		waiting.EndWait()
 		<-recPark.settled
 		host1.close(t)
 
+		// Restore the pre-settlement parked DB snapshot so host2 recovers the
+		// real parked row without synthetic UPDATE rewrites.
+		testutil.FailErr(t, "restore parked crash snapshot", os.WriteFile(env.dbPath, rawDB, 0o600))
+		_ = os.Remove(env.dbPath + "-wal")
+		_ = os.Remove(env.dbPath + "-shm")
+
 		host2 := env.boot(t, true)
-		_, err = host2.database.ExecContext(ctx, `UPDATE invocation_programs SET state='running', status_code=NULL, stop_code='', settled_at=NULL WHERE id=?`, parked.ProgramID)
-		testutil.FailErr(t, "pin running state across reopen", err)
 		interrupted, err := host2.recorder.InterruptRunning(ctx)
 		testutil.FailErr(t, "reconcile running programs on reopen", err)
 		if interrupted < 1 {

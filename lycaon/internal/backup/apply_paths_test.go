@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,12 +46,41 @@ func TestRetainedLinksAreStoredAsTextAndNeverWrittenThrough(t *testing.T) {
 			}
 		}
 	}
-	// An archive cannot place an entry beneath another file or symlink entry.
-	conflict := map[string]struct{}{
-		tree + "/alias":      {},
-		tree + "/alias/file": {},
+	// Manifest admission accepts sibling entries in a retained branch tree and
+	// rejects an archive that places an entry beneath another file or symlink
+	// entry before any extraction runs.
+	sha := strings.Repeat("a", 64)
+	validManifest := Manifest{
+		FormatVersion:       FormatVersion,
+		ReplaceRelPaths:     []string{storeRelPath},
+		ReplaceRelDirs:      []string{enginepaths.WorkerBranchesDirName},
+		RetainedBranchTrees: []string{tree},
+		Files: []FileEntry{
+			{RelPath: storeRelPath, Size: 16, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
+			{RelPath: tree + "/alias", Size: 10, SHA256: sha, Kind: fileKindSymlink, Mode: 0o777},
+			{RelPath: tree + "/sibling", Size: 4, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
+		},
 	}
-	if err := validateNoPathPrefixConflicts(conflict); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("path prefix conflict: got %v, want ErrInvalid", err)
+	validEntries := map[string]uint64{
+		storeRelPath:      16,
+		tree + "/alias":   10,
+		tree + "/sibling": 4,
+	}
+	if err := validateManifestEntries(validManifest, validManifest.ReplaceRelPaths, validManifest.ReplaceRelDirs, validEntries); err != nil {
+		t.Fatalf("valid sibling inventory rejected by manifest admission: %v", err)
+	}
+	conflictManifest := validManifest
+	conflictManifest.Files = []FileEntry{
+		{RelPath: storeRelPath, Size: 16, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
+		{RelPath: tree + "/alias", Size: 10, SHA256: sha, Kind: fileKindSymlink, Mode: 0o777},
+		{RelPath: tree + "/alias/file", Size: 4, SHA256: sha, Kind: fileKindRegular, Mode: 0o600},
+	}
+	conflictEntries := map[string]uint64{
+		storeRelPath:         16,
+		tree + "/alias":      10,
+		tree + "/alias/file": 4,
+	}
+	if err := validateManifestEntries(conflictManifest, conflictManifest.ReplaceRelPaths, conflictManifest.ReplaceRelDirs, conflictEntries); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("manifest admission path prefix conflict: got %v, want ErrInvalid", err)
 	}
 }

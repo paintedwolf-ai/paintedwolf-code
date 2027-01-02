@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
@@ -14,7 +15,14 @@ func TestSchemaVersionRecordAdmitsOnlyOnePositiveRevision(t *testing.T) {
 	if got := mustSchemaVersion([]byte(`{"schema_version": 7}`)); got != 7 {
 		t.Fatalf("schema version = %d, want 7", got)
 	}
-	for _, raw := range []string{`{"schema_version": 0}`, `{"schema_version": 5, "revision": 5}`, `{}`, `5`} {
+	for _, raw := range []string{
+		`{"schema_version": 0}`,
+		`{"schema_version": 5, "revision": 5}`,
+		`{}`,
+		`5`,
+		`{"schema_version": 5} {"schema_version": 6}`,
+		`{"schema_version": 5} trailing`,
+	} {
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -72,5 +80,39 @@ func TestSchemaShapeMatchesItsRecordedIdentity(t *testing.T) {
 	testutil.FailErr(t, "decode candidate fixture manifest", json.Unmarshal(raw, &manifest))
 	if manifest.SchemaIdentity != current {
 		t.Fatalf("schema.sql has shape %s at unreleased revision %d, but the candidate fixture holds revision %d shape %s; edit the current step to match and re-seed the candidate fixture with %s (%s)", current.Shape, SchemaVersion, manifest.SchemaIdentity.Revision, manifest.SchemaIdentity.Shape, reseed, rule)
+	}
+}
+
+func TestSchemaShapeDiffsEachVirtualTableIndependently(t *testing.T) {
+	t.Parallel()
+
+	first := "CREATE VIRTUAL TABLE messages_fts USING fts5 ( content )"
+	second := "CREATE VIRTUAL TABLE evidence_fts USING fts5 ( path )"
+	if got := objectNameFromSQL(first); got != "messages_fts" {
+		t.Fatalf("objectNameFromSQL(%q) = %q, want messages_fts", first, got)
+	}
+	if got := objectNameFromSQL(second); got != "evidence_fts" {
+		t.Fatalf("objectNameFromSQL(%q) = %q, want evidence_fts", second, got)
+	}
+
+	want := Shape{
+		Tables: []string{
+			first,
+			second,
+		},
+	}
+	got := Shape{
+		Tables: []string{
+			"CREATE VIRTUAL TABLE messages_fts USING fts5 ( content , tokenize = 'unicode61' )",
+			second,
+		},
+	}
+
+	diffs := want.Diff(got)
+	if len(diffs) == 0 {
+		t.Fatal("Diff hid a difference in the first virtual table")
+	}
+	if !strings.Contains(diffs[0], "messages_fts") {
+		t.Fatalf("Diff reported %v, want diff naming messages_fts", diffs)
 	}
 }

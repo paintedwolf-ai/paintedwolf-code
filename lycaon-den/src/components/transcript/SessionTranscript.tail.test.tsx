@@ -36,7 +36,7 @@ const slot = (
 describe("SessionTranscript tail", () => {
   afterEach(resetSessionTranscriptChatTest);
 
-  it("remeasures changing tail content without treating it as a virtual row", async () => {
+  it("accepts changing tail content without treating it as a virtual row", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const { container } = render(() => (
@@ -45,7 +45,10 @@ describe("SessionTranscript tail", () => {
       ));
       const row = container.querySelector<HTMLElement>("[data-transcript-tail=pending-sends]")!;
       expect(row.hasAttribute("data-index")).toBe(false);
+      let measuredHeight = 32;
+      Object.defineProperty(row, "offsetHeight", { configurable: true, get: () => measuredHeight });
       row.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+      measuredHeight = 96;
       row.querySelector("p")!.textContent = "Updated pending message";
       // Mutation records arrive as a microtask; measurement runs in the scroll host's frame.
       await flushMicrotasks();
@@ -53,6 +56,7 @@ describe("SessionTranscript tail", () => {
       await flushMicrotasks();
       expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain("Missing attribute name");
       expect(row.isConnected).toBe(true);
+      expect(row.textContent).toContain("Updated pending message");
     } finally {
       warn.mockRestore();
     }

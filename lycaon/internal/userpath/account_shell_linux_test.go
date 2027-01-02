@@ -54,6 +54,17 @@ func TestLinuxAccountLookupBoundsCaptureAndLifetime(t *testing.T) {
 	if _, err := linuxAccountShell(t.Context(), oversized, 42); err == nil {
 		t.Fatal("accepted oversized account lookup")
 	}
+	prefix := "person:x:42:42:"
+	suffix := ":/home/person:/bin/bash\n"
+	exactPad := (64 << 10) - len(prefix) - len(suffix)
+	atLimit := accountLookupProgram(t, "printf '%s' '"+prefix+strings.Repeat("a", exactPad)+suffix+"'")
+	if shell, err := linuxAccountShell(t.Context(), atLimit, 42); err != nil || shell != "/bin/bash" {
+		t.Fatalf("at-limit valid record = %q, %v; want /bin/bash", shell, err)
+	}
+	overLimit := accountLookupProgram(t, "printf '%s' '"+prefix+strings.Repeat("a", exactPad+1)+suffix+"'")
+	if _, err := linuxAccountShell(t.Context(), overLimit, 42); err == nil || !strings.Contains(err.Error(), "capture limit") {
+		t.Fatalf("one-byte-over valid record error = %v, want capture limit", err)
+	}
 	failed := accountLookupProgram(t, "exit 2")
 	if _, err := linuxAccountShell(t.Context(), failed, 42); err == nil {
 		t.Fatal("accepted missing account")

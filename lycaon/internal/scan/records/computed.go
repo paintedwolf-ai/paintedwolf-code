@@ -304,13 +304,11 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 	if err != nil {
 		return nil, nil, err
 	}
-	cmpResult, err := p.Coordinator.Compare(ctx, resolvedOld, newScanID)
+	cmpResult, cmpWithheld, err := scanbase.CompareScoped(ctx, p.Coordinator, *oldRec, *newRec, &visible)
 	if err != nil {
 		return nil, nil, err
 	}
-	_, newWithheld := visible.Scan(*newRec)
-	_, oldWithheld := visible.Scan(*oldRec)
-	answer := answerScope{withheld: newWithheld || oldWithheld}
+	answer := answerScope{withheld: cmpWithheld}
 	answer.complete = newRec.CoverageStatus == api.ScanCoverageComplete && oldRec.CoverageStatus == api.ScanCoverageComplete &&
 		!answer.withheld && !cmpResult.Truncated
 	scopeComplete, withheld, isSubtotal := answer.flags()

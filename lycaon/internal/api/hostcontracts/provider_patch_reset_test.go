@@ -82,6 +82,49 @@ func TestProviderPatchNullRestoresDefaultsAndOmissionPreservesValues(t *testing.
 	}
 }
 
+// A refused edit names the field and leaves the stored provider usable as it was.
+func TestProviderPatchRefusalKeepsTheStoredProvider(t *testing.T) {
+	discovery := contractfixture.NewProvADiscoveryServer(t)
+	ship := contractfixture.FakeProvidersYAML(discovery.URL)
+	server, base := contractfixture.NewProviderTestServerWithCatalogs(t, ship, ship)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"own-route","kind":"openai-compatible","label":"Own","base_url":"https://proxy.example/v1","models":[{"id":"own-model"}]}`)
+	for _, tc := range []struct {
+		name, provider, body, field string
+		status                      int
+		code                        wire.ApiErrorCode
+	}{
+		{"address without a scheme", "own-route", `{"label":"New","base_url":"proxy.example/v1"}`, "base_url", http.StatusBadRequest, wire.ApiErrorCodeInvalidRequest},
+		{"blank name", "own-route", `{"label":"  ","base_url":"https://other.example/v1"}`, "label", http.StatusBadRequest, wire.ApiErrorCodeInvalidRequest},
+		{"model without an id", "own-route", `{"label":"New","models":[{"id":"other-model"},{"id":" "}]}`, "models", http.StatusBadRequest, wire.ApiErrorCodeInvalidRequest},
+		{"unknown provider", "missing", `{"label":"New"}`, "", http.StatusNotFound, wire.ApiErrorCodeProviderNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, base+"/v1/providers/"+tc.provider, strings.NewReader(tc.body))
+			testutil.FailErr(t, "build provider update", err)
+			req.Header.Set("Authorization", "Bearer "+hostapi.TestAPIToken)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			testutil.FailErr(t, "submit provider update", err)
+			defer resp.Body.Close()
+			var refused wire.ErrorResponse
+			testutil.FailErr(t, "decode refusal", json.NewDecoder(resp.Body).Decode(&refused))
+			field, _ := refused.Details["field"].(string)
+			if resp.StatusCode != tc.status || refused.Code != tc.code || field != tc.field {
+				t.Fatalf("refusal = %d %+v, want %d %s for %q", resp.StatusCode, refused, tc.status, tc.code, tc.field)
+			}
+			catalog := server.Admin.Project.Verification.LLMService.Catalog
+			testutil.FailErr(t, "reload provider catalog", catalog.Reload())
+			stored, ok := catalog.Get("own-route")
+			if !ok || stored.Label != "Own" || stored.BaseURL != "https://proxy.example/v1" || len(stored.Models) != 1 || stored.Models[0].ID != "own-model" {
+				t.Fatalf("refused update changed the stored provider: %+v", stored)
+			}
+			if _, created := catalog.Get("missing"); created {
+				t.Fatal("update of an unknown provider created it")
+			}
+		})
+	}
+}
+
 func TestProviderConcurrencyRoundTrip(t *testing.T) {
 	discovery := contractfixture.NewProvADiscoveryServer(t)
 	ship := contractfixture.FakeProvidersYAML(discovery.URL)

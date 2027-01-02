@@ -1,7 +1,7 @@
 import { createMemo, createSignal, createEffect } from "solid-js";
 import type { ApprovalOption } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
-import { optionForSlot } from "../../chat/checkpoint/approval-slots.ts";
+import { assignApprovalSlots, optionForAssignedSlot } from "../../chat/checkpoint/approval-slots.ts";
 import { presenceAvailable } from "../../platform/presence.ts";
 import { chatUnlocked } from "../../chat/vault/chat-vault-store.ts";
 import type { ApprovalCardProps } from "./approval-card-types.ts";
@@ -79,6 +79,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
   const alternatives = createMemo(() =>
     options().filter((option) => option.id !== recommended()?.id),
   );
+  const optionSlots = createMemo(() => assignApprovalSlots(options(), recommended()?.id));
   const grantMenuNote = createMemo(() => {
     if (pathSubjects().length > 0) return copy.pathAccess.sharedGrantNote;
     const reaskWhen = recommended()?.reask_when;
@@ -100,7 +101,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
     return pathPrimaryButtonLabel(subjects, pathRungs(), option.title, option.rung);
   });
   const pickSlot = (slot: number) => {
-    const option = optionForSlot(options(), slot);
+    const option = optionForAssignedSlot(options(), optionSlots(), slot);
     if (option) selectOption(option.id);
   };
   const faceMeta = createMemo(() => {
@@ -129,6 +130,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
     heldReaders,
     recommendedDisabled,
     alternatives,
+    optionSlots,
     grantMenuNote,
     optionMeta,
     primaryLabel,

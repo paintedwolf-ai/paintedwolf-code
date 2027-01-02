@@ -119,6 +119,60 @@ func TestPostureRuleEngineAppendsManifestRules(t *testing.T) {
 	}
 }
 
+func TestPostureRuleEngineManifestRuleChangesDecisionIndependently(t *testing.T) {
+	engine := newBundledPostureEngine(t)
+	ctx := context.Background()
+	postureRules := []string{"config/packs/painted-wolf/platform/host/posture-rules/build.yaml"}
+	manifestRules := []string{"config/packs/painted-wolf/platform/host/posture-rules/coordinator.yaml"}
+
+	// Same posture and paused workflow WITHOUT manifest rules allows workflow_advance.
+	withoutManifest, err := engine.Evaluate(ctx, rules.EvalContext{
+		EvalContext: conditions.EvalContext{
+			SessionPosture: api.SessionPostureBuild,
+			ToolName:       "workflow_advance",
+			RunStatus:      api.WorkflowRunStatusPaused,
+		},
+		PostureRules: postureRules,
+	})
+	testutil.FailErr(t, "evaluate without manifest rules", err)
+	if !withoutManifest.Allowed {
+		t.Fatalf("build posture without manifest rules denied workflow_advance: code=%q", withoutManifest.Code)
+	}
+
+	// Attaching coordinator manifest rules flips the decision to WORKFLOW_ADVANCE_INACTIVE.
+	withManifest, err := engine.Evaluate(ctx, rules.EvalContext{
+		EvalContext: conditions.EvalContext{
+			SessionPosture: api.SessionPostureBuild,
+			ToolName:       "workflow_advance",
+			RunStatus:      api.WorkflowRunStatusPaused,
+		},
+		PostureRules:  postureRules,
+		ManifestRules: manifestRules,
+	})
+	testutil.FailErr(t, "evaluate with manifest rules on paused run", err)
+	if withManifest.Allowed {
+		t.Fatal("expected coordinator manifest rule to deny workflow_advance when workflow is paused")
+	}
+	if withManifest.Code != policycode.WorkflowAdvanceInactive {
+		t.Fatalf("code = %q, want %q", withManifest.Code, policycode.WorkflowAdvanceInactive)
+	}
+
+	// Running workflow control with the same manifest rules remains allowed.
+	runningControl, err := engine.Evaluate(ctx, rules.EvalContext{
+		EvalContext: conditions.EvalContext{
+			SessionPosture: api.SessionPostureBuild,
+			ToolName:       "workflow_advance",
+			RunStatus:      api.WorkflowRunStatusRunning,
+		},
+		PostureRules:  postureRules,
+		ManifestRules: manifestRules,
+	})
+	testutil.FailErr(t, "evaluate with manifest rules on running run", err)
+	if !runningControl.Allowed {
+		t.Fatalf("running workflow control denied workflow_advance: code=%q", runningControl.Code)
+	}
+}
+
 func TestPostureEngineEachRulesFileDenyRuleReachable(t *testing.T) {
 	engine := newBundledPostureEngine(t)
 	ctx := context.Background()

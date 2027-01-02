@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -122,10 +123,54 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	}
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
-	if err == nil {
-		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, append(append([]string{}, result.Paths...), paths...))
+	if err == nil && result.Status.Succeeded() {
+		// Git may rewrite its index without staging anything, so the status
+		// does not say whether a named path holds a change.
+		added := append(append([]string{}, result.Paths...), paths...)
+		staged, readErr := currentlyStagedPaths(ctx, repo.Root, added)
+		if readErr != nil {
+			_, _ = fmt.Fprintf(stderr, "git add: the staged changes could not be read back, so a commit may not recognize them: %v\n", readErr)
+		}
+		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, staged)
 	}
 	return settleOperate(ctx, p, result, out, stderr, has(p.Argv, "-q"), err)
+}
+
+// currentlyStagedPaths returns the files under the candidate paths that the
+// index holds changed against HEAD. A candidate may name a directory.
+func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []string) ([]string, error) {
+	within := make(map[string]bool, len(candidates))
+	for _, p := range candidates {
+		if p = strings.TrimSpace(p); p != "" {
+			within[path.Clean(filepath.ToSlash(p))] = true
+		}
+	}
+	if len(within) == 0 {
+		return nil, nil
+	}
+	var buf bytes.Buffer
+	args := []string{"diff", "--cached", "--name-only", "-z"}
+	if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, []string{"diff.renames=false"}, &buf); err != nil {
+		return nil, err
+	} else if code != 0 {
+		return nil, fmt.Errorf("git diff ended with status %d", code)
+	}
+	var staged []string
+	for _, entry := range strings.Split(buf.String(), "\x00") {
+		if entry == "" {
+			continue
+		}
+		for at := entry; ; at = path.Dir(at) {
+			if within[at] {
+				staged = append(staged, entry)
+				break
+			}
+			if at == "." || at == "/" {
+				break
+			}
+		}
+	}
+	return staged, nil
 }
 
 func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
@@ -228,6 +273,9 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	if err != nil {
 		return settleRestoreError(err, stderr)
 	}
+	if !staged || worktree {
+		reportObjectFlow(ctx, p, restored)
+	}
 	if staged {
 		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
 	}
@@ -257,7 +305,11 @@ func runCheckout(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		req = git.OperationRequest{Kind: "checkout", Action: "paths", Ref: firstOrEmpty(before), Paths: paths}
 	case len(before) == 1 && before[0] == ".":
-		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: []string{"."}}
+		paths, err := repoRelPaths(ctx, p, dir, repo.Root, before)
+		if err != nil {
+			return settleMutationError(err, toolcontract.EffectNone)
+		}
+		req = git.OperationRequest{Kind: "checkout", Action: "paths", Paths: paths}
 	case len(before) == 1:
 		target := before[0]
 		if entries, err := p.owners.Git.RevParse(ctx, repo.Root, []string{"refs/heads/" + target}); err == nil && len(entries) > 0 {

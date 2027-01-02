@@ -49,6 +49,9 @@ type Facts struct {
 	// LastResultID names that result, which a refresh or reset follows.
 	LastChange   ChangeState
 	LastResultID string
+	// UndoneAt is when a rewind last undid a landing of this worker. A lane
+	// prepared before it does not hold the current source.
+	UndoneAt string
 	// PriorCheckpoint is what the lane held before a rejected result: the
 	// nearest earlier unlanded result, else a stacked worker's base. Empty
 	// means current source.

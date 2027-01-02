@@ -33,6 +33,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p}, documentcore.New)
+	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 
@@ -176,5 +177,34 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 			return nil
 		})
 		testutil.FailErr(t, "check publication candidates", err)
+	}
+
+	// Pinning an earlier revision N must return its retained bytes and identity
+	// even after the document advances to revision N+1.
+	textN := "retained-revision-N\n"
+	doc, err = service.ReplaceSnapshot(ctx, doc.ID, p.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+		Content:         textN, EOL: "lf",
+	})
+	testutil.FailErr(t, "seed revision N", err)
+	pinnedRev := doc.Revision
+	if _, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev); err != nil {
+		t.Fatalf("initial ReadPinnedDocument(rev %d): %v", pinnedRev, err)
+	}
+	textNext := "newer-live-revision-N+1\n"
+	docNext, err := service.ReplaceSnapshot(ctx, doc.ID, p.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: pinnedRev},
+		Content:         textNext, EOL: "lf",
+	})
+	testutil.FailErr(t, "advance to revision N+1", err)
+	retained, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev)
+	testutil.FailErr(t, "ReadPinnedDocument older revision N", err)
+	liveNext, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
+	testutil.FailErr(t, "OpenDocument live revision N+1", err)
+	if !open || liveNext.Revision != docNext.Revision || liveNext.Text != textNext {
+		t.Fatalf("live control = (%+v, open=%v), want rev=%d text=%q", liveNext, open, docNext.Revision, textNext)
+	}
+	if retained.ID != doc.ID || retained.Revision != pinnedRev || retained.Text != textN {
+		t.Fatalf("ReadPinnedDocument(rev %d) = %+v, want retained text %q at rev %d", pinnedRev, retained, textN, pinnedRev)
 	}
 }

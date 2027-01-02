@@ -384,13 +384,34 @@ func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	live, err := confine.NewActionWorkspace()
 	testutil.FailErr(t, "create action directory", err)
+	parent := filepath.Dir(live.Path())
+	liveBase := filepath.Base(live.Path())
+	wantPrefix := osprocess.TagWithBoot(enginepaths.ActionWorkPrefix)
+	liveSuffix, tagged := strings.CutPrefix(liveBase, wantPrefix)
+	if !tagged || liveSuffix == "" {
+		t.Fatalf("NewActionWorkspace basename %q missing boot-tagged prefix %q", liveBase, wantPrefix)
+	}
+	currentTag := strings.TrimSuffix(strings.TrimPrefix(wantPrefix, enginepaths.ActionWorkPrefix), "-")
+	if _, hasBoot := osprocess.BootID(); hasBoot && (len(currentTag) != 8 || strings.Trim(currentTag, "0123456789abcdef") != "") {
+		t.Fatalf("NewActionWorkspace basename %q has non-discoverable boot tag %q", liveBase, currentTag)
+	}
 	marks := filepath.Join(state, sandboxmark.DirectoryName)
 	liveMark := filepath.Join(marks, osprocess.TagWithBoot("")+"42-0011")
-	ended := []string{
-		filepath.Join(filepath.Dir(live.Path()), enginepaths.ActionWorkPrefix+"00000000-1"),
-		filepath.Join(marks, "00000000-42-0011"),
+	priorBootTag := "00000000"
+	if currentTag == priorBootTag {
+		priorBootTag = "11111111"
 	}
-	for _, dir := range append(ended, liveMark) {
+	ended := []string{
+		filepath.Join(parent, enginepaths.ActionWorkPrefix+priorBootTag+"-"+liveSuffix),
+		filepath.Join(marks, priorBootTag+"-42-0011"),
+	}
+	kept := []string{
+		live.Path(),
+		liveMark,
+		filepath.Join(parent, enginepaths.ActionWorkPrefix+"unknown-1"),
+		filepath.Join(parent, enginepaths.ActionWorkPrefix+"legacy"),
+	}
+	for _, dir := range append(append([]string(nil), ended...), kept[1:]...) {
 		testutil.FailErr(t, "create "+dir, os.MkdirAll(dir, 0o700))
 		testutil.FailErr(t, "fill "+dir, os.WriteFile(filepath.Join(dir, "own"), nil, 0o400))
 	}
@@ -404,9 +425,9 @@ func TestEndedWorkIsRemovedAndThisBootsWorkStays(t *testing.T) {
 			t.Errorf("%s of an earlier boot remains: %v", dir, err)
 		}
 	}
-	for _, dir := range []string{live.Path(), liveMark} {
+	for _, dir := range kept {
 		if _, err := os.Stat(dir); err != nil {
-			t.Errorf("%s of this boot is gone: %v", dir, err)
+			t.Errorf("%s must remain: %v", dir, err)
 		}
 	}
 }
@@ -681,7 +702,9 @@ func startSessionWithSetsidMember(t *testing.T) (*exec.Cmd, string) {
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate test binary", err)
 	memberDir := t.TempDir()
-	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & sleep 60", strconv.Quote(self))
+	// exec keeps the sleep in the leader itself, so killing the leader alone
+	// leaves no unregistered member of its session behind.
+	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & exec sleep 60", strconv.Quote(self))
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 	cmd.Env = append(os.Environ(), reaperRoleEnv+"=setsid-member:"+memberDir)
 	return cmd, memberDir

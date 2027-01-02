@@ -120,7 +120,6 @@ func verifyPreviewBoundSubdirectory(
 		ExecutionID: "exec-preview-bind",
 		Store:       store,
 		Roots:       specs,
-		CWD:         cwd,
 	})
 	evidence := pythonadmission.NewMemoryEvidenceStore()
 	var (
@@ -287,7 +286,6 @@ func verifyPreviewDirectoryIndexDenialSettled(
 		ExecutionID: "exec-preview-idx-deny",
 		Store:       store,
 		Roots:       specs,
-		CWD:         filepath.ToSlash(docsDir),
 	})
 	evidence := pythonadmission.NewMemoryEvidenceStore()
 	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
@@ -351,7 +349,6 @@ func verifyPreviewDirectoryReplacement(
 		ExecutionID: "exec-preview-replace",
 		Store:       store,
 		Roots:       specs,
-		CWD:         filepath.ToSlash(docsDir),
 	})
 	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID: "exec-preview-replace",

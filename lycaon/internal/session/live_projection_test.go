@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -25,6 +26,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -75,6 +78,10 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		t.Fatalf("outboxed append must identify the live stream: %+v", appended.Message)
 	}
 
+	// Pause the outbox consumer before projecting live tokens so an empty
+	// event_outbox proves projection skipped outbox writes rather than racing drain.
+	testutil.FailErr(t, "pause outbox consumer", outbox.Close())
+
 	for i := 1; i <= 20; i++ {
 		testutil.FailErr(t, "project live", mgr.Runner.Transcript.Streams.Project(ctx, sess.ID, api.Message{
 			ID:      msgID,
@@ -104,8 +111,14 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 	var outboxRows int
 	testutil.FailErr(t, "count outbox", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox`).Scan(&outboxRows))
 	if outboxRows != 0 {
-		t.Fatalf("outbox rows after live projection = %d want 0", outboxRows)
+		t.Fatalf("outbox rows after live projection (consumer paused) = %d want 0", outboxRows)
 	}
+
+	// Resume outbox delivery before settling the message.
+	resumedOutbox := eventoutbox.New(sqlDB, hub)
+	resumedOutbox.Start(t.Context())
+	t.Cleanup(func() { _ = resumedOutbox.Close() })
+	st.SetEventOutbox(resumedOutbox, &events.Publisher{})
 
 	mgr.Runner.Transcript.Streams.Finish(ctx, sess.ID)
 	testutil.FailErr(t, "settle", mgr.Runner.Transcript.Update(ctx, sess.ID, msgID, api.Message{
@@ -115,9 +128,15 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 		Visibility: api.MessageVisibilityTranscript,
 	}))
 	waitOutboxEmpty(t, sqlDB)
-	settled := collectMessageOps(t, ch)
-	if settled[api.MessageChangePatch] < 1 {
-		t.Fatal("settle did not publish a durable patch")
+	var settledEvt api.MessageEvent
+	for settledEvt.Message.ID != msgID || settledEvt.Op != api.MessageChangePatch {
+		envelope := testutil.Receive(t, "settled patch", ch)
+		if envelope.Topic == api.EventTopicMessage {
+			testutil.FailErr(t, "decode settled patch", json.Unmarshal(envelope.Data, &settledEvt))
+		}
+	}
+	if settledEvt.Message.Visibility != api.MessageVisibilityTranscript || settledEvt.Message.Content != "token-body-20" || settledEvt.Message.Seq != 2 {
+		t.Fatalf("settled patch mismatch: %+v", settledEvt.Message)
 	}
 }
 
@@ -351,14 +370,19 @@ func redactMessageStorageFixture(_ context.Context, msg api.Message) (api.Messag
 // A phase the coordinator enters with its own tool call is taught on its next
 // model call, even while another kick waits for the next turn start.
 func TestPhaseGuidanceIsDeliveredOnTheNextModelCall(t *testing.T) {
-	st := storetest.New(t, "project-1")
-	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}},
+	}))
+	mgr := NewHost(st, Models{Client: rec, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	oartest.InstallCloseoutPolicy(t, mgr)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	const phaseGuidance = "claims phase fixture"
 	testutil.FailErr(t, "register phase fixture", engine.Register("kicks/coordinator-security-claims.md", phaseGuidance))
 	mgr.SetPromptEngine(engine)
-	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project-1")
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	testdbseed.BindSessionWorkspace(t, st.DB(), sess.ID, t.TempDir())
 	kicks := mgr.Coordinator.Runtime.Kicks()
 	staged := anchor.InformRender(anchor.ComposeDone)
 	kicks.QueueDeferred(sess.ID, staged)
@@ -367,20 +391,43 @@ func TestPhaseGuidanceIsDeliveredOnTheNextModelCall(t *testing.T) {
 	}
 	kicks.QueueDeferredLatest(sess.ID, anchor.PhaseEntered.String(), "coordinator-security-claims")
 
-	msgs, err := mgr.Coordinator.Guidance.TakePhase(t.Context(), sess.ID)
-	testutil.FailErr(t, "take phase guidance", err)
-	if len(msgs) != 1 || msgs[0].Content != phaseGuidance || msgs[0].Visibility != api.MessageVisibilityInternal {
-		t.Fatalf("delivered = %+v, want the claims phase guidance", msgs)
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "continue")
+	testutil.FailErr(t, "run prompt with queued phase guidance", err)
+
+	req := rec.LastRequest()
+	foundInRequest := false
+	for _, m := range req.Messages {
+		if strings.Contains(m.Content, phaseGuidance) {
+			foundInRequest = true
+			break
+		}
 	}
-	stored, err := st.Transcript.GetMessage(t.Context(), sess.ID, msgs[0].ID)
-	testutil.FailErr(t, "read delivered guidance", err)
-	if stored.Content != msgs[0].Content {
-		t.Fatal("phase guidance was not persisted")
+	if !foundInRequest {
+		t.Fatalf("next model request did not contain phase guidance %q: %+v", phaseGuidance, req.Messages)
+	}
+
+	storedMsgs, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read persisted transcript", err)
+	foundPersisted := false
+	for _, m := range storedMsgs {
+		if m.Content == phaseGuidance && m.Visibility == api.MessageVisibilityInternal {
+			foundPersisted = true
+			break
+		}
+	}
+	if !foundPersisted {
+		t.Fatalf("phase guidance was not persisted as internal transcript message: %+v", storedMsgs)
 	}
 	if again, err := mgr.Coordinator.Guidance.TakePhase(t.Context(), sess.ID); err != nil || len(again) != 0 {
 		t.Fatalf("second take = %+v %v, want the guidance delivered once", again, err)
 	}
-	if got, ok := kicks.PeekPendingKickID(sess.ID); !ok || got != staged {
-		t.Fatalf("the kick staged for the turn start = %q %v", got, ok)
+	openings := 0
+	for _, m := range storedMsgs {
+		if m.HostSignalID == anchor.ComposeDone.String() && m.Content != phaseGuidance {
+			openings++
+		}
+	}
+	if got, ok := kicks.PeekPendingKickID(sess.ID); ok || openings != 1 {
+		t.Fatalf("the kick staged for the turn start was delivered %d times, still pending %q: %+v", openings, got, storedMsgs)
 	}
 }

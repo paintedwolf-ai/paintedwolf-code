@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"maps"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -186,11 +187,31 @@ func TestSetupPipelineBatchBranches(t *testing.T) {
 	if state.stageUnits["research"] != seededUnits[0].ID {
 		t.Fatalf("stage units = %v", state.stageUnits)
 	}
+	if len(state.stageUnits) != len(stages) {
+		t.Fatalf("recovered batch created extra units: %v", state.stageUnits)
+	}
 
 	state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}
 	_, err = orch.ensurePipelineBatch(ctx, RunRequest{}, "", "sess-dep", projectDir, allStages, state)
 	if err == nil {
 		t.Fatal("expected unit count mismatch error for existing batch")
+	}
+
+	// Found by its session alone, the same batch keeps its unit and gains the missing ones once.
+	var units map[string]string
+	for range 2 {
+		state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}
+		batchID, err = orch.ensurePipelineBatch(ctx, RunRequest{
+			Input: map[string]any{"project_id": testdbseed.DefaultProjectID, "project_dir": projectDir},
+		}, "", "sess-dep", projectDir, allStages, state)
+		testutil.FailErr(t, "recover the batch by session", err)
+		if batchID != seeded.ID || state.stageUnits["research"] != seededUnits[0].ID || len(state.stageUnits) != len(allStages) {
+			t.Fatalf("recovered batch = %q units = %v, want %q with the seeded unit and %d stages", batchID, state.stageUnits, seeded.ID, len(allStages))
+		}
+		if units != nil && !maps.Equal(units, state.stageUnits) {
+			t.Fatalf("units changed between recoveries: %v, then %v", units, state.stageUnits)
+		}
+		units = state.stageUnits
 	}
 
 	state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}

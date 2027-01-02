@@ -8,7 +8,6 @@ import {
   apiJson,
   apiPostPrompt,
   bootstrapChatSession,
-  e2eTempDir,
   projectE2e as test,
   expectShellReady,
   liveChatStage,
@@ -159,9 +158,17 @@ test.describe.serial("portable command desktop smoke", () => {
     const sessionId = await settledChatSessionId(page);
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
 
-    const gateDir = e2eTempDir(request, "portable-cmd-gate");
-    const readyFile = path.join(gateDir, "ready");
-    const releaseFile = path.join(gateDir, "release");
+    const projectRoot = project.roots[0]!.path;
+    const gateRelDir = "portable-cmd-gate";
+    const gateDir = path.join(projectRoot, gateRelDir);
+    fs.mkdirSync(gateDir, { recursive: true });
+    const readyRel = `${gateRelDir}/ready`;
+    const releaseRel = `${gateRelDir}/release`;
+    const readyFile = path.join(projectRoot, readyRel);
+    const releaseFile = path.join(projectRoot, releaseRel);
+    const driver = manualHarnessTools(request, sessionId);
+    let callId: string | undefined;
+    let commandSettled = false;
 
     try {
       const prompt = await apiPostPrompt(request, sessionId, {
@@ -169,15 +176,14 @@ test.describe.serial("portable command desktop smoke", () => {
       });
       expect(prompt.ok(), await prompt.text()).toBe(true);
 
-      const driver = manualHarnessTools(request, sessionId);
       const commandText = [
         "printf 'alpha\\nbeta\\n' | grep alpha",
-        `printf 'ready\\n' > ${shellWord(readyFile)}`,
-        `while [ ! -f ${shellWord(releaseFile)} ]; do sleep 0.05; done`,
+        `printf 'ready\\n' > ${shellWord(readyRel)}`,
+        `while [ ! -f ${shellWord(releaseRel)} ]; do sleep 0.05; done`,
         "ls",
         "printf 'm10-desktop-settled\\n'",
       ].join(" && ");
-      const callId = await driver.invoke("command", { command: commandText });
+      callId = await driver.invoke("command", { command: commandText });
 
       // Wait deterministically until the command has started and reached the in-progress gate.
       await expect.poll(() => fs.existsSync(readyFile), { timeout: 30_000 }).toBe(true);
@@ -214,6 +220,7 @@ test.describe.serial("portable command desktop smoke", () => {
       // Release the held command now that the in-progress receipt and unsettled document were observed.
       fs.writeFileSync(releaseFile, "go\n");
       const toolOutput = await driver.completed(callId);
+      commandSettled = true;
       expect(toolOutput).toContain("alpha");
 
       const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
@@ -373,10 +380,18 @@ test.describe.serial("portable command desktop smoke", () => {
           // Gate dir already cleaned up.
         }
       }
+      if (callId && !commandSettled) {
+        await driver.completed(callId).catch(() => undefined);
+      }
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Done." }).catch(() => undefined);
-      const pending = await apiJson<PendingTurn>(request, "GET", "/harness/llm/pending").catch(() => undefined);
+      const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?session_id=${sessionId}`).catch(() => undefined);
       if (pending?.pending) {
         await apiJson(request, "POST", "/harness/llm/respond", { id: pending.id, content: "Done." }).catch(() => undefined);
+      }
+      try {
+        fs.rmSync(gateDir, { recursive: true, force: true });
+      } catch {
+        // Project dir already cleaned up.
       }
     }
   });

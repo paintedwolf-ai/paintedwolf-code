@@ -2,12 +2,8 @@ package profiles
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -63,25 +59,7 @@ func parseCommandEffectClasses(names []string) (toolcontract.CommandEffects, err
 	return toolcontract.NewCommandEffects(classes...)
 }
 
-func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegistry, error) {
-	if base == nil || strings.TrimSpace(projectDir) == "" {
-		return base, nil
-	}
-	path := filepath.Join(projectDir, settingsoverlay.DirName(), "postures.yaml")
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return base, nil
-		}
-		return nil, err
-	}
-	if info.IsDir() {
-		return base, nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+func mergePostureOverlayBytes(base *PostureRegistry, data []byte) (*PostureRegistry, error) {
 	decoded, err := sessionposture.DecodeCatalog(data, "project postures")
 	if err != nil {
 		return nil, err
@@ -112,28 +90,6 @@ func mergePostureOverlay(base *PostureRegistry, projectDir string) (*PostureRegi
 		out.entries[posture] = cur
 	}
 	return out, nil
-}
-
-// MergePostureOverlays applies posture files in root order.
-func MergePostureOverlays(base *PostureRegistry, projectDirs []string) (*PostureRegistry, error) {
-	merged := base
-	seen := map[string]struct{}{}
-	for _, projectDir := range projectDirs {
-		projectDir = strings.TrimSpace(projectDir)
-		if projectDir == "" {
-			continue
-		}
-		if _, exists := seen[projectDir]; exists {
-			continue
-		}
-		seen[projectDir] = struct{}{}
-		var err error
-		merged, err = mergePostureOverlay(merged, projectDir)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return merged, nil
 }
 
 // RulesPaths returns bundled rule file paths for a posture.

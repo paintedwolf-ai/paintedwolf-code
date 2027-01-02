@@ -15,6 +15,10 @@ type GitHelperMatch struct {
 	Verified bool `json:"verified"`
 }
 
+// ErrorCodeNotFound reports that the requested program does not exist on the
+// host or on the request's PATH.
+const ErrorCodeNotFound = "not_found"
+
 // Event is one report on a call channel.
 type Event struct {
 	Started   int             `json:"started,omitempty"`
@@ -22,6 +26,7 @@ type Event struct {
 	Code      int             `json:"code,omitempty"`
 	Signal    int             `json:"signal,omitempty"`
 	Error     string          `json:"error,omitempty"`
+	ErrorCode string          `json:"error_code,omitempty"`
 	Peer      *PeerMatch      `json:"peer,omitempty"`
 	GitHelper *GitHelperMatch `json:"git_helper,omitempty"`
 }

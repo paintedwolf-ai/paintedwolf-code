@@ -12,6 +12,18 @@ type SearchHistoryStore = {
   recentActions: string[];
 };
 
+function isRecentSearchQuery(entry: unknown): entry is RecentSearchQuery {
+  if (entry == null || typeof entry !== "object") return false;
+  const candidate = entry as Record<string, unknown>;
+  return (
+    typeof candidate.query === "string" &&
+    candidate.query.trim().length > 0 &&
+    (candidate.originProjectId === null ||
+      typeof candidate.originProjectId === "string") &&
+    typeof candidate.ranAt === "string"
+  );
+}
+
 function readStore(): SearchHistoryStore {
   if (typeof localStorage === "undefined") {
     return { recent: [], recentActions: [] };
@@ -19,11 +31,18 @@ function readStore(): SearchHistoryStore {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { recent: [], recentActions: [] };
-    const parsed = JSON.parse(raw) as Partial<SearchHistoryStore>;
+    const parsed = JSON.parse(raw) as Partial<SearchHistoryStore> | null;
+    if (!parsed || typeof parsed !== "object") {
+      return { recent: [], recentActions: [] };
+    }
     return {
-      recent: Array.isArray(parsed.recent) ? parsed.recent : [],
+      recent: Array.isArray(parsed.recent)
+        ? parsed.recent.filter(isRecentSearchQuery)
+        : [],
       recentActions: Array.isArray(parsed.recentActions)
-        ? parsed.recentActions.filter((id): id is string => typeof id === "string")
+        ? parsed.recentActions.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          )
         : [],
     };
   } catch {
@@ -33,7 +52,11 @@ function readStore(): SearchHistoryStore {
 
 function writeStore(store: SearchHistoryStore): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota or persistence errors so search results and actions keep working.
+  }
 }
 
 export function listRecentQueries(): RecentSearchQuery[] {

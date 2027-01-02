@@ -85,7 +85,7 @@ func TestCitationResolutionCallers(t *testing.T) {
 			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
 			invariantstest.Expect(t, result, tc.want, 1)
 			if name == "seeded violation Resolve" {
-				invariantstest.ExpectSite(t, result.Violations, "internal/unregistered/surface.go", 5, "internal/unregistered/surface.go")
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/unregistered/surface.go", 5, 20, invariants.ID{Call: "check", Finding: "violation", Key: "internal/unregistered/surface.go"})
 			}
 		})
 	}

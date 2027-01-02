@@ -77,7 +77,7 @@ func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Proje
 		return
 	}
 	w.watchBindingMu.Lock()
-	if w.suspendedWatches[p.ID] > 0 {
+	if w.watchBlockedLocked(p.ID) {
 		w.watchBindingMu.Unlock()
 		return
 	}
@@ -282,6 +282,10 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	}
 
 	// Reopening the stopped project while still degraded must emit its first notice cleanly.
+	_, epoch, parkCount := server.Watch.admitWatchStart(proj.ID, true)
+	if result, _, _ := server.Watch.confirmWatchStart(proj.ID, epoch, parkCount, true); result != watchStartAdmitted {
+		t.Fatalf("reopen admission = %v", result)
+	}
 	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after project reopen, want 3", got)
@@ -420,9 +424,18 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 }
 
 // Bind first so the separate uncovered-root resync cannot mask a coverage transition.
-func bindCoverageFixture(t *testing.T, w *Watch, p *project.Project) {
+// bindCoverageFixture returns how many events the sink holds once the rescan
+// that opens the watch has arrived. Later events report coverage.
+func bindCoverageFixture(t *testing.T, w *Watch, p *project.Project, sink *recordingSourceSink) int {
 	t.Helper()
+	roots := make([]string, 0, len(p.Roots))
+	for _, root := range p.Roots {
+		roots = append(roots, root.Path)
+	}
+	controlWatchStreams(t, roots...)
 	testutil.FailErr(t, "bind coverage fixture", w.RebindProjectWatch(t.Context(), p))
+	settleWatchOpening(t, w, roots...)
+	return len(sink.snapshot())
 }
 
 func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T) {
@@ -502,7 +515,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 				setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true})
 			}
 
-			bindCoverageFixture(t, server.Watch, targetProj)
+			opened := bindCoverageFixture(t, server.Watch, targetProj, sink)
 			t.Cleanup(func() {
 				testutil.FailErr(t, "stop watch", server.Watch.StopProjectWatch(context.Background(), proj.ID))
 			})
@@ -527,7 +540,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 				t.Fatal("watch returned without entering CatalogSnapshot")
 			}
 
-			if got := len(sink.snapshot()); got != wantBeforeRelease {
+			if got := len(sink.snapshot()) - opened; got != wantBeforeRelease {
 				t.Fatalf("got %d pre-seed events, want %d", got, wantBeforeRelease)
 			}
 
@@ -561,7 +574,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 
 			restore()
 			needsSeed.Store(false)
-			bindCoverageFixture(t, server.Watch, targetProj)
+			reopened := bindCoverageFixture(t, server.Watch, targetProj, sink)
 			if tc.partialDetach {
 				server.Watch.ensureWorkspaceWatch(t.Context(), targetProj)
 			} else {
@@ -569,8 +582,8 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			}
 			testutil.FailErr(t, "drain reattached watch", server.Watch.Wait(t.Context()))
 			events := sink.snapshot()
-			if len(events) != beforeRelease+1 {
-				t.Fatalf("reattached/resumed degraded root emitted %d total events, want %d", len(events), beforeRelease+1)
+			if got := len(events) - reopened; got != 1 {
+				t.Fatalf("reattached/resumed degraded root emitted %d events, want 1", got)
 			}
 			last := events[len(events)-1]
 			if last.ProjectID != proj.ID || last.WorkspaceID != targetProj.WorkspaceID() || !last.Resync {
@@ -636,9 +649,9 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
-	bindCoverageFixture(t, server.Watch, proj)
+	opened := bindCoverageFixture(t, server.Watch, proj, sink)
 	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
-	if got := len(sink.snapshot()); got != 1 {
+	if got := len(sink.snapshot()) - opened; got != 1 {
 		t.Fatalf("got %d events, want 1", got)
 	}
 
@@ -651,7 +664,7 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 	if got := reseeds.Load(); got != 1 {
 		t.Fatalf("got %d reseeds on reopen, want 1", got)
 	}
-	events := sink.snapshot()
+	events := sink.snapshot()[opened:]
 	if len(events) != 2 {
 		t.Fatalf("expected degradation and recovery, got %+v", events)
 	}

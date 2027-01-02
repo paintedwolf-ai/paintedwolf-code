@@ -172,21 +172,15 @@ func compileActionMapping(raw actionMappingYAML) (actionMapping, error) {
 	mapping := actionMapping{actionMappingYAML: raw}
 	var err error
 	if raw.ApprovalSubjectRegex != "" {
-		if err := requireAnchoredIdentityRegex("approval_subject_re", raw.ApprovalSubjectRegex); err != nil {
-			return actionMapping{}, fmt.Errorf("%s %w", raw.ID, err)
-		}
-		mapping.subjectRE, err = regexp.Compile(raw.ApprovalSubjectRegex)
+		mapping.subjectRE, err = compileIdentityRegex("approval_subject_re", raw.ApprovalSubjectRegex)
 		if err != nil {
-			return actionMapping{}, fmt.Errorf("%s approval_subject_re: %w", raw.ID, err)
+			return actionMapping{}, fmt.Errorf("%s %w", raw.ID, err)
 		}
 	}
 	if raw.ToolRegex != "" {
-		if err := requireAnchoredIdentityRegex("tool_re", raw.ToolRegex); err != nil {
-			return actionMapping{}, fmt.Errorf("%s %w", raw.ID, err)
-		}
-		mapping.toolRE, err = regexp.Compile(raw.ToolRegex)
+		mapping.toolRE, err = compileIdentityRegex("tool_re", raw.ToolRegex)
 		if err != nil {
-			return actionMapping{}, fmt.Errorf("%s tool_re: %w", raw.ID, err)
+			return actionMapping{}, fmt.Errorf("%s %w", raw.ID, err)
 		}
 	}
 	for field, values := range map[string][]string{
@@ -214,13 +208,17 @@ func compileActionMapping(raw actionMappingYAML) (actionMapping, error) {
 	return mapping, nil
 }
 
-func requireAnchoredIdentityRegex(field, expression string) error {
-	normalized := strings.TrimSpace(expression)
-	normalized = strings.TrimPrefix(normalized, "(?i)")
+// compileIdentityRegex matches the complete registry identity. The anchors an author writes bind
+// only one side of an alternation each, so `^archive|export$` would also match `archive_other`.
+func compileIdentityRegex(field, expression string) (*regexp.Regexp, error) {
+	normalized := strings.TrimPrefix(strings.TrimSpace(expression), "(?i)")
 	if !strings.HasPrefix(normalized, "^") || !strings.HasSuffix(normalized, "$") {
-		return fmt.Errorf("%s must anchor the complete registry identity", field)
+		return nil, fmt.Errorf("%s must anchor the complete registry identity", field)
 	}
-	return nil
+	if _, err := regexp.Compile(expression); err != nil {
+		return nil, fmt.Errorf("%s: %w", field, err)
+	}
+	return regexp.MustCompile("^(?:" + expression + ")$"), nil
 }
 
 // Resolve returns the union of every matching mapping. Mapping order cannot

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import verification_cancel as cancel
+from verification_lifecycle import cancel
 import verification_lifecycle.custody as custody
 from verification_state import read_state
 from verification_tests import support
@@ -50,7 +50,11 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(cancel.parse(["--reason=stuck", "--force", TICKET]), (TICKET, "stuck", True))
 
     def test_unknown_options_and_extra_tickets_are_refused(self):
-        for arguments in ([TICKET, "--reason", "why", "--all"], [TICKET, "other", "--reason", "why"]):
+        for arguments in ([TICKET, "--reason", "why", "--all"], [TICKET, "other", "--reason", "why"],
+                          [TICKET, "--reason", "why", "--force=false"],
+                          [TICKET, "--reason", "why", "--force=true"],
+                          [TICKET, "--reason", "   "],
+                          [TICKET, "--reason=\t \n"]):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 cancel.parse(arguments)
 

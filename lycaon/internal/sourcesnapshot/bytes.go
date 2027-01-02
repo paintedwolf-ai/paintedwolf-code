@@ -215,13 +215,17 @@ func (s *Store) IsCurrent(ctx context.Context, id string) (bool, error) {
 	}
 	defer rootRelease()
 	admitted := 0
+	admittedByRoot := make(map[string]map[string]struct{}, len(snapshot.Roots))
 	for _, root := range snapshot.Roots {
-		if _, err := admittedFiles(ctx, root, s.scopeFor(ctx, Request{}, root), func(fileRef) error {
+		paths := make(map[string]struct{})
+		if _, err := admittedFiles(ctx, root, s.scopeFor(ctx, Request{}, root), func(ref fileRef) error {
+			paths[ref.Path] = struct{}{}
 			admitted++
 			return nil
 		}); err != nil {
 			return false, err
 		}
+		admittedByRoot[root.Path] = paths
 	}
 	if admitted != snapshot.FileCount {
 		return false, nil
@@ -243,6 +247,10 @@ func (s *Store) IsCurrent(ctx context.Context, id string) (bool, error) {
 	}
 	current := true
 	err = s.forEachViewEntry(ctx, view, func(entry Entry) error {
+		if _, ok := admittedByRoot[entry.RootPath][entry.Path]; !ok {
+			current = false
+			return errStop
+		}
 		abs := absPath(entry.RootPath, entry.Path)
 		info, err := os.Lstat(abs)
 		if err != nil {

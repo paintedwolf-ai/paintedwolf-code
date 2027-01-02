@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // admit records a job's start and then places it in the table, so no reader can
@@ -30,9 +32,22 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 	if err != nil {
 		return err
 	}
-	if err := r.jobs.place(proc, workDir, capacity); err != nil {
+	// A host program is already starting. Publish it in both indexes together.
+	// Pipeline and terminal launches still wait for a child before indexing.
+	var event api.ProjectBackgroundEvent
+	var publish bool
+	r.jobs.mu.Lock()
+	err = r.jobs.placeLocked(proc, workDir, capacity)
+	if err == nil && proc.kind == processKindProgram {
+		event, publish = r.jobs.indexProjectProcessLocked(proc)
+	}
+	r.jobs.mu.Unlock()
+	if err != nil {
 		r.Output.recordEnd(ctx, proc, processruns.Unavailable(startFailureReason("", err)))
 		return err
+	}
+	if publish && r.Output.publishProject != nil {
+		r.Output.publishProject(context.WithoutCancel(ctx), event)
 	}
 	return nil
 }
@@ -42,17 +57,32 @@ func (r *processTable) refusalLocked(proc *Process, workDir string, capacity fun
 	if r.closed || r.drains[proc.SessionID] != nil {
 		return ErrRegistryClosed
 	}
-	if _, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
-		return ErrTeardownInProgress
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
+		return r.teardownErrorLocked(proc.ProjectID, reason)
 	}
 	r.pruneCompletedLocked(proc.SessionID)
 	return capacity()
+}
+
+// teardownErrorLocked words the refusal checkAdmissionLocked gave.
+func (r *processTable) teardownErrorLocked(projectID string, reason TerminationReason) error {
+	if projectID != "" && r.fencedProjects[projectID] > 0 {
+		return fmt.Errorf("%w: the project is being deleted", ErrTeardownInProgress)
+	}
+	if reason == TerminationRootDetached {
+		return fmt.Errorf("%w: the folder is being removed", ErrTeardownInProgress)
+	}
+	return ErrTeardownInProgress
 }
 
 // place makes an admitted job visible to its session.
 func (r *processTable) place(proc *Process, workDir string, capacity func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.placeLocked(proc, workDir, capacity)
+}
+
+func (r *processTable) placeLocked(proc *Process, workDir string, capacity func() error) error {
 	if err := r.refusalLocked(proc, workDir, capacity); err != nil {
 		return err
 	}
@@ -113,8 +143,11 @@ type jobExit struct {
 }
 
 // settle takes over once a job's writers have ended. It releases the last
-// output, records the end and then, in one step, lets every reader find the job
-// ended. The caller announces the end after.
+// output, attempts to persist the end record (falling back to the store's
+// in-memory owed queue for live visibility and retry on storage refusal; a
+// host restart before retry commits leaves the row unended until RecoverLost
+// marks it lost with end_unknown), and then, in one step, lets every reader
+// find the job ended. The caller announces the end after.
 func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Lock()
 	if proc.settling {

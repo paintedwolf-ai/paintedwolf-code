@@ -10,7 +10,6 @@ import { type ProjectSessionsStore } from "../../store/project-sessions-store.ts
 import { type createProjectsStore } from "../../store/projects-store.ts";
 import { type createRecentsStore } from "../../store/recents-store.ts";
 import { type createShellStore } from "../../store/shell-store.ts";
-import { type PeerViewSwitcherHandle } from "./PeerViewSwitcher.tsx";
 import { type RecentChatSwitcherHandle } from "./RecentChatSwitcher.tsx";
 import { type Nav } from "./shell-navigation-state.ts";
 import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
@@ -58,7 +57,6 @@ export type ShellScope = {
   launcherOpen: () => boolean;
   setLauncherOpen: (open: boolean) => void;
   recentSwitcher: () => RecentChatSwitcherHandle | undefined;
-  peerViewSwitcher: () => PeerViewSwitcherHandle | undefined;
 };
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;

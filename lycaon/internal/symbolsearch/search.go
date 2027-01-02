@@ -362,7 +362,7 @@ func symbolMatchLess(a, b Match) bool {
 }
 
 func symbolSignature(content string, line int) string {
-	return runeclamp.ClampBytes(projectsource.DeclarationLine(content, line), 512)
+	return runeclamp.FitBytes(projectsource.DeclarationLine(content, line), 512)
 }
 
 // tryIndexedDeclarations serves verified declarations from the persistent
@@ -457,6 +457,39 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, false, err
+	}
+
+	// Match live discovery's abbreviation-pass rule (progress.go): once an exact
+	// match exists or non-hump matches already fill the page, abbreviations from
+	// files that had no non-hump match are excluded so results never depend on
+	// whether the index is warm.
+	type fileKey struct {
+		rootID string
+		path   string
+	}
+	nonHumpFiles := make(map[fileKey]bool)
+	betterThanPrefix := 0
+	betterThanHump := 0
+	for _, c := range candidates {
+		if c.match.tier < symbolTierPrefix {
+			betterThanPrefix++
+		}
+		if c.match.tier < symbolTierHump {
+			betterThanHump++
+		}
+		if c.match.tier != symbolTierHump {
+			nonHumpFiles[fileKey{rootID: c.match.RootID, path: c.match.Path}] = true
+		}
+	}
+	if betterThanPrefix > 0 || betterThanHump >= limit {
+		filtered := candidates[:0]
+		for _, c := range candidates {
+			if c.match.tier == symbolTierHump && !nonHumpFiles[fileKey{rootID: c.match.RootID, path: c.match.Path}] {
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		candidates = filtered
 	}
 
 	sort.SliceStable(candidates, func(i, j int) bool { return symbolMatchLess(candidates[i].match, candidates[j].match) })

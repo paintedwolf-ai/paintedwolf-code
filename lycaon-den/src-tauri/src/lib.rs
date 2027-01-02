@@ -176,10 +176,8 @@ pub fn run() {
             windows::item_windows::native_drag::ipc_ready_file_tab_transfer,
             #[cfg(target_os = "linux")]
             windows::item_windows::native_drag::ipc_abandon_file_tab_transfer,
-            #[cfg(target_os = "linux")]
-            windows::item_windows::native_drag::ipc_commit_file_tab_transfer,
-            #[cfg(target_os = "linux")]
-            windows::item_windows::native_drag::ipc_return_file_tab_transfer,
+            windows::item_windows::drag::ipc_commit_file_tab_transfer,
+            windows::item_windows::drag::ipc_return_file_tab_transfer,
             windows::item_windows::ipc_list_item_window_views,
             windows::item_windows::presentation::ipc_list_workspace_view_presentations,
             windows::item_windows::presentation::ipc_set_workspace_view_contexts,
@@ -284,4 +282,10 @@ pub fn run() {
 pub fn run_update_helper(id: &str, installation: &str) -> Result<(), String> {
     update_service::initialize_helper(installation)?;
     update_service::transaction::run_helper(id).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn verify_macos_quit_dialog_on_main_thread() {
+    app_exit::verify_macos_quit_dialog_on_main_thread();
 }

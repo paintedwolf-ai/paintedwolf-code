@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -124,88 +123,88 @@ func populateScanArtifactRecord(roots CitationRoots, rec *Record, content string
 	}
 	body := captureRecordBody(rec, content)
 	for _, p := range scanPathsFromArtifactJSON(body) {
-		addRecordPath(roots, rec, p, FidelityStructured)
+		named := roots
+		if p.rootID != "" {
+			named.ActiveRootID = p.rootID
+		}
+		addRecordPath(named, rec, p.path, FidelityStructured)
 	}
 }
 
+// scanPath is a flagged file and the project folder its scan row names.
+// An empty rootID means the row names no folder.
+type scanPath struct{ rootID, path string }
+
 // scanPathsFromArtifactJSON walks the real scan tool wire shapes (ScanQueryResponse,
-// ScanPackToolResult, CodeScan, ListScansResponse) and returns repo-relative finding paths.
-func scanPathsFromArtifactJSON(body string) []string {
+// ScanPackToolResult, CodeScan, ListScansResponse) and returns the flagged files.
+func scanPathsFromArtifactJSON(body string) []scanPath {
 	obj, ok := jsonToolPayload(body)
 	if !ok {
 		return scanJSONFilePaths(body)
 	}
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(raw string) {
-		p := NormalizeLedgerPath(raw)
-		if p == "" || sandbox.HasParentTraversal(p) {
-			return
-		}
-		if _, dup := seen[p]; dup {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	collectScanArtifactPaths(obj, add)
-	return out
+	var out scanPathSet
+	collectScanArtifactPaths(obj, "", out.add)
+	return out.paths
 }
 
-func collectScanArtifactPaths(obj map[string]any, add func(string)) {
+type scanPathSet struct {
+	seen  map[scanPath]struct{}
+	paths []scanPath
+}
+
+func (s *scanPathSet) add(rootID, raw string) {
+	p := scanPath{rootID: rootID, path: NormalizeLedgerPath(raw)}
+	if p.path == "" || sandbox.HasParentTraversal(p.path) {
+		return
+	}
+	if _, dup := s.seen[p]; dup {
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[scanPath]struct{}{}
+	}
+	s.seen[p] = struct{}{}
+	s.paths = append(s.paths, p)
+}
+
+// scanRowRoot is the folder a row names, or the folder of the result around it.
+func scanRowRoot(row map[string]any, enclosing string) string {
+	if id, _ := row["root_id"].(string); strings.TrimSpace(id) != "" {
+		return strings.TrimSpace(id)
+	}
+	return enclosing
+}
+
+func collectScanArtifactPaths(obj map[string]any, enclosing string, add func(rootID, path string)) {
 	if obj == nil {
 		return
 	}
-	collectScanGuidancePaths(obj["guidance"], add)
-	collectScanGuidancePaths(obj["guidance_preview"], add)
-	collectScanFindingPaths(obj["findings"], add)
-	collectScanFindingPaths(obj["new_findings"], add)
-	collectScanFindingPaths(obj["resolved_findings"], add)
-	collectScanFindingPaths(obj["persisted_findings"], add)
-	collectScanFindingPaths(obj["new_findings_sample"], add)
-	collectScanGroupPaths(obj["groups"], add)
+	rootID := scanRowRoot(obj, enclosing)
+	collectScanGuidancePaths(obj["guidance"], rootID, add)
+	collectScanGuidancePaths(obj["guidance_preview"], rootID, add)
+	collectScanFindingPaths(obj["findings"], rootID, add)
+	collectScanFindingPaths(obj["new_findings"], rootID, add)
+	collectScanFindingPaths(obj["resolved_findings"], rootID, add)
+	collectScanFindingPaths(obj["persisted_findings"], rootID, add)
+	collectScanFindingPaths(obj["new_findings_sample"], rootID, add)
+	collectScanFindingPaths(obj["groups"], rootID, add)
 	if perScan, ok := obj["per_scan"].([]any); ok {
 		for _, row := range perScan {
 			if m, ok := row.(map[string]any); ok {
-				collectScanGuidancePaths(m["guidance_preview"], add)
+				collectScanGuidancePaths(m["guidance_preview"], scanRowRoot(m, rootID), add)
 			}
 		}
 	}
 	if scans, ok := obj["scans"].([]any); ok {
 		for _, row := range scans {
 			if m, ok := row.(map[string]any); ok {
-				collectScanArtifactPaths(m, add)
+				collectScanArtifactPaths(m, rootID, add)
 			}
 		}
 	}
 }
 
-func collectScanGroupPaths(raw any, add func(string)) {
-	if raw == nil {
-		return
-	}
-	bytes, err := json.Marshal(raw)
-	if err != nil {
-		return
-	}
-	var groups []struct {
-		Locations []struct {
-			URI string `json:"uri"`
-		} `json:"locations"`
-	}
-	if err := json.Unmarshal(bytes, &groups); err != nil {
-		return
-	}
-	for _, g := range groups {
-		for _, loc := range g.Locations {
-			if loc.URI != "" {
-				add(loc.URI)
-			}
-		}
-	}
-}
-
-func collectScanGuidancePaths(raw any, add func(string)) {
+func collectScanGuidancePaths(raw any, enclosing string, add func(rootID, path string)) {
 	arr, ok := raw.([]any)
 	if !ok {
 		return
@@ -216,12 +215,12 @@ func collectScanGuidancePaths(raw any, add func(string)) {
 			continue
 		}
 		if f, ok := m["file"].(string); ok {
-			add(f)
+			add(scanRowRoot(m, enclosing), f)
 		}
 	}
 }
 
-func collectScanFindingPaths(raw any, add func(string)) {
+func collectScanFindingPaths(raw any, enclosing string, add func(rootID, path string)) {
 	arr, ok := raw.([]any)
 	if !ok {
 		return
@@ -241,36 +240,20 @@ func collectScanFindingPaths(raw any, add func(string)) {
 				continue
 			}
 			if uri, ok := lm["uri"].(string); ok {
-				add(uri)
+				add(scanRowRoot(m, enclosing), uri)
 			}
 		}
 	}
 }
 
-func scanJSONFilePaths(body string) []string {
-	var out []string
-	seen := map[string]struct{}{}
-	add := func(raw string) {
-		p := NormalizeLedgerPath(raw)
-		if p == "" || sandbox.HasParentTraversal(p) {
-			return
+func scanJSONFilePaths(body string) []scanPath {
+	var out scanPathSet
+	for _, re := range []*regexp.Regexp{scanFindingFileRE, scanFindingURIRE, gitJSONPathRE} {
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			out.add("", m[1])
 		}
-		if _, dup := seen[p]; dup {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
 	}
-	for _, m := range scanFindingFileRE.FindAllStringSubmatch(body, -1) {
-		add(m[1])
-	}
-	for _, m := range scanFindingURIRE.FindAllStringSubmatch(body, -1) {
-		add(m[1])
-	}
-	for _, m := range gitJSONPathRE.FindAllStringSubmatch(body, -1) {
-		add(m[1])
-	}
-	return out
+	return out.paths
 }
 
 func grepMatchPaths(content string) []string {

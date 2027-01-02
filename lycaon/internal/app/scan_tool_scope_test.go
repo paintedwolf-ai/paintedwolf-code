@@ -311,8 +311,34 @@ func TestScanToolsEnforceSharedCallerScope(t *testing.T) {
 	testutil.FailErr(t, "scan_summary scan-pruned", err)
 	var prunedRec api.CodeScan
 	testutil.FailErr(t, "unmarshal pruned summary", json.Unmarshal([]byte(prunedRaw), &prunedRec))
-	if prunedRec.FindingsStored != 2 && prunedRec.FindingsCount != 2 {
-		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%d", prunedRec.FindingsCount, prunedRec.FindingsStored)
+	if (prunedRec.FindingsStored == nil || *prunedRec.FindingsStored != 2) && prunedRec.FindingsCount != 2 {
+		t.Fatalf("unrestricted pruned scan lost stored totals: count=%d stored=%v", prunedRec.FindingsCount, prunedRec.FindingsStored)
+	}
+
+	// 7. scan_list exposes only caller-visible scans with narrowed counts and omits hidden/foreign scans and guidance.
+	listRaw, err := callTool("scan_list", map[string]any{"limit": 10})
+	testutil.FailErr(t, "scan_list", err)
+	for _, secret := range []string{"scan-b", "scan-foreign", "recovery/leak.go", "hidden recovery advice", "other/secret.go", "hidden folder-b advice"} {
+		if strings.Contains(listRaw, secret) {
+			t.Fatalf("scan_list leaked %q: %s", secret, listRaw)
+		}
+	}
+	var listed scantoolapi.ListScansResponse
+	testutil.FailErr(t, "unmarshal scan_list", json.Unmarshal([]byte(listRaw), &listed))
+	if listed.Count != 2 || len(listed.Scans) != 2 {
+		t.Fatalf("scan_list count=%d len=%d, want 2 (scan-a and scan-pruned): %+v", listed.Count, len(listed.Scans), listed.Scans)
+	}
+	byID := make(map[string]api.CodeScan, len(listed.Scans))
+	for _, sc := range listed.Scans {
+		byID[sc.ID] = sc
+	}
+	listA, okA := byID["scan-a"]
+	if !okA || listA.FindingsCount != 1 || len(listA.Guidance) != 0 {
+		t.Fatalf("scan_list scan-a = %+v (ok=%v), want FindingsCount=1 and no guidance", listA, okA)
+	}
+	listPruned, okPruned := byID["scan-pruned"]
+	if !okPruned || ((listPruned.FindingsStored == nil || *listPruned.FindingsStored != 2) && listPruned.FindingsCount != 2) {
+		t.Fatalf("scan_list scan-pruned = %+v (ok=%v), want stored total 2", listPruned, okPruned)
 	}
 }
 

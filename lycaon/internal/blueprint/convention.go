@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprintfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BlueprintsDir is the project-relative convention root for governing markdown.
@@ -36,7 +37,7 @@ const (
 const MAX_PROJECT_BLUEPRINTS = 100
 
 // MaxBlueprintTitleLen is the display-title cap for rename.
-const MaxBlueprintTitleLen = 120
+const MaxBlueprintTitleLen = api.UpdateBlueprintRequestTitleMaxLength
 
 // ErrInvalidBlueprintTitle is returned when a display-title rename fails validation.
 var ErrInvalidBlueprintTitle = errors.New("invalid blueprint title")
@@ -64,9 +65,6 @@ func ValidateConventionPath(rel string) error {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
 	if rel == "" {
 		return fmt.Errorf("%w: path required", ErrInvalidBlueprintPath)
-	}
-	if strings.Contains(rel, "\\") {
-		rel = filepath.ToSlash(rel)
 	}
 	if strings.HasPrefix(rel, "/") || strings.Contains(rel, ":") {
 		return fmt.Errorf("%w: path must be project-relative", ErrInvalidBlueprintPath)

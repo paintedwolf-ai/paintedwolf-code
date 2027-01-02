@@ -329,10 +329,13 @@ func WatcherCoverageComplete(roots []Root) bool {
 // ordered barrier, watcher coverage is only a scheduling hint, not a freshness
 // proof.
 func ChangeTokenTrusted(roots []Root) bool {
-	if !repochange.PlatformBarrierOrdered {
-		return false
+	cleaned := normalizeRoots(roots)
+	for _, root := range cleaned {
+		if !repochange.Coverage(root.Path).Proven {
+			return false
+		}
 	}
-	return WatcherCoverageComplete(roots)
+	return len(cleaned) > 0
 }
 
 // ChangeToken is a scheduling hint, not a freshness proof.

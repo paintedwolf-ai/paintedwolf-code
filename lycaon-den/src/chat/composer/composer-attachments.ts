@@ -12,6 +12,7 @@ import {
   pathFileChipLabel,
 } from "./path-file-ref.ts";
 import { API_ERROR_CODE, ATTACHMENT_KIND } from "../../api/vocab.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -179,7 +180,7 @@ const VIDEO_EXT_TO_MIME: Readonly<Record<string, string>> = {
 };
 
 function extensionOf(path: string): string {
-  const base = path.trim().toLowerCase().replace(/\\/g, "/");
+  const base = slashPath(path.trim().toLowerCase());
   const name = base.slice(base.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   return dot < 0 ? "" : name.slice(dot);

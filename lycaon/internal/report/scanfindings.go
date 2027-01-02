@@ -145,6 +145,9 @@ func ruleRecord(g ruleGroup) tableRecord {
 	if g.rule.GroupID != "" {
 		rec.extra = append(rec.extra, []inlineRun{{Text: g.rule.GroupID, Family: familyMono, Color: mutedColor}})
 	}
+	if g.rule.Folder != "" {
+		rec.extra = append(rec.extra, []inlineRun{{Text: "In " + g.rule.Folder, Family: familySans}})
+	}
 	if g.rule.Package != "" {
 		rec.extra = append(rec.extra, []inlineRun{{Text: g.rule.Package, Family: familyMono}})
 	}

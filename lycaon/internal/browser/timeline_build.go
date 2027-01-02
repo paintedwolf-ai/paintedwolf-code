@@ -94,8 +94,16 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 	stopRegions()
 	frames, telemetry, regions := session.finish()
 	end := nowWallMS()
-	if ctx.Err() != nil {
-		return Recording{}, runErr
+	report, reportErr := h.actReport(context.WithoutCancel(ctx), results, mark)
+	partial := Recording{
+		ActReport: report,
+		Actions:   timed,
+	}
+	if err := ctx.Err(); err != nil {
+		return partial, errors.Join(runErr, err, reportErr)
+	}
+	if reportErr != nil {
+		return partial, errors.Join(runErr, reportErr)
 	}
 	console, network, errs := h.Evidence.recordedSince(mark)
 	built, err := buildTimeline(ctx, h, timelineInput{
@@ -103,13 +111,9 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 		console: console, network: network, errors: errs, actions: timed, watch: opts.Watch,
 	})
 	if err != nil {
-		return Recording{}, errors.Join(runErr, err)
+		return partial, errors.Join(runErr, err)
 	}
-	evidence, err := projectEvidence(ctx, h.Projector, h.CaptureScope, h.Evidence.since(mark))
-	if err != nil {
-		return Recording{}, errors.Join(runErr, err)
-	}
-	built.ActReport = ActReport{Results: results, Evidence: evidence, RoutesActive: h.drive.routes.len()}
+	built.ActReport = report
 	return built, runErr
 }
 

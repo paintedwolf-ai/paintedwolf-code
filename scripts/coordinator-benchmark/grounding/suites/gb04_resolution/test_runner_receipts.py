@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +26,7 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         rejected = replace(fixed, selector="fixture-false-reject")
         accepted = replace(fixed, selector="fixture-false-accept", is_fixed=False, expected_class="ungrounded",
                            base_seed="fixture-seed", instance_index=1, variation_or_mutation="fixture mutation")
+        skipped = replace(fixed, selector="fixture-unavailable", expected_class="unavailable", setup_commands=(), reply_text="")
         client = MagicMock()
         sidecar = MagicMock(store_db_path=self.root / "fixture-store.db")
         sidecar.__enter__.return_value = client
@@ -51,7 +54,7 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         out = self.root / "sidecar"
         with (
             patch.object(sidecar_runner, "IsolatedSidecarProcess", return_value=sidecar),
-            patch.object(sidecar_runner, "build_sidecar_slot_plan", return_value=[fixed, rejected, accepted]),
+            patch.object(sidecar_runner, "build_sidecar_slot_plan", return_value=[skipped, fixed, rejected, accepted]),
             patch.object(sidecar_runner, "run_scripted_session", side_effect=settle),
         ):
             reply = sidecar_runner.run_gb04_sidecar(
@@ -59,11 +62,14 @@ class GB04RunnerReceiptTests(unittest.TestCase):
                 families=("R01",), poll_timeout=9, trace_friction=False,
             )
         self.assertEqual(submissions, ["one", "two", "three"])
-        self.assertEqual(reply["family_stats"], {"R01": {"total": 3, "passed": 1, "diverged": 2}})
-        self.assertEqual([slot["passed"] for slot in reply["slots"]], [True, False, False])
-        self.assertIn("d10_delta", reply["slots"][0])
-        self.assertNotIn("d10_delta", reply["slots"][2])
-        self.assertTrue(reply["slots"][1]["summary"]["refused"])
+        self.assertEqual(reply["family_stats"], {"R01": {"total": 4, "passed": 1, "diverged": 2, "unavailable": 1}})
+        self.assertEqual(reply["unavailable_slots"], ["fixture-unavailable"])
+        self.assertEqual(reply["observed_slot_count"], 3)
+        self.assertEqual(reply["slots"][0]["status"], "unavailable")
+        self.assertEqual([slot["passed"] for slot in reply["slots"]], [False, True, False, False])
+        self.assertIn("d10_delta", reply["slots"][1])
+        self.assertNotIn("d10_delta", reply["slots"][3])
+        self.assertTrue(reply["slots"][2]["summary"]["refused"])
         divergences = [json.loads(line) for line in (out / "gb04-sidecar-divergences.jsonl").read_text().splitlines()]
         self.assertEqual([(entry["selector"], entry["kind"]) for entry in divergences], [
             (rejected.selector, "false_reject"), (accepted.selector, "false_accept"),
@@ -115,6 +121,30 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         self.assertEqual(by_case[arrivals[0]], "go_runner_error")
         self.assertEqual(by_case[arrivals[1]], "resolution_count_mismatch")
         self.assertEqual(json.loads((out / "gb04-inprocess-summary.json").read_text()), reply)
+
+    def test_in_process_exit_code_reports_a_single_divergence(self):
+        product = self.root / "product"
+        (product / "lycaon/internal/guidance").mkdir(parents=True)
+
+        def exit_code(name, answered):
+            def managed(plan, *, results_path, **_options):
+                case_source = next(iter(plan.input_files.values()))
+                cases = [json.loads(line) for line in case_source.read_text().splitlines()]
+                results_path.write_text("".join(json.dumps({"case_id": case["case_id"]}) + "\n" for case in cases[answered]))
+                return {"returncode": 0}
+
+            with (
+                patch.object(inprocess_runner, "run_inprocess_plan", side_effect=managed),
+                patch.object(inprocess_runner, "evaluate_resolve_result", return_value=[]),
+                redirect_stdout(StringIO()),
+            ):
+                return inprocess_runner.main([
+                    "--product-root", str(product), "--out-dir", str(self.root / name),
+                    "--platform", "linux", "--families", "R02",
+                ])
+
+        self.assertEqual(exit_code("complete", slice(None)), 0)
+        self.assertEqual(exit_code("one-missing", slice(1, None)), 1)
 
     def test_r05_marks_offers_unverifiable_even_if_rendered_feedback_contains_a_handle(self):
         plan = sidecar_runner.build_sidecar_slot_plan(families=("R05",), base_seed="20261127", platform="linux")

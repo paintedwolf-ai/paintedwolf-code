@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -158,5 +159,55 @@ func TestSQLRegistryAssignsStableVariablesAcrossReorderReopenAndDraft(t *testing
 	}
 	if draftProj.Outside.Variable != "" {
 		t.Fatalf("draft outside variable = %q, want empty", draftProj.Outside.Variable)
+	}
+}
+
+func allocateWithin(t *testing.T, label string, occupied, retired map[string]struct{}) string {
+	t.Helper()
+	done := make(chan string, 1)
+	go func() {
+		done <- project.AllocateRootVariable(label, occupied, retired)
+	}()
+	select {
+	case got := <-done:
+		return got
+	case <-time.After(2 * time.Second):
+		t.Fatalf("AllocateRootVariable(%q) did not terminate within 2s", label)
+		return ""
+	}
+}
+
+func TestAllocateRootVariableReservedPrefixCollisionsTerminate(t *testing.T) {
+	t.Parallel()
+	prefixes := []string{"git", "lycaon", "ld", "dyld", "lc"}
+	for _, prefix := range prefixes {
+		t.Run(prefix, func(t *testing.T) {
+			t.Parallel()
+			occupied := map[string]struct{}{}
+			first := allocateWithin(t, prefix, occupied, nil)
+			if first != prefix {
+				t.Fatalf("first allocation for %q = %q, want %q", prefix, first, prefix)
+			}
+			occupied[first] = struct{}{}
+
+			second := allocateWithin(t, "."+prefix, occupied, nil)
+			wantSecond := "folder_" + prefix
+			if second != wantSecond {
+				t.Fatalf("second allocation for %q = %q, want %q", prefix, second, wantSecond)
+			}
+			occupied[second] = struct{}{}
+
+			third := allocateWithin(t, prefix+"-", occupied, nil)
+			wantThird := "folder_" + prefix + "_2"
+			if third != wantThird {
+				t.Fatalf("third allocation for %q = %q, want %q", prefix, third, wantThird)
+			}
+
+			retiredOnly := map[string]struct{}{prefix: {}}
+			afterRetire := allocateWithin(t, prefix, map[string]struct{}{}, retiredOnly)
+			if afterRetire != wantSecond {
+				t.Fatalf("allocation with retired %q = %q, want %q", prefix, afterRetire, wantSecond)
+			}
+		})
 	}
 }

@@ -25,7 +25,8 @@ def transition(receipt: dict, current: dict | None, expected: str | None, operat
         if expected is not None or operation != "publish":
             raise ValueError("a new repository channel requires an initial publish")
     else:
-        if (current.get("format_version") != 1 or current.get("operation") not in OPERATIONS
+        if (type(current.get("format_version")) is not int or current["format_version"] != 1
+                or current.get("operation") not in OPERATIONS
                 or not re.fullmatch(r"[0-9a-f]{64}", current.get("generation", ""))
                 or type(current.get("signing_generation")) is not int
                 or current["signing_generation"] < 1

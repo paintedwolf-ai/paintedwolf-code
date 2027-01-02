@@ -521,4 +521,71 @@ describe("sticky slot retention", () => {
     const grown: StickySlot = { kind: "elision", key: STICKY_ELISION_KEY, hidden: [...hidden, ancestor(3, "a/b/c", 3)] };
     expect(retainStickySlots([elision], [grown])[0]).toBe(grown);
   });
+
+  it("updates sticky folder slots when change marks or worker change counts change", () => {
+    const baseDir: StickySlot = {
+      kind: "folder",
+      key: "ws1\0r1\0src",
+      ancestor: {
+        displayIndex: 2,
+        entry: {
+          ...dir("src", "src", 1),
+          key: "ws1\0r1\0src",
+          workspaceKey: "ws1",
+          containsChanges: false,
+        },
+      },
+      lifted: true,
+    };
+    const markedDir: StickySlot = {
+      ...baseDir,
+      ancestor: {
+        ...baseDir.ancestor,
+        entry: { ...baseDir.ancestor.entry, containsChanges: true },
+      },
+    };
+    const nextDir = retainStickySlots([baseDir], [markedDir]);
+    expect(nextDir[0]).toBe(markedDir);
+    expect(nextDir[0]!.key).toBe(baseDir.key);
+
+    const baseWs: StickySlot = {
+      kind: "folder",
+      key: "ws1\0ws1\0.",
+      ancestor: {
+        displayIndex: 1,
+        entry: {
+          ...dir(".", "Worker", 0),
+          key: "ws1\0ws1\0.",
+          isWorkspace: true,
+          workspaceKey: "ws1",
+          workspaceState: "ready",
+          changeSummary: { changed: 1, deleted: 0 },
+          changesUnavailable: false,
+        },
+      },
+      lifted: false,
+    };
+    const updatedCount: StickySlot = {
+      ...baseWs,
+      ancestor: {
+        ...baseWs.ancestor,
+        entry: {
+          ...baseWs.ancestor.entry,
+          changeSummary: { changed: 3, deleted: 1 },
+        },
+      },
+    };
+    const nextWs = retainStickySlots([baseWs], [updatedCount]);
+    expect(nextWs[0]).toBe(updatedCount);
+    expect(nextWs[0]!.key).toBe(baseWs.key);
+
+    const unavailableWs: StickySlot = {
+      ...updatedCount,
+      ancestor: {
+        ...updatedCount.ancestor,
+        entry: { ...updatedCount.ancestor.entry, changesUnavailable: true },
+      },
+    };
+    expect(retainStickySlots(nextWs, [unavailableWs])[0]).toBe(unavailableWs);
+  });
 });

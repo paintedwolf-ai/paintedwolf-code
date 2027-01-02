@@ -3,6 +3,7 @@ package sessions_test
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -93,14 +94,14 @@ func (c *grantCheckpoints) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 			}
 			return &hitl.CheckpointResponse{
 				CheckpointID: "chk-grant-" + opt.ID,
-				Status:       hitl.DecisionStatusApproved,
+				Status:       api.CheckpointStatusApproved,
 				Result:       &hitl.DecisionResult{Approved: true},
 			}, nil
 		}
 	}
 	return &hitl.CheckpointResponse{
 		CheckpointID: "chk-grant",
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
@@ -108,7 +109,7 @@ func (c *grantCheckpoints) RequestCheckpoint(_ context.Context, req hitl.Checkpo
 func (c *grantCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
 		CheckpointID: id,
-		Status:       hitl.DecisionStatusApproved,
+		Status:       api.CheckpointStatusApproved,
 		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }

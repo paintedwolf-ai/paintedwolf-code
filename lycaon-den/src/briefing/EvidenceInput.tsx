@@ -32,7 +32,7 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
     if (!open) root?.scrollIntoView?.({ block: "nearest" });
   };
   createEffect(body, (el) => {
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
     // The held height is a style rule, so overflow is read from the element, never computed from text.
     // Text only a little taller than the held height is shown whole: a control that reveals a line or two is noise.
     let held = 0;
@@ -43,10 +43,10 @@ export function EvidenceInput(props: { item: BriefingRecordItem }) {
       setFits(over > 1 && over <= HELD_SLACK_PX);
       setOverflows(over > HELD_SLACK_PX);
     };
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(check);
+    observer?.observe(el);
     untrack(check);
-    return () => observer.disconnect();
+    return () => observer?.disconnect();
   });
   return (
     <div ref={(el) => (root = el)} class="den-briefing-evidence__input" data-testid="briefing-evidence-input" data-key={props.item.key} data-inclusion={props.item.inclusion}>

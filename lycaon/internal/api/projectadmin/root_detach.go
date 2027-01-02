@@ -2,6 +2,8 @@ package projectadmin
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"log/slog"
 	"net/http"
@@ -19,6 +21,10 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	rootID := strings.TrimSpace(chi.URLParam(r, "root_id"))
 	force, ok := s.Projects.queryForce(w, r)
+	if !ok {
+		return
+	}
+	expectedDigest, hasDigest, ok := s.Projects.queryDependentsDigest(w, r)
 	if !ok {
 		return
 	}
@@ -42,6 +48,8 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			break
 		}
 	}
+	unfenceBg := s.Sessions.ProjectControl.FenceRootBackground(id, detachedPath)
+	defer unfenceBg()
 	dependents, err := s.Sessions.ProjectControl.RootDependents(r.Context(), id, rootID)
 	if err != nil {
 		s.responses.ProjectRegistryError(w, r, err)
@@ -52,9 +60,20 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if dependents.HasAny() && !force {
-		s.Projects.writeRootBusy(w, dependents)
-		return
+	if dependents.HasAny() {
+		if !force {
+			s.Projects.writeRootBusy(w, dependents)
+			return
+		}
+		liveDigest, err := dependents.Digest()
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		if !hasDigest || expectedDigest != liveDigest {
+			s.Projects.writeRootBusy(w, dependents)
+			return
+		}
 	}
 	resumeCatalog, err := sourcecatalog.Process().Trees.FenceBindings(r.Context(), id, []string{detachedPath})
 	if err != nil {
@@ -63,14 +82,33 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 	}
 	defer resumeCatalog()
 	if force && dependents.HasAny() {
-		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath); err != nil {
+		hooks := projectcontrol.ForceCancelHooks{
+			ReadDocuments: func(readCtx context.Context) ([]projectcontrol.RootDependentDocument, error) {
+				withDocs, docErr := s.withEditorDocumentDependents(readCtx, projectcontrol.RootDependents{}, id, rootID)
+				if docErr != nil {
+					return nil, docErr
+				}
+				return withDocs.Documents, nil
+			},
+		}
+		if err := s.Sessions.ProjectControl.ForceCancelForRootDetach(r.Context(), id, rootID, dependents, detachedPath, hooks); err != nil {
+			var changed *projectcontrol.DependentsChangedError
+			if errors.As(err, &changed) {
+				s.Projects.writeRootBusy(w, changed.Dependents)
+				return
+			}
+			var stopErr *projectcontrol.ForceStopError
+			if errors.As(err, &stopErr) {
+				s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, stopErr.Error())
+				return
+			}
 			s.responses.InternalError(w, r, err)
 			return
 		}
 	}
 	if force {
 		if err := waitForDrain(r.Context()); err != nil {
-			s.responses.InternalError(w, r, err)
+			s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, fmt.Sprintf("could not wait for project work to finish: %v", err))
 			return
 		}
 	} else if !s.MutationGate.MutationDrained(id) {

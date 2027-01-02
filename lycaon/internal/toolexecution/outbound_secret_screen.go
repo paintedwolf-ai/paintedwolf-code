@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strconv"
 	"strings"
 
@@ -192,7 +193,7 @@ func (e *Secrets) resolveSecretScreenDecision(
 	if final == nil {
 		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, nil)
 	}
-	if final.Status == hitl.DecisionStatusApproved {
+	if final.Status == api.CheckpointStatusApproved {
 		if final.Result != nil && final.Result.TrackSecrets {
 			return secretmatch.Resolution{Decision: secretmatch.TrackAndReplace}, nil
 		}
@@ -206,7 +207,7 @@ func (e *Secrets) resolveSecretScreenDecision(
 		}
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 	}
-	if final.Status != hitl.DecisionStatusRejected {
+	if final.Status != api.CheckpointStatusRejected {
 		// An unanswered card fails closed and may ask again.
 		return secretmatch.Resolution{Decision: secretmatch.Unanswered}, nil
 	}

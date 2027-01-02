@@ -20,6 +20,15 @@ type PlatformWatcher interface {
 	ErrorChannel() <-chan error
 }
 
+// deliveryProven reports whether watcher misses no change without saying so. A
+// watcher can disclaim that on a platform whose own streams prove it.
+func deliveryProven(watcher PlatformWatcher) bool {
+	if w, ok := watcher.(interface{ DeliveryProven() bool }); ok && !w.DeliveryProven() {
+		return false
+	}
+	return PlatformBarrierOrdered
+}
+
 // WatcherFactoryForTest returns nil for roots using the platform stream.
 var WatcherFactoryForTest atomic.Pointer[func(string) PlatformWatcher]
 

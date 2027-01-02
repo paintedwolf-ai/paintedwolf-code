@@ -14,6 +14,7 @@ import uuid
 from .app import InstalledApp
 from .approval import approved_checkpoint, token
 from .browser import HTML, opened
+from .git_credentials.review import extract_local_connect_ports, is_local_port_subject
 from .provider import ProviderFixture
 from .records import CaseUnavailable
 from .workflow import ToolTurn, accepted, wait_settled
@@ -88,11 +89,18 @@ def approval_selection(checkpoint: dict, session: str, calls: list[dict], argume
     approval = checkpoint.get('tool_approval', {})
     plan, call_id = approval.get('plan', {}), approval.get('tool_call_id')
     rows = [row for row in calls if row.get('id') == call_id]
+    subject = plan.get('subject')
+    expected_port = urllib.parse.urlparse(arguments.get('url', '')).port if isinstance(arguments.get('url'), str) else None
+    requested_ports = (arguments.get('capability_request') or {}).get('loopback_connect', {}).get('ports')
     if (not token(call_id) or len(rows) != 1 or rows[0].get('name') != 'page_open'
             or rows[0].get('args') != arguments or rows[0].get('args_malformed') or rows[0].get('args_truncated')
             or approval.get('joined_count', 1) != 1 or approval.get('joined_tool_call_ids')
             or plan.get('held_release') is not None or plan.get('stage') != 'pre_spawn'
-            or plan.get('subject', {}).get('kind') != 'loopback_connect'):
+            or not isinstance(subject, dict)
+            or not is_local_port_subject(subject.get('kind'))
+            or expected_port is None
+            or requested_ports != [expected_port]
+            or extract_local_connect_ports(subject.get('targets')) != [expected_port]):
         raise ValueError('local server approval is not bound to the exact narrowed fixture operation')
     options = plan.get('options')
     if not isinstance(options, list) or any(not isinstance(row, dict) for row in options):

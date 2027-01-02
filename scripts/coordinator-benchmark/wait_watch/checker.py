@@ -249,32 +249,36 @@ def check_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
 
         # 4. Check wrong_attempt (stale attempt, invocation_id, or revision).
         for p in new_presentations:
-            if expected_attempt is not None and p.get("attempt") is not None and p.get("attempt") != expected_attempt:
-                defects.append({
-                    "code": "wrong_attempt",
-                    "detail": f"presentation attempt {p.get('attempt')} != expected {expected_attempt}",
-                    "presentation_seq": p.get("event_seq"),
-                })
-            if (
-                expected_invocation_id
-                and p.get("invocation_id")
-                and p.get("invocation_id") != expected_invocation_id
-            ):
-                defects.append({
-                    "code": "wrong_attempt",
-                    "detail": f"presentation invocation_id {p.get('invocation_id')} != expected {expected_invocation_id}",
-                    "presentation_seq": p.get("event_seq"),
-                })
-            if (
-                expected_revision is not None
-                and p.get("revision") is not None
-                and p.get("revision") != expected_revision
-            ):
-                defects.append({
-                    "code": "wrong_attempt",
-                    "detail": f"presentation revision {p.get('revision')} != expected {expected_revision}",
-                    "presentation_seq": p.get("event_seq"),
-                })
+            if expected_attempt is not None:
+                observed_attempt = p.get("attempt")
+                if observed_attempt is None:
+                    missing_observations.append("missing_observation:rendered_input.attempt")
+                elif observed_attempt != expected_attempt:
+                    defects.append({
+                        "code": "wrong_attempt",
+                        "detail": f"presentation attempt {observed_attempt} != expected {expected_attempt}",
+                        "presentation_seq": p.get("event_seq"),
+                    })
+            if expected_invocation_id:
+                observed_inv = p.get("invocation_id")
+                if not observed_inv:
+                    missing_observations.append("missing_observation:rendered_input.invocation_id")
+                elif observed_inv != expected_invocation_id:
+                    defects.append({
+                        "code": "wrong_attempt",
+                        "detail": f"presentation invocation_id {observed_inv} != expected {expected_invocation_id}",
+                        "presentation_seq": p.get("event_seq"),
+                    })
+            if expected_revision is not None:
+                observed_rev = p.get("revision")
+                if observed_rev is None:
+                    missing_observations.append("missing_observation:rendered_input.revision")
+                elif observed_rev != expected_revision:
+                    defects.append({
+                        "code": "wrong_attempt",
+                        "detail": f"presentation revision {observed_rev} != expected {expected_revision}",
+                        "presentation_seq": p.get("event_seq"),
+                    })
 
         # 5. Check terminal_before_report (publication-before-delivery order and readable report).
         for p in new_presentations:
@@ -324,7 +328,7 @@ def check_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
                     })
                 else:
                     actual_sha = hashlib.sha256(str(actual_report).encode("utf-8")).hexdigest()
-                    if actual_sha != expected_report_sha256 and p.get("report_sha256") != expected_report_sha256:
+                    if actual_sha != expected_report_sha256:
                         defects.append({
                             "code": "terminal_before_report",
                             "detail": "terminal delivery report digest does not match published report",
@@ -352,11 +356,15 @@ def check_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
                     })
 
     # Check for leaked armed leases if expectations require settled leases.
-    if expectations.get("require_zero_armed_leases") and (storage.get("armed_lease_count") or 0) > 0:
-        defects.append({
-            "code": "missing_delivery",
-            "detail": f"storage still has {storage.get('armed_lease_count')} armed wait_leases after terminal delivery",
-        })
+    if expectations.get("require_zero_armed_leases"):
+        armed_count = storage.get("armed_lease_count")
+        if armed_count is None:
+            missing_observations.append("missing_observation:storage.wait_leases")
+        elif armed_count > 0:
+            defects.append({
+                "code": "missing_delivery",
+                "detail": f"storage still has {armed_count} armed wait_leases after terminal delivery",
+            })
 
     defect_codes = list(dict.fromkeys(d["code"] for d in defects))
     missing_obs_unique = list(dict.fromkeys(missing_observations))

@@ -55,12 +55,54 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
+var errMutationUnchanged = errors.New("file entry unchanged")
+
+func isOnlyMutationUnchanged(err error) bool {
+	if err == nil {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, item := range multi.Unwrap() {
+			if !isOnlyMutationUnchanged(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, errMutationUnchanged)
+}
+
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() (writeOutcome, error)) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
+	outcome := writeUnchanged
 	if err == nil {
-		err = applyWorkerEffect(ctx, tc, mutation, apply)
+		outcome, err = applyWorkerEffectOutcome(ctx, tc, mutation, apply)
 	}
-	return finishAgentMutation(ctx, tc, mutation, journal, nil, err)
+	if outcome == writeUnchanged {
+		notCommitted := fseffect.PublicationNotCommitted
+		if err == nil {
+			finishErr := finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, errMutationUnchanged)
+			if isOnlyMutationUnchanged(finishErr) {
+				return nil
+			}
+			return finishErr
+		}
+		return finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, err)
+	}
+	var pub *fseffect.PublicationState
+	switch outcome {
+	case writeCommitted:
+		state := fseffect.PublicationDurable
+		if err != nil {
+			state = fseffect.PublicationReplaced
+		}
+		pub = &state
+	case writeUnconfirmed:
+		state := fseffect.PublicationUnknown
+		pub = &state
+	case writeUnchanged:
+	}
+	return finishAgentMutation(ctx, tc, mutation, journal, pub, err)
 }
 
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, publication *fseffect.PublicationState, effectErr error) error {

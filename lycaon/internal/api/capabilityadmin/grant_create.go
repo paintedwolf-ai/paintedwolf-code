@@ -86,14 +86,12 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 	}
 
 	projectID := strings.TrimSpace(req.ProjectID)
-	var projectDir string
-	if projectID != "" && s.Projects != nil {
-		if p, perr := s.Projects.Get(r.Context(), projectID); perr == nil && p != nil {
-			projectDir = strings.TrimSpace(project.PrimaryRootPath(p))
-		}
-	}
 	if req.Scope == wire.ApprovalGrantScopeProject && projectID == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project scope requires project_id")
+		return
+	}
+	projectDir, ok := s.grantProjectDir(w, r, projectID)
+	if !ok {
 		return
 	}
 	now := time.Now().UTC()
@@ -147,29 +145,21 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 		Source:            "settings",
 		GrantedByPersonID: requestscope.Caller(r).ID,
 	}
-	if _, err := s.Settings.Approvals.UpsertGlobalGrant(persisted); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	personactions.Note(r.Context(), "grant_id", persisted.ID)
-	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
-	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
-	if len(mapped) == 0 {
-		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")
-		return
-	}
-	httpio.WriteJSON(w, http.StatusCreated, mapped[0])
+	s.upsertAndWriteGlobalGrant(w, r, persisted)
 }
 
-// createHostGrant uses the same host-pattern derivation as approval cards.
+// createHostGrant uses the same host-pattern derivation as approval cards. A
+// bare host is widened to its site; a written pattern has to be the derived one,
+// so that nobody grants more than they wrote.
 func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wire.CreateApprovalGrantRequest) {
 	site, port := hostscope.SplitTunnelPattern(req.HostPattern)
-	site = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(site, "*.")))
+	site, written := strings.CutPrefix(strings.ToLower(strings.TrimSpace(site)), "*.")
 	if site == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is required for category host")
 		return
 	}
 	pattern := hostscope.Pattern(site)
+	exact := !written || pattern == "*."+site
 	if port != 0 {
 		pattern = hostscope.TunnelPattern(site, port)
 	}
@@ -177,16 +167,18 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is not a host the app would lease")
 		return
 	}
+	if !exact {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern would be granted as "+pattern+"; send that pattern instead")
+		return
+	}
 	projectID := strings.TrimSpace(req.ProjectID)
 	if req.Scope == wire.ApprovalGrantScopeProject && projectID == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project scope requires project_id")
 		return
 	}
-	var projectDir string
-	if projectID != "" && s.Projects != nil {
-		if p, perr := s.Projects.Get(r.Context(), projectID); perr == nil && p != nil {
-			projectDir = strings.TrimSpace(project.PrimaryRootPath(p))
-		}
+	projectDir, ok := s.grantProjectDir(w, r, projectID)
+	if !ok {
+		return
 	}
 	now := time.Now().UTC()
 	lifetime, expiresWhen, title := hitl.ProjectLeaseDuration, hitl.ExpiresIn7DaysOrRevoked, hitl.TitleAllowForThisProject
@@ -216,18 +208,47 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		Source:            "settings",
 		GrantedByPersonID: requestscope.Caller(r).ID,
 	}
-	if _, err := s.Settings.Approvals.UpsertGlobalGrant(persisted); err != nil {
+	s.upsertAndWriteGlobalGrant(w, r, persisted)
+}
+
+func (s *Grants) upsertAndWriteGlobalGrant(w http.ResponseWriter, r *http.Request, persisted settings.ApprovalGrant) {
+	created, err := s.Settings.Approvals.UpsertGlobalGrant(persisted)
+	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	personactions.Note(r.Context(), "grant_id", persisted.ID)
+	inForce := persisted
+	if !created {
+		for _, existing := range s.Settings.Approvals.GlobalGrants() {
+			if existing.ID == persisted.ID {
+				inForce = existing
+				break
+			}
+		}
+	}
+	personactions.Note(r.Context(), "grant_id", inForce.ID)
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
-	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
+	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{inForce.ToDomain()})
 	if len(mapped) == 0 {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")
 		return
 	}
 	httpio.WriteJSON(w, http.StatusCreated, mapped[0])
+}
+
+func (s *Grants) grantProjectDir(w http.ResponseWriter, r *http.Request, projectID string) (string, bool) {
+	if projectID == "" || s.Projects == nil {
+		return "", true
+	}
+	p, err := s.Projects.Get(r.Context(), projectID)
+	if err != nil {
+		if errors.Is(err, project.ErrNotFound) {
+			return "", true
+		}
+		s.responses.InternalError(w, r, err)
+		return "", false
+	}
+	return strings.TrimSpace(project.PrimaryRootPath(p)), true
 }
 
 func (s *Grants) writeSocketResolveError(w http.ResponseWriter, err error) {

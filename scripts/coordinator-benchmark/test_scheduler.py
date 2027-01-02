@@ -20,15 +20,22 @@ class SchedulerTests(unittest.TestCase):
         models, providers = fixture()
         items = [{'index': i, 'model': 'cloud'} for i in range(2)]
         calls, results = [], []
+        scheduled_retry = {}
+        retry_started = {}
         def execute(item):
             calls.append(item['index'])
             if calls == [0]:
-                return {'retry_at': time.time() + 0.05}
+                deadline = time.time() + 0.05
+                scheduled_retry[0] = deadline
+                return {'retry_at': deadline}
+            if item['index'] == 0:
+                retry_started[0] = time.time()
             return {'report': 'closed'}
         completed = dispatch(items, execution_policy(models, providers, max_active=1), execute,
             threading.Event(), lambda item: None, lambda item, result: results.append((item['index'], result)))
         self.assertTrue(completed)
         self.assertEqual(calls, [0, 1, 0])
+        self.assertGreaterEqual(retry_started[0], scheduled_retry[0])
         self.assertEqual([index for index, result in results if 'report' in result], [1, 0])
 
     def test_waiting_retry_can_be_cancelled_without_relaunch(self):

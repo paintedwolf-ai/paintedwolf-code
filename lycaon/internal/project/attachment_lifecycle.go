@@ -50,14 +50,14 @@ func attachmentKey(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
 	}
-	abs, err := filepath.Abs(path)
+	abs, err := absoluteSpelling(path)
 	if err != nil {
 		return "", err
 	}
-	if canonical := fspath.CanonicalPath(abs); canonical != "" {
+	if canonical, ok := fspath.CanonicalPathOrMissing(abs); ok {
 		return canonical, nil
 	}
-	return abs, nil
+	return filepath.Clean(abs), nil
 }
 
 // ProjectLister reads every registered project.
@@ -88,6 +88,10 @@ func HasPath(projects []Project, path string) bool {
 	})
 }
 
+func hasDotDotSegment(path string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..")
+}
+
 // HasFolder reports whether one of projects has the folder at path as a root,
 // however links spell either. A path that is denied may name any folder, so
 // without a match elsewhere the answer is an error.
@@ -95,17 +99,18 @@ func HasFolder(projects []Project, path string) (bool, error) {
 	if strings.TrimSpace(path) == "" {
 		return false, nil
 	}
-	if HasPath(projects, path) {
-		return true, nil
-	}
-	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(path))
+	want, resolved := fspath.CanonicalPathOrMissing(path)
+	pathHasDotDot := hasDotDotSegment(path)
 	var unknown string
 	for i := range projects {
 		for _, root := range projects[i].Roots {
 			if strings.TrimSpace(root.Path) == "" {
 				continue
 			}
-			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(root.Path))
+			if !pathHasDotDot && !hasDotDotSegment(root.Path) && filepath.Clean(root.Path) == filepath.Clean(path) {
+				return true, nil
+			}
+			folder, ok := fspath.CanonicalPathOrMissing(root.Path)
 			switch {
 			case !ok:
 				unknown = root.Path

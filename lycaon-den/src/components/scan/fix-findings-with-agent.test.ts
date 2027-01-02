@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FindingLedgerEntry } from "../../api/types.ts";
-import { fixFindingsPrompt } from "./fix-findings-with-agent.ts";
+
+const addToChat = vi.hoisted(() => vi.fn());
+vi.mock("../../chat/composer/add-to-chat.ts", () => ({
+  addToChat,
+}));
+
+import { fixFindingsPrompt, fixFindingsWithAgent } from "./fix-findings-with-agent.ts";
+
+beforeEach(() => {
+  addToChat.mockReset();
+});
 
 function entry(rule: string, path: string, line: number): FindingLedgerEntry {
   return {
@@ -44,5 +54,44 @@ describe("fix findings with agent", () => {
       entry("weak-hash", "b.go", 2),
     ]);
     expect(prompt).toContain("2 security findings across 2 rules");
+  });
+
+  it("asks for a destination chat once and reuses it for every file", async () => {
+    const destination = { projectId: "proj-1", sessionId: "chat-42" };
+    addToChat.mockResolvedValue({ ok: true, destination });
+
+    const res = await fixFindingsWithAgent({
+      projectId: "proj-1",
+      roots: [{ id: "r1", path: "/repo", is_primary: true }],
+      entries: [
+        entry("sql-concat", "a.go", 10),
+        entry("weak-hash", "b.go", 20),
+      ],
+    });
+
+    expect(res).toEqual({ ok: true });
+    expect(addToChat).toHaveBeenCalledTimes(2);
+    expect(addToChat.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ destination: undefined, draftPrefill: expect.any(String) }),
+    );
+    expect(addToChat.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({ destination, draftPrefill: undefined }),
+    );
+  });
+
+  it("stops immediately when the user cancels choosing a destination chat", async () => {
+    addToChat.mockResolvedValue({ ok: false, reason: "Canceled.", canceled: true });
+
+    const res = await fixFindingsWithAgent({
+      projectId: "proj-1",
+      roots: [{ id: "r1", path: "/repo", is_primary: true }],
+      entries: [
+        entry("sql-concat", "a.go", 10),
+        entry("weak-hash", "b.go", 20),
+      ],
+    });
+
+    expect(res).toEqual({ ok: false, reason: "Canceled." });
+    expect(addToChat).toHaveBeenCalledTimes(1);
   });
 });

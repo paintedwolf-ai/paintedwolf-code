@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -102,5 +104,38 @@ no_folder_allowlist:
 	_, err := CompileToolPlans(1)
 	if err == nil || !strings.Contains(err.Error(), "mode_ref is required") {
 		t.Fatalf("err = %v, want missing mode_ref rejection", err)
+	}
+}
+
+func TestCompileToolPlansAdmittedCommandMutationsCarryProgressTool(t *testing.T) {
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	catalog, err := surfacecatalog.Load()
+	testutil.FailErr(t, "surfacecatalog.Load", err)
+	plans, err := CompileToolPlans(1)
+	testutil.FailErr(t, "CompileToolPlans", err)
+
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "NewCommandEffects(mutation)", err)
+
+	mutating, readOnly := 0, 0
+	for _, id := range catalog.SurfaceIDs() {
+		plan := plans[id]
+		if !plan.Addressable("command") {
+			continue
+		}
+		effects, effErr := surfacecatalog.AdmittedCommandEffects(profiles, "coordinator", id)
+		testutil.FailErr(t, "AdmittedCommandEffects("+id+")", effErr)
+		if effects.Allows(mutation) {
+			mutating++
+			if !plan.Addressable(toolcontract.ToolUpdateProgress) {
+				t.Errorf("surface %q admits command mutation without %s reach", id, toolcontract.ToolUpdateProgress)
+			}
+		} else {
+			readOnly++
+		}
+	}
+	if mutating == 0 || readOnly == 0 {
+		t.Fatalf("expected both command-mutating and read-only surfaces, got mutating=%d readOnly=%d", mutating, readOnly)
 	}
 }

@@ -58,7 +58,7 @@ func (q *watchQualificationTurn) PollCheckpoint(ctx context.Context, id string) 
 	}
 	var result hitl.CheckpointResponse
 	err := q.db.QueryRowContext(ctx, "SELECT status FROM checkpoints WHERE id=?", id).Scan(&result.Status)
-	if err == nil && result.Status != hitl.DecisionStatusApproved {
+	if err == nil && result.Status != api.CheckpointStatusApproved {
 		return nil, fmt.Errorf("unexpected decision %s", result.Status)
 	}
 	return &result, err

@@ -552,8 +552,16 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
 
                 if case == "missing-actions":
                     observations["sub_assertions"]["mock_service_without_actions_ready"] = "passed"
-                    observations["trigger"] = _open_notifications_settings_and_trigger(app)
-                    notify_events = _wait_for_notify_count(bus, 1)
+                    before_notifies = len([ev for ev in bus.events() if ev.get("method") == "Notify"])
+                    trigger = _open_notifications_settings_and_trigger(app)
+                    observations["trigger"] = trigger
+                    if not trigger.get("clicked_send_test"):
+                        observations["sub_assertions"]["installed_app_missing_actions_fallback"] = (
+                            "unverified: installed-app-notification-trigger-not-clicked"
+                        )
+                        raise CaseUnavailable("installed-app-notification-trigger-not-clicked")
+                    all_notifies = _wait_for_notify_count(bus, before_notifies + 1)
+                    notify_events = all_notifies[before_notifies:]
                     observations["post_check"] = _assert_app_healthy(app, "missing-actions")
                     observations["sub_assertions"]["installed_app_alive_without_actions_cap"] = "passed"
                     observations["notify_events"] = notify_events
@@ -570,9 +578,19 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                         raise CaseUnavailable("installed-app-notification-trigger-did-not-emit-notify")
 
                 elif case == "inhibition-and-service-loss":
-                    observations["trigger_inhibited"] = _open_notifications_settings_and_trigger(app)
-                    inhibited_notifies = _wait_for_notify_count(bus, 1)
-                    inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
+                    before_inhibited = len([ev for ev in bus.events() if ev.get("method") == "Notify"])
+                    before_inhibited_reads = len([ev for ev in bus.events() if ev.get("property") == "Inhibited"])
+                    trigger_inhibited = _open_notifications_settings_and_trigger(app)
+                    observations["trigger_inhibited"] = trigger_inhibited
+                    if not trigger_inhibited.get("clicked_send_test"):
+                        observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = (
+                            "unverified: installed-app-inhibited-trigger-not-clicked"
+                        )
+                        raise CaseUnavailable("installed-app-inhibited-trigger-not-clicked")
+                    all_inhibited_notifies = _wait_for_notify_count(bus, before_inhibited + 1)
+                    inhibited_notifies = all_inhibited_notifies[before_inhibited:]
+                    all_reads_before_drop = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
+                    inhibited_reads = all_reads_before_drop[before_inhibited_reads:]
                     observations["notify_events_while_inhibited"] = inhibited_notifies
                     observations["inhibited_property_reads_before_drop"] = inhibited_reads
                     inhibited_observed = bool(inhibited_notifies) and any(
@@ -584,9 +602,13 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                     bus.drop_service()
                     time.sleep(0.2)
                     observations["service_dropped"] = True
-                    observations["trigger_while_dropped"] = _open_notifications_settings_and_trigger(
-                        app, open_settings=False
-                    )
+                    trigger_dropped = _open_notifications_settings_and_trigger(app, open_settings=False)
+                    observations["trigger_while_dropped"] = trigger_dropped
+                    if not trigger_dropped.get("clicked_send_test"):
+                        observations["sub_assertions"]["installed_app_survives_service_loss"] = (
+                            "unverified: installed-app-service-loss-trigger-not-clicked"
+                        )
+                        raise CaseUnavailable("installed-app-service-loss-trigger-not-clicked")
                     observations["after_service_loss"] = _assert_app_healthy(app, "service-loss")
                     observations["sub_assertions"]["installed_app_survives_service_loss"] = "passed"
 
@@ -595,17 +617,25 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                         bus.restore_service(inhibited=False)
                         time.sleep(0.2)
                         observations["service_restored"] = True
-                        observations["trigger_after_restore"] = _open_notifications_settings_and_trigger(
-                            app, open_settings=False
-                        )
-                        after_restore_notifies = _wait_for_notify_count(bus, len(inhibited_notifies) + 1)
+                        before_restore = len([ev for ev in bus.events() if ev.get("method") == "Notify"])
+                        before_restore_reads = len([ev for ev in bus.events() if ev.get("property") == "Inhibited"])
+                        trigger_restore = _open_notifications_settings_and_trigger(app, open_settings=False)
+                        observations["trigger_after_restore"] = trigger_restore
+                        if not trigger_restore.get("clicked_send_test"):
+                            observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = (
+                                "unverified: installed-app-restore-trigger-not-clicked"
+                            )
+                            raise CaseUnavailable("installed-app-restore-trigger-not-clicked")
+                        after_restore_all = _wait_for_notify_count(bus, before_restore + 1)
+                        after_restore_notifies = after_restore_all[before_restore:]
                         all_inhibited_reads = [ev for ev in bus.events() if ev.get("property") == "Inhibited"]
-                        observations["notify_events_after_restore"] = after_restore_notifies[len(inhibited_notifies):]
-                        observations["inhibited_property_reads_after_restore"] = all_inhibited_reads[len(inhibited_reads):]
+                        after_restore_reads = all_inhibited_reads[before_restore_reads:]
+                        observations["notify_events_after_restore"] = after_restore_notifies
+                        observations["inhibited_property_reads_after_restore"] = after_restore_reads
                         observations["after_service_recovery"] = _assert_app_healthy(app, "service-recovery")
                         recovered = (
-                            len(after_restore_notifies) > len(inhibited_notifies)
-                            and any(ev.get("value") is False for ev in all_inhibited_reads[len(inhibited_reads):])
+                            bool(after_restore_notifies)
+                            and any(ev.get("value") is False for ev in after_restore_reads)
                         )
                     if inhibited_observed and recovered:
                         observations["sub_assertions"]["installed_app_inhibition_suppression_and_recovery"] = "passed"

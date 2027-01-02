@@ -51,7 +51,15 @@ export function createDiffsDigests(args: {
         ...(sessionId ? { session_id: sessionId } : {}),
         sources: held.batch.map((request) => request.selector),
       }, controller.signal);
-      answer.digests.forEach((digest, index) => { const key = held.keys[index]; if (key) retain(cache, key, digest); });
+      answer.digests.forEach((digest, index) => {
+        const key = held.keys[index];
+        if (!key) return;
+        if (digest.failure) {
+          if (cache.get(key) === held.pending) cache.delete(key);
+          return;
+        }
+        retain(cache, key, digest);
+      });
     } catch {
       // Release batch on measurement failure.
       release(cache, held);

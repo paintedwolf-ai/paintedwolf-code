@@ -15,13 +15,20 @@ import (
 
 func TestProviderContributionRefusesUnavailableOrMutableTools(t *testing.T) {
 	c := &Contributions{responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}}
+	readyFrame := contributionTestFrame(t, "catalog", "mcp", true)
+	readyRec := httptest.NewRecorder()
+	req, provider, ok := c.runnableContributionTool(readyRec, readyFrame, "acme/reviewer:tracker", "list_issues")
+	if !ok || req == nil || provider != "tracker" {
+		t.Fatalf("ready read-only tool was refused: ok=%v provider=%q body=%s", ok, provider, readyRec.Body.String())
+	}
+
 	cases := []struct {
 		name, requirement, tool string
 		ready                   bool
 	}{
-		{"invalid requirement", "invalid", "search_issues", true},
-		{"unknown requirement", "acme/reviewer:missing", "search_issues", true},
-		{"not ready", "acme/reviewer:tracker", "search_issues", false},
+		{"invalid requirement", "invalid", "list_issues", true},
+		{"unknown requirement", "acme/reviewer:missing", "list_issues", true},
+		{"not ready", "acme/reviewer:tracker", "list_issues", false},
 		{"unknown tool", "acme/reviewer:tracker", "missing", true},
 		{"mutable tool", "acme/reviewer:tracker", "search_issues", true},
 	}

@@ -48,6 +48,30 @@ func cloneTargetSpec(spec TargetSpec) TargetSpec {
 	return spec
 }
 
+// SupportedPlatforms returns the declared GOOS/GOARCH pairs for shipping
+// Portable Python native AOT targets in declaration order.
+func SupportedPlatforms() []string {
+	out := make([]string, 0, len(shippingTargets))
+	for _, spec := range shippingTargets {
+		out = append(out, spec.GOOS+"/"+spec.GOARCH)
+	}
+	return out
+}
+
+func supportedPlatformsReason() string {
+	platforms := SupportedPlatforms()
+	switch len(platforms) {
+	case 0:
+		return "native AOT engine loader requires CGO_ENABLED=1 on a supported platform"
+	case 1:
+		return "native AOT engine loader requires CGO_ENABLED=1 on " + platforms[0]
+	case 2:
+		return "native AOT engine loader requires CGO_ENABLED=1 on " + platforms[0] + " or " + platforms[1]
+	default:
+		return "native AOT engine loader requires CGO_ENABLED=1 on " + strings.Join(platforms[:len(platforms)-1], ", ") + ", or " + platforms[len(platforms)-1]
+	}
+}
+
 // ResolveTarget returns the declared TargetSpec for an explicitly supported
 // (goos, goarch) pair, independent of the running host. Unknown operating
 // systems or architectures are rejected explicitly.

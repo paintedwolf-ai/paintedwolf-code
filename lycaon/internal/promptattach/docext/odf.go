@@ -13,6 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docformat"
 )
 
+// odfDrawingNS is the namespace of draw:page, a slide of a presentation.
+const odfDrawingNS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+
 func extractODF(ctx context.Context, format docformat.Format, req boundedRequest) (Result, error) {
 	if _, err := checkZipExpansion(req.Bytes, req.Bounds); err != nil {
 		return Result{}, err
@@ -89,7 +92,10 @@ func extractODFXML(raw []byte, format docformat.Format) (text string, units int,
 		switch t := tok.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
-			case "draw-page":
+			case "page":
+				if t.Name.Space != odfDrawingNS {
+					continue
+				}
 				units++
 				if format == docformat.ODP && b.Len() > 0 {
 					b.WriteString("\n\n")

@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -46,7 +45,7 @@ func (c *capturingWorkerAbort) AbortAllWorkers(_ context.Context, sessionID, pro
 	return c.err
 }
 
-func (c *capturingWorkerAbort) AbortWorkersForRoot(_ context.Context, _, _ string, _ []projectroot.RootRef, reason string) error {
+func (c *capturingWorkerAbort) AbortWorkerJobs(_ context.Context, _ string, _ []string, reason string) error {
 	c.called.Store(true)
 	if c.calledCh != nil {
 		c.calledOne.Do(func() { close(c.calledCh) })
@@ -231,7 +230,7 @@ func (d *deadlineAwareWorkerAbort) AbortAllWorkers(ctx context.Context, _, _, _ 
 	return nil
 }
 
-func (d *deadlineAwareWorkerAbort) AbortWorkersForRoot(ctx context.Context, _, _ string, _ []projectroot.RootRef, _ string) error {
+func (d *deadlineAwareWorkerAbort) AbortWorkerJobs(ctx context.Context, _ string, _ []string, _ string) error {
 	<-ctx.Done()
 	return nil
 }

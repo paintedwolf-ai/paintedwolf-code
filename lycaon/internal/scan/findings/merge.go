@@ -203,13 +203,31 @@ func mergeSCAFindings(winner, other api.SecurityFinding) api.SecurityFinding {
 			out.Properties.Lycaon.Advisory.SeveritySource = otherSrc
 		}
 	}
-	if preferSCALocation(other, winner) {
+	otherHint := ""
+	if other.Properties != nil && other.Properties.Lycaon != nil {
+		otherHint = strings.TrimSpace(other.Properties.Lycaon.HintCode)
+	}
+	winnerHint := strings.TrimSpace(out.Properties.Lycaon.HintCode)
+	switch {
+	case preferSCALocation(other, winner):
 		out.Locations = uniqueLocations(other.Locations, winner.Locations)
-	} else {
+		if otherHint != "" || PrimaryURI(other) != PrimaryURI(winner) {
+			out.Properties.Lycaon.HintCode = otherHint
+		}
+	case !preferSCALocation(winner, other) && winnerHint == "" && otherHint != "":
+		out.Locations = uniqueLocations(other.Locations, winner.Locations)
+		out.Properties.Lycaon.HintCode = otherHint
+	default:
 		out.Locations = uniqueLocations(winner.Locations, other.Locations)
 	}
 	if strings.TrimSpace(other.Message) != "" && len(strings.TrimSpace(winner.Message)) < len(strings.TrimSpace(other.Message)) {
 		out.Message = other.Message
+	}
+	if other.History != nil && !other.History.IntroducedAt.IsZero() {
+		if out.History == nil || out.History.IntroducedAt.IsZero() || other.History.IntroducedAt.Before(out.History.IntroducedAt) {
+			h := *other.History
+			out.History = &h
+		}
 	}
 	ensureSources(&out)
 	appendSource(&out, sourceLabel(other))

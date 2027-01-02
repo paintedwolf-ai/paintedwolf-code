@@ -1,6 +1,7 @@
 """R2 cache reads and deletes honor the exact observed object; rehearsal keeps locks, substitution,
 and cleanup observable."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import tempfile
@@ -10,9 +11,11 @@ from unittest import TestCase
 from unittest.mock import Mock
 from unittest.mock import patch
 import urllib.error
+import uuid
 
-from scripts.nix_cache import rehearsal_r2
+from scripts.nix_cache import publication, rehearsal_r2
 from scripts.nix_cache.r2 import R2Transport
+from scripts.release_assembly.refusal import RefusalError
 
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"
@@ -85,7 +88,7 @@ class RemoteCacheRehearsalEdges(unittest.TestCase):
 
                 def recover_lock(self, operation):
                     if operation != state["lock"]:
-                        raise ValueError("foreign lock")
+                        raise RefusalError("lock-recovery-operation-mismatch", "foreign lock")
                     state["lock"] = None
 
                 def verify_public(self, name, record):
@@ -97,16 +100,16 @@ class RemoteCacheRehearsalEdges(unittest.TestCase):
             def publish(_cache, _report, **_arguments):
                 publications.append(_report)
                 if len(publications) == 1:
-                    raise ValueError("metadata upload interrupted")
+                    raise RefusalError("rehearsal-metadata-interrupted", "metadata upload interrupted")
                 if state["lock"] is not None:
-                    raise ValueError("publication lock held")
+                    raise RefusalError("publication-lock-held", "publication lock held")
                 if state["withdrawn"]:
-                    raise ValueError("withdrawn")
+                    raise RefusalError("withdrawn-release-republish", "withdrawn")
 
             def cold_copy(_fixture, _backend, name, keys):
                 events.append(("copy", name, tuple(keys)))
                 if keys == ["new-public"] and name == "wrong-key-cold":
-                    raise ValueError("wrong key")
+                    raise RefusalError("nix-untrusted-signature", "wrong key")
 
             with patch.object(rehearsal_r2, "warm_missing"), \
                  patch.object(rehearsal_r2, "publish", side_effect=publish), \
@@ -157,6 +160,42 @@ class CacheR2ObjectEdges(TestCase):
         transport._aws.assert_not_called()
         transport.delete({"name": "release.narinfo", "etag": "new"})
         transport._aws.assert_called_once_with("delete-object", "--key", "nix-cache/release.narinfo")
+
+    def test_real_r2_lock_and_withdrawal_refusal_reasons(self):
+        held_operation = uuid.uuid4().hex
+        other_operation = uuid.uuid4().hex
+        held_bytes = json.dumps({"schema_version": 1, "operation": held_operation}, sort_keys=True).encode()
+
+        transport = R2Transport.__new__(R2Transport)
+        transport._read = Mock(return_value=(held_bytes, "etag-1"))
+        transport._write = Mock()
+        with self.assertRaises(RefusalError) as held_err:
+            with transport.serialized(uuid.uuid4().hex):
+                pass
+        self.assertEqual(held_err.exception.reason, "publication-lock-held")
+        transport._write.assert_not_called()
+
+        with self.assertRaises(RefusalError) as recover_err:
+            transport.recover_lock(other_operation)
+        self.assertEqual(recover_err.exception.reason, "lock-recovery-operation-mismatch")
+        transport._write.assert_not_called()
+
+        with self.assertRaises(ValueError) as bad_format_err:
+            transport.recover_lock("not-a-hex-operation")
+        self.assertIsNone(getattr(bad_format_err.exception, "reason", None))
+
+        class WithdrawnBackend:
+            @contextmanager
+            def serialized(self, _operation):
+                yield self
+
+            def read(self, name):
+                return b"{}" if name.endswith(".withdrawn") else None
+
+        checked = {"request": {"version": "1.0.0", "system": "x86_64-linux"}}
+        with self.assertRaises(RefusalError) as withdrawn_err:
+            publication._publish_objects(Path("/unused"), checked, WithdrawnBackend(), uuid.uuid4().hex)
+        self.assertEqual(withdrawn_err.exception.reason, "withdrawn-release-republish")
 
 
 if __name__ == "__main__":

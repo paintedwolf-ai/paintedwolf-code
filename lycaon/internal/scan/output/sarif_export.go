@@ -169,8 +169,8 @@ func sarifResultFromFinding(finding api.SecurityFinding) *sarif.Result {
 	}
 	result.CodeFlows = sarifDataflow(finding.Dataflow)
 	for _, location := range finding.Locations {
-		uri := strings.TrimSpace(location.URI)
-		if uri == "" {
+		uri := location.URI
+		if strings.TrimSpace(uri) == "" {
 			continue
 		}
 		region := &sarif.Region{}

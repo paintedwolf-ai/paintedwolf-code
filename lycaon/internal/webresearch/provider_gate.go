@@ -101,6 +101,12 @@ func (g *providerGate) acquire(ctx context.Context, authenticated bool) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		g.mu.Lock()
+		inCooldown := !g.coolUntil.IsZero() && g.now().Before(g.coolUntil)
+		g.mu.Unlock()
+		if inCooldown {
+			return ErrProviderPaced
+		}
 	}
 	return nil
 }
@@ -158,6 +164,13 @@ func (p *gatedSearchProvider) Search(ctx context.Context, s Settings, query stri
 					providerID: p.inner.ID(),
 					reason:     ReasonPaced,
 					detail:     "provider quota or pacing gate",
+				}
+			}
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return providerOutcome{
+					providerID: p.inner.ID(),
+					reason:     ReasonCut,
+					detail:     err.Error(),
 				}
 			}
 			return providerOutcome{

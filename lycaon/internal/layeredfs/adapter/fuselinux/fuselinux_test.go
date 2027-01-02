@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func confinementVerified(context.Context, adapter.ProbeConfig) error { return nil }
@@ -292,8 +293,14 @@ func TestImmediateCoherenceAndBackgroundProcessStability(t *testing.T) {
 		raw, err := os.ReadFile(filepath.Join(mnt, "watch.out"))
 		return err == nil && string(raw) == "lsp-coherent-v1\n"
 	})
-	_ = os.WriteFile(filepath.Join(mnt, "stop.flag"), []byte("1"), 0o644)
-	_ = bgCmd.Wait()
+	if err := os.WriteFile(filepath.Join(mnt, "stop.flag"), []byte("1"), 0o644); err != nil {
+		t.Fatalf("write stop.flag: %v", err)
+	}
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- bgCmd.Wait() }()
+	if err := testutil.Receive(t, "background watcher shutdown", waitDone); err != nil {
+		t.Fatalf("background watcher exited with error: %v", err)
+	}
 }
 
 func TestBarrierFailsOnDeadServerAndReleaseRefusesUnownedPath(t *testing.T) {

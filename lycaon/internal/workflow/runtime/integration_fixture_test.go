@@ -77,11 +77,14 @@ func registryDepsForTests(mgr *workflow.RunManager, blueprintMgr *blueprint.Mana
 		store := mgr.Store
 		base.ChildRunStatus = func(ctx context.Context, childRunID string) (string, error) {
 			child, err := store.Runs.Get(ctx, childRunID)
-			if errors.Is(err, runstate.ErrNotFound) || child == nil || !child.Status.IsTerminal() {
+			if errors.Is(err, runstate.ErrNotFound) {
 				return "", nil
 			}
 			if err != nil {
 				return "", err
+			}
+			if child == nil {
+				return "", nil
 			}
 			return string(child.Status), nil
 		}

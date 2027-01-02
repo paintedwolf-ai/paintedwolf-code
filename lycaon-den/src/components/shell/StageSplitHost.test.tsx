@@ -89,8 +89,8 @@ describe("StageSplitHost", () => {
       resize(200.6);
       expect(onWidth).not.toHaveBeenCalled();
       flush();
-      expect(onWidth.mock.calls).toEqual([[201]]);
-      resize(201);
+      expect(onWidth.mock.calls).toEqual([[200.6]]);
+      resize(200.6);
       flush();
       expect(onWidth).toHaveBeenCalledOnce();
       resize(Number.NaN);
@@ -101,7 +101,7 @@ describe("StageSplitHost", () => {
       unmount = undefined;
       expect(observer.disconnect).toHaveBeenCalledOnce();
       flush();
-      expect(onWidth.mock.calls).toEqual([[201], [0]]);
+      expect(onWidth.mock.calls).toEqual([[200.6], [0]]);
     } finally {
       unmount?.();
       vi.restoreAllMocks();

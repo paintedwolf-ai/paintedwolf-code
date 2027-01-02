@@ -93,6 +93,18 @@ export async function patchAppState(
       const windowIntent = incoming?.byWindow[identity];
       if (!windowIntent) throw new Error("Missing window tree configuration.");
       value = { byWindow: { ...current?.byWindow, [identity]: windowIntent } };
+    } else if (key === "display" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const current = parseAppState(readLocalDoc()).display;
+      value = { ...(current ?? {}), ...value };
+    } else if (key === "unfinishedRewinds" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const current: Record<string, unknown> = {
+        ...(parseAppState(readLocalDoc()).unfinishedRewinds ?? {}),
+      };
+      for (const [sessionId, entry] of Object.entries(value as Record<string, unknown>)) {
+        if (entry === null) delete current[sessionId];
+        else current[sessionId] = entry;
+      }
+      value = Object.keys(current).length > 0 ? current : null;
     }
     const storageKey = appStateStorageSliceKey(key);
     if (value === null) localStorage.removeItem(storageKey);

@@ -117,14 +117,14 @@ func (c *candidateCollector) addSettlements() {
 		if checkRef == "" {
 			checkRef = strings.TrimSpace(s.ProgramID)
 		}
-		display := runeclamp.ClampBytes(strings.TrimSpace(c.screen(s.DisplayName)), 240)
+		display := runeclamp.FitBytes(strings.TrimSpace(c.screen(s.DisplayName)), 240)
 		if display == "" {
 			display = checkRef
 		}
-		subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(s.Subject)), 240)
+		subject := runeclamp.FitBytes(strings.TrimSpace(c.screen(s.Subject)), 240)
 		if subject == "" && s.ObjectiveID != "" {
 			if row, ok := c.objByID[s.ObjectiveID]; ok && row.Verification != nil {
-				subject = runeclamp.ClampBytes(strings.TrimSpace(c.screen(row.Verification.Objective.Artifact.Identity)), 240)
+				subject = runeclamp.FitBytes(strings.TrimSpace(c.screen(row.Verification.Objective.Artifact.Identity)), 240)
 			}
 		}
 		prior := (!c.in.IntentBoundary.IsZero() && !s.SettledAt.IsZero() && s.SettledAt.Before(c.in.IntentBoundary)) ||
@@ -201,11 +201,11 @@ func (c *candidateCollector) addRunningBindings() {
 		if checkRef == "" {
 			checkRef = strings.TrimSpace(b.ProgramID)
 		}
-		display := runeclamp.ClampBytes(strings.TrimSpace(c.screen(b.DisplayName)), 240)
+		display := runeclamp.FitBytes(strings.TrimSpace(c.screen(b.DisplayName)), 240)
 		if display == "" {
 			display = checkRef
 		}
-		subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(b.Objective.Artifact.Identity)), 240)
+		subject := runeclamp.FitBytes(strings.TrimSpace(c.screen(b.Objective.Artifact.Identity)), 240)
 		prior := (!c.in.IntentBoundary.IsZero() && !b.AdmittedAt.IsZero() && b.AdmittedAt.Before(c.in.IntentBoundary)) ||
 			(c.in.CurrentTurnID != "" && b.Objective.TurnID != "" && b.Objective.TurnID != c.in.CurrentTurnID)
 		if !knownRunDisposition(b.RunDisposition) {
@@ -275,8 +275,8 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			if execState == api.VerificationExecutionStateExecuted {
 				assertionPtr = &satisfied
 			}
-			subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(v.Objective.Artifact.Identity)), 240)
-			display := runeclamp.ClampBytes(strings.TrimSpace(c.screen(row.Label)), 240)
+			subject := runeclamp.FitBytes(strings.TrimSpace(c.screen(v.Objective.Artifact.Identity)), 240)
+			display := runeclamp.FitBytes(strings.TrimSpace(c.screen(row.Label)), 240)
 			if display == "" {
 				display = subject
 			}
@@ -350,7 +350,6 @@ func (c *candidateCollector) addEvidenceRecords() {
 		cwd, _ := record.Artifacts["cwd"].(string)
 		rev, _ := record.Artifacts["source_revision"].(string)
 		rootDigest, _ := record.Artifacts["source_root_digest"].(string)
-		intentID, _ := record.Artifacts["user_intent_id"].(string)
 		verdict := api.VerificationObservedVerdict(record.GateVerdict)
 		if verdict != "" && !knownObservedVerdict(verdict) {
 			refuseCandidate(key, "observed_verdict", record.GateVerdict)
@@ -362,8 +361,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 			(strings.TrimSpace(cwd) == "" || strings.TrimSpace(cwd) == ".") {
 			disp = api.VerificationRunDispositionConfiguredProjectCheck
 		}
-		prior := (!c.in.IntentBoundary.IsZero() && record.GateAt().Before(c.in.IntentBoundary)) ||
-			(c.in.CurrentTurnID != "" && intentID != "" && intentID != c.in.CurrentTurnID)
+		prior := isPriorTurnVerifyRecord(record, c.in.IntentBoundary, c.in.CurrentTurnID)
 		checkRef := strings.TrimSpace(checkID)
 		if checkRef == "" {
 			checkRef = strings.TrimSpace(programID)
@@ -371,7 +369,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 		if checkRef == "" {
 			checkRef = "check-" + strconv.Itoa(i+1)
 		}
-		display := runeclamp.ClampBytes(strings.TrimSpace(c.screen(cmd)), 240)
+		display := runeclamp.FitBytes(strings.TrimSpace(c.screen(cmd)), 240)
 		if display == "" {
 			display = checkRef
 		}
@@ -446,5 +444,5 @@ func screenedDetailRef(ref string, screen func(string) string) string {
 	if !invocation.IsOutputReference(ref) {
 		return ""
 	}
-	return runeclamp.ClampBytes(strings.TrimSpace(screen(ref)), 240)
+	return runeclamp.FitBytes(strings.TrimSpace(screen(ref)), 240)
 }

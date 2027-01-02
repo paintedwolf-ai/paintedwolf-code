@@ -51,6 +51,7 @@ export function createSearchResultsController(options: Options) {
   const [loadingPage, setLoadingPage] = createSignal(false);
   const [pageLoadFailed, setPageLoadFailed] = createSignal(false);
   const [searchFailed, setSearchFailed] = createSignal(false);
+  const [symbolRefreshStopped, setSymbolRefreshStopped] = createSignal(false);
   const [apiLint, setApiLint] = createSignal<QueryLintError | null>(null);
   const [selectedHit, setSelectedHit] = createSignal<SearchHit | null>(null);
   const [selectedHitKey, setSelectedHitKey] = createSignal<string | null>(null);
@@ -66,7 +67,11 @@ export function createSearchResultsController(options: Options) {
     presentation: "foreground" | "background" = "foreground",
   ) => {
     if (!options.residentLive()) return;
-    if (presentation === "foreground") searchRefresh.reset();
+    if (presentation === "foreground") {
+      scheduleSearch.cancel();
+      searchRefresh.reset();
+      setSymbolRefreshStopped(false);
+    }
     searchController?.abort();
     const controller = new AbortController();
     searchController = controller;
@@ -82,6 +87,7 @@ export function createSearchResultsController(options: Options) {
       setLoadingPage(false);
       setPageLoadFailed(false);
       setSearchFailed(false);
+      setSymbolRefreshStopped(false);
       setSearchFrame({ pages: [], index: 0 });
       setApiLint(null);
       options.setPreviewLint(null);
@@ -137,10 +143,15 @@ export function createSearchResultsController(options: Options) {
         if (!selected) setSelectedHitKey(null);
       }
       if (presentation === "foreground") {
-        recordRecentQuery(trimmed, options.originProjectId());
-        options.updateRecent();
+        try {
+          recordRecentQuery(trimmed, options.originProjectId());
+          options.updateRecent();
+        } catch {
+          // History persistence failures must not discard usable search results.
+        }
       }
       if (presentation === "foreground" && searchNeedsRefinement(result)) {
+        setSymbolRefreshStopped(false);
         queueMicrotask(() => {
           if (options.residentLive() && current()) void runSearch(trimmed, "background");
         });
@@ -148,6 +159,7 @@ export function createSearchResultsController(options: Options) {
         searchRefresh.schedule(result, () =>
           options.residentLive() && current() && void runSearch(trimmed, "background"),
         );
+        setSymbolRefreshStopped(searchRefresh.symbolExhausted());
       }
     } catch (err) {
       if (!current()) return;
@@ -157,8 +169,10 @@ export function createSearchResultsController(options: Options) {
         options.reportError(err);
         return;
       }
-      // Failed queries clear retained results.
+      // Failed queries clear retained results and prior selection.
       setSearchFrame({ pages: [], index: 0 });
+      setSelectedHit(null);
+      setSelectedHitKey(null);
       if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint(lintFromApiError(err));
       } else {
@@ -270,12 +284,17 @@ export function createSearchResultsController(options: Options) {
   }, { defer: true });
 
   const scheduleSearch = createDebounced(() => void runSearch(options.query()));
+  const scopedMatchOptions = () => {
+    const match = options.matchOptions();
+    const sessionId = options.originSessionId?.()?.trim() || undefined;
+    return sessionId ? { ...match, sessionId } : match;
+  };
   // Debounce only material request changes.
   const searchRequestKey = createMemo(() =>
     JSON.stringify({
       query: options.query(),
       projectId: options.originProjectId() ?? undefined,
-      options: options.matchOptions(),
+      options: scopedMatchOptions(),
     }),
   );
   const presentedSearchKey = () => {
@@ -311,11 +330,21 @@ export function createSearchResultsController(options: Options) {
     setRefining(false);
     setSearchFailed(false);
     searchRefresh.reset();
+    setSymbolRefreshStopped(false);
     scheduleSearch();
   });
 
+  const continueSymbolSearch = () => {
+    const trimmed = options.query().trim();
+    if (!trimmed) return;
+    searchRefresh.reset();
+    setSymbolRefreshStopped(false);
+    void runSearch(trimmed, "background");
+  };
+
   return { searchFrame, searchPages, pageIndex, currentPage, response, indexing,
-    loading, refining, loadingPage, pageLoadFailed, searchFailed, apiLint, setApiLint,
+    loading, refining, loadingPage, pageLoadFailed, searchFailed, symbolRefreshStopped,
+    continueSymbolSearch, apiLint, setApiLint,
     selectedHit, setSelectedHit, selectedHitKey, setSelectedHitKey, runSearch,
     showPage, loadNextPage, searchRequestChanged, coldSearchPending, retainingResults,
     showRetainedWait, setResultsViewport: (el: HTMLDivElement) => { resultsViewport = el; },

@@ -11,8 +11,8 @@ x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:grep_stopped_files
 message: grep stopped searching some files
 what: 'grep stopped searching {{ paintedwolf.grep_stopped_inputs }} at that line; the first stopped file printed {{ paintedwolf.grep_lines_emitted_before_stop }} lines before it stopped.'
-cause: 'That record exceeded the {{ paintedwolf.grep_stop_resource }} budget. Every other file was searched: {{ paintedwolf.grep_searched_files }} searched, {{ paintedwolf.grep_matched_files }} with matches.'
-why: Exit status 2 reflects the stopped files. The output before each stop and every other file's results stand.
+cause: 'That record exceeded the {{ paintedwolf.grep_stop_resource }} budget ({{ paintedwolf.grep_searched_files }} searched, {{ paintedwolf.grep_matched_files }} with matches, {{ paintedwolf.grep_stopped_count }} stopped).'
+why: 'Exit status 2 reflects stopped or unreadable files. Output emitted before each stop and matches from searched files stand.'
 fix: Exclude the stopped files with --exclude, or search them by line range.
 instead: A fixed-string search (-F) bounds work by record length when regular expressions are unnecessary.
 x-paintedwolf-scenarios:

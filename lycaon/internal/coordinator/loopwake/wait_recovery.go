@@ -112,7 +112,8 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		}
 		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
 			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
-			triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
+			triggers: triggers, conditions: lease.Conditions,
+			processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
 			watchHandles:   watchHandlesFromConditions(lease.Conditions),
 			refusalHandles: loop.watchedCommands(ctx, lease.SessionID, watchHandlesFromConditions(lease.Conditions)),
 			mover:          SleepMoverHost,

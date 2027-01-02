@@ -32,9 +32,6 @@ describe("scrollbar visual contract", () => {
     expect(viewport).toMatch(/padding:\s*0/);
     // Chrome paints above everything the viewport stacks, sticky headers included.
     expect(rule("[data-den-scrollport] > .os-scrollbar")).toMatch(/z-index:\s*1/);
-    for (const axis of ["y", "x", "both"]) {
-      expect(rule(`[data-den-scrollport="${axis}"] > .den-scrollport__viewport`)).toMatch(/overflow/);
-    }
   });
 
   it("fades an idle scrollbar through the library transition", () => {

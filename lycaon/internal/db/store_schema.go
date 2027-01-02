@@ -10,7 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 var (
@@ -44,6 +46,10 @@ func mustSchemaVersion(raw []byte) int {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&lock); err != nil || lock.Version < 1 {
+		panic(fmt.Sprintf("schema_version_lock.json must hold one positive schema_version: %s", raw))
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		panic(fmt.Sprintf("schema_version_lock.json must hold one positive schema_version: %s", raw))
 	}
 	return lock.Version
@@ -155,7 +161,9 @@ func stageSnapshotPath(destPath string) (string, func(), error) {
 	}
 	return tmpPath, func() {
 		_ = os.Remove(tmpPath) // #nosec G703
-		_ = RemoveStoreSidecars(tmpPath)
+		if err := RemoveStoreSidecars(tmpPath); err != nil {
+			slog.Warn("remove staging snapshot sidecars failed", "path", tmpPath, "error", err)
+		}
 	}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,11 +59,11 @@ func (r *canaryReview) RequestCheckpoint(_ context.Context, req hitl.CheckpointR
 			}
 		}
 	}
-	return &hitl.CheckpointResponse{CheckpointID: fmt.Sprint(r.cards), Status: hitl.DecisionStatusPending}, nil
+	return &hitl.CheckpointResponse{CheckpointID: fmt.Sprint(r.cards), Status: api.CheckpointStatusPending}, nil
 }
 
 func (r *canaryReview) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: api.CheckpointStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
 }
 
 func (r *canaryReview) Await(_ context.Context, ask tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {

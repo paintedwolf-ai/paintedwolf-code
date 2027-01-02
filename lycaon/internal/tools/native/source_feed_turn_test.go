@@ -97,7 +97,7 @@ func TestCommandFailureLoopAdmitsRecordedSourceRepair(t *testing.T) {
 			tctx.Source.SourceLedger = ledger
 			tctx.Source.Observations = ledger.Inventory
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: tctx.Identity.Agent, Tools: map[string]bool{"command": true}}})
-			runner := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: newTestBackgroundRegistry(t)}
+			runner := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: nativefixture.BackgroundRegistry(t)}
 			args := map[string]any{"command": "test -f ready.txt"}
 			if mode == "terminal" {
 				args["terminal_capture"] = map[string]any{}

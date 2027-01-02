@@ -4,6 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import { ESLint } from "eslint";
+import plugin from "./plugin.js";
 import invariants from "./invariants/index.js";
 import { loadDeclaredProviderKinds } from "./invariants/provider-boundary.js";
 import { cases as computationCases } from "./rules/no-computation-in-jsx-callback.js";
@@ -16,6 +17,7 @@ import { cases as leakCases } from "./rules/no-show-accessor-prop-leak.js";
 import { cases as groupCases } from "./rules/no-redeclared-vocab-groups.js";
 import { cases as vocabLiteralCases } from "./rules/no-vocab-literal-comparisons.js";
 import { cases as vocabExhaustiveCases } from "./rules/require-exhaustive-vocab-defaults.js";
+import { cases as clockScopeCases } from "./rules/no-unscoped-real-time-in-tests.js";
 
 const denRoot = path.resolve(import.meta.dirname, "..");
 const failures = [];
@@ -39,6 +41,34 @@ function countRuleErrors(result, entry) {
   ).length;
 }
 
+const ruleCaseMap = new Map([
+  ["no-computation-in-jsx-callback", computationCases],
+  ["no-error-text-branching", errorTextCases],
+  ["no-http-error-status-branching", statusCases],
+  ["no-keyed-settings-draft", draftCases],
+  ["no-native-smooth-scroll", scrollCases],
+  ["no-navigator-platform-sniffing", navigatorPlatformCases],
+  ["no-show-accessor-prop-leak", leakCases],
+  ["no-redeclared-vocab-groups", groupCases],
+  ["no-vocab-literal-comparisons", vocabLiteralCases],
+  ["require-exhaustive-vocab-defaults", vocabExhaustiveCases],
+  ["no-unscoped-real-time-in-tests", clockScopeCases],
+]);
+
+// Every rule registered on the plugin must have live seeded cases derived from plugin.rules.
+const registeredLocalRules = Object.keys(plugin.rules).filter((name) => name !== "invariants");
+for (const ruleName of registeredLocalRules) {
+  const entries = ruleCaseMap.get(ruleName);
+  if (!entries || entries.length === 0) {
+    failures.push(`den/${ruleName}: registered in plugin.js without seeded canary cases`);
+  }
+}
+for (const ruleName of ruleCaseMap.keys()) {
+  if (!Object.hasOwn(plugin.rules, ruleName)) {
+    failures.push(`den/${ruleName}: seeded in canary.js but not registered in plugin.js`);
+  }
+}
+
 const cases = [
   ...invariants.flatMap((invariant) => [
     {
@@ -57,18 +87,10 @@ const cases = [
       marker: `[${invariant.name}]`,
     })),
   ]),
-  ...[
-    ["den/no-computation-in-jsx-callback", computationCases],
-    ["den/no-error-text-branching", errorTextCases],
-    ["den/no-http-error-status-branching", statusCases],
-    ["den/no-keyed-settings-draft", draftCases],
-    ["den/no-native-smooth-scroll", scrollCases],
-    ["den/no-navigator-platform-sniffing", navigatorPlatformCases],
-    ["den/no-show-accessor-prop-leak", leakCases],
-    ["den/no-redeclared-vocab-groups", groupCases],
-    ["den/no-vocab-literal-comparisons", vocabLiteralCases],
-    ["den/require-exhaustive-vocab-defaults", vocabExhaustiveCases],
-  ].flatMap(([rule, ruleCases]) => ruleCases.map((entry) => ({ ...entry, label: rule, rule }))),
+  ...registeredLocalRules.flatMap((ruleName) => {
+    const rule = `den/${ruleName}`;
+    return (ruleCaseMap.get(ruleName) ?? []).map((entry) => ({ ...entry, label: rule, rule }));
+  }),
   ...[
     { code: `export const Seed = () => <div class="flex flex-col flex-row" />;`, some: true },
     { code: `import { cn } from "../../shared/cn.ts"; export const Seed = () => <div class={cn("flex flex-col flex-row")} />;`, some: true },
@@ -98,6 +120,26 @@ for (const entry of cases) {
   // A seed may trip its rule more than once; a rule case states its exact count.
   if (entry.some ? found === 0 : found !== entry.errors) {
     failures.push(`${entry.label}: expected ${entry.some ? "an error report" : `${entry.errors} error report(s)`} in ${entry.file}, found ${found}\n    ${entry.code.trim()}`);
+  }
+}
+
+// Verify configured ESLint routing covers every test-code.json path class under Den roots.
+const clockScopeRouteChecks = [
+  { file: "shared/__tests__/clock.ts", active: true },
+  { file: "shared/clock.spec.integration.ts", active: true },
+  { file: "src/clock.test.browser.ts", active: true },
+  { file: "src/test_clock.ts", active: true },
+  { file: "src/testcorpus/clock.ts", active: true },
+  { file: "src/verification_tests/clock.ts", active: true },
+  { file: "e2e/sidecar-cors.spec.ts", active: true },
+  { file: "src/App.tsx", active: false },
+];
+for (const route of clockScopeRouteChecks) {
+  const cfg = await eslint.calculateConfigForFile(path.join(denRoot, route.file));
+  const setting = cfg?.rules?.["den/no-unscoped-real-time-in-tests"];
+  const active = Array.isArray(setting) ? setting[0] !== 0 && setting[0] !== "off" : Boolean(setting && setting !== "off");
+  if (active !== route.active) {
+    failures.push(`den/no-unscoped-real-time-in-tests routing: expected active=${route.active} for ${route.file}, got ${active}`);
   }
 }
 
@@ -136,6 +178,31 @@ try {
   const expected = ["kinds_only", "providers_only", "shared_kind"];
   if (JSON.stringify(loaded) !== JSON.stringify(expected)) {
     failures.push(`provider-boundary catalog union: expected ${JSON.stringify(expected)}, got ${JSON.stringify(loaded)}`);
+  }
+
+  for (const omitted of ["provider-kinds.yaml", "providers.yaml"]) {
+    const partialTmp = mkdtempSync(path.join(os.tmpdir(), "den-provider-partial-"));
+    try {
+      const partialHostDir = path.join(partialTmp, "lycaon/config/packs/painted-wolf/platform/host");
+      mkdirSync(partialHostDir, { recursive: true });
+      if (omitted !== "provider-kinds.yaml") {
+        writeFileSync(path.join(partialHostDir, "provider-kinds.yaml"), "kinds:\n  kinds_only: {}\n");
+      }
+      if (omitted !== "providers.yaml") {
+        writeFileSync(path.join(partialHostDir, "providers.yaml"), "providers:\n  - kind: providers_only\n");
+      }
+      let threw = false;
+      try {
+        loadDeclaredProviderKinds(partialTmp);
+      } catch {
+        threw = true;
+      }
+      if (!threw) {
+        failures.push(`provider-boundary missing ${omitted}: expected loadDeclaredProviderKinds to throw`);
+      }
+    } finally {
+      rmSync(partialTmp, { recursive: true, force: true });
+    }
   }
 } finally {
   rmSync(catalogTmp, { recursive: true, force: true });

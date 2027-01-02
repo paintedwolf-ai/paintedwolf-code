@@ -108,24 +108,50 @@ func TestReviewPreparationDoesNotBlockConcurrentReads(t *testing.T) {
 func TestIdenticalReviewFactsPreserveRevision(t *testing.T) {
 	view, root := viewFixture(t)
 	<-view.Prepare()
-	build := func() *ReviewSet {
+	build := func(name string) *ReviewSet {
 		builder := view.ReviewBuilder(t.Context())
 		defer builder.Close()
-		testutil.FailErr(t, "record review fact", builder.Add(Address{Root: root.ID, Path: "gone.txt"}))
+		testutil.FailErr(t, "record review fact", builder.Add(Address{Root: root.ID, Path: name}))
 		review, err := builder.Finish()
 		testutil.FailErr(t, "finish review facts", err)
 		return review
 	}
-	testutil.FailErr(t, "install review", view.SetReview(build()))
+	testutil.FailErr(t, "install review", view.SetReview(build("gone.txt")))
 	view.mu.Lock()
 	before := view.revision
 	original := view.review
 	view.mu.Unlock()
-	testutil.FailErr(t, "refresh identical review", view.SetReview(build()))
+	testutil.FailErr(t, "refresh identical review", view.SetReview(build("gone.txt")))
 	view.mu.Lock()
-	defer view.mu.Unlock()
-	if view.revision != before || view.review != original {
+	sameRev := view.revision
+	sameReview := view.review
+	view.mu.Unlock()
+	if sameRev != before || sameReview != original {
 		t.Fatal("identical facts replaced the retained review")
+	}
+
+	// Nonempty review facts with a different path under the same root must replace the revision and visible path.
+	testutil.FailErr(t, "install changed review", view.SetReview(build("different.txt")))
+	view.mu.Lock()
+	changedRev := view.revision
+	changedReview := view.review
+	view.mu.Unlock()
+	if changedRev == before || changedReview == original {
+		t.Fatal("changed review facts did not advance revision")
+	}
+	frame, err := captureForTest(t, view).Frame(t.Context(), FrameRequest{Offset: 0, Limit: 10})
+	testutil.FailErr(t, "read frame after changed review", err)
+	var sawDifferent, sawGone bool
+	for _, row := range frame.Rows {
+		if row.Address.Path == "different.txt" {
+			sawDifferent = true
+		}
+		if row.Address.Path == "gone.txt" {
+			sawGone = true
+		}
+	}
+	if !sawDifferent || sawGone {
+		t.Fatalf("changed review frame = %+v, want different.txt and not gone.txt", frame.Rows)
 	}
 }
 

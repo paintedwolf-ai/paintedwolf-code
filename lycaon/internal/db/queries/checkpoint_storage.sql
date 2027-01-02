@@ -1,13 +1,19 @@
 -- name: GetCheckpointPrunedAt :one
 SELECT pruned_at FROM checkpoint_anchors WHERE session_id = ? AND anchor_id = ?;
 
+-- name: UpdateCheckpointAnchor :execrows
+UPDATE checkpoint_anchors
+SET manifest_json = sqlc.arg(manifest_json)
+WHERE session_id = sqlc.arg(session_id)
+  AND anchor_id = sqlc.arg(anchor_id)
+  AND (root_key = sqlc.arg(root_key) OR root_key = sqlc.arg(prior_root_key));
+
 -- name: PutCheckpointAnchor :execrows
 INSERT INTO checkpoint_anchors(session_id, anchor_id, project_id, root_key, sealed_at, manifest_json)
 SELECT sqlc.arg(session_id), sqlc.arg(anchor_id), project_id,
        sqlc.arg(root_key), sqlc.arg(sealed_at), sqlc.arg(manifest_json)
 FROM sessions WHERE id = sqlc.arg(session_id)
-ON CONFLICT(session_id, anchor_id) DO UPDATE SET manifest_json = excluded.manifest_json
-WHERE checkpoint_anchors.root_key = excluded.root_key;
+ON CONFLICT(session_id, anchor_id) DO NOTHING;
 
 -- name: InsertCheckpointSourceObject :exec
 INSERT INTO source_blob_objects(sha256, size, stored_size, storage_relpath, git_oid_sha1, git_oid_sha256)

@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -23,12 +25,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
-// A delayed observation may reach a narrower audience than the actor who
-// opened the database. The original source and target cannot confer a retry.
-func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
-	// A command schema may still be offered while its program authority is
-	// gone. The current view can be valid without authorizing even .tables.
-	denied := false
+// withRevokedDatabaseProgram adds the recipient whose command schema is still
+// offered while its program authority is gone. Its view can be valid without
+// authorizing even .tables.
+func withRevokedDatabaseProgram(cells []oarproducers.AuthCell) ([]oarproducers.AuthCell, error) {
 	for _, cell := range cells {
 		if !cell.IsBoundary || cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.AcceptsField("command", "command") {
 			continue
@@ -38,18 +38,28 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 		cell.Auth.ProgramTable = nil
 		cell.Reach = cell.Reach.WithProgramTable(nil)
 		cell.Auth.Reach = cell.Reach
-		cells = append(cells[:len(cells):len(cells)], cell)
-		denied = true
-		break
+		return append(cells[:len(cells):len(cells)], cell), nil
 	}
-	if !denied {
-		return fmt.Errorf("database program revocation lacks a callable command control")
+	return nil, fmt.Errorf("database program revocation lacks a callable command control")
+}
+
+// A delayed observation may reach a narrower audience than the actor who
+// opened the database. The original source and target cannot confer a retry.
+func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	cells, err := withRevokedDatabaseProgram(cells)
+	if err != nil {
+		return err
 	}
-	stops, err := databaseStops()
+	queries, err := databaseRecommendations(s.Catalog)
+	if err != nil {
+		return err
+	}
+	stops, err := databaseStops(queries)
 	if err != nil {
 		return err
 	}
 	for _, cell := range cells {
+		recipient := cell.RefusalRecipient()
 		for _, variant := range stops {
 			tools := []string{"command"}
 			if cell.IsBoundary && variant.command != "" {
@@ -107,7 +117,8 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 						}
 					}
 					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
+					rejectionID := fmt.Sprintf("database/%s/%+v/%t/%t", tool, variant, committed, canSave)
+					obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, rejectionID, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
 					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
@@ -165,8 +176,47 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 
-// listScansQuery is the read an unknown scan id recovers with.
-const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY created_at DESC LIMIT 20"
+// Use the same recovery queries for route checks and schema execution.
+// Dynamic record examples come from the record catalog and the refusal data.
+func databaseRecommendations(catalog *extpacks.EffectiveCatalog) (map[string][]string, error) {
+	queries := make(map[string][]string)
+	for _, id := range catalog.LoadedUnitIDs() {
+		if extpacks.KindRootForUnitID(id) != extpacks.NextStepsKindRoot {
+			continue
+		}
+		content, _, ok := catalog.UnitContent(id)
+		if !ok {
+			return nil, fmt.Errorf("missing next steps for %s", id)
+		}
+		ns, err := oar.DecodeNextSteps(content)
+		if err != nil {
+			return nil, fmt.Errorf("decode %s: %w", id, err)
+		}
+		queries[id] = sqliteQueries(ns.Steps)
+	}
+	for _, code := range []policycode.Code{policycode.ScanNotFound, policycode.ScanPassNotFound} {
+		if len(queries[extpacks.NextStepsUnitID(code.String())]) != 1 {
+			return nil, fmt.Errorf("%s needs one database recovery query", code)
+		}
+	}
+	return queries, nil
+}
+
+func sqliteQueries(steps []oar.NextStep) []string {
+	var queries []string
+	for _, step := range steps {
+		if step.Complete && len(step.Program) > 1 && step.Program[0] == "sqlite3" {
+			for i, word := range step.Program[1:] {
+				if slices.Contains(step.Operands, i+1) || strings.HasPrefix(word, "-") || strings.HasPrefix(word, ".") || strings.Contains(word, "{{") {
+					continue
+				}
+				queries = append(queries, word)
+			}
+		}
+		queries = append(queries, sqliteQueries(step.Or)...)
+	}
+	return queries
+}
 
 type databaseStopCase struct {
 	kind              shell.ErrorKind
@@ -185,8 +235,11 @@ type databaseStopCase struct {
 	rootsMore int
 }
 
-func databaseStops() ([]databaseStopCase, error) {
+func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
+	listScansQuery := queries[extpacks.NextStepsUnitID(policycode.ScanNotFound.String())][0]
+	listPassesQuery := queries[extpacks.NextStepsUnitID(policycode.ScanPassNotFound.String())][0]
 	missingScan := &scan.DrilldownReject{Code: policycode.ScanNotFound}
+	missingPass := &scan.DrilldownReject{Code: policycode.ScanPassNotFound}
 	unknownVersion := &sourcerelations.VersionError{Path: "src/server.go", Version: "v_unknown"}
 	versions, _ := unknownVersion.RejectData()["records_example"].(string)
 	cases := []databaseStopCase{
@@ -199,6 +252,8 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.Execution, saved: true, lostRows: true},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},
+		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions},
 		{kind: shell.RecordsCoded, coded: unknownVersion, relation: string(recordrelations.SourceChanges), command: versions, fallback: true},
 		{kind: shell.RecordsCoded, coded: &sourcerelations.VersionError{Path: "src/server.go", Version: "v_old", Lost: true}, relation: string(recordrelations.SourceChanges), command: versions, revoked: true},

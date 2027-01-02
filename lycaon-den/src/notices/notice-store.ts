@@ -218,13 +218,23 @@ function touchBucket(order: readonly string[], key: string): string[] {
   return [...order.filter((k) => k !== key), key];
 }
 
-/** Enforce the global bucket cap. */
+const APP_BUCKET_KEY = noticeScopeKey(APP_SCOPE);
+
+/** Enforce the global bucket cap while preserving installation-wide app notices. */
 function evictOldestBuckets(next: NoticeStoreState): NoticeStoreState {
   if (next.order.length <= MAX_NOTICE_BUCKETS) return next;
-  const drop = next.order.slice(0, next.order.length - MAX_NOTICE_BUCKETS);
+  let excess = next.order.length - MAX_NOTICE_BUCKETS;
   const buckets = { ...next.buckets };
-  for (const key of drop) delete buckets[key];
-  return { buckets, order: next.order.slice(drop.length) };
+  const kept: string[] = [];
+  for (const key of next.order) {
+    if (excess > 0 && key !== APP_BUCKET_KEY) {
+      delete buckets[key];
+      excess--;
+      continue;
+    }
+    kept.push(key);
+  }
+  return { buckets, order: kept };
 }
 
 /** Withdraw a condition published outside a component. */

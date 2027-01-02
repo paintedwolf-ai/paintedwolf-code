@@ -6,6 +6,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,22 +17,49 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// expiringContext reaches its deadline when the test closes expired.
+type expiringContext struct {
+	context.Context
+	expired chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.expired }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
 	clock := newTestClock()
-	cadence, store, _ := newBlockingCadence(t, clock)
+	cadence, store, coord := newBlockingCadence(t, clock)
 	dir := t.TempDir()
 	seedNonEmptyProject(t, dir)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	err := cadence.BaselineRoot(ctx, dir)
-	if err == nil {
-		t.Fatalf("attach error = %v, want the deadline named", err)
+	ctx := expiringContext{Context: t.Context(), expired: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- cadence.BaselineRoot(ctx, dir) }()
+	testutil.WaitFor(t, "a baseline waits on the coordinator", func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return coord.waited > 0
+	})
+	close(ctx.expired)
+	// The dispatch report carries its causes as text.
+	if err := <-done; err == nil || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Fatalf("attach error = %v, want %v", err, context.DeadlineExceeded)
 	}
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
 	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath", err)
+	if len(rows) == 0 {
+		t.Fatal("expected at least one claimed series row restored after deadline")
+	}
 	for _, row := range rows {
 		if row.DispatchToken != "" || row.DueAt.IsZero() {
 			t.Fatalf("scanner %s still holds a claim after the deadline: %+v", row.ScannerID, row)
@@ -44,6 +73,10 @@ func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
 }
 
 func TestCadenceHeartbeatKeepsALiveClaimFromBeingRecovered(t *testing.T) {
+	origHeartbeat := dispatchHeartbeatEvery
+	dispatchHeartbeatEvery = 10 * time.Millisecond
+	t.Cleanup(func() { dispatchHeartbeatEvery = origHeartbeat })
+
 	clock := newTestClock()
 	cadence, store, coord := newBlockingCadence(t, clock)
 	dir := t.TempDir()
@@ -60,15 +93,24 @@ func TestCadenceHeartbeatKeepsALiveClaimFromBeingRecovered(t *testing.T) {
 		defer coord.mu.Unlock()
 		return coord.waited > 0
 	})
-	// Heartbeats retain the claim while publication waits beyond its TTL.
+	// The automatic claim heartbeat must refresh ClaimHeartbeatAt while publication
+	// waits beyond its TTL, keeping Tick from recovering the live claim.
 	clock.Advance(scanbase.DispatchClaimTTL + time.Minute)
-	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
-	testutil.FailErr(t, "ListSeriesForPath", err)
-	for i := range rows {
-		testutil.FailErr(t, "heartbeat", store.Series.HeartbeatClaim(context.Background(), rows[i], clock.Now()))
-	}
+	wantAt := clock.Now()
+	testutil.WaitFor(t, "automatic heartbeat refreshes all live claims", func() bool {
+		rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
+		if err != nil || len(rows) == 0 {
+			return false
+		}
+		for _, row := range rows {
+			if row.DispatchToken == "" || row.ClaimHeartbeatAt.Before(wantAt) {
+				return false
+			}
+		}
+		return true
+	})
 	cadence.Tick(context.Background())
-	rows, err = store.Series.ListSeriesForPath(context.Background(), canonical)
+	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath after tick", err)
 	for _, row := range rows {
 		if row.DispatchToken == "" {
@@ -94,11 +136,16 @@ func TestCadenceWritesDuringAClaimAccumulateWithoutBecomingDue(t *testing.T) {
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
 
-	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done, joined := make(chan error, 1), make(chan struct{})
 	go func() {
-		_ = cadence.BaselineRoot(context.Background(), dir)
-		close(done)
+		defer close(joined)
+		done <- cadence.BaselineRoot(ctx, dir)
 	}()
+	t.Cleanup(func() {
+		cancel()
+		<-joined
+	})
 	testutil.WaitFor(t, "a baseline waits on the coordinator", func() bool {
 		coord.mu.Lock()
 		defer coord.mu.Unlock()
@@ -107,21 +154,32 @@ func TestCadenceWritesDuringAClaimAccumulateWithoutBecomingDue(t *testing.T) {
 	testutil.FailErr(t, "NoteWrites during claim", noteCadenceWrites(context.Background(), cadence, dir, []string{"main.go"}))
 	rows, err := store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath", err)
+	if len(rows) == 0 {
+		t.Fatal("no scanner was claimed")
+	}
+	claimed := scannerIDs(rows)
 	for _, row := range rows {
-		if !row.DueAt.IsZero() {
-			t.Fatalf("scanner %s became due while claimed: %+v", row.ScannerID, row)
+		if row.DispatchToken == "" || !row.DueAt.IsZero() {
+			t.Fatalf("scanner %s lost its claim or became due while claimed: %+v", row.ScannerID, row)
 		}
 		if len(row.DesiredPaths) != 1 || row.DesiredPaths[0] != "main.go" {
 			t.Fatalf("scanner %s lost the write recorded while claimed: %+v", row.ScannerID, row)
 		}
 	}
 	close(coord.release)
-	<-done
+	testutil.FailErr(t, "publish the baseline", <-done)
 	rows, err = store.Series.ListSeriesForPath(context.Background(), canonical)
 	testutil.FailErr(t, "ListSeriesForPath after settle", err)
+	if got := scannerIDs(rows); got != claimed {
+		t.Fatalf("scanners after settle = %q, want %q", got, claimed)
+	}
 	for _, row := range rows {
 		if row.DispatchToken != "" || row.DueAt.IsZero() {
 			t.Fatalf("scanner %s did not re-arm its held desire when the claim settled: %+v", row.ScannerID, row)
+		}
+		// A failed publication also re-arms, but takes no generation as its base.
+		if row.LastCoveredSnapshotID == "" || !slices.Equal(row.DesiredPaths, []string{"main.go"}) {
+			t.Fatalf("scanner %s lost its base or the held write: %+v", row.ScannerID, row)
 		}
 	}
 }

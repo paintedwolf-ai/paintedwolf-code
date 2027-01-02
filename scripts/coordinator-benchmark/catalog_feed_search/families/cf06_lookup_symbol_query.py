@@ -146,6 +146,9 @@ def run_s05_sidecar(
         if idx % 3 == 0 and (not hits or str(hits[0].get("title") or "") != target.name):
             summary.record_fail({"instance": idx, "query": q, "top": hits[0] if hits else None, "want": target.name})
             continue
+        if idx % 3 != 0 and not any(str(h.get("title") or "") == target.name for h in hits):
+            summary.record_fail({"instance": idx, "query": q, "hits": [h.get("title") for h in hits[:5]], "want": target.name})
+            continue
         summary.record_pass()
 
     # 5 hand-written S05 edges.

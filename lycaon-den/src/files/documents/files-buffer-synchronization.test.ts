@@ -139,3 +139,47 @@ it("ignores a retired document failure and dirty-file reveal", async () => {
   await settle();
   expect(projectFilesState(projectId).activeKey).toBe(selected);
 });
+
+it("ignores an observation error from an earlier opening after the file is reopened", async () => {
+  const key = open();
+  setFilesStore(projectId, (state) => { state.byKey[key]!.documentId = "doc-opening-1"; });
+  const pendingFailure = deferred<ObservedDocument>();
+  vi.mocked(observeEditorDocument).mockReturnValueOnce(pendingFailure.promise);
+  bind();
+  emit();
+  expect(observeEditorDocument).toHaveBeenCalledOnce();
+
+  // Simulate closing and reopening the same path with a new document opening.
+  setFilesStore(projectId, (state) => {
+    state.byKey[key]!.documentId = "doc-opening-2";
+    state.byKey[key]!.payloadGeneration += 1;
+  });
+
+  pendingFailure.reject(new Error("earlier opening failed"));
+  await settle();
+  expect(projectFilesState(projectId).byKey[key]!.loadError).toBeNull();
+});
+
+it("ignores a late dirty divergence observation after the file is reopened", async () => {
+  const key = open();
+  setFilesStore(projectId, (state) => {
+    state.byKey[key]!.documentId = "doc-opening-1";
+  });
+  applyFilesBufferDraft(projectId, key, "draft");
+  const selected = open("other.ts");
+  const pendingDirty = deferred<ObservedDocument>();
+  vi.mocked(observeEditorDocument).mockReturnValueOnce(pendingDirty.promise);
+  bind();
+  emit();
+  expect(observeEditorDocument).toHaveBeenCalledOnce();
+
+  // Reopen the same path with a new document opening while another tab is active.
+  setFilesStore(projectId, (state) => {
+    state.byKey[key]!.documentId = "doc-opening-2";
+    state.byKey[key]!.payloadGeneration += 1;
+  });
+
+  pendingDirty.resolve({ diverged: true } as ObservedDocument);
+  await settle();
+  expect(projectFilesState(projectId).activeKey).toBe(selected);
+});

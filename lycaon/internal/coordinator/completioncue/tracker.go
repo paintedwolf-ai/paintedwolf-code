@@ -48,15 +48,18 @@ type DecisionBinding struct {
 	BoundSeq  uint64
 }
 
+type pendingCheckEntry struct {
+	seq  uint64
+	fact CheckFact
+}
+
 type sessionWindow struct {
 	seq                uint64
 	completionSeq      uint64
 	completionIntentID string
 	completionRunID    string
-	checkSeq           uint64
-	pendingCheck       *CheckFact
-	seenIntentID       string
-	seenCheckIDs       map[string]bool
+	pendingChecks      map[string]pendingCheckEntry
+	seenCheckIDs       map[string]map[string]bool
 	deliveredLoaded    bool
 	deliveredDirty     bool
 	delivered          DeliveredState
@@ -148,21 +151,26 @@ func (t *Tracker) RecordPassingCheck(fact CheckFact) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	win := t.windowLocked(fact.SessionID)
-	if win.seenIntentID != fact.IntentID {
-		win.seenIntentID = fact.IntentID
-		win.seenCheckIDs = make(map[string]bool)
-	}
 	if win.seenCheckIDs == nil {
-		win.seenCheckIDs = make(map[string]bool)
+		win.seenCheckIDs = make(map[string]map[string]bool)
 	}
-	if win.seenCheckIDs[fact.CheckID] {
+	intentSeen := win.seenCheckIDs[fact.IntentID]
+	if intentSeen == nil {
+		intentSeen = make(map[string]bool)
+		win.seenCheckIDs[fact.IntentID] = intentSeen
+	}
+	if intentSeen[fact.CheckID] {
 		return
 	}
-	win.seenCheckIDs[fact.CheckID] = true
-	copied := fact
+	intentSeen[fact.CheckID] = true
+	if win.pendingChecks == nil {
+		win.pendingChecks = make(map[string]pendingCheckEntry)
+	}
 	win.seq++
-	win.checkSeq = win.seq
-	win.pendingCheck = &copied
+	win.pendingChecks[fact.IntentID] = pendingCheckEntry{
+		seq:  win.seq,
+		fact: fact,
+	}
 }
 
 // SelectForDecision evaluates pending events against the current committed plan
@@ -178,7 +186,13 @@ func (t *Tracker) SelectForDecision(ctx context.Context, in SelectInput) Decisio
 		return DecisionBinding{}
 	}
 
-	delivered, boundSeq, hasCompletion, pendingCheck := t.snapshotForDecision(ctx, sessionID, workflowRunID, intentID)
+	delivered, boundSeq, hasCompletion, pendingCheck, loaded := t.snapshotForDecision(ctx, sessionID, workflowRunID, intentID)
+	if !loaded {
+		return DecisionBinding{
+			SessionID: sessionID,
+			IntentID:  intentID,
+		}
+	}
 	binding := DecisionBinding{
 		SessionID: sessionID,
 		IntentID:  intentID,
@@ -216,7 +230,7 @@ func (t *Tracker) SelectForDecision(ctx context.Context, in SelectInput) Decisio
 func (t *Tracker) snapshotForDecision(
 	ctx context.Context,
 	sessionID, workflowRunID, intentID string,
-) (DeliveredState, uint64, bool, *CheckFact) {
+) (DeliveredState, uint64, bool, *CheckFact, bool) {
 	t.mu.Lock()
 	store := t.store
 	win := t.windowLocked(sessionID)
@@ -224,10 +238,9 @@ func (t *Tracker) snapshotForDecision(
 	t.mu.Unlock()
 
 	var loaded DeliveredState
+	var loadErr error
 	if needLoad {
-		if st, err := store.GetCompletionCueState(ctx, sessionID); err == nil {
-			loaded = st
-		}
+		loaded, loadErr = store.GetCompletionCueState(ctx, sessionID)
 	}
 
 	t.mu.Lock()
@@ -235,6 +248,9 @@ func (t *Tracker) snapshotForDecision(
 	win = t.windowLocked(sessionID)
 	if !win.deliveredLoaded {
 		if needLoad {
+			if loadErr != nil {
+				return DeliveredState{}, 0, false, nil, false
+			}
 			win.delivered = loaded
 		}
 		win.deliveredLoaded = true
@@ -247,26 +263,29 @@ func (t *Tracker) snapshotForDecision(
 			win.completionIntentID = ""
 			win.completionRunID = ""
 		}
-		if win.pendingCheck != nil && win.pendingCheck.IntentID != intentID {
-			win.checkSeq = 0
-			win.pendingCheck = nil
+		for id := range win.pendingChecks {
+			if id != intentID {
+				delete(win.pendingChecks, id)
+			}
 		}
-		if win.seenIntentID != intentID {
-			win.seenIntentID = intentID
-			win.seenCheckIDs = nil
+		for id := range win.seenCheckIDs {
+			if id != intentID {
+				delete(win.seenCheckIDs, id)
+			}
 		}
 	}
 	hasCompletion := win.completionSeq > 0 &&
 		win.completionIntentID == intentID &&
 		win.completionRunID == workflowRunID
 	var check *CheckFact
-	if win.checkSeq > 0 && win.pendingCheck != nil &&
-		win.pendingCheck.IntentID == intentID &&
-		win.pendingCheck.WorkflowRunID == workflowRunID {
-		copied := *win.pendingCheck
+	if entry, ok := win.pendingChecks[intentID]; ok &&
+		entry.seq > 0 &&
+		entry.fact.IntentID == intentID &&
+		entry.fact.WorkflowRunID == workflowRunID {
+		copied := entry.fact
 		check = &copied
 	}
-	return win.delivered, win.seq, hasCompletion, check
+	return win.delivered, win.seq, hasCompletion, check, true
 }
 
 // CommitDecision marks any delivered cue durable and expires events up to BoundSeq.
@@ -287,13 +306,18 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 			win.completionIntentID = ""
 			win.completionRunID = ""
 		}
-		if win.checkSeq <= binding.BoundSeq {
-			win.checkSeq = 0
-			win.pendingCheck = nil
+		if entry, ok := win.pendingChecks[binding.IntentID]; ok && entry.seq <= binding.BoundSeq {
+			delete(win.pendingChecks, binding.IntentID)
+		}
+		for id, entry := range win.pendingChecks {
+			if id != binding.IntentID && entry.seq <= binding.BoundSeq {
+				delete(win.pendingChecks, id)
+			}
 		}
 	}
+	store := t.store
 	intentID := strings.TrimSpace(binding.IntentID)
-	if intentID != "" {
+	if intentID != "" && (store == nil || win.deliveredLoaded) {
 		if win.delivered.IntentID != intentID {
 			win.delivered = DeliveredState{IntentID: intentID}
 			win.deliveredDirty = true
@@ -313,7 +337,6 @@ func (t *Tracker) CommitDecision(ctx context.Context, binding DecisionBinding) e
 		win.deliveredLoaded = true
 	}
 	var saveState *DeliveredState
-	store := t.store
 	if win.deliveredDirty && store != nil && win.delivered.IntentID != "" {
 		copied := win.delivered
 		saveState = &copied

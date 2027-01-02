@@ -86,8 +86,11 @@ func (l *Waits) WaitReportPending(ctx context.Context, sessionID, handle string)
 	st := value.(*sessionSleep)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.activityID == "" || st.activityDelivery != api.WaitDeliveryStateWaiting ||
-		!slices.Contains(st.processHandles, handle) {
+	matchesHandle := slices.Contains(st.processHandles, handle)
+	if len(st.conditions) > 0 {
+		matchesHandle = conditionsMatchHandle(st.conditions, WaitTriggerProcessDone, handle)
+	}
+	if st.activityID == "" || st.activityDelivery != api.WaitDeliveryStateWaiting || !matchesHandle {
 		return
 	}
 	st.activityDelivery = api.WaitDeliveryStateReportPending

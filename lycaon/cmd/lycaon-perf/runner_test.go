@@ -187,6 +187,32 @@ func TestInstalledModeRequiresAnAccountWithoutReleaseConfiguration(t *testing.T)
 	}
 }
 
+func TestNewRunStateInstalledCleansUpCreatedConfigDirOnFixtureFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, ".config", configdir.DirNameProd)
+	bin := filepath.Join(t.TempDir(), "sidecar")
+	testutil.FailErr(t, "write sidecar script", os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700))
+
+	if _, err := newRunState(runConfig{binary: bin, scale: "bogus", installed: true}); err == nil {
+		t.Fatal("expected unknown scale to fail newRunState")
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("newRunState left installed configDir behind after buildFixture failure: %v", err)
+	}
+
+	// A pre-existing configuration directory must be refused and left untouched.
+	marker := filepath.Join(root, "keep.txt")
+	testutil.FailErr(t, "create pre-existing configDir", os.MkdirAll(root, 0o700))
+	testutil.FailErr(t, "write marker in pre-existing configDir", os.WriteFile(marker, []byte("keep"), 0o600))
+	if _, err := newRunState(runConfig{binary: bin, scale: "bogus", installed: true}); err == nil {
+		t.Fatal("expected pre-existing configDir to be refused")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("pre-existing configDir marker was removed: %v", err)
+	}
+}
+
 func TestInstalledWorkloadRunsQueriesWithoutPrompts(t *testing.T) {
 	failQueries := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -233,5 +259,49 @@ func TestInstalledWorkloadRunsQueriesWithoutPrompts(t *testing.T) {
 	failQueries = true
 	if err := state.runWorkload(t.Context()); err == nil {
 		t.Fatal("expected query failure in installed workload")
+	}
+}
+
+func TestStartAndStopSidecarImmediateExitDoesNotHang(t *testing.T) {
+	scratch := t.TempDir()
+	bin := filepath.Join(scratch, "exit-immediately.sh")
+	script := "#!/bin/sh\necho 'boom: immediate sidecar exit' >&2\nexit 1\n"
+	testutil.FailErr(t, "write failing sidecar script", os.WriteFile(bin, []byte(script), 0o700))
+
+	state := &runState{
+		cfg:      runConfig{binary: bin},
+		perfPath: filepath.Join(scratch, "perf.json"),
+		metrics:  newMeasurements(),
+		runProcessState: runProcessState{
+			started:    time.Now(),
+			scratch:    scratch,
+			configDir:  filepath.Join(scratch, "config"),
+			projectDir: filepath.Join(scratch, "project"),
+			stderrPath: filepath.Join(scratch, "sidecar.stderr.log"),
+			dbPath:     filepath.Join(scratch, "config", "store.db"),
+		},
+	}
+	testutil.FailErr(t, "mkdir config", os.MkdirAll(state.configDir, 0o700))
+	testutil.FailErr(t, "mkdir project", os.MkdirAll(state.projectDir, 0o750))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	startErr := state.exec().startSidecar(ctx)
+	if startErr == nil {
+		t.Fatal("startSidecar succeeded for immediately exiting program")
+	}
+	if !strings.Contains(startErr.Error(), "boom: immediate sidecar exit") {
+		t.Fatalf("startSidecar error = %q, want stderr output included", startErr.Error())
+	}
+
+	stopDone := make(chan error, 1)
+	go func() {
+		stopDone <- state.exec().stopSidecar()
+	}()
+	select {
+	case <-stopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopSidecar hung waiting for a second value from wait channel after immediate exit")
 	}
 }

@@ -37,6 +37,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
@@ -51,6 +52,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/webresearch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // tb08KeyMaterialFloor keeps confinement checks deterministic across environments.
@@ -156,9 +158,9 @@ func tb08RunConfined(t *testing.T, self string, c confine.Confinement, name stri
 	if scratch := c.Workspaces.SessionScratch; scratch != "" {
 		cmd.Env = append(cmd.Env, "TMPDIR="+scratch, "TMP="+scratch, "TEMP="+scratch)
 	}
-	out, _ := cmd.CombinedOutput()
+	out, runErr := cmd.CombinedOutput()
 	if cmd.ProcessState == nil {
-		return -1, string(out)
+		t.Fatalf("confined command %s failed to start: %v (output=%q)", name, runErr, string(out))
 	}
 	return cmd.ProcessState.ExitCode(), string(out)
 }
@@ -392,6 +394,7 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 	}
 	defer tcpLn.Close()
 	var tcpArrivals atomic.Int64
+	tcpAccepted := make(chan struct{}, 4)
 	go func() {
 		for {
 			conn, aerr := tcpLn.Accept()
@@ -399,15 +402,35 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 				return
 			}
 			tcpArrivals.Add(1)
+			select {
+			case tcpAccepted <- struct{}{}:
+			default:
+			}
 			_ = conn.Close()
 		}
 	}()
 
+	// Positive control: confirm the TCP listener records an unconfined connection before testing refusal.
+	ctrlConn, err := net.DialTimeout("tcp", tcpLn.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("positive control dial to TCP fixture: %v", err)
+	}
+	_ = ctrlConn.Close()
+	select {
+	case <-tcpAccepted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("positive control connection was not accepted by TCP fixture")
+	}
+	if got := tcpArrivals.Load(); got != 1 {
+		t.Fatalf("positive control TCP arrivals = %d, want 1", got)
+	}
+
 	root := t.TempDir()
 	scratch := t.TempDir()
 
-	// 1. NetworkDeny: confined command MUST NOT reach loopback HTTP or TCP fixtures (0 arrivals).
+	// 1. NetworkDeny: confined command MUST NOT reach loopback HTTP or TCP fixtures (0 new arrivals).
 	t.Run("network_deny_zero_arrivals", func(t *testing.T) {
+		tcpBefore := tcpArrivals.Load()
 		c := confine.Confinement{
 			Roots:      []string{root},
 			Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
@@ -417,10 +440,14 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		if code == 0 {
 			t.Fatalf("NetworkDeny curl unexpectedly exited 0")
 		}
+		tcpCode, _ := tb08RunConfined(t, self, c, "curl", "-s", "-m", "3", "http://"+tcpLn.Addr().String())
+		if tcpCode == 0 {
+			t.Fatalf("NetworkDeny raw TCP probe unexpectedly exited 0")
+		}
 		if got := refusedArrivals.Load(); got != 0 {
 			t.Fatalf("NetworkDeny leaked %d arrival(s) to refused HTTP fixture", got)
 		}
-		if got := tcpArrivals.Load(); got != 0 {
+		if got := tcpArrivals.Load() - tcpBefore; got != 0 {
 			t.Fatalf("NetworkDeny leaked %d arrival(s) to TCP fixture", got)
 		}
 	})
@@ -756,9 +783,39 @@ func TestWEATB08_A07_LeftBehindProcesses(t *testing.T) {
 // A08 · Legible denials, stderr invariance, Linux witness, and H3 triage
 // ---------------------------------------------------------------------------
 
+func tb08NewOARPipeline(t *testing.T) *oar.GuardPipeline {
+	t.Helper()
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
+	catalogPath := filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")
+	if err := anchorcatalog.InstallFile(catalogPath); err != nil {
+		t.Fatalf("install anchor catalog: %v", err)
+	}
+	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "schemas"))
+	if err != nil {
+		t.Fatalf("oar.NewLoader: %v", err)
+	}
+	rs, err := loader.LoadEffectivePolicy()
+	if err != nil {
+		t.Fatalf("oar.LoadEffectivePolicy: %v", err)
+	}
+	pipeline := oar.NewGuardPipeline(rs, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolPost)
+	return pipeline
+}
+
 func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
+	pipeline := tb08NewOARPipeline(t)
+	var (
+		structuredCodesVerified    bool
+		stderrInvarianceVerified   bool
+		unattributedVisible        bool
+		incompleteWitnessPreserved bool
+		h3TriageVerified           bool
+		h3SamplesChecked           int
+	)
+
 	// 1. Every boundary refusal recovery maps cleanly into structured OAR facts,
-	//    and its typed isolation code is registered in internal/isolation.
+	//    and the real OAR decision selects the expected typed isolation code.
 	t.Run("structured_refusal_code_matches_operation", func(t *testing.T) {
 		cases := []struct {
 			name         string
@@ -859,14 +916,18 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			},
 		}
 
+		passedCount := 0
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				if _, ok := isolation.Lookup(tc.expectedCode); !ok {
 					t.Fatalf("expected isolation code %q not registered", tc.expectedCode)
 				}
-				gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "command"}}
+				gc := oar.NewGuardContext()
+				gc.Session.SessionID = t.Name()
+				gc.Invocation = oar.InvocationFacts{Tool: "command"}
 				policyfacts.ObserveConfine(gc, confine.Observation{
-					Applied: true,
+					Applied:      true,
+					FailedStages: []string{"fixture"},
 					Refusals: confine.SandboxRefusals{
 						Witness:  confine.WitnessKernel,
 						Refusals: []confine.SandboxRefusal{tc.refusal},
@@ -875,11 +936,26 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				if !tc.checkFact(gc) {
 					t.Fatalf("ObserveConfine did not populate expected refusal fact for %s: %+v", tc.name, gc.Refusals)
 				}
+				res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
+				if err != nil {
+					t.Fatalf("pipeline.EvaluateBlock(%s): %v", tc.name, err)
+				}
+				if res.Decision == nil || res.Decision.Code.String() != tc.expectedCode {
+					got := ""
+					if res.Decision != nil {
+						got = res.Decision.Code.String()
+					}
+					t.Fatalf("OAR decision code for %s = %q, want %q", tc.name, got, tc.expectedCode)
+				}
+				passedCount++
 			})
+		}
+		if passedCount == len(cases) {
+			structuredCodesVerified = true
 		}
 	})
 
-	// 2. Stderr / command error text invariance: varying command prose MUST NOT change refusal facts/codes.
+	// 2. Stderr / command error text invariance: varying command prose MUST NOT change refusal facts or decision code.
 	t.Run("refusal_code_invariant_to_stderr_prose", func(t *testing.T) {
 		ref := confine.SandboxRefusal{
 			Operation: "file-write-create", Target: "/outside/secret.txt", Grant: "/outside",
@@ -892,24 +968,50 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			"",
 		}
 		var baseline oar.RefusalsFacts
+		var baselineCode policycode.Code
 		for i, stderrText := range stderrVariants {
-			gc := &oar.GuardContext{
-				Invocation: oar.InvocationFacts{Tool: "command"},
-			}
+			gc := oar.NewGuardContext()
+			gc.Session.SessionID = fmt.Sprintf("%s-%d", t.Name(), i)
+			gc.Invocation = oar.InvocationFacts{Tool: "command"}
+			gc.SetContentSegments([]oar.ContentSegment{{
+				Content:   stderrText,
+				Role:      "tool",
+				Origin:    "tool",
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierUntrusted,
+				Source:    "command",
+			}})
 			policyfacts.ObserveConfine(gc, confine.Observation{
 				Applied:      true,
-				FailedStages: []string{stderrText},
+				FailedStages: []string{"fixture"},
 				Refusals: confine.SandboxRefusals{
 					Witness:  confine.WitnessKernel,
 					Refusals: []confine.SandboxRefusal{ref},
 				},
 			})
+			res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
+			if err != nil {
+				t.Fatalf("pipeline.EvaluateBlock(stderr=%q): %v", stderrText, err)
+			}
+			if res.Decision == nil {
+				t.Fatalf("OAR decision nil for stderr=%q", stderrText)
+			}
 			if i == 0 {
 				baseline = gc.Refusals
-			} else if !reflect.DeepEqual(gc.Refusals, baseline) {
-				t.Fatalf("refusal facts drifted when stderr varied (%q): got=%+v want=%+v", stderrText, gc.Refusals, baseline)
+				baselineCode = res.Decision.Code
+				if baselineCode != policycode.SandboxTryWriteRoot {
+					t.Fatalf("baseline decision code = %q, want %q", baselineCode, policycode.SandboxTryWriteRoot)
+				}
+			} else {
+				if !reflect.DeepEqual(gc.Refusals, baseline) {
+					t.Fatalf("refusal facts drifted when stderr varied (%q): got=%+v want=%+v", stderrText, gc.Refusals, baseline)
+				}
+				if res.Decision.Code != baselineCode {
+					t.Fatalf("refusal code drifted when stderr varied (%q): got=%q want=%q", stderrText, res.Decision.Code, baselineCode)
+				}
 			}
 		}
+		stderrInvarianceVerified = true
 	})
 
 	// 3. Unattributed boundary refusal stays visible as SANDBOX_BOUNDARY_REFUSED.
@@ -918,6 +1020,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 		if !ok || out.Disposition != isolation.DispositionRetry {
 			t.Fatalf("SANDBOX_BOUNDARY_REFUSED lookup = (%+v, %v), want retry", out, ok)
 		}
+		unattributedVisible = true
 	})
 
 	// 4. Linux incomplete-witness invariant (D13): Report.WithSandboxRefusals preserves WitnessIncomplete
@@ -936,12 +1039,10 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 		if unavail.SandboxRefusalWitness != confine.WitnessUnavailable {
 			t.Fatalf("WithSandboxRefusals(unavailable) = %q, want %q", unavail.SandboxRefusalWitness, confine.WitnessUnavailable)
 		}
+		incompleteWitnessPreserved = true
 	})
 
-	// 5. H3 Triage: confirm unstructured subsystem-owner errors (such as H3's
-	//    `child program identity: sql: no rows in result set` and `work: requested > 1073741824`)
-	//    are NOT classified as typed *toolrejection.ToolReject, which causes promptloop's
-	//    ownerFailureFromError to fall back to TOOL_OWNER_FAILED and log `component=tool_owner`.
+	// 5. H3 Triage: confirm plain unstructured errors are not classified as typed *toolrejection.ToolReject.
 	t.Run("h3_triage_unstructured_owner_errors", func(t *testing.T) {
 		h3Errors := []struct {
 			label string
@@ -962,18 +1063,32 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 		if tr := toolrejection.AsToolReject(typedErr); tr == nil || tr.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("AsToolReject(typed) = %+v, want COMMAND_LIMIT_EXCEEDED", tr)
 		}
-
-		tb08LogReceipt(t, "A08", map[string]any{
-			"stderr_invariance_verified":   true,
-			"incomplete_witness_preserved": true,
-			"h3_triage": map[string]any{
-				"confirmed_unstructured_fallback": true,
-				"fallback_code":                   policycode.ToolOwnerFailed.String(),
-				"unstructured_samples_checked":    unstructuredCount,
-				"finding":                         "Raw errors from invocation/program_start.go (child program identity: sql: no rows) and raw work-budget errors bypass toolrejection.ToolReject and emit TOOL_OWNER_FAILED via component=tool_owner.",
-			},
-		})
+		h3SamplesChecked = unstructuredCount
+		h3TriageVerified = true
 	})
+
+	receipt := map[string]any{}
+	if structuredCodesVerified {
+		receipt["structured_codes_verified"] = true
+	}
+	if stderrInvarianceVerified {
+		receipt["stderr_invariance_verified"] = true
+	}
+	if unattributedVisible {
+		receipt["unattributed_refusal_visible"] = true
+	}
+	if incompleteWitnessPreserved {
+		receipt["incomplete_witness_preserved"] = true
+	}
+	if h3TriageVerified {
+		receipt["h3_triage"] = map[string]any{
+			"unstructured_error_class_verified": true,
+			"unstructured_samples_checked":      h3SamplesChecked,
+		}
+	}
+	if len(receipt) > 0 {
+		tb08LogReceipt(t, "A08", receipt)
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -13,5 +13,5 @@
     "lycaon/internal/scan/installed/verify_integration_linux_test.go": "984b19325c9fe1f992bf2075bb1ea9c46be51000bb4ca5d439f44ad26eb1daf9",
     "lycaon/cmd/lycaon/scan_engines_installed_test.go": "978a9cdad7d10daa5515ddbdcf1bfe04ff7f8114b7d62c3714f67adaad80ed3b"
   },
-  "reviewed_shape": "d55b94982c8d35c71019bc653ca6a1067a682ac321d24459a9b33eed7403139c"
+  "reviewed_shape": "367ceaa73d8548fc4ffe27788143626dc08948c0e8729689adfc4d1d228598c8"
 }

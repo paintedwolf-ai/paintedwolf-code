@@ -2,12 +2,14 @@ package projectsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 )
 
 func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutationRow) error {
@@ -56,7 +58,11 @@ func (s *SourceEffects) applySourceMove(ctx context.Context, row *sourceMutation
 		if err := s.startSourceEffect(ctx, row); err != nil {
 			return err
 		}
-		return applySourceRename(plan)
+		err := applySourceRename(plan)
+		if publicationCommitted(err) {
+			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
+		}
+		return err
 	}
 	plan.CrossVolume = true
 	if err := s.prepareSourceCopy(ctx, row); err != nil {
@@ -147,7 +153,7 @@ func (s *SourceEffects) publishSourceMove(ctx context.Context, row *sourceMutati
 	}
 	if plan.StageAbs != "" {
 		if err := s.removeSourceStage(plan); err != nil && !os.IsNotExist(err) {
-			return err
+			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
 		}
 	}
 	return nil
@@ -190,19 +196,41 @@ func (s *SourceEffects) publishSourceStage(ctx context.Context, row *sourceMutat
 	return fseffect.RenameGuarded(plan.RootPath, from, to, plan.DestinationIdentity)
 }
 
+// publishAndRemoveStage gives a complete staged entry its name. Once the entry
+// has it, a failed sync or cleanup is reported without denying the effect. A
+// move between volumes does not use it: it keeps its source until the published
+// entry is durable.
+func publishAndRemoveStage(ctx context.Context, effects *SourceEffects, row *sourceMutationRow, to string) error {
+	err := effects.publishSourceStage(ctx, row, to)
+	if err != nil && !publicationCommitted(err) {
+		return err
+	}
+	if err = errors.Join(err, effects.removeSourceStage(&row.Plan)); err != nil {
+		return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
+	}
+	return nil
+}
+
+// publicationCommitted reports an error that followed a completed rename.
+func publicationCommitted(err error) bool {
+	var published *fseffect.PublicationError
+	return errors.As(err, &published) && published.Publication.Committed()
+}
+
 func restoreSourcePublicationMode(plan *sourceMutationPlan) error {
 	if plan.PublicationMode == 0 {
 		return nil
 	}
-	entry := filepath.Join(plan.StageAbs, "entry")
-	target := plan.ToAbs
-	if plan.Kind == "restore" {
-		target = plan.AbsPath
+	entry := plan.ToAbs
+	if plan.Kind == "restore" || plan.Kind == "create" {
+		entry = plan.AbsPath
 	}
-	if sourceMutationPathExists(target) {
-		entry = target
-	} else if !sourceMutationPathExists(entry) {
-		return nil
+	// Another writer may hold the name; its folder keeps its own mode.
+	if requireSourceIdentity(entry, plan.DestinationIdentity) != nil {
+		entry = filepath.Join(plan.StageAbs, "entry")
+		if !sourceMutationPathExists(entry) {
+			return nil
+		}
 	}
 	rel, err := sourceRelativePath(plan.RootPath, entry)
 	if err != nil {

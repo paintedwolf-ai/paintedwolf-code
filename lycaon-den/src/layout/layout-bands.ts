@@ -91,10 +91,20 @@ export function bandTokens(
   widthPx: number,
   remPx: number,
 ): string {
+  const minEdges = new Set<number>();
+  for (const stop of scale.stops) {
+    if (stop.edge === "min") minEdges.add(bandStopPx(stop, remPx));
+  }
   const tokens: string[] = [];
   for (const stop of scale.stops) {
     const edge = bandStopPx(stop, remPx);
-    if (stop.edge === "max" ? widthPx <= edge : widthPx >= edge) {
+    const matches =
+      stop.edge === "max"
+        ? minEdges.has(edge + 1)
+          ? widthPx < edge + 1
+          : widthPx <= edge
+        : widthPx >= edge;
+    if (matches) {
       tokens.push(stop.token);
     }
   }

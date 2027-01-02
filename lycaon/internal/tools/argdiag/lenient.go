@@ -266,7 +266,7 @@ func (r *lenientReader) scalar() (any, bool) {
 		r.pos++
 	}
 	var v any
-	if start == r.pos || json.Unmarshal([]byte(r.text[start:r.pos]), &v) != nil {
+	if start == r.pos || decodeJSONWithNumbers(r.text[start:r.pos], &v) != nil {
 		r.pos = start
 		r.fail(DefectUnexpectedToken, start)
 		return nil, false

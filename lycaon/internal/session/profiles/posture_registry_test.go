@@ -25,6 +25,13 @@ func TestLoadPostureRegistryBundled(t *testing.T) {
 	}
 }
 
+// loadPostureOverlaysOn reads the projects' posture files over base as a session does.
+func loadPostureOverlaysOn(base *PostureRegistry, projectDirs ...string) (*PostureRegistry, error) {
+	svc := &Service{}
+	svc.SetPostureRegistry(base)
+	return svc.loadPostureOverlays(projectDirs)
+}
+
 func TestMergePostureOverlay(t *testing.T) {
 	reg, err := LoadPostureRegistry()
 	testutil.FailErr(t, "LoadPostureRegistry failed", err)
@@ -41,7 +48,7 @@ postures:
 	if err := os.WriteFile(filepath.Join(overlayDir, "postures.yaml"), overlay, 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	merged, err := mergePostureOverlay(reg, dir)
+	merged, err := loadPostureOverlaysOn(reg, dir)
 	testutil.FailErr(t, "MergePostureOverlay failed", err)
 	spec, err := merged.Get(api.SessionPostureVet)
 	testutil.FailErr(t, "merged.Get failed", err)
@@ -67,7 +74,7 @@ func TestMergePostureOverlaysActiveRootRefinesPrimary(t *testing.T) {
 		testutil.FailErr(t, "write postures", os.WriteFile(filepath.Join(overlayDir, "postures.yaml"), []byte(row.body), 0o644))
 	}
 
-	merged, err := MergePostureOverlays(reg, []string{primary, active})
+	merged, err := loadPostureOverlaysOn(reg, primary, active)
 	testutil.FailErr(t, "merge posture overlays", err)
 	vet, err := merged.Get(api.SessionPostureVet)
 	testutil.FailErr(t, "get vet posture", err)
@@ -91,7 +98,49 @@ postures:
 `), 0o644); err != nil {
 		testutil.FailErr(t, "write posture overlay", err)
 	}
-	if _, err := mergePostureOverlay(reg, dir); err == nil {
+	if _, err := loadPostureOverlaysOn(reg, dir); err == nil {
 		t.Fatal("expected unknown overlay posture error")
+	}
+}
+
+func TestPostureOverlayNoticesFileEditsWithoutRestart(t *testing.T) {
+	reg, err := LoadPostureRegistry()
+	testutil.FailErr(t, "LoadPostureRegistry failed", err)
+	baseVet, err := reg.Get(api.SessionPostureVet)
+	testutil.FailErr(t, "base vet posture", err)
+
+	svc := &Service{}
+	svc.SetPostureRegistry(reg)
+
+	dir := t.TempDir()
+	overlayDir := filepath.Join(dir, settingsoverlay.DirName())
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlayDir, 0o755))
+	posturesFile := filepath.Join(overlayDir, "postures.yaml")
+
+	testutil.FailErr(t, "write initial overlay", os.WriteFile(posturesFile, []byte("postures:\n  vet:\n    label: First\n"), 0o644))
+	got1, err := svc.loadPostureOverlays([]string{dir})
+	testutil.FailErr(t, "load initial overlay", err)
+	vet1, err := got1.Get(api.SessionPostureVet)
+	testutil.FailErr(t, "get initial vet", err)
+	if vet1.Label != "First" {
+		t.Fatalf("initial vet label = %q, want First", vet1.Label)
+	}
+
+	testutil.FailErr(t, "edit overlay", os.WriteFile(posturesFile, []byte("postures:\n  vet:\n    label: Second\n"), 0o644))
+	got2, err := svc.loadPostureOverlays([]string{dir})
+	testutil.FailErr(t, "load edited overlay", err)
+	vet2, err := got2.Get(api.SessionPostureVet)
+	testutil.FailErr(t, "get edited vet", err)
+	if vet2.Label != "Second" {
+		t.Fatalf("edited vet label = %q, want Second", vet2.Label)
+	}
+
+	testutil.FailErr(t, "remove overlay", os.Remove(posturesFile))
+	got3, err := svc.loadPostureOverlays([]string{dir})
+	testutil.FailErr(t, "load after overlay removal", err)
+	vet3, err := got3.Get(api.SessionPostureVet)
+	testutil.FailErr(t, "get reverted vet", err)
+	if vet3.Label != baseVet.Label {
+		t.Fatalf("reverted vet label = %q, want %q", vet3.Label, baseVet.Label)
 	}
 }

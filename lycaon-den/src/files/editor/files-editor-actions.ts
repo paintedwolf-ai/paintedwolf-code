@@ -1,7 +1,7 @@
 import type { IgnoreSecretTarget } from "../../components/source/secrets/IgnoreSecretDialog.tsx";
 import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../chat/status/status-navigation-sink.ts";
 import { bindingForHandler } from "../../shortcuts/display-binding-for.ts";
-import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { copyToClipboard } from "../../utils/clipboard.ts";
 import { emphasizeScopePreview } from "../../components/source/editor/codemirror-theme.ts";
 import { beginRenameCard, resolveScopeForView } from "../../components/source/inline-edit/run-editor-action.ts";
 import { prettyCopyAction } from "./files-pretty-copy.ts";
@@ -35,6 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
@@ -166,6 +167,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       path: buf.path,
       line,
       dirty: buf.dirty,
+      scope: "project",
       preview: (trim) => selection.preview(c, trim),
       mark: async (args) => {
         const secret = await selection.mark(c, { ...args, operationId: crypto.randomUUID() });
@@ -188,22 +190,26 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     const c = client();
     const buf = activeBuffer();
     const sessionId = currentSessionId()?.trim();
-    if (!c || !buf || isComposedBufferKind(buf.kind) || !sessionId) return null;
-    const view = getFilesEditorView(projectId(), buf.key);
+    const pid = projectId();
+    if (!c || !buf || isComposedBufferKind(buf.kind) || !sessionId || isOutsideRoot(pid, buf.rootId)) return null;
+    const view = getFilesEditorView(pid, buf.key);
     if (!view) return null;
     editorActionAbort?.abort();
     editorActionAbort = new AbortController();
-    const pid = projectId();
-    const isOutside = isOutsideRoot(pid, buf.rootId);
+    const checkout = resolveBufferWriteTarget(pid, buf);
+    if (checkout === null) {
+      setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
+      return null;
+    }
     return {
       client: c,
       projectId: pid,
       sessionId,
       rootId: buf.rootId,
-      isOutside,
-      fileId: isOutside ? buf.fileId ?? undefined : undefined,
+      ...checkout,
       path: buf.path,
       bufferKey: buf.key,
+      documentId: buf.documentId,
       rootLabel: buf.rootLabel,
       multiRoot: filesRoots().length > 1,
       view,
@@ -249,7 +255,9 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     capturedPosition?: number | null): Pick<FilesContextMenuActions,
     "editorCopyAsShown" | "editorCopyPath" | "editorCopyRelativePath" | "editorAddSelectionToChat" | "editorSymbol" | "editorSelectionVerb" | "renameShortcutHint" | "goToDefinitionShortcutHint" | "editorEmphasizeScope" | "editorSecret" | "editorHasFinding" | "addSelectionShortcutHint"> => {
     const originProjectId = projectId();
-    const originBufferKey = activeBuffer()?.key;
+    const originBuffer = activeBuffer();
+    const originBufferKey = originBuffer?.key;
+    const outside = originBuffer ? isOutsideRoot(originProjectId, originBuffer.rootId) : false;
     const originId = syncActiveOrigin();
     const originEpoch = activeOriginEpoch;
     const originView = capturedEditorView ?? (originBufferKey ? getFilesEditorView(originProjectId, originBufferKey) : undefined);
@@ -298,27 +306,35 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     },
     editorSymbol: {
       target: capturedSymbolTarget,
-      rename: () => {
-        if (!isOriginLive()) return;
-        if (capturedSymbolTarget.kind !== "symbol") return;
-        const ctx = buildEditorActionContext();
-        if (ctx) {
-          void beginRenameCard(ctx, {
-            symbol: capturedSymbolTarget.symbol,
-            position: capturedSymbolTarget.from,
-          });
-        }
-      },
+      ...(!outside
+        ? {
+            rename: () => {
+              if (!isOriginLive()) return;
+              if (capturedSymbolTarget.kind !== "symbol") return;
+              const ctx = buildEditorActionContext();
+              if (ctx) {
+                void beginRenameCard(ctx, {
+                  symbol: capturedSymbolTarget.symbol,
+                  position: capturedSymbolTarget.from,
+                });
+              }
+            },
+          }
+        : {}),
       goToDefinition: () => {
         if (!isOriginLive()) return;
         if (capturedSymbolTarget.kind !== "symbol") return;
         void runGoToDefinition(capturedSymbolTarget.from);
       },
     },
-    editorSelectionVerb: (verb) => {
-      if (!isOriginLive()) return;
-      void runEditorVerb(verb);
-    },
+    ...(!outside
+      ? {
+          editorSelectionVerb: (verb) => {
+            if (!isOriginLive()) return;
+            void runEditorVerb(verb);
+          },
+        }
+      : {}),
     renameShortcutHint: bindingForHandler("editor.renameSymbol"),
     goToDefinitionShortcutHint: bindingForHandler("files.goToDefinition"),
     editorEmphasizeScope: () => {
@@ -353,7 +369,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
               fact: secretSpanFact(span),
               state: span.state,
               reference: span.reference,
-              siblings: siblingSecretSpans(getSecretSpanMarks(view), span).length,
+              siblings: siblingSecretSpans(getSecretSpanMarks(view), span, view.state.doc).length,
             }
           : null,
         ...(!historical && (span || selectionEligible)
@@ -374,7 +390,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
           ? {
               copyReference: () => {
                 if (!isOriginLive()) return;
-                void copyTextToClipboard(span.reference);
+                void copyToClipboard(span.reference);
               },
             }
           : {}),

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -276,7 +277,7 @@ func matchAny(patterns []gitignore.Pattern, segments []string, isDir bool) gitig
 }
 
 func cleanRel(rel string) string {
-	rel = strings.Trim(strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/")), "/")
+	rel = strings.Trim(strings.TrimSpace(filepath.ToSlash(rel)), "/")
 	if rel == "" {
 		return "."
 	}

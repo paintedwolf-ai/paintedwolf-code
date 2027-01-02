@@ -172,10 +172,10 @@ describe("createFileMergeCommands worker workspace resolution", () => {
     resolveEditorConflictMock.mockRejectedValueOnce(new LycaonApiError("Conflict", 409, "source_write_conflict"));
     const h = makeHarness({ jobId: "job-1" });
     try {
-      await expect(
-        h.cmds.applyMerge({ bufferKey: h.key, content: "merged", baseSha256: "base-sha", documentRevision: 1 }),
-      ).rejects.toThrow(WORKER_WORKSPACE_UNAVAILABLE);
+      await h.cmds.applyMerge({ bufferKey: h.key, content: "merged", baseSha256: "base-sha", documentRevision: 1 });
       expect(h.getProjectSource).not.toHaveBeenCalled();
+      expect(h.cmds.mergeNote()).toBe(WORKER_WORKSPACE_UNAVAILABLE);
+      expect(h.setSaveError).toHaveBeenCalledWith(WORKER_WORKSPACE_UNAVAILABLE);
     } finally {
       h.dispose();
     }
@@ -223,6 +223,112 @@ describe("createFileMergeCommands worker workspace resolution", () => {
       });
     } finally {
       projectBuf.dispose();
+    }
+  });
+});
+
+describe("createFileMergeCommands multi-checkout scope", () => {
+  const PRIMARY_WT = "11111111-1111-4111-8111-111111111111";
+  const SIBLING_WT = "22222222-2222-4222-8222-222222222222";
+
+  it.each([
+    { label: "equal bytes", primaryBody: "shared disk bytes", siblingBody: "shared disk bytes" },
+    { label: "different bytes", primaryBody: "primary disk bytes", siblingBody: "sibling disk bytes" },
+  ])("loads the buffer's own checkout in openMergeForBuffer and applyMerge conflict reload ($label)", async ({ primaryBody, siblingBody }) => {
+    resetProjectFilesForTests();
+    const primaryKey = openFilesBuffer(PROJECT_ID, {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "a.txt",
+      intent: "permanent",
+      documentId: "doc-primary",
+      worktreeId: PRIMARY_WT,
+      branchId: "",
+    });
+    const siblingKey = openFilesBuffer(PROJECT_ID, {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "a.txt",
+      intent: "permanent",
+      documentId: "doc-sibling",
+      worktreeId: SIBLING_WT,
+      branchId: `worktree:${SIBLING_WT}`,
+    });
+
+    const baseState = projectFilesState(PROJECT_ID);
+    const primaryBuf: FileBuffer = {
+      ...required(baseState.byKey[primaryKey]),
+      encoding: "utf-8",
+      documentId: "doc-primary",
+      documentRevision: 1,
+    };
+    const siblingBuf: FileBuffer = {
+      ...required(baseState.byKey[siblingKey]),
+      encoding: "utf-8",
+      documentId: "doc-sibling",
+      documentRevision: 1,
+    };
+    const state: ProjectFilesState = {
+      ...baseState,
+      byKey: {
+        ...baseState.byKey,
+        [primaryKey]: primaryBuf,
+        [siblingKey]: siblingBuf,
+      },
+    };
+
+    const getProjectSource = vi.fn(async (_pid: string, _path: string, opts?: { worktreeId?: string | readonly string[] }) => {
+      const wt = Array.isArray(opts?.worktreeId) ? opts?.worktreeId[0] : opts?.worktreeId;
+      if (wt === SIBLING_WT) return { ...sourceResponse(siblingBody), workspace_kind: "project" as const, sha256: "sha-sibling" };
+      return { ...sourceResponse(primaryBody), workspace_kind: "project" as const, sha256: "sha-primary" };
+    });
+    const client = stubClient({ getProjectSource });
+    let dispose = () => {};
+    const cmds = createRoot((d) => {
+      dispose = d;
+      return createFileMergeCommands({
+        projectId: () => PROJECT_ID,
+        client: () => client,
+        sourceSessionId: () => SESSION_ID,
+        state: () => state,
+        refreshScopeMarks: vi.fn(async () => undefined),
+        setSaveError: vi.fn(),
+      });
+    });
+
+    try {
+      await cmds.openMergeForBuffer(siblingKey);
+      expect(getProjectSource).toHaveBeenLastCalledWith(PROJECT_ID, "a.txt", {
+        worktreeId: SIBLING_WT,
+        rootId: "r1",
+        fileId: undefined,
+        sessionId: SESSION_ID,
+      });
+      expect(cmds.mergeModel()?.theirs).toBe(siblingBody);
+      expect(cmds.mergeModel()?.theirsSha256).toBe("sha-sibling");
+
+      await cmds.openMergeForBuffer(primaryKey);
+      expect(getProjectSource).toHaveBeenLastCalledWith(PROJECT_ID, "a.txt", {
+        worktreeId: PRIMARY_WT,
+        rootId: "r1",
+        fileId: undefined,
+        sessionId: SESSION_ID,
+      });
+      expect(cmds.mergeModel()?.theirs).toBe(primaryBody);
+      expect(cmds.mergeModel()?.theirsSha256).toBe("sha-primary");
+
+      resolveEditorConflictMock.mockRejectedValueOnce(new LycaonApiError("Conflict", 409, "source_write_conflict"));
+      await cmds.applyMerge({ bufferKey: siblingKey, content: "merged", baseSha256: "base-sha", documentRevision: 1 });
+      expect(getProjectSource).toHaveBeenLastCalledWith(PROJECT_ID, "a.txt", {
+        worktreeId: SIBLING_WT,
+        rootId: "r1",
+        fileId: undefined,
+        sessionId: SESSION_ID,
+      });
+      expect(cmds.mergeModel()?.theirs).toBe(siblingBody);
+      expect(cmds.mergeModel()?.theirsSha256).toBe("sha-sibling");
+    } finally {
+      dispose();
     }
   });
 });

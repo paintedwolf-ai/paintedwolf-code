@@ -7,10 +7,11 @@ import { createSignal } from "solid-js";
 import { render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocumentFixture } from "../../test/document-fixture.ts";
+import { adoptDocumentProjectFolder } from "../../test/project-checkout-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
-import { configureEditorDocuments, editorReplica, evictEditorDocument, preserveEditorDocumentDraft, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
+import { configureEditorDocuments, editorReplica, evictEditorDocument, preserveEditorDocumentDraft, receiveEditorDocument, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "../documents/editor-document.ts";
 import { flushFilesHotExitToDisk } from "../documents/files-hot-exit.ts";
 import { createFilesEditorSynchronization } from "./files-editor-synchronization.ts";
 import { applyFilesBufferEditorDocument, applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
@@ -20,8 +21,9 @@ import { projectFilesState } from "../documents/files-buffer-state.ts";
 beforeEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); });
 afterEach(() => { resetEditorDocumentsForTests(); resetProjectFilesForTests(); });
 
-function fixture() {
+function fixture(overrides: Partial<LycaonClient> = {}) {
   const host = new DocumentFixture();
+  adoptDocumentProjectFolder(host.wire);
   const project = host.wire.project_id;
   let key = openFilesBuffer(project, { rootId: host.wire.root_id, rootLabel: "root", path: host.wire.path, intent: "permanent" });
   key = applyFilesBufferLoad(project, key, { file_id: host.wire.file_id, version_id: "", workspace_id: host.wire.workspace_id,
@@ -31,7 +33,7 @@ function fixture() {
   const open = vi.fn<LycaonClient["openEditorDocument"]>(async () => host.snapshot());
   const client = stubClient({ openEditorDocument: open, createEditorDocumentSnapshot: async () => host.snapshot(),
     replaceEditorDocumentRetention: async () => undefined, syncEditorDocument: host.sync, submitEditorDocumentUpdate: host.submit,
-    leaveEditorDocument: async () => undefined, publishEditorDocumentPresence: async () => undefined });
+    leaveEditorDocument: async () => undefined, publishEditorDocumentPresence: async () => undefined, ...overrides });
   return { host, project, key, buffer, open, client };
 }
 
@@ -53,6 +55,35 @@ it("recognizes a durably released draft when hot exit runs after its view closes
   await expect(preserveEditorDocumentDraft({ ...f.buffer(), editRevision: f.buffer().editRevision + 1 })).resolves.toBe(false);
   await evictEditorDocument(f.host.wire.id);
   await expect(preserveEditorDocumentDraft(f.buffer())).resolves.toBe(true);
+});
+
+it("merges a peer update into typing that was not sent yet", async () => {
+  let send!: () => void;
+  const held = new Promise<void>((resolve) => { send = resolve; });
+  const submit = vi.fn<LycaonClient["submitEditorDocumentUpdate"]>(async (...args) => {
+    await held;
+    return f.host.submit(...args);
+  });
+  const f = fixture({ submitEditorDocumentUpdate: submit });
+  const mounted = render(() => {
+    createFilesEditorSynchronization({ projectId: f.project, client: () => f.client, sessionId: () => undefined,
+      workspaceId: () => f.host.wire.workspace_id, onUpdated: () => {} });
+    return <div />;
+  });
+  await waitFor(() => expect(f.buffer().documentId).toBe(f.host.wire.id));
+  required(editorReplica(f.host.wire.id)).replaceLocal("base, typed here");
+  await waitFor(() => expect(submit).toHaveBeenCalled());
+
+  f.host.text.insert(0, "peer: ");
+  f.host.wire.revision++;
+  receiveEditorDocument(f.host.snapshot());
+  await waitFor(() => expect(f.buffer().documentRevision).toBe(f.host.wire.revision));
+  expect(filesBufferText(f.buffer())).toBe("peer: base, typed here");
+  expect(f.buffer().dirty).toBe(true);
+
+  send();
+  await waitFor(() => expect(f.host.text.toString()).toBe("peer: base, typed here"));
+  mounted.unmount();
 });
 
 it("suspends offline without waiting for host retention and keeps its dirty descriptor", async () => {

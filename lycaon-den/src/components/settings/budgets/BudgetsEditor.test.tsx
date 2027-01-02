@@ -130,17 +130,63 @@ describe("BudgetsEditor", () => {
   });
 
   it("saves nothing while a field is emptied or holds text that is not a number yet", async () => {
-    const updateLimitsSettings = vi.fn(async (body) => ({ ...sampleLimits(), ...body }));
-    const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });
-    render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
-    const input = (await screen.findByTestId("max-iterations")) as HTMLInputElement;
-    fireEvent.input(input, { target: { value: "" } });
-    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
-    fireEvent.input(input, { target: { value: "" } });
-    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
-    fireEvent.input(input, { target: { value: "640" } });
-    await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledWith({ max_iterations: 640 }));
-    expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      const updateLimitsSettings = vi.fn(async (body) => ({ ...sampleLimits(), ...body }));
+      const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });
+      render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
+      flush();
+      const input = screen.getByTestId("max-iterations") as HTMLInputElement;
+
+      fireEvent.input(input, { target: { value: "" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateLimitsSettings).not.toHaveBeenCalled();
+
+      Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+      fireEvent.input(input, { target: { value: "" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateLimitsSettings).not.toHaveBeenCalled();
+
+      Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
+      fireEvent.input(input, { target: { value: "640" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateLimitsSettings).toHaveBeenCalledTimes(1);
+      expect(updateLimitsSettings).toHaveBeenCalledWith({ max_iterations: 640 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-checks readiness across the debounce timer when a rejection arrives after scheduling", async () => {
+    vi.useFakeTimers();
+    try {
+      const updateLimitsSettings = vi.fn(async (body) => ({ ...sampleLimits(), ...body }));
+      const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });
+      const view = render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
+      flush();
+      const input = screen.getByTestId("max-iterations") as HTMLInputElement;
+
+      fireEvent.input(input, { target: { value: "640" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(updateLimitsSettings).not.toHaveBeenCalled();
+
+      settingsStore.actions.setLimits({
+        ...sampleLimits(),
+        rejected: [{ code: "project_unreadable", detail: ".paintedwolf/limits.yaml: unknown field" }],
+      });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateLimitsSettings).not.toHaveBeenCalled();
+
+      view.unmount();
+      expect(updateLimitsSettings).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the enabled ceiling unlocked while its save is acknowledged", async () => {

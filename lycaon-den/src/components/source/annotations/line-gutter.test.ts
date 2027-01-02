@@ -186,16 +186,25 @@ describe("line gutter — one column", () => {
 
   it("reserves a stable minimum width while allowing longer source labels", () => {
     view = mount("a\n");
+    const gutterEl = view.dom.querySelector<HTMLElement>(".files-line-gutter");
+    const cellEl = view.dom.querySelector<HTMLElement>(".files-line-gutter .cm-gutterElement");
+    expect(gutterEl).toBeTruthy();
+    expect(cellEl).toBeTruthy();
+    const gutterStyle = getComputedStyle(gutterEl!);
+    const fontSizePx = Number.parseFloat(gutterStyle.fontSize) || 16;
+    const minWidthPx = Number.parseFloat(gutterStyle.minWidth);
+    expect(minWidthPx).toBeCloseTo(5 * (fontSizePx / 2) + 18, 1);
+    expect(gutterStyle.getPropertyValue("background").trim() || gutterStyle.backgroundColor).toMatch(
+      /transparent|rgba\(0,\s*0,\s*0,\s*0\)/,
+    );
+    const cellStyle = getComputedStyle(cellEl!);
+    expect(cellStyle.position).toBe("relative");
+    expect(cellStyle.paddingRight).toBe("14px");
+
     const css = [...document.querySelectorAll("style")]
       .map((el) => el.textContent ?? "")
       .join("\n");
-    // Unparseable theme rules are silently omitted.
-    expect(css).toContain(
-      ".files-line-gutter {min-width: calc(5ch + 18px); background: transparent",
-    );
-    expect(css).toContain(
-      ".files-line-gutter .cm-gutterElement {position: relative",
-    );
+    // Pseudo-elements and hover/focus states are checked in the emitted stylesheet.
     expect(css).toMatch(
       /\.files-line-gutter__cell--add::before, \S+ \.files-line-gutter__cell--del::before \{content: ""; position: absolute;.*background: var\(--den-diff-add-mark\)/,
     );
@@ -213,27 +222,99 @@ describe("line gutter — one column", () => {
   });
 
   it("gives each zone its own pixels — nothing overlaps the digits", () => {
-    view = mount("a\n");
+    view = mount("a\nb\nc\n", "a\nx\nc\n");
+    setLineGutterFindings(view, [mark(2, "high", "boom")]);
+    setLineGutterAttribution(view, [attribution({ startLine: 2, endLine: 2 })]);
+
+    const glyph = glyphs(view)[0];
+    const provenance = links(view)[0];
+    const cell = glyph?.closest<HTMLElement>(".cm-gutterElement");
+    expect(glyph).toBeTruthy();
+    expect(provenance).toBeTruthy();
+    expect(cell).toBeTruthy();
+
+    const glyphStyle = getComputedStyle(glyph!);
+    expect(glyphStyle.position).toBe("absolute");
+    expect(glyphStyle.left).toBe("2px");
+
+    const provenanceStyle = getComputedStyle(provenance!);
+    expect(provenanceStyle.position).toBe("absolute");
+    expect(provenanceStyle.right).toMatch(/^0(px)?$/);
+    expect(provenanceStyle.width).toBe("6px");
+
+    expect(getComputedStyle(cell!).paddingRight).toBe("14px");
+
     const css = [...document.querySelectorAll("style")]
       .map((el) => el.textContent ?? "")
       .join("\n");
-    // Cell padding separates the line number from the trailing diff mark.
-    expect(css).toMatch(/\.files-line-gutter__finding \{[^}]*position: absolute; left: 2px/);
     expect(css).toMatch(/\.files-line-gutter__restore \{position: absolute; left: 2px/);
-    expect(css).toMatch(
-      /\.files-line-gutter__provenance \{[^}]*position: absolute; top: 0; bottom: 0; right: 0; width: 6px/,
-    );
-    expect(css).toContain("padding-right: 14px");
   });
 
   it("severity reaches the paint, not just the shape", () => {
-    view = mount("a\n");
-    const css = [...document.querySelectorAll("style")]
-      .map((el) => el.textContent ?? "")
-      .join("\n");
-    for (const level of ["critical", "high", "medium", "low", "info"]) {
-      expect(css).toContain(`color: var(--den-finding-${level})`);
-      expect(css).toContain(`background: var(--den-finding-${level}-wash)`);
+    const levels = ["critical", "high", "medium", "low", "info"] as const;
+    const palette: Record<(typeof levels)[number], { color: string; wash: string }> = {
+      critical: { color: "rgb(201, 11, 21)", wash: "rgb(251, 211, 221)" },
+      high: { color: "rgb(202, 22, 32)", wash: "rgb(252, 212, 222)" },
+      medium: { color: "rgb(203, 33, 43)", wash: "rgb(253, 213, 223)" },
+      low: { color: "rgb(204, 44, 54)", wash: "rgb(254, 214, 224)" },
+      info: { color: "rgb(205, 55, 65)", wash: "rgb(255, 215, 225)" },
+    };
+    const rootStyle = document.documentElement.style;
+    for (const level of levels) {
+      rootStyle.setProperty(`--den-finding-${level}`, palette[level].color);
+      rootStyle.setProperty(`--den-finding-${level}-wash`, palette[level].wash);
+    }
+    try {
+      view = mount("a\nb\nc\nd\ne\n");
+      setLineGutterFindings(
+        view,
+        levels.map((level, idx) => mark(idx + 1, level, `${level}-finding`)),
+      );
+      const renderedGlyphs = glyphs(view);
+      expect(renderedGlyphs).toHaveLength(levels.length);
+      for (const [idx, level] of levels.entries()) {
+        const glyph = renderedGlyphs[idx]!;
+        const cell = glyph.closest<HTMLElement>(".cm-gutterElement");
+        expect(glyph.dataset.level).toBe(level);
+        expect(cell?.classList.contains(`files-line-gutter__cell--${level}`)).toBe(true);
+        for (const other of levels) {
+          if (other !== level) {
+            expect(cell?.classList.contains(`files-line-gutter__cell--${other}`)).toBe(false);
+          }
+        }
+        expect(getComputedStyle(glyph).color).toBe(palette[level].color);
+      }
+
+      // Crowded four-digit gutters move severity color and wash onto the tinted cell.
+      view.destroy();
+      view = mount(`${"x\n".repeat(1200)}`);
+      setLineGutterFindings(
+        view,
+        levels.map((level, idx) => mark(idx + 1, level, `${level}-crowded`)),
+      );
+      expect(glyphs(view)).toHaveLength(0);
+      const renderedTints = tints(view);
+      expect(renderedTints).toHaveLength(levels.length);
+      for (const [idx, level] of levels.entries()) {
+        const tint = renderedTints[idx]!;
+        const cell = tint.closest<HTMLElement>(".cm-gutterElement");
+        expect(tint.dataset.level).toBe(level);
+        expect(cell?.classList.contains("files-line-gutter__cell--tinted")).toBe(true);
+        expect(cell?.classList.contains(`files-line-gutter__cell--${level}`)).toBe(true);
+        for (const other of levels) {
+          if (other !== level) {
+            expect(cell?.classList.contains(`files-line-gutter__cell--${other}`)).toBe(false);
+          }
+        }
+        const cellStyle = getComputedStyle(cell!);
+        expect(cellStyle.color).toBe(palette[level].color);
+        expect(cellStyle.backgroundColor).toBe(palette[level].wash);
+      }
+    } finally {
+      for (const level of levels) {
+        rootStyle.removeProperty(`--den-finding-${level}`);
+        rootStyle.removeProperty(`--den-finding-${level}-wash`);
+      }
     }
   });
 });

@@ -176,16 +176,28 @@ func requestNativeSocketApproval(t *testing.T, ctx context.Context, host nativeA
 }
 
 type nativeInstallRecorder struct {
-	mu          sync.Mutex
-	installed   []hitl.ApprovalOption
-	rolledBack  []hitl.ApprovalOption
-	unavailable []hitl.ChatGrant
-	interrupt   bool
+	mu                    sync.Mutex
+	installed             []hitl.ApprovalOption
+	installedCheckpoints  []string
+	rolledBack            []hitl.ApprovalOption
+	rolledBackCheckpoints []string
+	active                map[string]hitl.ApprovalGrant
+	unavailable           []hitl.ChatGrant
+	interrupt             bool
 }
 
-func (r *nativeInstallRecorder) InstallApprovalOption(_ context.Context, _ string, option hitl.ApprovalOption) (func(), error) {
+func (r *nativeInstallRecorder) InstallApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
 	r.mu.Lock()
 	r.installed = append(r.installed, option)
+	r.installedCheckpoints = append(r.installedCheckpoints, checkpointID)
+	if r.active == nil {
+		r.active = map[string]hitl.ApprovalGrant{}
+	}
+	for _, delta := range option.Authority {
+		if delta.Grant != nil {
+			r.active[delta.Grant.ID] = *delta.Grant
+		}
+	}
 	interrupt := r.interrupt
 	r.mu.Unlock()
 	if interrupt {
@@ -195,10 +207,16 @@ func (r *nativeInstallRecorder) InstallApprovalOption(_ context.Context, _ strin
 	return func() {}, nil
 }
 
-func (r *nativeInstallRecorder) RollbackApprovalOption(_ context.Context, _ string, option hitl.ApprovalOption) error {
+func (r *nativeInstallRecorder) RollbackApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.rolledBack = append(r.rolledBack, option)
+	r.rolledBackCheckpoints = append(r.rolledBackCheckpoints, checkpointID)
+	for _, delta := range option.Authority {
+		if delta.Grant != nil {
+			delete(r.active, delta.Grant.ID)
+		}
+	}
 	return nil
 }
 
@@ -311,7 +329,11 @@ func assertNativeSocketRoundTrip(t *testing.T, path string) {
 	if len(installer.installed) != 1 {
 		t.Fatalf("installed %d options", len(installer.installed))
 	}
-	for _, installed := range socketPaths(installer.installed[0]) {
+	installedPaths := socketPaths(installer.installed[0])
+	if len(installedPaths) == 0 {
+		t.Fatal("installed option carried no socket paths")
+	}
+	for _, installed := range installedPaths {
 		if installed != path {
 			t.Fatalf("installed socket path %q, want exact %q", installed, path)
 		}
@@ -332,7 +354,11 @@ func assertNativeSocketRoundTrip(t *testing.T, path string) {
 	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthorityGrant {
 		t.Fatalf("replayed %d active grants and %d unavailable intents", len(replayed.installed), len(replayed.unavailable))
 	}
-	for _, installed := range socketPaths(hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{replayed.unavailable[0].Delta}}) {
+	replayedPaths := socketPaths(hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{replayed.unavailable[0].Delta}})
+	if len(replayedPaths) == 0 {
+		t.Fatal("replayed unavailable intent carried no socket paths")
+	}
+	for _, installed := range replayedPaths {
 		if installed != path {
 			t.Fatalf("replayed socket path %q, want exact %q", installed, path)
 		}
@@ -354,13 +380,31 @@ func TestNativeAuthorityRecoveryAfterInterruptedApproval(t *testing.T) {
 	row, err := host.manager.Store.Get(ctx, checkpointID)
 	testutil.FailErr(t, "read checkpoint", err)
 	optionID := chatOptionID(t, row)
-	host.manager.Authority.SetApprovalAuthorityInstaller(&nativeInstallRecorder{interrupt: true})
+	interrupted := &nativeInstallRecorder{interrupt: true}
+	host.manager.Authority.SetApprovalAuthorityInstaller(interrupted)
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		_, _ = host.manager.Authority.ResolveApprovalOption(ctx, sessionID, checkpointID, optionID)
 	}()
 	<-stopped
+	if len(interrupted.installed) != 1 {
+		t.Fatalf("interrupted resolve installed %d options, want 1", len(interrupted.installed))
+	}
+	wantOption := interrupted.installed[0]
+	wantGrantCount := 0
+	for _, delta := range wantOption.Authority {
+		if delta.Grant != nil {
+			wantGrantCount++
+		}
+	}
+	if wantGrantCount < 2 {
+		t.Fatalf("interrupted option grant count = %d, want once permit and chat lease", wantGrantCount)
+	}
+	wantPaths := socketPaths(wantOption)
+	if len(wantPaths) != wantGrantCount*2 {
+		t.Fatalf("interrupted option socket paths = %d, want %d", len(wantPaths), wantGrantCount*2)
+	}
 
 	restarted := startNativeAuthorityHost(t, storePath)
 	var status, format string
@@ -368,16 +412,47 @@ func TestNativeAuthorityRecoveryAfterInterruptedApproval(t *testing.T) {
 	if status != "prepared" || format != hitl.NativeAuthorityFormat {
 		t.Fatalf("interrupted operation = %s/%s", status, format)
 	}
-	recovery := &nativeInstallRecorder{}
+	const unrelatedGrantID = "grant_unrelated_retained"
+	recovery := &nativeInstallRecorder{
+		active: map[string]hitl.ApprovalGrant{
+			unrelatedGrantID: {
+				ID:            unrelatedGrantID,
+				Scope:         hitl.ApprovalGrantScopeChat,
+				ChatSessionID: sessionID,
+			},
+		},
+	}
+	for id, grant := range interrupted.active {
+		recovery.active[id] = grant
+	}
 	restarted.manager.Authority.SetApprovalAuthorityInstaller(recovery)
 	testutil.FailErr(t, "recover interrupted approval", restarted.manager.Authority.RecoverApprovalOperations(ctx))
-	if len(recovery.rolledBack) != 1 {
-		t.Fatalf("rolled back %d options", len(recovery.rolledBack))
+	if len(recovery.rolledBack) != 1 || len(recovery.rolledBackCheckpoints) != 1 {
+		t.Fatalf("rolled back %d options (%d checkpoints), want 1", len(recovery.rolledBack), len(recovery.rolledBackCheckpoints))
 	}
-	for _, rolledBack := range socketPaths(recovery.rolledBack[0]) {
+	if recovery.rolledBackCheckpoints[0] != checkpointID {
+		t.Fatalf("rolled back checkpoint = %q, want %q", recovery.rolledBackCheckpoints[0], checkpointID)
+	}
+	gotOption := recovery.rolledBack[0]
+	if gotOption.ID != optionID || !reflect.DeepEqual(gotOption, wantOption) {
+		t.Fatalf("rolled back option = %+v, want exact prepared option %+v", gotOption, wantOption)
+	}
+	gotPaths := socketPaths(gotOption)
+	if len(gotPaths) != len(wantPaths) {
+		t.Fatalf("rolled back socket path count = %d, want %d", len(gotPaths), len(wantPaths))
+	}
+	for _, rolledBack := range gotPaths {
 		if rolledBack != path {
 			t.Fatalf("rolled back socket path %q, want exact %q", rolledBack, path)
 		}
+	}
+	for id := range interrupted.active {
+		if _, stillActive := recovery.active[id]; stillActive {
+			t.Fatalf("recovered grant %q remained active after rollback", id)
+		}
+	}
+	if _, retained := recovery.active[unrelatedGrantID]; !retained {
+		t.Fatalf("unrelated authority %q was removed by recovery rollback", unrelatedGrantID)
 	}
 	testutil.FailErr(t, "read recovered operation", restarted.database.QueryRowContext(ctx, `SELECT status FROM approval_operations WHERE checkpoint_id = ?`, checkpointID).Scan(&status))
 	if status != "rolled_back" || restarted.memory.held != 0 {

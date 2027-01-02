@@ -87,10 +87,11 @@ func (l *PromptLoop) appendAgentEnabledNudge(ctx context.Context, sess *api.Sess
 	if err != nil {
 		slog.WarnContext(ctx, "agent-enabled nudge has no request reader; delivering its marker", "session_id", sessionID, "error", err)
 	} else {
-		var hasRunningJobs, hasActiveWorkers bool
+		var hasRunningJobs, hasHeldCalls, hasActiveWorkers bool
 		if l.Context != nil && l.Context.Deps.LiveResources != nil {
 			res := l.Context.Deps.LiveResources(ctx, sessionID)
-			hasRunningJobs = res.CommandJobs || res.HeldCalls
+			hasRunningJobs = res.CommandJobs
+			hasHeldCalls = res.HeldCalls
 		}
 		if l.Context != nil && l.Context.Deps.ImplementSessionState != nil && sess != nil {
 			impl := l.Context.Deps.ImplementSessionState(ctx, sess)
@@ -98,7 +99,8 @@ func (l *PromptLoop) appendAgentEnabledNudge(ctx context.Context, sess *api.Sess
 		}
 		vars := map[string]any{
 			"previous_mode": "Ask", "current_mode": "Agent",
-			"has_running_jobs": hasRunningJobs, "has_active_workers": hasActiveWorkers,
+			"has_running_jobs": hasRunningJobs, "has_held_calls": hasHeldCalls,
+			"has_active_workers": hasActiveWorkers,
 		}
 		if content, err = l.Closeout.Deps.RenderHostKick(ctx, reader, kickID, vars); err != nil {
 			return nil, err

@@ -131,6 +131,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	var res FetchURLResult
 	var fetched *FetchURLResult
 	ext := entry.Ext
+	cached := hit
 	if hit {
 		res = fetchResultFromCache(entry)
 		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual {
@@ -156,7 +157,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		fetched = &res
 		ext = fetchCacheExt(res)
 		// Redirecting URLs retain the caller's cache key.
-		_ = tooloutput.WriteFetchCache(rawURL, fetchResultCacheEntry(res, ext))
+		cached = tooloutput.WriteFetchCache(rawURL, fetchResultCacheEntry(res, ext)) == nil
 		ingestFetchedPage(ctx, a.Index, res)
 	}
 	stateFetchStatus(a.Tctx, res.Status)
@@ -169,7 +170,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		outline = fileoutline.AnalyzeText(ctx, "page."+ext, []byte(res.Text))
 	}
 	noteRetrievedFrom(a.Tctx, res.URL)
-	return FormatFetchResult(res, outline, hit), fetched, nil
+	return FormatFetchResult(res, outline, hit, cached), fetched, nil
 }
 
 func isImageMIME(contentType string) bool {

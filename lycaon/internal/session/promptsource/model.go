@@ -83,8 +83,13 @@ func (m *Model) Build() promptloop.ModelDeps {
 	return deps
 }
 
+// Vision reports whether sess's model accepts images. A worker that is not
+// created yet has no model until its spawn assigns one, so it has no vision.
 func (m *Model) Vision(ctx context.Context, sess *api.Session) bool {
 	if m == nil || m.LLMService == nil || m.LLMService.Registry == nil || m.LLMService.Router == nil || sess == nil {
+		return false
+	}
+	if sess.ID == "" && sess.IsWorkerChild() && sess.Model == "" {
 		return false
 	}
 	router := m.LLMService.Router.WithOverlayRoots(m.Workspace.SettingsRoots(ctx, sess))

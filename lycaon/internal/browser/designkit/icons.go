@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"golang.org/x/net/html"
 )
 
 var iconByName = func() map[string]Icon {
@@ -89,34 +91,40 @@ func IconSpriteHTML(only ...string) string {
 	return b.String()
 }
 
-// IconsReferencedInMarkup returns kit icon names referenced via href="#kit-…" / xlink.
+// IconsReferencedInMarkup returns kit icon names referenced via href="#kit-…" / xlink:href on <use>.
 func IconsReferencedInMarkup(markup string) []string {
-	remaining := markup
 	var out []string
 	seen := map[string]bool{}
+	z := html.NewTokenizer(strings.NewReader(markup))
 	for {
-		i := strings.Index(remaining, "#kit-")
-		if i < 0 {
+		tt := z.Next()
+		if tt == html.ErrorToken {
 			break
 		}
-		rest := remaining[i+5:]
-		end := 0
-		for end < len(rest) {
-			c := rest[end]
-			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
-				end++
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		tag, hasAttr := z.TagName()
+		if !hasAttr || string(tag) != "use" {
+			continue
+		}
+		for hasAttr {
+			var key, val []byte
+			key, val, hasAttr = z.TagAttr()
+			attr := string(key)
+			if attr != "href" && attr != "xlink:href" {
 				continue
 			}
-			break
-		}
-		if end > 0 {
-			name := rest[:end]
-			if !seen[name] {
+			target := strings.TrimSpace(string(val))
+			if !strings.HasPrefix(target, "#kit-") {
+				continue
+			}
+			name := target[len("#kit-"):]
+			if name != "" && !seen[name] {
 				seen[name] = true
 				out = append(out, name)
 			}
 		}
-		remaining = rest
 	}
 	sort.Strings(out)
 	return out

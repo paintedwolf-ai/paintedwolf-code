@@ -75,7 +75,10 @@ func Compose(cells []Cell, opts Options) ([]byte, error) {
 	if cellW < min(16, max(first.Dx(), 1)) {
 		return nil, fmt.Errorf("contact sheet of %d cells does not fit %dpx", len(cells), opts.MaxEdge)
 	}
-	cellH := max(1, int(math.Round(float64(cellW)*aspect)))
+	cellH := max(1, int(math.Floor(float64(cellW)*aspect)))
+	if maxCellH := (opts.MaxEdge - gutter*(rows+1) - labelBand*rows) / rows; maxCellH > 0 && cellH > maxCellH {
+		cellH = maxCellH
+	}
 	width := cols*cellW + gutter*(cols+1)
 	height := rows*(cellH+labelBand) + gutter*(rows+1)
 	sheet := image.NewRGBA(image.Rect(0, 0, width, height))

@@ -197,8 +197,9 @@ func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 	if m.Root == "" {
 		return fetchAnswer{pass: true}
 	}
-	// Mounted files are served by path regardless of host.
-	if full, ok := resolveStaticFile(m.Root, reqURL.EscapedPath()); ok {
+	// Mounted files are served by path regardless of host. The parsed Path is decoded
+	// exactly once, so a literal "%" in a file name survives.
+	if full, ok := resolveStaticFile(m.Root, reqURL.Path); ok {
 		return staticFileAnswer(full)
 	}
 	if m.Origin != "" && SameOrigin(m.Origin, reqURL.String()) {
@@ -420,12 +421,12 @@ func requireStaticEntry(root, entry, navURL string, routes []RouteRule) error {
 			return nil
 		}
 	}
-	if _, ok := resolveStaticFile(root, u.EscapedPath()); ok {
+	if _, ok := resolveStaticFile(root, u.Path); ok {
 		return nil
 	}
 	return browserengine.Reject(policycode.CaptureStaticEntryMissing, map[string]any{
 		"path":           root,
-		"entry":          missingStaticEntryPath(root, entry, u.EscapedPath()),
+		"entry":          missingStaticEntryPath(root, entry, u.Path),
 		"navigation_url": navURL,
 	})
 }

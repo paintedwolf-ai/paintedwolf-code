@@ -53,7 +53,6 @@ class MintingHistoryReceipts(unittest.TestCase):
             (slots._run_v01_04, ("command#1", "command#2"), 0, "rewrite_delete_minting_mismatch"),
             (slots._run_v01_05, ("read#1", "read#2", "read#3"), 3, "ordinal_or_parity_mismatch"),
             (slots._run_v01_06, ("command#1",), 0, "command_success_receipt_mismatch"),
-            (slots._run_v01_11, ("read#1", "command#2"), 2, "surface_kinds_mismatch"),
         )
         for runner, handles, cited, kind in matrix:
             with self.subTest(slot=runner.__name__):
@@ -65,6 +64,10 @@ class MintingHistoryReceipts(unittest.TestCase):
                 report, divergence = runner(self.context)
                 self.assertFalse(report["passed"])
                 self.assertEqual(divergence["kind"], kind)
+        v01_11, v01_11_div = slots._run_v01_11(self.context)
+        self.assertFalse(v01_11["passed"])
+        self.assertEqual(v01_11["status"], "unavailable")
+        self.assertIsNone(v01_11_div)
 
     def test_supersession_reads_same_session_before_and_after_the_mutation(self):
         old = ProductRecord(handle="read#1", kind="read", session_id="root", worker_leg="",

@@ -194,10 +194,10 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 	maxTokens := p.resolveRequestControls(req, model, opts).MaxTokens
 	reason := string(resp.Choices[0].FinishReason)
 	if !modelcall.CompletionHasPayload(out) {
-		return out, modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", out.Usage, maxTokens, entry, out.ToolCalls)
+		return out, modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", out.Usage, maxTokens, entry, out.ToolCalls, out.ToolArgsDiagnostics)
 	}
 	if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(out.ToolCalls) {
-		return out, modelcall.NewOutputTruncatedError(p.id, model, reason, out.Usage, maxTokens, entry, out.ToolCalls)
+		return out, modelcall.NewOutputTruncatedError(p.id, model, reason, out.Usage, maxTokens, entry, out.ToolCalls, out.ToolArgsDiagnostics)
 	}
 	return out, modelcall.OutputTruncation(req, p.id, model, reason, out.Usage, len(out.ToolCalls) > 0)
 }
@@ -223,7 +223,7 @@ func (p *Provider) retryCompleteAfterProviderError(ctx context.Context, req mode
 	if retryErr != nil {
 		return nil, err, true
 	}
-	markReasoningFallback(p.id, req.Model, next)
+	markReasoningFallback(p.id, model, next)
 	return out, nil, true
 }
 
@@ -281,7 +281,7 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 		reason := string(wire.Choices[0].FinishReason)
 		if !modelcall.CompletionHasPayload(completion) {
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls),
+				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls, completion.ToolArgsDiagnostics),
 				Usage:         completion.Usage,
 				FinishReason:  reason,
 				RouteProvider: routeProvider,
@@ -309,7 +309,7 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 			Done:                true,
 		}
 		if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
-			terminal.Err = modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls)
+			terminal.Err = modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls, completion.ToolArgsDiagnostics)
 		} else {
 			terminal.Err = modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0)
 		}

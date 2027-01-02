@@ -90,6 +90,64 @@ class TrainerProbabilities(unittest.TestCase):
     def test_a_joint_head_answers_every_option_in_one_forward(self):
         self.assertEqual(self.probabilities(False), ({"command": 0.25, "grep": 0.75}, 1))
 
+    def test_compare_probs_requires_identical_keys_and_finite_values(self):
+        self.assertAlmostEqual(
+            parity_probe.compare_probs({"a": 0.2, "b": 0.8}, {"a": 0.25, "b": 0.79}),
+            0.05,
+        )
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2, "b": 0.01}, {"a": 0.2})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2}, {"a": 0.2, "extra": 0.9})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": 0.2}, {"a": float("nan")})
+        with self.assertRaises(ValueError):
+            parity_probe.compare_probs({"a": float("inf")}, {"a": 0.2})
+
+    def test_main_fails_when_engine_omits_an_answer_key(self):
+        import io
+        import os
+        import tempfile
+        from pathlib import Path
+
+        class DummyProc:
+            def __init__(self):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO("{}\n")
+
+            def wait(self):
+                return 0
+
+        dummy_model = types.SimpleNamespace(eval=lambda: None)
+        dummy_agent = types.SimpleNamespace(cfg={"max_len": 1024}, model=dummy_model)
+        dummy_corpus = corpus(False)
+        with tempfile.TemporaryDirectory() as directory:
+            ex_path = Path(directory) / "examples.jsonl"
+            ex_path.write_text('{"partial": false, "labels": {"tools": ["command"]}}\n')
+            argv = [
+                "parity_probe.py",
+                "--model", "m",
+                "--head", str(Path(directory) / "head.safetensors"),
+                "--examples", str(ex_path),
+                "--corpus", str(Path(directory) / "corpus.json"),
+                "--engine", "fake-engine",
+            ]
+            with mock.patch.dict(os.environ, {"LYCAON_DECIDE_DEVICE": "cpu"}), \
+                    mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(parity_probe.Corpus, "load", return_value=dummy_corpus), \
+                    mock.patch.object(parity_probe.rowfile, "load", return_value=[{**ROW, "partial": False}]), \
+                    mock.patch.object(parity_probe.rowfile, "truth_tools", return_value={"command"}), \
+                    mock.patch.object(parity_probe.laya, "load", return_value=dummy_agent, create=True), \
+                    mock.patch.object(parity_probe, "load_file", return_value={}), \
+                    mock.patch.object(parity_probe.headfile, "read_metadata", return_value=({"max_len": 1024, "head_max_len": 512},)), \
+                    mock.patch.object(parity_probe.subprocess, "Popen", return_value=DummyProc()), \
+                    mock.patch.object(parity_probe, "torch_probs", return_value={"command": 0.8, "grep": 0.1}), \
+                    mock.patch.object(parity_probe, "engine_probs", return_value={"command": 0.8}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = parity_probe.main()
+            self.assertEqual(rc, 1)
+            self.assertIn("answer key mismatch", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

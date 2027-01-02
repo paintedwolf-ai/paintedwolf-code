@@ -206,6 +206,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		if recordsEntry {
 			out.Discovery, out.Relation, readOnly, entryMatched = workspace.QuotedOperand(frame.Namespace(), workspace.RecordsName), relation, true, true
 		}
+		if entry != nil && !entryMatched && relation != "" {
+			return toolrejection.DatabaseRecovery{}, false
+		}
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
 			if !recordsEntry {

@@ -320,3 +320,77 @@ func TestDifferentialAgainstInstalledReferences(t *testing.T) {
 		t.Fatalf("installed references %v matched no differential case", refs)
 	}
 }
+
+func runReferenceWithEnv(t *testing.T, ref reference, dir string, argv []string, env []string) (string, string, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ref.path, argv...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return stdout.String(), stderr.String(), 0
+	case errors.As(err, &exit):
+		return stdout.String(), stderr.String(), exit.ExitCode()
+	}
+	t.Fatalf("%s %v: %v", ref.name, argv, err)
+	return "", "", 0
+}
+
+func TestDifferentialGrepWithoutMatchInvalidUTF8InUTF8Locale(t *testing.T) {
+	corpus := map[string]string{
+		"latin1.txt":  "caf\xe9 alpha\n",
+		"twoline.txt": "alpha ok\nalpha \xff bad\n",
+	}
+	cases := []struct {
+		argv   []string
+		stdout string
+		status int
+	}{
+		{argv: []string{"grep", "-I", "alpha", "latin1.txt"}, stdout: "", status: 0},
+		{argv: []string{"grep", "-I", "-c", "alpha", "latin1.txt"}, stdout: "1\n", status: 0},
+		{argv: []string{"grep", "-I", "-l", "alpha", "latin1.txt"}, stdout: "latin1.txt\n", status: 0},
+		{argv: []string{"grep", "-I", "-q", "alpha", "latin1.txt"}, stdout: "", status: 0},
+		{argv: []string{"grep", "-I", "alpha", "twoline.txt"}, stdout: "alpha ok\n", status: 0},
+		{argv: []string{"grep", "-I", "-c", "alpha", "twoline.txt"}, stdout: "2\n", status: 0},
+		{argv: []string{"grep", "-I", "-l", "alpha", "twoline.txt"}, stdout: "twoline.txt\n", status: 0},
+		{argv: []string{"grep", "-I", "-q", "alpha", "twoline.txt"}, stdout: "", status: 0},
+	}
+
+	h := newHarness(t, corpus)
+	var gnuRef *reference
+	for _, ref := range references(t) {
+		if ref.kind == "gnu" {
+			r := ref
+			gnuRef = &r
+			break
+		}
+	}
+
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			got := h.exec("", tc.argv...)
+			if got.err != nil {
+				t.Fatalf("native error %v", got.err)
+			}
+			if got.stdout != tc.stdout || got.stderr != "" || got.result.Status != tc.status {
+				t.Fatalf("native stdout=%q stderr=%q status=%d, want stdout=%q stderr=%q status=%d",
+					got.stdout, got.stderr, got.result.Status, tc.stdout, "", tc.status)
+			}
+			if gnuRef == nil {
+				return
+			}
+			wantOut, wantErr, wantStatus := runReferenceWithEnv(t, *gnuRef, h.root, tc.argv[1:], []string{"LC_ALL=C.UTF-8", "PATH=/usr/bin:/bin"})
+			if got.stdout != wantOut || got.stderr != wantErr || got.result.Status != wantStatus {
+				t.Fatalf("native stdout=%q stderr=%q status=%d\nGNU grep stdout=%q stderr=%q status=%d",
+					got.stdout, got.stderr, got.result.Status, wantOut, wantErr, wantStatus)
+			}
+		})
+	}
+}

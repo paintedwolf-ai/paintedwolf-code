@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -51,7 +50,7 @@ func (q SummaryQuery) effectiveLimit() int {
 func (q SummaryQuery) sortExpression() string {
 	switch q.Sort {
 	case api.SessionListSortTitle:
-		return "lower(COALESCE(s.title, ''))"
+		return "title_fold(COALESCE(s.title, ''))"
 	case api.SessionListSortCreated:
 		return "s.created_at"
 	case api.SessionListSortPin:
@@ -64,10 +63,6 @@ func (q SummaryQuery) sortExpression() string {
 // pinRankSortExpression compares ranks as fixed-width text, matching the cursor
 // value. The pin sort applies only to pinned chats, so the rank is never null.
 const pinRankSortExpression = "printf('%020d', s.pin_rank)"
-
-func pinRankCursorValue(rank int) string {
-	return fmt.Sprintf("%020d", rank)
-}
 
 // orderClause uses only closed sort values.
 func (q SummaryQuery) orderClause() string {
@@ -99,12 +94,12 @@ func sessionSummaryFilter(q SummaryQuery) (string, []any) {
 			pinned = "\n\tAND s.pin_rank IS NOT NULL"
 		}
 	}
-	needle := escapeLike(strings.ToLower(strings.TrimSpace(q.TitleQuery)))
+	needle := escapeLike(strings.TrimSpace(q.TitleQuery))
 	return `
 	s.project_id = ?
 	AND s.parent_session_id IS NULL
 	AND ` + archived + pinned + `
-	AND (? = '' OR lower(COALESCE(s.title, '')) LIKE '%' || ? || '%' ESCAPE '\')`,
+	AND (? = '' OR title_fold(COALESCE(s.title, '')) LIKE '%' || title_fold(?) || '%' ESCAPE '\')`,
 		[]any{strings.TrimSpace(q.ProjectID), needle, needle}
 }
 
@@ -142,7 +137,8 @@ func listProjectSummariesSQL(ctx context.Context, s *sqlCore, q SummaryQuery) (S
 	listSQL := `
 SELECT s.id, s.project_id, s.owner_person_id, s.title, s.posture, COALESCE(s.mode, ''), s.started = 1, s.status, s.archived_at, s.pin_rank,
        s.created_at, s.activity_at,
-       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+       (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+       ` + q.sortExpression() + ` AS sort_key
 FROM sessions s
 WHERE` + listWhere + `
 ORDER BY ` + q.orderClause() + `
@@ -155,21 +151,23 @@ LIMIT ?`
 	}
 	defer func() { _ = rows.Close() }()
 
-	out, err := scanProjectSummaryRows(rows)
+	out, sortKeys, err := scanProjectSummaryRows(rows)
 	if err != nil {
 		return SummaryPage{}, err
 	}
 	page := SummaryPage{Sessions: out, Total: total}
 	if len(page.Sessions) > limit {
 		page.Sessions = page.Sessions[:limit]
-		cursor := summaryCursor(page.Sessions[len(page.Sessions)-1], q.Sort)
+		lastIdx := len(page.Sessions) - 1
+		cursor := SummaryCursor{Value: sortKeys[lastIdx], ID: page.Sessions[lastIdx].ID}
 		page.Next = &cursor
 	}
 	return page, nil
 }
 
-func scanProjectSummaryRows(rows *sql.Rows) ([]api.SessionSummary, error) {
+func scanProjectSummaryRows(rows *sql.Rows) ([]api.SessionSummary, []string, error) {
 	out := []api.SessionSummary{}
+	sortKeys := []string{}
 	for rows.Next() {
 		var (
 			row                   api.SessionSummary
@@ -177,48 +175,34 @@ func scanProjectSummaryRows(rows *sql.Rows) ([]api.SessionSummary, error) {
 			pin                   sql.NullInt64
 			createdAt, activityAt string
 			posture, status       string
+			sortKey               string
 		)
 		if err := rows.Scan(&row.ID, &row.ProjectID, &row.OwnerPersonID, &title, &posture, &row.Mode, &row.Started, &status,
-			&arch, &pin, &createdAt, &activityAt, &row.MessageCount); err != nil {
-			return nil, fmt.Errorf("scan session summary: %w", err)
+			&arch, &pin, &createdAt, &activityAt, &row.MessageCount, &sortKey); err != nil {
+			return nil, nil, fmt.Errorf("scan session summary: %w", err)
 		}
 		row.Title = title.String
 		row.Posture = api.SessionPosture(posture)
 		row.Status = api.SessionStatus(status)
 		var err error
 		if row.CreatedAt, err = db.ParseTime(createdAt); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if row.ActivityAt, err = db.ParseTime(activityAt); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if row.ArchivedAt, err = db.TimePtrFromNull(arch); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if pin.Valid {
 			rank := int(pin.Int64)
 			row.PinRank = &rank
 		}
 		out = append(out, row)
+		sortKeys = append(sortKeys, sortKey)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
-}
-
-func summaryCursor(row api.SessionSummary, sortBy api.SessionListSort) SummaryCursor {
-	value := timelayout.Format(row.ActivityAt)
-	switch sortBy {
-	case api.SessionListSortTitle:
-		value = strings.ToLower(row.Title)
-	case api.SessionListSortCreated:
-		value = timelayout.Format(row.CreatedAt)
-	case api.SessionListSortPin:
-		if row.PinRank != nil {
-			value = pinRankCursorValue(*row.PinRank)
-		}
-	case api.SessionListSortActivity:
-	}
-	return SummaryCursor{Value: value, ID: row.ID}
+	return out, sortKeys, nil
 }

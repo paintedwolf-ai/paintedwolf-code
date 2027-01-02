@@ -79,6 +79,11 @@ func ValidateManifest(man Manifest) error {
 		if strings.TrimSpace(dep.Source) == "" && !IsStockPackID(id) {
 			return fmt.Errorf("dependency %q source is required", id)
 		}
+		if strings.TrimSpace(dep.Source) != "" {
+			if _, err := normalizeInstallSource(dep.Source); err != nil {
+				return fmt.Errorf("dependency %q source: %w", id, err)
+			}
+		}
 		if _, err := semver.NewConstraint(strings.TrimSpace(dep.Version)); err != nil {
 			return fmt.Errorf("dependency %q version: %w", id, err)
 		}
@@ -138,8 +143,12 @@ func normalizeManifest(man Manifest) Manifest {
 	sort.Strings(man.Compatibility.RequiresCapabilities)
 	for id, dep := range man.Dependencies {
 		delete(man.Dependencies, id)
+		src := dep.Source
+		if normalized, err := normalizeInstallSource(dep.Source); err == nil {
+			src = normalized
+		}
 		man.Dependencies[strings.TrimSpace(id)] = DependencyRequest{
-			Source: strings.TrimSpace(dep.Source), Version: strings.TrimSpace(dep.Version),
+			Source: src, Version: strings.TrimSpace(dep.Version),
 		}
 	}
 	return man

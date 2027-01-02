@@ -23,12 +23,13 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"prompt too long", UserInputRequest{Prompt: strings.Repeat("🚀", MaxAskUserPromptRunes+1)}, "ASK_USER_PROMPT_TOO_LONG"},
 		{"options on text", UserInputRequest{Prompt: "q", Options: []string{"a", "b"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
 		{"choice needs options", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_OPTIONS_REQUIRED"},
-		{"artifact missing", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}}, "ASK_USER_ARTIFACT_NOT_FOUND"},
+		{"compare too many artifacts", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}}, "ASK_USER_COMPARE_ARITY"},
 		{"compare options forbidden", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a", "b"}, Options: []string{"Approve", "Reject"}}, "ASK_USER_COMPARE_OPTIONS"},
 		{"clarify with artifacts", UserInputRequest{Prompt: "q", Purpose: "clarify", Artifacts: []string{"a"}}, "ASK_USER_PURPOSE_INVALID"},
 		{"review without artifacts", UserInputRequest{Prompt: "q", Purpose: "review"}, "ASK_USER_PURPOSE_INVALID"},
 		{"unknown purpose", UserInputRequest{Prompt: "q", Purpose: "vote"}, "ASK_USER_PURPOSE_INVALID"},
 		{"review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, Options: []string{"Approve", "Reject"}, ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
+		{"multi-artifact review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c"}, Options: []string{"Approve", "Reject"}, ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
 		{"review multi_choice forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: api.FeedbackResponseMultiChoice}, "ASK_USER_REVIEW_OPTIONS"},
 		{"compare without artifacts", UserInputRequest{Prompt: "q", Purpose: "compare"}, "ASK_USER_COMPARE_ARITY"},
 		{"compare one artifact", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a"}}, "ASK_USER_COMPARE_ARITY"},
@@ -36,18 +37,10 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"secret with options", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSecret, Options: []string{"a", "b"}, Secret: &workflowdef.SecretInputSpec{Name: "token"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
 		{"secret without name", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSecret, Secret: &workflowdef.SecretInputSpec{Name: " "}}, "ASK_USER_SECRET_METADATA_REQUIRED"},
 		{"text review with options", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: api.FeedbackResponseText, Options: []string{"Approve", "Reject"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
+		{"artifact missing", UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}}, "ASK_USER_COMPARE_ARITY"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "artifact missing" {
-				_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}})
-				reject := &AskUserReject{}
-				ok := errors.As(err, &reject)
-				if !ok || reject.Code != policycode.AskUserCompareArity {
-					t.Fatalf("err = %v want ASK_USER_COMPARE_ARITY", err)
-				}
-				return
-			}
 			_, err := normalizeAskUserRequest(tc.req)
 			reject := &AskUserReject{}
 			ok := errors.As(err, &reject)

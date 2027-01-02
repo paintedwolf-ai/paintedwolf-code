@@ -31,8 +31,29 @@ class NixCacheAdapterEdges(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "status 19") as failure:
                 adapter.nix("key", "convert-secret-to-public", stdin=secret)
         self.assertNotIn(secret, str(failure.exception))
+        self.assertEqual(failure.exception.reason, "nix-key-failed")
         self.assertNotIn("NIX_CONFIG", run.call_args.kwargs["env"])
         self.assertEqual(run.call_args.kwargs["input"], secret)
+
+    def test_nix_classifies_refusal_reason_internally_without_leaking_stderr(self):
+        secret_token = "SECRET-KEY-BODY-DO-NOT-ECHO"
+        cases = [
+            (("store", "verify"), f"path '/nix/store/x' is untrusted ({secret_token})", "nix-untrusted-signature"),
+            (("copy", "--from", "x"), f"error: cannot add path '/nix/store/x' because it lacks a signature by a trusted key ({secret_token})", "nix-untrusted-signature"),
+            (("store", "verify"), f"error: input compression not recognized ({secret_token})", "nix-corrupt-content"),
+            (("store", "verify"), f"error: hash mismatch in downloaded NAR ({secret_token})", "nix-corrupt-content"),
+            (("store", "verify"), f"error: file 'nar/abc.nar.xz' does not exist in binary cache ({secret_token})", "nix-missing-object"),
+            (("store", "verify"), f"error: path '/nix/store/x' is not valid ({secret_token})", "nix-missing-object"),
+            (("copy", "--from", "x"), f"error: No space left on device ({secret_token})", "nix-copy-failed"),
+            (("store", "verify"), f"error: HTTP 404 or missing option or no such file ({secret_token})", "nix-store-failed"),
+        ]
+        for arguments, stderr, want_reason in cases:
+            with self.subTest(arguments=arguments, want_reason=want_reason):
+                with patch.object(adapter.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="", stderr=stderr)):
+                    with self.assertRaises(ValueError) as failure:
+                        adapter.nix(*arguments)
+                self.assertEqual(failure.exception.reason, want_reason)
+                self.assertNotIn(secret_token, str(failure.exception))
 
     def test_signing_identity_reads_only_an_owner_private_regular_file(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -69,6 +90,8 @@ class NixCacheAdapterEdges(unittest.TestCase):
             self.assertEqual(report["closure"], closure)
             self.assertEqual(report["objects"], [{"name": "nix-cache-info"}])
             self.assertEqual(path_info.call_count, 2)
+            self.assertEqual(path_info.call_args_list[0].args[0], "daemon")
+            self.assertTrue(str(path_info.call_args_list[1].args[0]).startswith("file://"))
             self.assertEqual(project.call_count, 2)
             self.assertEqual(verify.call_count, 1)
             self.assertTrue(any(args[0] == "copy" and "--to" in args for args, _ in calls))

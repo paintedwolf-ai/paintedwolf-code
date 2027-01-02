@@ -96,6 +96,28 @@ const (
 	ProvenanceUncertainOverflow ObservationProvenance = "uncertain_overflow"
 )
 
+// WatchEpoch identifies a monotonic watcher epoch for a root.
+type WatchEpoch struct {
+	BootID string `json:"boot_id,omitempty"`
+	Value  uint64 `json:"value,omitempty"`
+}
+
+// Valid reports whether e carries a complete boot and epoch identity.
+func (e WatchEpoch) Valid() bool {
+	return e.BootID != "" && e.Value != 0
+}
+
+// Before reports whether e precedes other or cannot be proven to be at or after other.
+func (e WatchEpoch) Before(other WatchEpoch) bool {
+	if !other.Valid() {
+		return false
+	}
+	if !e.Valid() || e.BootID != other.BootID {
+		return true
+	}
+	return e.Value < other.Value
+}
+
 // SourceObservation records a structured observation of a path in a worker view.
 type SourceObservation struct {
 	ObservationID    string                    `json:"observation_id"`
@@ -110,6 +132,7 @@ type SourceObservation struct {
 	ModTimeNS        int64                     `json:"mod_time_ns"`
 	Ino              uint64                    `json:"ino,omitempty"`
 	SourceGeneration uint64                    `json:"source_generation"`
+	WatchEpoch       WatchEpoch                `json:"watch_epoch,omitempty"`
 }
 
 // TrunkChangeKind classifies an external mutation on a live trunk root.
@@ -160,18 +183,27 @@ const (
 	StaleReasonCheckpointMismatch                 = "checkpoint_mismatch"
 )
 
+// ScopeGenerationSnapshot captures source generations and watch epochs at the start of a check.
+type ScopeGenerationSnapshot struct {
+	ScopeSourceGeneration uint64                `json:"scope_source_generation"`
+	RootSourceGenerations map[string]uint64     `json:"root_source_generations,omitempty"`
+	RootWatchEpochs       map[string]WatchEpoch `json:"root_watch_epochs,omitempty"`
+}
+
 // VerificationBinding binds a verification receipt to checkpoint, observed sources,
 // attribution completeness, and enclosing scope source generation.
 type VerificationBinding struct {
-	ReceiptID                   string                  `json:"receipt_id"`
-	ViewID                      string                  `json:"view_id"`
-	CheckpointID                string                  `json:"checkpoint_id,omitempty"`
-	ObservedSources             []SourceObservation     `json:"observed_sources"`
-	ReadAttributionCompleteness AttributionCompleteness `json:"read_attribution_completeness"`
-	EnclosingScopeRoots         []string                `json:"enclosing_scope_roots"`
-	ScopeSourceGeneration       uint64                  `json:"scope_source_generation"`
-	RootSourceGenerations       map[string]uint64       `json:"root_source_generations,omitempty"`
-	BoundAt                     time.Time               `json:"bound_at"`
+	ReceiptID                   string                    `json:"receipt_id"`
+	ViewID                      string                    `json:"view_id"`
+	CheckpointID                string                    `json:"checkpoint_id,omitempty"`
+	ObservedSources             []SourceObservation       `json:"observed_sources"`
+	ReadAttributionCompleteness AttributionCompleteness   `json:"read_attribution_completeness"`
+	EnclosingScopeRoots         []string                  `json:"enclosing_scope_roots"`
+	ScopeSourceGeneration       uint64                    `json:"scope_source_generation"`
+	RootSourceGenerations       map[string]uint64         `json:"root_source_generations,omitempty"`
+	RootWatchEpochs             map[string]WatchEpoch     `json:"root_watch_epochs,omitempty"`
+	ChangedSinceStart           []layeredfs.QualifiedPath `json:"changed_since_start,omitempty"`
+	BoundAt                     time.Time                 `json:"bound_at"`
 }
 
 // ReceiptFreshnessResult reports whether a bound verification receipt remains fresh or is stale.

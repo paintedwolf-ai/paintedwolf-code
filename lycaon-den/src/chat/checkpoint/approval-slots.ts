@@ -11,17 +11,51 @@ const SLOT_BY_RUNG: Partial<Record<ApprovalOptionRung, number>> = {
   device: 4,
 };
 
-/**
- * The keyboard slot an option answers to. Slots follow the host's rung, not
- * menu position, so the digit a row shows is the digit that picks it; grouped
- * options have none.
- */
-export function approvalSlot(option: Pick<ApprovalOption, "rung" | "group">): number | undefined {
+function rungSlot(option: Pick<ApprovalOption, "rung" | "group">): number | undefined {
   if (option.group?.trim()) return undefined;
   return SLOT_BY_RUNG[option.rung];
 }
 
-/** The enabled option a slot digit picks from the host's ladder, if any. */
-export function optionForSlot(options: readonly ApprovalOption[], slot: number): ApprovalOption | undefined {
-  return options.find((option) => approvalSlot(option) === slot && !option.disabled);
+/**
+ * Assigns keyboard slot digits once across the whole approval card so the menu
+ * and keyboard handler share one mapping and each digit belongs to at most one
+ * option. When two ungrouped options share a rung digit, the recommended option
+ * keeps the digit and the other receives none.
+ */
+export function assignApprovalSlots(
+  options: readonly ApprovalOption[],
+  recommendedId?: string,
+): ReadonlyMap<string, number> {
+  const slots = new Map<string, number>();
+  const claimed = new Set<number>();
+
+  if (recommendedId) {
+    const recommended = options.find((option) => option.id === recommendedId);
+    if (recommended) {
+      const slot = rungSlot(recommended);
+      if (slot !== undefined) {
+        slots.set(recommended.id, slot);
+        claimed.add(slot);
+      }
+    }
+  }
+
+  for (const option of options) {
+    if (slots.has(option.id)) continue;
+    const slot = rungSlot(option);
+    if (slot === undefined || claimed.has(slot)) continue;
+    slots.set(option.id, slot);
+    claimed.add(slot);
+  }
+
+  return slots;
+}
+
+/** The enabled option assigned to a slot digit from a card's computed slot map. */
+export function optionForAssignedSlot(
+  options: readonly ApprovalOption[],
+  slots: ReadonlyMap<string, number>,
+  slot: number,
+): ApprovalOption | undefined {
+  return options.find((option) => slots.get(option.id) === slot && !option.disabled);
 }

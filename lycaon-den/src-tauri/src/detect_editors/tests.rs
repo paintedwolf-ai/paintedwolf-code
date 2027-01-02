@@ -165,3 +165,65 @@ fn catalog_ids_are_unique() {
     }
 }
 
+#[test]
+fn windows_lookup_falls_back_to_local_app_data_programs() {
+    let vscode = catalog()
+        .iter()
+        .find(|entry| entry.id == "vscode")
+        .expect("vscode catalog entry");
+    let installed = format!("C:\\Users\\chris\\AppData\\Local\\Programs\\{}", vscode.windows_install_rel);
+    let probe = FakeProbe::new(&[installed.as_str()], &[]);
+    let got = find_windows_editor_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe);
+    assert_eq!(got, Some(WindowsEditorTarget::Executable(installed)));
+}
+
+#[test]
+fn windows_lookup_prefers_any_cli_on_path_over_local_app_data() {
+    let vscode = catalog()
+        .iter()
+        .find(|entry| entry.id == "vscode")
+        .expect("vscode catalog entry");
+    let installed = format!("C:\\Users\\chris\\AppData\\Local\\Programs\\{}", vscode.windows_install_rel);
+    let second_cli = vscode.windows_clis.last().expect("vscode windows cli");
+    let probe = FakeProbe::new(&[installed.as_str()], &[second_cli]);
+    let got = find_windows_editor_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe);
+    assert_eq!(got, Some(WindowsEditorTarget::Cli(second_cli)));
+    let all = windows_editor_targets_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe);
+    assert_eq!(
+        all,
+        vec![
+            WindowsEditorTarget::Cli(second_cli),
+            WindowsEditorTarget::Executable(installed),
+        ]
+    );
+}
+
+#[test]
+fn windows_lookup_returns_none_when_absent_from_path_and_local_app_data() {
+    let vscode = catalog()
+        .iter()
+        .find(|entry| entry.id == "vscode")
+        .expect("vscode catalog entry");
+    let probe = FakeProbe::new(&[], &[]);
+    assert_eq!(
+        find_windows_editor_with(vscode, Some("C:\\Users\\chris\\AppData\\Local"), &probe),
+        None
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_system_probe_rejects_non_executable_editor_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = crate::test_support::TempDir::new("detect-editors-runnable");
+    let bin = root.join("editor-bin");
+    std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(SystemProbe.path_exists(bin.to_str().unwrap()));
+    assert!(!SystemProbe.path_runnable(bin.to_str().unwrap()));
+
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(SystemProbe.path_runnable(bin.to_str().unwrap()));
+}
+

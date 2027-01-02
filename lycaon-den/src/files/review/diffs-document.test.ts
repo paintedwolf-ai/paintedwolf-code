@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { createRoot } from "solid-js";
+import { describe, expect, it, vi } from "vitest";
 import type { SourceComparisonDigest } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { createDiffsDigests } from "./diffs-digests.ts";
 import { ReaderDocument, type ReaderSlot } from "../../components/source/reader/source-reader-document.ts";
 import {
   PAGE_SECTION,
@@ -105,6 +108,62 @@ describe("the page document", () => {
     expect(body).toHaveLength(1);
     expect(body[0]?.pending).toBe(true);
     expect(sectionIsTitleOnly({ change: "changed", revision: null, digest: noop })).toBe(true);
+  });
+
+  it("shows failed digest sections beside good and noop sections and re-measures failed digests on reload", async () => {
+    const failedDigest: SourceComparisonDigest = {
+      in_range: false,
+      failure: { code: "unavailable", message: "measurement failed" },
+    };
+    const goodDigest = measured(5, 3, 1);
+    const noopDigest: SourceComparisonDigest = {
+      in_range: true,
+      changes_rows: 0,
+      summary: { added: 0, removed: 0 } as SourceComparisonDigest["summary"],
+    };
+
+    // Failed measurement must NOT be treated as a noop (must keep a body to show/load).
+    expect(sectionIsTitleOnly({ change: "changed", revision: null, digest: failedDigest })).toBe(false);
+    expect(sectionIsTitleOnly({ change: "changed", revision: null, digest: goodDigest })).toBe(false);
+    expect(sectionIsTitleOnly({ change: "changed", revision: null, digest: noopDigest })).toBe(true);
+
+    const slots = diffsDocumentSlots([
+      section("failed", { change: "changed", digest: failedDigest }),
+      section("good", { change: "changed", digest: goodDigest }),
+      section("noop", { change: "changed", digest: noopDigest }),
+    ]);
+    expect(slots.filter((s) => s.section === "failed")).toHaveLength(2);
+    expect(slots.filter((s) => s.section === "good")).toHaveLength(2);
+    expect(slots.filter((s) => s.section === "noop")).toHaveLength(1);
+
+    // Re-mounting digests on the same client re-measures the failed file while keeping good & noop cached.
+    let call = 0;
+    const digestSourceComparisons = vi.fn(async (_projectId: string, body: { sources: unknown[] }) => {
+      call += 1;
+      if (call === 1) return { digests: [failedDigest, goodDigest, noopDigest] };
+      return { digests: body.sources.map(() => goodDigest) };
+    });
+    const client = stubClient({ digestSourceComparisons });
+    const reqs = [
+      { key: "failed", selector: { kind: "effect" as const, effect_id: "e-fail" }, fact: "f1" },
+      { key: "good", selector: { kind: "effect" as const, effect_id: "e-good" }, fact: "f2" },
+      { key: "noop", selector: { kind: "effect" as const, effect_id: "e-noop" }, fact: "f3" },
+    ];
+
+    const dispose1 = createRoot((dispose) => {
+      createDiffsDigests({ client: () => client, projectId: () => "p1", sessionId: () => undefined, requests: () => reqs });
+      return dispose;
+    });
+    await vi.waitFor(() => expect(digestSourceComparisons).toHaveBeenCalledTimes(1));
+    dispose1();
+
+    const dispose2 = createRoot((dispose) => {
+      createDiffsDigests({ client: () => client, projectId: () => "p1", sessionId: () => undefined, requests: () => reqs });
+      return dispose;
+    });
+    await vi.waitFor(() => expect(digestSourceComparisons).toHaveBeenCalledTimes(2));
+    expect(digestSourceComparisons.mock.calls[1]?.[1].sources).toHaveLength(1);
+    dispose2();
   });
 
   it("gives a section that changes nothing no body to read", () => {

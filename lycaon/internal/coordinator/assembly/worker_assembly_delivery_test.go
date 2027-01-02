@@ -163,3 +163,92 @@ func TestWorkerGuidanceAppearsOnceOnStartAndResume(t *testing.T) {
 		}
 	}
 }
+
+type messageDeliverySpy struct {
+	delivery  MessageDelivery
+	committed []MessageDelivery
+}
+
+func (s *messageDeliverySpy) PrepareMessages(context.Context, *api.Session) (MessageDelivery, error) {
+	if len(s.committed) > 0 {
+		return MessageDelivery{}, nil
+	}
+	return s.delivery, nil
+}
+
+func (s *messageDeliverySpy) CommitMessages(_ context.Context, _ string, delivery MessageDelivery) error {
+	s.committed = append(s.committed, delivery)
+	return nil
+}
+
+func (s *messageDeliverySpy) RoundFrame(context.Context, *api.Session) (inject.WorkerRoundFrame, bool, error) {
+	return inject.WorkerRoundFrame{}, false, nil
+}
+
+func TestWorkerMessagesFailedRenderReplaysOnNextGoodResponse(t *testing.T) {
+	root := testpath.ModuleRoot()
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	inj := prompts.NewInjectRenderer(pe)
+
+	spy := &messageDeliverySpy{
+		delivery: MessageDelivery{
+			Recipient: inject.RecipientCoordinator,
+			Lines:     []inject.WorkerMessageLine{{Worker: "parser", Seq: 1, Body: "must not be dropped"}},
+			Pages:     []MessagePageRef{{WorkerID: "w-1", PageID: "page-1", Generation: 0}},
+		},
+	}
+	sess := &api.Session{
+		ID: "coord-msg-replay", ProjectID: testdbseed.DefaultProjectID,
+		Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir(),
+	}
+
+	// First attempt: nil Injects makes the worker-messages header fail to render.
+	eng := &AssemblyEngine{}
+	eng.SetDeps(withTestTurnReader(AssemblyDeps{
+		Prompts:    pe,
+		Injects:    nil,
+		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Deliveries: Deliveries{Messages: spy},
+	}))
+	eng.BeginPromptTurn(sess.ID, "")
+	if _, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, nil); err == nil {
+		t.Fatal("BuildCompletionMessages succeeded despite failed worker-messages header render")
+	}
+	// Even if a good response commits the turn, the unshown page must not be committed.
+	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-1"); err != nil {
+		t.Fatalf("CommitTurnContext after failed render: %v", err)
+	}
+	if len(spy.committed) != 0 {
+		t.Fatalf("failed render committed %d pages, want 0", len(spy.committed))
+	}
+
+	// Next request with working Injects delivers the exact same message, then commits it.
+	eng.SetDeps(withTestTurnReader(AssemblyDeps{
+		Prompts:    pe,
+		Injects:    inj,
+		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Deliveries: Deliveries{Messages: spy},
+	}))
+	eng.BeginPromptTurn(sess.ID, "")
+	msgs, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "go"}}, nil)
+	if err != nil {
+		t.Fatalf("BuildCompletionMessages on retry: %v", err)
+	}
+	found := false
+	for _, m := range msgs {
+		for _, part := range m.ContentParts {
+			if part.Source == "worker_messages" && strings.Contains(part.Content, "must not be dropped") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("retry request did not deliver the previously unshown worker message")
+	}
+	if err := eng.CommitTurnContext(t.Context(), sess.ID, "resp-2"); err != nil {
+		t.Fatalf("CommitTurnContext on retry: %v", err)
+	}
+	if len(spy.committed) != 1 || len(spy.committed[0].Pages) != 1 || spy.committed[0].Pages[0].PageID != "page-1" {
+		t.Fatalf("committed = %+v, want page-1 once", spy.committed)
+	}
+}

@@ -248,8 +248,5 @@ func (l *turnNudges) recordDoomLoopAttempt(
 	if l.Deps.DoomLoop == nil {
 		return nil
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
-		return nil
-	}
 	return l.Deps.DoomLoop.RecordAttempt(ctx, sessionID, responseID, tool, args, failure, mutated)
 }

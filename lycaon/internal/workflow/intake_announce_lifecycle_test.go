@@ -128,6 +128,54 @@ func TestDeclaredMultiKeyIntakeSequentialCards(t *testing.T) {
 	}
 }
 
+func TestDeclaredIntakeResolvesDespitePhaseNameCollisionAndPreservesComment(t *testing.T) {
+	mgr, store, _, _ := testManagerWithRegistry(t)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "intake-collision",
+		Version: "1.0.0",
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:                 "change_size",
+				Intake:             []string{"change_size"},
+				CompleteWhen:       "gates_satisfied",
+				Gates:              []string{"user_decision_received:change_size"},
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+				Next:               "done",
+			},
+			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
+		},
+	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"intake-collision@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "intake-collision", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	const note = "keep rollout small"
+	run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "change_size", []string{"small"}, note)
+	testutil.FailErr(t, "ResolveUserDecision with colliding phase ID", err)
+	if run.CurrentPhase != "done" {
+		t.Fatalf("phase = %q want done", run.CurrentPhase)
+	}
+
+	vars := varsAfter(t, mgr, run.ID)
+	if got, _ := runstate.DotPathString(vars, "intake.change_size"); got != "small" {
+		t.Fatalf("intake.change_size = %q want small", got)
+	}
+	if got, _ := runstate.DotPathString(vars, "user_decision.change_size.comment"); got != note {
+		t.Fatalf("user_decision.change_size.comment = %q want %q", got, note)
+	}
+	msgs, err := store.Transcript.GetMessages(ctx, "sess-1")
+	testutil.FailErr(t, "GetMessages", err)
+	feedback := feedbackMessages(msgs)
+	if len(feedback) != 1 || feedback[0].WorkflowFeedback == nil {
+		t.Fatalf("feedback cards = %d want 1", len(feedback))
+	}
+	wantAnswer := runstate.ComposeChoiceAnswer([]string{"small"}, note)
+	if feedback[0].WorkflowFeedback.Answer != wantAnswer {
+		t.Fatalf("stamped card answer = %q want %q", feedback[0].WorkflowFeedback.Answer, wantAnswer)
+	}
+}
+
 func varsAfter(t *testing.T, mgr *RunManager, runID string) map[string]any {
 	t.Helper()
 	vars, err := mgr.Store.Runs.GetScaffoldVars(context.Background(), runID)

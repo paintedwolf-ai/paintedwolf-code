@@ -86,7 +86,7 @@ def capture_published(base: str, source: Path, destination: Path) -> dict:
     previous = next((anchor for version in earlier if (anchor := retained(base, version, registry, destination))), None)
     if previous is None:
         raise ValueError("no earlier published release has an automatic updater")
-    result = plan(candidate, registry, snapshots, [previous])
+    result = plan(candidate, registry, snapshots, [previous], published=True)
     result.update(origin=base, candidate_source="published")
     (destination / "plan.json").write_text(json.dumps(result, indent=2) + "\n")
     return result

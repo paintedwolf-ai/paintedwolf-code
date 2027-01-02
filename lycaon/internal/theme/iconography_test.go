@@ -30,15 +30,19 @@ func TestParseIconGeometryRefusesItsOwnColor(t *testing.T) {
 	t.Parallel()
 
 	for _, bad := range []string{
-		`<path d="M1 1" fill="#ff0000"/>`,
-		`<path d="M1 1" stroke="rgb(255,0,0)"/>`,
-		`<path d="M1 1" fill="red"/>`,
-		`<path d="M1 1" fill="url(#grad)"/>`,
+		`<path d="M1 1L2 2" fill="#ff0000"/>`,
+		`<path d="M1 1L2 2" stroke="rgb(255,0,0)"/>`,
+		`<path d="M1 1L2 2" fill="red"/>`,
+		`<path d="M1 1L2 2" fill="url(#grad)"/>`,
 	} {
 		t.Run(bad, func(t *testing.T) {
 			t.Parallel()
-			if _, err := parseIconGeometry(bad); err == nil {
-				t.Errorf("accepted a glyph carrying its own color: %s", bad)
+			_, err := parseIconGeometry(bad)
+			if err == nil {
+				t.Fatalf("accepted a glyph carrying its own color: %s", bad)
+			}
+			if !strings.Contains(err.Error(), "one color") {
+				t.Errorf("rejected %s for wrong reason: %v", bad, err)
 			}
 		})
 	}
@@ -55,29 +59,36 @@ func TestParseIconGeometryRefusesItsOwnColor(t *testing.T) {
 func TestParseIconGeometryRefusesEverythingThatIsNotAShape(t *testing.T) {
 	t.Parallel()
 
-	for name, markup := range map[string]string{
-		"script":         `<script>alert(1)</script>`,
-		"script in g":    `<g><script>alert(1)</script></g>`,
-		"foreign object": `<foreignObject><div>hi</div></foreignObject>`,
-		"external image": `<image href="https://example.test/x.png"/>`,
-		"xlink href":     `<use xlink:href="#other"/>`,
-		"inline style":   `<path d="M1 1" style="fill:red"/>`,
-		"event handler":  `<path d="M1 1" onload="alert(1)"/>`,
-		"animation":      `<animate attributeName="fill" to="red"/>`,
-		"text":           `<text x="1" y="1">hi</text>`,
-		"text content":   `<g>hello</g>`,
-		"svg wrapper":    `<svg><path d="M1 1L2 2"/></svg>`,
-		"id for url ref": `<path id="grad" d="M1 1"/>`,
-		"clip path ref":  `<path d="M1 1" clip-path="url(#c)"/>`,
-		"malformed":      `<path d="M1 1"`,
-		"empty":          ``,
-		"comment":        `<!-- hi --><path d="M1 1"/>`,
-		"doctype":        `<!DOCTYPE svg><path d="M1 1"/>`,
+	for name, tc := range map[string]struct {
+		markup  string
+		wantErr string
+	}{
+		"script":         {`<script>alert(1)</script>`, "not one of the shapes"},
+		"script in g":    {`<g><script>alert(1)</script></g>`, "not one of the shapes"},
+		"foreign object": {`<foreignObject><div>hi</div></foreignObject>`, "not one of the shapes"},
+		"external image": {`<image href="https://example.test/x.png"/>`, "not one of the shapes"},
+		"xlink href":     {`<use xlink:href="#other"/>`, "not one of the shapes"},
+		"inline style":   {`<path d="M1 1L2 2" style="fill:red"/>`, "not a geometry attribute"},
+		"event handler":  {`<path d="M1 1L2 2" onload="alert(1)"/>`, "not a geometry attribute"},
+		"animation":      {`<animate attributeName="fill" to="red"/>`, "not one of the shapes"},
+		"text":           {`<text x="1" y="1">hi</text>`, "not one of the shapes"},
+		"text content":   {`<g>hello</g>`, "text content"},
+		"svg wrapper":    {`<svg><path d="M1 1L2 2"/></svg>`, "not one of the shapes"},
+		"id for url ref": {`<path id="grad" d="M1 1L2 2"/>`, "not a geometry attribute"},
+		"clip path ref":  {`<path d="M1 1L2 2" clip-path="url(#c)"/>`, "not a geometry attribute"},
+		"malformed":      {`<path d="M1 1L2 2"`, "not well-formed XML"},
+		"empty":          {``, "draws nothing"},
+		"comment":        {`<!-- hi --><path d="M1 1L2 2"/>`, "carries a comment"},
+		"doctype":        {`<!DOCTYPE svg><path d="M1 1L2 2"/>`, "carries a directive"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := parseIconGeometry(markup); err == nil {
-				t.Errorf("accepted %s: %s", name, markup)
+			_, err := parseIconGeometry(tc.markup)
+			if err == nil {
+				t.Fatalf("accepted %s: %s", name, tc.markup)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("%s rejected for wrong reason: %v (want %q)", name, err, tc.wantErr)
 			}
 		})
 	}
@@ -157,6 +168,41 @@ func TestParseIconGeometryAcceptsTheSupportedSVGPathGrammar(t *testing.T) {
 	}
 }
 
+func TestParseIconGeometryRejectsMalformedSVGPathSeparatorsAndArcFlags(t *testing.T) {
+	t.Parallel()
+
+	for name, path := range map[string]string{
+		"comma before lineto":    "M1 1,L2 2",
+		"comma before closepath": "M1 1L2 2, Z",
+		"decimal large-arc flag": "M1 1A2 2 0 1.0 0 3 3",
+		"decimal sweep flag":     "M1 1A2 2 0 0 0.0 3 3",
+		"signed arc flag":        "M1 1A2 2 0 +1 0 3 3",
+		"negative zero arc flag": "M1 1A2 2 0 -0 1 3 3",
+		"exponent arc flag":      "M1 1A2 2 0 1e0 0 3 3",
+	} {
+		t.Run("reject/"+name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseIconGeometry(`<path d="` + path + `"/>`); err == nil {
+				t.Errorf("accepted malformed SVG path %q", path)
+			}
+		})
+	}
+
+	for name, path := range map[string]string{
+		"adjacent command without comma": "M1 1L2 2",
+		"comma between coordinates":      "M1,1 L2,2",
+		"lexical zero and one arc flags": "M1 1A2 2 0 1 0 3 3",
+		"comma-separated arc flags":      "M1 1A2,2 0 0,1 3,3",
+	} {
+		t.Run("accept/"+name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseIconGeometry(`<path d="` + path + `"/>`); err != nil {
+				t.Errorf("rejected valid SVG path %q: %v", path, err)
+			}
+		})
+	}
+}
+
 // Accept transforms commonly emitted with grouped geometry.
 func TestParseIconGeometryAcceptsTransforms(t *testing.T) {
 	t.Parallel()
@@ -217,15 +263,22 @@ func TestParseIconGeometryRefusesBadTransforms(t *testing.T) {
 func TestParseIconGeometryBoundsSize(t *testing.T) {
 	t.Parallel()
 
-	if _, err := parseIconGeometry(strings.Repeat(`<path d="M1 1L2 2"/>`, 1024)); err == nil {
+	overBytes := `<path d="M0 0` + strings.Repeat("L1 1", 1024) + `"/>`
+	if _, err := parseIconGeometry(overBytes); err == nil {
 		t.Error("accepted a glyph over the byte limit")
+	} else if !strings.Contains(err.Error(), "byte limit") {
+		t.Errorf("over-byte glyph rejected for wrong reason: %v", err)
 	}
 	if _, err := parseIconGeometry(strings.Repeat(`<path d="M1 1L2 2"/>`, 65)); err == nil {
 		t.Error("accepted a glyph over the shape limit")
+	} else if !strings.Contains(err.Error(), "more than 64 shapes") {
+		t.Errorf("over-shape glyph rejected for wrong reason: %v", err)
 	}
-	deep := strings.Repeat("<g>", 6) + `<path d="M1 1"/>` + strings.Repeat("</g>", 6)
+	deep := strings.Repeat("<g>", 6) + `<path d="M1 1L2 2"/>` + strings.Repeat("</g>", 6)
 	if _, err := parseIconGeometry(deep); err == nil {
 		t.Error("accepted a glyph nested past the depth limit")
+	} else if !strings.Contains(err.Error(), "nests deeper than") {
+		t.Errorf("over-depth glyph rejected for wrong reason: %v", err)
 	}
 }
 
@@ -235,7 +288,7 @@ func TestCompileRejectsAnUnknownIconSlot(t *testing.T) {
 
 	_, err := Compile(Declaration{
 		Name: "X", Appearance: AppearanceLight, Tokens: minimalTokens(),
-		Icons: map[string]string{"nonesuch": `<path d="M1 1"/>`},
+		Icons: map[string]string{"nonesuch": `<path d="M1 1L2 2"/>`},
 	})
 	if err == nil {
 		t.Fatal("Compile accepted an unknown icon slot")

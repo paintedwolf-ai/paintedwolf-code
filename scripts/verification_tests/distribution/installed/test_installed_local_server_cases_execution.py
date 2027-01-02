@@ -46,15 +46,21 @@ class LocalServerBoundsTests(unittest.TestCase):
         self.assertFalse(real.is_alive())
 
 
+_LOCAL_PORT_SUBJECT = json.loads(
+    (Path(__file__).resolve().parents[4] / 'lycaon/internal/hitl/testdata/local_port_approval_subject.json')
+    .read_text(encoding='utf-8')
+)['connect']
+
+
 def checkpoint(options=None):
     return {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'pending',
             'tool_approval': {'tool_call_id': 'fixture-call', 'plan': {'stage': 'pre_spawn',
-                'subject': {'kind': 'loopback_connect'}, 'options': [{'id': 'host-minted-once',
+                'subject': dict(_LOCAL_PORT_SUBJECT), 'options': [{'id': 'host-minted-once',
                     'kind': 'current_action', 'rung': 'once', 'decision_action': 'approve'}] if options is None else options}}}
 
 
 class ApprovalTests(unittest.TestCase):
-    ARGS = {'url': 'http://127.0.0.1:12345/qualification', 'capability_request': {'loopback_connect': {'ports': [12345]}}}
+    ARGS = {'url': 'http://127.0.0.1:54321/qualification', 'capability_request': {'loopback_connect': {'ports': [54321]}}}
 
     def api(self, pending, messages=None, resolved=None):
         calls = []

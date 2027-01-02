@@ -1,6 +1,7 @@
 package httpaction
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,5 +97,98 @@ func TestLoopbackPageIsNotARemotePage(t *testing.T) {
 	testutil.FailErr(t, "perform", err)
 	if ex.RemotePage {
 		t.Fatal("a page from a local service under test counted as a remote page")
+	}
+}
+
+func TestPostRedirectGetHTMLRecognizedAsRemotePage(t *testing.T) {
+	approveDials(t)
+	postURL, err := url.Parse("https://docs.example.test/submit")
+	testutil.FailErr(t, "parse post url", err)
+	pageURL, err := url.Parse("https://docs.example.test/result")
+	testutil.FailErr(t, "parse page url", err)
+	loopbackURL, err := url.Parse("http://127.0.0.1:8080/result")
+	testutil.FailErr(t, "parse loopback url", err)
+
+	htmlBody := []byte("<!DOCTYPE html><html><body><h1>Result</h1></body></html>")
+
+	cases := []struct {
+		name           string
+		redirectTo     *url.URL
+		wantRemotePage bool
+		wantFinalURL   string
+	}{
+		{
+			name:           "remote post redirects 303 to remote html get",
+			redirectTo:     pageURL,
+			wantRemotePage: true,
+			wantFinalURL:   pageURL.String(),
+		},
+		{
+			name:           "direct remote post returning html is not a remote page",
+			redirectTo:     nil,
+			wantRemotePage: false,
+			wantFinalURL:   postURL.String(),
+		},
+		{
+			name:           "remote post redirecting to loopback html is not a remote page",
+			redirectTo:     loopbackURL,
+			wantRemotePage: false,
+			wantFinalURL:   loopbackURL.String(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			exchange := func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+				if req.BeforeHopRequest != nil {
+					if err := req.BeforeHopRequest(ctx, outboundhttp.HopRequest{URL: postURL, Method: http.MethodPost}); err != nil {
+						return outboundhttp.Response{}, err
+					}
+					if tc.redirectTo != nil {
+						if err := req.BeforeHopRequest(ctx, outboundhttp.HopRequest{URL: tc.redirectTo, Method: http.MethodGet}); err != nil {
+							return outboundhttp.Response{}, err
+						}
+					}
+				}
+				resp := outboundhttp.Response{
+					Status:      http.StatusOK,
+					ContentType: "text/html; charset=utf-8",
+					Body:        htmlBody,
+					Bytes:       int64(len(htmlBody)),
+					FinalURL:    tc.wantFinalURL,
+				}
+				if tc.redirectTo != nil {
+					resp.Redirects = []outboundhttp.Hop{{
+						Status:   http.StatusSeeOther,
+						URL:      postURL.String(),
+						Location: tc.redirectTo.String(),
+						Method:   http.MethodGet,
+					}}
+				}
+				return resp, nil
+			}
+
+			args := map[string]any{
+				"method":    http.MethodPost,
+				"url":       postURL.String(),
+				"body_text": "submit=1",
+			}
+			if tc.redirectTo == loopbackURL {
+				args["capability_request"] = loopbackCapability(t, "http://127.0.0.1:8080")
+			}
+
+			ctx, scope := socketref.WithScope(t.Context())
+			defer scope.Close()
+			ex, err := Perform(ctx, Deps{Boundary: testBoundary()}, args, tools.ToolContext{
+				Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID},
+			}, ExchangeOptions{do: exchange})
+			testutil.FailErr(t, "perform", err)
+			if ex.RemotePage != tc.wantRemotePage {
+				t.Fatalf("RemotePage = %v, want %v (final=%s)", ex.RemotePage, tc.wantRemotePage, ex.FinalURL)
+			}
+			if ex.FinalURL != tc.wantFinalURL || len(ex.Response.Body) == 0 {
+				t.Fatalf("final=%q body=%d bytes, want %q and non-empty body", ex.FinalURL, len(ex.Response.Body), tc.wantFinalURL)
+			}
+		})
 	}
 }

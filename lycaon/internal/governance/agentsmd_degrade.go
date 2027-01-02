@@ -3,7 +3,8 @@ package governance
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // mdSectionPreviewBytes bounds the body preview kept per heading in a
@@ -74,20 +75,6 @@ func omissionFooter(omitted int, path string) string {
 	return fmt.Sprintf("\n… +%d more section(s) not shown; read `%s` directly for the rest.\n", omitted, path)
 }
 
-// truncateRuneSafe trims s to at most n bytes without splitting a UTF-8 rune.
-func truncateRuneSafe(s string, n int) string {
-	if n < 0 {
-		n = 0
-	}
-	if n >= len(s) {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
-
 // extractMarkdownSections scans ATX headings (`#` through `######`) and
 // pairs each with a short preview of its first line(s) of body text.
 func extractMarkdownSections(content string) []mdSection {
@@ -109,7 +96,7 @@ func extractMarkdownSections(content string) []mdSection {
 			continue
 		}
 		if len(trimmed) > previewBudget {
-			trimmed = truncateRuneSafe(trimmed, previewBudget)
+			trimmed = runeclamp.CutBytes(trimmed, previewBudget)
 		}
 		if cur.preview != "" {
 			trimmed = " " + trimmed

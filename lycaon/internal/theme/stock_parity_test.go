@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,10 +14,14 @@ func TestStockThemeAnchorsAreStable(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
-		tokens map[string]string
-		syntax map[string]string
+		tokens           map[string]string
+		syntax           map[string]string
+		windowColorsMain string
+		agentColorsMain  string
 	}{
 		"Daylight": {
+			windowColorsMain: "#b85c38",
+			agentColorsMain:  "#6e7689",
 			tokens: map[string]string{
 				"background": "#ffffff", "surface": "#ffffff", "surface-inset": "#ffffff",
 				"border": "#d3d2cf", "selection": "#f8efeb", "selection-strong": "#f2e2db",
@@ -44,6 +49,8 @@ func TestStockThemeAnchorsAreStable(t *testing.T) {
 			},
 		},
 		"Charcoal": {
+			windowColorsMain: "#d99263",
+			agentColorsMain:  "#9ba2b1",
 			tokens: map[string]string{
 				"background": "#191817", "surface": "#191817", "border": "#383633",
 				"brand-field": "#1c1814",
@@ -92,6 +99,12 @@ func TestStockThemeAnchorsAreStable(t *testing.T) {
 		if !compiled.Syntax["heading"].Bold {
 			t.Errorf("%s: headings lost their weight", compiled.Name)
 		}
+		if got := compiled.WindowColors.Main.String(); got != want.windowColorsMain {
+			t.Errorf("%s: window_colors.main = %s, shipped %s", compiled.Name, got, want.windowColorsMain)
+		}
+		if got := compiled.AgentColors.Main.String(); got != want.agentColorsMain {
+			t.Errorf("%s: agent_colors.main = %s, shipped %s", compiled.Name, got, want.agentColorsMain)
+		}
 	}
 }
 
@@ -119,14 +132,52 @@ func loadStockForTest(t *testing.T) []Compiled {
 			Appearance string               `yaml:"appearance"`
 			Tokens     map[string]string    `yaml:"tokens"`
 			Syntax     map[string]yaml.Node `yaml:"syntax"`
+			Brand      *struct {
+				Logomark string `yaml:"logomark"`
+			} `yaml:"brand"`
+			Icons *struct {
+				Stroke *struct {
+					Weight *float64 `yaml:"weight"`
+					Cap    string   `yaml:"cap"`
+					Join   string   `yaml:"join"`
+				} `yaml:"stroke"`
+				Geometry map[string]string `yaml:"geometry"`
+			} `yaml:"icons"`
+			Bevel *struct {
+				Strength *float64 `yaml:"strength"`
+			} `yaml:"bevel"`
+			WindowColors *WindowColorsDeclaration `yaml:"window_colors"`
+			AgentColors  *AgentColorsDeclaration  `yaml:"agent_colors"`
 		}
-		if err := yaml.Unmarshal(body, &raw); err != nil {
+		dec := yaml.NewDecoder(bytes.NewReader(body))
+		dec.KnownFields(true)
+		if err := dec.Decode(&raw); err != nil {
 			t.Fatalf("decode %s: %v", entry.Name(), err)
 		}
 		decl := Declaration{
-			ID: raw.ID, Name: raw.Name,
-			Appearance: Appearance(raw.Appearance), Tokens: raw.Tokens,
-			Syntax: map[string]SyntaxDeclaration{},
+			ID:           raw.ID,
+			Name:         raw.Name,
+			Appearance:   Appearance(raw.Appearance),
+			Tokens:       raw.Tokens,
+			Syntax:       map[string]SyntaxDeclaration{},
+			WindowColors: raw.WindowColors,
+			AgentColors:  raw.AgentColors,
+		}
+		if raw.Brand != nil {
+			decl.Logomark = LogomarkVisibility(raw.Brand.Logomark)
+		}
+		if raw.Bevel != nil {
+			decl.Bevel = &BevelDeclaration{Strength: raw.Bevel.Strength}
+		}
+		if raw.Icons != nil {
+			decl.Icons = raw.Icons.Geometry
+			if raw.Icons.Stroke != nil {
+				decl.Stroke = &StrokeDeclaration{
+					Weight: raw.Icons.Stroke.Weight,
+					Cap:    raw.Icons.Stroke.Cap,
+					Join:   raw.Icons.Stroke.Join,
+				}
+			}
 		}
 		for id, node := range raw.Syntax {
 			var entry SyntaxDeclaration

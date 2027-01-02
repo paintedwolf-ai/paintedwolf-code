@@ -103,3 +103,43 @@ func probe() { args := []string{verb}; exec.Command(program, args...) }
 		tc.run(t, name)
 	}
 }
+
+func TestUserTextProbeControlsGuidance(t *testing.T) {
+	t.Parallel()
+	const deliver = "sink.Deliver(nil, text, \"x\", anchor.Envelope{})"
+	const quit = "if !strings.HasPrefix(text, \"x\") { return }"
+	for name, body := range map[string]struct{ controls, independent string }{
+		"early return": {quit + "\n " + deliver, deliver + "\n " + quit},
+		"early return from a switch": {
+			"switch { case strings.Contains(text, \"x\"): return }\n " + deliver,
+			"switch { case strings.Contains(text, \"x\"): stats.Emit(text) }\n " + deliver,
+		},
+		"skipped round": {
+			"for range 2 { if strings.Contains(text, \"x\") { continue }; " + deliver + " }",
+			"for range 2 { if strings.Contains(text, \"x\") { continue }; stats.Emit(text) }\n " + deliver,
+		},
+		"condition variable": {
+			"if start := strings.Contains(text, \"x\"); start { " + deliver + " }",
+			"if start := strings.Contains(text, \"x\"); start { stats.Emit(text) }\n " + deliver,
+		},
+	} {
+		argumentCase{
+			"no-user-text-probe-to-behavior-sink", "internal/session/message.go",
+			`package session
+import (
+ "context"
+ "strings"
+ "github.com/lycaon/lycaon/internal/coordinator/anchor"
+)
+type delivery interface { Deliver(context.Context, string, anchor.ID, anchor.Envelope) }
+type metrics interface { Emit(string) }
+func probe(text string, sink delivery, stats metrics) {
+ $
+}
+`, body.controls, body.independent, 9, map[string]string{
+				"lycaon/internal/coordinator/anchor/a.go": "package anchor\ntype ID string\ntype Envelope struct{}\n",
+				"lycaon/internal/workflow/w.go":           "package workflow\n",
+			},
+		}.run(t, name)
+	}
+}

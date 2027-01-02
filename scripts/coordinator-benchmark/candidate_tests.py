@@ -23,6 +23,53 @@ def same_node(left, right):
     return ast.dump(left, include_attributes=False) == ast.dump(right, include_attributes=False)
 
 
+def _target_names(node):
+    names = set()
+    if isinstance(node, ast.Name):
+        names.add(node.id)
+    elif isinstance(node, (ast.Tuple, ast.List)):
+        for elt in node.elts:
+            names.update(_target_names(elt))
+    elif isinstance(node, ast.Starred):
+        names.update(_target_names(node.value))
+    return names
+
+
+def _bound_or_deleted_names(statement, *, top_level=True):
+    names = set()
+    if isinstance(statement, ast.Assign):
+        for target in statement.targets:
+            names.update(_target_names(target))
+    elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
+        names.update(_target_names(statement.target))
+    elif isinstance(statement, ast.Delete):
+        for target in statement.targets:
+            names.update(_target_names(target))
+    elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+        for alias in statement.names:
+            names.add(alias.asname or alias.name.split('.', 1)[0])
+    elif isinstance(statement, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not top_level:
+            names.add(statement.name)
+        return names
+    elif isinstance(statement, ast.Lambda):
+        return names
+    elif isinstance(statement, (ast.For, ast.AsyncFor)):
+        names.update(_target_names(statement.target))
+    elif isinstance(statement, (ast.With, ast.AsyncWith)):
+        for item in statement.items:
+            if item.optional_vars is not None:
+                names.update(_target_names(item.optional_vars))
+    elif isinstance(statement, ast.ExceptHandler):
+        if statement.name:
+            names.add(statement.name)
+    elif isinstance(statement, ast.NamedExpr):
+        names.update(_target_names(statement.target))
+    for child in ast.iter_child_nodes(statement):
+        names.update(_bound_or_deleted_names(child, top_level=False))
+    return names
+
+
 def preserved_statements(original, candidate):
     cursor = 0
     for statement in original:
@@ -30,6 +77,8 @@ def preserved_statements(original, candidate):
             definitions = [node for node in candidate if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
                            and node.name == statement.name]
             if len(definitions) != 1:
+                return False
+            if any(statement.name in _bound_or_deleted_names(node) for node in candidate):
                 return False
         while cursor < len(candidate):
             current = candidate[cursor]
@@ -106,12 +155,18 @@ def execute(root, pattern, mutation=None, default_limit=8, baseline=None, new_on
     mutate(root, baseline, mutation, default_limit, original_function)
     loader = unittest.TestLoader()
     suite = loader.discover(str(root), pattern=pattern)
-    if new_only:
+    discovered = list(tests_in(suite))
+    missing_baseline = 0
+    if baseline is not None:
         existing = baseline_test_ids(baseline, pattern)
-        suite = unittest.TestSuite(test for test in tests_in(suite) if test.id() not in existing)
+        discovered_ids = {test.id() for test in discovered}
+        missing_baseline = len(existing - discovered_ids)
+        if new_only:
+            suite = unittest.TestSuite(test for test in discovered if test.id() not in existing)
     result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
     return CandidateResult(
-        run=result.testsRun, failures=len(result.failures), discovery_errors=len(loader.errors),
+        run=result.testsRun, failures=len(result.failures),
+        discovery_errors=len(loader.errors) + missing_baseline,
         errors=len(result.errors), skipped=len(result.skipped), expected_failures=len(result.expectedFailures),
         unexpected_successes=len(result.unexpectedSuccesses))
 

@@ -26,12 +26,18 @@ from wea.observers import blocked_native_den
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.receipt_sink import (
     PUBLIC_NATIVE_RECEIPT_KEYS,
-    canary_failure_receipt,
     emit_checked_stdout,
     emit_native_receipt,
-    serialize_and_screen,
+    screen_native_receipt,
     token_forbidden_values,
 )
+
+MODE_NATIVE_IDENTITY: dict[str, tuple[str, str]] = {
+    "linux-webkitgtk-native": ("wea-native-den-linux-webkitgtk-v1", "native-den-webkitgtk"),
+    "linux-tauri-native": ("wea-native-den-linux-tauri-v1", "native-den-tauri-app"),
+    "macos-wkwebview-native": ("wea-native-den-macos-wkwebview-v1", "native-den-wkwebview"),
+    "macos-tauri-native": ("wea-native-den-macos-tauri-v1", "native-den-tauri-app"),
+}
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -49,11 +55,12 @@ def _write_wkwebview_receipt(
     *,
     forbidden_values: tuple[str, ...] = (),
 ) -> dict[str, Any]:
+    expected_schema, expected_tier = MODE_NATIVE_IDENTITY["macos-wkwebview-native"]
     return emit_native_receipt(
         out / "native-den-macos-wkwebview-receipt.json",
         receipt,
-        default_schema="wea-native-den-macos-wkwebview-v1",
-        default_tier="native-den-wkwebview",
+        expected_schema=expected_schema,
+        expected_tier=expected_tier,
         forbidden_values=forbidden_values,
     )
 
@@ -150,7 +157,6 @@ def run_macos_wkwebview_native(
     )
     receipt = {
         **probe_receipt,
-        "tier": "native-den-wkwebview",
         "screenshot_sha256": png_info["sha256"],
         "screenshot_bytes": png_info["bytes"],
         "screenshot_dimensions": [png_info["width"], png_info["height"]],
@@ -254,18 +260,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         app_bin=args.app_bin,
         profile_dir=args.profile_dir,
     )
-    checked = serialize_and_screen(
+    expected_schema, expected_tier = MODE_NATIVE_IDENTITY[args.mode]
+    checked = screen_native_receipt(
         receipt,
-        failure_receipt=canary_failure_receipt(
-            receipt,
-            default_schema="wea-desktop-driver-v1",
-            default_tier=args.mode,
-        ),
+        expected_schema=expected_schema,
+        expected_tier=expected_tier,
         allowlist=PUBLIC_NATIVE_RECEIPT_KEYS,
         forbidden_values=token_forbidden_values(args.token),
     )
     emit_checked_stdout(checked)
-    return 0 if checked.payload.get("passed") else 1
+    return 0 if checked.payload.get("passed") is True else 1
 
 
 if __name__ == "__main__":

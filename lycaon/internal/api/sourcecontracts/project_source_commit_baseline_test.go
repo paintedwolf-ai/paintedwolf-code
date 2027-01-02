@@ -141,7 +141,7 @@ func TestRestoreGitCausedVersionUsesGitObjectStore(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal restore request", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/source/versions/"+gitVersionID+"/restore",
+		"/v1/projects/"+p.ID+"/source/versions/"+gitVersionID+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -207,7 +207,7 @@ func TestRestoreGitCausedVersionRefusesDriftedGitBytes(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal restore request", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore",
+		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -328,7 +328,7 @@ func TestCommitStatePreviewsAndRestoresFromTheObjectStore(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal commit restore", err)
 	restore := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+f.ProjectID+"/source/commits/"+f.CommitB+"/restore",
+		"/v1/projects/"+f.ProjectID+"/source/commits/"+f.CommitB+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	rw := httptest.NewRecorder()
 	f.Srv.ServeHTTP(rw, restore)
@@ -364,7 +364,7 @@ func commitRestoreRefusesAnotherCommitsBlob(t *testing.T, f contractfixture.Merg
 	})
 	testutil.FailErr(t, "marshal mismatched commit restore", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+f.ProjectID+"/source/commits/"+f.CommitA+"/restore",
+		"/v1/projects/"+f.ProjectID+"/source/commits/"+f.CommitA+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	f.Srv.ServeHTTP(w, req)
@@ -410,7 +410,7 @@ func TestCommitRestoreRefusesADriftedObject(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal drifted restore", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/source/commits/"+commit+"/restore",
+		"/v1/projects/"+p.ID+"/source/commits/"+commit+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

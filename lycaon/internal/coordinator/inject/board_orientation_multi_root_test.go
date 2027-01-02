@@ -99,3 +99,32 @@ func TestRenderBoardOrientationInject_MultiRootBudgetIsDisclosed(t *testing.T) {
 		t.Fatalf("pack body len %d exceeds %d: %q", len(packBody), api.MaxBoardInjectChars, packBody)
 	}
 }
+
+func TestRenderBoardOrientationInject_LongFolderNamesRespectBudgetAndReportOmitted(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	roots := make([]api.BoardOrientationRoot, 12)
+	for i := range roots {
+		longName := strings.Repeat("long-workspace-folder-name-", 8)
+		roots[i] = api.BoardOrientationRoot{
+			Label:    longName,
+			Variable: longName,
+			Brief:    api.RepoBrief{FileCount: 10, Languages: []string{"Go"}},
+		}
+	}
+	snap := api.BoardSnapshot{OrientationRoots: roots}
+	reader := boardReaderForRoots(t, len(roots))
+	data := inject.BuildBoardInjectData(reader, snap, packboard.InjectScopeFull, false, false, time.Now().UTC())
+	if data.RootOmittedCount <= 0 || data.RootOmittedCount != len(roots)-len(data.OrientationRoots) {
+		t.Fatalf("RootOmittedCount = %d (shown=%d total=%d), want truthful omission > 0", data.RootOmittedCount, len(data.OrientationRoots), len(roots))
+	}
+	block, err := inject.RenderBoardOrientationInject(context.Background(), renderer, reader, "sess-long-roots", snap, packboard.InjectScopeFull, false, false, time.Now().UTC())
+	testutil.FailErr(t, "RenderBoardOrientationInject", err)
+	packStart := strings.Index(block, packboard.PackBoardSentinel)
+	if packStart < 0 {
+		t.Fatal("missing pack-board sentinel")
+	}
+	packBody := strings.TrimSpace(block[packStart+len(packboard.PackBoardSentinel):])
+	if len(packBody) > api.MaxBoardInjectChars {
+		t.Fatalf("pack body len %d exceeds %d with long folder names", len(packBody), api.MaxBoardInjectChars)
+	}
+}

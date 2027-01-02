@@ -139,6 +139,7 @@ func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, chatID string, works
 	// Release mounts for removed, non-ready, or incarnation-changed workspaces.
 	var toClose []*workerMount
 	var toRemount []WorkerWorkspace
+	remounted := make(map[string]bool)
 	for key, mount := range v.workerMounts {
 		next, exists := nextMap[key]
 		if !exists || next.State != workerworkspace.StateReady || (next.Incarnation != "" && next.Incarnation != mount.incarnation) {
@@ -146,7 +147,19 @@ func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, chatID string, works
 			toClose = append(toClose, mount)
 			if exists && next.State == workerworkspace.StateReady && v.rules.At(Address{WorkspaceKey: key, Root: key, Path: "."}).Open {
 				toRemount = append(toRemount, next)
+				remounted[key] = true
 			}
+		}
+	}
+	// Remount open workspaces that transitioned back to Ready after recovery.
+	for _, next := range visible {
+		key := next.WorkspaceKey
+		if remounted[key] || next.State != workerworkspace.StateReady || v.workerMounts[key] != nil {
+			continue
+		}
+		if v.rules.At(Address{WorkspaceKey: key, Root: key, Path: "."}).Open {
+			toRemount = append(toRemount, next)
+			remounted[key] = true
 		}
 	}
 
@@ -196,44 +209,25 @@ func (v *View) WorkerWorkspaceChangeMarks(workspaceKey string) *workerworkspace.
 	return mount.marks
 }
 
-// ensureWorkerMount acquires a live lease, surrogate catalog roots, and change
-// coalescer for a disclosed Ready worker workspace. Cancellation mid-acquisition
-// releases everything acquired.
-func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error {
-	v.mu.Lock()
-	if v.closed {
-		v.mu.Unlock()
-		return pagedview.ErrExpired
-	}
-	ws, exists := v.workersByKey[workspaceKey]
-	if !exists || ws.State != workerworkspace.StateReady {
-		v.mu.Unlock()
-		return nil
-	}
-	if existing := v.workerMounts[workspaceKey]; existing != nil {
-		if ws.Incarnation == "" || existing.incarnation == ws.Incarnation {
-			v.mu.Unlock()
-			return nil
-		}
-	}
-	resolver := v.workerResolver
-	chatID := v.workerChat
-	viewInstanceID := v.instanceID
-	v.mu.Unlock()
+func workerWorkspaceBindingMatches(a, b WorkerWorkspace) bool {
+	return a.WorkspaceKey == b.WorkspaceKey &&
+		a.WorkerRecordID == b.WorkerRecordID &&
+		a.BindingJobID == b.BindingJobID &&
+		a.Incarnation == b.Incarnation &&
+		slices.Equal(a.Roots, b.Roots)
+}
 
-	if resolver == nil {
-		return nil
-	}
-
+// buildWorkerMount resolves and builds a workerMount for ws outside v.mu.
+func (v *View) buildWorkerMount(ctx context.Context, resolver WorkerWorkspaceResolver, chatID, viewInstanceID string, ws WorkerWorkspace) (*workerMount, error) {
 	mounted, err := resolver.ResolveLive(ctx, v.scope, chatID, ws)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		if mounted.Release != nil {
 			mounted.Release()
 		}
-		return err
+		return nil, err
 	}
 
 	inc := mounted.Incarnation
@@ -242,7 +236,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 	}
 	m := &workerMount{
 		loading:      make(map[Address]bool),
-		workspaceKey: workspaceKey,
+		workspaceKey: ws.WorkspaceKey,
 		incarnation:  inc,
 		branchRoot:   mounted.BranchRoot,
 		releaseLease: mounted.Release,
@@ -252,10 +246,10 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 	for _, captured := range mounted.Roots {
 		if err := ctx.Err(); err != nil {
 			m.close()
-			return err
+			return nil, err
 		}
 		surrogate := sourcecatalog.Root{
-			ID:       surrogateRootID(viewInstanceID, workspaceKey, inc, captured.ID),
+			ID:       surrogateRootID(viewInstanceID, ws.WorkspaceKey, inc, captured.ID),
 			Path:     captured.Path,
 			OnDemand: true,
 		}
@@ -275,7 +269,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 
 	m.coalescer = workerworkspace.NewChangeCoalescer(context.WithoutCancel(ctx), mounted.Compute, func(marks *workerworkspace.ChangeMarks) {
 		v.mu.Lock()
-		if !v.closed && v.workerMounts[workspaceKey] == m {
+		if !v.closed && v.workerMounts[ws.WorkspaceKey] == m {
 			m.marks = marks
 		}
 		notify := v.notify
@@ -284,31 +278,74 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 			notify()
 		}
 	})
+	return m, nil
+}
 
-	var superseded *workerMount
-	v.mu.Lock()
-	if v.closed {
+// ensureWorkerMount acquires a live lease, surrogate catalog roots, and change
+// coalescer for a disclosed Ready worker workspace. Cancellation mid-acquisition
+// releases everything acquired.
+func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error {
+	for {
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			return pagedview.ErrExpired
+		}
+		ws, exists := v.workersByKey[workspaceKey]
+		if !exists || ws.State != workerworkspace.StateReady {
+			v.mu.Unlock()
+			return nil
+		}
+		if existing := v.workerMounts[workspaceKey]; existing != nil {
+			if ws.Incarnation == "" || existing.incarnation == ws.Incarnation {
+				v.mu.Unlock()
+				return nil
+			}
+		}
+		resolver := v.workerResolver
+		chatID := v.workerChat
+		viewInstanceID := v.instanceID
 		v.mu.Unlock()
-		m.close()
-		return pagedview.ErrExpired
-	}
-	currentWS, stillExists := v.workersByKey[workspaceKey]
-	stillOpen := v.rules.At(Address{WorkspaceKey: workspaceKey, Root: workspaceKey, Path: "."}).Open
-	if !stillExists || currentWS.State != workerworkspace.StateReady || !stillOpen {
+
+		if resolver == nil {
+			return nil
+		}
+
+		m, err := v.buildWorkerMount(ctx, resolver, chatID, viewInstanceID, ws)
+		if err != nil {
+			return err
+		}
+
+		var superseded *workerMount
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			m.close()
+			return pagedview.ErrExpired
+		}
+		currentWS, stillExists := v.workersByKey[workspaceKey]
+		stillOpen := v.rules.At(Address{WorkspaceKey: workspaceKey, Root: workspaceKey, Path: "."}).Open
+		if !stillExists || currentWS.State != workerworkspace.StateReady || !stillOpen {
+			v.mu.Unlock()
+			m.close()
+			return nil
+		}
+		if !workerWorkspaceBindingMatches(ws, currentWS) || (currentWS.Incarnation != "" && currentWS.Incarnation != m.incarnation) {
+			v.mu.Unlock()
+			m.close()
+			continue
+		}
+		superseded = v.workerMounts[workspaceKey]
+		v.workerMounts[workspaceKey] = m
+		v.resetPreparationLocked()
 		v.mu.Unlock()
-		m.close()
+
+		if superseded != nil {
+			superseded.close()
+		}
+		m.coalescer.Trigger()
 		return nil
 	}
-	superseded = v.workerMounts[workspaceKey]
-	v.workerMounts[workspaceKey] = m
-	v.resetPreparationLocked()
-	v.mu.Unlock()
-
-	if superseded != nil {
-		superseded.close()
-	}
-	m.coalescer.Trigger()
-	return nil
 }
 
 func (v *View) releaseWorkerMount(workspaceKey string) {

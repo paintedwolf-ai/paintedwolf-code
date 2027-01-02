@@ -40,9 +40,18 @@ if "result" not in doc or doc["result"] is None:
     raise SystemExit(1)
 result = doc["result"]
 if isinstance(result, dict):
-    if "objects" in result:
+    has_objects = "objects" in result
+    has_keys = "keys" in result
+    if has_objects and has_keys:
+        if (not isinstance(result["objects"], list)
+                or not isinstance(result["keys"], list)
+                or result["objects"] != result["keys"]):
+            sys.stderr.write("error: R2 list returned conflicting objects and keys\n")
+            raise SystemExit(1)
         result = result["objects"]
-    elif "keys" in result:
+    elif has_objects:
+        result = result["objects"]
+    elif has_keys:
         result = result["keys"]
     else:
         sys.stderr.write("error: R2 list result object missing objects/keys\n")

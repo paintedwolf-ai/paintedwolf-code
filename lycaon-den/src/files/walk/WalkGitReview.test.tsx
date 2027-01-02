@@ -31,6 +31,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+async function flushAsync() {
+  for (let i = 0; i < 4; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 function reviewRow(path: string) {
   const row = screen.getAllByTestId("git-review-file").find((el) => el.getAttribute("data-path") === path);
   expect(row).toBeTruthy();
@@ -153,7 +159,9 @@ describe("Git walk review", () => {
     first.commit.parents.push("e".repeat(40));
     const list = vi.fn<LycaonClient["getProjectSourceGitReview"]>(async (_project, _change, opts) => ({ ...first,
       commit_comparison: !opts?.movement, before_commit: opts?.parent === 2 ? "e".repeat(40) : "a".repeat(40) }));
-    const compare = vi.fn(() => pending.promise);
+    const compare = vi.fn()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce(gitReviewComparison());
     const host = sourceReaderFixture(compare);
     render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list, ...host.methods })} onOpenGitFile={open} onOpenFile={vi.fn()} />);
     fireEvent.click(await waitFor(() => reviewRow("src/app.ts")));
@@ -162,10 +170,14 @@ describe("Git walk review", () => {
     fireEvent.click(await screen.findByTestId("git-review-parent-select-option-2"));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     pending.resolve(gitReviewComparison());
-    await Promise.resolve();
+    await flushAsync();
     expect(open).not.toHaveBeenCalled();
     expect(compare).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.getByTestId("git-review-basis").textContent).toContain("eeeeeeeeeeee"));
+    fireEvent.click(reviewRow("src/app.ts"));
+    await waitFor(() => expect(open).toHaveBeenCalledOnce());
+    expect(compare).toHaveBeenCalledTimes(2);
+    expect(compare).toHaveBeenLastCalledWith("p1", expect.objectContaining({ kind: "git_change", path: "src/app.ts", parent: 2 }), undefined);
   });
 
   it("restores a comparison when returning to a resident group tab", async () => {
@@ -209,8 +221,9 @@ describe("Git walk review", () => {
     const view = render(() => <WalkGitReview projectId="p1" step={gitReviewStep()} client={stubClient({ getProjectSourceGitReview: list })} onOpenGitFile={vi.fn()} onOpenFile={vi.fn()} />);
     view.unmount();
     pending.resolve(gitReview());
-    await Promise.resolve();
+    await flushAsync();
     expect(screen.queryByTestId("walk-git-review")).toBeNull();
+    expect(noticeRows()).toEqual([]);
   });
 
   it("keeps the presented parent selector and paging basis consistent when switching merge parent fails", async () => {
@@ -272,12 +285,6 @@ describe("Git walk review", () => {
   });
 
   it("drops held file opens across session change, step change, and disposal, while reporting active open failures", async () => {
-    const settleMicrotasks = async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    };
-
     // Session change cancels held resolution and held rejection.
     {
       const pendingResolve = deferred<SourceComparison>();
@@ -298,7 +305,7 @@ describe("Git walk review", () => {
       await waitFor(() => expect(compare).toHaveBeenCalledTimes(1));
       setSessionId("s2");
       pendingResolve.resolve(gitReviewComparison());
-      await settleMicrotasks();
+      await flushAsync();
       expect(open).not.toHaveBeenCalled();
       expect(noticeRows()).toEqual([]);
 
@@ -306,7 +313,7 @@ describe("Git walk review", () => {
       await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
       setSessionId("s3");
       pendingReject.reject(new Error("Stale session error"));
-      await settleMicrotasks();
+      await flushAsync();
       expect(open).not.toHaveBeenCalled();
       expect(noticeRows()).toEqual([]);
       view.unmount();
@@ -331,7 +338,7 @@ describe("Git walk review", () => {
       await waitFor(() => expect(compare).toHaveBeenCalledOnce());
       setStep(step2);
       pending.resolve(gitReviewComparison());
-      await settleMicrotasks();
+      await flushAsync();
       expect(open).not.toHaveBeenCalled();
       expect(noticeRows()).toEqual([]);
       view.unmount();
@@ -363,9 +370,55 @@ describe("Git walk review", () => {
       await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
       view.unmount();
       pendingDisposed.reject(new Error("After unmount"));
-      await settleMicrotasks();
+      await flushAsync();
       expect(noticeRows()).toHaveLength(1);
       expect(open).not.toHaveBeenCalled();
     }
+  });
+
+  it("cancels a file open clicked in the old comparison once the new comparison is shown", async () => {
+    const parent1 = "a".repeat(40);
+    const parent2 = "e".repeat(40);
+    const parent1Review = gitReview([gitReviewFile("old.ts")], {
+      before_commit: parent1,
+      files_total: 1,
+    });
+    parent1Review.commit.parents = [parent1, parent2];
+    const parent2Review = gitReview([gitReviewFile("new.ts")], {
+      before_commit: parent2,
+      files_total: 1,
+    });
+    parent2Review.commit.parents = [parent1, parent2];
+
+    const pendingParent2 = deferred<SourceGitReview>();
+    const pendingOldOpen = deferred<SourceComparison>();
+    const open = vi.fn();
+    const compare = vi.fn(() => pendingOldOpen.promise);
+    const host = sourceReaderFixture(compare);
+    const list = vi.fn<LycaonClient["getProjectSourceGitReview"]>(async (_project, _change, opts) =>
+      opts?.parent === 2 ? pendingParent2.promise : parent1Review,
+    );
+    const client = stubClient({ getProjectSourceGitReview: list, ...host.methods });
+    const step = gitReviewStep();
+    render(() => <WalkGitReview projectId="p1" step={step} client={client} onOpenGitFile={open} onOpenFile={vi.fn()} />);
+
+    await waitFor(() => reviewRow("old.ts"));
+    // Switch to parent 2 and wait until its request is in flight (parent 1 remains displayed).
+    fireEvent.click(assertNamedControl(screen.getByTestId("git-review-parent-select"), "button"));
+    fireEvent.click(await screen.findByTestId("git-review-parent-select-option-2"));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    // Click a file from the still-displayed old comparison while parent 2 loads.
+    fireEvent.click(reviewRow("old.ts"));
+    await waitFor(() => expect(compare).toHaveBeenCalledOnce());
+
+    // New comparison finishes loading and replaces the displayed list.
+    pendingParent2.resolve(parent2Review);
+    await waitFor(() => reviewRow("new.ts"));
+
+    // Late resolution of the old comparison's file open must not open after the new comparison is shown.
+    pendingOldOpen.resolve(gitReviewComparison());
+    await flushAsync();
+    expect(open).not.toHaveBeenCalled();
+    expect(noticeRows()).toEqual([]);
   });
 });

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
 
 type pipeSemanticsEnv struct {
@@ -162,14 +163,22 @@ func TestPipeSemanticsSecretScreeningPreservesExactBytesAcrossPipesAndRedirects(
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw, readErr := os.ReadFile(path)
+		rel, relErr := filepath.Rel(env.Runtime.Blobs.Root, path)
+		if relErr != nil {
+			return relErr
+		}
+		decoded, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return readErr
 		}
-		if bytes.Contains(raw, []byte(awsKey)) || bytes.Contains(raw, []byte(ghToken)) {
-			t.Fatalf("retained blob %s leaked secret bytes: %q", path, raw)
+		// Retained bodies are compressed; the store's own bookkeeping is not.
+		if body, zErr := zstdcodec.Decompress(decoded); zErr == nil {
+			decoded = body
 		}
-		if bytes.Contains(raw, []byte("[REDACTED]")) {
+		if bytes.Contains(decoded, []byte(awsKey)) || bytes.Contains(decoded, []byte(ghToken)) {
+			t.Fatalf("retained blob %s leaked secret bytes: %q", rel, decoded)
+		}
+		if bytes.Contains(decoded, []byte("[REDACTED]")) {
 			redactedBlobs++
 		}
 		return nil

@@ -22,6 +22,7 @@ import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts"
 import { setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { invalidateWorkspace } from "../source/workspace-invalidation.ts";
 import { fileBufferKey } from "./project-files-model.ts";
 import { findFileRow } from "../../test/files-tree-queries.ts";
 
@@ -589,7 +590,7 @@ describe("ProjectFilesView stage chrome", () => {
     appStore.actions.setSidecarStatus("connected");
     const base = getLycaonClient()!;
     const getSourceWorkspace = vi.fn(async () => {
-      throw new Error("unavailable");
+      throw new BackendTransportError(new Error("connection reset"), "unreachable");
     });
     const client = stubFilesClient({ ...base, getSourceWorkspace });
     const [presence, setPresence] = createSignal<ResidentPresence>("idle");
@@ -607,11 +608,25 @@ describe("ProjectFilesView stage chrome", () => {
 
     expect(getSourceWorkspace).not.toHaveBeenCalled();
     setPresence("active");
-    await Promise.resolve();
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(getSourceWorkspace).toHaveBeenCalledTimes(1);
+
+    // While active, retryable transport errors schedule and execute a retry.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(2);
+
+    // Going idle cancels pending retries; no further lookup runs while idle.
     setPresence("idle");
+    flush();
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(getSourceWorkspace).toHaveBeenCalledTimes(1);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(2);
+
+    // Returning to active resumes workspace resolution.
+    setPresence("active");
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSourceWorkspace).toHaveBeenCalledTimes(3);
   });
 
   it("defers session workspace details while Files is idle", async () => {
@@ -762,5 +777,56 @@ describe("ProjectFilesView stage chrome", () => {
     );
     await waitForFilesStageReady();
     expect(calls).toBe(2);
+  });
+
+  it("starts a fresh workspace read when a change arrives mid-flight and shows the newer answer", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const base = getLycaonClient()!;
+    const first = deferred<ReturnType<typeof sourceWorkspace>>();
+    const second = deferred<ReturnType<typeof sourceWorkspace>>();
+    let calls = 0;
+    const getSourceWorkspace = vi.fn(() => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    });
+    const oldRoots: ProjectRoot[] = ROOTS.map((root) => ({ ...root, path: "/tmp/old" }));
+    const newRoots: ProjectRoot[] = ROOTS.map((root) => ({ ...root, path: "/tmp/new" }));
+    const browseProjectSource = vi.fn(async (_projectId: string, input: { rootId: string; dir: string }) => ({
+      workspace_id: "workspace-new",
+      root_id: input.rootId,
+      dir: input.dir,
+      watch_complete: true,
+      entries: [],
+    }));
+    const client = stubFilesClient({
+      ...base,
+      getSourceWorkspace,
+      browseProjectSource,
+    });
+
+    render(() => (
+      <ProjectFilesView
+        projectId={PROJECT}
+        appStore={appStore}
+        roots={ROOTS}
+        client={client}
+      />
+    ));
+
+    await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(1));
+
+    // A change arrives while the initial read is still in flight.
+    invalidateWorkspace(client, PROJECT);
+    await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(2));
+
+    // The newer read finishes with a different workspace; the stale first read finishes later.
+    second.resolve(sourceWorkspace("workspace-new", newRoots));
+    first.resolve(sourceWorkspace("workspace-old", oldRoots));
+
+    await waitForFilesStageReady();
+    await waitFor(() =>
+      expect(screen.getByTestId("files-root-summary-path").textContent).toBe("/tmp/new"),
+    );
   });
 });

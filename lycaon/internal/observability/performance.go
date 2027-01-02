@@ -90,6 +90,10 @@ func activePerformanceCapture() *performanceCapture {
 		if !PerformanceEnabled() {
 			return
 		}
+		if err := ensurePerformancePath(); err != nil {
+			slog.Warn("performance capture disabled", "err", err)
+			return
+		}
 		log, err := openJSONLDebugLog(debugpaths.KindPerformance)
 		if err != nil {
 			slog.Warn("performance capture disabled", "err", err)
@@ -103,6 +107,16 @@ func activePerformanceCapture() *performanceCapture {
 		slog.Info("performance capture enabled", "path", log.path)
 	})
 	return performanceLog
+}
+
+// ensurePerformancePath establishes the capture directory: the first measured
+// operation starts before the serve logger does.
+func ensurePerformancePath() error {
+	if debugpaths.FilePath(debugpaths.KindPerformance) != "" {
+		return nil
+	}
+	_, err := debugpaths.EnsureSessionDir()
+	return err
 }
 
 func (c *performanceCapture) writeLoop() {

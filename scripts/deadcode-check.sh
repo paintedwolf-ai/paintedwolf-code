@@ -5,6 +5,47 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GO_DIR="${ROOT}/lycaon"
+EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"
+
+filter_diagnostics() {
+  local exclude_file="$1"
+  local -a exclude_patterns=()
+  if [[ -f "${exclude_file}" ]]; then
+    while IFS= read -r pattern; do
+      [[ -z "${pattern}" || "${pattern}" == \#* ]] && continue
+      if [[ "${pattern}" != ^* || "${pattern}" != *'$' ]]; then
+        echo "deadcode: exclusion pattern must be anchored with ^ and \$: ${pattern}" >&2
+        return 2
+      fi
+      exclude_patterns+=(-e "${pattern}")
+    done <"${exclude_file}"
+  fi
+
+  local -a violations=()
+  local line
+  while IFS= read -r line; do
+    [[ -z "${line}" ]] && continue
+    [[ "${line}" == test/* ]] && continue
+    if ((${#exclude_patterns[@]} > 0)) && grep -Exq "${exclude_patterns[@]}" <<<"${line}"; then
+      continue
+    fi
+    violations+=("${line}")
+  done
+
+  if ((${#violations[@]} > 0)); then
+    printf '%s\n' "${violations[@]}" >&2
+    echo "deadcode: unreachable functions (add to ${exclude_file} only for interface false positives)" >&2
+    return 1
+  fi
+  return 0
+}
+
+if [[ "${1:-}" == "--filter" ]]; then
+  filter_diagnostics "${2:-${EXCLUDE_FILE}}"
+  exit $?
+fi
+
 if ! python3 "$ROOT/scripts/test-execution.py" holding; then
   exec python3 "$ROOT/scripts/test-execution.py" run --name "lint:deadcode" -- bash "$0" "$@"
 fi
@@ -15,8 +56,6 @@ fi
 source "$(dirname "$0")/artifact-paths.sh"
 BIN_DIR="${PW_BIN_DIR}"
 DEADCODE="${BIN_DIR}/deadcode"
-GO_DIR="${ROOT}/lycaon"
-EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"
 DEADCODE_VERSION="v0.53.0"
 # Include command and test roots so their helpers remain reachable.
 DEADCODE_PACKAGES=(./cmd/... ./internal/... ./pkg/... ./test/contract/... ./test/security/... ./test/wiring/... ./test/openapi/... ./test/integration/...)
@@ -41,26 +80,4 @@ deadcode_out="$("${DEADCODE}" -test -tags integration \
   "${DEADCODE_PACKAGES[@]}")"
 current="$(printf '%s\n' "${deadcode_out}" | grep -E ': unreachable func:' | sort -u || true)"
 
-exclude_patterns=()
-if [[ -f "${EXCLUDE_FILE}" ]]; then
-  while IFS= read -r pattern; do
-    [[ -z "${pattern}" || "${pattern}" == \#* ]] && continue
-    exclude_patterns+=(-e "${pattern}")
-  done <"${EXCLUDE_FILE}"
-fi
-
-violations=()
-while IFS= read -r line; do
-  [[ -z "${line}" ]] && continue
-  [[ "${line}" == test/* ]] && continue
-  if ((${#exclude_patterns[@]} > 0)) && grep -Eq "${exclude_patterns[@]}" <<<"${line}"; then
-    continue
-  fi
-  violations+=("${line}")
-done <<<"${current}"
-
-if ((${#violations[@]} > 0)); then
-  printf '%s\n' "${violations[@]}" >&2
-  echo "deadcode: unreachable functions (add to ${EXCLUDE_FILE} only for interface false positives)" >&2
-  exit 1
-fi
+filter_diagnostics "${EXCLUDE_FILE}" <<<"${current}"

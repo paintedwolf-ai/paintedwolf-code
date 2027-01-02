@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,6 +30,21 @@ def stage(ticket, batch, name, workers=2):
 def trace(*changes):
     return [json.dumps({"version": 1, "capacity": 4}),
             *(json.dumps({"at": at, "changes": rows}) for at, rows in changes)]
+
+
+def make_differing_checkout(base_dir, patch_admission):
+    """Build a minimal isolated checkout copy whose admission policy differs from ROOT."""
+    checkout = Path(base_dir) / "other-checkout"
+    scripts = checkout / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("verification_batch.py", "verification_resources.py", "verification_plan.py", "verification-plan.json"):
+        src = ROOT / "scripts" / name
+        if src.is_file():
+            shutil.copy2(src, scripts / name)
+    shutil.copytree(ROOT / "scripts" / "verification_lifecycle", scripts / "verification_lifecycle")
+    admission_path = scripts / "verification_lifecycle" / "admission.py"
+    admission_path.write_text(patch_admission(admission_path.read_text()))
+    return checkout
 
 
 class QueueReplayTests(unittest.TestCase):
@@ -101,12 +117,23 @@ class QueueReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample"
             path.write_text("\n".join(lines))
-            rows = list(compare(path, [ROOT, ROOT]))
+            # Second checkout refuses batch capture (batch_ceiling=0) so after differs from before.
+            blocked_capture = make_differing_checkout(
+                directory,
+                lambda src: src.replace(
+                    "def plan_batch_prefix(",
+                    "def _orig_plan_batch_prefix(",
+                    1,
+                ) + "\ndef plan_batch_prefix(entries, records, *, capacity_limit=None, batch_ceiling=None, now=None):\n"
+                    "    return []\n",
+            )
+            rows = list(compare(path, [ROOT, blocked_capture]))
         self.assertEqual([row["ticket"] for row in rows], ["a", "b", "c"])
-        for key in ("observed", "before", "after"):
+        for key in ("observed", "before"):
             self.assertEqual([row[key] is not None for row in rows], [True, True, False])
+        self.assertEqual([row["after"] is not None for row in rows], [False, False, False])
 
-    def test_identical_schedulers_reproduce_admission_order_when_an_older_request_is_blocked(self):
+    def test_differing_schedulers_diverge_when_an_older_request_is_blocked(self):
         busy = dict(stage("occupied", "active", "work"), state="running", started_at=1, order=1)
         first = dict(stage("r", "a", "wait"), order=2)
         second = dict(stage("s", "b", "independent"), order=3, locks=[])
@@ -121,10 +148,25 @@ class QueueReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample"
             path.write_text("\n".join(lines))
-            rows = list(compare(path, [ROOT, ROOT]))
-        for key in ("observed", "before", "after"):
+            # Second checkout enforces strict FIFO (blocks independent 's' behind earlier queued 'r').
+            strict_fifo = make_differing_checkout(
+                directory,
+                lambda src: src.replace(
+                    "def decide_operation(",
+                    "def _orig_decide_operation(",
+                    1,
+                ) + "\ndef decide_operation(candidate, records, *, paused=False, capacity_limit=None, snapshot=None, now=None):\n"
+                    "    if any(r.get('state') == 'queued' and r.get('order', 0) < candidate.get('order', 0) for r in records):\n"
+                    "        return {'admission_state': 'blocked', 'planned_grant': None, 'first_blocker': {'kind': 'earlier_operation'}}\n"
+                    "    return _orig_decide_operation(candidate, records, paused=paused, capacity_limit=capacity_limit, snapshot=snapshot, now=now)\n",
+            )
+            rows = list(compare(path, [ROOT, strict_fifo]))
+        for key in ("observed", "before"):
             admitted = sorted(rows, key=lambda row: row["queued_at"] + row[key])
             self.assertEqual([row["ticket"] for row in admitted], ["b", "a"])
+        by_ticket = {row["ticket"]: row for row in rows}
+        self.assertEqual(by_ticket["b"]["before"], 0)
+        self.assertGreater(by_ticket["b"]["after"], by_ticket["b"]["before"])
 
     def test_release_preserves_admission_and_withdrawal_has_no_runtime(self):
         running = dict(stage("r", "a", "work", 3), admitted_workers=4, state="running", started_at=1)

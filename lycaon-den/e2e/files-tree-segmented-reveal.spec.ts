@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { e2eChord } from "./shortcuts.ts";
 import { modelIndependentWebE2e as test, openProjectFilesFixture } from "./helpers.ts";
 import { installLargeTreeFrames } from "./source-tree-frame-fixture.ts";
 
@@ -9,10 +10,13 @@ test.use({ trace: "retain-on-failure" });
 /** Samples every frame until `target` is painted and the tree has stopped moving. */
 async function sampleReveal(page: Page, target: string, action: () => Promise<void>) {
   const sampling = page.getByTestId("files-tree-scroll").evaluate(async (element, target) => {
-    const samples: { rows: number; first: number; top: number; bottom: number; maxInteriorGap: number; nonContiguousRanks: number }[] = [];
+    const samples: { rows: number; first: number; top: number; bottom: number; topGap: number; bottomGap: number; maxInteriorGap: number; nonContiguousRanks: number; unknownRows: number }[] = [];
     for (let still = 0; still < 2;) {
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       const bounds = element.getBoundingClientRect();
+      const contentRect = element.querySelector(".den-files-tree-virtual")?.getBoundingClientRect();
+      const requiredTop = contentRect ? Math.max(bounds.top, contentRect.top) : bounds.top;
+      const requiredBottom = contentRect ? Math.min(bounds.bottom, contentRect.bottom) : bounds.bottom;
       const rows = [...element.querySelectorAll<HTMLElement>(".den-files-tree-virtual__row")].flatMap(row => {
         const rect = row.getBoundingClientRect();
         if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) return [];
@@ -24,6 +28,10 @@ async function sampleReveal(page: Page, target: string, action: () => Promise<vo
       }).sort((a, b) => a.top - b.top);
       let maxInteriorGap = 0;
       let nonContiguousRanks = 0;
+      let unknownRows = 0;
+      for (const row of rows) {
+        if (row.rank < 0) unknownRows++;
+      }
       for (let i = 1; i < rows.length; i++) {
         maxInteriorGap = Math.max(maxInteriorGap, rows[i]!.top - rows[i - 1]!.bottom);
         if (rows[i]!.rank >= 0 && rows[i - 1]!.rank >= 0 && rows[i]!.rank !== rows[i - 1]!.rank + 1) {
@@ -35,8 +43,11 @@ async function sampleReveal(page: Page, target: string, action: () => Promise<vo
         first: rows[0]?.rank ?? -1,
         top: (rows[0]?.top ?? Infinity) - bounds.top,
         bottom: (rows.at(-1)?.bottom ?? -Infinity) - bounds.bottom,
+        topGap: (rows[0]?.top ?? Infinity) - requiredTop,
+        bottomGap: requiredBottom - (rows.at(-1)?.bottom ?? -Infinity),
         maxInteriorGap,
         nonContiguousRanks,
+        unknownRows,
       };
       const previous = samples.at(-1);
       samples.push(sample);
@@ -53,7 +64,7 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   info.setTimeout(90_000);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   let delayed = false;
-  // injected latency: frames arrive while the reveal is painting
+  // eslint-disable-next-line den/no-unscoped-real-time-in-tests -- inject paint latency
   await installLargeTreeFrames(page, async () => { if (delayed) await new Promise(resolve => setTimeout(resolve, 35)); });
   await openProjectFilesFixture(page, request, {
     prefix: "tree-reveal", name: "Tree reveal",
@@ -76,8 +87,7 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   await expect(page.getByRole("tab", { name: "file-9998.ts", exact: true })).toBeVisible();
   delayed = true;
 
-  // Non-Tauri browsers default to the macOS shortcut layout (Meta), even on Linux.
-  await page.keyboard.press("Meta+k");
+  await page.keyboard.press(e2eChord("Mod+K").press);
   await page.getByTestId("crossbar-input").fill("Show open files");
   await page.getByTestId("crossbar-action-painted-wolf/platform:files-open-files-list").click();
   const dropdown = await sampleReveal(page, "folder-000/file-0.ts", () => page.getByTestId("files-open-list").getByRole("button", { name: "file-0.ts", exact: true }).click());
@@ -91,6 +101,8 @@ test("file reveals paint continuous large-tree frames from the dropdown, tabs, a
   writeFileSync(info.outputPath("tree-reveal-frames.json"), JSON.stringify({ dropdown, tab, explicit }, null, 2));
   for (const [name, samples, direction] of [["dropdown", dropdown, -1], ["tab", tab, 1], ["explicit", explicit, -1]] as const) {
     expect(samples.filter(sample => sample.rows === 0), `${name} must never paint an empty viewport`).toEqual([]);
+    expect(samples.filter(sample => sample.unknownRows > 0), `${name} must not paint unknown rows`).toEqual([]);
+    expect(samples.filter(sample => sample.topGap > 2 || sample.bottomGap > 2), `${name} must maintain continuous edge coverage`).toEqual([]);
     expect(samples.filter(sample => sample.maxInteriorGap > 2), `${name} must maintain continuous interior coverage`).toEqual([]);
     expect(samples.filter(sample => sample.nonContiguousRanks > 0), `${name} must mount contiguous row ranks`).toEqual([]);
     const positions = samples.map(sample => sample.first);

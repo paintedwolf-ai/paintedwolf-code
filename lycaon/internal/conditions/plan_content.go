@@ -110,57 +110,182 @@ func planStubLabels(keep func(blueprintRequirement) bool) []string {
 	return labels
 }
 
+type planSection struct {
+	heading string
+	body    string
+}
+
+// stripUpToThreeSpaces removes 0–3 leading ASCII spaces and rejects tabs or 4+ spaces.
+func stripUpToThreeSpaces(line string) (string, bool) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces++
+		if spaces > 3 {
+			return "", false
+		}
+	}
+	if spaces < len(line) && line[spaces] == '\t' {
+		return "", false
+	}
+	return line[spaces:], true
+}
+
+func normalizeHeading(line string) (string, bool) {
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(rest, "## ") && !strings.HasPrefix(rest, "###") {
+		title := strings.TrimSpace(strings.TrimPrefix(rest, "## "))
+		if title == "" {
+			return "", false
+		}
+		return "## " + title, true
+	}
+	if strings.HasPrefix(rest, "# ") && !strings.HasPrefix(rest, "##") {
+		title := strings.TrimSpace(strings.TrimPrefix(rest, "# "))
+		if title == "" {
+			return "", false
+		}
+		return "# " + title, true
+	}
+	return "", false
+}
+
+func openFence(line string) (byte, int, bool) {
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok || len(rest) < 3 {
+		return 0, 0, false
+	}
+	ch := rest[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(rest) && rest[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.ContainsRune(rest[n:], '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func closesFence(line string, ch byte, minLen int) bool {
+	rest, ok := stripUpToThreeSpaces(line)
+	if !ok || len(rest) < minLen {
+		return false
+	}
+	n := 0
+	for n < len(rest) && rest[n] == ch {
+		n++
+	}
+	return n >= minLen && strings.TrimSpace(rest[n:]) == ""
+}
+
+// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass
+// from the markdown body (after any YAML frontmatter), ignoring indented code lines
+// (4+ spaces or tab) and lines inside fenced code blocks.
+func parsePlanSections(text string) []planSection {
+	_, body := blueprintfile.SplitMarkdownFrontmatter(text)
+	var sections []planSection
+	var currentHeading string
+	var bodyLines []string
+	var inFence bool
+	var fenceChar byte
+	var fenceLen int
+	flush := func() {
+		if currentHeading == "" {
+			return
+		}
+		sections = append(sections, planSection{
+			heading: currentHeading,
+			body:    strings.TrimSpace(strings.Join(bodyLines, "\n")),
+		})
+		bodyLines = nil
+	}
+	for _, rawLine := range strings.Split(body, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if inFence {
+			if closesFence(line, fenceChar, fenceLen) {
+				inFence = false
+			}
+			if currentHeading != "" {
+				bodyLines = append(bodyLines, line)
+			}
+			continue
+		}
+		if ch, n, ok := openFence(line); ok {
+			inFence = true
+			fenceChar = ch
+			fenceLen = n
+			if currentHeading != "" {
+				bodyLines = append(bodyLines, line)
+			}
+			continue
+		}
+		if heading, ok := normalizeHeading(line); ok {
+			flush()
+			currentHeading = heading
+			continue
+		}
+		if currentHeading != "" {
+			bodyLines = append(bodyLines, line)
+		}
+	}
+	flush()
+	return sections
+}
+
 // MarkdownH2Headings returns non-empty ## headings present in markdown (ATX H2 only).
 func MarkdownH2Headings(text string) []string {
 	var out []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
-			continue
+	for _, sec := range parsePlanSections(text) {
+		if strings.HasPrefix(sec.heading, "## ") {
+			out = append(out, sec.heading)
 		}
-		h := strings.TrimSpace(strings.TrimPrefix(line, "## "))
-		if h == "" {
-			continue
-		}
-		out = append(out, "## "+h)
 	}
 	return out
 }
 
-// PlanSectionContent returns the trimmed body under a heading.
-func PlanSectionContent(text, heading string) string {
-	idx := strings.Index(text, heading)
-	if idx < 0 {
-		return ""
+func firstPopulatedSection(text string, headings ...string) (planSection, bool) {
+	if strings.TrimSpace(text) == "" {
+		return planSection{}, false
 	}
-	rest := text[idx+len(heading):]
-	if nl := strings.Index(rest, "\n"); nl >= 0 {
-		rest = rest[nl+1:]
-	}
-	end := len(rest)
-	for _, h := range []string{"\n## ", "\n# "} {
-		if i := strings.Index(rest, h); i >= 0 && i < end {
-			end = i
+	accepted := make(map[string]struct{}, len(headings))
+	for _, heading := range headings {
+		if norm, ok := normalizeHeading(heading); ok {
+			accepted[norm] = struct{}{}
 		}
 	}
-	return strings.TrimSpace(rest[:end])
+	if len(accepted) == 0 {
+		return planSection{}, false
+	}
+	for _, sec := range parsePlanSections(text) {
+		if _, ok := accepted[sec.heading]; ok && sec.body != "" {
+			return sec, true
+		}
+	}
+	return planSection{}, false
+}
+
+// PlanSectionContent returns the trimmed body of the first populated section
+// matching an exact H1/H2 heading line.
+func PlanSectionContent(text, heading string) string {
+	sec, ok := firstPopulatedSection(text, heading)
+	if !ok {
+		return ""
+	}
+	return sec.body
 }
 
 // PlanSectionMissing reports whether every listed heading is absent or empty.
 func PlanSectionMissing(text string, headings ...string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return true
-	}
-	for _, heading := range headings {
-		if !strings.Contains(text, heading) {
-			continue
-		}
-		if PlanSectionContent(text, heading) != "" {
-			return false
-		}
-	}
-	return true
+	_, ok := firstPopulatedSection(text, headings...)
+	return !ok
 }
 
 // ResearchRequiredText is true when a valid stub declares a depth that opens research.

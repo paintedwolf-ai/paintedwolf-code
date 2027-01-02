@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unique"
 )
 
 // OperationFacts are compiled declarations. Runtime bindings and grants live
@@ -48,9 +49,21 @@ type StreamContract struct {
 
 // OperationDefinition is an immutable, digest-addressed compiled declaration.
 // Facts returns a detached snapshot; neither registration nor lookup shares maps.
+// Equal declarations share one copy, however many registries publish them.
 type OperationDefinition struct {
+	record unique.Handle[operationRecord]
+}
+
+type operationRecord struct {
 	data   string
 	digest string
+}
+
+func (d OperationDefinition) value() operationRecord {
+	if d == (OperationDefinition{}) {
+		return operationRecord{}
+	}
+	return d.record.Value()
 }
 
 func NewOperationDefinition(facts OperationFacts) (OperationDefinition, error) {
@@ -96,37 +109,38 @@ func NewOperationDefinition(facts OperationFacts) (OperationDefinition, error) {
 		return OperationDefinition{}, err
 	}
 	sum := sha256.Sum256(data)
-	return OperationDefinition{data: string(data), digest: hex.EncodeToString(sum[:])}, nil
+	return OperationDefinition{record: unique.Make(operationRecord{data: string(data), digest: hex.EncodeToString(sum[:])})}, nil
 }
 
-func (d OperationDefinition) Digest() string { return d.digest }
+func (d OperationDefinition) Digest() string { return d.value().digest }
 
 // Serialized returns the exact immutable definition bytes named by Digest.
 // Receipt persistence must not decode and re-encode a different representation.
-func (d OperationDefinition) Serialized() string { return d.data }
+func (d OperationDefinition) Serialized() string { return d.value().data }
 
 var operationFactsCache sync.Map
 
 // ReadOnlyFacts returns the compiled operation declaration without copying
 // its slices or maps. Callers must not mutate the returned value.
 func (d OperationDefinition) ReadOnlyFacts() OperationFacts {
-	if d.digest != "" {
-		if cached, ok := operationFactsCache.Load(d.digest); ok {
+	record := d.value()
+	if record.digest != "" {
+		if cached, ok := operationFactsCache.Load(record.digest); ok {
 			return cached.(OperationFacts)
 		}
 	}
 	var facts OperationFacts
 	// Construction validates the encoded declaration; the bytes cannot change.
-	_ = json.Unmarshal([]byte(d.data), &facts)
-	if d.digest != "" {
-		operationFactsCache.Store(d.digest, facts)
+	_ = json.Unmarshal([]byte(record.data), &facts)
+	if record.digest != "" {
+		operationFactsCache.Store(record.digest, facts)
 	}
 	return facts
 }
 
 func (d OperationDefinition) Facts() OperationFacts {
 	facts := d.ReadOnlyFacts()
-	if d.digest != "" {
+	if d.Digest() != "" {
 		return cloneOperationFacts(facts)
 	}
 	return facts

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -43,8 +44,9 @@ func TestCancellationTerminatesEngineTree(t *testing.T) {
 	}()
 
 	awaitEngineRunning(t)
-	awaitEngineWorking(t, os.Getpid())
+	workingDir := awaitEngineWorking(t, os.Getpid())
 	engineBefore := engineProcesses(descendants(processTable(t), os.Getpid()))
+	recordEngineProcesses(engineBefore)
 	cancelAt := time.Now()
 	cancel()
 
@@ -57,6 +59,9 @@ func TestCancellationTerminatesEngineTree(t *testing.T) {
 	}
 	drain := awaitNoEngineProcesses(t)
 	owned := obs.seenRunDirs()
+	if workingDir != "" && !slices.Contains(owned, workingDir) {
+		owned = append(owned, workingDir)
+	}
 	if len(owned) == 0 {
 		t.Fatal("observer never attributed a run directory on the cancel path")
 	}

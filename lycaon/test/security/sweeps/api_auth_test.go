@@ -1,6 +1,7 @@
 package sweeps
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,12 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/security"
 
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/presence"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -74,24 +77,88 @@ func TestBearerTokenAdmission(t *testing.T) {
 	}
 }
 
+// unlockedVault serves two chats whose vaults are open. A step-away ends the
+// proofs these unlocks came from, so each lock needs its own.
+func unlockedVault(t *testing.T) (srv *api.Server, unlocked func() int) {
+	t.Helper()
+	srv = wiring.BuildForTest(t).Server
+	project := security.CreateTestProjectHTTP(t, srv, t.TempDir())
+	var chats []string
+	for range 2 {
+		chats = append(chats, security.CreateSessionForProjectHTTP(t, srv, project.ID, wire.SessionPostureBuild).ID)
+	}
+	unlocked = func() int {
+		t.Helper()
+		open := 0
+		for _, chatID := range chats {
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodGet, "/v1/sessions/"+chatID+"/vault", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("get chat vault %s: status %d body %s", chatID, w.Code, w.Body.String())
+			}
+			var state wire.ChatVault
+			testutil.FailErr(t, "decode chat vault", json.Unmarshal(w.Body.Bytes(), &state))
+			if state.Unlocked {
+				open++
+			}
+		}
+		return open
+	}
+	for _, chatID := range chats {
+		srv.Admin.Capabilities.HeldValues.Vault.Open(presence.NewUnlock(chatID, presence.Verified{
+			ChallengeID:   "challenge-" + chatID,
+			PersonID:      "test-person",
+			Authenticator: string(wire.PresenceAuthenticatorMacOS),
+			WindowLabel:   "main",
+			VerifiedAt:    time.Now().UTC(),
+		}))
+	}
+	if got := unlocked(); got != 2 {
+		t.Fatalf("seeded chats reported %d unlocked vaults, want 2", got)
+	}
+	return srv, unlocked
+}
+
 // The desktop reports stepping away, including input idle, through one lock
 // route; unlock lifetime reasons that do not describe leaving are refused.
 func TestVaultLockAcceptsStepAwayReasonsOnly(t *testing.T) {
-	srv := wiring.BuildForTest(t).Server
-	for _, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
+	lock := func(t *testing.T, srv *api.Server, reason string) *httptest.ResponseRecorder {
+		t.Helper()
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"locked":`) {
-			t.Fatalf("%s: status %d body %s", reason, w.Code, w.Body.String())
-		}
-		security.AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/vault/lock", nil)
+		return w
 	}
-	for _, reason := range []string{"manual", "idle", "ceiling", "restart", "elsewhere"} {
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("%s: status %d body %s", reason, w.Code, w.Body.String())
+	t.Run("refused reasons", func(t *testing.T) {
+		srv, unlocked := unlockedVault(t)
+		for _, reason := range []string{"manual", "idle", "ceiling", "restart", "elsewhere"} {
+			if w := lock(t, srv, reason); w.Code != http.StatusBadRequest {
+				t.Fatalf("%s: status %d body %s", reason, w.Code, w.Body.String())
+			}
+			if got := unlocked(); got != 2 {
+				t.Fatalf("%s: invalid lock reason left %d unlocked chats, want 2", reason, got)
+			}
 		}
+	})
+	for _, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
+		t.Run(reason, func(t *testing.T) {
+			srv, unlocked := unlockedVault(t)
+			// Locking again when already locked reports 0.
+			for _, want := range []int{2, 0} {
+				w := lock(t, srv, reason)
+				if w.Code != http.StatusOK {
+					t.Fatalf("status %d body %s", w.Code, w.Body.String())
+				}
+				security.AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/vault/lock", nil)
+				var resp wire.LockVaultResponse
+				testutil.FailErr(t, "decode lock vault response", json.Unmarshal(w.Body.Bytes(), &resp))
+				if resp.Locked != want {
+					t.Fatalf("locked = %d, want %d", resp.Locked, want)
+				}
+				if got := unlocked(); got != 0 {
+					t.Fatalf("%d chats remained unlocked after vault lock", got)
+				}
+			}
+		})
 	}
 }
 

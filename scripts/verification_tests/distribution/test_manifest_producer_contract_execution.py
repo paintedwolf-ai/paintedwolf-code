@@ -114,3 +114,41 @@ class ProducerReaderContractTests(unittest.TestCase):
                         path.write_text(json.dumps(bad))
                         with self.assertRaises(ValueError):
                             APPARMOR.profile(package)
+
+    def test_shared_manifest_size_boundaries_accept_over_one_mib_and_exact_limit_only(self):
+        raw = (FIXTURE / 'x86_64.json').read_bytes()
+        limit = PRODUCER.MAX_MANIFEST_BYTES
+        self.assertEqual(limit, 16 << 20)
+
+        def pad_to(size: int) -> bytes:
+            return raw + b' ' * (size - len(raw))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            for accepted_size in ((1 << 20) + 1, limit):
+                with self.subTest(accepted_size=accepted_size):
+                    manifest_path = temp / f'manifest-{accepted_size}.json'
+                    manifest_path.write_bytes(pad_to(accepted_size))
+                    loaded = json.loads(PRODUCER.read_manifest_bytes(manifest_path))
+                    PRODUCER.validate(loaded)
+                    self.assertEqual(loaded['architecture'], 'x86_64')
+
+            oversized_path = temp / 'manifest-oversized.json'
+            oversized_path.write_bytes(pad_to(limit + 1))
+            with self.assertRaises(ValueError):
+                PRODUCER.read_manifest_bytes(oversized_path)
+
+            package = Path(temporary).resolve() / 'generation-size'
+            root = package / 'lib/painted-wolf-code'
+            engine = root / 'bin/pw'
+            engine.parent.mkdir(parents=True)
+            engine.write_bytes((FIXTURE / 'x86_64.elf').read_bytes())
+            engine.chmod(0o755)
+            relocated = json.dumps(relocate(json.loads(raw), root)).encode('utf-8')
+            apparmor_manifest = root / 'manifest.json'
+            for accepted_size in ((1 << 20) + 1, limit):
+                apparmor_manifest.write_bytes(relocated + b' ' * (accepted_size - len(relocated)))
+                self.assertIn(str(engine), APPARMOR.profile(package))
+            apparmor_manifest.write_bytes(relocated + b' ' * (limit + 1 - len(relocated)))
+            with self.assertRaises(ValueError):
+                APPARMOR.profile(package)

@@ -301,14 +301,254 @@ func TestHeldWritableHandleAndCoalescing(t *testing.T) {
 	}
 	wg.Wait()
 
-	chkID := results[0].Manifest.CheckpointID
+	// Verify every caller received a valid published checkpoint, coalescing counts cover all 3
+	// callers, and every caller's CommandID is attributed in the published manifests.
+	byID := make(map[string]PublishResult)
+	seenCommands := make(map[string]bool)
+	for i, r := range results {
+		if r.Manifest.CheckpointID == "" {
+			t.Fatalf("caller %d received empty CheckpointID", i)
+		}
+		if r.CoalescedCount < 1 {
+			t.Fatalf("caller %d received CoalescedCount=%d, want >= 1", i, r.CoalescedCount)
+		}
+		if prev, ok := byID[r.Manifest.CheckpointID]; ok {
+			if prev.CoalescedCount != r.CoalescedCount {
+				t.Fatalf("caller %d CoalescedCount=%d != previous %d for %s", i, r.CoalescedCount, prev.CoalescedCount, r.Manifest.CheckpointID)
+			}
+		} else {
+			byID[r.Manifest.CheckpointID] = r
+			for _, trig := range r.Manifest.CoalescedTriggers {
+				seenCommands[trig.CommandID] = true
+			}
+		}
+	}
+	totalCoalesced := 0
+	for _, r := range byID {
+		totalCoalesced += r.CoalescedCount
+	}
+	if totalCoalesced != len(results) {
+		t.Fatalf("sum of CoalescedCount across distinct checkpoints = %d, want %d", totalCoalesced, len(results))
+	}
+	for i := 0; i < len(results); i++ {
+		cmdID := fmt.Sprintf("cmd-%d", i)
+		if !seenCommands[cmdID] {
+			t.Fatalf("missing trigger attribution for %s across published checkpoints", cmdID)
+		}
+	}
+
 	// The held handle writes again once the worker continues.
 	_, err = core.WriteHandle(hid, []byte("OVERWRITTEN-VIA-HELD-FD-AFTER!!"), 0)
 	testutil.FailErr(t, "WriteHandle after continuation", err)
 
-	gotPublished, err := store.ReadEntryContent(chkID, qp)
-	testutil.FailErr(t, "ReadEntryContent after post-continuation write", err)
-	if string(gotPublished) != "checkpointed-from-mapped-and-fd" {
-		t.Fatalf("published checkpoint was corrupted by post-continuation write: %q", string(gotPublished))
+	for chkID := range byID {
+		gotPublished, err := store.ReadEntryContent(chkID, qp)
+		testutil.FailErr(t, "ReadEntryContent after post-continuation write", err)
+		if string(gotPublished) != "checkpointed-from-mapped-and-fd" {
+			t.Fatalf("published checkpoint %s was corrupted by post-continuation write: %q", chkID, string(gotPublished))
+		}
+	}
+}
+
+func TestPublishRefusesExpiredBarrier(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "a.txt"), []byte("seed"), 0o644))
+
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:           "v-expired-barrier",
+		BackingDir:       filepath.Join(t.TempDir(), "backing"),
+		Roots:            []layeredfs.RootSpec{{ID: "primary", TrunkPath: root, IsPrimary: true}},
+		BarrierHoldBound: 40 * time.Millisecond,
+	})
+	testutil.FailErr(t, "layeredfs.New", err)
+	defer func() { _ = core.ReleaseView() }()
+
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, []byte("before-expiry"), 0o644)
+	testutil.FailErr(t, "WriteFile a.txt", err)
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+	testutil.FailErr(t, "NewStore", err)
+
+	pub, err := NewPublisher(PublisherConfig{
+		Core:             core,
+		Store:            store,
+		WorkerID:         "w-exp",
+		TaskID:           "t-exp",
+		ProjectID:        "p-exp",
+		SourceGeneration: "gen-1",
+		Callbacks: BarrierCallbacks{
+			FaultInjector: func(stage FaultStage) error {
+				if stage != FaultAfterBarrier {
+					return nil
+				}
+				// Wait until the barrier hold bound expires and admits a concurrent write.
+				testutil.WaitFor(t, "barrier expiry admits concurrent write", func() bool {
+					_, wErr := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, []byte("mutated-after-expiry"), 0o644)
+					return wErr == nil
+				})
+				return nil
+			},
+		},
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+
+	_, err = pub.Publish(t.Context(), PublishRequest{
+		CheckpointID: "chk-expired",
+		Trigger:      TriggerExplicitCapture,
+	})
+	if !errors.Is(err, layeredfs.ErrBarrierExpired) {
+		t.Fatalf("Publish err = %v, want layeredfs.ErrBarrierExpired", err)
+	}
+	if latest, lErr := store.LatestCheckpointID(); lErr == nil && latest != "" {
+		t.Fatalf("expected no published latest checkpoint after barrier expiry, got %q", latest)
+	}
+}
+
+// A worker with many changes writes on while their copies are flushed, however slow the disk is. The
+// checkpoint holds what the view held before.
+func TestPublishLetsTheWorkerWriteWhileItFlushes(t *testing.T) {
+	t.Parallel()
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "v-flush",
+		BackingDir: filepath.Join(t.TempDir(), "backing"),
+		Roots:      []layeredfs.RootSpec{{ID: "primary", TrunkPath: t.TempDir(), IsPrimary: true}},
+	})
+	testutil.FailErr(t, "layeredfs.New", err)
+	defer func() { _ = core.ReleaseView() }()
+	path := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
+	_, err = core.WriteFile(path, []byte("captured"), 0o644)
+	testutil.FailErr(t, "write", err)
+	store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+	testutil.FailErr(t, "NewStore", err)
+	pub, err := NewPublisher(PublisherConfig{
+		Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p", SourceGeneration: "gen-1",
+		Callbacks: BarrierCallbacks{AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
+			// An adapter stops the worker's writes here.
+			if core.Stats().Flushes == 0 {
+				t.Error("the worker's file was not flushed before its writes were stopped")
+			}
+			token, err := core.BeginCheckpointBarrier(ctx)
+			return token, func() error { return core.EndCheckpointBarrier(token) }, err
+		}},
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+
+	res, err := pub.Publish(t.Context(), PublishRequest{
+		CheckpointID: "chk",
+		FaultInjector: func(stage FaultStage) error {
+			if stage != FaultBeforeManifestSync {
+				return nil
+			}
+			_, err := core.WriteFile(path, []byte("written meanwhile"), 0o644)
+			return err
+		},
+	})
+	testutil.FailErr(t, "publish", err)
+	got, err := store.ReadEntryContent(res.Manifest.CheckpointID, path)
+	testutil.FailErr(t, "read checkpoint", err)
+	if string(got) != "captured" {
+		t.Fatalf("checkpoint holds %q", got)
+	}
+}
+
+func TestPublishDoesNotCoalesceDistinctIdentityOrDigest(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "a.txt"), []byte("v1"), 0o644))
+
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "v-distinct-batch",
+		BackingDir: filepath.Join(t.TempDir(), "backing"),
+		Roots:      []layeredfs.RootSpec{{ID: "primary", TrunkPath: root, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "layeredfs.New", err)
+	defer func() { _ = core.ReleaseView() }()
+
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, []byte("v2"), 0o644)
+	testutil.FailErr(t, "WriteFile a.txt", err)
+
+	store, err := NewStore(filepath.Join(t.TempDir(), "store"))
+	testutil.FailErr(t, "NewStore", err)
+
+	pub, err := NewPublisher(PublisherConfig{
+		Core:             core,
+		Store:            store,
+		WorkerID:         "w-distinct",
+		TaskID:           "t-distinct",
+		ProjectID:        "p-distinct",
+		SourceGeneration: "gen-1",
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var initRes PublishResult
+	var initErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		initRes, initErr = pub.Publish(t.Context(), PublishRequest{
+			CheckpointID: "chk-init",
+			Trigger:      TriggerExplicitCapture,
+			FaultInjector: func(stage FaultStage) error {
+				if stage == FaultAfterBarrier {
+					close(entered)
+					<-release
+				}
+				return nil
+			},
+		})
+	}()
+
+	testutil.AwaitClosed(t, "initial publish entered barrier", entered)
+
+	type reqOutcome struct {
+		res PublishResult
+		err error
+	}
+	reqs := []PublishRequest{
+		{CheckpointID: "chk-a", Trigger: TriggerExplicitCapture, CommandID: "cmd-a"},
+		{CheckpointID: "chk-b", Trigger: TriggerExplicitCapture, CommandID: "cmd-b"},
+		{
+			CheckpointID:  "chk-bad-digest",
+			ContentDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+			Trigger:       TriggerExplicitCapture,
+			CommandID:     "cmd-bad",
+		},
+	}
+	outcomes := make([]reqOutcome, len(reqs))
+	for i, req := range reqs {
+		wg.Add(1)
+		go func(idx int, r PublishRequest) {
+			defer wg.Done()
+			res, pErr := pub.Publish(t.Context(), r)
+			outcomes[idx] = reqOutcome{res: res, err: pErr}
+		}(i, req)
+	}
+
+	testutil.WaitFor(t, "all 3 distinct publish requests queued", func() bool {
+		pub.mu.Lock()
+		defer pub.mu.Unlock()
+		return len(pub.queue) == len(reqs)
+	})
+	close(release)
+	wg.Wait()
+
+	testutil.FailErr(t, "initial publish", initErr)
+	if initRes.Manifest.CheckpointID != "chk-init" {
+		t.Fatalf("init CheckpointID = %q, want chk-init", initRes.Manifest.CheckpointID)
+	}
+	testutil.FailErr(t, "publish chk-a", outcomes[0].err)
+	if outcomes[0].res.Manifest.CheckpointID != "chk-a" || outcomes[0].res.CoalescedCount != 1 {
+		t.Fatalf("chk-a outcome = %+v, want CheckpointID=chk-a CoalescedCount=1", outcomes[0].res)
+	}
+	testutil.FailErr(t, "publish chk-b", outcomes[1].err)
+	if outcomes[1].res.Manifest.CheckpointID != "chk-b" || outcomes[1].res.CoalescedCount != 1 {
+		t.Fatalf("chk-b outcome = %+v, want CheckpointID=chk-b CoalescedCount=1", outcomes[1].res)
+	}
+	if !errors.Is(outcomes[2].err, ErrContentChanged) {
+		t.Fatalf("chk-bad-digest err = %v, want ErrContentChanged", outcomes[2].err)
 	}
 }

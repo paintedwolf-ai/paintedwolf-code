@@ -91,20 +91,7 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		coord := scanbase.NewCoordinator(sqlStore, nil, nil)
 		t0 := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
 
-		rec := api.CodeScan{
-			ID: scanID, AssessmentID: passID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-1", ScannerID: "opengrep",
-			Categories: []api.ScanCategory{api.ScanCategorySAST}, Trigger: api.ScanTriggerManual,
-			Status: api.CodeScanStatusPending, TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
-			CreatedAt: t0,
-		}
+		rec := snapshotTestScan(scanID, passID, rootPath, "opengrep", t0)
 		testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
 		claimed, err := sqlStore.Runs.ClaimNext(ctx)
 		testutil.FailErr(t, "claim scan", err)
@@ -138,16 +125,19 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 	t.Run("scan_status", func(t *testing.T) {
 		hook, readers, sqlStore, claimed := setup(t, "status")
 		var once sync.Once
+		var hookFired atomic.Bool
+		var finWon bool
 		var finErr error
 		hook.onBeginRead = func(call int) {
 			if call != 1 {
 				return
 			}
 			once.Do(func() {
+				hookFired.Store(true)
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+					finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 				}()
 				<-done
 			})
@@ -157,6 +147,9 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 			"SELECT state, COALESCE(CAST(open_count AS TEXT), '<NULL>') FROM scan_status WHERE pass_id = 'pass-snap' AND severity = 'high'")
 		testutil.FailErr(t, "scan_status query", err)
 		testutil.FailErr(t, "concurrent finalize", finErr)
+		if !hookFired.Load() || !finWon {
+			t.Fatalf("scan_status: hookFired=%v finWon=%v, want both true", hookFired.Load(), finWon)
+		}
 
 		// Must be wholly before (running + NULL + settling) or wholly after (settled + 2).
 		switch out {
@@ -168,21 +161,27 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		default:
 			t.Errorf("scan_status mixed snapshot: got %q coverage=%+v, want wholly before (running|<NULL> + settling) or wholly after (settled|2)", out, res.Coverage)
 		}
+		if after, err := sqlStore.Reads.Get(t.Context(), claimed.ID); err != nil || after == nil || after.Status != api.CodeScanStatusComplete {
+			t.Fatalf("scan_status: after finalize = (%+v, %v), want complete", after, err)
+		}
 	})
 
 	t.Run("scan_totals_for_pass", func(t *testing.T) {
 		hook, readers, sqlStore, claimed := setup(t, "totals")
 		var once sync.Once
+		var hookFired atomic.Bool
+		var finWon bool
 		var finErr error
 		hook.onBeginRead = func(call int) {
 			if call != 1 {
 				return
 			}
 			once.Do(func() {
+				hookFired.Store(true)
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
-					_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+					finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 				}()
 				<-done
 			})
@@ -192,6 +191,9 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 			"SELECT state, finding_count, scope_complete FROM scan_totals_for_pass('pass-snap')")
 		testutil.FailErr(t, "scan_totals_for_pass query", err)
 		testutil.FailErr(t, "concurrent finalize", finErr)
+		if !hookFired.Load() || !finWon {
+			t.Fatalf("scan_totals_for_pass: hookFired=%v finWon=%v, want both true", hookFired.Load(), finWon)
+		}
 
 		// Must be wholly before (running|0|0 + settling) or wholly after (complete|2|...).
 		switch out {
@@ -205,6 +207,9 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 		}
 		if hook.calls.Load() != 1 {
 			t.Errorf("scan_totals_for_pass opened %d read snapshots, want 1", hook.calls.Load())
+		}
+		if after, err := sqlStore.Reads.Get(t.Context(), claimed.ID); err != nil || after == nil || after.Status != api.CodeScanStatusComplete {
+			t.Fatalf("scan_totals_for_pass: after finalize = (%+v, %v), want complete", after, err)
 		}
 	})
 }
@@ -265,16 +270,19 @@ func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
 	}, "sess-join")
 
 	var once sync.Once
+	var hookFired atomic.Bool
+	var finWon bool
 	var finErr error
 	hook.onBeginRead = func(call int) {
 		if call != 1 {
 			return
 		}
 		once.Do(func() {
+			hookFired.Store(true)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+				finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 			}()
 			<-done
 		})
@@ -284,11 +292,17 @@ func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
 		"SELECT p.state, t.state, t.finding_count FROM scan_latest_attempt p JOIN scan_totals_for_pass(p.pass_id) t")
 	testutil.FailErr(t, "join query", err)
 	testutil.FailErr(t, "concurrent finalize", finErr)
+	if !hookFired.Load() || !finWon {
+		t.Fatalf("join: hookFired=%v finWon=%v, want both true", hookFired.Load(), finWon)
+	}
 	if out != "running|running|0" && out != "settled|complete|2" {
 		t.Errorf("join mixed snapshot = %q, want running|running|0 or settled|complete|2", out)
 	}
 	if hook.calls.Load() != 1 {
 		t.Errorf("join opened %d read snapshots, want 1", hook.calls.Load())
+	}
+	if after, err := sqlStore.Reads.Get(ctx, claimed.ID); err != nil || after == nil || after.Status != api.CodeScanStatusComplete {
+		t.Fatalf("join: after finalize = (%+v, %v), want complete", after, err)
 	}
 }
 
@@ -359,16 +373,19 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 	}, "sess-missing")
 
 	var once sync.Once
+	var hookFired atomic.Bool
+	var finWon bool
 	var finErr, clearErr error
 	hook.onBeginRead = func(call int) {
 		if call != 1 {
 			return
 		}
 		once.Do(func() {
+			hookFired.Store(true)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+				finWon, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
 				clearErr = sqlStore.Series.UpsertSeries(context.Background(), scanbase.SeriesRow{
 					CanonicalPath: rootPath, ScannerID: "gitleaks",
 				})
@@ -382,6 +399,9 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 	testutil.FailErr(t, "totals with missing member", err)
 	testutil.FailErr(t, "finalize", finErr)
 	testutil.FailErr(t, "clear obligation", clearErr)
+	if !hookFired.Load() || !finWon {
+		t.Fatalf("missing-member: hookFired=%v finWon=%v, want both true", hookFired.Load(), finWon)
+	}
 
 	want := "gitleaks|pending|waiting_for_pass\nopengrep|running|"
 	if out != want {
@@ -389,6 +409,9 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 	}
 	if hook.calls.Load() != 1 {
 		t.Errorf("missing-member scan_totals_for_pass opened %d read snapshots, want 1", hook.calls.Load())
+	}
+	if after, err := sqlStore.Reads.Get(ctx, claimed.ID); err != nil || after == nil || after.Status != api.CodeScanStatusComplete {
+		t.Fatalf("missing-member: after finalize = (%+v, %v), want complete", after, err)
 	}
 }
 

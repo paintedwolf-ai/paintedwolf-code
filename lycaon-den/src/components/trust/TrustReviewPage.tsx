@@ -17,6 +17,7 @@ const TRUST_CHANGE_OP = {
 export function TrustReviewPage(props: { projectId: string }) {
   const state = () => projectTrustView(props.projectId);
   const trust = () => state().value;
+  const displayError = () => state().error ?? state().mutationError;
   const review = () => trust()?.review;
   const interactive = useResidentInteractive();
   createEffect(
@@ -49,8 +50,8 @@ export function TrustReviewPage(props: { projectId: string }) {
           <h1 class="den-walk-page__title">Trust changes</h1>
         </div>
       </header>
-      <Show when={state().error}>{message => <p class="den-walk-page__error" role="alert">{message()}</p>}</Show>
-      <Show when={!trust() && !state().error}><p class="den-walk-page__note">Loading trust changes…</p></Show>
+      <Show when={displayError()}>{message => <p class="den-walk-page__error" role="alert">{message()}</p>}</Show>
+      <Show when={!trust() && !displayError()}><p class="den-walk-page__note">Loading trust changes…</p></Show>
       <Show when={trust()}>{current => <section class="den-walk-page__files den-git-review__files" aria-label="Trust review files">
         <h2 class="den-walk-page__files-title" data-testid="trust-review-count">{TRUST_COPY.reviewCount(current().review.changes.length)}</h2>
         <p class="den-walk-page__note">{TRUST_COPY.reviewStatus(current().unread_count)}</p>

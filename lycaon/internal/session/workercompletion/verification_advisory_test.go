@@ -90,6 +90,12 @@ func TestWorkerCheckOrderAcrossTranscriptAndLedger(t *testing.T) {
 		{"later transcript", attempts{pass, mixed}, attempts{pass}, workercompletion.EvidenceStatusUnmet},
 		{"later ledger", attempts{mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusSatisfied},
 		{"transcript retry", attempts{mixed, pass}, attempts{mixed}, workercompletion.EvidenceStatusSatisfied},
+		{"distinct receipt and call id retry", attempts{
+			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
+			{ID: "one", CheckID: "chk-2", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed, SourceRevision: "rev", SourceRootDigest: "root"},
+		}, attempts{
+			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
+		}, workercompletion.EvidenceStatusSatisfied},
 		{"disagreeing order", attempts{pass, mixed}, attempts{mixed, pass}, workercompletion.EvidenceStatusUnmet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

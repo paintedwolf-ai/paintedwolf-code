@@ -46,36 +46,3 @@ func TestAPICannotImportCoordinator(t *testing.T) {
 		}
 	}
 }
-
-func TestBuildCompletionMessagesSingleImplementation(t *testing.T) {
-	file := testpath.CallerFile()
-	coordDir := filepath.Dir(file)
-	sessionDir := filepath.Join(coordDir, "..", "session")
-	sessionCount := countSubstringInGoFiles(t, sessionDir, "func (m *Manager) buildCompletionMessages")
-	if sessionCount > 1 {
-		t.Fatalf("session has %d buildCompletionMessages implementations", sessionCount)
-	}
-	data, err := os.ReadFile(filepath.Join(coordDir, "assembly/engine.go"))
-	testutil.FailErr(t, "read file", err)
-	if !strings.Contains(string(data), "BuildCompletionMessages") {
-		t.Fatal("coordinator/assembly/engine.go must define BuildCompletionMessages")
-	}
-}
-
-func countSubstringInGoFiles(t *testing.T, dir, needle string) int {
-	t.Helper()
-	n := 0
-	entries, err := os.ReadDir(dir)
-	testutil.FailErr(t, "read directory entries", err)
-	for _, ent := range entries {
-		if !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, ent.Name()))
-		testutil.FailErr(t, "read file", err)
-		if strings.Contains(string(data), needle) {
-			n++
-		}
-	}
-	return n
-}

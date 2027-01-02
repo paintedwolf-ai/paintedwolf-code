@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -50,36 +49,13 @@ from .cf05_generators import (
     generate_f05_case,
     generate_f06_case,
 )
+from .cf05_outcomes import CaseOutcome, summarize_outcomes
 from .cf05_sidecar_harness import (
     CF05SidecarClient,
     CursorSSESubscriber,
     ProjectCleanupError,
     start_isolated_sidecar,
 )
-
-
-@dataclass
-class CaseOutcome:
-    case_id: str
-    family: str
-    is_edge: bool
-    verdict: str  # PASS | PASS_DECLARED_GAP | DEFECT | UNKNOWN
-    reason: str
-    declared_gaps: list[str]
-    elapsed_ms: int
-    details: dict[str, object]
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "case_id": self.case_id,
-            "family": self.family,
-            "is_edge": self.is_edge,
-            "verdict": self.verdict,
-            "reason": self.reason,
-            "declared_gaps": self.declared_gaps,
-            "elapsed_ms": self.elapsed_ms,
-            "details": self.details,
-        }
 
 
 def _reconcile_catalog_against_reference(
@@ -1109,14 +1085,19 @@ def run_f06_instance(
                 if not reopened.wait_ready(max_wait_s=10.0):
                     defects.append("reopened surface failed to reconnect")
 
-            # 3. Perform drop/reconnect cycles mid-burst
+            # 3. Perform drop/reconnect cycles mid-burst and write all burst_writes files
             drops_done = 0
+            dropped_indices: set[int] = set()
+            written_burst_paths: list[str] = []
             for d in range(case.drop_count):
                 victim_idx = d % len(subs)
+                dropped_indices.add(victim_idx)
                 cursor = subs[victim_idx].last_cursor()
                 subs[victim_idx].close()
                 if d < case.burst_writes:
-                    (root_dir / f"burst_{d:02d}.txt").write_bytes(f"burst payload {d}\n".encode("utf-8"))
+                    rel_burst = f"burst_{d:02d}.txt"
+                    (root_dir / rel_burst).write_bytes(f"burst payload {d}\n".encode("utf-8"))
+                    written_burst_paths.append(rel_burst)
                 reconn = CursorSSESubscriber(
                     client.base_url,
                     client.token,
@@ -1143,6 +1124,10 @@ def run_f06_instance(
                     else:
                         defects.append(f"reconnect failed on drop {d}: status={reconn.http_status}")
                 drops_done += 1
+            for b_idx in range(len(written_burst_paths), case.burst_writes):
+                rel_burst = f"burst_{b_idx:02d}.txt"
+                (root_dir / rel_burst).write_bytes(f"burst payload {b_idx}\n".encode("utf-8"))
+                written_burst_paths.append(rel_burst)
 
             # Final sentinel write — ALL currently connected subscribers must wake!
             final_marker = root_dir / "final_wake.txt"
@@ -1156,6 +1141,10 @@ def run_f06_instance(
                 wakes_per_client.append(len(fs))
                 if not ok_w:
                     defects.append(f"subscriber {idx_s} missed final_wake.txt after reconnects")
+                if idx_s not in dropped_indices:
+                    for rel_burst in written_burst_paths:
+                        if not _has_matching_change(fs, project_id, root_id, rel_burst, allow_resync=True):
+                            defects.append(f"surviving subscriber {idx_s} missed {rel_burst} without explicit resync")
         finally:
             for s in subs:
                 s.close()
@@ -1281,24 +1270,6 @@ def run_family_suite(
     return outcomes
 
 
-def summarize_outcomes(outcomes: list[CaseOutcome]) -> dict[str, object]:
-    by_verdict = Counter(o.verdict for o in outcomes)
-    gap_counts = Counter(g for o in outcomes for g in o.declared_gaps)
-    return {
-        "total": len(outcomes),
-        "generated": sum(1 for o in outcomes if not o.is_edge),
-        "edges": sum(1 for o in outcomes if o.is_edge),
-        "passed": by_verdict["PASS"] + by_verdict["PASS_DECLARED_GAP"],
-        "pass_clean": by_verdict["PASS"],
-        "pass_declared_gap": by_verdict["PASS_DECLARED_GAP"],
-        "defects": by_verdict["DEFECT"],
-        "unknown": by_verdict["UNKNOWN"],
-        "declared_gap_counts": dict(sorted(gap_counts.items())),
-        "defect_cases": [o.to_dict() for o in outcomes if o.verdict == "DEFECT"][:25],
-        "unknown_cases": [o.to_dict() for o in outcomes if o.verdict == "UNKNOWN"][:25],
-    }
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cf05_change_feed")
     parser.add_argument("--families", default="F01,F03,F04,F05,F06", help="Comma-separated CF05 families")
@@ -1312,8 +1283,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rg-bin", default="rg", help="Path to ripgrep 15.2.0")
     parser.add_argument("--max-instances", type=int, default=None, help="Optional cap on generated instances per family")
     args = parser.parse_args(argv)
-
-    families = [f.strip().upper() for f in args.families.split(",") if f.strip()]
+    families = [f.strip().upper() for f in args.families.split(",")]
+    if (
+        not families
+        or any(not f for f in families)
+        or len(set(families)) != len(families)
+        or not all(f in CF05_LEDGER_SIDECAR_COUNTS for f in families)
+    ):
+        parser.error("--families must list distinct CF05 family IDs")
+    if args.max_instances is not None and args.max_instances < 1:
+        parser.error("--max-instances must be >= 1")
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     d1_worktree = Path(args.d1_worktree).resolve()
@@ -1376,7 +1355,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 summary = summarize_outcomes(outcomes)
                 family_summaries[fam] = summary
-                if summary["defects"] or summary["unknown"]:
+                if summary["total"] == 0 or summary["defects"] or summary["unknown"]:
                     any_defect = True
                 fam_file = out_dir / f"{fam.lower()}_results.json"
                 fam_file.write_text(
@@ -1418,28 +1397,35 @@ def main(argv: list[str] | None = None) -> int:
         )
         artifacts["cf05_summary"] = summary_file
 
+        if set(family_summaries) != set(families):
+            any_defect = True
+
+        replay_command = [
+            "python3",
+            "-m",
+            "catalog_feed_search.families.cf05_change_feed",
+            "--families",
+            ",".join(families),
+            "--seed",
+            args.seed,
+            "--binary",
+            args.binary,
+            "--d1-worktree",
+            args.d1_worktree,
+            "--out-dir",
+            ".",
+            "--rg-bin",
+            args.rg_bin,
+        ]
+        if args.max_instances is not None:
+            replay_command.extend(["--max-instances", str(args.max_instances)])
+
         write_evidence_manifest(
             out_dir,
             provenance,
             artifacts,
             extra={"families": family_summaries},
-            replay_command=[
-                "python3",
-                "-m",
-                "catalog_feed_search.families.cf05_change_feed",
-                "--families",
-                ",".join(families),
-                "--seed",
-                args.seed,
-                "--binary",
-                args.binary,
-                "--d1-worktree",
-                args.d1_worktree,
-                "--out-dir",
-                ".",
-                "--rg-bin",
-                args.rg_bin,
-            ],
+            replay_command=replay_command,
             launch_receipt=sidecar.launch_receipt(),
         )
 

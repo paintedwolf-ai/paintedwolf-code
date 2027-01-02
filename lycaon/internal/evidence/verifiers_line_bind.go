@@ -1,25 +1,30 @@
 package evidence
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func effectiveClaimPath(rec Record, claimPath string) string {
-	claimPath = NormalizeLedgerPath(claimPath)
-	if claimPath != "" {
-		return claimPath
+// claimedPath returns the stored key a claim's ledger key names on rec. A claim
+// without a path means the record's primary path. It reports false when rec did
+// not observe the path.
+func claimedPath(rec Record, claimPath string) (string, bool) {
+	if NormalizeLedgerPath(claimPath) == "" {
+		stored := NormalizeLedgerPath(rec.Path)
+		return stored, stored != ""
 	}
-	return NormalizeLedgerPath(rec.Path)
+	return rec.storedPath(claimPath)
 }
 
 func lineContentIndex(rec Record, claimPath string) map[int]string {
-	claimPath = effectiveClaimPath(rec, claimPath)
+	stored, observed := claimedPath(rec, claimPath)
+	primary := observed && NormalizeLedgerPath(rec.Path) == stored
 	idx := map[int]string{}
 	if fact := rec.SourceDelivery; fact != nil {
-		if NormalizeLedgerPath(rec.Path) != claimPath {
+		if !primary && (rec.Path != "" || claimPath != "") {
 			return nil
 		}
 		for i, line := range rec.Body {
@@ -28,8 +33,36 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 		return idx
 	}
 	if rec.SourceTool == toolcontract.ToolSourceHistory {
-		if lines, projected := sourceHistoryLineIndex(rec, claimPath); projected {
+		if lines, projected := sourceHistoryLineIndex(rec, cmp.Or(stored, NormalizeLedgerPath(claimPath))); projected {
 			return lines
+		}
+	}
+	if !rec.Survey && (primary || rec.Path == "" && claimPath == "") && len(rec.LineRanges) == 1 {
+		lr := rec.LineRanges[0]
+		if lr.Start > 0 && lr.End >= lr.Start {
+			var lines []string
+			for _, body := range rec.Body {
+				lines = append(lines, strings.Split(body, "\n")...)
+			}
+			if len(lines) == lr.End-lr.Start+1 {
+				allNumberedInRange := true
+				for i, text := range lines {
+					if strings.TrimSpace(text) == "" {
+						continue
+					}
+					n, _, ok := hostmarker.ParseNumberedLine(text)
+					if !ok || n != lr.Start+i {
+						allNumberedInRange = false
+						break
+					}
+				}
+				if !allNumberedInRange {
+					for i, text := range lines {
+						idx[lr.Start+i] = text
+					}
+					return idx
+				}
+			}
 		}
 	}
 	for _, body := range rec.Body {
@@ -41,8 +74,8 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 			idx[n] = text
 		}
 	}
-	if rec.grepLines != nil && claimPath != "" {
-		if byLine, ok := rec.grepLines[claimPath]; ok {
+	if observed {
+		if byLine, ok := rec.grepLines[stored]; ok {
 			for line, content := range byLine {
 				if line > 0 {
 					idx[line] = content
@@ -115,6 +148,21 @@ func excerptLinesMatchAtAnchor(idx map[int]string, anchor int, exLines []string)
 		}
 	}
 	return true
+}
+
+// ReanchorExcerptInHandle counts positive lines in handle where excerpt matches.
+// It returns (anchor, 1) for a unique match, (0, 0) when absent or invalid, and
+// (0, count) with count >= 2 when excerpt matches on multiple lines.
+func ReanchorExcerptInHandle(ev Ledger, handle, path, excerpt string) (int, int) {
+	rec, ok := ResolveHandle(ev, handle)
+	if !ok || rec.SupersededBy != "" || ev.BodyUnavailable(handle) {
+		return 0, 0
+	}
+	anchors := ExcerptAnchors(rec, path, excerpt)
+	if len(anchors) == 1 {
+		return anchors[0], 1
+	}
+	return 0, len(anchors)
 }
 
 func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool) {

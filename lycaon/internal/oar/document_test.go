@@ -178,7 +178,9 @@ func TestCopyDoesNotAffectTheDecision(t *testing.T) {
 		testutil.FailErr(t, "parse "+what, err)
 		p := NewGuardPipeline(NewRuleSet([]*Rule{r}), l, NewCounterStore())
 		p.EnableAnchor("tool.pre_invoke")
-		res, err := p.EvaluateBlock(context.Background(), "tool.pre_invoke", factsToContext(map[string]any{"tool": "read"}))
+		gc, err := factsToContext(map[string]any{"tool": "read"})
+		testutil.FailErr(t, "factsToContext", err)
+		res, err := p.EvaluateBlock(context.Background(), "tool.pre_invoke", gc)
 		testutil.FailErr(t, "evaluate "+what, err)
 		if res.Decision == nil {
 			t.Fatalf("copy %q produced no decision", what)

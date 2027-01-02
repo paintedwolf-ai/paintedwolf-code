@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 // InspectToolProfileID is the read-only surface for inspect presets.
@@ -66,19 +67,23 @@ func PresetBoundaryFor(preset api.EditorActionPreset) (PresetBoundary, bool) {
 
 // WritePins returns the maximal write pin for a target path under this
 // boundary: the file itself, plus its containing directory for sibling
-// presets. Nil means no writes at all.
+// presets. Nil means no writes at all. Unsupported literal names fail closed
+// with an unmatchable pin rather than dropping the pin.
 func (b PresetBoundary) WritePins(path string) []string {
-	path = strings.TrimSpace(path)
 	if !b.Writes || path == "" {
 		return nil
 	}
-	globs := []string{path}
+	escaped, ok := pathglob.EscapeLiteral(path)
+	if !ok {
+		return []string{""}
+	}
+	globs := []string{escaped}
 	if b.SiblingWrites {
-		dir := ""
-		if i := strings.LastIndex(path, "/"); i >= 0 {
-			dir = path[:i+1]
+		if i := strings.LastIndex(escaped, "/"); i >= 0 {
+			globs = append(globs, escaped[:i+1]+"*")
+		} else {
+			globs = append(globs, "*")
 		}
-		globs = append(globs, dir+"*")
 	}
 	return globs
 }

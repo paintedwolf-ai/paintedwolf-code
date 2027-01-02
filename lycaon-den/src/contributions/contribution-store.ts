@@ -65,7 +65,13 @@ export function initContributionStore(
 ): void {
   clientThunk = thunk;
   reporterThunk = notices ?? null;
-  if (clientThunk()) void ensureContributionFrame();
+  if (clientThunk()) {
+    if (inflight) {
+      rerunQueued = true;
+    } else {
+      void ensureContributionFrame();
+    }
+  }
 }
 
 export function ensureContributionFrame(): Promise<void> {
@@ -105,6 +111,10 @@ async function hydrateOnce(): Promise<void> {
     if (client) {
       try {
         const frame = await client.getContributions();
+        if (clientThunk?.() !== client) {
+          if (clientThunk?.()) rerunQueued = true;
+          return;
+        }
         if (!hasContributionFrameShape(frame)) throw new Error("The contribution frame has an incompatible shape.");
         const ready: ContributionFrameState = { phase: "ready", frame };
         commitFrameState(ready);
@@ -112,12 +122,20 @@ async function hydrateOnce(): Promise<void> {
         notifyChanged(ready);
         return;
       } catch {
+        if (clientThunk?.() !== client) {
+          if (clientThunk?.()) rerunQueued = true;
+          return;
+        }
         /* Retry, then report unavailable. */
       }
     }
     if (attempt >= RETRY_DELAYS_MS.length) break;
     await sleep(RETRY_DELAYS_MS[attempt]!);
     if (rerunQueued) return;
+    if (client && clientThunk?.() !== client) {
+      if (clientThunk?.()) rerunQueued = true;
+      return;
+    }
   }
   if (frameStateSignal().phase === "ready") return;
   const unavailable: ContributionFrameState = {
