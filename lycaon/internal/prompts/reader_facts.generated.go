@@ -201,14 +201,16 @@ var readerFactFamilies = []readerfactspec.Family{
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
 	{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool", States: "Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder."},
 	{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool", States: "Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert."},
-	{Pattern: "delivery_form.{column}", Prefix: "delivery_form", Nested: true, Over: "delivery_columns", Type: "string", States: "Form of the value that the named column of a delivery takes, as the host checks it. Empty for a reader that cannot deliver."},
+	{Pattern: "row_form.{column}", Prefix: "row_form", Nested: true, Over: "row_columns", Type: "string", States: "Form of the value that the named column of a writable row takes, as the host checks it. Empty for a reader that cannot write that relation."},
+	{Pattern: "taught_example.{id}", Prefix: "taught_example", Nested: true, Over: "taught_examples", Type: "string", States: "Declared command or statement taught by prompts for the named example id."},
 }
 
 var reservedReaderFactPrefixes = []string{
 	"profile_",
 	"mints",
 	"receipt_kind",
-	"delivery_form",
+	"row_form",
+	"taught_example",
 	"runner_",
 	"agent_has_skill_",
 	"visual_show_",
@@ -330,5 +332,6 @@ var (
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
 	ReaderFamilyCanRead           = ReaderFamilyKey[bool]{Pattern: "can_read.{table}", Prefix: "can_read", Nested: true, Over: "database_tables", Type: "bool"}
 	ReaderFamilyCanWrite          = ReaderFamilyKey[bool]{Pattern: "can_write.{operation}", Prefix: "can_write", Nested: true, Over: "record_operations", Type: "bool"}
-	ReaderFamilyDeliveryForm      = ReaderFamilyKey[string]{Pattern: "delivery_form.{column}", Prefix: "delivery_form", Nested: true, Over: "delivery_columns", Type: "string"}
+	ReaderFamilyRowForm           = ReaderFamilyKey[string]{Pattern: "row_form.{column}", Prefix: "row_form", Nested: true, Over: "row_columns", Type: "string"}
+	ReaderFamilyTaughtExample     = ReaderFamilyKey[string]{Pattern: "taught_example.{id}", Prefix: "taught_example", Nested: true, Over: "taught_examples", Type: "string"}
 )
