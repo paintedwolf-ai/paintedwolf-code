@@ -33,6 +33,7 @@ func TestEveryWorkflowStepHoldsStatementsForItsRequiredTableChanges(t *testing.T
 	testutil.FailErr(t, "gate feedback catalog", err)
 	wfReg, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflow registry", err)
+	defer holdRecipients()()
 	pairs, err := cachedCoordinatorPairs()
 	testutil.FailErr(t, "coordinator pairs", err)
 	byBinding := boundRecipients(pairs)
