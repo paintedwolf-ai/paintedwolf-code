@@ -43,7 +43,10 @@ func TestAProjectRuleHoldsForEveryChange(t *testing.T) {
 				if cards != 0 {
 					t.Errorf("%d approvals came before the refusal", cards)
 				}
-				if code != "APPROVAL_RULE_DENIED" {
+				// A tool that only writes is not offered under the rule, so the
+				// model cannot call it.
+				_, called := findWitnessResult(t, held)
+				if code != "APPROVAL_RULE_DENIED" && (called || programEntry(call.tool)) {
 					t.Errorf("code = %q for changes %v: %s", code, changes, describePath(t, held, call.pathTemplate))
 				}
 				if programEntry(call.tool) && code != "" {
@@ -70,7 +73,7 @@ func TestAProjectRuleHoldsForEveryDeclaredChange(t *testing.T) {
 	for _, w := range mutatingWitnesses(t, server.URL) {
 		t.Run(w.covers, func(t *testing.T) {
 			host := host
-			if w.covers == "external_exec" || w.covers == "terminal_open" {
+			if w.launches {
 				host = newSandboxedProgramHost(t)
 			}
 			before, after, _, _ := runWitness(t, host, w, refusalMode{rules: none, decide: approveCard}, template)

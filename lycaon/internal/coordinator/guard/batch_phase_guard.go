@@ -4,9 +4,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BatchTurnGuard carries synchronous in-turn host state for batch lifecycle guards.
@@ -20,25 +17,4 @@ func batchPhaseClosed(phase string) bool {
 
 func batchAlreadyClosed(latch BatchTurnGuard, phase string) bool {
 	return latch.SynthesisAcceptedThisTurn || batchPhaseClosed(phase)
-}
-
-// ObserveCoordinatorBatchPhaseTool publishes batch-phase tool facts.
-func ObserveCoordinatorBatchPhaseTool(
-	sess *api.Session,
-	toolName string,
-	implState surface.ImplementSessionState,
-	latch BatchTurnGuard,
-	gc *oar.GuardContext,
-) {
-	if gc == nil || sess == nil || sess.IsWorkerChild() {
-		return
-	}
-	toolName = strings.TrimSpace(strings.ToLower(toolName))
-	if toolName == "" {
-		return
-	}
-	gc.Invocation.Tool = toolName
-	gc.DeriveToolClassFacts()
-	gc.Workflow.BatchPhase = implState.BatchPhase
-	gc.Workflow.BatchClosed = batchAlreadyClosed(latch, implState.BatchPhase)
 }

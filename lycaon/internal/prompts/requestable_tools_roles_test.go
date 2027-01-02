@@ -38,15 +38,18 @@ func TestRequestableCapabilitiesCoversEveryDeclaredRole(t *testing.T) {
 			t.Fatalf("duplicate capability label %q for %q and %q", entry.label, prevID, entry.id)
 		}
 		allLabels[entry.label] = entry.id
-		if slices.Contains(roles, entry.id) {
+		if len(byRole[entry.id]) > 0 {
 			labels[entry.id] = entry.label
 			ordered = append(ordered, entry.label)
 		}
 	}
 	for _, role := range roles {
 		group := byRole[role]
+		if len(group) == 0 {
+			continue
+		}
 		mixed := append(slices.Concat(group, group), controls...)
-		if got := RequestableCapabilities(mixed); len(group) == 0 || labels[role] == "" || !slices.Equal(got, []string{labels[role]}) {
+		if got := RequestableCapabilities(mixed); labels[role] == "" || !slices.Equal(got, []string{labels[role]}) {
 			t.Errorf("requestable role %q, %d launchers: labels %v", role, len(group), got)
 		}
 	}

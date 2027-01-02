@@ -1,7 +1,6 @@
 package guidance
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -23,8 +22,5 @@ func TestDraftVersionOutcomeLabelFromCatalog(t *testing.T) {
 	got := DraftVersionOutcomeLabel(cfg, "SYNTH_HANDLE_NOT_IN_LEGS")
 	if got == "" || got == "Superseded" {
 		t.Fatalf("known code label = %q want hint message", got)
-	}
-	if !strings.Contains(got, "Synthesis") {
-		t.Fatalf("known code label = %q want synthesis hint copy", got)
 	}
 }

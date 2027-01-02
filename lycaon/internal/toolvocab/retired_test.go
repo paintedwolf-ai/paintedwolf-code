@@ -25,7 +25,7 @@ func TestRetiredNamesRefusesProfileReferences(t *testing.T) {
 		var retired *toolcontract.RetiredToolError
 		err := toolvocab.RetiredNames([]sandbox.ToolProfile{profile}, nil, nil)
 		if !errors.As(err, &retired) || retired.Tool != "handoff_health" ||
-			!slices.Equal(retired.Retirement.Successors, []string{"pack_board"}) {
+			!slices.Equal(retired.Retirement.Successors, []string{"command"}) {
 			t.Fatalf("%s: refusal = %v", profile.ID, err)
 		}
 	}

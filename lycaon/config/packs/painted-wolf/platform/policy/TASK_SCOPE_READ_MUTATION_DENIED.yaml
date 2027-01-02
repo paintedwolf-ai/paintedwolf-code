@@ -12,8 +12,8 @@ message: read-scoped worker cannot mutate files
 what: Read-scoped worker **{{ paintedwolf.agent_type }}** cannot call file mutation tools on **{{ paintedwolf.path }}**.
 cause: This round was dispatched with read scope; changes belong in a write-scoped round.
 why: Product edits on read-scoped workers would mutate the primary tree and bypass merge coordination.
-fix: Stop the change and return your findings or the scope blocker through the offered leg completion surface. The coordinator decides whether a write-scoped round is needed.
-instead: Preserve read scope and report the required write work
+fix: Leave the file as it is, and name the change that is needed in your result. The coordinator decides whether a worker that may write makes it.
+instead: Report the change instead of making it
 x-paintedwolf-scenarios:
   - id: default
     vars:

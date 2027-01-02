@@ -229,6 +229,9 @@ type refusalWitness struct {
 	args   map[string]any
 	// setup runs first, allowed, so the witness has something to act on.
 	setup []llm.MockToolCall
+	// launches says that a program of the machine makes the change, which only
+	// the sandbox can hold.
+	launches bool
 }
 
 func (w refusalWitness) rule(effect string) string {
@@ -372,13 +375,13 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 		command("sed -i", "sed -i s/first/FIRST/ notes.txt"),
 		command("yq -i", "yq -i '.a = 2' a.json"),
 		command("find -delete", "find . -name notes.txt -delete"),
-		command("external exec", "go mod init example.com/witness"),
+		{covers: "external exec", tool: "command", launches: true, args: map[string]any{"command": "go mod init example.com/witness"}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "notes.txt"},
 			setup: []llm.MockToolCall{
 				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "sed -i s/second/SECOND/ notes.txt"}},
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
-		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
+		{covers: "terminal_open", tool: "terminal_open", launches: true, args: map[string]any{"command": "go mod init example.com/terminal"}},
 	}
 }
 

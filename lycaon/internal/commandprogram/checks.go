@@ -1,7 +1,6 @@
 package commandprogram
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -27,9 +26,11 @@ type Check struct {
 	Objective string
 	// Execution is an earlier execution to judge in place of a run.
 	Execution, InspectionNote string
-	// Piped checks judge the pipeline stages before them, which upstream spans.
-	Piped    bool
-	upstream toolcontract.SourceSpan
+	// Piped checks judge the pipeline stages before them, which hold the
+	// statements in judged and end with the stage last.
+	Piped  bool
+	last   commandsurface.NodeID
+	judged map[commandsurface.NodeID]bool
 	// quoted reports a place inside backquotes, where the source may spell the
 	// checked commands with further backslashes.
 	quoted bool
@@ -76,6 +77,8 @@ type Checks struct {
 	list []*Check
 	mu   sync.Mutex
 	runs []*CheckRun
+	// bookkept are the checks with a run that judged only record changes.
+	bookkept []*Check
 }
 
 // SourceReading is the host's reading of the source around one check.
@@ -165,7 +168,7 @@ func (c *Checks) judged(unit string, stages []commandsurface.Statement) int {
 	}
 	for i, last := range stages[:len(stages)-1] {
 		if slices.ContainsFunc(c.list, func(check *Check) bool {
-			return check.Piped && check.upstream == joinSpans(stages[0].Span, last.Span)
+			return check.Piped && check.last == last.ID
 		}) {
 			return i + 1
 		}
@@ -173,10 +176,9 @@ func (c *Checks) judged(unit string, stages []commandsurface.Statement) int {
 	return 0
 }
 
-// judges reports that a piped check of the submitted source judges what stands
-// at span.
-func (c *Checks) judges(span toolcontract.SourceSpan) bool {
-	return slices.ContainsFunc(c.All(), func(check *Check) bool { return check.Piped && spanHolds(check.upstream, span) })
+// judges reports that a piped check of the submitted source judges a statement.
+func (c *Checks) judges(statement commandsurface.NodeID) bool {
+	return slices.ContainsFunc(c.All(), func(check *Check) bool { return check.judged[statement] })
 }
 
 func (c *Checks) read(ctx context.Context) SourceReading {
@@ -213,10 +215,28 @@ func (c *Checks) begin(run CheckRun) *CheckRun {
 	return &run
 }
 
-func (c *Checks) settle(run *CheckRun, status int, stopped bool) {
+// settle ends a run. One whose commands all finished and only changed the
+// session's own records checked nothing, so it does not count.
+func (c *Checks) settle(run *CheckRun, status int, stopped, bookkeeping bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	run.Status, run.stopped, run.settled = status, stopped, true
-	c.mu.Unlock()
+	if bookkeeping && !stopped {
+		c.runs = slices.DeleteFunc(c.runs, func(counted *CheckRun) bool { return counted == run })
+		c.bookkept = append(c.bookkept, run.Check)
+	}
+}
+
+// OnlyBookkeeping reports that every check ran and none of them checked
+// anything but changes of the session's own records.
+func (c *Checks) OnlyBookkeeping() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.bookkept) > 0 && len(c.runs) == 0 &&
+		!slices.ContainsFunc(c.list, func(check *Check) bool { return check.Runs() && !slices.Contains(c.bookkept, check) })
 }
 
 // Ran lists the checks' runs that count, in the order they began.
@@ -286,19 +306,46 @@ const submittedUnit = "submitted"
 // reads: the stages before it, or nothing. A function's body reads whatever
 // its caller pipes in, which the source does not state.
 type checkPlace struct {
-	span     toolcontract.SourceSpan
-	upstream toolcontract.SourceSpan
-	quoted   bool
+	statements []commandsurface.Statement
+	before     []commandsurface.Statement
+	quoted     bool
 }
 
-func spanHolds(outer, inner toolcontract.SourceSpan) bool {
-	return outer.StartByte <= inner.StartByte && inner.EndByte <= outer.EndByte
+// statementsIn names the statements at any depth of list.
+func statementsIn(list []commandsurface.Statement) map[commandsurface.NodeID]bool {
+	out := make(map[commandsurface.NodeID]bool)
+	commandsurface.WalkPlan(list, commandsurface.PlanVisitor{Statement: func(s commandsurface.Statement) { out[s.ID] = true }})
+	return out
+}
+
+// sourceOf is the source text of consecutive pipeline stages, with the
+// here-document texts that stand on later lines.
+func sourceOf(source string, stages []commandsurface.Statement) string {
+	head := stages[0].Head
+	head.EndByte = stages[len(stages)-1].Head.EndByte
+	texts := []toolcontract.SourceSpan{head}
+	for _, stage := range stages {
+		for _, document := range stage.Documents {
+			if document.StartByte >= head.EndByte {
+				texts = append(texts, document)
+			}
+		}
+	}
+	out := make([]string, len(texts))
+	for i, text := range texts {
+		if text.StartByte < 0 || text.StartByte > text.EndByte || text.EndByte > len(source) {
+			return ""
+		}
+		out[i] = source[text.StartByte:text.EndByte]
+	}
+	return strings.Join(out, "\n")
 }
 
 // ReadChecks finds the verify commands of a submitted program and refuses the
 // forms that cannot state what they check. It returns nil when there are none.
 func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, error) {
 	var places []checkPlace
+	joined := make(map[commandsurface.NodeID]bool)
 	var found []commandsurface.Statement
 	var refusal *commandsurface.SyntaxDiagnostic
 	refuse := func(span toolcontract.SourceSpan, expected string) {
@@ -310,15 +357,15 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		Statement: func(s commandsurface.Statement) {
 			switch c := s.Command.(type) {
 			case commandsurface.BinaryCommand:
-				if c.Operator != "|" {
+				if c.Operator != "|" || joined[s.ID] {
 					return
 				}
-				stages := pipelineStages(c)
-				for i, stage := range stages[1:] {
-					places = append(places, checkPlace{span: stage.Span, upstream: joinSpans(stages[0].Span, stages[i].Span)})
+				stages := pipelineStages(c, func(pipe commandsurface.Statement) { joined[pipe.ID] = true })
+				for i := range stages[1:] {
+					places = append(places, checkPlace{statements: stages[i+1 : i+2], before: stages[:i+1]})
 				}
 			case commandsurface.FunctionDeclaration:
-				places = append(places, checkPlace{span: c.Span})
+				places = append(places, checkPlace{statements: []commandsurface.Statement{c.Body}})
 			case commandsurface.SimpleCommand:
 				if checkStatement(c) {
 					found = append(found, s)
@@ -327,7 +374,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		},
 		Part: func(node commandsurface.WordNode, _ commandsurface.Place) {
 			if part, ok := node.(commandsurface.SubstitutionPart); ok {
-				places = append(places, checkPlace{span: part.Span, quoted: part.Backquotes})
+				places = append(places, checkPlace{statements: part.Statements, quoted: part.Backquotes})
 			}
 		},
 	})
@@ -335,6 +382,18 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		return nil, diagnosticError(refusal)
 	}
 	checks := &Checks{}
+	// A walk comes to a place before the places inside it, so the last place
+	// that holds a verify is the innermost.
+	innermost := make(map[commandsurface.NodeID]*checkPlace)
+	quoted := make(map[commandsurface.NodeID]bool)
+	for i, place := range places {
+		held := statementsIn(place.statements)
+		for _, s := range found {
+			if held[s.ID] {
+				innermost[s.ID], quoted[s.ID] = &places[i], quoted[s.ID] || place.quoted
+			}
+		}
+	}
 	for _, s := range found {
 		check, err := readCheck(s)
 		if err != nil {
@@ -343,19 +402,15 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		if check == nil {
 			continue
 		}
-		for _, place := range places {
-			check.quoted = check.quoted || place.quoted && spanHolds(place.span, s.Span)
-		}
-		if place := innermost(places, s.Span); place != nil && place.upstream != (toolcontract.SourceSpan{}) {
+		check.quoted = quoted[s.ID]
+		if place := innermost[s.ID]; place != nil && len(place.before) > 0 {
 			// Every part of a trap's text that needs unquoting has the same span.
-			if place.upstream == place.span {
+			if place.before[0].Head == place.statements[0].Head {
 				refuse(s.Span, "COMMAND | verify in a trap in plain single quotes")
 			}
-			check.Piped, check.upstream = true, place.upstream
-			if up := place.upstream; up.StartByte >= 0 && up.StartByte <= up.EndByte && up.EndByte <= len(source) {
-				check.Text = source[up.StartByte:up.EndByte]
-			}
-			if slices.ContainsFunc(found, func(other commandsurface.Statement) bool { return spanHolds(place.upstream, other.Span) }) {
+			check.Piped, check.last, check.judged = true, place.before[len(place.before)-1].ID, statementsIn(place.before)
+			check.Text = sourceOf(source, place.before)
+			if slices.ContainsFunc(found, func(other commandsurface.Statement) bool { return check.judged[other.ID] }) {
 				refuse(s.Span, "one verify in a pipeline")
 			}
 			if check.Execution != "" {
@@ -380,22 +435,6 @@ func diagnosticError(refusal *commandsurface.SyntaxDiagnostic) error {
 		return nil
 	}
 	return refusal
-}
-
-func joinSpans(first, last toolcontract.SourceSpan) toolcontract.SourceSpan {
-	first.EndByte = last.EndByte
-	return first
-}
-
-func innermost(places []checkPlace, span toolcontract.SourceSpan) *checkPlace {
-	holding := slices.DeleteFunc(slices.Clone(places), func(p checkPlace) bool { return !spanHolds(p.span, span) })
-	if len(holding) == 0 {
-		return nil
-	}
-	place := slices.MinFunc(holding, func(a, b checkPlace) int {
-		return cmp.Compare(a.span.EndByte-a.span.StartByte, b.span.EndByte-b.span.StartByte)
-	})
-	return &place
 }
 
 func checkStatement(c commandsurface.SimpleCommand) bool {

@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,6 +37,33 @@ func (c *checkScope) failure() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.failed
+}
+
+// judgedWork notes what the commands a check judges were for, in every check
+// around them.
+type judgedWork struct {
+	parent            *judgedWork
+	mu                sync.Mutex
+	bookkeeping, more bool
+}
+
+func (w *judgedWork) note(bookkeeping bool) {
+	for ; w != nil; w = w.parent {
+		w.mu.Lock()
+		w.bookkeeping, w.more = w.bookkeeping || bookkeeping, w.more || !bookkeeping
+		w.mu.Unlock()
+	}
+}
+
+// onlyBookkeeping reports that the commands did nothing but change the
+// session's own records.
+func (w *judgedWork) onlyBookkeeping() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.bookkeeping && !w.more
 }
 
 // noteFailure records a failed statement for the checks around it. A producer
@@ -68,6 +96,8 @@ type upstreamStages struct {
 	directory      string
 	moved, altered bool
 	reading        SourceReading
+	// work is what the judged stages did.
+	work *judgedWork
 }
 
 // started compares where this frame's next command starts with the state the
@@ -102,34 +132,86 @@ func (u *upstreamStages) settle(ctx context.Context) (status int, stopped bool, 
 	return status, stageErr != nil || settleErr != nil || !out.Complete, nil //nolint:nilerr // The check is told that its input stopped.
 }
 
-// lastingWriter keeps accepting output after its reader stops, so a later
-// stage that needs no more input cannot end or change a check.
-type lastingWriter struct {
+// checkOutput passes a check's output on. It keeps accepting output after its
+// reader stops, so a later stage that needs no more input cannot end or change
+// a check.
+type checkOutput struct {
 	mu     sync.Mutex
 	w      io.Writer
+	second io.Writer
 	closed bool
+	// next is where the next output starts.
+	next int64
 }
 
-func (l *lastingWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return len(p), nil
+func (o *checkOutput) Write(p []byte) (int, error) {
+	_, _, err := o.pass(p)
+	if err != nil {
+		return 0, err
 	}
-	n, err := l.w.Write(p)
-	if errors.Is(err, ErrConsumerClosed) {
-		l.closed = true
-		return len(p), nil
-	}
-	return n, err
+	return len(p), nil
 }
 
-func (r *CheckRun) output(w io.Writer) io.Writer {
-	lasting := &lastingWriter{w: w}
-	if r.Output == nil {
-		return lasting
+// pass reports how many bytes the reader took and where they start in its
+// stream. Output that it no longer takes is counted on from there.
+func (o *checkOutput) pass(p []byte) (taken int, start int64, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	start = o.next
+	if !o.closed {
+		if located, ok := o.w.(LocatedWriter); ok {
+			taken, start, err = located.WriteLocated(p)
+		} else {
+			taken, err = o.w.Write(p)
+		}
+		if errors.Is(err, ErrConsumerClosed) {
+			o.closed, err = true, nil
+		}
+		if err != nil {
+			return taken, start, err
+		}
 	}
-	return io.MultiWriter(lasting, r.Output)
+	o.next = start + int64(len(p))
+	if o.second != nil {
+		_, err = o.second.Write(p)
+	}
+	return taken, start, err
+}
+
+func (r *CheckRun) output(w io.Writer) *checkOutput {
+	return &checkOutput{w: w, second: r.Output}
+}
+
+// writer is the output for commands that write to it themselves. It keeps the
+// source lines they record when its reader does.
+func (o *checkOutput) writer(ctx context.Context, memory *toolcontract.ProgramMemory) io.Writer {
+	if lines, ok := o.w.(SourceMappingRecorder); ok {
+		return locatedCheckOutput{checkOutput: o, lines: lines, ctx: ctx, memory: memory}
+	}
+	return o
+}
+
+type locatedCheckOutput struct {
+	*checkOutput
+	lines  SourceMappingRecorder
+	ctx    context.Context
+	memory *toolcontract.ProgramMemory
+}
+
+func (o locatedCheckOutput) WriteLocated(p []byte) (int, int64, error) {
+	taken, start, err := o.pass(p)
+	if err != nil {
+		return taken, start, err
+	}
+	return len(p), start, nil
+}
+
+func (o locatedCheckOutput) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
+	return o.lines.RecordSourceMapping(mapping)
+}
+
+func (o locatedCheckOutput) MappingAdmission() (context.Context, *toolcontract.ProgramMemory) {
+	return o.ctx, o.memory
 }
 
 // verifyCommand runs one verify command on behalf of a frame.
@@ -175,17 +257,22 @@ func (v verifyCommand) execute(ctx context.Context) error {
 	judged := checks.begin(v.started(ctx, run))
 	var status int
 	var stopped bool
+	var work *judgedWork
 	if check.Piped {
 		status, stopped, err = v.judgeUpstream(ctx, judged)
+		if f.upstream != nil {
+			work = f.upstream.work
+		}
 	} else {
-		status, stopped, err = v.runText(ctx, run, judged)
+		work = &judgedWork{parent: f.work}
+		status, stopped, err = v.runText(ctx, run, judged, work)
 		endReading(ctx, judged.Reading)
 	}
 	stopped = stopped || err != nil
 	if stopped && status == 0 {
 		status = 1
 	}
-	checks.settle(judged, status, stopped)
+	checks.settle(judged, status, stopped, work.onlyBookkeeping())
 	result := ordinaryResult(status)
 	if stop, ok := f.state.latch.Stop(); ok {
 		result = stop.Result
@@ -237,13 +324,20 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 		return 2, true, errors.New("a piped check has no pipeline to judge")
 	}
 	output := judged.output(f.io.streams.Output)
+	shown, _ := f.io.streams.Output.(SourceMappingRecorder)
+	lines := NewInputProjection(ctx, f.io.streams.Input, f.e.ports.Memory)
+	defer lines.Close()
+	var read int64
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := readContext(ctx, f.io.streams.Input, buffer)
 		if n > 0 {
-			if _, writeErr := output.Write(buffer[:n]); writeErr != nil {
+			taken, start, writeErr := output.pass(buffer[:n])
+			if writeErr != nil {
 				return 1, true, writeErr
 			}
+			lines.Copied(read, start, int64(taken))
+			read += int64(n)
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -263,13 +357,13 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 	defer unblock()
 	status, stopped, err := f.upstream.settle(ctx)
 	endReading(ctx, f.upstream.reading)
-	return status, stopped, err
+	return status, stopped, errors.Join(err, lines.Record(shown))
 }
 
 // runText runs the check's own command text as a program of its own: from
 // the program's starting folder and variables, with this statement's prefix
 // assignments and output.
-func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *CheckRun) (status int, stopped bool, err error) {
+func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *CheckRun, work *judgedWork) (status int, stopped bool, err error) {
 	f, s := v.frame, v.statement
 	f.e.pristineMu.Lock()
 	g, release, err := f.e.pristine.isolate(ctx, f.state.latch)
@@ -289,10 +383,10 @@ func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *Check
 	}
 	g.wait, g.starts, g.start, g.times, g.functions = f.wait, f.starts, f.start, f.times, f.functions
 	g.sources, g.parent, g.check = f.sources, run.inv, scope
-	g.judged = true
+	g.judged, g.work = true, work
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
-	g.io.setWriter(1, judged.output(f.io.streams.Output))
+	g.io.setWriter(1, judged.output(f.io.streams.Output).writer(ctx, f.e.ports.Memory))
 	ctx = judgedContext(ctx, judged.Reading)
 	_, err = g.sourceText(ctx, run, s, checkUnit(judged.Check.Text), judged.Check.Text, CheckCommand)
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {

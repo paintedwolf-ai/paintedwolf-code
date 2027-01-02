@@ -94,17 +94,21 @@ func TestAMalformedVerdictRowNamesItsFaultAndIsNoRound(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		verdict map[string]any
+		cited   []any
 		reason  string
 	}{
-		{"unknown decision", map[string]any{"verdict": "SHIP_IT"}, ""},
+		{"unknown decision", map[string]any{"verdict": "SHIP_IT"}, nil, ""},
 		{"misplaced citations", map[string]any{
 			"verdict": "APPROVED", "bullets": "looks good",
 			"cited_evidence": []any{map[string]any{"handle": "reviewer:read#1"}},
-		}, "cited_evidence"},
+		}, nil, "cited_evidence"},
+		{"a line without its file", map[string]any{"verdict": "APPROVED", "bullets": "looks good"}, []any{
+			map[string]any{"path": "src/a.go", "line": 3}, map[string]any{"line": 7},
+		}, "cited_evidence[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, run, rows := planReview(t)
-			_, err := rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, map[string]any{"verdict": tc.verdict})
+			_, err := rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, map[string]any{"verdict": tc.verdict, "cited_evidence": tc.cited})
 			reject := workflowrowstest.RequireRefusal(t, err, policycode.SubmitVerdictInvalid)
 			expected, _ := reject.Data["expected_call"].(string)
 			reason, _ := reject.Data["reason"].(string)

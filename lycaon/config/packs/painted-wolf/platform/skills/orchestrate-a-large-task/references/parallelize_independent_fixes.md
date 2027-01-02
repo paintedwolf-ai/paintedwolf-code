@@ -2,8 +2,6 @@
 
 **Entry check:** you have a list of concrete items, each with its own evidence, and fixing one does not change the diagnosis of another. If the items likely share one root cause, fix that first — a wave of workers all patching the same bug produces conflicting overlays.
 
-The dispatch steps below are coordinator-only: a worker applies the matching fix guidance within its own assignment and reports dispatch needs to the parent.
-
 ## Workflow
 
 1. Normalize the input into an item table before counting workers. One row per item, each row carrying the evidence that proves it exists:
@@ -17,7 +15,7 @@ The dispatch steps below are coordinator-only: a worker applies the matching fix
 2. Group by root cause first. Items sharing a suspected cause go to one worker, as in rows 1–2 above — splitting them races two workers to write the same fix.
 3. Assign every item to exactly one worker, and give each worker non-overlapping paths. Assign a shared helper to one worker, or to a foundational worker that runs first and lands before the rest start.
 4. Pick each worker's `agent_type` from the spawn roster in your prompt, matching the roster entry's capability to the worker's effect.
-5. {% if can_write.workers_insert %}Put item ids and evidence into the brief's `known_facts`, boundaries into `constraints`, and completion checks into `done_when`.{% else %}Report item ids, evidence, boundaries, and completion checks for each item to the parent.{% endif %} Recommend a focused skill when one fits — `design-and-debug-tests`, `triage-security-findings`, or the applicable migration procedure.
+5. Put item ids and evidence into the brief's `known_facts`, boundaries into `constraints`, and completion checks into `done_when`. Recommend a focused skill when one fits — `design-and-debug-tests`, `triage-security-findings`, or the applicable migration procedure.
 6. Require every worker to account for each assigned item as fixed, invalid, duplicate, blocked, or still failing. A green command without per-item accounting is an incomplete result, not a pass.
 7. Wait for all workers, integrate complete overlays deliberately, and send only the specific items a partial worker left unresolved back to that worker{% if can_write.instructions_insert %} with an instruction{% endif %}.
 8. Run one combined verification after integration. Isolated workers cannot observe shared-state and ordering failures, so this run is the only evidence that the fixes compose.

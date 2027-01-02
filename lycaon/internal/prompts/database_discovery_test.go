@@ -90,9 +90,11 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 					return n
 				}
 				row, notice := count(bound)-count(plain), count(boundNotice)-count(plainNotice)
-				t.Logf("mode=%s codec=%s label_bytes=%d row=%d bytes=%d notice=%d", mode, codec, len(label), row, len(bound)-len(plain), notice)
-				if row <= 0 || row > 192 || notice <= 0 || notice > 192 {
-					t.Fatalf("database row has %d tokens and notice %d", row, notice)
+				// The folder's own name is as long as the person made it.
+				name := count(operand)
+				t.Logf("mode=%s codec=%s label_bytes=%d row=%d bytes=%d notice=%d name=%d", mode, codec, len(label), row, len(bound)-len(plain), notice, name)
+				if row <= name || row > name+96 || notice <= name || notice > name+96 {
+					t.Fatalf("database row has %d tokens and notice %d for a name of %d", row, notice, name)
 				}
 			}
 		}

@@ -787,7 +787,7 @@ func TestSkillAdmissionFollowsRecordChanges(t *testing.T) {
 		for _, database := range []string{"", `"$db/records.db"`} {
 			for _, bound := range [][]string{nil, services} {
 				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:        []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records}},
+					Profiles:        []sandbox.ToolProfile{{ID: "worker", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), Records: records, RecordWriteOperations: recordrelations.WriteOperations()}},
 					RootCount:       1,
 					RecordsDatabase: database,
 					RecordServices:  bound,
