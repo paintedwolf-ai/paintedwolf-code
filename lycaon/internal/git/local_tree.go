@@ -159,14 +159,14 @@ func (t *LocalTree) Blob(id string) ([]byte, error) {
 
 // Walk visits regular files only and opens none of them.
 // Symlinks and submodules are never followed. The traversal is iterative,
-// bounded independently of a user's file selection or tree depth.
-func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(name, blob string) error) error {
+// bounded independently of a user's file selection or tree depth. A folder
+// object that cannot be read goes to missing and the rest of the tree is visited.
+func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(name, blob string) error, missing func(string)) error {
 	type dir struct {
 		path string
 		oid  plumbing.Hash
 	}
 	stack := []dir{{oid: t.tree}}
-	oversized := false
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -175,7 +175,13 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 		stack = stack[:len(stack)-1]
 		tree, err := t.object(current.oid, plumbing.TreeObject)
 		if err != nil {
-			return err
+			if current.path == "" {
+				return err
+			}
+			if missing != nil {
+				missing(current.path)
+			}
+			continue
 		}
 		for len(tree) > 0 {
 			if err := ctx.Err(); err != nil {
@@ -224,9 +230,6 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if oversized {
-		return ErrBlobTooLarge
 	}
 	return nil
 }

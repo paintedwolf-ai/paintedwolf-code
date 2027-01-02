@@ -164,7 +164,7 @@ func readSchemaObjects(ctx context.Context, c *sql.Conn, policy admit.Policy) (m
 		if err := rows.Scan(&o.Type, &o.Name, &o.TblName, &o.SQL); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) {
+		if policy.ReservedIn("main", o.Name) || policy.ReservedIn("main", o.TblName) {
 			continue
 		}
 		out[o.Type+"\x00"+schema.Fold(o.Name)] = o

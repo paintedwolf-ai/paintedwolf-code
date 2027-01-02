@@ -5,14 +5,15 @@ package sessioncontracts
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"

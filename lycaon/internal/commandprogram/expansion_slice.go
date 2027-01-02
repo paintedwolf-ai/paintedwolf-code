@@ -73,15 +73,6 @@ func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
 	return nil, false
 }
 
-func scopeArrayElementKeys(scope ExpansionScope, name string) []int64 {
-	if indexed, ok := scope.(interface {
-		VariableElementKeys(string) []int64
-	}); ok {
-		return indexed.VariableElementKeys(name)
-	}
-	return nil
-}
-
 func (r *expansionRun) elementJoiner(subscript string) string {
 	if subscript != "*" {
 		return " "

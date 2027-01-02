@@ -17,10 +17,11 @@ var storedRelations = []string{"calls", "unresolved_calls", "call_candidates", "
 // storedAnswer is the last answer from stored facts. Its rows are charged to
 // the source until another question replaces them.
 type storedAnswer struct {
-	tables string
-	asked  relation.Question
-	rows   rows
-	within string
+	tables   string
+	asked    relation.Question
+	rows     rows
+	within   string
+	defSpans map[string]relation.DefinitionSpan
 }
 
 var _ relation.QuestionSource = (*Source)(nil)
@@ -101,6 +102,7 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		return nil
 	})
 	s.answer.within = stored.narrower
+	s.answer.defSpans = stored.defSpans
 	if errors.Is(err, ErrLimit) {
 		return s.tooLarge()
 	}

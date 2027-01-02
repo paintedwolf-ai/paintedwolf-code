@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -32,10 +33,13 @@ type ProgramSurface struct {
 	heldByStep toolcontract.CommandEffects
 	// heldByAskMode are the effects that the profile, posture, and step leave
 	// and Ask mode withholds.
-	heldByAskMode toolcontract.CommandEffects
-	profile       string
-	surfaceID     string
-	table         *frozenProgramTable
+	heldByAskMode      toolcontract.CommandEffects
+	askMode            bool
+	profile            string
+	surfaceID          string
+	workflowPhase      string
+	laterPhaseSurfaces []string
+	table              *frozenProgramTable
 }
 
 // admitEffects reports whether effects may happen on this surface, and the code
@@ -63,6 +67,7 @@ func (s ProgramSurface) ReadOnly() ProgramSurface {
 	restricted := s.allowed.RestrictClasses(read)
 	s.heldByAskMode |= s.allowed &^ restricted
 	s.allowed = restricted
+	s.askMode = true
 	return s
 }
 
@@ -171,7 +176,14 @@ func (e *Metadata) freezeEffects(ctx context.Context, filter platform.ToolFilter
 	if err != nil {
 		return ctx, ProgramSurface{}, err
 	}
-	surface := ProgramSurface{allowed: allowed, heldByStep: heldByStep, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID)}
+	surface := ProgramSurface{
+		allowed:            allowed,
+		heldByStep:         heldByStep,
+		profile:            filter.ProfileID,
+		surfaceID:          strings.TrimSpace(filter.SurfaceID),
+		workflowPhase:      strings.TrimSpace(filter.WorkflowPhase),
+		laterPhaseSurfaces: slices.Clone(filter.LaterPhaseSurfaces),
+	}
 	if source, ok := e.policy.(interface {
 		EffectsHeldByPosture(context.Context, string) toolcontract.CommandEffects
 	}); ok {
@@ -182,6 +194,7 @@ func (e *Metadata) freezeEffects(ctx context.Context, filter platform.ToolFilter
 	}); ok {
 		rawAsk := source.EffectsHeldByAskMode(frozen, filter.ProfileID)
 		if rawAsk != 0 {
+			surface.askMode = true
 			beforeAsk := allowed | heldByStep | rawAsk
 			stepAllowed, stepErr := surfacecatalog.RestrictCommandEffects(beforeAsk, filter.SurfaceID)
 			if stepErr == nil {
@@ -205,9 +218,17 @@ func (e *Metadata) admitTerminalProgram(ctx context.Context, tool, profileID str
 	if !toolcontract.IsClass(tool, toolcontract.ClassTerminalProgram) {
 		return nil, nil
 	}
-	_, surface, err := e.freezeEffects(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: tc.Turn.TurnSurfaceID})
+	_, surface, err := e.freezeEffects(ctx, platform.ToolFilter{
+		ProfileID:          profileID,
+		SurfaceID:          tc.Turn.TurnSurfaceID,
+		WorkflowPhase:      tc.Turn.WorkflowPhase,
+		LaterPhaseSurfaces: tc.Turn.LaterPhaseSurfaces,
+	})
 	if err != nil {
 		return nil, err
+	}
+	if tc.Source.AskMode {
+		surface = surface.ReadOnly()
 	}
 	effects, err := toolcontract.ExternalLaunchEffects()
 	if err != nil {
@@ -248,35 +269,41 @@ func (s ProgramSurface) causeForClass(class toolcontract.CommandEffectClass) too
 }
 
 func (s ProgramSurface) laterStepAllows(denied toolcontract.CommandEffects) bool {
-	if s.surfaceID == "" || denied == 0 {
+	if len(s.laterPhaseSurfaces) == 0 || denied == 0 {
+		return false
+	}
+	if s.heldByPosture&denied != 0 || s.heldByAskMode&denied != 0 {
+		return false
+	}
+	available := s.allowed | s.heldByStep
+	if s.askMode {
+		ro, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		if err != nil {
+			return false
+		}
+		available = available.RestrictClasses(ro)
+	}
+	if !available.Allows(denied) {
 		return false
 	}
 	cat, err := surfacecatalog.Load()
 	if err != nil {
 		return false
 	}
-	cur, err := cat.Surface(s.surfaceID)
-	if err != nil || cur.Exit == surfacecatalog.ExitReport || cur.Exit == surfacecatalog.ExitVerdict {
-		return false
-	}
-	prefix, _, hasPrefix := strings.Cut(s.surfaceID, "_")
-	if !hasPrefix || prefix == "" {
-		return false
-	}
-	prefix += "_"
-	for _, id := range cat.SurfaceIDs() {
-		if id == s.surfaceID || !strings.HasPrefix(id, prefix) {
+	for _, id := range s.laterPhaseSurfaces {
+		id = strings.TrimSpace(id)
+		if id == "" || id == s.surfaceID {
 			continue
 		}
 		row, rowErr := cat.Surface(id)
 		if rowErr != nil {
 			continue
 		}
-		if row.RequiresAgent && s.heldByAskMode != 0 {
+		if row.RequiresAgent && s.askMode {
 			continue
 		}
-		rowEffects, effErr := toolcontract.NewCommandEffects(row.CommandEffects...)
-		if effErr == nil && rowEffects.Allows(denied) {
+		laterAllowed, err := surfacecatalog.RestrictCommandEffects(available, id)
+		if err == nil && laterAllowed.Allows(denied) {
 			return true
 		}
 	}
@@ -294,6 +321,9 @@ func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract
 	data["class"] = strings.Join(names, ", ")
 	if s.surfaceID != "" {
 		data["surface"] = s.surfaceID
+	}
+	if s.workflowPhase != "" {
+		data["phase"] = s.workflowPhase
 	}
 	if allowedClasses := s.allowed.Classes(); len(allowedClasses) > 0 {
 		allowedNames := make([]string, len(allowedClasses))

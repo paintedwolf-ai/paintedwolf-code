@@ -31,7 +31,7 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	}
 	// Another epoch has no rows here.
 	if epoch := stringFilter(req, "epoch"); epoch != "" && epoch != view {
-		return nil, nil, nil
+		return nil, withheld, nil
 	}
 	if !ok || len(shown) == 0 {
 		return nil, withheld, nil

@@ -46,15 +46,22 @@ func known(name string) string {
 	return name
 }
 
-// Resolve names the local zone even on a host without a zone database name.
-// Explicit zone names still need validation by time.LoadLocation.
+// Resolve returns the zone name to load with time.LoadLocation.
+// When the host has a zone file without a database name (for example a copied
+// /etc/localtime), it returns "Local" so Go keeps the host's real local time
+// instead of shifting to UTC. Explicit zone names still need validation by
+// time.LoadLocation.
 func Resolve(requested string) string {
+	return resolveWith(requested, Name)
+}
+
+func resolveWith(requested string, hostName func() string) string {
 	name := strings.TrimSpace(requested)
 	if name != "" && !strings.EqualFold(name, "Local") {
 		return name
 	}
-	if local := Name(); local != "" {
+	if local := hostName(); local != "" {
 		return local
 	}
-	return "UTC"
+	return "Local"
 }

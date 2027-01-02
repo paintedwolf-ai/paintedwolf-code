@@ -30,6 +30,9 @@ type Snapshot struct {
 	// returned release callback is invoked. Nil when the snapshot is already
 	// owned for the lifetime of the source.
 	Retain func() func()
+	// DefinitionSpans maps definition IDs to their source byte ranges for lazy
+	// definitions.body projection.
+	DefinitionSpans map[string]DefinitionSpan
 }
 
 // SchemaVersion identifies the shared graph and SQL contract.
@@ -70,7 +73,7 @@ type LimitedSource interface {
 // PathLocal returns true when row identity, values and coverage depend only
 // on the selected file and its pinned generation.
 func PathLocal(table string) bool {
-	return table == "nodes" || table == "files" || table == "definitions"
+	return table == "nodes" || table == "files" || table == "definitions" || table == "lines"
 }
 
 // PathSource may answer a proven literal equality on a root-relative path.
@@ -86,7 +89,7 @@ type PathSource interface {
 // produced the row, so a path prefix selects whole files.
 func PrefixLocal(table string) bool {
 	switch table {
-	case "nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "coverage", "diagnostics":
+	case "nodes", "definitions", "lines", "refs", "imports", "calls", "unresolved_calls", "coverage", "diagnostics":
 		return true
 	}
 	return false

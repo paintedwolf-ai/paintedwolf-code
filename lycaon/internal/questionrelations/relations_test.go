@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -381,12 +382,15 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 			Topology: recordrelations.Topology{SessionID: "coord-1"},
 		},
 	}
-	sessEvs, _, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{})
+	sessEvs, sessWithheld, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{})
 	if err != nil {
 		testutil.FailErr(t, "read session-only events", err)
 	}
 	if len(sessEvs) != 2 || sessEvs[0].Seq != 1 || sessEvs[1].Seq != 2 {
 		t.Fatalf("session-only events = %+v, want gapless seq [1, 2]", sessEvs)
+	}
+	if len(sessWithheld) == 0 {
+		t.Fatalf("session-only events reported no withheld kinds")
 	}
 
 	// The wider view has another epoch, and a filter keeps its numbers.
@@ -401,6 +405,16 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSettleOnce(t *testi
 	}
 	if noticeEvs[0].Epoch == sessEvs[0].Epoch {
 		t.Fatalf("distinct visibility bases shared the same epoch %q; must have distinct opaque epochs", noticeEvs[0].Epoch)
+	}
+	// Reading with an earlier or different view's epoch returns no rows and still reports withheld kinds.
+	earlierEvs, earlierWithheld, err := questionrelations.ReadEvents(ctx, sessionOnlyRC, recordrelations.Request{
+		Equal: map[string]any{"epoch": noticeEvs[0].Epoch},
+	})
+	if err != nil || len(earlierEvs) != 0 {
+		t.Fatalf("events of another view's epoch = (%+v, %v), want empty", earlierEvs, err)
+	}
+	if !reflect.DeepEqual(earlierWithheld, sessWithheld) {
+		t.Fatalf("withheld kinds for another view's epoch = %+v, want %+v", earlierWithheld, sessWithheld)
 	}
 
 	tasks, _, err := questionrelations.ReadTasks(ctx, fullRC, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})

@@ -2,10 +2,11 @@ package loopwake
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/promptresult"
 	"sync/atomic"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/promptresult"
 )
 
 func TestFailedTurnHoldsQueuedPhaseWakeUntilExplicitExecution(t *testing.T) {

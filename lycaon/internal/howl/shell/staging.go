@@ -9,11 +9,12 @@ import (
 	"maps"
 	"slices"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 // A staged lease is a private copy of a committed root. Review, checkpoints,
@@ -38,7 +39,7 @@ func (s *workspaceStore) recordChanges(ctx context.Context) error {
 		return err
 	}
 	return sqlconn.Access(s.c, func(raw sqlconn.Control) error {
-		session, err := raw.NewSession("main", func(table string) bool { return !s.policy.Reserved(table) })
+		session, err := raw.NewSession("main", func(table string) bool { return !s.policy.ReservedIn("main", table) })
 		s.staged = session
 		return err
 	})
@@ -82,7 +83,7 @@ func (s *workspaceStore) agentSchema(ctx context.Context) ([32]byte, error) {
 		if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
 			return sum, err
 		}
-		if s.policy.Reserved(name) || s.policy.Reserved(table) {
+		if s.policy.ReservedIn("main", name) || s.policy.ReservedIn("main", table) {
 			continue
 		}
 		for _, field := range []string{kind, name, table, ddl} {
@@ -173,7 +174,7 @@ func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (
 		if err := rows.Scan(&name, &seq); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) {
+		if policy.ReservedIn("main", name) {
 			continue
 		}
 		out[name] = seq
@@ -192,7 +193,7 @@ func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
 		if err := rows.Scan(&name); err != nil {
 			return err
 		}
-		if s.policy.Reserved(name) {
+		if s.policy.ReservedIn("main", name) {
 			continue
 		}
 		if s.tx.dropped == nil {
@@ -250,7 +251,7 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 		if csErr != nil {
 			return csErr
 		}
-		next, nextErr := raw.NewSession("main", func(table string) bool { return !s.policy.Reserved(table) })
+		next, nextErr := raw.NewSession("main", func(table string) bool { return !s.policy.ReservedIn("main", table) })
 		if nextErr != nil {
 			return nextErr
 		}
