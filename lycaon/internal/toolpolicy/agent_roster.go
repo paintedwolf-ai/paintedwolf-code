@@ -26,6 +26,15 @@ func AgentRosterFromContext(ctx context.Context) *inject.AgentRoster {
 	return roster
 }
 
+// StartableAgents lists the agents the turn can start, for a refusal to name.
+func StartableAgents(ctx context.Context) []string {
+	roster := AgentRosterFromContext(ctx)
+	if roster == nil {
+		return nil
+	}
+	return append([]string{}, roster.Effective...)
+}
+
 // refuseUnavailable refuses a start of an agent that the turn's roster leaves
 // out, with the reason that the roster gives.
 func (e *engine) refuseUnavailable(ctx context.Context, sess *api.Session, operation string, row map[string]any) error {
@@ -40,6 +49,6 @@ func (e *engine) refuseUnavailable(ctx context.Context, sess *api.Session, opera
 	}
 	return e.reject(ctx, sess, operation, row, &toolrejection.ToolReject{Code: excluded.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"agent_type":              excluded.Name,
-		"workflow_allowed_agents": append([]string{}, roster.Effective...),
+		"workflow_allowed_agents": StartableAgents(ctx),
 	}})
 }

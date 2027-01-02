@@ -3,9 +3,12 @@ package checkpoint
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -43,7 +46,7 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange, was targetIma
 		return err
 	}
 	defer at.close()
-	if ch.Action == ActionReplaceWithDirectory || removesTree(ch.Action) && was.Kind == layeredfs.EntryDirectory {
+	if ch.Action == ActionReplaceWithDirectory || ch.Action != ActionMkdir && was.Kind == layeredfs.EntryDirectory {
 		if err := clearTarget(at.parent, at.name, was); err != nil {
 			return err
 		}
@@ -104,12 +107,13 @@ func discardStaged(root *targetRoot, name string, prepared os.FileInfo) {
 	}
 }
 
-// clearTarget removes what a target was last seen to hold.
+// clearTarget removes what a target was last seen to hold. Anything newer stays, and so does the
+// folder around it.
 func clearTarget(root *targetRoot, name string, was targetImage) error {
 	switch was.Kind {
 	case layeredfs.EntryRegular, layeredfs.EntrySymlink:
 	case layeredfs.EntryDirectory:
-		return root.removeDirectory(name, was)
+		return clearFolder(root, name, was.entries)
 	default:
 		return nil
 	}
@@ -119,6 +123,25 @@ func clearTarget(root *targetRoot, name string, was targetImage) error {
 	}
 	defer release()
 	return root.withdraw(temp, name, was.occupant())
+}
+
+func clearFolder(root *targetRoot, name string, entries map[string]targetImage) error {
+	if len(entries) > 0 {
+		folder, err := root.openFolder(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { _ = folder.root.Close() }()
+		for _, child := range slices.Sorted(maps.Keys(entries)) {
+			if err := clearTarget(folder, child, entries[child]); err != nil {
+				return err
+			}
+		}
+	}
+	return root.removeEmptyFolder(name)
 }
 
 // publishTargetName gives an entry made by create the target's name.

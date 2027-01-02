@@ -1,7 +1,6 @@
 package checkpoint
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -180,9 +179,8 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	if sameTarget(current, before) && txn.targetMatchesBeforeInode(target, current) {
 		return nil
 	}
-	rootDir := txn.targets.roots[target.Path.RootID]
-	if rootDir == "" {
-		return layeredfs.ErrInvalidRoot
+	if err := target.refuseForeign(current); err != nil {
+		return err
 	}
 	root, err := txn.targets.openTargetRoot(target.Path.RootID)
 	if err != nil {
@@ -201,7 +199,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		if !sameTarget(retained, before) || !recordedGroupMatches(before.HardLinkGroup, retained.identity) {
 			return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
 		}
-		if err := txn.restoreHardLink(root, target.Path, fseffect.Location{Root: txn.retainedDir(), Rel: before.RetainedSlot}, current); err != nil {
+		if err := txn.linkRetained(root, before.RetainedSlot, target.Path.Rel, current); err != nil {
 			return err
 		}
 		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -210,7 +208,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 		if peerRel, pErr := txn.findHardLinkPeer(root, target.Path.Rel, before); pErr != nil {
 			return pErr
 		} else if peerRel != "" {
-			if err := txn.restoreHardLink(root, target.Path, fseffect.Location{Root: rootDir, Rel: peerRel}, current); err != nil {
+			if err := linkPeer(root, peerRel, target.Path.Rel, current); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -235,13 +233,12 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 		if err != nil {
 			return err
 		}
-		if current.Kind != layeredfs.EntryAbsent && !target.holds(current) {
-			return fmt.Errorf("checkpoint: hard-link target diverged during recovery: %s", pathKey(target.Path))
+		if err := target.refuseForeign(current); err != nil {
+			return err
 		}
 		if sameTarget(current, target.Before) && txn.targetMatchesBeforeInode(target, current) {
 			continue
 		}
-		rootDir := txn.targets.roots[target.Path.RootID]
 		root, err := txn.targets.openTargetRoot(target.Path.RootID)
 		if err != nil {
 			return err
@@ -250,7 +247,7 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 			if err := txn.targets.ensureTargetParents(root, target.Path); err != nil {
 				return err
 			}
-			srcLoc := fseffect.Location{Root: rootDir, Rel: source.Rel}
+			link := func() error { return linkPeer(root, source.Rel, target.Path.Rel, current) }
 			if target.Before.RetainedSlot != "" {
 				retained, rErr := txn.captureRetainedTarget(target.Before.RetainedSlot)
 				if rErr != nil {
@@ -259,9 +256,11 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 				if !sameTarget(retained, target.Before) || !recordedGroupMatches(target.Before.HardLinkGroup, retained.identity) {
 					return fmt.Errorf("checkpoint: retained inode diverged for %s", pathKey(target.Path))
 				}
-				srcLoc = fseffect.Location{Root: txn.retainedDir(), Rel: target.Before.RetainedSlot}
+				link = func() error {
+					return txn.linkRetained(root, target.Before.RetainedSlot, target.Path.Rel, current)
+				}
 			}
-			if err := txn.restoreHardLink(root, target.Path, srcLoc, current); err != nil {
+			if err := link(); err != nil {
 				return err
 			}
 			return restoreTargetFileMetadata(root, target.Path.Rel, target.Before.Mode, target.Before.Xattrs)
@@ -274,35 +273,48 @@ func (txn *Transaction) restoreHardLinks(targets []targetUndo) error {
 	return nil
 }
 
-// restoreHardLink links srcLoc into path only if path still holds current, keeping
-// any newer file saved there meanwhile.
-func (txn *Transaction) restoreHardLink(root *targetRoot, path layeredfs.QualifiedPath, srcLoc fseffect.Location, current targetImage) error {
-	at, err := root.entry(path.Rel)
+// refuseForeign refuses an entry that is neither free nor in a state this promotion recorded.
+func (target targetUndo) refuseForeign(current targetImage) error {
+	if current.Kind == layeredfs.EntryAbsent || target.holds(current) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s changed during recovery", ErrStalePreviewTargetChanged, pathKey(target.Path))
+}
+
+func (txn *Transaction) linkRetained(root *targetRoot, slot, rel string, was targetImage) error {
+	retained, err := os.OpenRoot(txn.retainedDir())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = retained.Close() }()
+	return linkBack(root, retained, slot, rel, was)
+}
+
+func linkPeer(root *targetRoot, peer, rel string, was targetImage) error {
+	source, err := root.entry(peer)
+	if err != nil {
+		return err
+	}
+	defer source.close()
+	if source.parent == nil {
+		return os.ErrNotExist
+	}
+	return linkBack(root, source.parent.root, source.name, rel, was)
+}
+
+// linkBack gives an original file the name rel again, where was lay last.
+func linkBack(root *targetRoot, from *os.Root, name, rel string, was targetImage) error {
+	at, err := root.entry(rel)
 	if err != nil {
 		return err
 	}
 	defer at.close()
 	if at.parent == nil {
-		return nil
+		return ErrStalePreviewTargetChanged
 	}
-	srcRoot, err := os.OpenRoot(srcLoc.Root)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = srcRoot.Close() }()
-	srcDir := filepath.Dir(srcLoc.Rel)
-	srcParent := srcRoot
-	if srcDir != "." {
-		srcParent, err = srcRoot.OpenRoot(srcDir)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = srcParent.Close() }()
-	}
-	srcName := filepath.Base(srcLoc.Rel)
-	if err := publishTargetName(at.parent, at.name, current, func(temp string) error {
+	if err := publishTargetName(at.parent, at.name, was, func(temp string) error {
 		at.parent.observe.saw("link")
-		return fseffect.LinkRegularChild(srcParent, srcName, at.parent.root, temp)
+		return fseffect.LinkRegularChild(from, name, at.parent.root, temp)
 	}); err != nil {
 		return err
 	}
@@ -343,7 +355,7 @@ func (txn *Transaction) originalContent(path layeredfs.QualifiedPath, before tar
 	}
 }
 
-func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
+func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath, was targetImage) error {
 	root, err := txn.targets.openTargetRoot(path.RootID)
 	if err != nil {
 		return err
@@ -358,10 +370,7 @@ func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
 	if at.parent == nil {
 		return nil
 	}
-	if err := at.parent.Remove(at.name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return clearTarget(at.parent, at.name, was)
 }
 
 func (txn *Transaction) finalizeRestoredDirectories(shallowToDeep []targetUndo) error {

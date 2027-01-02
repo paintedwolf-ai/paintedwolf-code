@@ -122,10 +122,14 @@ func IsProjectFileTool(name string) bool {
 	}
 }
 
-func offeredProjectFileTools(offeredSet map[string]bool) []string {
+// offeredProjectFileTools leaves out a command that reaches only records.
+func offeredProjectFileTools(offeredSet, reachHeld map[string]bool) []string {
 	var out []string
 	for name, ok := range offeredSet {
-		if ok && IsProjectFileTool(name) {
+		if !ok || name == toolcontract.ToolCommand && !toolcontract.HoldsTool(name, reachHeld) {
+			continue
+		}
+		if IsProjectFileTool(name) {
 			out = append(out, name)
 		}
 	}
@@ -363,7 +367,7 @@ func publishTurnReaderScalars(
 	runnerSecretVariableTools, canNameSecretVariableContributors, secretProcessEnvAdmitted := secretVariableReaderFacts(
 		offered, offeredSet, reachHeld, effectiveSchemas, writable, command.externalExec,
 	)
-	projectFileTools := offeredProjectFileTools(offeredSet)
+	projectFileTools := offeredProjectFileTools(offeredSet, reachHeld)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
 	for _, fact := range recordDatabaseFacts {
 		operand := ""

@@ -296,6 +296,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				recordShownEnds(tc.Effects.Out, before, result.ShownEnds, sink, pipe)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone, DatabaseReads: result.Reads()}
 				outcome.DecidesTurn = slices.ContainsFunc(result.Records, func(r recordcommits.Record) bool { return r.TurnRow() != nil })
+				outcome.Bookkeeping = result.OnlyChangedRecords()
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
