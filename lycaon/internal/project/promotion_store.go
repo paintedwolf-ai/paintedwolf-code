@@ -43,6 +43,37 @@ func clonePromotion(promotion *Promotion) *Promotion {
 	return &out
 }
 
+func resolveAndLockPromotionDestination(ctx context.Context, destPath string) (folder, identity string, unlock func(), err error) {
+	folder, err = resolvePromotionDestination(destPath)
+	if err != nil {
+		return "", "", nil, err
+	}
+	unlock, err = LockAttachmentPaths(ctx, folder)
+	if err != nil {
+		return "", "", nil, err
+	}
+	folder, err = resolvePromotionDestination(folder)
+	if err != nil {
+		unlock()
+		return "", "", nil, err
+	}
+	identity, err = fspath.EntryIdentity(folder)
+	if err != nil {
+		unlock()
+		return "", "", nil, fmt.Errorf("identify promotion destination: %w", err)
+	}
+	return folder, identity, unlock, nil
+}
+
+func nextPromotionTimestamp(lock *folderLock) time.Time {
+	now := time.Now().UTC()
+	if !now.After(lock.lastPromotionAt) {
+		now = lock.lastPromotionAt.Add(time.Nanosecond)
+	}
+	lock.lastPromotionAt = now
+	return now
+}
+
 func (r *SQLRegistry) CreatePromotion(
 	ctx context.Context,
 	projectID, destPath string,
@@ -51,23 +82,11 @@ func (r *SQLRegistry) CreatePromotion(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	folder, err := resolvePromotionDestination(destPath)
-	if err != nil {
-		return nil, err
-	}
-	unlock, err := LockAttachmentPaths(ctx, folder)
+	folder, destinationIdentity, unlock, err := resolveAndLockPromotionDestination(ctx, destPath)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	folder, err = resolvePromotionDestination(folder)
-	if err != nil {
-		return nil, err
-	}
-	destinationIdentity, err := fspath.EntryIdentity(folder)
-	if err != nil {
-		return nil, fmt.Errorf("identify promotion destination: %w", err)
-	}
 	p, err := r.createPromotionLocked(ctx, projectID, folder, destinationIdentity, initGit)
 	if err == nil {
 		r.notifyProjectEvents()
@@ -92,11 +111,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 		return nil, err
 	}
 	stagePath, reservationPath := promotionPaths(projectID, folder)
-	now := time.Now().UTC()
-	if !now.After(lock.lastPromotionAt) {
-		now = lock.lastPromotionAt.Add(time.Nanosecond)
-	}
-	lock.lastPromotionAt = now
+	now := nextPromotionTimestamp(lock)
 	if err := q.CreateProjectPromotion(ctx, db.CreateProjectPromotionParams{
 		ProjectID:           projectID,
 		RootID:              root.ID,
@@ -372,36 +387,8 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 		retired[root.Variable] = struct{}{}
 	}
 	promotedVariable := AllocateRootVariable(promotedLabel, nil, retired)
-	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
-		Path:      promotion.DestinationPath,
-		Label:     promotedLabel,
-		Variable:  promotedVariable,
-		ID:        promotion.RootID,
-		ProjectID: projectID,
-	}); err != nil {
+	if err := applyCommittedPromotionTx(ctx, tx, q, projectID, promotion, promotedLabel, promotedVariable, destinationIdentity); err != nil {
 		return nil, nil, err
-	}
-	if err := q.BumpProjectRootsGeneration(ctx, projectID); err != nil {
-		return nil, nil, err
-	}
-	if folderName := NameFromFolderPath(promotion.DestinationPath); folderName != "" {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE projects SET name = ?
-			WHERE id = ? AND (name IS NULL OR TRIM(name) = '')
-		`, db.NullString(folderName), projectID); err != nil {
-			return nil, nil, err
-		}
-	}
-	n, err := q.CommitProjectPromotion(ctx, db.CommitProjectPromotionParams{
-		DestinationIdentity: destinationIdentity,
-		UpdatedAt:           timelayout.Format(time.Now().UTC()),
-		ProjectID:           projectID,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	if n != 1 {
-		return nil, nil, ErrPromotionPhase
 	}
 	after, err := r.loadProject(ctx, q, projectID)
 	if err != nil {
@@ -428,6 +415,48 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 		r.retired.record(projectID, root.Variable)
 	}
 	return p, after, nil
+}
+
+func applyCommittedPromotionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	q *db.Queries,
+	projectID string,
+	promotion *Promotion,
+	promotedLabel, promotedVariable, destinationIdentity string,
+) error {
+	if err := q.PromoteProjectRoot(ctx, db.PromoteProjectRootParams{
+		Path:      promotion.DestinationPath,
+		Label:     promotedLabel,
+		Variable:  promotedVariable,
+		ID:        promotion.RootID,
+		ProjectID: projectID,
+	}); err != nil {
+		return err
+	}
+	if err := q.BumpProjectRootsGeneration(ctx, projectID); err != nil {
+		return err
+	}
+	if folderName := NameFromFolderPath(promotion.DestinationPath); folderName != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE projects SET name = ?
+			WHERE id = ? AND (name IS NULL OR TRIM(name) = '')
+		`, db.NullString(folderName), projectID); err != nil {
+			return err
+		}
+	}
+	n, err := q.CommitProjectPromotion(ctx, db.CommitProjectPromotionParams{
+		DestinationIdentity: destinationIdentity,
+		UpdatedAt:           timelayout.Format(time.Now().UTC()),
+		ProjectID:           projectID,
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrPromotionPhase
+	}
+	return nil
 }
 
 func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) error {
