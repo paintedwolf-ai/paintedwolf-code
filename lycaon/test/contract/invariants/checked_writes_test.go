@@ -13,10 +13,34 @@ func TestNativeWritesHoldACheck(t *testing.T) {
 	files := map[string]string{
 		"lycaon/internal/fseffect/write.go": `package fseffect
 func Replace() {}
+func StageReplace() {}
+func CreateExclusive() {}
+func Link() {}
 func Remove() {}
+func RemoveTreeGuarded() {}
+func Rename() {}
+func RenameNoReplace() {}
+func RenameGuarded() {}
+func RelocateGuarded() {}
+func ReplaceByRelocateGuarded() {}
+func ReplaceChild() {}
+func RemoveChild() {}
+func RemoveRootEntry() {}
 `,
 		"lycaon/internal/git/manager.go": `package git
-type GitManager interface { Commit() }
+type GitManager interface {
+	Operate()
+	Restore()
+	Commit()
+	Stash()
+	DiscardAll()
+	Pull()
+	Checkout()
+}
+`,
+		"lycaon/internal/tools/native/gitcmd/backend.go": `package gitcmd
+import "github.com/lycaon/lycaon/internal/git"
+type Backend interface { git.GitManager; RemoveWorktree() }
 `,
 		"lycaon/internal/tools/native/sourceview/checked.go": `package sourceview
 type Checked struct{}
@@ -42,8 +66,6 @@ import "github.com/lycaon/lycaon/internal/fseffect"
 func overwrite() { fseffect.Replace() }
 `
 	files["lycaon/internal/tools/native/gitcmd/bypass.go"] = `package gitcmd
-import "github.com/lycaon/lycaon/internal/git"
-type Backend interface { git.GitManager; RemoveWorktree() }
 func commit(b Backend) { b.Commit() }
 func remove(b Backend) { b.RemoveWorktree() }
 `
