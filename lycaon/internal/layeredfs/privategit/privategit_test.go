@@ -570,6 +570,9 @@ func TestHasDivergenceMatrixAcrossViewKindsRestartsAndActions(t *testing.T) {
 
 					checkMgr := mgr
 					if restart {
+						if kind == "mounted" {
+							waitForKeepers(t, mgr, viewID)
+						}
 						checkMgr = newTestManager(t, backingDir)
 						if kind == "mounted" {
 							// Register mounted view on restarted manager WITHOUT opening .git yet.
