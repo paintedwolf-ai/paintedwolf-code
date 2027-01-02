@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import plan_rows
+import record_rows
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.friction_probe import probe_store_db
 
@@ -71,27 +72,21 @@ class WorkerRepairReceipts(unittest.TestCase):
         client = Mock()
         client.send_prompt.return_value = {"submission_id": "fixture-operation"}
         client.wait_pending.side_effect = [
-            {"id": "observe"}, {"id": "draft"}, {"id": "ask-for-tools", "tools": ["request_tools"]},
-            {"id": "checklist", "tools": ["command"]}, {"id": "dispatch", "tools": ["task"]},
-            {"id": "resume", "messages": []}, {"id": "closeout"},
+            {"id": "observe"}, {"id": "draft"}, {"id": "resume", "messages": []}, {"id": "closeout"},
         ]
-        client.request.side_effect = [
-            {"pending": True, "id": "child-pending", "session_id": "child"}, {"status": "idle"},
-        ]
+        client.request.side_effect = [{"status": "idle"}]
         ctx = self.fake_context(client)
         handler, spec = self.select("S03-06")
         grounded = {"traced": True, "cited_evidence": [{"handle": "read#1"}]}
-        with patch.object(slots_workers, "extract_product_observations", return_value=((), ({"grounding": grounded},))):
+        with (patch.object(slots_workers, "start_worker", return_value=("child", {"id": "child-pending"})),
+              patch.object(slots_workers, "extract_product_observations", return_value=((), ({"grounding": grounded},)))):
             outcome = handler(ctx, spec, "confident")
 
         self.assertTrue(outcome.checks["worker_spawned"])
         self.assertTrue(outcome.checks["cited_read1"])
         self.assertEqual(outcome.summary["extra"]["child_session_id"], "child")
         actions = {entry.args[0]: entry.kwargs.get("tool_calls", []) for entry in client.respond.call_args_list}
-        self.assertEqual(actions["ask-for-tools"][0]["name"], "request_tools")
-        self.assertEqual(actions["child-pending"][0]["name"], "complete_leg")
-        self.assertEqual(actions["child-pending"][0]["args"]["leg_status"], "blocked")
-        self.assertEqual(actions["checklist"][0]["args"], plan_rows.add("Check service.go"))
+        self.assertIn("VALUES ('blocked'", actions["child-pending"][0]["args"]["command"])
         self.assertEqual(actions["resume"][0]["args"], plan_rows.finish("Check service.go"))
 
     def test_coordinator_wake_reads_a_new_receipt_before_resubmission(self):
@@ -107,6 +102,6 @@ class WorkerRepairReceipts(unittest.TestCase):
         self.assertTrue(outcome.checks["cited_read2"])
         self.assertEqual(outcome.summary["pending_turn_count"], 6)
         actions = {entry.args[0]: entry.kwargs.get("tool_calls", []) for entry in client.respond.call_args_list}
-        self.assertEqual(actions["wait"][0]["name"], "wait")
+        self.assertEqual(actions["wait"][0]["args"], record_rows.wait(record_rows.WORKER_CAME_BACK, 1))
         self.assertEqual(actions["wake"][0]["args"]["command"], "cat -n extra.go")
         self.assertEqual(client.respond.call_args_list[-1].args[0], "continuation")

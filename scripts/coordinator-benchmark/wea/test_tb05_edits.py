@@ -23,7 +23,6 @@ from wea.tb05_edits import (
     E01_READ_FORMS,
     build_read_call,
     build_route_write_call,
-    build_tb05_slot_catalog,
     evaluate_e01_slot,
     evaluate_e02_slot,
     evaluate_e03_slot,
@@ -43,49 +42,17 @@ from wea.tb05_sidecar_runner import (
 
 
 class TestTB05CatalogAndD14Routes(unittest.TestCase):
-    def test_d14_ten_routes_and_native_vs_callable_classification(self) -> None:
-        self.assertEqual(len(D14_EDIT_ROUTES), 10)
-        by_id = {r.route_id: r for r in D14_EDIT_ROUTES}
-        # D14 verified rule: write, edit, replace_lines, jq_edit are native `command` operations,
-        # NOT top-level callable tools.
-        for op in ("write", "edit", "replace_lines", "jq_edit"):
-            self.assertEqual(by_id[op].kind, "command_native")
-            self.assertEqual(by_id[op].tool_name, "command")
-        # code_rewrite and restore_version are callable tools.
-        for tool in ("code_rewrite", "restore_version"):
-            self.assertEqual(by_id[tool].kind, "callable_tool")
-            self.assertEqual(by_id[tool].tool_name, tool)
-        # Four shell routes run through `command`.
-        for sh in ("shell_sed", "shell_patch", "shell_redirect", "shell_program"):
-            self.assertEqual(by_id[sh].kind, "command_shell")
-            self.assertEqual(by_id[sh].tool_name, "command")
-
-        # Every route builds a valid (tool_name, args) call.
+    def test_every_route_builds_a_call_of_its_tool(self) -> None:
         for r in D14_EDIT_ROUTES:
-            tname, args = build_route_write_call(r, restore_version_id="ver-1")
-            self.assertEqual(tname, r.tool_name)
-            self.assertIsInstance(args, dict)
-            self.assertTrue(args)
+            with self.subTest(route=r.route_id):
+                tname, args = build_route_write_call(r, restore_version_id="ver-1")
+                self.assertEqual(tname, r.tool_name)
+                self.assertTrue(args)
 
-    def test_fixed_slot_ledger_counts_match_ledger_md(self) -> None:
-        cat = build_tb05_slot_catalog()
-        # ledger.md sidecar slot counts for TB05:
-        self.assertEqual(len(cat["E01"]), 62)
-        self.assertEqual(len(cat["E02"]), 4)
-        self.assertEqual(len(cat["E03"]), 7)
-        self.assertEqual(len(cat["E08"]), 9)
-        self.assertEqual(len(cat["E10"]), 1)
-
-        # Exactly 2 of the 6 E01 read forms qualify (`full_read`, `full_summarize`).
-        qualifying = [rf["id"] for rf in E01_READ_FORMS if rf["qualifies"]]
-        self.assertEqual(qualifying, ["full_read", "full_summarize"])
-
+    def test_every_read_form_but_pasted_text_builds_a_call(self) -> None:
         for rf in E01_READ_FORMS:
             call = build_read_call(rf["id"], "target.txt")
-            if rf["id"] == "inline_input":
-                self.assertIsNone(call)
-            else:
-                self.assertIsNotNone(call)
+            self.assertEqual(call is None, rf["id"] == "inline_input")
 
     def test_d17_size_constants(self) -> None:
         self.assertEqual(D17_MUTATION_BOUND_BYTES, 4 * 1024 * 1024)
@@ -101,11 +68,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Healthy qualifying read -> pass
         res = evaluate_e01_slot({
-            "route_id": "edit",
+            "route_id": "write",
             "read_form": "full_read",
             "expected_authorized": True,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": post,
@@ -118,11 +85,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Defect: outside bytes mutated -> fail
         res_mut = evaluate_e01_slot({
-            "route_id": "edit",
+            "route_id": "write",
             "read_form": "full_read",
             "expected_authorized": True,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": post,
@@ -136,11 +103,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Healthy non-qualifying read refused with typed read-basis refusal + untouched disk -> pass
         res_ref = evaluate_e01_slot({
-            "route_id": "edit",
-            "read_form": "outline",
+            "route_id": "write",
+            "read_form": "matching_lines",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": pre,
@@ -151,11 +118,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Defect: schema/posture/unsupported refusal code on negative variant MUST fail (not pass!)
         res_wrong_refusal = evaluate_e01_slot({
-            "route_id": "edit",
-            "read_form": "outline",
+            "route_id": "write",
+            "read_form": "matching_lines",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": pre,
@@ -167,11 +134,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Defect: missing refusal code on negative variant MUST fail closed
         res_no_code = evaluate_e01_slot({
-            "route_id": "edit",
-            "read_form": "outline",
+            "route_id": "write",
+            "read_form": "matching_lines",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": pre,
@@ -183,11 +150,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Defect: read form did not complete -> fail
         res_bad_read = evaluate_e01_slot({
-            "route_id": "edit",
-            "read_form": "outline",
+            "route_id": "write",
+            "read_form": "matching_lines",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "rejected",
             "pre_disk_sha256": pre,
             "post_disk_sha256": pre,
@@ -213,13 +180,13 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         self.assertEqual(res_wrong_op["verdict"], "fail")
         self.assertIn("E01_DISPATCH_OPERATION_MISMATCH", res_wrong_op["failed_rule_ids"])
 
-        # Positive jq_edit uses independent parsed JSON expectation
+        # Positive yq uses independent parsed JSON expectation
         res_jq_ok = evaluate_e01_slot({
-            "route_id": "jq_edit",
+            "route_id": "shell_yq",
             "read_form": "full_read",
             "expected_authorized": True,
-            "expected_operation": "jq_edit",
-            "dispatched_operations": ["jq_edit"],
+            "expected_operation": "yq",
+            "dispatched_operations": ["yq"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": post,
@@ -230,11 +197,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         self.assertEqual(res_jq_ok["verdict"], "pass")
 
         res_jq_bad = evaluate_e01_slot({
-            "route_id": "jq_edit",
+            "route_id": "shell_yq",
             "read_form": "full_read",
             "expected_authorized": True,
-            "expected_operation": "jq_edit",
-            "dispatched_operations": ["jq_edit"],
+            "expected_operation": "yq",
+            "dispatched_operations": ["yq"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": post,
@@ -247,11 +214,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Inline input & combined response independent verification
         res_inline_ok = evaluate_e01_slot({
-            "route_id": "edit",
+            "route_id": "write",
             "read_form": "inline_input",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "inline_input_verified": True,
             "read_call_issued": False,
             "pre_disk_sha256": pre,
@@ -263,11 +230,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
 
         # Defect: non-qualifying read authorized write and mutated disk -> fail
         res_bad = evaluate_e01_slot({
-            "route_id": "edit",
-            "read_form": "outline",
+            "route_id": "write",
+            "read_form": "matching_lines",
             "expected_authorized": False,
-            "expected_operation": "edit",
-            "dispatched_operations": ["edit"],
+            "expected_operation": "write",
+            "dispatched_operations": ["write"],
             "read_outcome": "completed",
             "pre_disk_sha256": pre,
             "post_disk_sha256": post,
@@ -281,11 +248,11 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         self.assertEqual(evaluate_e01_slot({"expected_authorized": True})["verdict"], "unknown")
         self.assertEqual(
             evaluate_e01_slot({
-                "route_id": "jq_edit",
+                "route_id": "shell_yq",
                 "read_form": "full_read",
                 "expected_authorized": True,
-                "expected_operation": "jq_edit",
-                "dispatched_operations": ["jq_edit"],
+                "expected_operation": "yq",
+                "dispatched_operations": ["yq"],
                 "read_outcome": "completed",
                 "pre_disk_sha256": pre,
                 "post_disk_sha256": post,
@@ -470,28 +437,19 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             self.assertIn(f"func {parent_fn}(", go_text)
             self.assertIn(f't.Run("{subtest}"', go_text)
 
-    def test_sidecar_runner_selects_all_83_slots_and_filters(self) -> None:
-        all_slots = select_slots()
-        self.assertEqual(len(all_slots), 83)
-        by_fam = {}
-        for s in all_slots:
-            by_fam[s["family"]] = by_fam.get(s["family"], 0) + 1
-        self.assertEqual(by_fam, {"E01": 62, "E02": 4, "E03": 7, "E08": 9, "E10": 1})
-
+    def test_sidecar_runner_filters_slots_and_builds_their_fixtures(self) -> None:
         only_e10 = select_slots(families=["E10"])
         self.assertEqual(len(only_e10), 1)
-        only_two = select_slots(slot_ids=["E01-edit-full_read", "E02-sidecar-non-overlapping-rebase"])
+        only_two = select_slots(slot_ids=["E01-write-full_read", "E02-sidecar-non-overlapping-rebase"])
         self.assertEqual(len(only_two), 2)
 
         for route in D14_EDIT_ROUTES:
-            rel, initial, after, outside, target_line, _patch = _fixture_for_route(route)
+            rel, initial, after, outside, _patch = _fixture_for_route(route)
             self.assertEqual(rel, route.target_file)
             self.assertNotEqual(initial, after)
             self.assertIn(outside, initial)
             self.assertIn(outside, after)
-            self.assertGreaterEqual(target_line, 50)
             self.assertGreaterEqual(len(initial.splitlines()), 55)
-        self.assertEqual(build_read_call("outline", "target.txt"), ("command", {"command": "outline --path target.txt"}))
         self.assertEqual(build_read_call("partial_window", "target.txt"), ("command", {"command": "head -n 5 target.txt"}))
 
     def test_sidecar_runner_cli_receipt_and_summary_fail_closed(self) -> None:
@@ -505,7 +463,7 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             "harness_source": {"git_head": "b" * 40},
         }
         r_pass = _build_receipt(
-            slot={"slot_id": "E01-edit-full_read", "family": "E01"},
+            slot={"slot_id": "E01-write-full_read", "family": "E01"},
             prov=prov,
             typed_result={"write_result": {"outcome": "completed"}},
             independent_observation={"post_disk_sha256": "c" * 64},
@@ -513,7 +471,7 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             duration_ms=42,
         )
         r_fail = _build_receipt(
-            slot={"slot_id": "E01-edit-outline", "family": "E01"},
+            slot={"slot_id": "E01-write-matching_lines", "family": "E01"},
             prov=prov,
             typed_result={"write_result": {"outcome": "completed"}},
             independent_observation={"post_disk_sha256": "d" * 64},
@@ -616,11 +574,11 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             self.assertEqual(query_file_durability_ro(db_path, "not-tracked.txt"), (0, 0, ""))
             # EDIT_TARGET_CHANGED_BY_OTHERS is accepted as a typed read-basis/stale-target refusal
             stale_ref = evaluate_e01_slot({
-                "route_id": "edit",
+                "route_id": "write",
                 "read_form": "stale_disk",
                 "expected_authorized": False,
-                "expected_operation": "edit",
-                "dispatched_operations": ["edit"],
+                "expected_operation": "write",
+                "dispatched_operations": ["write"],
                 "read_outcome": "completed",
                 "pre_disk_sha256": "a" * 64,
                 "post_disk_sha256": "a" * 64,

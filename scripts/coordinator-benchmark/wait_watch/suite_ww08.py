@@ -41,7 +41,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from bootstrap_policy import open_request  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
-from portable_command.handle_await import parse_content_json  # noqa: E402
+from command_results import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
 from wait_watch.barriers import TimerGuard  # noqa: E402
@@ -51,6 +51,7 @@ from wait_watch.driver import (  # noqa: E402
     _git_head,
     _host_identity,
     _make_wait_watch_app_factory,
+    choose_watch_model,
 )
 from wait_watch import macos_navigation  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
@@ -210,6 +211,11 @@ def _parse_prompt_budgets(path: pathlib.Path = PROMPT_BUDGETS_PATH) -> dict[str,
     }
 
 
+def _model_bytes(measured: dict[str, Any]) -> int:
+    """The bytes that the model reads, without the result records that the harness payload adds."""
+    return measured["system_prompt_bytes"] + measured["non_system_messages_bytes"] + measured["tool_surface_bytes"]
+
+
 def _measure_pending_payload(pending: dict[str, Any]) -> dict[str, Any]:
     """Measure exact UTF-8 byte sizes and detect redundant reminders in a serialized /harness/llm/pending payload."""
     full_bytes = len(json.dumps(pending, sort_keys=True, ensure_ascii=False).encode("utf-8"))
@@ -290,6 +296,7 @@ def run_slot_c28(
 
     try:
         application.ready()
+        choose_watch_model(application)
         sess_a, proj_a_id, _, _ = create_isolated_session(
             application, proj_a_dir, {"profile": "implement", "turns": [1, 2]}
         )
@@ -552,7 +559,7 @@ def run_slot_c31_ceilings(
 
         def subscribe(index: int) -> str:
             return driver.call_subscribe(
-                f"--deliver collect \"$db/watched.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
+                f"--deliver collect \"$db/{proj_dir.name}.db\" \"SELECT path FROM observed_files WHERE path = 'made-{index}.txt'\""
             )[2]
 
         handles = [subscribe(1)]
@@ -580,11 +587,16 @@ def run_slot_c31_ceilings(
         TimerGuard(timeout_s, phase="c31.burst", dump_state=driver._dump_state).poll(
             observed_burst, detail="both changed files must fire before measuring the burst request",
         )
-        _, read_result, _ = driver.call_command("cat README.md", progress_label="Read the C31 fixture")
+        _, read_result, _ = driver.call_command("cat README.md")
         checks["fixture_read_completed"] = (
             (read_result or {}).get("outcome") == "completed"
             and "# WW08 C31 ceilings fixture" in str(parse_content_json(read_result).get("stdout") or "")
         )
+        # The next turn opens with what the subscriptions found meanwhile.
+        driver.finish_turn(driver.await_pending("c31:burst_turn_end"), "Read the fixture.")
+        application.request(f"/v1/sessions/{sess_id}/prompts", {
+            "operation_id": str(uuid.uuid4()), "text": "WW08 C31 measure the turn after the burst.",
+        })
         burst_req = driver.await_pending("c31:eight_watches_burst_pending")
         checks["both_fires_told"] = all(
             any(f"Subscription {handle} has " in str(message.get("content") or "") for message in burst_req.get("messages", []))
@@ -604,7 +616,7 @@ def run_slot_c31_ceilings(
             "system_bytes_8_vs_idle": burst_m["system_prompt_bytes"] - idle_m["system_prompt_bytes"],
             "tool_bytes_1_vs_idle": one_m["tool_surface_bytes"] - idle_m["tool_surface_bytes"],
             "tool_bytes_8_vs_idle": burst_m["tool_surface_bytes"] - idle_m["tool_surface_bytes"],
-            "full_bytes_burst_vs_1": burst_m["full_payload_bytes"] - one_m["full_payload_bytes"],
+            "model_bytes_burst_vs_1": _model_bytes(burst_m) - _model_bytes(one_m),
         }
         captures["deltas"] = deltas
 
@@ -622,7 +634,7 @@ def run_slot_c31_ceilings(
         checks["system_delta_8_watches_within_inject_ceiling"] = deltas["system_bytes_8_vs_idle"] <= ceilings["coordinator_injects"]
         checks["tool_delta_1_watch_bounded"] = deltas["tool_bytes_1_vs_idle"] <= 2_048
         checks["tool_delta_8_watches_bounded"] = deltas["tool_bytes_8_vs_idle"] <= 2_048
-        checks["burst_delta_bounded"] = deltas["full_bytes_burst_vs_1"] <= 32_768
+        checks["burst_delta_bounded"] = deltas["model_bytes_burst_vs_1"] <= 32_768
     except Exception as exc:
         error_text = str(exc)
     finally:
