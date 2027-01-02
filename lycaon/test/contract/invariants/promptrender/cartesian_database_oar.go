@@ -511,6 +511,17 @@ func sqlFaultStates() []databaseStopCase {
 		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind}},
 			databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind, At: at, Text: "titel", Before: "SELECT"}})
 	}
+	columns := []string{"landings.landing_id", "landings.outcome"}
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns},
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns, ColumnsMore: 3},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}, ColumnsMore: 3},
+		{Kind: shell.SQLTableMissing, Table: "source_files", HeldBy: recordrelations.RootDatabase},
+		{Kind: shell.SQLTableMissing, Table: "workers", HeldBy: recordrelations.RecordsDatabase},
+	} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: fault})
+	}
 	return append(out,
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
