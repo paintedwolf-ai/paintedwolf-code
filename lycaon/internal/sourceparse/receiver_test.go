@@ -49,15 +49,16 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			}
 			c := managed(t, files)
 			decoys := fmt.Sprintf("SELECT count(*) FROM definitions WHERE name='%s'", s.Method)
-			got, defRes := c.queryResult(t, decoys, status)
+			got, _ := c.queryResult(t, decoys, 0)
 			if got == "0\n" {
 				t.Fatalf("no confusable declaration of %s", s.Method)
 			}
 			// An incomplete read that never touches calls names no call sites.
 			if status == 3 {
 				controls++
-				if defRes.UnresolvedCalls != 0 {
-					t.Fatalf("definitions read counts %d unresolved calls", defRes.UnresolvedCalls)
+				_, refRes := c.queryResult(t, "SELECT count(*) FROM refs", status)
+				if refRes.UnresolvedCalls != 0 {
+					t.Fatalf("refs read counts %d unresolved calls", refRes.UnresolvedCalls)
 				}
 			}
 			site := fmt.Sprintf("SELECT u.spelling,u.reason,u.bounded FROM unresolved_calls u JOIN nodes n ON n.id=u.site_id WHERE n.start_byte<=%d AND n.end_byte>=%d", start+member+len(s.Method), start+member)

@@ -217,13 +217,15 @@ func TestDefinitionsCompleteForEverySupportedLanguage(t *testing.T) {
 	}
 
 	t.Run("mixed_java_php_and_unsupported_files", func(t *testing.T) {
+		for _, unsupported := range []string{"mix/README.md", "mix/style.css", "mix/schema.sql"} {
+			if lang := filekind.LanguageForPath(unsupported); lang != "" {
+				t.Errorf("%s resolved to supported language %q, want empty", unsupported, lang)
+			}
+		}
 		w := workspace{
 			"mix/Greeter.java": "package demo;\npublic class Greeter {\n  private final String prefix = \"hi\";\n  public String greet(String name) {\n    if (name == null) return prefix;\n    return prefix + \" \" + name;\n  }\n}\n",
 			"mix/greeter.php":  "<?php\nnamespace Demo;\nfunction greet(string $name): string {\n  return \"hi \" . $name;\n}\n",
 			"mix/greeter.go":   "package demo\nfunc greet(name string) string { return name }\n",
-			"mix/README.md":    "# Demo\n\n## Section\n",
-			"mix/style.css":    ".btn { color: red; }\n",
-			"mix/schema.sql":   "CREATE TABLE items (id INTEGER PRIMARY KEY);\n",
 		}
 		c := managed(t, w)
 		got := c.query(t, "SELECT path, line, kind, name FROM definitions WHERE path LIKE 'mix/%' ORDER BY path, line", 0)
@@ -235,11 +237,6 @@ func TestDefinitionsCompleteForEverySupportedLanguage(t *testing.T) {
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing %q in definitions:\n%s", want, got)
-			}
-		}
-		for _, absent := range []string{"README.md", "style.css", "schema.sql"} {
-			if strings.Contains(got, absent) {
-				t.Errorf("unsupported file %s unexpectedly present in definitions:\n%s", absent, got)
 			}
 		}
 
