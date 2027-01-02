@@ -611,7 +611,7 @@ func (e *TurnEffect) Wire() *api.TurnEffect {
 	if e == nil {
 		return nil
 	}
-	return &api.TurnEffect{Kind: api.TurnEffectKind(e.Kind), Operation: e.Operation, RowID: e.RowID, JobID: e.JobID}
+	return &api.TurnEffect{Kind: e.Kind, Operation: e.Operation, RowID: e.RowID, WorkerID: e.JobID}
 }
 
 // AddOverlayPromotion adds the files that one landed result changed.
