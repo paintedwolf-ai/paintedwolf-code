@@ -12,7 +12,7 @@ message: Required review work is outstanding.
 what: The verdict needs a review that has not been delivered yet.
 cause: "{{ paintedwolf.reason_cause }}"
 why: Editing the verdict cannot supply another worker's assessment.
-fix: '{{ paintedwolf.reason_fix }}'
+fix: '{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }} {% endif %}{{ paintedwolf.reason_fix }}'
 instead: Reconcile the resulting evidence before resubmitting the verdict.
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
@@ -20,7 +20,7 @@ x-paintedwolf-reasons:
   words:
     review_not_started:
       cause: "No worker has delivered the assignment {{ paintedwolf.workflow_work_id }} for the current state of the work."
-      fix: "{{ paintedwolf.next_steps }}"
+      fix: Then wait for its result, which arrives by itself.
     review_running:
       cause: "A worker is still on the assignment {{ paintedwolf.workflow_work_id }}."
       fix: Wait for its result, which arrives by itself. Do not start the assignment a second time.
