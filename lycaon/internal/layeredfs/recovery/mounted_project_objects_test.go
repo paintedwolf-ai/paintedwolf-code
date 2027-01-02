@@ -22,7 +22,7 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	_, mgr, view, _ := mountedProject(t, privategit.ManagerConfig{}, func(trunk string) {
 		objects = filepath.Join(trunk, ".git", "objects")
 		for name, message := range names {
-			commits[name] = gittest.Run(t, trunk, "commit-tree", "-p", "HEAD", "-m", message, "HEAD^{tree}")
+			commits[name] = git(t, trunk, "commit-tree", "-p", "HEAD", "-m", message, "HEAD^{tree}")
 		}
 		gittest.Run(t, trunk, "branch", "topic", commits["topic"])
 		gittest.Run(t, trunk, "gc")
@@ -32,7 +32,7 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	dir := view.PrimaryWorkPath
 	before := folderNames(t, objects)
 	for name, message := range names {
-		if got := gittest.Run(t, dir, "log", "-1", "--format=%s", name); got != message {
+		if got := git(t, dir, "log", "-1", "--format=%s", name); got != message {
 			t.Errorf("%s: %q, want %q", name, got, message)
 		}
 	}
@@ -45,7 +45,7 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(shown, "made"), 0o700); err == nil {
 		t.Error("a folder can be made among the project's objects")
 	}
-	head := gittest.Run(t, dir, "rev-parse", "HEAD")
+	head := git(t, dir, "rev-parse", "HEAD")
 	if err := os.RemoveAll(filepath.Join(shown, head[:2])); err == nil {
 		if _, err := os.Lstat(filepath.Join(shown, "pack")); err != nil {
 			t.Errorf("the project's objects are gone from the worker's folder: %v", err)
@@ -53,6 +53,11 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	}
 	if after := folderNames(t, objects); after != before {
 		t.Errorf("the project's objects changed from %s to %s", before, after)
+	}
+	lenders, err := os.ReadFile(filepath.Join(dir, ".git", "objects", "info", "alternates"))
+	testutil.FailErr(t, "read what the repository borrows from", err)
+	if strings.Contains(string(lenders), objects) || !strings.Contains(string(lenders), shown) {
+		t.Errorf("the repository borrows from outside the worker's folder:\n%s", lenders)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, ".git"))
 	testutil.FailErr(t, "list .git", err)
@@ -65,7 +70,7 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "work"), "work\n")
 	gittest.Run(t, dir, "add", "work")
 	gittest.Run(t, dir, "commit", "-m", "work")
-	work := gittest.Run(t, dir, "rev-parse", "HEAD")
+	work := git(t, dir, "rev-parse", "HEAD")
 	saved, err := mgr.CaptureCheckpointGitState(t.Context(), view.ViewID, "checkpoint")
 	testutil.FailErr(t, "checkpoint", err)
 	if !mgr.Store().HasObject(work) || !mgr.Store().HasObject(head) {
@@ -85,6 +90,11 @@ func TestMountedWorkerBorrowsTheProjectsHistory(t *testing.T) {
 	if after := folderNames(t, objects); after != before {
 		t.Errorf("removing .git changed the project's objects from %s to %s", before, after)
 	}
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	return strings.TrimSpace(gittest.Run(t, dir, args...))
 }
 
 func folderNames(t *testing.T, dir string) string {

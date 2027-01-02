@@ -2,10 +2,12 @@ package privategit
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +24,28 @@ const projectObjectsName = "project-objects"
 // inProjectObjects reports a path in a private .git that shows the project's objects.
 func inProjectObjects(subRel string) bool {
 	return subRel == projectObjectsName || strings.HasPrefix(subRel, projectObjectsName+"/")
+}
+
+// requireWholeHistory refuses a shallow or partial clone before the worker commits anything: no checkpoint
+// could hold commits whose history is not there.
+func requireWholeHistory(project []authorizedObjectDir) error {
+	for _, dir := range project {
+		_, err := os.Lstat(filepath.Join(filepath.Dir(dir.path), "shallow"))
+		if err == nil {
+			return fmt.Errorf("%w: %s is a shallow clone", ErrCorruptObjectStore, filepath.Dir(dir.path))
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		packs, err := os.ReadDir(filepath.Join(dir.path, "pack"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasSuffix(pack.Name(), ".promisor") }) {
+			return fmt.Errorf("%w: %s is a partial clone", ErrCorruptObjectStore, filepath.Dir(dir.path))
+		}
+	}
+	return nil
 }
 
 // openBehind opens the project's folder that subRel lies in, and gives the path there. Only the folders

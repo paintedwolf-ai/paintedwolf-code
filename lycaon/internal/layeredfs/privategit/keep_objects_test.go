@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,16 @@ func waitForKeepers(t *testing.T, mgr *Manager, viewID string) {
 	view, err := getManagedView(mgr, viewID)
 	testutil.FailErr(t, "find view", err)
 	view.keepers.Wait()
+}
+
+// showProject puts the project's objects where a view that only passes for a mounted one names them.
+func showProject(t *testing.T, view *managedView) {
+	t.Helper()
+	view.kernelMounted = true
+	shown := filepath.Join(view.worktreeDir, ".git", projectObjectsName)
+	testutil.FailErr(t, "make the folder of the project's objects", os.MkdirAll(shown, 0o755))
+	objects := filepath.Join(view.trunkDir, ".git", "objects")
+	testutil.FailErr(t, "show the project's objects", os.Symlink(objects, filepath.Join(shown, "0")))
 }
 
 func projectWithHistory(t *testing.T, commits int) string {
@@ -80,10 +91,11 @@ func TestAProjectMayDropWhatAWorkerStartedFrom(t *testing.T) {
 	_, err := core.Stat(inFolder(".git/HEAD"))
 	testutil.FailErr(t, "start", err)
 	waitForKeepers(t, mgr, "w")
-	started := gittest.Run(t, trunk, "rev-parse", "HEAD")
+	started := strings.TrimSpace(gittest.Run(t, trunk, "rev-parse", "HEAD"))
+	branch := strings.TrimSpace(gittest.Run(t, trunk, "symbolic-ref", "--short", "HEAD"))
 	gittest.Run(t, trunk, "checkout", "-q", "--orphan", "other")
 	gittest.Run(t, trunk, "commit", "-qm", "other")
-	gittest.Run(t, trunk, "branch", "-D", "main")
+	gittest.Run(t, trunk, "branch", "-D", branch)
 	gittest.Run(t, trunk, "reflog", "expire", "--expire=now", "--all")
 	gittest.Run(t, trunk, "gc", "--prune=now")
 
@@ -104,7 +116,7 @@ func TestAProjectMayDropWhatAWorkerStartedFrom(t *testing.T) {
 func TestAnEarlierRepositoryBorrowsFromTheProject(t *testing.T) {
 	t.Parallel()
 	trunk := projectWithHistory(t, 2)
-	gittest.Run(t, trunk, "branch", "topic", gittest.Run(t, trunk, "commit-tree", "-m", "topic", "HEAD^{tree}"))
+	gittest.Run(t, trunk, "branch", "topic", strings.TrimSpace(gittest.Run(t, trunk, "commit-tree", "-m", "topic", "HEAD^{tree}")))
 	backing := t.TempDir()
 	mgr := newTestManager(t, backing)
 	newMountedViewWithManager(t, mgr, "w", trunk)
@@ -126,4 +138,33 @@ func TestAnEarlierRepositoryBorrowsFromTheProject(t *testing.T) {
 	if _, err := core.Lstat(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/project-objects/0"}); err != nil {
 		t.Errorf("the project's objects: %v", err)
 	}
+}
+
+// No checkpoint could hold what a worker commits on history that is not there, so its Git says so first.
+func TestAProjectWithoutItsWholeHistoryIsRefused(t *testing.T) {
+	t.Parallel()
+	source := projectWithHistory(t, 3)
+	gittest.Run(t, source, "config", "uploadpack.allowFilter", "true")
+	for name, flag := range map[string]string{"shallow": "--depth=1", "partial": "--filter=blob:none"} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		gittest.Run(t, source, "-c", "protocol.file.allow=always", "clone", "-q", flag, "file://"+source, clone)
+		mgr := newTestManager(t, t.TempDir())
+		newMountedViewWithManager(t, mgr, "w", clone)
+		if _, err := mgr.InitRepo(t.Context(), "w", "."); !errors.Is(err, ErrCorruptObjectStore) {
+			t.Errorf("a %s clone: %v", name, err)
+		}
+	}
+}
+
+// An entry that only announces a file names an object that Git does not write.
+func TestAnAnnouncedFileIsKept(t *testing.T) {
+	t.Parallel()
+	trunk := projectWithHistory(t, 1)
+	testutil.FailErr(t, "file", os.WriteFile(filepath.Join(trunk, "announced"), []byte("later\n"), 0o644))
+	gittest.Run(t, trunk, "add", "-N", "announced")
+	mgr := newTestManager(t, t.TempDir())
+	newMountedViewWithManager(t, mgr, "w", trunk)
+	state, err := mgr.CaptureCheckpointGitState(t.Context(), "w", "checkpoint")
+	testutil.FailErr(t, "checkpoint", err)
+	testutil.FailErr(t, "the checkpoint's history", mgr.VerifyCheckpointHistory(t.Context(), state))
 }

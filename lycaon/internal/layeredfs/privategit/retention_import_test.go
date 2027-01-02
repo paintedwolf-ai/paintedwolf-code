@@ -121,7 +121,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	testutil.FailErr(t, "w2 status", err)
 	waitForKeepers(t, mgr, "view-w2")
 	m2, _ := mgr.RepoMetrics("view-w2", ".")
-	if m2.BytesReused == 0 || m2.ObjectsReused == 0 {
+	if m2.ObjectsReused == 0 || m2.ObjectsImported != 0 {
 		t.Fatalf("expected w2 to reuse retained objects, got %+v", m2)
 	}
 

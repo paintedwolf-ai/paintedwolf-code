@@ -396,6 +396,10 @@ type retainRequest struct {
 	project []authorizedObjectDir
 }
 
+func (want retainRequest) importedTips() importedTips {
+	return importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project)}
+}
+
 // retain copies the repository's objects into the store and returns what the tips reach there. The
 // repository's own alternates are not read.
 func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, want retainRequest) (InitMetrics, []string, error) {
@@ -406,8 +410,7 @@ func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, wan
 	for _, dir := range want.stores {
 		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
 	}
-	tips := importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project)}
-	metrics, reachable, err := importObjects(ctx, store, sources, tips)
+	metrics, reachable, err := importObjects(ctx, store, sources, want.importedTips())
 	if err != nil {
 		return InitMetrics{}, nil, fmt.Errorf("objects of %s: %w", r.path, err)
 	}

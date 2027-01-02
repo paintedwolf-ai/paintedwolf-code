@@ -54,64 +54,78 @@ func (n namedObjects) commits() []string {
 }
 
 // keepNamed adds to the repository's lease what named has beyond the project, and gives all that the lease
-// retains. Only what no earlier call kept is read. A checkpoint gets a lease of its own on the same.
+// retains. A checkpoint gets a lease of its own on the same.
 func (m *Manager) keepNamed(ctx context.Context, view *managedView, repoRel string, opened *openedRepo, named namedObjects, checkpointID string) (leaseID string, objects []string, err error) {
-	select {
-	case view.keeping <- struct{}{}:
-		defer func() { <-view.keeping }()
-	case <-ctx.Done():
-		return "", nil, ctx.Err()
+	known, done, err := view.startKeeping(ctx, repoRel)
+	if err != nil {
+		return "", nil, err
 	}
-	view.mu.Lock()
-	repo := view.repos[repoRel]
-	var known initializedRepo
-	if repo != nil {
-		known = *repo
-	}
-	view.mu.Unlock()
-
+	defer done()
 	own := named.beyond(known.initialRefs)
 	tips, err := own.tips(ctx, m.store.ObjectsDir())
 	if err != nil {
 		return "", nil, err
 	}
+	objects, err = m.keepTips(ctx, view, known, opened, tips, own.commits())
+	if err != nil || checkpointID == "" || len(objects) == 0 {
+		return "", objects, err
+	}
+	leaseID, err = m.store.RetainForCheckpoint(checkpointID, objects)
+	return leaseID, objects, because(CauseStoreFailed, err)
+}
+
+// startKeeping makes the caller the only one who adds to a lease of the view, until done.
+func (view *managedView) startKeeping(ctx context.Context, repoRel string) (known initializedRepo, done func(), err error) {
+	select {
+	case view.keeping <- struct{}{}:
+	case <-ctx.Done():
+		return initializedRepo{}, nil, ctx.Err()
+	}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if repo := view.repos[repoRel]; repo != nil {
+		known = *repo
+	}
+	known.repoRel = repoRel
 	if known.leaseID == "" {
+		// Nothing holds any more what was kept before.
 		known.kept = keptObjects{}
 	}
-	added := slices.DeleteFunc(tips, func(oid string) bool {
+	return known, func() { <-view.keeping }, nil
+}
+
+// keepTips reads only what no earlier call kept. Without opened, all of it is the project's.
+func (m *Manager) keepTips(ctx context.Context, view *managedView, known initializedRepo, opened *openedRepo, tips, commits []string) (objects []string, err error) {
+	added := slices.DeleteFunc(slices.Clone(tips), func(oid string) bool {
 		_, kept := known.kept.tips[oid]
 		return kept
 	})
 	var metrics InitMetrics
 	if len(added) > 0 {
 		request := retainRequest{tips: added, beyond: known.kept.commits, project: known.projectObjects}
-		if metrics, objects, err = opened.retain(ctx, m.store, request); err != nil {
-			return "", nil, err
+		if opened != nil {
+			metrics, objects, err = opened.retain(ctx, m.store, request)
+		} else {
+			metrics, objects, err = importObjects(ctx, m.store, nil, request.importedTips())
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	if known.leaseID != "" {
-		if objects, err = m.store.extendLease(known.leaseID, objects); err != nil {
-			return "", nil, because(CauseStoreFailed, err)
-		}
-		kept := keptObjects{tips: maps.Clone(known.kept.tips), commits: own.commits()}
-		if kept.tips == nil {
-			kept.tips = make(map[string]struct{}, len(added))
-		}
-		for _, oid := range added {
-			kept.tips[oid] = struct{}{}
-		}
-		view.mu.Lock()
-		if now := view.repos[repoRel]; now != nil && now.leaseID == known.leaseID {
-			now.kept = kept
-			now.metrics.add(metrics)
-		}
-		view.mu.Unlock()
+	if known.leaseID == "" {
+		return objects, nil
 	}
-	if checkpointID == "" || len(objects) == 0 {
-		return "", objects, nil
+	if objects, err = m.store.extendLease(known.leaseID, objects); err != nil {
+		return nil, because(CauseStoreFailed, err)
 	}
-	leaseID, err = m.store.RetainForCheckpoint(checkpointID, objects)
-	return leaseID, objects, because(CauseStoreFailed, err)
+	kept := keptObjects{tips: union(known.kept.tips, tipSet(added)), commits: commits}
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if now := view.repos[known.repoRel]; now != nil && now.leaseID == known.leaseID {
+		now.kept = kept
+		now.metrics.add(metrics)
+	}
+	return objects, nil
 }
 
 func (m *InitMetrics) add(more InitMetrics) {
@@ -173,11 +187,30 @@ func (view *managedView) keepStarts(mgr *Manager, repos map[string]*initializedR
 			continue
 		}
 		view.keepers.Go(func() {
-			if err := keepRepo(view.keepCtx, mgr, view, repoRel, nil); err != nil && view.keepCtx.Err() == nil {
+			if err := keepStart(view.keepCtx, mgr, view, repoRel); err != nil && view.keepCtx.Err() == nil {
 				slog.WarnContext(view.keepCtx, "privategit: what a worker starts from is not kept yet", "view_id", view.viewID, "repository", repoRel, "err", err)
 			}
 		})
 	}
+}
+
+func keepStart(ctx context.Context, mgr *Manager, view *managedView, repoRel string) error {
+	known, done, err := view.startKeeping(ctx, repoRel)
+	if err != nil {
+		return err
+	}
+	if known.startTips == nil {
+		// An earlier process made the repository and ended before it kept anything.
+		done()
+		return keepRepo(ctx, mgr, view, repoRel, nil)
+	}
+	defer done()
+	var commits []string
+	if known.initialHeadOID != "" {
+		commits = []string{known.initialHeadOID}
+	}
+	_, err = mgr.keepTips(ctx, view, known, nil, slices.Collect(maps.Keys(known.startTips)), commits)
+	return err
 }
 
 // retainNewPrivateObjects keeps what an operation added to the repository. What it only started from is

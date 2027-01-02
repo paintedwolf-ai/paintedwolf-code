@@ -106,9 +106,15 @@ func initializePrivateRepo(
 			return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
 		}
 		project = nil
-	} else if err := os.MkdirAll(filepath.Join(stageGitDir, projectObjectsName), 0o755); err != nil {
-		cleanupStage()
-		return nil, err
+	} else {
+		err := requireWholeHistory(project)
+		if err == nil {
+			err = os.MkdirAll(filepath.Join(stageGitDir, projectObjectsName), 0o755)
+		}
+		if err != nil {
+			cleanupStage()
+			return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
+		}
 	}
 
 	leaseID, err := mgr.store.RetainForView(view.viewID+":"+repoRel, reachableOIDs)
