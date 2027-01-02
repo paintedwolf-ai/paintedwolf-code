@@ -1957,7 +1957,6 @@
       "summary": "Use the evidence to finish open work."
     },
     "POLICY_CONTEXT_CHANGED": {
-      "branch_instruction": "Continue read-only investigation, then propose only the remaining effects after fresh guidance is delivered.",
       "category": "recoverable",
       "emit": "guard:tool",
       "summary": "The reached operation did not run because its applicable project guidance was not included in the proposing model request."
