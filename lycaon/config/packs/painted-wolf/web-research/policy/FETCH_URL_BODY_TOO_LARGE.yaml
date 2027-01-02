@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FETCH_URL_BODY_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
+x-paintedwolf-decided-by: outside
 message: the document or picture is larger than fetch_url reads
 what: This document or picture is larger than the {{ paintedwolf.max_bytes }} bytes that fetch_url reads.
 cause: Reading it takes its whole size in memory at once.

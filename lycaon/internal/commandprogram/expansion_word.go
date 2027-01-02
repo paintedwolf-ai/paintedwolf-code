@@ -6,10 +6,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mvdan.cc/sh/v3/expand"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"mvdan.cc/sh/v3/expand"
 )
 
 // expansionPiece is expanded text with its quotation. Quoted text is never
@@ -205,7 +206,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return r.operated(ctx, part, quoted)
 	}
 	if (part.Name == "@" || part.Name == "*") && !part.Length {
-		return r.emitElements(r.scope.Positional(), nil, part.Name, quoted, part.Slice, true, part.Span)
+		return r.emitElements(r.scope.Positional(), nil, nil, part.Name, quoted, part.Slice, true, part.Span)
 	}
 	if part.Subscript == "@" || part.Subscript == "*" {
 		if !part.Length {
@@ -213,7 +214,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 				return err
 			}
 			elems, _ := scopeArrayElements(r.scope, part.Name)
-			return r.emitElements(elems, r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
+			return r.emitElements(elems, scopeArrayElementKeys(r.scope, part.Name), r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
 		}
 		elems, _ := scopeArrayElements(r.scope, part.Name)
 		return r.emit(ctx, strconv.Itoa(len(elems)), quoted)

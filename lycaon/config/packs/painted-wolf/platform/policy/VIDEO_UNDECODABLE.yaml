@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VIDEO_UNDECODABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: outside
 message: view_video could not decode the video
 what: '{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}The managed browser has no decoder for this file''s codec, or the file is truncated. H.264, VP8, VP9, and AV1 decode; HEVC does not.'

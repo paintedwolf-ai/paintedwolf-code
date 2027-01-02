@@ -8,6 +8,7 @@ when: paintedwolf.verify_required && !paintedwolf.verifier_pass
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:source_evidence
+x-paintedwolf-decided-by: host
 message: Required workflow validation is unresolved
 what: 'An explicit workflow check is unresolved{% if paintedwolf.source_revision %} for revision {{ paintedwolf.source_revision }}{% endif %}.'
 cause: No current passing check satisfies this workflow gate.

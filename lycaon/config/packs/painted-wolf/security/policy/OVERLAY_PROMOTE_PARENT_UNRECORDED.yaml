@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PARENT_UNRECORDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: it builds on earlier changes that no result records'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on earlier changes that no result records.'
 cause: The workspace it was written in started from saved changes that belong to no finished result.

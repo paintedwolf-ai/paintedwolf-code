@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_N
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: outside
 message: chown:chown path does not exist
 what: The target for chown path {{ paintedwolf.path }} does not exist.
 cause: The requested path or its resolved target is absent.

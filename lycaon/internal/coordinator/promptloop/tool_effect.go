@@ -17,6 +17,12 @@ func (run completedToolRun) advancesRepetitionContext() bool {
 	return facts.WorkflowAdvanced == nil || *facts.WorkflowAdvanced
 }
 
+// knownUnchanged reports whether every step of the run is known to have changed nothing.
+func (run completedToolRun) knownUnchanged() bool {
+	out := run.toolCtx.Effects.Out
+	return out != nil && out.Command.ChangedNothing
+}
+
 type batchProgressOutcome struct{ Advanced, Blocked bool }
 
 // observe consumes settled invocation facts before transcript projection.

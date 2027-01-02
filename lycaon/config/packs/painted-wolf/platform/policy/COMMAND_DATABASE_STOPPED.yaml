@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: Session database operation stopped
 what: >-
   The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}.

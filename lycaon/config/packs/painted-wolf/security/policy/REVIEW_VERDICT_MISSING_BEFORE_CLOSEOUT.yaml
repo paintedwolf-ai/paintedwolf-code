@@ -8,6 +8,7 @@ when: paintedwolf.workers_idle && paintedwolf.review_verdict_gate_open && painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Close out blocked — this review phase has no recorded verdict yet
 what: Tried to deliver the closing synthesis while the active review_loop phase's evidence gate is still open.
 cause: No terminal verdict has been recorded for this review phase — prose cannot record one.

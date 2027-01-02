@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SCAN_ACCOUNTING_NOT_IN_WORKFLOW"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Scan accounting requires an active workflow run
 what: scan_accounting() was queried outside an active workflow run.
 cause: Workflow finding-group accounting and set-aside previews exist only while a workflow run with bound scans is active for this session.

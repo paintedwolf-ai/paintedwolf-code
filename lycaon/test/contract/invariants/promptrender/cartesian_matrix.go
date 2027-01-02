@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -135,12 +136,27 @@ func cloneBaseSpawnVars() map[string]any {
 	return maps.Clone(cachedBaseSpawnVars())
 }
 
+// hasSiteOverlayFiles reports whether site contains any prompt, kick, skill, or
+// template overlay files. Non-template project config files (such as
+// overlay.yaml, ignores.yaml, verify.yaml) do not override templates.
 func hasSiteOverlayFiles(site string) bool {
 	if strings.TrimSpace(site) == "" {
 		return false
 	}
 	entries, err := os.ReadDir(site)
-	return err == nil && len(entries) > 0
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return true
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".md", ".tmpl":
+			return true
+		}
+	}
+	return false
 }
 
 // RunCartesianMatrix executes the prompt, skill, inject, schema and OAR renders across

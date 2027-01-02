@@ -8,6 +8,7 @@ when: 'paintedwolf.worker_artifact_measured && !paintedwolf.worker_artifact_pres
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker
+x-paintedwolf-decided-by: host
 message: Implementer finished the turn without writing or editing files
 what: An attempted file mutation has no confirmed artifact in this worker's completion evidence.
 cause: The mutation was attempted, but no successful mutation result or workspace change established an artifact.

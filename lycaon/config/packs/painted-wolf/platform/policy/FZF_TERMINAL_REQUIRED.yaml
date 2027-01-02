@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FZF_TERMINAL_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fzf_terminal_required
+x-paintedwolf-decided-by: host
 message: interactive fzf requires a terminal session
 what: '`{{ tool }}()` refused interactive fzf because no terminal session is attached.'
 cause: The fzf command was invoked in interactive mode without an interactive terminal.

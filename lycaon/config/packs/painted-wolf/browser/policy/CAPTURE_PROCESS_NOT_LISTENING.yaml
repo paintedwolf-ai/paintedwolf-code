@@ -1,0 +1,32 @@
+spec_version: "1.0"
+id: CAPTURE_PROCESS_NOT_LISTENING
+kind: schema
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.handle, paintedwolf.navigation_url, paintedwolf.owned_addresses, paintedwolf.port, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "CAPTURE_PROCESS_NOT_LISTENING"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:visual_capture
+message: Process {{ paintedwolf.handle }} is not listening at {{ paintedwolf.navigation_url }}
+what: >-
+  The running process {{ paintedwolf.handle }} is not listening on an address reachable by {{ paintedwolf.navigation_url }} (port {{ paintedwolf.port }}){% if paintedwolf.owned_addresses %}; it is listening on {{ paintedwolf.owned_addresses }}{% endif %}.
+cause: Either the server has not bound port {{ paintedwolf.port }} yet, it bound a different port, or it bound a different address family than {{ paintedwolf.navigation_url }}.
+why: When process_handle is supplied, the target address must be one on which that process or one of its children listens.
+fix: >-
+  {% if paintedwolf.owned_addresses %}Call {{ tool }} with an address where {{ paintedwolf.handle }} is listening ({{ paintedwolf.owned_addresses }} on port {{ paintedwolf.port }}), or bind the server to the address you want.{% else %}Wait for {{ paintedwolf.handle }} to bind port {{ paintedwolf.port }}, or inspect its output to confirm the port it bound before calling {{ tool }} again.{% endif %}
+instead: Confirm where the process listens before opening the page
+x-paintedwolf-scenarios:
+  - id: not_bound
+    vars:
+      tool: capture_page
+      handle: proc-1
+      navigation_url: http://127.0.0.1:8090/
+      port: "8090"
+  - id: other_family
+    vars:
+      tool: page_open
+      handle: proc-2
+      navigation_url: http://127.0.0.1:8090/
+      port: "8090"
+      owned_addresses: "[::1]"

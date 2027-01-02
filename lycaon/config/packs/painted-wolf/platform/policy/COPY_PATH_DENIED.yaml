@@ -8,6 +8,7 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_PAT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
+x-paintedwolf-decided-by: host
 message: copy:copy path matches deny glob
 what: The copy path {{ paintedwolf.path }} is protected.
 cause: A source or destination crossed the host write-protection boundary.

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_NOT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
+x-paintedwolf-decided-by: outside
 message: copy:copy source does not exist
 what: The copy source {{ paintedwolf.path }} does not exist.
 cause: The source path could not be found.

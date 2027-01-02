@@ -2845,6 +2845,22 @@ host_facts:
  - name: paintedwolf.port
    type: string
    diagnostic: true
+ - name: paintedwolf.holder_other_session
+   type: bool
+   observation: True when another process in this session holds the target port.
+   diagnostic: true
+ - name: paintedwolf.holder_unreadable
+   type: bool
+   observation: True when a process whose holder could not be read holds the target port.
+   diagnostic: true
+ - name: paintedwolf.owned_addresses
+   type: string
+   observation: Loopback addresses where the named process was observed listening on the target port.
+   diagnostic: true
+ - name: paintedwolf.answer_addresses
+   type: string
+   observation: Literal loopback addresses on the target port where the named process answers connections.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
    diagnostic: true

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_P
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chmod
+x-paintedwolf-decided-by: host
 message: chmod path matches a hard deny glob
 what: Permission changes are denied for {{ paintedwolf.path }}.
 cause: The target crosses a host write-protection boundary.

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_WAKE_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: This watch cannot start a turn
 what: This watch may not start a turn when it matches.
 cause: '{{ paintedwolf.rejection_reason }}'

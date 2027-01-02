@@ -158,6 +158,7 @@ func (a *ExecutionWait) Block(ctx context.Context, state WaitState) (func(), err
 	}
 	prior := w.live[key]
 	state.Jobs = append([]string(nil), state.Jobs...)
+	state.Relations = append([]string(nil), state.Relations...)
 	blocked := &blockedActivity{state: state, deadlines: slices.Clone(w.deadlines[a]), prior: prior, active: true}
 	w.live[key] = blocked
 	w.clear()
@@ -202,6 +203,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 	}
 	state := WaitState{}
 	jobs := map[string]bool{}
+	relations := map[string]bool{}
 	for _, head := range w.live {
 		for blocked := head; blocked != nil; blocked = blocked.prior {
 			if blocked.active {
@@ -231,6 +233,9 @@ func (w *executionWaits) publish(ctx context.Context) error {
 			}
 			state.Records = state.Records || fact.Records
 			state.Workers = state.Workers || fact.Workers
+			for _, relation := range fact.Relations {
+				relations[relation] = true
+			}
 			events := len(fact.Jobs) > 0 || fact.Records
 			if activity == w.foreground && events {
 				foregroundReason = fact.Statement
@@ -253,6 +258,10 @@ func (w *executionWaits) publish(ctx context.Context) error {
 		state.Jobs = append(state.Jobs, job)
 	}
 	sort.Strings(state.Jobs)
+	for relation := range relations {
+		state.Relations = append(state.Relations, relation)
+	}
+	sort.Strings(state.Relations)
 	if plan, held := w.plan, slices.Clone(w.held); plan != nil {
 		state.Resume = func() ResumePlan {
 			if processes {

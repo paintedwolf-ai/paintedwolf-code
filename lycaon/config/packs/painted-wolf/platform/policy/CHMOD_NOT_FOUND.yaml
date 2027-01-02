@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_N
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chmod
+x-paintedwolf-decided-by: outside
 message: chmod path does not exist
 what: The target for chmod path {{ paintedwolf.path }} does not exist.
 cause: The requested path or its resolved link target is absent.

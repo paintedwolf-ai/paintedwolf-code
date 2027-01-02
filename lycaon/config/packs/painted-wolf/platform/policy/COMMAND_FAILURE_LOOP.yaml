@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_FAILURE_LOOP"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_loop
+x-paintedwolf-decided-by: outside
 message: command is stuck in a failure loop
 what: '{% if paintedwolf.command %}Command `{{ paintedwolf.command }}`{% else %}This command{% endif %} has failed{% if paintedwolf.failure_count_known %} {{ paintedwolf.count }} times in a row{% else %} repeatedly{% endif %}.'
 cause: Repeating the same confined invocation without changed execution context spends budget without new information.

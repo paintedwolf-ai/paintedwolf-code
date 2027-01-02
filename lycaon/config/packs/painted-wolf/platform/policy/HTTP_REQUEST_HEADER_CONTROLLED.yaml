@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_HEADER_CONTROLLED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_args
+x-paintedwolf-decided-by: host
 message: A request header is controlled by the host
 what: >-
   {% if paintedwolf.python_guest %}The host sets the `{{ paintedwolf.controlled_header }}` header for this requests call.{% else %}The host controls the `{{ paintedwolf.controlled_header }}` request header.{% endif %}

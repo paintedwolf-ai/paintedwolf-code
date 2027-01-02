@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:execution_capability
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: A program was not started because no approval covered its start.
 what: A program was not started because no approval covered its start.

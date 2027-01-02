@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VIDEO_BYTES_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: outside
 message: view_video file exceeds the video byte limit
 what: '{{ tool }} cannot view {{ paintedwolf.path }} because its {{ paintedwolf.bytes }} bytes exceed the {{ paintedwolf.max_bytes }}-byte video limit.'
 cause: The file is larger than the video byte limit, checked before any bytes are read.

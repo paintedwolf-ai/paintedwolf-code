@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_REDIRECTION_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: redirection cannot run as written
 what: 'A stream redirection was refused{% if paintedwolf.operator %}: `{{ paintedwolf.operator }}`{% endif %}{% if paintedwolf.redirection_issue %} ({{ paintedwolf.redirection_issue }}){% endif %}.'
 cause: '{% if paintedwolf.redirection_terminal %}This terminal surface owns stdin, stdout and stderr.{% else %}{% if paintedwolf.redirection_pipe %}This argv surface does not combine a pipe endpoint and file redirection on the same stream.{% endif %}{% endif %}'

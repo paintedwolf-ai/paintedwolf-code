@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "provider_response_invalid"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: The provider rejected the response structure
 what: Your last response had an invalid response structure and was not accepted.
 cause: The provider parser rejected the response envelope.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_INVOKE_PROSE_TURN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Tools cannot run on a prose-only turn
 what: This tool cannot run during closeout
 cause: This turn has entered closeout; ordinary tool execution is closed.

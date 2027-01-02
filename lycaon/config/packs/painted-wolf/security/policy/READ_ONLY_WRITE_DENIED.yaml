@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "READ_ONLY_WRITE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_write
+x-paintedwolf-decided-by: host
 message: 'Writing **{{ paintedwolf.path }}** is not allowed: this work is read-only'
 what: 'Writing **{{ paintedwolf.path }}** is not allowed: this work is read-only.'
 cause: 'This work may read project files but not change them.'

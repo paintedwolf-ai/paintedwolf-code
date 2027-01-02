@@ -8,6 +8,7 @@ when: paintedwolf.operation == "mkdir" && paintedwolf.rejection_code == "MKDIR_P
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mkdir
+x-paintedwolf-decided-by: host
 message: mkdir:mkdir path matches deny glob
 what: Directory creation is denied at {{ paintedwolf.path }}.
 cause: The resolved path is protected by the host write policy.
