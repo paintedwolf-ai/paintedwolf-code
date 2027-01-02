@@ -238,7 +238,7 @@ func TestParkedProgramAtHostWaitIsUntouchedByFinishedOrAskingWorkers(t *testing.
 			})
 			env := anchor.Envelope{}
 			if tc.needsDec {
-				env.WorkerDecision = &api.WorkerDecisionRequest{ID: "dec-1", Question: "Proceed?"}
+				env.WithWorkerDecision(api.WorkerDecisionRequest{Question: "Proceed?"}, "alpha")
 			}
 			f.loop.Nudges.deliverNudge(t.Context(), parkSession, pendingLoopWake{
 				wake: anchor.WorkerTaskFinished, legID: "job-1", completingJobID: "job-1", seq: 1, env: env,
@@ -258,27 +258,30 @@ func TestParkedProgramAtHostWaitIsUntouchedByFinishedOrAskingWorkers(t *testing.
 func TestOpenPersonQuestionApprovalAndGateProtectParkedProgram(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		wf   *fakeLoopWorkflowSource
+		wf   workflowFixtureSource
 	}{
 		{
 			name: "open_person_question",
-			wf: &fakeLoopWorkflowSource{
+			wf: StubLoopWF{
 				run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
 				vars: map[string]any{"pending_user_input": map[string]any{"question": "Ship?"}},
 			},
 		},
 		{
 			name: "open_human_approval",
-			wf: &fakeLoopWorkflowSource{
-				run:      &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
-				approval: true,
+			wf: humanApprovalParkWF{
+				StubLoopWF: StubLoopWF{
+					run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
+				},
+				awaiting: true,
 			},
 		},
 		{
 			name: "open_workflow_gate",
-			wf: &fakeLoopWorkflowSource{
-				run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
-				held: true,
+			wf: StubLoopWF{
+				run:                &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
+				hostObligationHeld: true,
+				hostObligationKind: "workflow_gate",
 			},
 		},
 	} {
