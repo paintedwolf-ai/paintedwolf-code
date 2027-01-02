@@ -83,16 +83,12 @@ func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 	})
 
 	parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{
-		Posture:       api.SessionPostureBuild,
-		WorkspacePath: gitRepoDir(t),
+		Posture: api.SessionPostureBuild,
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
-	child, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{
-		ParentSessionID: parent.ID,
-		AgentType:       "web-researcher",
-		Posture:         api.SessionPostureBuild,
-		WorkspacePath:   parent.WorkspacePath,
-	}, testdbseed.DefaultProjectID)
+	child, err := st.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{
+		AgentType: "web-researcher",
+	})
 	testutil.FailErr(t, "create web-researcher session", err)
 
 	assembly, err := mgr.Runner.Preparation.Build(t.Context(), child, child.ID, promptinput.Input{
