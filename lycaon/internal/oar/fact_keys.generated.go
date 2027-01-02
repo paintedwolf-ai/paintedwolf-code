@@ -905,6 +905,7 @@ var (
 	KeyRevisionChangeObserved                   = NewFactKey[bool]("paintedwolf.revision_change_observed", oarcore.TypeBool)
 	KeyRootLabel                                = NewFactKey[string]("paintedwolf.root_label", oarcore.TypeString)
 	KeyRootStatus                               = NewFactKey[string]("paintedwolf.root_status", oarcore.TypeString)
+	KeyRosterHasFileReader                      = NewFactKey[bool]("paintedwolf.roster_has_file_reader", oarcore.TypeBool)
 	KeyRowCount                                 = NewFactKey[int64]("paintedwolf.row_count", oarcore.TypeInt)
 	KeyRowFaults                                = NewFactKey[string]("paintedwolf.row_faults", oarcore.TypeString)
 	KeyRowSecretMasks                           = NewFactKey[[]string]("paintedwolf.row_secret_masks", oarcore.TypeListString)

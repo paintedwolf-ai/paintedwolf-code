@@ -3622,12 +3622,6 @@
       "emit": "guard:worker_summary",
       "summary": "The worker stopped at the armed spend limit before it reported."
     },
-    "WORKER_SUMMARY_NO_ARTIFACT": {
-      "branch_instruction": "Treat the implementation claim as unverified until the actual artifact evidence or no-change justification is established",
-      "category": "recoverable",
-      "emit": "guard:worker_summary",
-      "summary": "Worker round finished without disk proof of implementation (no successful file mutation or workspace change)"
-    },
     "WORKER_SUMMARY_TOO_LONG": {
       "branch_instruction": "Keep the brief within {{ paintedwolf.max_chars }} characters. Reuse observed evidence and preserve unresolved risks when submitting the corrected report.",
       "category": "recoverable",
