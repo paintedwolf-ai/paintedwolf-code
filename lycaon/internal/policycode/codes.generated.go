@@ -461,6 +461,7 @@ var (
 	SandboxTryWriteRoot                         = Code{"SANDBOX_TRY_WRITE_ROOT", api.ToolResultUiVisibilityBenign}
 	SandboxWorktreeBehindIndex                  = Code{"SANDBOX_WORKTREE_BEHIND_INDEX", api.ToolResultUiVisibilityBenign}
 	SandboxWriteRootDenied                      = Code{"SANDBOX_WRITE_ROOT_DENIED", api.ToolResultUiVisibilityBenign}
+	SaveRemainderLeft                           = Code{"SAVE_REMAINDER_LEFT", api.ToolResultUiVisibilityBenign}
 	ScanAccountingNotInWorkflow                 = Code{"SCAN_ACCOUNTING_NOT_IN_WORKFLOW", api.ToolResultUiVisibilityBenign}
 	ScanCompareCoverageIncomplete               = Code{"SCAN_COMPARE_COVERAGE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	ScanCompareDefinitionMismatch               = Code{"SCAN_COMPARE_DEFINITION_MISMATCH", api.ToolResultUiVisibilityBenign}

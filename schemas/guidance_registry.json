@@ -2600,6 +2600,12 @@
       "emit": "guard:sandbox_write_root",
       "summary": "{{ tool }} was not granted write access to {{ paintedwolf.path }}."
     },
+    "SAVE_REMAINDER_LEFT": {
+      "branch_instruction": "Leave the saved file in place and remove the aside copy when ready",
+      "category": "informational",
+      "emit": "guard:save_remainder",
+      "summary": "The save landed, and the earlier version stayed on disk at {{ paintedwolf.remainder_paths }} because the final unlink failed."
+    },
     "SCAN_ACCOUNTING_NOT_IN_WORKFLOW": {
       "branch_instruction": "Use scan_accounting() only inside an active workflow run.",
       "category": "recoverable",

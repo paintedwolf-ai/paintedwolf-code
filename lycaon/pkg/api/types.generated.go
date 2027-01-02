@@ -4016,7 +4016,9 @@ type EditorCommandHistory struct {
 // EditorDocument Accepted collaborative document for a stable logical file in the project branch.
 type EditorDocument struct {
 	// Original revision reserved for this save operation when its publication already has a durable journal. The document itself is the current accepted state.
-	SaveRevision        int64                 `json:"save_revision,omitempty"`
+	SaveRevision int64 `json:"save_revision,omitempty"`
+	// Path to the earlier version left aside on disk when the save landed without atomic exchange and the final unlink failed.
+	SaveRemainder       string                `json:"save_remainder,omitempty"`
 	CommandHistory      *EditorCommandHistory `json:"command_history,omitempty"`
 	Epoch               int64                 `json:"epoch"`
 	StateVector         []byte                `json:"state_vector"`

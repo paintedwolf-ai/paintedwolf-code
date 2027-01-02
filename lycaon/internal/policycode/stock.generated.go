@@ -541,6 +541,7 @@ var stock = map[string]Code{
 	"SANDBOX_TRY_WRITE_ROOT":                           {"SANDBOX_TRY_WRITE_ROOT", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_WORKTREE_BEHIND_INDEX":                    {"SANDBOX_WORKTREE_BEHIND_INDEX", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_WRITE_ROOT_DENIED":                        {"SANDBOX_WRITE_ROOT_DENIED", api.ToolResultUiVisibilityBenign},
+	"SAVE_REMAINDER_LEFT":                              {"SAVE_REMAINDER_LEFT", api.ToolResultUiVisibilityBenign},
 	"SCAN_ACCOUNTING_NOT_IN_WORKFLOW":                  {"SCAN_ACCOUNTING_NOT_IN_WORKFLOW", api.ToolResultUiVisibilityBenign},
 	"SCAN_COMPARE_COVERAGE_INCOMPLETE":                 {"SCAN_COMPARE_COVERAGE_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"SCAN_COMPARE_DEFINITION_MISMATCH":                 {"SCAN_COMPARE_DEFINITION_MISMATCH", api.ToolResultUiVisibilityBenign},

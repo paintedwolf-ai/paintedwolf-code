@@ -15892,6 +15892,8 @@ export interface components {
              * @description Original revision reserved for this save operation when its publication already has a durable journal. The document itself is the current accepted state.
              */
             save_revision?: number;
+            /** @description Path to the earlier version left aside on disk when the save landed without atomic exchange and the final unlink failed. */
+            save_remainder?: string;
             command_history?: components["schemas"]["EditorCommandHistory"];
             /** Format: int64 */
             epoch: number;
