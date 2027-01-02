@@ -6,9 +6,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"mvdan.cc/sh/v3/expand"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"mvdan.cc/sh/v3/expand"
 )
 
 // operated expands ${name OP word}. Only = and := assign, in the frame the
