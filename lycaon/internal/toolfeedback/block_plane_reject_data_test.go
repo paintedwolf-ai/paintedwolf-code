@@ -292,3 +292,42 @@ func TestApplyToolRejectObservationsDoesNotClassifyMCPByNamePrefix(t *testing.T)
 		t.Fatalf("MCP_ prefix without structured MCP identity set MCPErrorCode = %q, want empty", prefixOnly.MCP.MCPErrorCode)
 	}
 }
+
+func TestAskModeDatabaseChangeRefusalRendersThroughBlockPlane(t *testing.T) {
+	bp := stockBlockPlane(t)
+	for _, tc := range []struct {
+		name       string
+		modeDenied bool
+	}{
+		{name: "ask_mode", modeDenied: false},
+		{name: "upgraded_agent_mode", modeDenied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := map[string]any{
+				"command":            "sqlite3",
+				"change_in_ask_mode": true,
+				"database_relation":  "hidden_table",
+			}
+			if tc.modeDenied {
+				data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+				data[commandsurface.RejectModeDenied] = true
+			}
+			reject := &toolrejection.ToolReject{
+				Code:       policycode.SessionAskModeActive,
+				Data:       data,
+				NoFallback: true,
+				DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+					return toolrejection.DatabaseRecovery{Relation: "workers"}, true
+				},
+			}
+			err := bp.RejectObservation(t.Context(), "command", "coordinator", nil, reject)
+			refusal, ok := guidance.RefusalFromError(err)
+			if !ok || refusal.Code() != policycode.SessionAskModeActive || len(refusal.Copy) == 0 || strings.TrimSpace(refusal.Body) == "" {
+				t.Fatalf("refusal = %v, want rendered %s with policy copy", err, policycode.SessionAskModeActive)
+			}
+			if strings.Contains(refusal.Body, "hidden_table") {
+				t.Fatalf("unscrubbed database_relation leaked into refusal body: %s", refusal.Body)
+			}
+		})
+	}
+}
