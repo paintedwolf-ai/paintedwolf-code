@@ -34,8 +34,11 @@ func TestStopAfterReleaseBeforeRebuildMarkerRecovers(t *testing.T) {
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := LoadJobMeta(metaDir)
 	testutil.FailErr(t, "load meta", err)
-	viewID := "worker-stopped-after-release-v1"
-	meta.ViewID = viewID
+	viewID := meta.ViewID
+	if viewID == "" {
+		viewID = binding.ID
+		meta.ViewID = viewID
+	}
 	meta.AdapterID = adapter.AdapterFUSELinux
 	meta.PreparationKind = adapter.PreparationMounted
 	meta.SnapshotComplete = true

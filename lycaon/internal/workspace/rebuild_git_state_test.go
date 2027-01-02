@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -59,14 +60,24 @@ func TestClearedAndRebuiltWorkerFolderKeepsGitTagsStashesAndStagedIndex(t *testi
 	wantStagedIndex := gittest.Run(t, root, "ls-files", "--stage")
 	wantCachedDiff := gittest.Run(t, root, "diff", "--cached")
 
-	// Publish checkpoint, then evict (clear) and rebuild from the checkpoint.
+	// Publish checkpoint, verify the repository state proves rebuildable from the checkpoint,
+	// then clear the worker folder and rebuild from the checkpoint.
 	cpID, err := PublishBranchCheckpoint(ctx, state, root)
 	testutil.FailErr(t, "publish checkpoint", err)
 	if cpID == "" {
 		t.Fatal("expected published checkpoint ID")
 	}
 
-	// EvictWorkerBranch should succeed once tags, stashes, and staged index are captured in the checkpoint.
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	testutil.FailErr(t, "load meta", err)
+	_, manifest, err := meta.OpenPublication(state, cpID)
+	testutil.FailErr(t, "open publication", err)
+	layout, err := layoutFromJobMeta(meta)
+	testutil.FailErr(t, "layout", err)
+	_, err = repositoryEvidence(ctx, state, root, layout.Roots, &manifest, true)
+	testutil.FailErr(t, "verify repository rebuilds from checkpoint", err)
+
+	preparePreviouslyEvictedCopy(t, mgr, root)
 	testutil.FailErr(t, "evict worker branch", mgr.EvictWorkerBranch(ctx, root, nil))
 	if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
 		t.Fatalf("expected worker folder to be evicted, got stat err: %v", statErr)

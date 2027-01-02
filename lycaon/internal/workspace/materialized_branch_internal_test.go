@@ -688,7 +688,7 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 			testutil.FailErr(t, "damage", os.WriteFile(enginepaths.StatManifestForBranchRoot(root), []byte("{"), 0o600))
 		},
 		"checkpoint": func(t *testing.T, _ string, meta *JobMeta) {
-			dir := filepath.Join(meta.CheckpointStoreDir, "checkpoints", checkpointID)
+			dir := filepath.Join(meta.CheckpointStoreDir, "checkpoints", meta.LastPublishedCheckpointID)
 			testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o700))
 			testutil.FailErr(t, "damage", os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{"), 0o600))
 		},
@@ -706,7 +706,7 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 				metaDir := enginepaths.MetaDirForBranchRoot(binding.Root)
 				meta, err := LoadJobMeta(metaDir)
 				testutil.FailErr(t, "load meta", err)
-				meta.LastPublishedCheckpointID = checkpointID
+				meta.LastPublishedCheckpointID = checkpointID + "-" + job
 				meta.CheckpointStoreDir = filepath.Join(branches, adapterRuntimeDirName, "recovery", "checkpoints")
 				if job == "job-2-damaged" {
 					damage(t, binding.Root, &meta)
@@ -720,14 +720,15 @@ func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
 			_, err := next.RecoverWorkerViews(t.Context())
 			testutil.FailErr(t, "startup recovery", err)
 			for _, job := range jobs {
+				wantDamaged := checkpointID + "-" + job
 				storeDir, id, err := ReadBranchCheckpoint(roots[job])
 				if job == "job-2-damaged" {
-					if err != nil || id != checkpointID {
-						t.Errorf("the damaged worker names checkpoint %q (err=%v), want %q as before", id, err, checkpointID)
+					if err != nil || id != wantDamaged {
+						t.Errorf("the damaged worker names checkpoint %q (err=%v), want %q as before", id, err, wantDamaged)
 					}
 					continue
 				}
-				if _, _, openErr := checkpoint.OpenStoredManifest(storeDir, id); err != nil || id == "" || id == checkpointID || openErr != nil {
+				if _, _, openErr := checkpoint.OpenStoredManifest(storeDir, id); err != nil || id == "" || id == wantDamaged || openErr != nil {
 					t.Errorf("%s has no checkpoint after the start: %q (err=%v openErr=%v)", job, id, err, openErr)
 				}
 			}
