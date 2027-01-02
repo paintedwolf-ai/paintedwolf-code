@@ -48,7 +48,7 @@ func (m *Matcher) streamEvidence(ctx context.Context, memory *streamMemory) ([]s
 		if err := memory.take(allowance); err != nil {
 			return nil, err
 		}
-		needles := harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable))
+		needles := v.needles()
 		retained := int64(len(needles)) * 512
 		for _, n := range needles {
 			retained += int64(len(n.text))

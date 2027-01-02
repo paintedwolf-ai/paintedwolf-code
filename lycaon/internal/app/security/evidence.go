@@ -96,7 +96,7 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 			}
 			out = append(out, secretmatch.HarvestedValue{
 				Name: v.Name, Container: v.Container,
-				Secret: v.Secret(), Fingerprint: v.Fingerprint,
+				Secret: v.Secret(), Fingerprint: v.Fingerprint, Spellings: v.Spellings(),
 				RuleID: v.RuleID, Title: v.Title, Source: v.Source, Reference: v.Reference,
 				Retired: v.Retired, NonDisclosable: v.NonDisclosable,
 			})
