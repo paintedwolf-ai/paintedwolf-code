@@ -402,7 +402,7 @@ func runPromptWithCardHandler(t *testing.T, s *commandProgramSession, prompt str
 	t.Helper()
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.h.Sessions.Service.Prompt(s.h.OwnerCtx(t, t.Context()), s.session, wire.PromptRequest{Text: prompt})
+		_, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, prompt)
 		done <- err
 	}()
 	kind := wire.CheckpointKindToolApproval
