@@ -134,11 +134,9 @@ func TestRestartOpenChatKeepsRunningWorkflowsAndContinues(t *testing.T) {
 	h := wiring.BuildForTestAt(t, storeDir, wiring.WithRecordingLLM(), wiring.WithoutCoordinatorLoop())
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "restart-keep-running")
-	projectID := uuid.NewString()
-	h.AttachProjectRoot(t, projectID, dir)
-
-	sessWorker, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureSpec, ProjectID: projectID}, projectID)
+	sessWorker, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureSpec}, dir)
 	testutil.FailErr(t, "create session with waiting worker", err)
+	projectID := sessWorker.ProjectID
 	runWorker, err := h.Workflows.Manager.Starts.StartHuman(ctx, sessWorker.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "plan with waiting worker",
 	})
