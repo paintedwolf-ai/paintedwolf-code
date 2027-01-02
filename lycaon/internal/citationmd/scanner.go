@@ -118,7 +118,7 @@ func (s *nodeScanner) feedLexeme(b byte) scanResult {
 	switch b {
 	case '"':
 		if len(s.buf) != s.memberStart {
-			return scanRelease
+			return s.releaseUnlessWorded(b)
 		}
 		s.inQuote = true
 	case '#':
@@ -134,7 +134,7 @@ func (s *nodeScanner) feedLexeme(b byte) scanResult {
 		return s.endMember(b)
 	default:
 		if !isPathByte(b) {
-			return scanRelease
+			return s.releaseUnlessWorded(b)
 		}
 	}
 	s.buf = append(s.buf, b)
@@ -160,7 +160,7 @@ func (s *nodeScanner) feedAfterQuote(b byte) scanResult {
 	if b == ':' {
 		next := len(s.buf) + 1
 		if s.indexed || next >= len(s.window) || s.window[next] < '0' || s.window[next] > '9' {
-			return scanRelease
+			return s.releaseUnlessWorded(b)
 		}
 		return s.confirm(modeCitation, b)
 	}
@@ -168,7 +168,7 @@ func (s *nodeScanner) feedAfterQuote(b byte) scanResult {
 }
 
 // feedAfterMember allows only a quoted excerpt, a separator or the close after a
-// complete member, so that bracketed prose releases at its first word.
+// complete member, so that bracketed prose is known at its first word.
 func (s *nodeScanner) feedAfterMember(b byte) scanResult {
 	switch b {
 	case ' ', '\t', '\r':
@@ -189,7 +189,7 @@ func (s *nodeScanner) feedAfterMember(b byte) scanResult {
 		s.buf = append(s.buf, b)
 		return scanClosed
 	default:
-		return scanRelease
+		return s.releaseUnlessWorded(b)
 	}
 }
 
@@ -201,11 +201,11 @@ func (s *nodeScanner) endMember(b byte) scanResult {
 			s.memberStart = len(s.buf)
 			return scanPending
 		}
-		return scanRelease
+		return s.releaseUnlessWorded(b)
 	}
 	attempt, plausible := judgeMember(member, s.indexed, s.opts)
 	if !plausible {
-		return scanRelease
+		return s.releaseUnlessWorded(b)
 	}
 	s.attempt = s.attempt || attempt
 	switch b {
@@ -231,6 +231,77 @@ func (s *nodeScanner) nextMember(b byte) scanResult {
 	s.buf = append(s.buf, b)
 	s.memberStart = len(s.buf)
 	return scanPending
+}
+
+// releaseUnlessWorded ends a bracket that holds more than references. It is prose,
+// unless a reference stands among its words.
+func (s *nodeScanner) releaseUnlessWorded(b byte) scanResult {
+	if !namesReference(s.window, s.indexed, s.opts) {
+		return scanRelease
+	}
+	s.confirm(modeCitation, b)
+	if b == ']' {
+		return scanClosed
+	}
+	return scanPending
+}
+
+// namesReference reports whether the closed bracket that window opens with holds a
+// handle or a coordinate on a path. A bracket with a link, code or another bracket in
+// it is left to them. It reads no further than the next bracket.
+func namesReference(window string, indexed bool, opts Options) bool {
+	var found bool
+	var before [2]string
+	start := 1
+	for i := 1; i < len(window); i++ {
+		switch b := window[i]; b {
+		case '[', '`', '<', '\\':
+			return false
+		case '"':
+			length := strings.IndexByte(window[i+1:], '"')
+			if length < 0 {
+				return false
+			}
+			i += length + 1
+		case ']', ' ', '\t', '\r', ',':
+			token := window[start:i]
+			start = i + 1
+			if isBareURL(token) {
+				return false
+			}
+			found = found || isReference(token, indexed, opts) || !indexed && spellsLines(before, token, opts)
+			if b == ']' {
+				return found
+			}
+			if token != "" {
+				before = [2]string{before[1], token}
+			}
+		}
+	}
+	return false
+}
+
+// isReference reports whether one unquoted word is a handle or has a coordinate.
+func isReference(word string, indexed bool, opts Options) bool {
+	if name, _, ok := strings.Cut(word, "#"); ok {
+		shaped := handleWithCoordinate.MatchString(word) || handleWithPath.MatchString(word)
+		if shaped && opts.claimsHandle(terminalKind(name)) {
+			return true
+		}
+	}
+	if indexed {
+		return false
+	}
+	if isMalformedCoordinate(word) {
+		return true
+	}
+	path, start, _, ok := splitCoordinate(word)
+	return ok && start != "" && validBarePath(path) && isCitationAttempt(path, start, false, opts)
+}
+
+// spellsLines reports whether word ends a coordinate in words, as in `a.go lines 3-9`.
+func spellsLines(before [2]string, word string, opts Options) bool {
+	return validBarePath(before[0]) && linesAfterHandle.MatchString(before[1]+" "+word) && isCitationAttempt(before[0], "1", false, opts)
 }
 
 // judgeMember classifies a bare member. plausible false means no citation can

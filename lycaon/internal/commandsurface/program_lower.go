@@ -1,6 +1,7 @@
 package commandsurface
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -30,13 +31,78 @@ func (c *programCompiler) statement(s *syntax.Stmt) Statement {
 	return out
 }
 
-// pipelineText returns a pipe operand's source. A further pipe keeps no text of
+// extent is a part of the source that no one node covers.
+type extent struct{ pos, end syntax.Pos }
+
+func (e extent) Pos() syntax.Pos { return e.pos }
+func (e extent) End() syntax.Pos { return e.end }
+
+// piped states the source of a pipe's operand. A further pipe keeps none of
 // its own: its operands carry theirs.
-func (c *programCompiler) pipelineText(s *syntax.Stmt) string {
+func (c *programCompiler) piped(s *syntax.Stmt, out *Statement) {
 	if inner, ok := s.Cmd.(*syntax.BinaryCmd); ok && inner.Op == syntax.Pipe && len(s.Redirs) == 0 && !s.Negated {
-		return ""
+		return
 	}
-	return c.text(s, s)
+	head := extent{s.Pos(), headEnd(s)}
+	texts := []string{c.text(head, head)}
+	out.Head = c.span(head)
+	syntax.Walk(s, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil && !head.end.After(r.Hdoc.Pos()) {
+			document := c.document(r)
+			out.Documents = append(out.Documents, c.span(document))
+			texts = append(texts, c.text(document, document))
+		}
+		return true
+	})
+	out.PipelineText = strings.Join(texts, "\n")
+}
+
+// headEnd is where a statement ends on its own lines: a here-document's text
+// starts on the line after them.
+func headEnd(s *syntax.Stmt) syntax.Pos {
+	end := s.Pos()
+	switch cmd := s.Cmd.(type) {
+	case nil:
+	case *syntax.BinaryCmd:
+		end = headEnd(cmd.Y)
+	case *syntax.FuncDecl:
+		end = headEnd(cmd.Body)
+	case *syntax.TimeClause:
+		end = cmd.End()
+		if cmd.Stmt != nil {
+			end = headEnd(cmd.Stmt)
+		}
+	default:
+		end = cmd.End()
+	}
+	for _, r := range s.Redirs {
+		if word := r.Word.End(); word.After(end) {
+			end = word
+		}
+	}
+	return end
+}
+
+// document is a here-document's text and the line with its end word.
+func (c *programCompiler) document(r *syntax.Redirect) extent {
+	out := extent{r.Hdoc.Pos(), r.Hdoc.End()}
+	word, ok := c.literal(r.Word)
+	for at := int(out.pos.Offset()); ok && at < len(c.source); {
+		line, _, more := bytes.Cut(c.source[at:], []byte("\n"))
+		ends := line
+		if r.Op == syntax.DashHdoc {
+			ends = bytes.TrimLeft(line, "\t")
+		}
+		if string(ends) == word {
+			out.end = syntax.NewPos(uint(at+len(line)), out.end.Line(), out.end.Col())
+			break
+		}
+		if !more {
+			break
+		}
+		at += len(line) + 1
+	}
+	return out
 }
 
 // text returns the source from the start of first to the end of last.
@@ -90,7 +156,8 @@ func (c *programCompiler) command(cmd syntax.Command) CommandNode {
 	case *syntax.BinaryCmd:
 		out := BinaryCommand{SyntaxLocation: loc, Operator: v.Op.String(), Left: c.statement(v.X), Right: c.statement(v.Y)}
 		if v.Op == syntax.Pipe {
-			out.Left.PipelineText, out.Right.PipelineText = c.pipelineText(v.X), c.pipelineText(v.Y)
+			c.piped(v.X, &out.Left)
+			c.piped(v.Y, &out.Right)
 		}
 		return out
 	case *syntax.IfClause:

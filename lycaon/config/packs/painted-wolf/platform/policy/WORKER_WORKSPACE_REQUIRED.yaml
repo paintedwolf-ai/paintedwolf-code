@@ -3,18 +3,22 @@ id: WORKER_WORKSPACE_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.agent_type, paintedwolf.rejection_code, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "WORKER_WORKSPACE_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: Worker type requires a workspace
-what: The requested worker type requires an attached project folder.
-cause: The requested work needs an attached folder, but this session has none.
+what: "The agent {{ paintedwolf.agent_type }} works in a project folder, and this chat has none."
+cause: Only the user can add a folder to the chat.
 why: A workspace-bound worker cannot safely resolve scope or persist project changes without an attached folder.
-fix: Attach a project folder, then dispatch this worker again.
-instead: Ask the user to attach a folder, then dispatch again
+fix: 'Ask the user to add the project folder, if the work needs one. {% if paintedwolf.workflow_allowed_agents %}Start one of these agents without a folder: {{ paintedwolf.workflow_allowed_agents }}.{% else %}No agent can start without a folder.{% endif %}'
+instead: Ask the user to add the folder, or do without it
 x-paintedwolf-scenarios:
   - id: no_workspace
+    vars:
+      agent_type: implementer
+      workflow_allowed_agents: [web-researcher]
+  - id: no_agent_left
     vars:
       agent_type: implementer

@@ -111,6 +111,31 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 	}
 }
 
+func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelatedTools(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command"})
+	baseInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, baseReader, baseReader.Offered())
+	testutil.FailErr(t, "base ToolProcedureInputs", err)
+	if slices.Contains(baseInputs, "capture_page") {
+		t.Fatalf("base inputs unexpectedly contain unoffered capture_page: %v", baseInputs)
+	}
+
+	// An offered page capture changes what the procedure for running commands says.
+	withGatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "capture_page"})
+	withGatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withGatedReader, withGatedReader.Offered())
+	testutil.FailErr(t, "with-gated ToolProcedureInputs", err)
+	if !slices.Contains(withGatedInputs, "capture_page") {
+		t.Fatalf("with-gated inputs = %v, want capture_page included", withGatedInputs)
+	}
+
+	// Offering an unrelated tool (web_search) does not participate in any rendered procedures unit.
+	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "web_search"})
+	withUnrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withUnrelatedReader, withUnrelatedReader.Offered())
+	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
+	if slices.Contains(withUnrelatedInputs, "web_search") {
+		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
+	}
+}
 func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing.T) {
 	mod := configlayout.FindModuleRoot()
 	newRendererWithUnit := func(tmpl string) *prompts.InjectRenderer {
@@ -174,7 +199,7 @@ func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing
 
 func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	offered := []string{"command", "restore_version", "web_search"}
+	offered := []string{"command", "capture_page", "web_search"}
 	reader := testProcedureReader(t, prompts.CoordinatorProfileID, offered)
 	together, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, offered)
 	testutil.FailErr(t, "judge the tools together", err)
@@ -197,7 +222,7 @@ func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 
 func TestToolProcedureInputsHonorsContextCancellation(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
-	reader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "restore_version"})
+	reader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "capture_page"})
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 

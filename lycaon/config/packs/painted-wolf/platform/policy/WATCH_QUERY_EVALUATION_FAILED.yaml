@@ -28,6 +28,7 @@ x-paintedwolf-reasons:
       fix: 'Run the same command again.'
     watches_unavailable:
       cause: 'The host does not follow queries for this command.'
+      fix: 'Run the query without the watch to read the rows as they are now.'
 x-paintedwolf-scenarios:
   - id: budget
     vars:

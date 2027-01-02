@@ -55,6 +55,8 @@ type preparedAnswer struct {
 	Decision   api.WorkerDecisionRequest `json:"decision"`
 	Answer     string                    `json:"answer"`
 	ResolvedBy string                    `json:"resolved_by"`
+	// Message is what the worker reads. The row's facts leave it out.
+	Message *api.Message `json:"message,omitempty"`
 }
 
 // Prepare binds each answer to the question that is open under its request_id.
@@ -65,6 +67,11 @@ func (s *DecisionAnswerRows) Prepare(ctx context.Context, c recordcommits.Commit
 		if err != nil {
 			return nil, rowRefusal(r, err)
 		}
+		message, err := DecisionAnswerMessage(ctx, answer.Decision, answer.Answer, answer.ResolvedBy)
+		if err != nil {
+			return nil, err
+		}
+		answer.Message = &message
 		if out[i], err = literaljson.Marshal(answer); err != nil {
 			return nil, fmt.Errorf("encode prepared answer: %w", err)
 		}
@@ -182,13 +189,10 @@ func (s *DecisionAnswerRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcomm
 		if err != nil {
 			return nil, err
 		}
-		message, err := DecisionAnswerMessage(ctx, answer.Decision, answer.Answer, answer.ResolvedBy)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.Resolver.resolveTx(ctx, tx, answer.Decision, message); err != nil {
+		if err := s.Resolver.resolveTx(ctx, tx, answer.Decision, *answer.Message); err != nil {
 			return nil, rowRefusal(r, resolveRefusal(answer.Worker, err))
 		}
+		answer.Message = nil
 		facts, err := literaljson.Marshal(answer)
 		if err != nil {
 			return nil, err
@@ -231,6 +235,9 @@ func decodeAnswer(r recordrelations.WriteRequest) (preparedAnswer, error) {
 	}
 	if err := json.Unmarshal(r.Prepared, &answer); err != nil {
 		return answer, fmt.Errorf("%w: answer %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
+	}
+	if answer.Message == nil {
+		return answer, fmt.Errorf("%w: answer %d has no message", recordcommits.ErrPreparedUnreadable, r.Position)
 	}
 	return answer, nil
 }

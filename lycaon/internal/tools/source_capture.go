@@ -9,6 +9,8 @@ import (
 )
 
 // SourceCaptureLocation binds a disk pin to its physical and project coordinates.
+// A file in the session's own scratch folder has no RootID; its Path is the
+// address the session writes it with.
 type SourceCaptureLocation struct {
 	Disk        fseffect.Location
 	RootID      string
@@ -22,6 +24,9 @@ func (tc ToolContext) ResolveSourceCapture(sourceID string) (SourceCaptureLocati
 		return SourceCaptureLocation{}, false
 	}
 	rootID, rel, ok := strings.Cut(identity, "/")
+	if ok && rootID == "" {
+		return tc.scratchCapture(filepath.FromSlash(rel))
+	}
 	if !ok || !filepath.IsLocal(rel) || rel == "." {
 		return SourceCaptureLocation{}, false
 	}
@@ -48,4 +53,19 @@ func (tc ToolContext) ResolveSourceCapture(sourceID string) (SourceCaptureLocati
 		RootID: root.ID, Path: path,
 		DisplayPath: projectroot.Qualify(tc.Source.Roots, tc.Source.ActiveRootID, root, filepath.Join(root.Path, filepath.FromSlash(path))),
 	}, true
+}
+
+// scratchCapture locates a file of the session's own scratch folder by its
+// absolute path. Any other path outside the attached folders has no location here.
+func (tc ToolContext) scratchCapture(abs string) (SourceCaptureLocation, bool) {
+	areas := projectroot.SessionAreas{Scratch: tc.SessionAreas().Scratch}
+	address, ok := areas.DisplayAbs(abs, "@")
+	if !ok {
+		return SourceCaptureLocation{}, false
+	}
+	_, rel, ok := projectroot.SessionAddress(address)
+	if !ok || rel == "" {
+		return SourceCaptureLocation{}, false
+	}
+	return SourceCaptureLocation{Disk: fseffect.Location{Root: areas.Scratch, Rel: filepath.FromSlash(rel)}, Path: address, DisplayPath: address}, true
 }

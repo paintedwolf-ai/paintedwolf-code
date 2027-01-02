@@ -32,7 +32,7 @@ import (
 // itself.
 type startAdmission interface {
 	AdmitSession(ctx context.Context, sessionID string) (leave func(), err error)
-	CheckStart(ctx context.Context, task api.WorkerTask) error
+	CheckStart(ctx context.Context, task api.WorkerTask, earlier []api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
 }
 
@@ -99,7 +99,7 @@ type WorkerRowPreparer struct {
 // Prepare completes each start and checks stop reasons before approval.
 func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
-	var earlier []api.WorkerTask
+	var earlier earlierStarts
 	starting := map[string]bool{}
 	for i, r := range requests {
 		if r.Operation == insertInstructionRow {
@@ -127,7 +127,7 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 		if out[i], err = json.Marshal(start); err != nil {
 			return nil, fmt.Errorf("encode prepared worker start: %w", err)
 		}
-		earlier = append(earlier, start.Task)
+		earlier = append(earlier, start)
 	}
 	return out, nil
 }
@@ -140,7 +140,7 @@ func (p WorkerRowPreparer) withinSpendLimit() error {
 	return nil
 }
 
-func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
+func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier earlierStarts) (PreparedStart, error) {
 	args, err := startArgs(r)
 	if err != nil {
 		return PreparedStart{}, err
@@ -148,7 +148,7 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	if err := p.withinSpendLimit(); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier); err != nil {
+	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier.tasks()); err != nil {
 		return PreparedStart{}, err
 	}
 	req, err := newStartRequest(args, p.Tool)
@@ -158,6 +158,7 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	req.row = fmt.Sprintf("%s/%d/%d", c.OperationID, c.Position, r.Position)
 	req.digest = fmt.Sprintf("%x", sha256.Sum256([]byte(req.digest+"\x00"+req.row)))
 	req.workerID, _ = r.ID.(string)
+	req.earlier = earlier
 	if raw, ok := args["results_ahead"]; ok {
 		n, ok := raw.(int64)
 		if !ok || n < 0 {
@@ -333,6 +334,7 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 		return nil, rowRefusal(requests[0], err)
 	}
 	var staged []PreparedStart
+	var earlier []api.WorkerTask
 	leave := func() {
 		w.discardUnstarted(context.WithoutCancel(ctx), staged)
 		admitted()
@@ -341,7 +343,8 @@ func (w *WorkerRows) Enter(ctx context.Context, c recordcommits.Commit, requests
 	for _, r := range requests {
 		task, err := preparedJob(r)
 		if err == nil && task != nil {
-			err = runstate.RefuseToolCall(toolcontract.ToolCommand, w.queue.CheckStart(ctx, *task))
+			err = runstate.RefuseToolCall(toolcontract.ToolCommand, w.queue.CheckStart(ctx, *task, earlier))
+			earlier = append(earlier, *task)
 		}
 		if err == nil && r.Operation == insertWorkerRow {
 			var start PreparedStart

@@ -327,7 +327,6 @@ func renderStructuralInjectVariants(
 		data map[string]any
 	}{
 		{"agents-md", map[string]any{"mode": "index", "index": []map[string]any{{"path": "AGENTS.md", "bytes": 120}}}},
-		{"agents-md", map[string]any{"mode": "scope_limit", "limit": 4}},
 		{"agents-md", map[string]any{"mode": "context_limit", "limit": 8192}},
 		{"agents-md", map[string]any{"mode": "unavailable"}},
 		{"agents-md", map[string]any{"mode": "chain", "chain": []map[string]any{{"path": "AGENTS.md", "content": "Follow rules."}, {"path": "sub/AGENTS.md", "content": ""}}}},
@@ -652,7 +651,7 @@ func renderWorkerAssignmentAndPreamble(
 		{
 			"scan_inventory": "2 scanners active", "coverage_assignment": `{"obligations":1}`, "coverage_required": true,
 			"worker_name": "w-alpha", "round_instructions": "Focus on edge cases", "view_kind": "materialized",
-			"scope_has_git": wr.ws.HasGit, "agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
+			"agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
 			"charter": spawn.CharterRows(api.WorkerTaskCharter{
 				Goal: "Complete assigned slice", SharedContext: "Repo uses Go 1.24",
 				KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
@@ -674,7 +673,7 @@ func renderWorkerAssignmentAndPreamble(
 			},
 		},
 		{
-			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read", "scope_has_git": true,
+			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read",
 		},
 		{
 			"charter": spawn.CharterRows(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),

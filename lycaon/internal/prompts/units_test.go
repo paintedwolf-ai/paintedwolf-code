@@ -25,7 +25,7 @@ func TestRenderUnitSlotScopesToSingleSlotAndHonorsCancellation(t *testing.T) {
 	testutil.FailErr(t, "UnitCatalogFor", err)
 	sel := promptunit.Selection{
 		Host: promptunit.HostCoordinator,
-		Held: map[string]bool{"command_external_exec": true, "update_progress": true},
+		Held: map[string]bool{"command_external_exec": true, "plan.insert": true},
 	}
 
 	allBlocks, err := prompts.RenderUnitSlots(t.Context(), &recordingUnitRenderer{}, catalog, sel, nil)

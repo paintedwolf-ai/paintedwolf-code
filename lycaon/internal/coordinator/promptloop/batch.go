@@ -351,10 +351,13 @@ func (l *toolBatch) executeToolCallsInTurn(
 	if notRunnable != nil {
 		starting = nil
 	}
-	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, starting, &lastToolTS, st)
+	published, tellAfter, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, starting, &lastToolTS, st)
 	result.history = published
 	if err != nil {
 		return result, err
+	}
+	if tellAfter != nil {
+		defer func() { tellAfter(result.history) }()
 	}
 	// Commit tool cards before execution.
 	if err := commitAssistant(); err != nil {

@@ -177,6 +177,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandPlanInvalid
+		if data["change_in_ask_mode"] == true {
+			code = policycode.SessionAskModeActive
+		}
 	case shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
@@ -231,6 +234,22 @@ func sqlFaultFacts(data map[string]any, err error) {
 		if text != "" {
 			data[fact] = codeSpan(text)
 		}
+	}
+	if len(fault.Columns) > 0 {
+		columns := make([]string, len(fault.Columns))
+		for i, column := range fault.Columns {
+			columns[i] = codeSpan(column)
+		}
+		data["database_columns"] = columns
+		if fault.ColumnsMore > 0 {
+			data["database_columns_more"] = int64(fault.ColumnsMore)
+		}
+	}
+	switch fault.HeldBy {
+	case recordrelations.RootDatabase:
+		data["database_table_in_folder"] = true
+	case recordrelations.RecordsDatabase:
+		data["database_table_in_records"] = true
 	}
 	if fault.Bracket != nil {
 		data["database_bracket_line"], data["database_bracket_column"] = int64(fault.Bracket.Line), int64(fault.Bracket.Column)

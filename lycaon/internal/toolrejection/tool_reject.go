@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -340,6 +341,11 @@ func (e *ToolReject) Clone() *ToolReject {
 	clone.CapabilityContract = cloned(e.CapabilityContract)
 	clone.ReviewDetails = cloned(e.ReviewDetails)
 	clone.History = cloned(e.History)
+	if e.Shown != nil {
+		shown := *e.Shown
+		shown.Captured = slices.Clone(shown.Captured)
+		clone.Shown = &shown
+	}
 	return &clone
 }
 

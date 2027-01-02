@@ -45,15 +45,15 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 		{"delegation forbidden", "blueprint_plans.insert", nil, stubComplete, nil, "", "SPEC_POSTURE_DELEGATION_FORBIDDEN", "4"},
 		{"state create stub invalid", "workflow_proposals.insert", nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
 		{"state create stub valid", "workflow_proposals.insert", nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
-		{"implementer forbidden", "task", map[string]any{"agent_type": "implementer"}, expandPlan, nil, "", "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", "4"},
-		{"research phase skipped", "task", map[string]any{"agent_type": "repo-researcher"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "2"},
-		{"stub required critic incomplete", "task", map[string]any{"agent_type": "plan-reviewer"}, "## Goal\n\nx\n", runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
-		{"research required before critic", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, nil, "expand", "SPEC_POSTURE_RESEARCH_REQUIRED", "2"},
-		{"critic phase skipped", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, runstate.SetHostVar(runstate.SetHostVar(nil, "phase_skipped.review", true), "research_satisfied", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "3"},
-		{"critic scope required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubMissingScope, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
-		{"critic breaking required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubMissingBreaking, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
-		{"critic stub required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
-		{"disallowed agent", "task", map[string]any{"agent_type": "outsider"}, stubComplete, nil, "", "DISALLOWED_AGENT", ""},
+		{"implementer forbidden", "workers.insert", map[string]any{"agent_type": "implementer"}, expandPlan, nil, "", "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", "4"},
+		{"research phase skipped", "workers.insert", map[string]any{"agent_type": "repo-researcher"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "2"},
+		{"stub required critic incomplete", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, "## Goal\n\nx\n", runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
+		{"research required before critic", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, nil, "expand", "SPEC_POSTURE_RESEARCH_REQUIRED", "2"},
+		{"critic phase skipped", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, runstate.SetHostVar(runstate.SetHostVar(nil, "phase_skipped.review", true), "research_satisfied", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "3"},
+		{"critic scope required", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, stubMissingScope, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
+		{"critic breaking required", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, stubMissingBreaking, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
+		{"critic stub required", "workers.insert", map[string]any{"agent_type": "plan-reviewer"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
+		{"disallowed agent", "workers.insert", map[string]any{"agent_type": "outsider"}, stubComplete, nil, "", "DISALLOWED_AGENT", ""},
 	}
 	ctx := context.Background()
 	for _, tc := range cases {
@@ -103,7 +103,7 @@ func TestSpecPlanGateAllowsCriticOnReview(t *testing.T) {
 	engine := rulestest.BundledEngine(t, ruleConditionRegistry(t))
 	expandPlan := "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n\n## Plan breaking changes\n\nnone\n\n## Approach\n\nship it\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
 	allowed := []string{"plan-writer", "repo-researcher", "plan-reviewer", "implementer"}
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, Phase: "review", ReviewLoopActive: true, ToolName: "task", ToolArgs: map[string]any{"agent_type": "plan-reviewer"}, PlanContent: expandPlan, AllowedAgents: allowed}})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, Phase: "review", ReviewLoopActive: true, ToolName: "workers.insert", ToolArgs: map[string]any{"agent_type": "plan-reviewer"}, PlanContent: expandPlan, AllowedAgents: allowed}})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
 	if !out.Allowed {
 		t.Fatalf("expected allow on review; code=%q message=%q", out.Code, out.Message)
