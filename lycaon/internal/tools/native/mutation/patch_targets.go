@@ -176,7 +176,7 @@ func (o *Owners) PublishPatchTarget(ctx context.Context, tc tools.ToolContext, t
 			sources = []toolcontract.ExecutionRevision{target.source}
 			origin.From = []string{target.OldAbs}
 		}
-		result, err := o.applyWrite(ctx, tc, native.WriteInput{Path: target.NewAbs, Exact: true, Bytes: change.After, Memory: o.Revisions.Memory,
+		result, err := o.applyWrite(ctx, tc, native.WriteInput{Path: target.NewAbs, Exact: true, Edits: target.NewAbs == target.OldAbs, Bytes: change.After, Memory: o.Revisions.Memory,
 			Admission: native.WriteExecutionPinned, Destination: target.destination, Sources: sources}, &origin)
 		if err != nil {
 			return effect, err

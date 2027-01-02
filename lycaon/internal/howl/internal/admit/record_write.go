@@ -5,9 +5,10 @@ import (
 	"maps"
 	"slices"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // HasRequestWrites reports whether the compiled plan stages one or more
@@ -92,13 +93,10 @@ func (a Policy) checkRequestDML(p *Plan, v Action, rel recordrelations.Relation,
 	case sqlite.AuthDelete:
 		p.RequestForm = recordrelations.WriteFormDelete
 	case sqlite.AuthUpdate:
-		// SQLite reports one column at a time. Refuse a host column
-		// immediately, but judge the form only after the last callback.
+		// SQLite reports one column at a time. Judge host-owned columns and
+		// form together in checkRequestUpdates after all callbacks finish.
 		p.RequestForm = recordrelations.WriteFormUpdate
-		if !rel.Write.IsHostColumn(col) {
-			return nil
-		}
-		cols = []string{col}
+		return nil
 	default:
 		p.RequestForm = recordrelations.WriteFormInsert
 		if insertUsesSelect(p.Tokens) {

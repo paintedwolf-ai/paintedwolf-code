@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_COMMIT_PATH_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: Git change to a path refused
 what: The Git change to {{ paintedwolf.path }} was refused.
 cause: The reviewed Git path is outside the operation’s permitted scope or crosses a host policy boundary.

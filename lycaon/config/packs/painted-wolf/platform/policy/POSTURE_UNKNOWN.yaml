@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "POSTURE_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:coordinator
+x-paintedwolf-decided-by: host
 message: The session posture has no registered rules
 what: The host could not find the rules for this session's posture.
 cause: The session names a posture that the posture catalog does not register.

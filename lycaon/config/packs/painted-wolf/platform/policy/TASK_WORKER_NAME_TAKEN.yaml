@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TASK_WORKER_NAME_TAKEN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: Worker {{ paintedwolf.worker }} already exists in this session.
 what: 'Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started.'
 cause: Worker names are unique in their session and never change.

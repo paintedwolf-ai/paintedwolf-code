@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_ACTION_FIELDS_UNUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: A browser step carries fields it does not read
 what: '{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}.'
 cause: Each step type reads its own fields{% if paintedwolf.step_fields %}; a {{ paintedwolf.type }} step reads {{ paintedwolf.step_fields }}{% endif %}.

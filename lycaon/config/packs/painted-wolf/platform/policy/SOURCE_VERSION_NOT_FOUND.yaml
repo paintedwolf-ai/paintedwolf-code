@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SOURCE_VERSION_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:restore_version
+x-paintedwolf-decided-by: outside
 message: source version was not found
 what: Source version not found — {{ paintedwolf.detail }}.
 cause: The requested version id does not exist in this project's source ledger.

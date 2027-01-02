@@ -34,9 +34,10 @@ func (l *lazySecretBindings) lookup(name string) (string, bool) {
 	return val, ok
 }
 
-// variableBytes covers the map key, retained variable (including both
-// projection headers and the borrowed folder name), and map overhead.
-const variableBytes = 144
+// variableBytes covers the map key, retained variable (including ordered value,
+// key and folder projection headers, the borrowed folder name and the origins),
+// and map overhead.
+const variableBytes = 200
 
 // Variables is one invocation frame's variables, export marks, positional
 // parameters and last statuses. It implements ExpansionScope; the evaluator
@@ -65,6 +66,9 @@ type Variables struct {
 	// allocations on secret-free programs.
 	secretLoader *lazySecretBindings
 	unsetSecrets map[string]bool
+	// taken is where the content came from that the statement being run has
+	// expanded or read.
+	taken ContentOrigins
 	// changes counts assignments, export marks and removals.
 	changes int
 }
@@ -76,14 +80,17 @@ type variable struct {
 	value          string
 	elements       map[int64]scalarAssignment
 	ordered        []string
+	orderedKeys    []int64
 	orderedFolders []string
 	array          bool
 	set            bool
 	exported       bool
 	// own marks a variable the program set or exported itself, and source is the
 	// text it did so with.
-	own     bool
-	source  string
+	own    bool
+	source string
+	// origins is where the value came from, one for a whole array.
+	origins ContentOrigins
 	release func()
 }
 
@@ -299,7 +306,7 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 		if err := clone.replace(ctx, name, variableSize(name, entry), func() variable {
 			copied := entry
 			if entry.array {
-				copied = indexedVariable(copyElements(entry), entry.exported)
+				copied = indexedVariable(copyElements(entry), entry.exported, entry.origins)
 			}
 			return copied
 		}); err != nil {
@@ -428,6 +435,19 @@ func (v *Variables) VariableElements(name string) ([]string, bool) {
 		return []string{entry.value}, true
 	}
 	return entry.ordered, true
+}
+
+// VariableElementKeys borrows the sorted index projection of an indexed array.
+// Dense variables (scalars and PIPESTATUS) return nil.
+func (v *Variables) VariableElementKeys(name string) []int64 {
+	if name == "PIPESTATUS" {
+		return nil
+	}
+	entry := v.values[name]
+	if !entry.set || !entry.array {
+		return nil
+	}
+	return entry.orderedKeys
 }
 
 func itoaStatus(n int) string {

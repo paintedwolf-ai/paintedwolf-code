@@ -8,6 +8,7 @@ when: paintedwolf.operation == "git_restore" && paintedwolf.rejection_code == "G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: Too many files for one restore
 what: This restore would change {{ paintedwolf.requested }} files; one restore changes at most {{ paintedwolf.max_paths }}. Nothing was changed.
 why: Restoring a file replaces the work in it.

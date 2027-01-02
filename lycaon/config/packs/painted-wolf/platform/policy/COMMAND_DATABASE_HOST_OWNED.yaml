@@ -6,12 +6,13 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_column, paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.database_relation, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_column, paintedwolf.database_columns, paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.database_relation, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_HOST_OWNED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
-message: The host sets this column
+x-paintedwolf-decided-by: host
+message: The host sets these columns
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} gave a value for {% if paintedwolf.database_column %}{{ paintedwolf.database_column }} in {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} and did not run.
 cause: >-
@@ -19,7 +20,7 @@ cause: >-
 why: >-
   This statement made no change.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Name the columns to change and leave {% if paintedwolf.database_column %}{{ paintedwolf.database_column }}{% else %}this column{% endif %} out.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+  Name the columns to change and leave {% if paintedwolf.database_column %}{{ paintedwolf.database_column }}{% else %}this column{% endif %} out.{% if paintedwolf.database_columns %} Columns that may be given: {{ paintedwolf.database_columns }}.{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: named-column
@@ -28,6 +29,17 @@ x-paintedwolf-scenarios:
       database_line: 1
       database_relation: plan
       database_column: id
+      database_columns: ['`label`', '`state`']
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: multiple-columns
+    vars:
+      tool: command
+      database_line: 1
+      database_relation: fanout_legs
+      database_column: "run_id, phase_id"
+      database_columns: ['`agent_type`', '`done_when`', '`prompt`', '`rationale`', '`scope`', '`subject`', '`threat_model`']
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_PATCH_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:render_view
+x-paintedwolf-decided-by: host
 message: ambiguous patch target in handle markup
 what: '{{ tool }} found {{ paintedwolf.match_count }} matches for old_string in render handle "{{ paintedwolf.handle }}".'
 cause: The target string is ambiguous because it matches multiple locations and replace_all is false.

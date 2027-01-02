@@ -813,6 +813,9 @@ host_facts:
  - name: paintedwolf.database_trigger
    type: string
    diagnostic: true
+ - name: paintedwolf.plan_faults
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.plan_row_id
    type: string
    diagnostic: true
@@ -1099,6 +1102,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_calls_limit
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_file_not_found
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_files_read
    type: int
@@ -2839,6 +2845,22 @@ host_facts:
  - name: paintedwolf.port
    type: string
    diagnostic: true
+ - name: paintedwolf.holder_other_session
+   type: bool
+   observation: True when another process in this session holds the target port.
+   diagnostic: true
+ - name: paintedwolf.holder_unreadable
+   type: bool
+   observation: True when a process whose holder could not be read holds the target port.
+   diagnostic: true
+ - name: paintedwolf.owned_addresses
+   type: string
+   observation: Loopback addresses where the named process was observed listening on the target port.
+   diagnostic: true
+ - name: paintedwolf.answer_addresses
+   type: string
+   observation: Literal loopback addresses on the target port where the named process answers connections.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
    diagnostic: true
@@ -2981,6 +3003,10 @@ host_facts:
  - name: paintedwolf.unread_unstaged
    type: list<string>
    observation: Files whose staged text the call took out of the index although nothing else held it and the session may not have read it.
+   diagnostic: true
+ - name: paintedwolf.unread_staged_unknown
+   type: list<string>
+   observation: Files whose unread staged text the call may have taken out of the index, which could not be read afterward.
    diagnostic: true
  - name: paintedwolf.staged_by_unknown
    type: list<string>

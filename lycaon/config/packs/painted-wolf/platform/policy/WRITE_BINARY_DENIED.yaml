@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WRITE_BINARY_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write
+x-paintedwolf-decided-by: outside
 message: write refused binary file content
 what: '{{ tool }} refused the proposed text for {{ paintedwolf.path }} ({{ paintedwolf.bytes }} bytes).'
 cause: '{{ paintedwolf.rejection_reason }}. The encoded file limit is {{ paintedwolf.max_file_bytes }} bytes.'

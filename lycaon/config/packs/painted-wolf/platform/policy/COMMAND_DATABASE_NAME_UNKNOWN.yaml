@@ -5,16 +5,17 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_namespace, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_file_not_found, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_namespace, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.path, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
-message: Session database name unknown
+x-paintedwolf-decided-by: host
+message: '{% if paintedwolf.database_file_not_found %}No database file at that path{% else %}Session database name unknown{% endif %}'
 what: >-
-  No session database in this view has that name.
+  {% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}
 cause: >-
-  Only the databases listed for this session can be opened.
+  {% if paintedwolf.database_file_not_found %}`sqlite3 -readonly` cannot open a file that does not exist, and session databases live under `$db/`, not inside a project folder.{% else %}Only the databases listed for this session can be opened.{% endif %}
 why: >-
   Nothing was opened under that name.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}{% if paintedwolf.database_generation %}, saved as generation {{ paintedwolf.database_generation }}{% endif %}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
@@ -55,4 +56,13 @@ x-paintedwolf-scenarios:
       program_uncertain_effects: 0
     expect_contains:
       - "47"
+      - '"$db/app.db"'
+  - id: missing-file
+    vars:
+      tool: command
+      database_file_not_found: true
+      path: "$app/app.db"
+      database_visible: ['"$db/app.db"']
+    expect_contains:
+      - "$app/app.db"
       - '"$db/app.db"'

@@ -137,6 +137,17 @@ func refuseWrite(rel Name, reason WriteRefusalReason, col string) WriteDecision 
 // CheckStatement refuses what no operation on rel admits, whatever its values
 // and whoever asks. A statement is refused by it before it runs.
 func (w *WriteSpec) CheckStatement(rel Name, form WriteFormKind, cols []string, conflict bool) error {
+	if conflict {
+		return refuseWrite(rel, ReasonConflictClause, "").Refusal
+	}
+	if hostCols := allRelationHostColumns(w, cols); len(hostCols) > 0 {
+		return &HostOwnedError{
+			Table:   string(rel),
+			Column:  hostCols[0],
+			Columns: hostCols,
+			Allowed: w.AgentColumns(),
+		}
+	}
 	if reason, col := w.statementRefusal(form, cols, conflict); reason != "" {
 		return refuseWrite(rel, reason, col).Refusal
 	}
@@ -535,6 +546,33 @@ func firstRelationHostColumn(w *WriteSpec, cols []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func allRelationHostColumns(w *WriteSpec, cols []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, col := range cols {
+		if w.IsHostColumn(col) && !seen[col] {
+			seen[col] = true
+			out = append(out, col)
+		}
+	}
+	return out
+}
+
+// AgentColumns returns the sorted list of agent-writable column names for w.
+func (w *WriteSpec) AgentColumns() []string {
+	if w == nil {
+		return nil
+	}
+	var out []string
+	for col, spec := range w.Columns {
+		if spec.Authority == ColumnAgent {
+			out = append(out, col)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func firstOwnerHostColumn(owner WriteOwnerRule, cols []string) (string, bool) {

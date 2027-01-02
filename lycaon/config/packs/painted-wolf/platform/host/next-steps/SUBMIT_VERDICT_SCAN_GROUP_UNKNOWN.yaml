@@ -3,4 +3,4 @@ steps:
     operands: [2]
     complete: true
     say: "Read the group ids of the run with {% if load %}{{ load }}, then {% endif %}{{ call }}."
-    otherwise: "The group ids of the run stand in scan_accounting('', '') of each folder's database."
+    otherwise: 'The group ids of the run stand in scan_accounting('''', '''') of "$db/<folder>.db".'

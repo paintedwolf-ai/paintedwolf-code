@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_INTERNALS_WRITE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_internals_write
+x-paintedwolf-decided-by: host
 message: git internals write denied
 what: Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools.
 cause: Native tools do not write inside .git; Git's own operations change repository metadata, and hooks or config planted there would run later under the user's own terminal git.

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_SUBSCRIPTIONS_FULL"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: outside
 message: This session already watches {{ paintedwolf.maximum }} queries, the most that it may
 what: Nothing was started, because this session already watches {{ paintedwolf.maximum }} queries.
 cause: 'These are the queries that it watches: {{ paintedwolf.watch_reclaimable_handles }}.'

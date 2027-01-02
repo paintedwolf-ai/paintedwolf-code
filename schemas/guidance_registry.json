@@ -213,6 +213,13 @@
       "severity": "info",
       "summary": "The file was saved at {{ paintedwolf.path }}, but its content could not be confirmed afterwards.{% if paintedwolf.synced %} Another program may have changed it.{% else %} The folder entry could not be confirmed on disk either. The file may not survive a power cut.{% endif %}"
     },
+    "CAPTURE_LISTENER_UNREADABLE": {
+      "branch_instruction": "Verify the page content when listener ownership cannot be read",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The host could not read all listening sockets{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %} to confirm that {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}the named process{% endif %} owns the listener that answered."
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Use screenshot, filmstrip, or timeline",
       "category": "recoverable",
@@ -231,11 +238,23 @@
       "emit": "guard:visual_capture",
       "summary": "{{ tool }} produced an oversized {% if paintedwolf.capture_output_kind %}{{ paintedwolf.capture_output_kind }}{% else %}browser result{% endif %}: {{ paintedwolf.bytes }} bytes, limit {{ paintedwolf.max_bytes }}."
     },
+    "CAPTURE_PROCESS_NOT_LISTENING": {
+      "branch_instruction": "Confirm where the process listens before opening the page",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "The running process {{ paintedwolf.handle }} is not listening on an address reachable by {{ paintedwolf.navigation_url }} (port {{ paintedwolf.port }}){% if paintedwolf.owned_addresses %}; it is listening on {{ paintedwolf.owned_addresses }}{% endif %}."
+    },
     "CAPTURE_PROCESS_NOT_RUNNING": {
       "branch_instruction": "Verify the actual process before changing its binding",
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "The process_handle {{ paintedwolf.handle }} is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+    },
+    "CAPTURE_PROCESS_PORT_CONFLICT": {
+      "branch_instruction": "{% if paintedwolf.answer_addresses %}Use the literal address where the process answers, or move it to a free port{% else %}{% if paintedwolf.owned_addresses %}Do not capture from a port answered by another process or stop that other process{% else %}Check the process output, or omit process_handle when another service serves the port{% endif %}{% endif %}",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% else %}, and process_handle {{ paintedwolf.handle }} is not listening on port {{ paintedwolf.port }}{% endif %}."
     },
     "CAPTURE_PROJECT_DIR_INVALID": {
       "branch_instruction": "Fix project_dir",
@@ -422,7 +441,7 @@
     "COMMAND_DATABASE_NAME_UNKNOWN": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "No session database in this view has that name."
+      "summary": "{% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}"
     },
     "COMMAND_DATABASE_OPERAND_PROTECTED": {
       "category": "recoverable",
@@ -1517,6 +1536,13 @@
       "category": "recoverable",
       "emit": "guard:jq",
       "summary": "jq could not compile the program: {{ paintedwolf.detail }}."
+    },
+    "LOCAL_LISTEN_PORT_CONFLICT": {
+      "branch_instruction": "Choose a free port rather than competing with an existing listener",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "Before this command started, another listener already held{% if paintedwolf.foreign_ports %} port {{ paintedwolf.foreign_ports }} (another program outside this session){% endif %}{% if paintedwolf.other_session_ports %}{% if paintedwolf.foreign_ports %};{% endif %} port {{ paintedwolf.other_session_ports }} (another process in this session){% endif %}{% if paintedwolf.unreadable_ports %}{% if paintedwolf.foreign_ports %};{% else %}{% if paintedwolf.other_session_ports %};{% endif %}{% endif %} port {{ paintedwolf.unreadable_ports }} (another process whose holder could not be read){% endif %}."
     },
     "MCP_CALL_FAILED": {
       "branch_instruction": "Do not retry with the same arguments",
@@ -2668,7 +2694,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in the folder's database."
+      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in `\"$db/\u003cfolder\u003e.db\"`."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
@@ -3333,7 +3359,7 @@
       "branch_instruction": "If the new content already includes the change, no step is needed",
       "category": "informational",
       "emit": "guard:unread_change_replaced",
-      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}"
+      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}{% if paintedwolf.unread_staged_unknown %} This command may have taken staged text of {{ paintedwolf.unread_staged_unknown }} out of the index. The index could not be read after the command.{% endif %}"
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
@@ -3578,7 +3604,7 @@
       "branch_instruction": "Send the same row with those findings changed and everything else as it was.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open."
+      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this worker observed. The round stays open."
     },
     "WORKER_EXCERPT_HANDLE_MISMATCH": {
       "branch_instruction": "Traced findings complete the leg; prefer verbatim excerpts to reduce reviewer-confirm noise",
@@ -3711,7 +3737,7 @@
       "branch_instruction": "Keep the rows that were right.",
       "category": "recoverable",
       "emit": "guard:workflow",
-      "summary": "{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}."
+      "summary": "{% if paintedwolf.plan_faults %}The plan was refused with multiple faults: {{ paintedwolf.plan_faults }}.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}"
     },
     "WORKFLOW_FANOUT_UNAVAILABLE": {
       "branch_instruction": "Do not start a workflow only to plan workers.",

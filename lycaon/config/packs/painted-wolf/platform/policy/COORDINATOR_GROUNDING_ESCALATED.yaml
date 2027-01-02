@@ -8,6 +8,7 @@ when: paintedwolf.grounding_escalated && paintedwolf.grounding_verdict == "COORD
 effect: nudge
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grounding
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Repeated ungrounded completion claims — evidence required before continuing
 what: Repeated ungrounded completion claims — evidence required before continuing

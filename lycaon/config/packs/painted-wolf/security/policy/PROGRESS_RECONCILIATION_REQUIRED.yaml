@@ -8,6 +8,7 @@ when: paintedwolf.progress_closure_armed && paintedwolf.progress_gated_tool
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-prerequisite-record: result_acknowledgements
 message: Acknowledge settled worker results before more progress-gated work
 what: 'Settled worker rounds await acknowledgement before **`{{ tool }}`**{% if paintedwolf.settled_work %}: {{ paintedwolf.settled_work }}{% endif %}.'

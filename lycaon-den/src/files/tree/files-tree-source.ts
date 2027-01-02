@@ -174,34 +174,36 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       });
     });
     let replayScopeKey = "";
-    let savedWorkerDisclosures: ReturnType<typeof restoredWorkerTreeDisclosures> = [];
-    const acceptedWorkers = new Set<string>();
-    const inFlightWorkers = new Set<string>();
+    let savedChatDisclosures: ReturnType<typeof restoredWorkerTreeDisclosures> = [];
+    const acceptedReplayKeys = new Set<string>();
+    const inFlightReplayKeys = new Set<string>();
     createEffect(() => {
       const view = sourceView();
       const current = state();
       const chat = props.chatId;
       const workspace = props.workspaceId;
       const workers = current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [];
-      const scratchWorkers = new Set((current?.outside_locations ?? []).flatMap(location => location.workspace_key ?? []));
-      return { view, viewId: current?.id ?? "", chat, workspace, workers, scratchWorkers, intentDisclosures: current?.intent.disclosures };
-    }, ({ view, viewId, chat, workspace, workers, scratchWorkers, intentDisclosures }) => {
-      if (!view || !viewId || !chat || !workspace || workers.length === 0) return;
+      const locations = current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [];
+      const scratchWorkers = new Set(locations.flatMap(location => location.workspace_key ?? []));
+      return { view, viewId: current?.id ?? "", chat, workspace, workers, locations, scratchWorkers, intentDisclosures: current?.intent.disclosures };
+    }, ({ view, viewId, chat, workspace, workers, locations, scratchWorkers, intentDisclosures }) => {
+      if (!view || !viewId || !chat || !workspace || (workers.length === 0 && locations.length === 0)) return;
       const scopeKey = `${viewId}\0${workspace}\0${chat}`;
       if (replayScopeKey !== scopeKey) {
         replayScopeKey = scopeKey;
-        savedWorkerDisclosures = restoredWorkerTreeDisclosures(workspace, chat);
-        acceptedWorkers.clear();
-        inFlightWorkers.clear();
+        savedChatDisclosures = restoredWorkerTreeDisclosures(workspace, chat);
+        acceptedReplayKeys.clear();
+        inFlightReplayKeys.clear();
       }
-      const saved = savedWorkerDisclosures;
+      const saved = savedChatDisclosures;
       const existing = new Set((intentDisclosures ?? []).map(d => `${d.address.workspace_key ?? ""}\0${d.address.root_id}\0${d.address.path}`));
-      const batchWorkers: string[] = [];
+      const batchKeys: string[] = [];
       const toReplay: typeof saved = [];
       for (const ws of workers) {
         if (ws.state !== WORKER_WORKSPACE_STATE.READY && !scratchWorkers.has(ws.workspace_key)) continue;
         const wsKey = ws.workspace_key;
-        if (acceptedWorkers.has(wsKey) || inFlightWorkers.has(wsKey)) continue;
+        const replayKey = `worker:${wsKey}`;
+        if (acceptedReplayKeys.has(replayKey) || inFlightReplayKeys.has(replayKey)) continue;
         const allowed = new Set([wsKey, ...ws.roots.map(r => r.captured_root_id)]);
         const rules = saved.filter(rule =>
           rule.address.workspace_key === wsKey &&
@@ -210,25 +212,42 @@ export function createFilesTreeSource(props: SourceProps, deps: {
           !existing.has(`${wsKey}\0${rule.address.root_id}\0${rule.address.path}`),
         );
         if (rules.length === 0) {
-          acceptedWorkers.add(wsKey);
+          acceptedReplayKeys.add(replayKey);
           continue;
         }
-        batchWorkers.push(wsKey);
+        batchKeys.push(replayKey);
+        toReplay.push(...rules);
+      }
+      for (const location of locations) {
+        if (!location.available || location.hidden) continue;
+        const replayKey = `location:${location.id}`;
+        if (acceptedReplayKeys.has(replayKey) || inFlightReplayKeys.has(replayKey)) continue;
+        const rules = saved.filter(rule =>
+          !rule.address.workspace_key &&
+          rule.open &&
+          rule.address.root_id === location.id &&
+          !existing.has(`\0${rule.address.root_id}\0${rule.address.path}`),
+        );
+        if (rules.length === 0) {
+          acceptedReplayKeys.add(replayKey);
+          continue;
+        }
+        batchKeys.push(replayKey);
         toReplay.push(...rules);
       }
       if (!toReplay.length) return;
-      for (const wsKey of batchWorkers) inFlightWorkers.add(wsKey);
+      for (const key of batchKeys) inFlightReplayKeys.add(key);
       void view.command({ kind: "disclose", disclosures: toReplay }, undefined).then(
         () => {
           if (replayScopeKey !== scopeKey) return;
-          for (const wsKey of batchWorkers) {
-            inFlightWorkers.delete(wsKey);
-            acceptedWorkers.add(wsKey);
+          for (const key of batchKeys) {
+            inFlightReplayKeys.delete(key);
+            acceptedReplayKeys.add(key);
           }
         },
         (error) => {
           if (replayScopeKey === scopeKey) {
-            for (const wsKey of batchWorkers) inFlightWorkers.delete(wsKey);
+            for (const key of batchKeys) inFlightReplayKeys.delete(key);
           }
           reportTreeError(error);
         },

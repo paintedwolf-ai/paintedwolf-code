@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_ROUTE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: A page request fixture is invalid
 what: '{{ tool }} received a request fixture it cannot install{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
 cause: A route needs a url that is a full URL or a path starting with /, at most one of body or body_path, a status from 100 to 599, and either a response or a fail reason, within the host's size and count bounds.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_QUERY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: host
 message: jq program is invalid
 what: 'jq could not compile the program: {{ paintedwolf.detail }}.'
 cause: The query must be a valid jq program.

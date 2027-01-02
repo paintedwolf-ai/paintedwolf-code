@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VIDEO_FRAMES_BOUNDS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: host
 message: view_video frame count out of bounds
 what: '{{ tool }} was asked for {% if paintedwolf.count %}{{ paintedwolf.count }}{% else %}too many{% endif %} frames in one view.'
 cause: One view draws at most {% if paintedwolf.max %}{{ paintedwolf.max }}{% else %}24{% endif %} frames.
