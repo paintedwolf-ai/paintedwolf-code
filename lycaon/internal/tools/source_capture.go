@@ -9,8 +9,8 @@ import (
 )
 
 // SourceCaptureLocation binds a disk pin to its physical and project coordinates.
-// A file in the session's own scratch folder has no RootID; its Path is the
-// address the session writes it with.
+// A file in the session's own folders has no RootID; its Path is the address the
+// session writes it with.
 type SourceCaptureLocation struct {
 	Disk        fseffect.Location
 	RootID      string
@@ -25,7 +25,7 @@ func (tc ToolContext) ResolveSourceCapture(sourceID string) (SourceCaptureLocati
 	}
 	rootID, rel, ok := strings.Cut(identity, "/")
 	if ok && rootID == "" {
-		return tc.scratchCapture(filepath.FromSlash(rel))
+		return tc.ownFileCapture(filepath.FromSlash(rel))
 	}
 	if !ok || !filepath.IsLocal(rel) || rel == "." {
 		return SourceCaptureLocation{}, false
@@ -55,17 +55,17 @@ func (tc ToolContext) ResolveSourceCapture(sourceID string) (SourceCaptureLocati
 	}, true
 }
 
-// scratchCapture locates a file of the session's own scratch folder by its
-// absolute path. Any other path outside the attached folders has no location here.
-func (tc ToolContext) scratchCapture(abs string) (SourceCaptureLocation, bool) {
-	areas := projectroot.SessionAreas{Scratch: tc.SessionAreas().Scratch}
+// ownFileCapture locates a file of the session's own scratch or output folder by
+// its absolute path. Any other path outside the attached folders has no location here.
+func (tc ToolContext) ownFileCapture(abs string) (SourceCaptureLocation, bool) {
+	areas := tc.SessionAreas()
 	address, ok := areas.DisplayAbs(abs, "@")
 	if !ok {
 		return SourceCaptureLocation{}, false
 	}
-	_, rel, ok := projectroot.SessionAddress(address)
+	area, rel, ok := projectroot.SessionAddress(address)
 	if !ok || rel == "" {
 		return SourceCaptureLocation{}, false
 	}
-	return SourceCaptureLocation{Disk: fseffect.Location{Root: areas.Scratch, Rel: filepath.FromSlash(rel)}, Path: address, DisplayPath: address}, true
+	return SourceCaptureLocation{Disk: fseffect.Location{Root: areas.Dir(area), Rel: filepath.FromSlash(rel)}, Path: address, DisplayPath: address}, true
 }
