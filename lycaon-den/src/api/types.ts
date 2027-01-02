@@ -15153,7 +15153,10 @@ export interface components {
             root_path: string;
             /** @description Initialise a git repository in the staged workspace before installation. */
             init_git?: boolean;
-            /** @description Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active. */
+            /**
+             * Format: uuid
+             * @description Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
+             */
             promotion_id?: string;
         };
         UpdateProjectRootRequest: {

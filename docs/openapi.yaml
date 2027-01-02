@@ -38880,6 +38880,7 @@ components:
           description: Initialise a git repository in the staged workspace before installation.
         promotion_id:
           type: string
+          format: uuid
           description: Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
     UpdateProjectRootRequest:
       x-go-generate: true
