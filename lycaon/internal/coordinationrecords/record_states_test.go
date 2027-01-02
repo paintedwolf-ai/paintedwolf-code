@@ -271,7 +271,7 @@ func (e emptySources) DecideWith(context.Context, string, workerrecords.Worker, 
 	return nil, e.err
 }
 
-func (e emptySources) Decisions(context.Context, string, recordrelations.Name) ([]resultdecisions.Decision, error) {
+func (e emptySources) Decisions(context.Context, string, resultdecisions.Relation) ([]resultdecisions.Decision, error) {
 	return nil, e.err
 }
 

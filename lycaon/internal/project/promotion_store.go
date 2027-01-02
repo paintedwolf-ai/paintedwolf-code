@@ -346,6 +346,10 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
+	// Roots are held from here to the commit, so a removal cannot take the folder unseen.
+	if identity, err := fspath.EntryIdentity(promotion.DestinationPath); err != nil || identity != destinationIdentity {
+		return nil, nil, errors.Join(fmt.Errorf("installed workspace changed before commit"), err)
+	}
 	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
 	retired := r.assignmentReserved(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {

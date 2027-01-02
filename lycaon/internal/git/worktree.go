@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -71,7 +72,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("worktree path: %w", err)
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -131,7 +132,7 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -153,14 +154,15 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 	if err != nil {
 		return nil, err
 	}
-	out, code, err := gitexec.Run(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0))
+	var buf bytes.Buffer
+	diag, code, err := gitexec.RunTo(ctx, dir, []string{"--no-optional-locks", "worktree", "list", "--porcelain", "-z"}, hermeticOpts(0), &buf)
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("git worktree list failed: %s", strings.TrimSpace(string(diag)))
 	}
-	return parseWorktreePorcelainZ(out), nil
+	return parseWorktreePorcelainZ(buf.Bytes()), nil
 }
 
 // ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
@@ -316,7 +318,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 	if len(stale) == 0 {
 		return nil
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}
@@ -350,7 +352,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, dir, gitstate.MutationPaths{})
 	if err != nil {
 		return err
 	}

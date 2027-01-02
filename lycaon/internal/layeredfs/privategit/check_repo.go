@@ -195,16 +195,22 @@ func (r *checkRepo) present(ctx context.Context, oids []string) (map[string]bool
 	if len(oids) == 0 {
 		return nil, nil
 	}
-	var out bytes.Buffer
+	present := make(map[string]bool)
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		if fields := bytes.Fields(line); len(fields) == 1 {
+			oid := string(fields[0])
+			if isHexString(oid) {
+				present[oid] = true
+			}
+		}
+		return nil
+	})
 	input := []byte(strings.Join(oids, "\n") + "\n")
-	if err := r.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: input}, &out); err != nil {
+	if err := r.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: input}, sink); err != nil {
 		return nil, err
 	}
-	present := make(map[string]bool)
-	for line := range strings.Lines(out.String()) {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexString(fields[0]) {
-			present[fields[0]] = true
-		}
+	if err := sink.Flush(); err != nil {
+		return nil, err
 	}
 	return present, nil
 }

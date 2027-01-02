@@ -107,6 +107,7 @@ func (c *RoutingClient) completeViaStream(ctx context.Context, req modelcall.Com
 
 func (c *RoutingClient) openProviderStream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, *ModelSelection, error) {
 	req.Messages = transcript.Project(req.Messages)
+	req = req.HoldSources()
 	// Environment settings control development routing.
 	if MockOnlyFromEnv() || ManualOnlyFromEnv() {
 		if c.mock == nil {

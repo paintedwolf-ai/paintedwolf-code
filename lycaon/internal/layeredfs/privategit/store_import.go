@@ -206,7 +206,10 @@ func importObjects(
 
 	reachable, err := listReachable(ctx, s.objectsDir, wanted)
 	if err != nil {
-		return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
+		if causeOf(err) == CauseCheckFailed {
+			return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
+		}
+		return InitMetrics{}, nil, errors.Join(err, rollback())
 	}
 	if len(wanted.project) > 0 {
 		fromProject, err := importFromProject(ctx, s, wanted.project, reachable, &metrics)
@@ -484,7 +487,10 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				}
 				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
 				if err != nil {
-					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					if errors.Is(err, ErrCorruptObjectStore) || causeOf(err) == CauseCheckFailed {
+						return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					}
+					return added, packNames, addedPackBases, err
 				}
 				addedPackBases = append(addedPackBases, base)
 				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)
@@ -504,16 +510,22 @@ func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []by
 }
 
 func (r *checkRepo) packIndexOIDs(ctx context.Context, rawIdx []byte) (map[string]struct{}, error) {
-	var out bytes.Buffer
-	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+	res := make(map[string]struct{})
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		fields := bytes.Fields(line)
+		if len(fields) >= 2 && len(fields[1]) == 40 {
+			oid := strings.ToLower(string(fields[1]))
+			if isHexString(oid) {
+				res[oid] = struct{}{}
+			}
+		}
+		return nil
+	})
+	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, sink); err != nil {
 		return nil, err
 	}
-	res := make(map[string]struct{})
-	for _, line := range strings.Split(out.String(), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && len(fields[1]) == 40 && isHexString(fields[1]) {
-			res[strings.ToLower(fields[1])] = struct{}{}
-		}
+	if err := sink.Flush(); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
@@ -570,6 +582,9 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 
 // listReachable lists the tips and what they reach, less what beyond reaches. It fails when any is missing.
 func listReachable(ctx context.Context, objectsDir string, wanted importedTips) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tipOIDs := wanted.tips
 	if len(tipOIDs) == 0 {
 		return nil, nil
@@ -602,57 +617,29 @@ func listReachable(ctx context.Context, objectsDir string, wanted importedTips) 
 	for _, oid := range wanted.beyond {
 		fmt.Fprintf(&stdinBuf, "^%s\n", oid)
 	}
-	revSink := &revListObjectSink{
-		seen: make(map[string]struct{}, len(uniqueTips)),
-		oids: append([]string(nil), uniqueTips...),
-	}
+	seen := make(map[string]struct{}, len(uniqueTips))
+	oids := append([]string(nil), uniqueTips...)
 	for _, t := range uniqueTips {
-		revSink.seen[t] = struct{}{}
+		seen[t] = struct{}{}
 	}
-	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
+	revSink := gitexec.NewLineWriter(func(line []byte) error {
+		oid := string(line)
+		if len(oid) != 40 || !isHexString(oid) {
+			return fmt.Errorf("unexpected object line %q", line)
+		}
+		if _, ok := seen[oid]; !ok {
+			seen[oid] = struct{}{}
+			oids = append(oids, oid)
+		}
+		return nil
+	})
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--no-object-names", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
 		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	revSink.flush()
-	return revSink.oids, nil
-}
-
-type revListObjectSink struct {
-	rem  []byte
-	seen map[string]struct{}
-	oids []string
-}
-
-func (s *revListObjectSink) Write(p []byte) (int, error) {
-	s.rem = append(s.rem, p...)
-	for {
-		nl := bytes.IndexByte(s.rem, '\n')
-		if nl < 0 {
-			break
-		}
-		s.parseLine(s.rem[:nl])
-		s.rem = s.rem[nl+1:]
+	if err := revSink.Flush(); err != nil {
+		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	return len(p), nil
-}
-
-func (s *revListObjectSink) flush() {
-	if len(s.rem) > 0 {
-		s.parseLine(s.rem)
-		s.rem = nil
-	}
-}
-
-func (s *revListObjectSink) parseLine(line []byte) {
-	fields := bytes.Fields(line)
-	if len(fields) > 0 && len(fields[0]) == 40 {
-		oid := strings.ToLower(string(fields[0]))
-		if isHexString(oid) {
-			if _, ok := s.seen[oid]; !ok {
-				s.seen[oid] = struct{}{}
-				s.oids = append(s.oids, oid)
-			}
-		}
-	}
+	return oids, nil
 }
 
 // preexistingPackBasesLocked names the complete packs the store held before an import began, from its

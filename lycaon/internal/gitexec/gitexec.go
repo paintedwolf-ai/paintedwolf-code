@@ -279,6 +279,10 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if refused != nil {
 		return out, code, refused
 	}
+	if err == nil && code != 0 {
+		// The exit status of a canceled Git is how it was stopped, not an answer.
+		err = ctx.Err()
+	}
 	if err != nil {
 		return out, code, err
 	}

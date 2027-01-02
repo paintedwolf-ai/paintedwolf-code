@@ -510,7 +510,7 @@ func (t WorkerTask) ChangesCanLand() bool {
 func (t WorkerTask) HasUnreadableChange() bool {
 	return t.Status.IsTerminal() &&
 		t.WorkspaceKind == WorkerWorkspaceKindUnreadable &&
-		(t.MergeStatusUnreadable || t.MergeStatus.IsUnclaimed())
+		(t.MergeStatusUnreadable || t.MergeStatus.IsInFlight())
 }
 
 // WorkerTaskOverlayOpen reports ended write workers whose branch changes are

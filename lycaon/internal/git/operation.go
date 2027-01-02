@@ -245,6 +245,8 @@ func (r OperationResult) StateChanged() bool {
 type OperationError struct {
 	Reason RefusalReason
 	Paths  []string
+	// Files counts what a folder holds when that is the reason.
+	Files int
 	// Ref is the branch or stash entry the request named, for a refusal about it.
 	Ref string
 	// Operation is the merge or sequence that is, or is not, under way.
@@ -256,10 +258,21 @@ func (e *OperationError) Code() policycode.Code { return policycode.GitOperation
 
 // Data are the facts a refusal is told from.
 func (e *OperationError) Data() map[string]any {
-	return map[string]any{
+	data := map[string]any{
 		"reason": string(e.Reason), "paths": e.Paths, "path": strings.Join(e.Paths[:min(len(e.Paths), 80)], ", "),
 		"git_ref": e.Ref, "git_operation": e.Operation,
 	}
+	switch e.Reason {
+	case RefusedFolderHoldsRepository:
+		if len(e.Paths) >= 2 {
+			data["git_replaced_folder"], data["git_nested_repository"] = e.Paths[0], e.Paths[1]
+		}
+	case RefusedFolderHoldsManyFiles:
+		if len(e.Paths) >= 1 {
+			data["git_replaced_folder"], data["git_replaced_folder_files"], data["max_paths"] = e.Paths[0], e.Files, DefaultGitRestoreMaxPaths
+		}
+	}
+	return data
 }
 
 // Refusal is a refusal about paths, or about the repository when it names none.
@@ -420,7 +433,7 @@ func (p *preparedOperation) apply(ctx, changing context.Context, repo gitrepo.Re
 	if err := refuseReplacingIgnored(ctx, repo.Root, p.folderWrites()); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(changing, repo.Root, gitstate.MutationPaths{Known: result.Paths})
 	if err != nil {
 		return result, err
 	}

@@ -35,7 +35,9 @@ func (m *Service) newExit(
 	ctx context.Context, run *api.WorkflowRun, from string, command runstate.CommandMeta, vars map[string]any, messages []api.Message,
 	posture api.SessionPosture, workers runstate.WorkerMutation, entryID int64, follow func(context.Context) (*api.WorkflowRun, error),
 ) (*Exit, error) {
-	mutation, err := m.Journal.Mutation(ctx, run, command.Kind, command.Payload, vars, messages, posture, workers, nil)
+	mutation, err := m.Journal.Mutation(ctx, run, command.Kind, command.Payload, runstate.CommandMutation{
+		Vars: vars, Messages: messages, Posture: posture, Workers: workers,
+	})
 	if err != nil {
 		return nil, err
 	}

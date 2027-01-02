@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
 // SetContentWithheld installs the rule for paths whose bytes history never
@@ -29,5 +30,13 @@ func (s *Store) prepareContentAt(ctx context.Context, projectID, rootID, rel, sh
 	if withheld {
 		content = nil
 	}
-	return prepareContent(ctx, s.Content, sha, content, kind)
+	body, retained := retainedBody(kind, sha, content)
+	if !retained {
+		return nil, ctx.Err()
+	}
+	stored, err := s.Content.PutMany(ctx, []sourceblob.Body{body})
+	if err != nil {
+		return nil, err
+	}
+	return objectParams(body, stored[0]), ctx.Err()
 }

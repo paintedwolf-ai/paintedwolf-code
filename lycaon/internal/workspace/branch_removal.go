@@ -60,11 +60,11 @@ func removeEmptySkeleton(stateRoot string, project *os.Root, tree verifiedTree, 
 	if err := tree.validate(); err != nil {
 		return err
 	}
-	lock := bloblifecycle.ForDevice(stateRoot)
-	if !lock.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(stateRoot)
+	if !ok {
 		return ErrBranchRetained
 	}
-	defer lock.Unlock()
+	defer release()
 	if err := checkProject(project); err != nil {
 		return err
 	}
@@ -96,11 +96,11 @@ func withdrawEmptyRecord(project, dir *os.Root, job string) error {
 }
 
 func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTree, storage *recovery.WorkingProof, evict bool) error {
-	lock := bloblifecycle.ForDevice(stateRoot)
-	if !lock.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(stateRoot)
+	if !ok {
 		return ErrBranchRetained
 	}
-	defer lock.Unlock()
+	defer release()
 	if err := checkProject(project); err != nil {
 		return err
 	}

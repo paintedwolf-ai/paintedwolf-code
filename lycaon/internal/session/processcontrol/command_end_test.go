@@ -330,3 +330,21 @@ func TestTheFirstCommandEndedSinceATimeIsRead(t *testing.T) {
 		t.Fatalf("a command ended in the future: %t, %v", ended, err)
 	}
 }
+
+// A wait inside a command reads the report of the newest run of a handle. It
+// learns that the host holds no output when nothing stored a report.
+func TestTheLastEndOfAHandleCarriesItsReport(t *testing.T) {
+	f := newCommandEndFixture(t)
+	f.commandExits()
+	bare, err := f.service.LastEnd(t.Context(), "session", "command-1")
+	testutil.FailErr(t, "read an end without a report", err)
+	if bare.WithOutput || bare.Report != bare.Line || bare.Line == "" {
+		t.Fatalf("end without a report = %+v, want its line alone", bare)
+	}
+	f.commandEnds()
+	told, err := f.service.LastEnd(t.Context(), "session", "command-1")
+	testutil.FailErr(t, "read the reported end", err)
+	if !told.WithOutput || !strings.Contains(told.Report, "all done") || told.Line != bare.Line {
+		t.Fatalf("reported end = %+v, want the command's output", told)
+	}
+}

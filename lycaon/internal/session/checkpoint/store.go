@@ -479,7 +479,8 @@ func (s *Store) capturePathInDir(ctx context.Context, rootDir, rel string) (entr
 	defer func() { _ = root.Close() }()
 
 	linfo, statErr := root.Lstat(cleanRel)
-	if errors.Is(statErr, os.ErrNotExist) {
+	// Nothing exists below a file.
+	if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {
@@ -663,5 +664,4 @@ func RemoveSessions(stateRoot string, sessionIDs []string) (gone []string, remov
 	}
 	return gone, removed, errors.Join(errs...)
 }
-
 func (s *Store) ProjectDir() string { return s.projectDir }

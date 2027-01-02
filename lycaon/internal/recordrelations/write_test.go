@@ -1,10 +1,11 @@
 package recordrelations
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestParseWriteForm(t *testing.T) {

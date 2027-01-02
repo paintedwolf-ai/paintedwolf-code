@@ -23,7 +23,7 @@ type StartRepository interface {
 }
 
 type TreeCancellation interface {
-	CancelActiveTree(context.Context, *api.WorkflowRun, string, api.SessionPosture, map[string]*runstate.TeardownIntent) ([]api.WorkflowRun, error)
+	CancelActiveTree(context.Context, *api.WorkflowRun, runstate.TreeExit) ([]api.WorkflowRun, error)
 }
 
 type TeardownRepository interface {
@@ -62,7 +62,7 @@ type Publication interface {
 
 type Plans interface {
 	ResolvePlanForStart(context.Context, api.StartWorkflowRunRequest, string, string, string, string, string) (string, error)
-	ConsumePendingPlanForStart(context.Context, string, string) error
+	WaitingPlan(ctx context.Context, projectID, sessionID string) (string, error)
 	SyncTranscriptForRun(context.Context, *api.WorkflowRun, bool) error
 }
 type Approvals interface {
@@ -85,9 +85,6 @@ type RequestRecovery interface {
 }
 type FeedbackNotifications interface {
 	NotifyPending(context.Context, string, map[string]any)
-}
-type StartScaffold interface {
-	ClearStartState(context.Context, string)
 }
 type AskCancellation interface {
 	CancelPendingAsk(map[string]any, string) map[string]any

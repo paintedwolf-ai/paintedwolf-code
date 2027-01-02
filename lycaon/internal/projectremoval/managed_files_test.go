@@ -44,8 +44,8 @@ func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, proje
 	return m.ManagedFiles.Remove(ctx, id, operation, projectDeleted)
 }
 func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
-	o, _, id := fixture(t)
-	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir()}, failed: true}
+	o, reg, id := fixture(t)
+	m := &limitedRemoval{ManagedFiles: ManagedFiles{DataDir: t.TempDir(), Projects: reg}, failed: true}
 	o.Managed = m
 	req := review(t, o, id)
 	original, staged, err := m.paths(id, req.OperationID)
@@ -92,8 +92,8 @@ func TestRemovalCleansWhatWorkWritesWhileTheProjectIsRemoved(t *testing.T) {
 		{"once the project is deleted", "deleted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o, _, id := fixture(t)
-			m := ManagedFiles{DataDir: t.TempDir()}
+			o, reg, id := fixture(t)
+			m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
 			o.Managed = m
 			req := review(t, o, id)
 			original, _, err := m.paths(id, req.OperationID)
@@ -132,13 +132,13 @@ func TestRemovalCleansWhatWorkWritesWhileTheProjectIsRemoved(t *testing.T) {
 }
 
 func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
-	m := ManagedFiles{DataDir: t.TempDir()}
-	o, _, id := fixture(t)
+	o, reg, id := fixture(t)
+	m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
 	req := review(t, o, id)
 	original, _, err := m.paths(id, req.OperationID)
 	testutil.FailErr(t, "paths", err)
 	testutil.FailErr(t, "original", os.MkdirAll(original, 0700))
-	testutil.FailErr(t, "mark", m.Prepare(t.Context(), id, req.OperationID))
+	testutil.FailErr(t, "mark", m.Prepare(t.Context(), reg.rows[id], req.OperationID))
 	testutil.FailErr(t, "move original", os.Rename(original, original+".old"))
 	testutil.FailErr(t, "create replacement", os.Mkdir(original, 0700))
 	state, err := m.Remove(t.Context(), id, req.OperationID, true)
@@ -160,7 +160,7 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 }
 
 func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t *testing.T) {
-	m := ManagedFiles{DataDir: t.TempDir()}
+	m := ManagedFiles{DataDir: t.TempDir(), Projects: &registry{}}
 	projID := uuid.NewString()
 	opID := uuid.NewString()
 

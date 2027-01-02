@@ -349,11 +349,16 @@ func exportBoundary(ctx context.Context, repository string, check *checkRepo, pr
 	if _, err := os.Lstat(filepath.Join(repository, ".git")); err != nil {
 		return nil
 	}
-	out, code, err := gitexec.Run(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
+	named := make(map[string]struct{})
+	_, code, err := gitexec.RunLines(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+		if oid := strings.TrimSpace(string(line)); isHexString(oid) {
+			named[oid] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil || code != 0 || len(named) == 0 {
 		return nil
 	}
-	named := tipSet(strings.Fields(string(out)))
 	present, err := check.present(ctx, slices.Sorted(maps.Keys(named)))
 	if err != nil || len(present) == 0 {
 		return nil
