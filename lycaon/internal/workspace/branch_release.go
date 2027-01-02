@@ -134,7 +134,10 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		}
 		evidence.Checkpoint = &m
 	}
-	checked, err := InspectBranch(ctx, root, ReleaseSavedBranch, evidence)
+	if evidence.StateRoot == "" {
+		return fmt.Errorf("%w: worker folder %s: worker inspection requires the installation state folder", ErrBranchRetained, root)
+	}
+	checked, err := accountBranchFiles(ctx, root, ReleaseSavedBranch, evidence)
 	if err != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
 	}

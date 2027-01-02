@@ -34,8 +34,8 @@ type stopAfterRelease struct{ *workspace.Manager }
 
 func (m stopAfterRelease) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	release := binding.ReleaseReference
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
-		last, err := release(proof)
+	binding.ReleaseReference = func(held workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
+		last, err := release(held, proof)
 		if err != nil || !last {
 			return last, err
 		}

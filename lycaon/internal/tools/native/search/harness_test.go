@@ -94,6 +94,13 @@ func (r *removals) RemoveRecoverable(_ context.Context, _ tools.ToolContext, tar
 	return nil
 }
 
+func (r *removals) RemoveTree(_ context.Context, _ tools.ToolContext, folder string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removed = append(r.removed, folder)
+	return os.RemoveAll(folder)
+}
+
 // childDispatch stands in for the evaluator frame: it records each -exec
 // child request, runs search natives through the same owners and echoes any
 // other argv as "argv: WORD|WORD" so tests see literal boundaries.

@@ -183,6 +183,33 @@ func changesSincePublication(ctx context.Context, stateRoot, root, id string) (p
 		return nil, fmt.Errorf("worker view unavailable for %s", root)
 	}
 	defer view.close(ctx, &err)
+	return diffSincePublication(ctx, root, start, view)
+}
+
+func changesSincePublicationIn(ctx context.Context, stateRoot string, held HeldFolder, id string) (paths []layeredfs.PathChange, err error) {
+	if held.root == "" {
+		return nil, ErrBranchRetained
+	}
+	meta, err := ReadBranchMeta(stateRoot, held.root)
+	if err != nil {
+		return nil, err
+	}
+	_, start, err := meta.OpenPublication(stateRoot, id)
+	if err != nil {
+		return nil, err
+	}
+	view, ok, err := branchViewIn(ctx, stateRoot, held)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("worker view unavailable for %s", held.root)
+	}
+	defer view.close(ctx, &err)
+	return diffSincePublication(ctx, held.root, start, view)
+}
+
+func diffSincePublication(ctx context.Context, root string, start checkpoint.Manifest, view *branchRead) (paths []layeredfs.PathChange, err error) {
 	if view.Facts.PreparationKind == adapter.PreparationMaterialized {
 		branchClaimsMu.RLock()
 		layered := branchClaimStates[filepath.Clean(root)].layered

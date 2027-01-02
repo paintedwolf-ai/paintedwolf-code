@@ -184,6 +184,7 @@ type fsRule struct {
 // FilesystemRules is the ordered filesystem policy the profile renders. The
 // same list answers host verdicts, so the two cannot disagree.
 type FilesystemRules struct {
+	base     *Confinement
 	rules    []fsRule
 	patterns map[string]*regexp.Regexp
 	// roots are the invocation's project roots, which agent-policy grants
@@ -445,6 +446,69 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 		return held
 	}
 	return verdict
+}
+
+// grantAdmits reports whether approving grantPath for (access, layer) would
+// actually let (access, target, operation) through the rules built for the next
+// run. It builds the next run's rules through filesystemRules so there is one
+// rule ordering and user deny/project path rules stay in force.
+func (r FilesystemRules) grantAdmits(access FilesystemAccess, layer FloorLayer, grantPath, target, operation string) bool {
+	if grantPath == "" || r.base == nil {
+		return false
+	}
+	grantCanon := fspath.CanonicalPath(grantPath)
+	if grantCanon == "" || !filepath.IsAbs(grantCanon) {
+		return false
+	}
+	c := *r.base
+	pathAccess := pathrule.Read
+	if access == AccessWrite {
+		pathAccess = pathrule.Write
+	}
+	if len(c.PathRules) > 0 {
+		opened := make([]pathrule.Rule, len(c.PathRules))
+		for i, rule := range c.PathRules {
+			opened[i] = rule.OpenEntry(grantCanon, pathAccess)
+		}
+		c.PathRules = opened
+	}
+	switch access {
+	case AccessWrite:
+		switch layer {
+		case FloorOutsideWriteRoots, FloorBaseline:
+			if refused, _ := GrantedWriteRootRefused(grantCanon, c.Workspaces.SessionScratch); refused {
+				return false
+			}
+			c.GrantedWriteRoots = append(slices.Clone(c.GrantedWriteRoots), grantCanon)
+		case FloorProtected:
+			c.ProtectedWriteGrants = append(slices.Clone(c.ProtectedWriteGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
+		case FloorAgentPolicy:
+			c.PolicyWriteGrants = append(slices.Clone(c.PolicyWriteGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
+		case FloorPathRuleWrite:
+			c.GrantedPaths.WriteFiles = append(slices.Clone(c.GrantedPaths.WriteFiles), grantCanon)
+		default:
+			return false
+		}
+	case AccessRead:
+		if ControlPlanePathDenied(grantCanon, false, c.Workspaces.SessionScratch, c.Workspaces.SessionOutput) {
+			return false
+		}
+		switch layer {
+		case FloorReadConfigured, FloorPersonalPlace, FloorPathRuleRead:
+			c.GrantedPaths.ReadFiles = append(slices.Clone(c.GrantedPaths.ReadFiles), grantCanon)
+		case FloorReadKeyMaterial:
+			c.ProtectedReadGrants = append(slices.Clone(c.ProtectedReadGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+	next, err := filesystemRules(c)
+	if err != nil {
+		return false
+	}
+	return next.verdict(access, target, operation).Allowed
 }
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {

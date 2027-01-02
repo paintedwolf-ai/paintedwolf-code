@@ -27,6 +27,27 @@ var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain wor
 // and reports the worker unresolved. primary is the task's root, which qualifies changed paths
 // when the branch recorded no layout.
 func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error) {
+	return m.retainCanceledWork(ctx, jobID, root, baselinePath, primary, func(ctx context.Context) ([]recovery.ChangedWorkingFile, error) {
+		return materializedChangedWorkingFiles(ctx, m.placement.stateRoot, root)
+	})
+}
+
+// RetainHeldCanceledWork is RetainCanceledWork for a caller that already holds the folder gate.
+func (m *Manager) RetainHeldCanceledWork(ctx context.Context, held HeldFolder, jobID, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error) {
+	if held.root == "" {
+		return nil, ErrBranchRetained
+	}
+	return m.retainCanceledWork(ctx, jobID, held.root, baselinePath, primary, func(ctx context.Context) ([]recovery.ChangedWorkingFile, error) {
+		return materializedChangedWorkingFilesIn(ctx, m.placement.stateRoot, held)
+	})
+}
+
+func (m *Manager) retainCanceledWork(
+	ctx context.Context,
+	jobID, root, baselinePath string,
+	primary projectroot.RootRef,
+	listMaterialized func(context.Context) ([]recovery.ChangedWorkingFile, error),
+) (*recovery.InterruptedWorkingRecord, error) {
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -60,7 +81,7 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	unread := "changes of a canceled worker could not be listed"
 	if err == nil {
 		if manifest || meta.RequiresCopyBase() {
-			changed, err = materializedChangedWorkingFiles(ctx, m.placement.stateRoot, root)
+			changed, err = listMaterialized(ctx)
 		} else {
 			changed, err = changedWorkingFiles(ctx, root, baselinePath, roots)
 		}

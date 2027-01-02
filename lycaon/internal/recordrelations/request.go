@@ -218,7 +218,7 @@ type RequestRefusedError struct {
 	Code     policycode.Code `json:"code"`
 	Data     map[string]any  `json:"data,omitempty"`
 	// Review is what a refused review verdict lacks, as its policies read it.
-	Review *reviewdetails.Details `json:"-"`
+	Review *reviewdetails.Details `json:"review,omitempty"`
 }
 
 func (e *RequestRefusedError) Error() string {

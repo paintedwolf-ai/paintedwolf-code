@@ -224,6 +224,7 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 	if len(named) == 0 {
 		return nil
 	}
+	var targets []string
 	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
 		path := target.Path
 		if target.Write || !named[path] ||
@@ -231,6 +232,25 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 			continue
 		}
 		delete(named, path)
+		targets = append(targets, path)
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	inputs := tools.ActionConfineInputsForContext(*tc, nil)
+	scope := confine.ControlPlaneAccessScope{
+		Roots: inputs.Roots, View: inputs.View, SessionScratch: inputs.SessionScratchRoot, SessionOutput: inputs.SessionOutputRoot,
+	}
+	// Decide before asking so a later unopenable operand does not waste a card.
+	for _, path := range targets {
+		if !confine.ExactReadAsksInScope(path, scope) {
+			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
+				Code: policycode.SandboxControlPlaneDenied,
+				Data: map[string]any{"path": path, "capability": "read_path"},
+			})
+		}
+	}
+	for _, path := range targets {
 		if err := e.authorizeReadPath(ctx, tool, args, tc, path); err != nil {
 			return err
 		}

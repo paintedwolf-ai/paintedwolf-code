@@ -99,16 +99,18 @@ func TestVerboseRemovalSurveysMetadataDirectories(t *testing.T) {
 			t.Fatalf("directory missing from preflight: %s", rel)
 		}
 	}
-	result := h.run("", "rm", "-r", "-v", "tree")
-	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != policycode.GitInternalsWriteDenied {
-		t.Fatalf("metadata confinement lost: %+v %v", result.result, result.err)
-	}
-	if _, err := os.Lstat(filepath.Join(h.root, "tree/.git/config")); err != nil {
-		t.Fatalf("refused removal changed tree: %v", err)
+	for _, part := range []string{"tree/.git", "tree/.git/config"} {
+		result := h.run("", "rm", "-r", "-v", part)
+		reject := toolrejection.AsToolReject(result.err)
+		if reject == nil || reject.Code != policycode.GitInternalsWriteDenied {
+			t.Fatalf("metadata confinement lost: %+v %v", result.result, result.err)
+		}
+		if _, err := os.Lstat(filepath.Join(h.root, "tree/.git/config")); err != nil {
+			t.Fatalf("refused removal changed tree: %v", err)
+		}
 	}
 	admissible := newHarness(t, map[string]string{"tree/.hidden/file": "a"})
-	result = admissible.run("", "rm", "-r", "-v", "tree")
+	result := admissible.run("", "rm", "-r", "-v", "tree")
 	if result.err != nil || result.result.Status != 0 {
 		t.Fatalf("remove %+v err=%v stderr=%s", result.result, result.err, result.stderr)
 	}

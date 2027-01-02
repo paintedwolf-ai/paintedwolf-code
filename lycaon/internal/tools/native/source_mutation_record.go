@@ -177,6 +177,8 @@ type agentMutation struct {
 	IsLink          bool
 	Recursive       bool
 	Unrecoverable   bool
+	// Repositories counts the Git repositories a person is asked about.
+	Repositories int
 	// Replaces is set when After is no edit of Before.
 	Replaces        bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
