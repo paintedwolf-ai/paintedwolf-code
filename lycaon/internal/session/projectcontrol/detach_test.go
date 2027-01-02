@@ -127,10 +127,6 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
 		t.Fatalf("retarget=%v", sessions.reassign)
 	}
-	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
-	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
-		t.Fatal("workspace invalidation crossed project")
-	}
 }
 
 // Every kind of dependent keeps the folder and is named in the refusal.

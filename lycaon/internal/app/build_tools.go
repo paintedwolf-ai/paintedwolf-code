@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -388,6 +389,10 @@ func (b *serveBuilder) wireMCP() error {
 				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Owed: func(ctx context.Context, sessionID string) ([]owedresults.Row, error) {
 					return owedresults.Open(ctx, b.storage.Database, sessionID)
+				},
+				EndedJob: func(ctx context.Context, sessionID, handle string) (command.EndedJobReport, error) {
+					ended, err := b.sessions.Manager.Processes.LastEnd(ctx, sessionID, handle)
+					return command.EndedJobReport{Report: ended.Report, Line: ended.Line, WithOutput: ended.WithOutput}, err
 				},
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {

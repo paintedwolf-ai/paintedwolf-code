@@ -278,12 +278,25 @@ type Catalog struct {
 	Owners []string `yaml:"owners"`
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
-	OutcomeNoticesUnknown string        `yaml:"outcome_notices_unknown"`
-	RowCounts             RowCountText  `yaml:"row_counts"`
-	Unmatched             UnmatchedText `yaml:"unmatched"`
+	OutcomeNoticesUnknown string           `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText     `yaml:"row_counts"`
+	Unmatched             UnmatchedText    `yaml:"unmatched"`
+	ResultWorker          ResultWorkerText `yaml:"result_worker"`
 	// DatabaseLabels name the steps that no single relation can name.
 	DatabaseLabels map[Database]DatabaseLabels `yaml:"database_labels"`
-	Relations      map[Name]Entry              `yaml:"relations"`
+	// RetiredNoEffect names released tools whose feature is gone or that
+	// performed no state change, so a saved denial or grant translates to nothing.
+	RetiredNoEffect []string       `yaml:"retired_no_effect,omitempty"`
+	Relations       map[Name]Entry `yaml:"relations"`
+}
+
+// retiredNoEffect is populated by relations.generated.go.
+var retiredNoEffect map[string]bool
+
+// RetiredNoEffect reports whether a released tool is explicitly declared as
+// having no successor effect (its denial and grant translate to nothing).
+func RetiredNoEffect(tool string) bool {
+	return retiredNoEffect[strings.TrimSpace(tool)]
 }
 
 // Load reads and validates the platform relation catalog.
@@ -296,9 +309,9 @@ func Load() (Catalog, error) {
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
 	}
-	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows} {
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add, c.Unmatched.Rows, c.ResultWorker.Stopped, c.ResultWorker.Unread, c.ResultWorker.Scratch} {
 		if err == nil && strings.TrimSpace(text) == "" {
-			err = errors.New("record relations: row_counts or unmatched has no words")
+			err = errors.New("record relations: row_counts, unmatched or result_worker has no words")
 		}
 	}
 	return c, err

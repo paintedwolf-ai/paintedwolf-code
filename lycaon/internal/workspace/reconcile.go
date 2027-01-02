@@ -158,7 +158,7 @@ func sweepFolder(ctx context.Context, stateRoot string, locks *exclusiveBranch, 
 	result, err := releaseFolder(ctx, stateRoot, locks.project, settle, &Binding{
 		Root: root,
 		ID:   BranchName(root),
-		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
+		ReleaseReference: func(HeldFolder, *recovery.WorkingProof) (bool, error) {
 			return eligible()
 		},
 	}, &losses)

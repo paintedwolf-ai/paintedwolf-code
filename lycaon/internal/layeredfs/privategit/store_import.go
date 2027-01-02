@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,7 +30,15 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 	for _, dir := range srcObjectDirs {
 		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
 	}
-	return importObjects(ctx, s, sources, tipOIDs)
+	return importObjects(ctx, s, sources, importedTips{tips: tipOIDs})
+}
+
+// importedTips are the objects an import makes complete in the store. What the store lacks of them is taken
+// from the project's folders, and what beyond reaches is there already.
+type importedTips struct {
+	tips, beyond, project []string
+	// leaseID gets all of it before anything can collect it. The import then gives what that lease retains.
+	leaseID string
 }
 
 // objectSource is one object folder an import reads. Objects a worker wrote are named by their
@@ -124,14 +133,14 @@ func importRepositoryObjectsAuthorized(
 			return root, err == nil, err
 		}})
 	}
-	return importObjects(ctx, s, sources, tipOIDs)
+	return importObjects(ctx, s, sources, importedTips{tips: tipOIDs})
 }
 
 func importObjects(
 	ctx context.Context,
 	s *RetainedObjectStore,
 	sources []objectSource,
-	tipOIDs []string,
+	wanted importedTips,
 ) (InitMetrics, []string, error) {
 	start := time.Now()
 	s.mu.Lock()
@@ -195,15 +204,32 @@ func importObjects(
 		packNames = append(packNames, pNames...)
 	}
 
-	reachable, err := verifyStoreConnectivity(ctx, s.objectsDir, tipOIDs)
+	reachable, err := listReachable(ctx, s.objectsDir, wanted)
 	if err != nil {
-		return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
+		if causeOf(err) == CauseCheckFailed {
+			return InitMetrics{}, nil, errors.Join(fmt.Errorf("%w: %w", ErrCorruptObjectStore, err), rollback())
+		}
+		return InitMetrics{}, nil, errors.Join(err, rollback())
 	}
-	for oid, sz := range looseAddedSizes {
-		recordLooseObjectLocked(s, oid, sz)
+	if len(wanted.project) > 0 {
+		fromProject, err := importFromProject(ctx, s, wanted.project, reachable, &metrics)
+		addedPaths = append(addedPaths, fromProject.paths...)
+		addedPackBases = append(addedPackBases, fromProject.newBases...)
+		if err != nil {
+			return InitMetrics{}, nil, errors.Join(err, rollback())
+		}
+		packNames = append(packNames, fromProject.packs...)
 	}
 	for _, pName := range packNames {
 		reachable = append(reachable, "pack:"+pName)
+	}
+	if wanted.leaseID != "" {
+		if reachable, err = extendLeaseLocked(s, wanted.leaseID, reachable); err != nil {
+			return InitMetrics{}, nil, errors.Join(because(CauseStoreFailed, err), rollback())
+		}
+	}
+	for oid, sz := range looseAddedSizes {
+		recordLooseObjectLocked(s, oid, sz)
 	}
 
 	s.objectsImported.Add(metrics.ObjectsImported)
@@ -461,7 +487,10 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 				}
 				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
 				if err != nil {
-					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					if errors.Is(err, ErrCorruptObjectStore) || causeOf(err) == CauseCheckFailed {
+						return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+					}
+					return added, packNames, addedPackBases, err
 				}
 				addedPackBases = append(addedPackBases, base)
 				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)
@@ -481,21 +510,82 @@ func listPackIndexOIDsFromBytes(ctx context.Context, rootDir string, rawIdx []by
 }
 
 func (r *checkRepo) packIndexOIDs(ctx context.Context, rawIdx []byte) (map[string]struct{}, error) {
-	var out bytes.Buffer
-	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, &out); err != nil {
+	res := make(map[string]struct{})
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		fields := bytes.Fields(line)
+		if len(fields) >= 2 && len(fields[1]) == 40 {
+			oid := strings.ToLower(string(fields[1]))
+			if isHexString(oid) {
+				res[oid] = struct{}{}
+			}
+		}
+		return nil
+	})
+	if err := r.run(ctx, []string{"show-index"}, gitexec.Opts{Input: rawIdx}, sink); err != nil {
 		return nil, err
 	}
-	res := make(map[string]struct{})
-	for _, line := range strings.Split(out.String(), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && len(fields[1]) == 40 && isHexString(fields[1]) {
-			res[strings.ToLower(fields[1])] = struct{}{}
-		}
+	if err := sink.Flush(); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
 
+type importedPacks struct {
+	paths, packs, newBases []string
+}
+
+// importFromProject packs those of the listed objects that the store lacks.
+func importFromProject(ctx context.Context, s *RetainedObjectStore, project, listed []string, m *InitMetrics) (importedPacks, error) {
+	var missing []string
+	for _, oid := range listed {
+		if size, loose := s.stock.looseSizes[oid]; loose {
+			m.ObjectsReused++
+			m.BytesReused += size
+		} else if _, packed := s.stock.packHolding(oid); packed {
+			m.ObjectsReused++
+		} else if info, err := os.Stat(filepath.Join(s.objectsDir, oid[:2], oid[2:])); err == nil {
+			m.ObjectsReused++
+			m.BytesReused += info.Size()
+		} else {
+			missing = append(missing, oid)
+		}
+	}
+	if len(missing) == 0 {
+		return importedPacks{}, nil
+	}
+	check, err := newCheckRepo(s.objectsDir, project...)
+	if err != nil {
+		return importedPacks{}, err
+	}
+	defer check.close()
+	objects := filepath.Join(check.dir, "objects")
+	// Deltas the project has are reused; looking for more would take longer than copying.
+	args := []string{"pack-objects", "-q", "--window=0", filepath.Join(objects, "pack", "pack")}
+	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(strings.Join(missing, "\n") + "\n")}, io.Discard); err != nil {
+		return importedPacks{}, fmt.Errorf("copy objects of the project: %w", err)
+	}
+	packed, err := os.OpenRoot(objects)
+	if err != nil {
+		return importedPacks{}, because(CauseStoreFailed, err)
+	}
+	defer func() { _ = packed.Close() }()
+	count := m.ObjectsImported
+	var added importedPacks
+	added.paths, added.packs, added.newBases, err = importStorePacksFromRoot(ctx, s, packed, m)
+	m.ObjectsImported = count + int64(len(missing))
+	return added, err
+}
+
 func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []string) ([]string, error) {
+	return listReachable(ctx, objectsDir, importedTips{tips: tipOIDs})
+}
+
+// listReachable lists the tips and what they reach, less what beyond reaches. It fails when any is missing.
+func listReachable(ctx context.Context, objectsDir string, wanted importedTips) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tipOIDs := wanted.tips
 	if len(tipOIDs) == 0 {
 		return nil, nil
 	}
@@ -513,7 +603,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	if len(uniqueTips) == 0 {
 		return nil, nil
 	}
-	check, err := newCheckRepo(objectsDir)
+	check, err := newCheckRepo(objectsDir, wanted.project...)
 	if err != nil {
 		return nil, err
 	}
@@ -524,57 +614,32 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 		stdinBuf.WriteString(rev)
 		stdinBuf.WriteByte('\n')
 	}
-	revSink := &revListObjectSink{
-		seen: make(map[string]struct{}, len(uniqueTips)),
-		oids: append([]string(nil), uniqueTips...),
+	for _, oid := range wanted.beyond {
+		fmt.Fprintf(&stdinBuf, "^%s\n", oid)
 	}
+	seen := make(map[string]struct{}, len(uniqueTips))
+	oids := append([]string(nil), uniqueTips...)
 	for _, t := range uniqueTips {
-		revSink.seen[t] = struct{}{}
+		seen[t] = struct{}{}
 	}
-	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
+	revSink := gitexec.NewLineWriter(func(line []byte) error {
+		oid := string(line)
+		if len(oid) != 40 || !isHexString(oid) {
+			return fmt.Errorf("unexpected object line %q", line)
+		}
+		if _, ok := seen[oid]; !ok {
+			seen[oid] = struct{}{}
+			oids = append(oids, oid)
+		}
+		return nil
+	})
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--no-object-names", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
 		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	revSink.flush()
-	return revSink.oids, nil
-}
-
-type revListObjectSink struct {
-	rem  []byte
-	seen map[string]struct{}
-	oids []string
-}
-
-func (s *revListObjectSink) Write(p []byte) (int, error) {
-	s.rem = append(s.rem, p...)
-	for {
-		nl := bytes.IndexByte(s.rem, '\n')
-		if nl < 0 {
-			break
-		}
-		s.parseLine(s.rem[:nl])
-		s.rem = s.rem[nl+1:]
+	if err := revSink.Flush(); err != nil {
+		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
-	return len(p), nil
-}
-
-func (s *revListObjectSink) flush() {
-	if len(s.rem) > 0 {
-		s.parseLine(s.rem)
-		s.rem = nil
-	}
-}
-
-func (s *revListObjectSink) parseLine(line []byte) {
-	fields := bytes.Fields(line)
-	if len(fields) > 0 && len(fields[0]) == 40 {
-		oid := strings.ToLower(string(fields[0]))
-		if isHexString(oid) {
-			if _, ok := s.seen[oid]; !ok {
-				s.seen[oid] = struct{}{}
-				s.oids = append(s.oids, oid)
-			}
-		}
-	}
+	return oids, nil
 }
 
 // preexistingPackBasesLocked names the complete packs the store held before an import began, from its

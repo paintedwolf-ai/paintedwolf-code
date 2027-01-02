@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -226,7 +227,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 	if err != nil {
 		return err
 	}
-	release := retainCaptureBodies(opts.ConfigDir)
+	release := retainCapture(opts.ConfigDir)
 	defer release()
 	if err := os.MkdirAll(recoveryDir, 0o700); err != nil {
 		return fmt.Errorf("backup: create recovery dir: %w", err)

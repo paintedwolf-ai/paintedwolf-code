@@ -2,7 +2,10 @@ spec_version: "1.0"
 id: WORKFLOW_FANOUT_INVALID
 kind: policy
 on: tool.rejected
-selector: {}
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.agent_type, paintedwolf.count, paintedwolf.leg, paintedwolf.limit, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_INVALID"
 effect: block

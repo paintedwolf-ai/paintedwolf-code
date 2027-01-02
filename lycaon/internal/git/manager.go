@@ -62,6 +62,9 @@ type GitRestoreOpts struct {
 	Source         string
 	Staged         bool
 	Worktree       bool
+	// Checkout restores as git checkout does: files the source lacks stay, and
+	// the number of files has no limit.
+	Checkout bool
 }
 
 // GitShowOpts configures git show queries.

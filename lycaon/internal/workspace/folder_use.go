@@ -35,15 +35,26 @@ func holdFolder(ctx context.Context, branchRoot string, use folderUse) (leave fu
 	return sync.OnceFunc(func() { gate.Release(int64(use)) }), nil
 }
 
+// HeldFolder is proof that the caller holds a branch folder's gate.
+// A function that receives a HeldFolder must not take the folder gate again;
+// pass it to inspections and retention operations that read inside the hold.
+type HeldFolder struct {
+	root string
+}
+
+// Root returns the cleaned path of the held branch folder.
+func (h HeldFolder) Root() string { return h.root }
+
 // tryHoldFolder takes the folder gate without waiting and returns ErrBranchInUse
 // when another caller already holds it.
-func tryHoldFolder(branchRoot string, use folderUse) (leave func(), err error) {
-	value, _ := folderGates.LoadOrStore(filepath.Clean(branchRoot), semaphore.NewWeighted(int64(soleUse)))
+func tryHoldFolder(branchRoot string, use folderUse) (held HeldFolder, leave func(), err error) {
+	clean := filepath.Clean(branchRoot)
+	value, _ := folderGates.LoadOrStore(clean, semaphore.NewWeighted(int64(soleUse)))
 	gate := value.(*semaphore.Weighted)
 	if !gate.TryAcquire(int64(use)) {
-		return nil, ErrBranchInUse
+		return HeldFolder{}, nil, ErrBranchInUse
 	}
-	return sync.OnceFunc(func() { gate.Release(int64(use)) }), nil
+	return HeldFolder{root: clean}, sync.OnceFunc(func() { gate.Release(int64(use)) }), nil
 }
 
 // enterFolder holds the folder for use and gives its record, whose view it reopens first if an earlier

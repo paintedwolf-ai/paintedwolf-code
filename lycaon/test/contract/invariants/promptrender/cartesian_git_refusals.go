@@ -54,6 +54,14 @@ func gitRefusals() ([]gitRefusal, error) {
 			base.refused.Ref = "feature/login"
 			base.names = append(base.names, base.refused.Ref)
 		}
+		if slices.Contains(reads, oar.KeyGitNestedRepository.Name) {
+			base.refused.Paths = []string{"vendor", "vendor/library"}
+			base.names = append(base.names, base.refused.Paths...)
+		} else if slices.Contains(reads, oar.KeyGitReplacedFolderFiles.Name) {
+			base.refused.Paths = []string{"build"}
+			base.refused.Files = 240
+			base.names = append(base.names, "build", "240")
+		}
 		states := []gitRefusal{base}
 		if slices.Contains(reads, oar.KeyGitOperation.Name) {
 			states = nil

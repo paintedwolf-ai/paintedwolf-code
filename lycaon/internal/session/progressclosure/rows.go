@@ -98,7 +98,12 @@ func (a *AcknowledgementRows) Apply(ctx context.Context, tx *sql.Tx, c recordcom
 		if err != nil {
 			return nil, err
 		}
-		out[i] = recordcommits.RowResult{RowID: result.ResultID, JobID: result.JobID, Facts: r.Prepared}
+		out[i] = recordcommits.RowResult{RowID: result.ResultID, JobID: result.JobID}
+		if len(r.Prepared) > 0 {
+			if err := json.Unmarshal(r.Prepared, &out[i].ResultWorker); err != nil {
+				return nil, fmt.Errorf("decode the state of the worker behind a result: %w", err)
+			}
+		}
 		if !result.Accounted {
 			if err := a.Closure.accounts.AccountJobsTx(ctx, tx, []string{result.JobID}); err != nil {
 				return nil, err

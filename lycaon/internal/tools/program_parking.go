@@ -52,6 +52,9 @@ type ProgramPark struct {
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.
 	Resume func() json.RawMessage
+	// Detach continues the program as a background job and returns its handle
+	// and output so far, letting the chat go on while the program keeps running.
+	Detach func(context.Context) (PromotedProgram, error)
 	// Interrupt stops the program at its waiting statement and returns how it
 	// ended: interrupted or, when it ended first, complete.
 	Interrupt func(context.Context) ProgramReceipt
@@ -95,12 +98,16 @@ type ProgramEffects struct {
 	SourceContext *api.SourceContext
 	// WorkerReport is the result that the program delivered when it ended.
 	WorkerReport *api.WorkerReportAcceptance
+	// TurnEffect is the row that decided how the turn goes on.
+	TurnEffect *TurnEffect
+	// OverlayPromotion is what the results that the program landed changed.
+	OverlayPromotion *api.OverlayPromotion
 }
 
 // Empty reports whether nothing happened.
 func (e ProgramEffects) Empty() bool {
 	return !e.FilesChanged && len(e.RecordsChanged) == 0 && len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
-		e.Observation == nil && e.SourceContext == nil && e.WorkerReport == nil
+		e.Observation == nil && e.SourceContext == nil && e.WorkerReport == nil && e.TurnEffect == nil && e.OverlayPromotion == nil
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

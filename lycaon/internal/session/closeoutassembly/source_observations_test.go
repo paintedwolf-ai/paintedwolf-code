@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -82,8 +83,11 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 		t.Fatal("assembly omitted the recorded check")
 	}
 	check := obs.VerificationSummary.Attempts[0]
-	if reads.Load() != 0 || check.SourceMatch != api.VerificationSourceMatchUnknown || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
-		t.Fatalf("unexpected history projection: reads=%d match=%s verdict=%s", reads.Load(), check.SourceMatch, check.ObservedVerdict)
+	if reads.Load() != 0 || check.SourceMatch != "" || check.ObservedVerdict != api.VerificationObservedVerdictPassed {
+		t.Fatalf("unexpected history projection: reads=%d match=%q verdict=%s", reads.Load(), check.SourceMatch, check.ObservedVerdict)
+	}
+	if strings.Contains(rawBlock, `"source_match"`) {
+		t.Fatalf("unread assembly projection must omit source_match, got %s", rawBlock)
 	}
 	if out.VerificationSummary.Attempts[0].CheckRef != check.CheckRef || out.VerificationSummary.Attempts[0].SourceMatch != check.SourceMatch {
 		t.Fatalf("typed observations diverged from rendered snapshot: typed=%+v rendered=%+v", check, out.VerificationSummary.Attempts[0])
@@ -93,11 +97,11 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	var projected modelcall.CloseoutObservations
 	testutil.FailErr(t, "decode held-survey projection", json.Unmarshal([]byte(got), &projected))
 	if heldObs == nil || heldObs.VerificationSummary == nil || len(heldObs.VerificationSummary.Attempts) != 1 ||
-		heldObs.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown || heldObs.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		heldObs.VerificationSummary.Attempts[0].SourceMatch != "" || heldObs.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed typed historical evidence")
 	}
 	if projected.VerificationSummary == nil || len(projected.VerificationSummary.Attempts) != 1 ||
-		projected.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
+		projected.VerificationSummary.Attempts[0].SourceMatch != "" || projected.VerificationSummary.Attempts[0].ObservedVerdict != api.VerificationObservedVerdictPassed {
 		t.Fatal("held survey changed historical evidence")
 	}
 
@@ -217,8 +221,8 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 		if pendingAtt == nil {
 			t.Fatalf("%s: pending summary missing attempt %q", label, checkRef)
 		}
-		if pendingAtt.SourceMatch != api.VerificationSourceMatchUnknown || pendingAtt.ObservedVerdict != api.VerificationObservedVerdictPassed || pendingAtt.StaleReason != "" {
-			t.Fatalf("%s: pending attempt = %+v, want unread unknown+passed with empty stale_reason", label, pendingAtt)
+		if pendingAtt.SourceMatch != "" || pendingAtt.ObservedVerdict != api.VerificationObservedVerdictPassed || pendingAtt.StaleReason != "" {
+			t.Fatalf("%s: pending attempt = %+v, want unread omitted source_match + passed with empty stale_reason", label, pendingAtt)
 		}
 		persisted := v.VerificationSummary(ctx, sess, nil)
 		persistedAtt := attemptByRef(persisted, checkRef)

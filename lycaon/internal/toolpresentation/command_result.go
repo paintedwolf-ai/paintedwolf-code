@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -85,6 +86,10 @@ type commandResultMetadata struct {
 	State                    api.CommandProgramState `json:"state"`
 	Status                   *int                    `json:"status"`
 	Outputs                  []commandStreamMetadata `json:"outputs,omitempty"`
+	EndedJobs                []CommandEndedJob       `json:"ended_jobs,omitempty"`
+	OmittedEndedJobs         int                     `json:"omitted_ended_jobs,omitempty"`
+	NotStarted               json.RawMessage         `json:"not_started,omitempty"`
+	OmittedNotStarted        int                     `json:"omitted_not_started,omitempty"`
 	NonzeroExecutions        []commandExitMetadata   `json:"nonzero_executions,omitempty"`
 	OmittedNonzeroExecutions int                     `json:"omitted_nonzero_executions,omitempty"`
 	CompletedEffects         int                     `json:"completed_effects,omitempty"`
@@ -97,6 +102,14 @@ type commandResultMetadata struct {
 	CPUTimeUnmeasured        bool                    `json:"cpu_time_unmeasured,omitempty"`
 	Resume                   *commandResume          `json:"resume,omitempty"`
 	Refusal                  *commandRefusalMetadata `json:"refusal,omitempty"`
+}
+
+// CommandEndedJob is a job that the command waited for. Its report is shown as
+// text of its own, beside the metadata.
+type CommandEndedJob struct {
+	Handle    string          `json:"handle"`
+	Report    string          `json:"report,omitempty"`
+	NextCalls json.RawMessage `json:"next_calls,omitempty"`
 }
 
 // commandResume is how to continue an interrupted command, or why it cannot be.
@@ -167,6 +180,10 @@ func (p CommandResult) Presentation(messageID string, receipt *api.CommandProgra
 	feedback, ok = p.projectRefusal(messageID, receipt)
 	if !ok {
 		return nil, "", false
+	}
+	p.EndedJobs = slices.Clone(p.EndedJobs)
+	for i := range p.EndedJobs {
+		p.EndedJobs[i].Report = ""
 	}
 	metadata, err := literaljson.Marshal(p.commandResultMetadata)
 	return metadata, feedback, err == nil

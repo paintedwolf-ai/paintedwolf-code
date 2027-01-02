@@ -10,12 +10,20 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Retain before-images unavailable from repository objects or history until the window settles.
 const (
 	windowRetainFiles = 8192
 	windowRetainBytes = 256 << 20
+)
+
+const (
+	// retainBatchBytes bounds what one batch holds in memory.
+	retainBatchBytes  = 16 << 20
+	retainReadsAtOnce = 16
 )
 
 // windowStart is how one observation of a window began.
@@ -53,6 +61,7 @@ func newRetainedSet() *retainedSet {
 type startRetention struct {
 	objects   *sourceblob.Store
 	queries   *db.Queries
+	sqlDB     db.Handle
 	snapshots *sourcesnapshot.Store
 	// files and bytes bound what one window keeps.
 	files int
@@ -86,57 +95,103 @@ func (r *startRetention) Retain(ctx context.Context, w *openCommandWindow, start
 	return nil
 }
 
-// Objects shared by snapshots count once against retention.
+// Objects shared by snapshots count once against retention. An error leaves
+// nothing held that is not stored.
 func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID string, held *retainedSet) error {
 	entries, err := r.snapshots.HashedEntries(ctx, snapshotID, sourceblob.MaxRevisionContentBytes, r.files+1)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	var batch []sourcesnapshot.Entry
+	var batchBytes int64
+	for len(entries) > 0 {
+		entry := entries[0]
 		if _, ok := held.shas[entry.SHA256]; ok {
+			entries = entries[1:]
 			continue
 		}
-		if len(held.shas) >= r.files {
-			slog.InfoContext(ctx, "command window start retention bounded",
-				"window_id", windowID, "limit", r.files)
+		full := len(held.shas) >= r.files || held.bytes+entry.Size > r.bytes
+		if full && len(batch) == 0 {
+			slog.InfoContext(ctx, "command window start retention bounded", "window_id", windowID,
+				"retained_files", len(held.shas), "file_limit", r.files, "retained_bytes", held.bytes, "byte_limit", r.bytes)
 			return nil
 		}
-		if held.bytes+entry.Size > r.bytes {
-			slog.InfoContext(ctx, "command window start retention bounded by size",
-				"window_id", windowID, "retained_bytes", held.bytes, "limit", r.bytes)
-			return nil
-		}
-		if !entry.Stored {
-			stored, err := r.store(ctx, entry.Entry)
-			if err != nil {
+		if full || len(batch) == sourceblob.PutTogether || batchBytes >= retainBatchBytes {
+			if err := r.store(ctx, batch, held); err != nil {
 				return err
 			}
-			if !stored {
-				continue
-			}
+			// The same entry is looked at again: a file that moved on gave its room back.
+			batch, batchBytes = batch[:0], 0
+			continue
 		}
-		held.shas[entry.SHA256] = struct{}{}
-		held.bytes += entry.Size
+		entries = entries[1:]
+		held.add(entry.Entry)
+		if !entry.Stored {
+			batch, batchBytes = append(batch, entry.Entry), batchBytes+entry.Size
+		}
 	}
-	return nil
+	return r.store(ctx, batch, held)
 }
 
-// store reports false for a file that already moved on; the pass that admits it
-// records what it can.
-func (r *startRetention) store(ctx context.Context, entry sourcesnapshot.Entry) (bool, error) {
-	raw, err := r.snapshots.Bytes(ctx, entry)
-	if errors.Is(err, sourcesnapshot.ErrContentUnavailable) {
-		return false, ctx.Err()
+func (s *retainedSet) add(entry sourcesnapshot.Entry) {
+	s.shas[entry.SHA256] = struct{}{}
+	s.bytes += entry.Size
+}
+
+func (s *retainedSet) drop(entry sourcesnapshot.Entry) {
+	delete(s.shas, entry.SHA256)
+	s.bytes -= entry.Size
+}
+
+// store keeps the contents of held files, and records them once their objects
+// are stable. It lets go of what it could not store. A file that already moved
+// on is no error; the pass that admits it records what it can.
+func (r *startRetention) store(ctx context.Context, entries []sourcesnapshot.Entry, held *retainedSet) (err error) {
+	stored := false
+	read, contents := make([]bool, len(entries)), make([][]byte, len(entries))
+	defer func() {
+		for i, entry := range entries {
+			if !stored || !read[i] {
+				held.drop(entry)
+			}
+		}
+	}()
+	var reads errgroup.Group
+	reads.SetLimit(retainReadsAtOnce)
+	for i, entry := range entries {
+		reads.Go(func() error {
+			raw, err := r.snapshots.Bytes(ctx, entry)
+			if errors.Is(err, sourcesnapshot.ErrContentUnavailable) {
+				return ctx.Err()
+			}
+			read[i], contents[i] = err == nil, raw
+			return err
+		})
 	}
+	if err := reads.Wait(); err != nil {
+		return err
+	}
+	var bodies []sourceblob.Body
+	for i, entry := range entries {
+		if read[i] {
+			bodies = append(bodies, sourceblob.Body{SHA256: entry.SHA256, Plain: contents[i]})
+		}
+	}
+	if len(bodies) == 0 {
+		return nil
+	}
+	objects, err := r.objects.PutMany(ctx, bodies)
 	if err != nil {
-		return false, err
+		return err
 	}
-	rel, stored, oids, err := r.objects.Put(ctx, entry.SHA256, raw)
-	if err != nil {
-		return false, err
-	}
-	return true, r.queries.UpsertSourceBlobObject(ctx, db.UpsertSourceBlobObjectParams{
-		Sha256: entry.SHA256, Size: int64(len(raw)), StoredSize: stored, StorageRelpath: rel,
-		GitOidSha1: oids.SHA1, GitOidSha256: oids.SHA256,
+	err = db.InTx(ctx, r.sqlDB, r.queries, nil, func(q *db.Queries, _ *sql.Tx) error {
+		for i, body := range bodies {
+			if err := q.UpsertSourceBlobObject(ctx, *objectParams(body, objects[i])); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	stored = err == nil
+	return err
 }

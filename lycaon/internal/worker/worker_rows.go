@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
@@ -194,7 +195,7 @@ func workerRowText(r recordrelations.WriteRequest, column string) (string, error
 	return text, nil
 }
 
-// startArgs turns a row into the arguments of the task tool. A column left out
+// startArgs turns a row into the arguments of a start. A column left out
 // or NULL is an argument left out.
 func startArgs(r recordrelations.WriteRequest) (map[string]any, error) {
 	row := r.Values
@@ -448,7 +449,11 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, fmt.Errorf("encode worker start outcome: %w", err)
 	}
-	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts}, nil
+	result := recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts, ResultWorker: start.Reviewed}
+	if scope := start.Task.EffectiveScope(); scope.IsWrite() && projectroot.OnlyScratch(scope.Paths) {
+		result.ScratchWorker = out.Worker
+	}
+	return result, nil
 }
 
 // update carries out the one operation that the statement was authorized for.
@@ -478,7 +483,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason)
 	if err != nil {
 		name, _ := r.Before["name"].(string)
-		return out, ToolRejectFromError(stopWorkerRow, name, "", err)
+		return out, ToolRejectFromError(ctx, stopWorkerRow, name, "", err)
 	}
 	if r.Copied && reason != "" {
 		if err := w.starts.deps.WorkerRecords.Within(tx).MarkTextCopied(ctx, id); err != nil {
@@ -566,6 +571,7 @@ type storedStart struct {
 	New     workerrecords.WorkerSpec `json:"new"`
 
 	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
+	Reviewed api.ResultWorkerState        `json:"reviewed,omitzero"`
 	Review   *storedReview                `json:"review,omitempty"`
 	Handover []scratch.HandoverEntry      `json:"handover,omitempty"`
 	OpID     string                       `json:"op_id"`
@@ -606,7 +612,7 @@ type storedReview struct {
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
-		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Handover: p.Handover, OpID: p.opID,
+		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Reviewed: p.Reviewed, Handover: p.Handover, OpID: p.opID,
 		Host: hostOf(t),
 	}
 	if p.Review != nil {
@@ -628,7 +634,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 		return errors.New("prepared worker start is incomplete")
 	}
 	*p = PreparedStart{
-		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, Handover: in.Handover, opID: in.OpID,
+		Task: in.Host.restore(in.Task), Planned: in.Planned, New: in.New, Subject: in.Subject, Reviewed: in.Reviewed, Handover: in.Handover, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

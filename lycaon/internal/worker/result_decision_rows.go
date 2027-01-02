@@ -63,7 +63,7 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		}
 		ref, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
-			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
+			return nil, rowRefusal(r, ToolRejectFromError(ctx, string(r.Relation), "", "", err, request.ResultID))
 		}
 		request.Files, err = d.authoredFiles(ctx, c.SessionID, ref.JobID, r.Relation, request)
 		unlock()
@@ -230,7 +230,7 @@ func (d *ResultDecisionRows) Apply(ctx context.Context, tx *sql.Tx, c recordcomm
 		}
 		id, _ := r.ID.(string)
 		if err := d.Store.Add(ctx, tx, resultdecisions.Decision{
-			ID: id, SessionID: c.SessionID, Relation: r.Relation, Request: request, ToolCallID: c.ToolCallID,
+			ID: id, SessionID: c.SessionID, Relation: resultdecisions.Relation(r.Relation), Request: request, ToolCallID: c.ToolCallID,
 		}); err != nil {
 			return nil, err
 		}
@@ -298,7 +298,7 @@ func (d *ResultDecisionRows) settle(ctx context.Context, tc tools.ToolContext, i
 	}
 	if tc.Effects.Out != nil {
 		tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{Relation: decision.Relation, RowID: id, Outcome: string(to.Outcome)})
+			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{Relation: recordrelations.Name(decision.Relation), RowID: id, Outcome: string(to.Outcome)})
 		})
 	}
 	return err
@@ -310,24 +310,24 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 	}
 	actor, handle := sessionCoordinator(decision.SessionID), decision.Request.ResultID
 	relation := string(decision.Relation)
-	if decision.Relation == recordrelations.Shelvings {
+	if decision.Relation == resultdecisions.Shelvings {
 		op := workerrecords.Op{ID: relation + ":" + decision.ID}
 		shelved, err := d.Results.Shelve(ctx, actor, op, handle, decision.Request.Reason)
 		if err != nil {
-			return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+			return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 		}
 		return settlement(resultdecisions.Shelved, struct {
 			Accounted bool `json:"accounted"`
 			api.ResultWorkerState
-		}{shelved.AccountedAt != "", resultWorkerState(ctx, d.Results, actor, handle)})
+		}{shelved.AccountedAt != "", d.noteResultWorker(ctx, tc, decision)})
 	}
-	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(decision.Relation))
+	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(recordrelations.Name(decision.Relation)))
 	if err != nil {
-		return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+		return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 	}
 	defer unlock()
 	captureWorkerSubject(tc, d.Merge.Queue, ref.JobID)
-	if decision.Relation == recordrelations.Rejections {
+	if decision.Relation == resultdecisions.Rejections {
 		return d.reject(ctx, tc, decision, ref.JobID)
 	}
 	return d.land(ctx, tc, decision, ref.JobID)
@@ -342,7 +342,7 @@ func (d *ResultDecisionRows) reject(ctx context.Context, tc tools.ToolContext, d
 	out.OverlayID = handle
 	out.Later = overlayHandles(ctx, d.Merge.Names, out.Later)
 	out.Orphaned = overlayHandles(ctx, d.Merge.Names, out.Orphaned)
-	out.ResultWorkerState = resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), handle)
+	out.ResultWorkerState = d.noteResultWorker(ctx, tc, decision)
 	banners, err := guidance.RenderOverlayParentRejectedBanners(ctx, handle, out.Orphaned)
 	if err != nil {
 		slog.WarnContext(ctx, "the consequences of a rejected result are not stated", "overlay_id", handle, "error", err)
@@ -379,7 +379,7 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	var state api.ResultWorkerState
 	if landErr == nil {
 		reportLandedTexts(ctx, tc, out.LandedTexts)
-		state = resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), handle)
+		state = d.noteResultWorker(ctx, tc, decision)
 	}
 	d.noteLanding(ctx, tc, out)
 	projected, err := ProjectOverlayToolResult(out)
@@ -394,22 +394,21 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	return to, errors.Join(landErr, err)
 }
 
+// noteResultWorker reads the state of the worker whose result was decided and
+// gives it to the call.
+func (d *ResultDecisionRows) noteResultWorker(ctx context.Context, tc tools.ToolContext, decision resultdecisions.Decision) api.ResultWorkerState {
+	state := resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), decision.Request.ResultID)
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithResultWorkers(state) })
+	return state
+}
+
 // noteLanding gives the call what the landing changed and what it means for
 // other results.
 func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolContext, out api.WorkerMergeResult) {
 	if tc.Effects.Out == nil {
 		return
 	}
-	if promotion := out.OverlayPromotion; promotion != nil {
-		tc.Effects.Out.WithLock(func(all *tools.ToolInvocationOut) {
-			if all.OverlayPromotion == nil {
-				all.OverlayPromotion = promotion
-				return
-			}
-			all.OverlayPromotion.Files = append(all.OverlayPromotion.Files, promotion.Files...)
-			all.OverlayPromotion.FilesOmitted += promotion.FilesOmitted
-		})
-	}
+	tc.Effects.Out.AddOverlayPromotion(out.OverlayPromotion)
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
 	}
@@ -448,7 +447,7 @@ func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Se
 func PreviewResult(ctx context.Context, merge *MergeService, results *workerops.Service, sessionID, handle string) (api.WorkerMergeResult, error) {
 	ref, unlock, err := results.Result(ctx, sessionCoordinator(sessionID), handle, workerstate.OpPreview)
 	if err != nil {
-		return api.WorkerMergeResult{}, ToolRejectFromError(string(recordrelations.ResultChanges), "", "", err, handle)
+		return api.WorkerMergeResult{}, ToolRejectFromError(ctx, string(recordrelations.ResultChanges), "", "", err, handle)
 	}
 	unlock()
 	return merge.PreviewForSession(ctx, sessionID, ref.JobID, PromoteDetailFull, nil)

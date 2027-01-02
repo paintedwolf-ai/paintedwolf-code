@@ -94,7 +94,7 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 	}
 	root := m.RootRun(ctx, active)
 	if runstate.IsAmbientRun(root) {
-		canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, true)
+		canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, false)
 		if err != nil {
 			return active, stopGoesOn, err
 		}
@@ -104,7 +104,7 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 		return active, stopGoesOn, err
 	}
 
-	if _, err := m.cancelTree(ctx, root, 0, reason); err != nil {
+	if _, err := m.cancelTree(ctx, root, runstate.TreeExit{Reason: reason}, 0); err != nil {
 		return root, stopGoesOn, err
 	}
 	return root, stopNeedsAmbient, nil

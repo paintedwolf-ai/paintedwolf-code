@@ -78,14 +78,21 @@ func CaptureControlPlaneAccess(path string, access FilesystemAccess, scope Contr
 	}, nil
 }
 
-// ExactReadAsks reports a protected path whose content a person can release: a
-// regular file that holds no credentials, read by itself under its exact name.
-func ExactReadAsks(path, sessionScratch, sessionOutput string) bool {
+// ExactReadAsksInScope reports a protected path in scope whose content a
+// person can release: a regular file that holds no credentials, read by itself
+// under its exact name.
+func ExactReadAsksInScope(path string, scope ControlPlaneAccessScope) bool {
 	if protectedpath.IsCredentialFile(path) {
 		return false
 	}
-	_, err := CaptureControlPlaneAccess(path, AccessRead, ControlPlaneAccessScope{SessionScratch: sessionScratch, SessionOutput: sessionOutput})
-	return err == nil
+	binding, err := CaptureControlPlaneAccess(path, AccessRead, scope)
+	return err == nil && !protectedpath.IsCredentialFile(binding.ResolvedPath)
+}
+
+// ExactReadAsks reports a protected path whose content a person can release: a
+// regular file that holds no credentials, read by itself under its exact name.
+func ExactReadAsks(path, sessionScratch, sessionOutput string) bool {
+	return ExactReadAsksInScope(path, ControlPlaneAccessScope{SessionScratch: sessionScratch, SessionOutput: sessionOutput})
 }
 
 // ReviewComplete checks the durable shape of a review. A missing regular file

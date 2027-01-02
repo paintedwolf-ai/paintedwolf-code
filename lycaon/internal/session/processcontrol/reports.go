@@ -59,6 +59,9 @@ type EndedCommand struct {
 	// Report is the stored report, or the run's record when the app closed
 	// before a report was written. Line says only how the command ended.
 	Report, Line string
+	// WithOutput says that Report is the stored one, which holds the last
+	// bgprocess.ReportedOutputBytes of the output.
+	WithOutput bool
 	// Interrupted reports a command that the app's own end cut short.
 	Interrupted bool
 	EndedAt     time.Time
@@ -85,13 +88,23 @@ func (m *Service) EndedCommand(ctx context.Context, sessionID, handle string, at
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return EndedCommand{}, err
 	}
-	if ended.Report == "" {
+	ended.WithOutput = ended.Report != ""
+	if !ended.WithOutput {
 		ended.Report = endedRunLine(handle, run) + commandLine(run.Command, maxReportedCommandBytes)
 		if run.Failure != "" {
 			ended.Report += "\nfailure=" + truncateUTF8Head(run.Failure, maxReportedCommandBytes)
 		}
 	}
 	return ended, nil
+}
+
+// LastEnd reads what the newest attempt of a session's handle reports.
+func (m *Service) LastEnd(ctx context.Context, sessionID, handle string) (EndedCommand, error) {
+	var attempt int
+	if err := m.database.QueryRowContext(ctx, `SELECT COALESCE(MAX(attempt), 0) FROM process_runs WHERE handle = ?`, handle).Scan(&attempt); err != nil {
+		return EndedCommand{}, err
+	}
+	return m.EndedCommand(ctx, sessionID, handle, attempt)
 }
 
 func commandLine(command string, maxBytes int) string {

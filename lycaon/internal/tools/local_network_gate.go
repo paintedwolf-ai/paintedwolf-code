@@ -10,16 +10,17 @@ import (
 // LocalNetworkAsk is a pre-spawn widening of both local-listen and
 // loopback-connect. Post-failure stays single-axis: an errno names one operation.
 type LocalNetworkAsk struct {
-	SecretPermission *hitl.SecretPermission
-	SessionID        string
-	ParentSessionID  string
-	ProjectID        string
-	ToolCallID       string
-	ProjectDir       string
-	ToolName         string
-	Command          string
-	ListenPorts      []uint16
-	ConnectPorts     []uint16
+	SecretPermission    *hitl.SecretPermission
+	SessionID           string
+	ParentSessionID     string
+	ProjectID           string
+	ToolCallID          string
+	ProjectDir          string
+	ToolName            string
+	Command             string
+	ListenPorts         []uint16
+	ConnectPorts        []uint16
+	DeniedLoopbackPorts []uint16
 }
 
 // LocalNetworkResult is the combined local-network authority after optional HITL.

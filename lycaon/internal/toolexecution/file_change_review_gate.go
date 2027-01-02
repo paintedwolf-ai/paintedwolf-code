@@ -145,6 +145,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		placer := tools.NewFilePlacer(tc)
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
+			action.Mutations.Repositories += change.Repositories
 			// A copy only reads the file it comes from.
 			copies := change.Preview.Operation == string(api.SourceChangeOpCreate)
 			// The file that exists comes first, so a refusal names it when a rule
@@ -232,7 +233,7 @@ func refuseUngatedChanges(ctx context.Context, changes []tools.FileChange, polic
 		return err
 	}
 	for _, change := range changes {
-		if change.RecoveryLoss {
+		if change.RecoveryLoss || change.Repositories > 0 {
 			return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
 		}
 		if change.Preview.Target == tools.FileChangeTargetIndex {

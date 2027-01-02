@@ -221,6 +221,9 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	// RefusedOneUseTempPaths are per-run generated temporary paths or unlinked
+	// kernel paths whose exact name cannot admit the next run.
+	RefusedOneUseTempPaths []string
 	// RefusedRecoveryPaths are writes to what the host keeps to restore a project.
 	RefusedRecoveryPaths []string
 	// RefusedRulePaths are paths a path rule denies, and RefusedPathRules the

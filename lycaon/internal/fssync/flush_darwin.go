@@ -27,14 +27,6 @@ func handOver(f *os.File) error {
 	return nil
 }
 
-func retryInterrupted(fd int, sync func(int) error) error {
-	for {
-		if err := sync(fd); !errors.Is(err, syscall.EINTR) {
-			return err
-		}
-	}
-}
-
 // flushFD reaches stable storage. Plain fsync stops at the drive's cache, so it serves only
 // filesystems that report F_FULLFSYNC unsupported.
 func flushFD(fd int) error {

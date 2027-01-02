@@ -24,7 +24,7 @@ func (t *sqlTurns) FinishTurn(ctx context.Context, turnID, attemptID string, sta
 // SettleTurnWithHandoff records a terminal outcome and, for host-interrupted
 // turns, whether the host paused the turn for automatic continuation.
 func (t *sqlTurns) SettleTurnWithHandoff(ctx context.Context, turnID, attemptID string, status TurnStatus, continuationHandoff bool, finalOutputID, resultJSON, failure string, stoppedBy TurnStop) error {
-	lease, err := acquireTurnStorage(ctx)
+	lease, err := acquireTurnWriter(ctx)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -55,14 +56,14 @@ type AgentLane func(agentType string) (write, ok bool)
 
 // Receipt says what an instruction did.
 type Receipt struct {
-	WorkerID       string                    `json:"worker_id"`
-	ChildSessionID string                    `json:"child_session_id,omitempty"`
-	Worker         string                    `json:"worker"`
-	Outcome        api.WorkerInstructOutcome `json:"outcome"`
-	Round          int64                     `json:"round,omitempty"`
-	JobID          string                    `json:"job_id,omitempty"`
-	AgentType      string                    `json:"agent_type,omitempty"`
-	InstructionSeq int64                     `json:"instruction_seq"`
+	WorkerID       string                          `json:"worker_id"`
+	ChildSessionID string                          `json:"child_session_id,omitempty"`
+	Worker         string                          `json:"worker"`
+	Outcome        recordrelations.InstructOutcome `json:"outcome"`
+	Round          int64                           `json:"round,omitempty"`
+	JobID          string                          `json:"job_id,omitempty"`
+	AgentType      string                          `json:"agent_type,omitempty"`
+	InstructionSeq int64                           `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
 	Accounted string `json:"accounted,omitempty"`
 }
@@ -189,7 +190,7 @@ func (s *Service) InstructTx(ctx context.Context, tx *sql.Tx, actor workerrecord
 			}
 		}
 		return Receipt{
-			Worker: plan.Worker, Outcome: api.WorkerInstructOutcomeQueued, Round: m.RoundOrdinal,
+			Worker: plan.Worker, Outcome: recordrelations.InstructQueued, Round: m.RoundOrdinal,
 			WorkerID: m.WorkerID, JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
 		}, nil
 	}
@@ -211,7 +212,7 @@ func (s *Service) InstructTx(ctx context.Context, tx *sql.Tx, actor workerrecord
 	}
 	start := res.Round
 	return Receipt{
-		Worker: plan.Worker, Outcome: api.WorkerInstructOutcomeStarted, Round: start.Ordinal,
+		Worker: plan.Worker, Outcome: recordrelations.InstructStarted, Round: start.Ordinal,
 		WorkerID: start.WorkerID, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType,
 		InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
 	}, nil
@@ -236,7 +237,7 @@ func (s *Service) endedRound(ctx context.Context, tx *sql.Tx, actor workerrecord
 // Instructed carries out what follows from a recorded instruction. Each part is
 // found again by itself when this does not run.
 func (s *Service) Instructed(ctx context.Context, receipt Receipt) {
-	if receipt.Outcome == api.WorkerInstructOutcomeQueued {
+	if receipt.Outcome == recordrelations.InstructQueued {
 		s.askForReadyWaits(ctx)
 	}
 }

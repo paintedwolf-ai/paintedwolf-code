@@ -172,19 +172,19 @@ func (w *WorkerRows) instructionRefusal(ctx context.Context, tctx tools.ToolCont
 	if worker == "" {
 		worker = in.Worker
 	}
-	reject := instructionReject(worker, in.AgentType, err)
+	reject := instructionReject(ctx, worker, in.AgentType, err)
 	if w.rounds.Lanes == nil {
 		return reject
 	}
 	return w.rounds.Lanes.nameMismatch(ctx, tctx, err, reject)
 }
 
-func instructionReject(worker, agent string, err error) error {
+func instructionReject(ctx context.Context, worker, agent string, err error) error {
 	var tooLarge *workerrecords.MessageTooLargeError
 	if errors.As(err, &tooLarge) {
 		return toolrejection.WorkerMessageTooLarge("text", tooLarge.Bytes, tooLarge.Cap)
 	}
-	return ToolRejectFromError(insertInstructionRow, worker, agent, err)
+	return ToolRejectFromError(ctx, insertInstructionRow, worker, agent, err)
 }
 
 // instruct records a prepared instruction.
@@ -205,7 +205,7 @@ func (w *WorkerRows) instruct(ctx context.Context, tx *sql.Tx, c recordcommits.C
 	op := workerrecords.Op{ID: fmt.Sprintf("instructions:%s:%s/%d/%d", c.SessionID, c.OperationID, c.Position, r.Position)}
 	receipt, err := w.rounds.Ops.InstructTx(ctx, tx, rowActor(c), op, id, p.Plan, job, r.Copied)
 	if err != nil {
-		return recordcommits.RowResult{}, instructionReject(p.Plan.Worker, p.Plan.AgentType, err)
+		return recordcommits.RowResult{}, instructionReject(ctx, p.Plan.Worker, p.Plan.AgentType, err)
 	}
 	facts, err := literaljson.Marshal(receipt)
 	if err != nil {
@@ -222,7 +222,7 @@ func (w *WorkerRows) instructed(ctx context.Context, c recordcommits.Commit, row
 		slog.WarnContext(ctx, "instruction was not followed up", "component", "worker_rows", "job_id", row.JobID, "error", err)
 		return
 	}
-	if receipt.Outcome == api.WorkerInstructOutcomeStarted {
+	if receipt.Outcome == recordrelations.InstructStarted {
 		w.queue.PublishEnqueued(ctx, receipt.JobID)
 	}
 	w.rounds.Ops.Instructed(ctx, receipt)

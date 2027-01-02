@@ -260,6 +260,11 @@ func New(t testing.TB, options Options) *Fixture {
 	if options.Owners != nil {
 		runtime.Owners = options.Owners(OwnerPorts{Dir: dir, Recorder: recorder, Boundary: boundary})
 	}
+	runtime.Supervisor.EndedJob = func(_ context.Context, _, handle string) (command.EndedJobReport, error) {
+		completion, ok := f.Completion(handle)
+		line := fmt.Sprintf("handle=%s exit_code=%d", handle, completion.ExitCode)
+		return command.EndedJobReport{Report: line + "\ntail:\n" + completion.Tail[max(0, len(completion.Tail)-bgprocess.ReportedOutputBytes):], Line: line, WithOutput: ok}, nil
+	}
 	f.Runtime, f.Context = runtime, options.Context
 	return f
 }

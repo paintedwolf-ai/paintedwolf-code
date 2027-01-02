@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -59,6 +60,7 @@ func TestBuildAndSweepSurviveUnreadableWorkerFolder(t *testing.T) {
 
 			cfg := recoveryTestConfig(t)
 			stateRoot := filepath.Dir(cfg.DBPath)
+			testutil.FailErr(t, "create the store", testdbfixture.OpenPath(t, cfg.DBPath).Close())
 			branchRoot := enginepaths.WorkerBranchesRootUnder(stateRoot)
 			mgr := workspace.NewManager(branchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 

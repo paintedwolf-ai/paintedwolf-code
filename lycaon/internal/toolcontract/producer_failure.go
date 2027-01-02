@@ -15,3 +15,7 @@ const OutputWithheld = "output_withheld"
 // JudgedPipeline is the evidence of a check in a pipeline: the execution of
 // the pipeline whose earlier stages decided its status.
 const JudgedPipeline = "judged_pipeline"
+
+// RedirectOpenFailed is the evidence of a command that did not run because one
+// of its redirections failed to open; EvidenceRef names that redirect execution.
+const RedirectOpenFailed = "redirect_open_failed"

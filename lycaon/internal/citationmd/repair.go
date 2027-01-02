@@ -29,6 +29,16 @@ func (c Citation) Token() string {
 			b.WriteString("-" + strconv.Itoa(c.EndLine))
 		}
 	}
+	if c.ArtifactRef {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString("artifact")
+		if c.Artifact != "" {
+			b.WriteByte(':')
+			b.WriteString(c.Artifact)
+		}
+	}
 	if c.Excerpt != "" {
 		b.WriteString(" " + quoted(c.Excerpt))
 	}

@@ -52,6 +52,7 @@ func TestRepositoryWithManyRefsOpensAgainInTheNextProcess(t *testing.T) {
 		_, err := mgr.InitRepo(t.Context(), "many-refs", ".")
 		testutil.FailErr(t, fmt.Sprintf("open in process %d", process), err)
 		// The next process finds the view as this one left it, so the lease stays.
+		waitForKeepers(t, mgr, "many-refs")
 		mgr.views = map[string]*managedView{}
 		testutil.FailErr(t, "close the view", core.ReleaseView())
 	}

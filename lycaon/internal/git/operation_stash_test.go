@@ -322,7 +322,7 @@ func TestStashResultStandsWhenHistoryCannotRecordIt(t *testing.T) {
 	stashPath(t, dir, "shared.txt", "stashed\n")
 	unrecorded := errors.New("no history")
 	var reported error
-	ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
+	ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, gitstate.MutationPaths) (func(context.Context) error, error) {
 		return func(context.Context) error { return unrecorded }, nil
 	})
 	ctx = gitstate.OnUnrecorded(ctx, func(err error) { reported = err })
@@ -337,7 +337,7 @@ func TestOperateReportsCompletedEffectWhenHistoryRecordingFails(t *testing.T) {
 	t.Parallel()
 	unrecorded := errors.New("history store closed")
 	failHistory := func(ctx context.Context, onReport func(error)) context.Context {
-		ctx = gitstate.WithMutationObserver(ctx, func(context.Context, string, []string) (func(context.Context) error, error) {
+		ctx = gitstate.WithMutationObserver(ctx, func(context.Context, string, gitstate.MutationPaths) (func(context.Context) error, error) {
 			return func(context.Context) error { return unrecorded }, nil
 		})
 		return gitstate.OnUnrecorded(ctx, onReport)

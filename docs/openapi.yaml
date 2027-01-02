@@ -2019,6 +2019,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -2993,6 +2995,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -5747,6 +5751,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           description: Attachment exceeded a size cap (attachment_too_large)
           content:
@@ -8817,6 +8823,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -11593,6 +11601,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -11668,6 +11678,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -11978,6 +11990,8 @@ paths:
           $ref: '#/components/responses/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12445,6 +12459,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12493,6 +12509,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12656,6 +12674,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12706,6 +12726,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12789,6 +12811,8 @@ paths:
           $ref: '#/components/responses/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -12868,6 +12892,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -14196,7 +14222,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: The durable store cannot be backed up (backup_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - backup_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/host:
@@ -25385,7 +25418,7 @@ components:
         - needs_decision
     WorkerBlockerClass:
       type: string
-      description: Machine class on a worker's question — never inferred from stderr prose
+      description: Machine class on a worker's question, never inferred from stderr prose.
       enum:
         - decision
         - checkpoint
@@ -34009,7 +34042,6 @@ components:
         - display_name
         - run_disposition
         - execution_state
-        - source_match
         - coverage
       description: One host-observed verification attempt or check observation.
       properties:
@@ -34794,10 +34826,12 @@ components:
           description: Declared record operation that wrote the row.
         row_id:
           type: string
+          format: uuid
           description: ID of the row.
-        job_id:
+        worker_id:
           type: string
-          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+          format: uuid
+          description: Worker whose round the row ended or parked. Absent for the coordinator's own turn.
       description: What an applied record row did to the turn of the call that wrote it.
     FileEditCheckout:
       x-go-generate: true

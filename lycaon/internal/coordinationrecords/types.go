@@ -247,10 +247,10 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Deliveries = deps.readDeliveries
 	}
 	if deps.Results != nil {
-		target.ResultChanges = recordrelations.CompleteReader(deps.readResultChanges)
-		target.Landings = recordrelations.CompleteReader(deps.readLandings)
-		target.Rejections = recordrelations.CompleteReader(deps.readRejections)
-		target.Shelvings = recordrelations.CompleteReader(deps.readShelvings)
+		target.ResultChanges = deps.readResultChanges
+		target.Landings = deps.readLandings
+		target.Rejections = deps.readRejections
+		target.Shelvings = deps.readShelvings
 	}
 	if deps.Overlays != nil {
 		target.OverlayPaths = deps.readOverlayPaths
@@ -272,6 +272,25 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = deps.readWorkflows
+		// Composed, proposed, and saved workflows are read back from workflows.
+		target.WorkflowCompositions = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowCompositionsRow, []recordrelations.Incomplete, error) {
+			if _, _, err := deps.readWorkflows(ctx, req); err != nil {
+				return nil, nil, err
+			}
+			return nil, nil, nil
+		}
+		target.WorkflowProposals = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowProposalsRow, []recordrelations.Incomplete, error) {
+			if _, _, err := deps.readWorkflows(ctx, req); err != nil {
+				return nil, nil, err
+			}
+			return nil, nil, nil
+		}
+		target.WorkflowSaves = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkflowSavesRow, []recordrelations.Incomplete, error) {
+			if _, _, err := deps.readWorkflows(ctx, req); err != nil {
+				return nil, nil, err
+			}
+			return nil, nil, nil
+		}
 	}
 	if deps.WorkflowRuns != nil {
 		target.WorkflowRunDetails = deps.readWorkflowRunDetails
@@ -279,7 +298,10 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.FanoutLegs = deps.readFanoutLegs
 		target.Verdicts = deps.readVerdicts
 		// An exit is read back from workflow_phases.
-		target.PhaseExits = func(context.Context, recordrelations.Request) ([]recordrelations.PhaseExitsRow, []recordrelations.Incomplete, error) {
+		target.PhaseExits = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PhaseExitsRow, []recordrelations.Incomplete, error) {
+			if _, err := deps.WorkflowRuns.Latest(ctx, deps.effectiveRootSession()); err != nil {
+				return nil, nil, err
+			}
 			return nil, nil, nil
 		}
 	}

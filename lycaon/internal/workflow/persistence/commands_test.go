@@ -119,8 +119,7 @@ func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *tes
 	testutil.FailErr(t, "insert held worker job", err)
 
 	_, err = store.Commands.CancelActiveTree(
-		t.Context(), run, "stop", "",
-		map[string]*runstate.TeardownIntent{run.ID: nil},
+		t.Context(), run, runstate.TreeExit{Reason: "stop", Teardowns: map[string]*runstate.TeardownIntent{run.ID: nil}},
 	)
 	testutil.FailErr(t, "cancel active tree", err)
 
@@ -173,7 +172,7 @@ func TestCancelActiveTreeReceiptAndPausedWorkerHoldQueries(t *testing.T) {
 		t.Fatalf("ListPausedHoldingWorkers = %+v, want [%s]", pausedRuns, run.ID)
 	}
 
-	_, err = store.Commands.CancelActiveTree(t.Context(), run, "stop tree", "", nil)
+	_, err = store.Commands.CancelActiveTree(t.Context(), run, runstate.TreeExit{Reason: "stop tree"})
 	testutil.FailErr(t, "cancel active tree", err)
 
 	digest, err := runstate.CommandDigest("cancel", runstate.CancelCommandPayload{Reason: "stop tree", Boundary: true})
@@ -211,7 +210,7 @@ func TestCancelActiveTreeAfterAnInterveningWrite(t *testing.T) {
 			if tc.reviewed {
 				ctx = runstate.WithExpectedRevision(ctx, read.Revision)
 			}
-			_, err := store.Commands.CancelActiveTree(ctx, &read, "stop", "", nil)
+			_, err := store.Commands.CancelActiveTree(ctx, &read, runstate.TreeExit{Reason: "stop"})
 			if conflict := errors.Is(err, runstate.ErrRevisionConflict); conflict != tc.reviewed || (err != nil && !conflict) {
 				t.Fatalf("CancelActiveTree error = %v, want conflict %v", err, tc.reviewed)
 			}

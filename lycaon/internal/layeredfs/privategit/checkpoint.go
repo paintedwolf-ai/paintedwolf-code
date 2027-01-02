@@ -22,6 +22,7 @@ import (
 // HeldGitState is what one view's repository named at one moment. Its objects are kept by Retain.
 type HeldGitState struct {
 	m            *Manager
+	view         *managedView
 	repo         *openedRepo
 	checkpointID string
 	state        checkpointedRepo
@@ -76,7 +77,12 @@ func (m *Manager) ReadCheckpointGitState(ctx context.Context, viewID, repoRel, c
 	sort.Strings(state.DeletedRefs)
 	state.InitialRefs = maps.Clone(repo.initialRefs)
 	state.ViewID, state.RepoRel, state.WorkerID, state.CheckpointID = viewID, repoRel, view.workerID, checkpointID
-	return &HeldGitState{m: m, repo: opened, checkpointID: checkpointID, state: state, named: named}, nil
+	// The project keeps the refs it gave, and restoring the checkpoint takes those from there.
+	state.Refs, state.Tags = refsBeyond(state.Refs, repo.initialRefs), refsBeyond(state.Tags, repo.initialRefs)
+	if state.HeadSymbolic != "" && state.HeadOID != "" {
+		state.Refs[state.HeadSymbolic] = state.HeadOID
+	}
+	return &HeldGitState{m: m, view: view, repo: opened, checkpointID: checkpointID, state: state, named: named}, nil
 }
 
 // Close gives up the repository. It may follow Retain.
@@ -89,20 +95,9 @@ func (h *HeldGitState) Retain(ctx context.Context) (*CheckpointGitState, error) 
 			return nil, fmt.Errorf("%w: %w", ErrCorruptObjectStore, err)
 		}
 	}
-	tips, err := h.named.tips(ctx, h.m.store.ObjectsDir())
+	leaseID, reachable, err := h.m.keepNamed(ctx, h.view, h.state.RepoRel, h.repo, h.named, h.checkpointID)
 	if err != nil {
 		return nil, err
-	}
-	reachable, err := h.repo.retain(ctx, h.m.store, tips)
-	if err != nil {
-		return nil, err
-	}
-	var leaseID string
-	if len(reachable) > 0 {
-		leaseID, err = h.m.store.RetainForCheckpoint(h.checkpointID, reachable)
-		if err != nil {
-			return nil, err
-		}
 	}
 	h.state.Artifact = CheckpointGitArtifacts{LeaseID: leaseID, ReachableOIDs: reachable}
 	return &h.state.CheckpointGitState, nil
@@ -328,9 +323,13 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return err
 	}
 	defer check.close()
-	for _, oid := range exportBoundary(ctx, filepath.Join(view.trunkDir, filepath.FromSlash(repoRel)), check) {
+	boundary := exportBoundary(ctx, filepath.Join(view.trunkDir, filepath.FromSlash(repoRel)), check, repo.proven)
+	for _, oid := range boundary {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
+	view.mu.Lock()
+	repo.proven = boundary
+	view.mu.Unlock()
 	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
 	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(revisions.String())}, io.Discard); err != nil {
 		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
@@ -343,26 +342,42 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 
 // exportBoundary is what the destination already holds: its current ref tips that the retained
 // objects include. History the destination has since deleted travels with the checkpoint. A
-// destination that cannot be read proves no history is already present.
-func exportBoundary(ctx context.Context, repository string, check *checkRepo) []string {
+// destination that cannot be read proves no history is already present. proven is the boundary of an earlier
+// export, which is not listed again while the destination still names it.
+func exportBoundary(ctx context.Context, repository string, check *checkRepo, proven []string) []string {
 	// Without a repository of its own, Git would answer for the one around it.
 	if _, err := os.Lstat(filepath.Join(repository, ".git")); err != nil {
 		return nil
 	}
-	out, code, err := gitexec.Run(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
+	named := make(map[string]struct{})
+	_, code, err := gitexec.RunLines(ctx, repository, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+		if oid := strings.TrimSpace(string(line)); isHexString(oid) {
+			named[oid] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil || code != 0 || len(named) == 0 {
 		return nil
 	}
+	present, err := check.present(ctx, slices.Sorted(maps.Keys(named)))
+	if err != nil || len(present) == 0 {
+		return nil
+	}
+	boundary := slices.Sorted(maps.Keys(present))
 	var query bytes.Buffer
-	seen := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if oid := strings.TrimSpace(line); isHexString(oid) && !seen[oid] {
-			seen[oid] = true
+	listed := tipSet(proven)
+	for _, oid := range boundary {
+		if _, known := listed[oid]; !known {
 			query.WriteString(oid + "\n")
 		}
 	}
 	if query.Len() == 0 {
-		return nil
+		return boundary
+	}
+	for _, oid := range proven {
+		if present[oid] {
+			query.WriteString("^" + oid + "\n")
+		}
 	}
 	// A readable tip alone does not prove that the destination still
 	// holds the trees and commits the pack would omit with it.
@@ -371,17 +386,6 @@ func exportBoundary(ctx context.Context, repository string, check *checkRepo) []
 		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, io.Discard)
 	if err != nil || code != 0 {
 		return nil
-	}
-	args := []string{"cat-file", "--batch-check=%(objectname)"}
-	var present bytes.Buffer
-	if err := check.run(ctx, args, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
-		return nil
-	}
-	var boundary []string
-	for line := range strings.SplitSeq(present.String(), "\n") {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexString(fields[0]) {
-			boundary = append(boundary, fields[0])
-		}
 	}
 	return boundary
 }

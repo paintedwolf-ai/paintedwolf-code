@@ -18,7 +18,7 @@ import (
 func TestPendingWorkflowStartFromScaffold(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	ctx := context.Background()
-	if err := mgr.Blueprints.Scaffold.Store.UpsertVars(ctx, sessionID, runstate.SetWorkflowStartProposal(nil, "plan", "1.0.1", "")); err != nil {
+	if err := runstatetest.Propose(ctx, mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "NoteWorkflowStartProposal", err)
 	}
 	ui, err := mgr.Presentation.ComputeSessionUI(ctx, sessionID)
@@ -36,7 +36,7 @@ func TestPendingWorkflowStartFromScaffold(t *testing.T) {
 func TestPendingWorkflowStartClearsWhenRunStarts(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
 	ctx := context.Background()
-	if err := mgr.Blueprints.Scaffold.Store.UpsertVars(ctx, sessionID, runstate.SetWorkflowStartProposal(nil, "plan", "1.0.1", "")); err != nil {
+	if err := runstatetest.Propose(ctx, mgr.Blueprints.Scaffold.Store, sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "NoteWorkflowStartProposal", err)
 	}
 	_, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{

@@ -3,12 +3,7 @@ components:
     WorkerSummaryStatus:
       $ref: ../worker-summary-status.generated.yaml#/components/schemas/WorkerSummaryStatus
     WorkerBlockerClass:
-      type: string
-      description: Machine class on a worker's question — never inferred from stderr prose
-      enum:
-        - decision
-        - checkpoint
-        - sandbox
+      $ref: ../worker-blocker-class.generated.yaml#/components/schemas/WorkerBlockerClass
     WorkerDecisionRequest:
       x-go-generate: true
       type: object
@@ -490,7 +485,6 @@ components:
       - display_name
       - run_disposition
       - execution_state
-      - source_match
       - coverage
       description: One host-observed verification attempt or check observation.
       properties:

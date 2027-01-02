@@ -246,9 +246,9 @@ func TestSanitizeToolCallsForExecutionPreservesParallelDistinctTasks(t *testing.
 	if len(got) != 2 {
 		t.Fatalf("calls = %d want 2 distinct tasks", len(got))
 	}
-	first := got[0].Args["brief"].(map[string]any)["goal"].(string)
-	second := got[1].Args["brief"].(map[string]any)["goal"].(string)
-	if strings.TrimSpace(first) == strings.TrimSpace(second) {
+	first, _ := got[0].Args["command"].(string)
+	second, _ := got[1].Args["command"].(string)
+	if strings.TrimSpace(first) == "" || strings.TrimSpace(first) == strings.TrimSpace(second) {
 		t.Fatal("expected distinct task goals")
 	}
 }

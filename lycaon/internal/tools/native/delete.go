@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -242,19 +241,13 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			if inspectErr != nil {
 				return inspectErr
 			}
-			displayPath := relSlash
-			if resolved.DisplayPath != "" {
-				displayPath = filepath.ToSlash(resolved.DisplayPath)
-			} else if resolved.ScopeRel != "" {
-				displayPath = filepath.ToSlash(resolved.ScopeRel)
-			}
 			var afterReview func() error
 			if in.SaveDraftsAfterReview {
 				afterReview = func() error {
 					return SaveResolvedDrafts(ctx, tctx, resolved, true)
 				}
 			}
-			err := removeAgentTreeWithDrafts(ctx, tctx, checked, target, displayPath, summary, in.Memory, afterReview)
+			err := removeAgentTreeWithDrafts(ctx, tctx, checked, target, treeDisplay(resolved, relSlash), summary, in.Memory, afterReview)
 			recordRemoval(err)
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
@@ -311,18 +304,8 @@ type deleteTreeSummary struct {
 	bytes         int64
 	policyTargets []projectpaths.Resolved
 	deleted       []string
-}
-
-func (s deleteTreeSummary) review(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory) ([]sourceeffect.ReviewedFile, error) {
-	var reviewed []sourceeffect.ReviewedFile
-	for _, target := range s.policyTargets {
-		item, err := reviewAgentTreePolicyRemoval(ctx, tc, target, memory)
-		if err != nil {
-			return nil, err
-		}
-		reviewed = append(reviewed, item)
-	}
-	return reviewed, nil
+	// stores are the Git stores that go with the tree.
+	stores []string
 }
 
 func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, selected projectpaths.Resolved, prof string, memory *toolcontract.ProgramMemory, recordDeleted bool) (deleteTreeSummary, error) {
@@ -334,15 +317,24 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		return summary, err
 	}
 	defer func() { _ = root.Close() }()
+	scan := storeScan{folder: selected.Abs}
 	visit := func(rel string, info os.FileInfo) error {
 		if rel == "." {
 			return nil
 		}
+		scan.visit(rel, info.IsDir())
 		full := filepath.Join(selected.Abs, rel)
 		childRel := filepath.ToSlash(filepath.Join(selected.ScopeRel, rel))
 		_, policy := classifyPolicy(full)
 		_, deniedGit := tools.IsGitInternalsWritePath(childRel)
-		if checkPins || policy || deniedGit || tools.IsSensitivePath(childRel) {
+		// The repository goes as a whole, so nothing in it is changed on its own.
+		whole := InRepositoryMetadata(rel)
+		if whole {
+			if err := assertResolvedProfileWriteScope(ctx, b, tctx, projectpaths.ChildResolved(tctx, selected, rel), full, "delete"); err != nil {
+				return err
+			}
+		}
+		if !whole && (checkPins || policy || deniedGit || tools.IsSensitivePath(childRel)) {
 			target, err := assertDeleteWritePath(ctx, b, tctx, full, prof)
 			if err != nil {
 				return err
@@ -377,7 +369,11 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		return err
 	}
 	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, nil, visit, after, memory)
-	return summary, err
+	if err != nil {
+		return summary, err
+	}
+	summary.stores = scan.stores
+	return summary, checkStoresUnused(tctx, selected.Abs, treeDisplay(selected, selected.Abs), summary.stores)
 }
 
 func countMutationChildren(ctx context.Context, location fseffect.Location, memory *toolcontract.ProgramMemory) (int, error) {

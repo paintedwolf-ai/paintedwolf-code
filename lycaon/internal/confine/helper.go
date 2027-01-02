@@ -44,7 +44,9 @@ func runHelperIfInvoked() {
 			fmt.Fprint(os.Stderr, HelperStderrPrefix+linuxsandbox.UnavailableMarker+unavailable.UnavailableJSON()+"\n")
 			exitHelper(HelperUnavailableExit)
 		}
-		fmt.Fprint(os.Stderr, HelperFailureLine(err))
+		if !execFailureReported {
+			fmt.Fprint(os.Stderr, HelperFailureLine(err))
+		}
 		if IsCommandNotFound(err) {
 			exitHelper(CommandNotFoundExit)
 		}

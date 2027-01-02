@@ -204,7 +204,9 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 				preview.PreviewNote = fmt.Sprintf("Conflict stage %d changes.", file.IndexStage)
 			}
 		}
-		if file.Before.ObjectID != "" || file.After.ObjectID != "" {
+		if file.Before.Mode.IsDir() || file.After.Mode.IsDir() {
+			preview.PreviewNote = submoduleNote(file.Before.ObjectID, file.After.ObjectID)
+		} else if file.Before.ObjectID != "" || file.After.ObjectID != "" {
 			preview.PreviewNote = fmt.Sprintf("Index object changes from %s to %s.", file.Before.ObjectID, file.After.ObjectID)
 		}
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
@@ -222,9 +224,20 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 	return tc.ReviewFileChanges(ctx, changes...)
 }
 
+func submoduleNote(before, after string) string {
+	switch {
+	case before == "":
+		return "The submodule is recorded at commit " + after + "."
+	case after == "":
+		return "The submodule, recorded at commit " + before + ", is no longer recorded."
+	default:
+		return "The submodule's recorded commit changes from " + before + " to " + after + "."
+	}
+}
+
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
-	allowBlockedParent := file.IndexOnly && !file.After.Exists
-	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, allowBlockedParent, func(path string) error {
+	blocked := projectpaths.BlockedParent{Replaced: file.Blocker, Allow: file.IndexOnly && !file.After.Exists}
+	return resolveGitWriteTarget(ctx, tc, boundary, tool, file.Path, blocked, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
 }
@@ -235,8 +248,28 @@ func resolveGitWriteTarget(
 	boundary *sandbox.Boundary,
 	tool string,
 	relPath string,
-	allowBlockedParent bool,
+	blocked projectpaths.BlockedParent,
 	deny func(string) error,
+) (projectpaths.Resolved, error) {
+	resolved, err := resolveGitEntry(ctx, boundary, tc, relPath, blocked, func(r projectpaths.Resolved) error {
+		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
+	})
+	if err != nil {
+		relSlash := filepath.ToSlash(relPath)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, deny)
+	}
+	return resolved, nil
+}
+
+// resolveGitEntry resolves a path that Git names in the call's own repository.
+// A worker with several folders has one repository for each, below its write root.
+func resolveGitEntry(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tc tools.ToolContext,
+	relPath string,
+	blocked projectpaths.BlockedParent,
+	check func(projectpaths.Resolved) error,
 ) (projectpaths.Resolved, error) {
 	if tc.Source.WorkerBranchRoot != "" && len(tc.Source.Roots) > 1 {
 		dir, err := projectroot.BranchDirForID(tc.Source.ActiveRootID)
@@ -245,13 +278,9 @@ func resolveGitWriteTarget(
 		}
 		// Joined as written, so a path that leaves its project folder is still refused.
 		relPath = dir + "/" + relPath
+		if blocked.Replaced != "" {
+			blocked.Replaced = dir + "/" + blocked.Replaced
+		}
 	}
-	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, allowBlockedParent, func(r projectpaths.Resolved) error {
-		return assertResolvedProfileWriteGlobs(ctx, boundary, tc, r, r.ScopeRel, tool)
-	})
-	if err != nil {
-		relSlash := filepath.ToSlash(relPath)
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, deny)
-	}
-	return resolved, nil
+	return projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, relPath, blocked, check)
 }

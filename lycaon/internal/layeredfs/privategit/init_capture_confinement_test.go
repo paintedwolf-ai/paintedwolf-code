@@ -110,7 +110,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		testutil.FailErr(t, "open root", err)
 		defer func() { _ = root.Close() }()
 
-		noop := func(string, fs.DirEntry) error { return nil }
+		noop := func(*os.Root, string, fs.DirEntry) error { return nil }
 		if err := walkRootTree(root, "missing", noop); !os.IsNotExist(err) {
 			t.Fatalf("walkRootTree(missing) = %v, want IsNotExist", err)
 		}
@@ -196,7 +196,7 @@ func TestWalkUserRepoTreePropagatesCallbackNotExist(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 
-	err = allowIncomplete.walk(root, ".", func(rel string, d fs.DirEntry) error {
+	err = allowIncomplete.walk(root, ".", func(_ *os.Root, rel string, d fs.DirEntry) error {
 		if !d.IsDir() && filepath.ToSlash(rel) == "sub/file" {
 			return fs.ErrNotExist
 		}
@@ -216,7 +216,7 @@ func TestStrictWalkRootTreeRefusesDisappearedSubfolder(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 
-	err = walkRootTree(root, ".", func(rel string, d fs.DirEntry) error {
+	err = walkRootTree(root, ".", func(_ *os.Root, rel string, d fs.DirEntry) error {
 		if d.IsDir() && rel == "aaa" {
 			return os.RemoveAll(sub)
 		}

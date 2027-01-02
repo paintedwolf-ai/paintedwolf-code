@@ -59,3 +59,18 @@ func (v FeedbackResponseType) IsChoice() bool {
 func FeedbackResponseTypeChoiceValues() []FeedbackResponseType {
 	return []FeedbackResponseType{FeedbackResponseSingleChoice, FeedbackResponseMultiChoice}
 }
+
+// IsVisible reports whether the value is in the visible group: The answer is
+// no secret, so it is kept with the question.
+func (v FeedbackResponseType) IsVisible() bool {
+	switch v {
+	case FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice:
+		return true
+	}
+	return false
+}
+
+// FeedbackResponseTypeVisibleValues returns the visible group in vocab order.
+func FeedbackResponseTypeVisibleValues() []FeedbackResponseType {
+	return []FeedbackResponseType{FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice}
+}

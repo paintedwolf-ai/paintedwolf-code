@@ -2790,7 +2790,7 @@ type CompletionReportVerificationAttempt struct {
 	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
 	ExitCode           *int                        `json:"exit_code,omitempty"`
 	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
-	SourceMatch        VerificationSourceMatch     `json:"source_match"`
+	SourceMatch        VerificationSourceMatch     `json:"source_match,omitempty"`
 	Coverage           VerificationCoverage        `json:"coverage"`
 	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
 	DetailRef          string                      `json:"detail_ref,omitempty"`
@@ -12470,8 +12470,8 @@ type TurnEffect struct {
 	Operation string `json:"operation"`
 	// ID of the row.
 	RowID string `json:"row_id,omitempty"`
-	// Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
-	JobID string `json:"job_id,omitempty"`
+	// Worker whose round the row ended or parked. Absent for the coordinator's own turn.
+	WorkerID string `json:"worker_id,omitempty"`
 }
 
 // TurnLoad One decision the local decision engine recorded for a chat: what it offered a turn before the model's first call, or how it matched a request the model made. The transcript page carries the decisions of the turns it shows; the turn_load event carries each one as it lands. An abstained decision is recorded like any other, with its reason.

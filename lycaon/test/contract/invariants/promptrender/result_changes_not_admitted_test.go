@@ -104,7 +104,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 						ResultFacts:   rf,
 					}
 					var reject *toolrejection.ToolReject
-					if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
+					if !errors.As(worker.ToolRejectFromError(t.Context(), "command", "parser-fix", "", ref, "result-1"), &reject) || reject.Code != policycode.ResultChangesNotAdmitted {
 						t.Fatalf("state=%s change=%s inFlight=%v op=%s: producer did not emit RESULT_CHANGES_NOT_ADMITTED: %v", view.State, change, inFlight, op, reject)
 					}
 					obs := harness.ObserveRejectedTool(ctx, coordCell, "command", nil, reject)

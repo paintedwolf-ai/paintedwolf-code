@@ -32,11 +32,11 @@ func (c *orphanCursor) close() {
 }
 
 func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
-	lifecycle := bloblifecycle.ForDevice(deps.DataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(deps.DataDir)
+	if !ok {
 		return nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	if err := deps.Guard.Verify(); err != nil {
 		return err
 	}
@@ -60,6 +60,13 @@ func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
 			return err
 		}
 		if len(entries) == 0 || !entries[0].IsDir() {
+			return nil
+		}
+		var listed bool
+		if err := deps.Database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)`, entries[0].Name()).Scan(&listed); err != nil {
+			return err
+		}
+		if !listed {
 			return nil
 		}
 		c.project = entries[0].Name()

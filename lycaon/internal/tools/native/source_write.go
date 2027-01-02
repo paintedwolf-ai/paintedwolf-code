@@ -772,18 +772,31 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, che
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Begin: to.Begin, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: summary.identity, Recursive: before.isDir}
-		reviewed, err := summary.review(ctx, tctx, memory)
-		if err != nil {
-			return done, err
-		}
-		displaced.ReviewedFiles = reviewed
-		if _, ok := recoverableRemoval(tctx, displaced); ok {
-			if err := measureAgentRemoval(ctx, tctx, to, &displaced, to.Location.Rel); err != nil {
+		if before.isDir {
+			// The replaced folder is a removal of its own, with what it holds.
+			folder := to
+			folder.Inside = nil // The review of the move names these.
+			removal, err := prepareTreeRemoval(ctx, tctx, folder, to.Location.Rel, summary, memory)
+			defer func() { removal.release() }()
+			if err != nil {
 				return done, err
 			}
-			if displaced.Unrecoverable {
-				if err := reviewAgentMutation(ctx, tctx, displaced, to.Location, fseffect.Location{}, true); err != nil {
+			removal.mutation.Begin = to.Begin
+			if displaced = removal.mutation; displaced.Repositories > 0 || displaced.Unrecoverable || len(removal.policies) > 0 {
+				if err := removal.review(ctx, tctx, to.Location); err != nil {
 					return done, err
+				}
+			}
+		}
+		if _, ok := recoverableRemoval(tctx, displaced); ok {
+			if !before.isDir {
+				if err := measureAgentRemoval(ctx, tctx, to, &displaced, to.Location.Rel); err != nil {
+					return done, err
+				}
+				if displaced.Unrecoverable {
+					if err := reviewAgentMutation(ctx, tctx, displaced, to.Location, fseffect.Location{}, true); err != nil {
+						return done, err
+					}
 				}
 			}
 			err := discardAgentEntry(ctx, tctx, checked, to, displaced)
@@ -984,6 +997,12 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 		return completions, nil, err
 	}
 	ids := pending.IDs()
+	replacements := make([]*fseffect.Replacement, len(streams))
+	for i, stream := range streams {
+		replacements[i] = stream.replacement
+	}
+	// After the intents, so that the flush covers them too.
+	fseffect.FlushTexts(replacements)
 	var publicationErr error
 	for i, stream := range streams {
 		stream.batchPrepared = true
