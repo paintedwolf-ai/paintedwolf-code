@@ -175,7 +175,7 @@ func beginStart(ctx context.Context, mgr *Manager, view *managedView, repoRel st
 		if known != nil {
 			pending = *known
 		}
-		pending.metrics.State = StatePending
+		pending.failure, pending.metrics.State = nil, StatePending
 		view.repos[repoRel] = &pending
 	}
 	go func() {
