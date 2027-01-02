@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -242,16 +243,21 @@ var (
 	projectPublishLocks   = map[string]*projectPublishLock{}
 )
 
+func projectLockKey(projectDir string) string {
+	key := filepath.Clean(projectDir)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	return key
+}
+
 // lockProjectPublish serializes workflow publication commits within one project
 // so concurrent publications cannot both pass trigger or catalog checks.
 func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key := filepath.Clean(projectDir)
-	if abs, err := filepath.Abs(key); err == nil {
-		key = abs
-	}
+	key := projectLockKey(projectDir)
 	projectPublishLocksMu.Lock()
 	entry := projectPublishLocks[key]
 	if entry == nil {
@@ -284,35 +290,77 @@ func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) 
 	}
 }
 
-// Publish puts a prepared workflow into the project. The file and the project's
-// other workflows are checked again under the project's publication lock.
-// Publishing the same workflow twice changes nothing.
+// Publish puts a prepared workflow into the project.
 func (p *Persister) Publish(ctx context.Context, pub Publication) error {
-	unlock, err := lockProjectPublish(ctx, pub.ProjectDir)
+	release, err := HoldProjects(ctx, pub.ProjectDir)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer release()
 	if err := p.Check(ctx, pub); err != nil {
 		return err
 	}
-	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return p.Check(ctx, pub) })
+	return pub.Write(ctx)
+}
+
+// HoldProjects keeps every other publication out of the projects until release
+// is called. What Check found then stays true of the app's own publications.
+func HoldProjects(ctx context.Context, projectDirs ...string) (release func(), err error) {
+	keys := make([]string, len(projectDirs))
+	for i, dir := range projectDirs {
+		keys[i] = projectLockKey(dir)
+	}
+	// One order for everyone, so two callers cannot wait for each other.
+	slices.Sort(keys)
+	var held []func()
+	release = func() {
+		for _, unlock := range held {
+			unlock()
+		}
+	}
+	for _, key := range slices.Compact(keys) {
+		unlock, err := lockProjectPublish(ctx, key)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, unlock)
+	}
+	return release, nil
 }
 
 // Check reports what keeps a prepared workflow from being published now.
 func (p *Persister) Check(ctx context.Context, pub Publication) error {
+	if err := pub.Unmoved(ctx); err != nil {
+		return err
+	}
+	return p.checkPublication(&pub)
+}
+
+// Write puts a checked workflow into the project that its caller holds, over the
+// file it was prepared for and no other. Writing it twice changes nothing.
+func (p Publication) Write(ctx context.Context) error {
+	if err := p.Unmoved(ctx); err != nil {
+		return err
+	}
+	return replaceManifest(p.target(), []byte(p.YAML), func(fseffect.Target, fseffect.Result) error { return p.Unmoved(ctx) })
+}
+
+// Unmoved fails with ErrManifestMoved unless the project still holds the file
+// that the publication was prepared over, or already the published one.
+func (p Publication) Unmoved(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, exists, err := readManifest(pub.target())
+	current, exists, err := readManifest(p.target())
 	if err != nil {
 		return err
 	}
-	published := exists && bytes.Equal(current, []byte(pub.YAML))
-	if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
+	published := exists && bytes.Equal(current, []byte(p.YAML))
+	if !published && (exists != p.Exists || !bytes.Equal(current, p.Before)) {
 		return ErrManifestMoved
 	}
-	return p.checkPublication(&pub)
+	return nil
 }
 
 // Beside refuses a publication that cannot be in the project together with

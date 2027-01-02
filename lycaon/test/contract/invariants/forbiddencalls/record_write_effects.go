@@ -161,30 +161,30 @@ var pureExternalPackages = map[string]bool{
 	"unicode/utf8":           true,
 	"github.com/google/uuid": true,
 	"gopkg.in/yaml.v3":       true,
+	// io/fs only reads, and semver only computes.
+	"io/fs":                            true,
+	"github.com/Masterminds/semver/v3": true,
 }
 
 // pureExternalOps lists operations of effectful stdlib packages that change
 // nothing (such as net/http.StatusText or os.Stat).
 var pureExternalOps = map[effectOpKey]bool{
-	{pkg: "net/http", name: "StatusText"}:               true,
-	{pkg: "net/http", name: "NewRequest"}:               true,
-	{pkg: "net/http", name: "NewRequestWithContext"}:    true,
-	{pkg: "net/http", name: "CanonicalHeaderKey"}:       true,
-	{pkg: "io/fs", recv: "FileMode", name: "IsDir"}:     true,
-	{pkg: "io/fs", recv: "FileMode", name: "IsRegular"}: true,
-	{pkg: "io/fs", recv: "FileMode", name: "Type"}:      true,
-	{pkg: "os", name: "Getenv"}:                         true,
-	{pkg: "os", name: "LookupEnv"}:                      true,
-	{pkg: "os", name: "IsNotExist"}:                     true,
-	{pkg: "os", name: "IsExist"}:                        true,
-	{pkg: "os", name: "IsPermission"}:                   true,
-	{pkg: "os", name: "IsTimeout"}:                      true,
-	{pkg: "os", name: "Lstat"}:                          true,
-	{pkg: "os", name: "ReadFile"}:                       true,
-	{pkg: "os", name: "Readlink"}:                       true,
-	{pkg: "os", name: "SameFile"}:                       true,
-	{pkg: "os", name: "Stat"}:                           true,
-	{pkg: "syscall", recv: "Timespec", name: "Unix"}:    true,
+	{pkg: "net/http", name: "StatusText"}:            true,
+	{pkg: "net/http", name: "NewRequest"}:            true,
+	{pkg: "net/http", name: "NewRequestWithContext"}: true,
+	{pkg: "net/http", name: "CanonicalHeaderKey"}:    true,
+	{pkg: "os", name: "Getenv"}:                      true,
+	{pkg: "os", name: "LookupEnv"}:                   true,
+	{pkg: "os", name: "IsNotExist"}:                  true,
+	{pkg: "os", name: "IsExist"}:                     true,
+	{pkg: "os", name: "IsPermission"}:                true,
+	{pkg: "os", name: "IsTimeout"}:                   true,
+	{pkg: "os", name: "Lstat"}:                       true,
+	{pkg: "os", name: "ReadFile"}:                    true,
+	{pkg: "os", name: "Readlink"}:                    true,
+	{pkg: "os", name: "SameFile"}:                    true,
+	{pkg: "os", name: "Stat"}:                        true,
+	{pkg: "syscall", recv: "Timespec", name: "Unix"}: true,
 
 	{pkg: "modernc.org/sqlite", recv: "Error", name: "Code"}: true,
 }
@@ -276,14 +276,17 @@ type effectIndex struct {
 	prog            *invariants.Program
 	funcDecls       map[*types.Func]funcDeclInfo
 	namedTypes      []*types.Named
+	externalTypes   []*types.Named
+	variables       map[*types.Var][]callableTarget
 	fieldTargets    map[*types.Var][]callableTarget
 	implementations map[implementationKey][]*types.Func
 }
 
 func newEffectIndex(prog *invariants.Program) *effectIndex {
+	variables := indexLocalFuncs(prog)
 	return &effectIndex{
-		prog: prog, funcDecls: indexFuncDecls(prog), namedTypes: indexNamedTypes(prog),
-		fieldTargets: indexFieldFuncTargets(prog), implementations: map[implementationKey][]*types.Func{},
+		prog: prog, funcDecls: indexFuncDecls(prog), namedTypes: indexNamedTypes(prog), externalTypes: indexExternalTypes(prog),
+		variables: variables, fieldTargets: indexFieldFuncTargets(prog, variables), implementations: map[implementationKey][]*types.Func{},
 	}
 }
 
@@ -320,7 +323,7 @@ func (x *effectIndex) check(r *invariants.Run, relName, service string, effect r
 	}
 	w := &effectWalk{
 		index: x, module: r.Go().Module, sinks: effectSinkTable(r.Go().Module),
-		effect: effect, bound: map[*types.Var]*callableSet{},
+		effect: effect, bound: map[*types.Var]*callableSet{}, returning: map[returnedKey]bool{},
 	}
 	for _, found := range w.findings(root) {
 		r.ReportAt(found.pos, invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + found.chain}, "record write service %s (relation %s, effect %s) %s via %s",
@@ -343,6 +346,8 @@ type effectWalk struct {
 	effect recordrelations.EffectClass
 
 	bound map[*types.Var]*callableSet
+	// returning holds the functions whose results are being resolved.
+	returning map[returnedKey]bool
 	// strict treats a variable that nothing was bound to as unproved. Before all
 	// bindings are known it only means that they were not come across yet.
 	strict  bool
@@ -398,13 +403,17 @@ func (w *effectWalk) lookup(v *types.Var, env map[*types.Var][]callableTarget) (
 	if set := w.bound[v]; set != nil {
 		return set.targets, true
 	}
+	// No single service sees every assignment of a package variable.
+	if v.Pkg() != nil && v.Parent() == v.Pkg().Scope() && len(w.index.variables[v]) > 0 {
+		return w.index.variables[v], true
+	}
 	return nil, false
 }
 
 func (w *effectWalk) resolve(pkg *invariants.TypedPackage, expr ast.Expr, env map[*types.Var][]callableTarget) []callableTarget {
 	switch e := unwrapExpr(expr).(type) {
 	case *ast.Ident:
-		switch obj := pkg.Info.Uses[e].(type) {
+		switch obj := pkg.Info.ObjectOf(e).(type) {
 		case *types.Func:
 			return []callableTarget{{fn: obj}}
 		case *types.Var:
@@ -427,8 +436,79 @@ func (w *effectWalk) resolve(pkg *invariants.TypedPackage, expr ast.Expr, env ma
 		}
 	case *ast.FuncLit:
 		return []callableTarget{{lit: e, litPkg: pkg, env: env}}
+	case *ast.CallExpr:
+		if targets, ok := w.returned(pkg, e, 0); ok {
+			return targets
+		}
 	}
 	return []callableTarget{{unproved: true}}
+}
+
+// returned resolves the functions that a call of a declared function gives back
+// as its result at position at. What the callee captured is bound when the walk
+// enters it, which it does because the call itself is walked.
+func (w *effectWalk) returned(pkg *invariants.TypedPackage, call *ast.CallExpr, at int) ([]callableTarget, bool) {
+	var callee *types.Func
+	switch fun := unwrapExpr(call.Fun).(type) {
+	case *ast.Ident:
+		callee, _ = pkg.Info.Uses[fun].(*types.Func)
+	case *ast.SelectorExpr:
+		callee, _ = pkg.Info.Uses[fun.Sel].(*types.Func)
+	}
+	if callee == nil {
+		return nil, false
+	}
+	callee = callee.Origin()
+	decl := w.index.funcDecls[callee]
+	if decl.body == nil {
+		return nil, false
+	}
+	key := returnedKey{fn: callee, at: at}
+	if w.returning[key] {
+		return nil, true
+	}
+	w.returning[key] = true
+	defer delete(w.returning, key)
+	var out []callableTarget
+	ast.Inspect(decl.body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			out = append(out, w.returnedBy(decl, node, at)...)
+		}
+		return true
+	})
+	return out, true
+}
+
+func (w *effectWalk) returnedBy(decl funcDeclInfo, ret *ast.ReturnStmt, at int) []callableTarget {
+	switch {
+	case len(ret.Results) == 0:
+		i := 0
+		for _, field := range decl.decl.Type.Results.List {
+			for _, name := range field.Names {
+				if i == at {
+					return w.resolve(decl.pkg, name, nil)
+				}
+				i++
+			}
+		}
+	case len(ret.Results) == 1 && at > 0:
+		if call, ok := unwrapExpr(ret.Results[0]).(*ast.CallExpr); ok {
+			if targets, ok := w.returned(decl.pkg, call, at); ok {
+				return targets
+			}
+		}
+	case at < len(ret.Results):
+		return w.resolve(decl.pkg, ret.Results[at], nil)
+	}
+	return []callableTarget{{unproved: true}}
+}
+
+type returnedKey struct {
+	fn *types.Func
+	at int
 }
 
 // bindArgs binds the function-typed parameters of callee to what a call gives.
@@ -466,6 +546,7 @@ func (w *effectWalk) sink(pos token.Pos, callee *types.Func, chain []string) boo
 }
 
 func (w *effectWalk) callFunc(pkg *invariants.TypedPackage, call *ast.CallExpr, callee *types.Func, env map[*types.Var][]callableTarget, chain []string) {
+	callee = callee.Origin()
 	w.bindArgs(pkg, callee, call.Args, env)
 	if w.sink(call.Pos(), callee, chain) || callee.Pkg() == nil {
 		return
@@ -499,7 +580,7 @@ func (w *effectWalk) callInterface(pkg *invariants.TypedPackage, call *ast.CallE
 		return
 	}
 	implementations := w.index.implementing(iface, method.Name())
-	if len(implementations) == 0 && !isSealedPureInterface(method, iface) {
+	if len(implementations) == 0 && !isSealedPureInterface(method, iface) && !w.index.onlyPureTypesImplement(method, iface) {
 		w.report(call.Pos(), chain, "invokes unproved interface method %s", formatFunc(method))
 	}
 	for _, implementation := range implementations {
@@ -553,6 +634,10 @@ func (w *effectWalk) bindLocals(pkg *invariants.TypedPackage, body *ast.BlockStm
 		case *ast.FuncLit:
 			return false
 		case *ast.AssignStmt:
+			if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
+				w.bindResults(pkg, s)
+				return true
+			}
 			for i := 0; i < len(s.Lhs) && i < len(s.Rhs); i++ {
 				if name, ok := s.Lhs[i].(*ast.Ident); ok {
 					assign(name, s.Rhs[i])
@@ -565,6 +650,27 @@ func (w *effectWalk) bindLocals(pkg *invariants.TypedPackage, body *ast.BlockStm
 		}
 		return true
 	})
+}
+
+// bindResults binds the function variables among the results of one call.
+func (w *effectWalk) bindResults(pkg *invariants.TypedPackage, s *ast.AssignStmt) {
+	for i, lhs := range s.Lhs {
+		name, ok := lhs.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		v, ok := pkg.Info.ObjectOf(name).(*types.Var)
+		if !ok || !isFuncVar(v) {
+			continue
+		}
+		targets := []callableTarget{{unproved: true}}
+		if call, ok := unwrapExpr(s.Rhs[0]).(*ast.CallExpr); ok {
+			if found, ok := w.returned(pkg, call, i); ok {
+				targets = found
+			}
+		}
+		w.bind(v, targets)
+	}
 }
 
 func (w *effectWalk) walkCall(pkg *invariants.TypedPackage, call *ast.CallExpr, env map[*types.Var][]callableTarget, chain []string) {

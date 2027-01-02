@@ -477,7 +477,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "create worker record", err)
 	rendered, err := composeWorkerTaskAssignment(
 		t.Context(),
-		persistence.Runtime{Database: store, Sessions: sessionstore.NewSQL(store)},
+		&persistence.Runtime{Database: store, Sessions: sessionstore.NewSQL(store)},
 		app.Workflows,
 		nil,
 		app.Boards,

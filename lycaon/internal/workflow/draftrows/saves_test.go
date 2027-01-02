@@ -97,8 +97,12 @@ func TestACommitSavesAllItsWorkflowsOrNone(t *testing.T) {
 				testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(file(c.since)), 0o750))
 				testutil.FailErr(t, "write the file", os.WriteFile(file(c.since), []byte(draftOf(c.since, "0.9.0")), 0o600))
 			}
-			if err := service.Validate(ctx, nil, commit, recordcommits.Owed{}, requests); (err != nil) != c.lateRefused || err != nil && !refused(err) {
-				t.Fatalf("validated: %v", err)
+			release, err := service.Reserve(ctx, commit, requests)
+			if err == nil {
+				defer release()
+			}
+			if (err != nil) != c.lateRefused || err != nil && !refused(err) {
+				t.Fatalf("reserved: %v", err)
 			}
 			for _, s := range c.saves {
 				if raw, err := os.ReadFile(file(s.id)); s.id != c.since && !os.IsNotExist(err) || strings.Contains(string(raw), s.trigger) {
