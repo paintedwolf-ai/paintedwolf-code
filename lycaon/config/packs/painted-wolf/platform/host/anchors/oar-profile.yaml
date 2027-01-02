@@ -562,6 +562,14 @@ host_facts:
  - name: paintedwolf.surface_snapshot_handles
    type: list<string>
    observation: Runtime surface snapshot handle prefixes (page#, tui#, terminal_session#) that tools callable on the frozen turn request can mint; empty when none is callable.
+ - name: paintedwolf.repository_user
+   type: string
+   observation: The folder outside a refused removal whose Git repository lies inside it.
+   diagnostic: true
+ - name: paintedwolf.repository_user_attached
+   type: bool
+   observation: True when that folder is attached to the project.
+   diagnostic: true
  - name: paintedwolf.repo_known_empty
    type: bool
  - name: paintedwolf.last_audit_ungrounded

@@ -66,7 +66,7 @@ func (g *RuleApprovalGate) factsForAction(
 		facts.Ran |= gate.ProducerApprovalRequest
 		facts.ApprovalRequest = &gate.ApprovalRequest{Count: 1}
 		facts.Recoverable = false
-	} else if action.Mutations.ContentReview {
+	} else if action.Mutations.ContentReview || action.Mutations.Repositories > 0 {
 		facts.Ran |= gate.ProducerApprovalRequest
 		facts.ApprovalRequest = &gate.ApprovalRequest{Count: 1}
 	}

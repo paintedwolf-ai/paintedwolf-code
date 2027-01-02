@@ -3,13 +3,16 @@ package native
 import (
 	"context"
 	"os"
+	"slices"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -164,4 +167,71 @@ func sameEntry(a, b string) bool {
 	}
 	second, err := os.Lstat(b)
 	return err == nil && os.SameFile(first, second)
+}
+
+// RepositoryRemovals finds the repositories that the program removes as a whole.
+// review describes them for the question, and inside lists the entries of their
+// .git, which are no changes of their own. Any other change in a .git is refused.
+func (d *PythonMutationDoor) RepositoryRemovals(ctx context.Context, changes []pythondocuments.StagedFileMutation) (review []tools.FileChange, inside map[string]bool, err error) {
+	var removed, metadata []string
+	targets := map[string]mutationTarget{}
+	for _, change := range changes {
+		root, err := d.rootFor(change.Target)
+		if err != nil {
+			return nil, nil, err
+		}
+		if root.AdmitPath == nil {
+			// Scratch and output belong to the chat.
+			continue
+		}
+		target := d.mutationTargetFor(root, change.Target.RelPath)
+		removes := change.Operation == pythonruntime.WorkspaceDelete
+		if removes {
+			removed = append(removed, target.Abs)
+			targets[target.Abs] = target
+		}
+		if InRepositoryMetadata(change.Target.RelPath) {
+			if !removes {
+				return nil, nil, projectpaths.WriteRefusal(d.tctx, target.Abs)
+			}
+			metadata = append(metadata, target.Abs)
+		}
+	}
+	whole, err := WholeRepositories(ctx, removed)
+	if err != nil {
+		return nil, nil, err
+	}
+	inside = map[string]bool{}
+	for _, path := range metadata {
+		if !slices.ContainsFunc(whole, func(folder string) bool { return confine.PathAtOrUnder(path, folder) }) {
+			return nil, nil, projectpaths.WriteRefusal(d.tctx, path)
+		}
+		inside[path] = true
+	}
+	for _, folder := range whole {
+		stores, err := storesIn(ctx, folder)
+		if err != nil {
+			return nil, nil, err
+		}
+		display := folder
+		if _, rel, ok := d.tctx.SourceLocation(folder); ok {
+			display = rel
+		}
+		if err := checkStoresUnused(d.tctx, folder, display, stores); err != nil {
+			return nil, nil, err
+		}
+		target := targets[folder]
+		mutation := agentMutation{Op: api.SourceChangeOpDelete, AbsPath: folder, IsDir: true, Repositories: repositoriesToAsk(d.tctx, folder, stores)}
+		if mutation.Repositories == 0 {
+			continue
+		}
+		if err := measureAgentRemoval(ctx, d.tctx, target, &mutation, display); err != nil {
+			return nil, nil, err
+		}
+		if err := addRepositoryNote(ctx, d.tctx, display, &mutation); err != nil {
+			return nil, nil, err
+		}
+		review = append(review, d.describe(mutation, target.Location, fseffect.Location{}, true))
+	}
+	return review, inside, nil
 }

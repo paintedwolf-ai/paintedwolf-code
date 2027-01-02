@@ -94,6 +94,10 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 			}
+			ctx, err := (&DeleteTool{Boundary: t.Boundary}).reviewMovedRepositories(ctx, tctx, srcResolved, dstResolved, pair.From, in.Memory)
+			if err != nil {
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+			}
 			// The copy operation stages and reviews the destination before publication.
 			// Remove the source only after that publication succeeds.
 			copyOperation, err := (&CopyTool{Boundary: t.Boundary}).Begin(CopyInput{

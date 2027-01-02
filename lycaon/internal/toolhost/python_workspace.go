@@ -150,7 +150,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		return err
 	}
 	config.AdmitPath = func(ctx context.Context, rel string, use pythondocuments.PathUse, directory bool) error {
-		write := use == pythondocuments.PathWrite
+		write := use == pythondocuments.PathWrite || use == pythondocuments.PathRemove
 		if filterErr != nil {
 			return filterErr
 		}
@@ -181,6 +181,9 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
 					return err
 				}
+			}
+			if use == pythondocuments.PathRemove && protected.removesWithRepository(canonical) {
+				return tc.CheckPathPolicy(authorityCtx, canonical, write)
 			}
 			if _, err := projectpaths.ResolveWrite(authorityCtx, boundary, tc, canonical); err != nil {
 				return err

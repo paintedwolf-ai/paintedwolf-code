@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 
@@ -103,32 +105,64 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	if err != nil {
 		return err
 	}
+	if err := addRepositoryNote(ctx, tc, target.Location.Rel, mutation); err != nil {
+		return err
+	}
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
 }
 
-func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
-	mutation := agentMutation{Memory: memory, Inside: target.Inside, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo, BeforeSize: summary.bytes, IsDir: true, Recursive: true, RemovalIdentity: summary.identity}
+// treeRemoval is one prepared removal of a folder with everything in it.
+type treeRemoval struct {
+	mutation agentMutation
+	policies []policyRemoval
+	release  func()
+}
+
+func prepareTreeRemoval(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (treeRemoval, error) {
+	removal := treeRemoval{release: func() {}, mutation: agentMutation{
+		Memory: memory, Inside: target.Inside, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo, BeforeSize: summary.bytes,
+		IsDir: true, Recursive: true, RemovalIdentity: summary.identity, Repositories: repositoriesToAsk(tc, target.Abs, summary.stores),
+	}}
 	if summary.identity == "" {
-		return errMutationSnapshotMoved
+		return removal, errMutationSnapshotMoved
 	}
-	if err := measureAgentRemoval(ctx, tc, target, &mutation, display); err != nil {
-		return err
+	if err := measureAgentRemoval(ctx, tc, target, &removal.mutation, display); err != nil {
+		return removal, err
 	}
-	reportMutationIntent(tc, mutation, target.Location, fseffect.Location{}, api.AgentIntentOperationDelete)
-	if err := reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, mutation.Unrecoverable); err != nil {
-		return err
+	if err := addRepositoryNote(ctx, tc, display, &removal.mutation); err != nil {
+		return removal, err
 	}
-	// Content measurement does not grant per-entry write authority.
-	reviewed, err := summary.review(ctx, tc, memory)
+	// The instruction files in the tree belong to the same question.
+	var err error
+	removal.policies, removal.release, err = preparePolicyRemovals(ctx, tc, summary.policyTargets, memory)
+	for _, policy := range removal.policies {
+		removal.mutation.Inside = append(slices.Clip(removal.mutation.Inside), policy.change)
+		removal.mutation.ReviewedFiles = append(removal.mutation.ReviewedFiles, policy.reviewed)
+	}
+	return removal, err
+}
+
+func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
+	removal, err := prepareTreeRemoval(ctx, tc, target, display, summary, memory)
+	defer func() { removal.release() }()
 	if err != nil {
 		return err
+	}
+	mutation := removal.mutation
+	reportMutationIntent(tc, mutation, target.Location, fseffect.Location{}, api.AgentIntentOperationDelete)
+	if err := reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, mutation.MetadataChange != ""); err != nil {
+		return err
+	}
+	for _, policy := range removal.policies {
+		if err := verifyEntrySnapshot(ctx, policy.location, policy.reviewed.SHA256, false); err != nil {
+			return err
+		}
 	}
 	if afterReview != nil {
 		if err := afterReview(); err != nil {
 			return err
 		}
 	}
-	mutation.ReviewedFiles = reviewed
 	if err := discardAgentEntry(ctx, tc, target, mutation); err != nil {
 		return err
 	}
@@ -136,31 +170,83 @@ func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target
 	return nil
 }
 
-// Child instruction changes use the same preimage review as scalar removal;
-// the eventual tree move remains one journal and recovery operation.
-func reviewAgentTreePolicyRemoval(ctx context.Context, tc tools.ToolContext, target projectpaths.Resolved, memory *toolcontract.ProgramMemory) (sourceeffect.ReviewedFile, error) {
-	before, err := captureRemovedEntry(ctx, target.EffectLocation(), memory, true)
+// reviewMovedRepositories asks about the repositories in a folder before a move
+// copies it to another place, and returns the context that carries the answer to
+// the removal after the copy.
+func (t *DeleteTool) reviewMovedRepositories(ctx context.Context, tc tools.ToolContext, from, to projectpaths.Resolved, path string, memory *toolcontract.ProgramMemory) (context.Context, error) {
+	if info, err := os.Lstat(from.Abs); err != nil || !info.IsDir() {
+		return ctx, err
+	}
+	summary, err := inspectDeleteTree(ctx, t.Boundary, tc, from, tc.ProfileID(), memory, false)
+	if err != nil || repositoriesToAsk(tc, from.Abs, summary.stores) == 0 {
+		return ctx, err
+	}
+	target := resolvedMutationTarget(from)
+	target.MovedTo = to.Abs
+	removal, err := prepareTreeRemoval(ctx, tc, target, treeDisplay(from, path), summary, memory)
+	defer func() { removal.release() }()
 	if err != nil {
-		return sourceeffect.ReviewedFile{}, err
+		return ctx, err
 	}
-	if before.release != nil {
-		defer before.release()
+	m := removal.mutation
+	preview := agentMutationPreview(tc, m, target.Location, fseffect.Location{})
+	preview.PreviewNote = m.MetadataChange
+	changes := append(slices.Clone(m.Inside), m.fileChange(preview, true))
+	if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
+		return ctx, err
 	}
-	release, err := memory.ReserveProgramState(ctx, int64(16<<10)+6*int64(len(before.content))+8*int64(len(target.Abs)))
-	if err != nil {
-		return sourceeffect.ReviewedFile{}, err
+	return tools.WithApprovedFileChanges(ctx, changes...), nil
+}
+
+// treeDisplay names a removed folder to a person.
+func treeDisplay(resolved projectpaths.Resolved, path string) string {
+	switch {
+	case resolved.DisplayPath != "":
+		return filepath.ToSlash(resolved.DisplayPath)
+	case resolved.ScopeRel != "":
+		return filepath.ToSlash(resolved.ScopeRel)
 	}
-	defer release()
-	working, err := memory.Reserve(ctx, 36<<10)
-	if err != nil {
-		return sourceeffect.ReviewedFile{}, err
+	return filepath.ToSlash(path)
+}
+
+// policyRemoval is an instruction file that goes with a removed tree.
+type policyRemoval struct {
+	change   tools.FileChange
+	location fseffect.Location
+	reviewed sourceeffect.ReviewedFile
+}
+
+// preparePolicyRemovals captures the instruction files of a tree for its review.
+// The tree move remains one journal and recovery operation. release frees what
+// the review shows of them.
+func preparePolicyRemovals(ctx context.Context, tc tools.ToolContext, targets []projectpaths.Resolved, memory *toolcontract.ProgramMemory) (out []policyRemoval, release func(), err error) {
+	var held []func()
+	release = func() {
+		for _, free := range held {
+			free()
+		}
 	}
-	defer working()
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir}
-	if err := reviewAgentMutation(ctx, tc, mutation, target.EffectLocation(), fseffect.Location{}, false); err != nil {
-		return sourceeffect.ReviewedFile{}, err
+	for _, target := range targets {
+		before, err := captureRemovedEntry(ctx, target.EffectLocation(), memory, true)
+		if err != nil {
+			return nil, release, err
+		}
+		if before.release != nil {
+			held = append(held, before.release)
+		}
+		free, err := memory.ReserveProgramState(ctx, int64(16<<10)+6*int64(len(before.content))+8*int64(len(target.Abs)))
+		if err != nil {
+			return nil, release, err
+		}
+		held = append(held, free)
+		mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
+		out = append(out, policyRemoval{
+			change:   mutation.fileChange(agentMutationPreview(tc, mutation, target.EffectLocation(), fseffect.Location{}), false),
+			location: target.EffectLocation(),
+			reviewed: sourceeffect.ReviewedFile{Rel: target.ScopeRel, SHA256: before.sha256},
+		})
 	}
-	return sourceeffect.ReviewedFile{Rel: target.ScopeRel, SHA256: before.sha256}, nil
+	return out, release, nil
 }
 
 func formatDeleteByteSize(bytes int64) string {
