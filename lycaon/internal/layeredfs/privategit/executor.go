@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
@@ -189,14 +190,13 @@ func stageObjectSubdir(src *os.Root, subName, dstDir string, staged map[string]s
 			return err
 		}
 		dstPath := filepath.Join(dstDir, entry.Name())
-		out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			_ = f.Close()
-			return err
-		}
-		_, copyErr := io.Copy(out, f)
-		closeErr := errors.Join(f.Close(), out.Close())
-		if err := errors.Join(copyErr, closeErr); err != nil {
+		_, replaceErr := fseffect.Replace(fseffect.ReplaceRequest{
+			Location: fseffect.PathLocation(dstPath),
+			Source:   f,
+			Mode:     0o600,
+			DirMode:  0o700,
+		})
+		if err := errors.Join(replaceErr, f.Close()); err != nil {
 			return err
 		}
 		staged[path.Join(subName, entry.Name())] = struct{}{}
