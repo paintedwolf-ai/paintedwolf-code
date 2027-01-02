@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -219,9 +220,9 @@ func rewindDigest(t *testing.T, mgr *session.Host, ctx context.Context, sessionI
 	return preview.PlanDigest
 }
 
-// A restored folder replaces the file that took its place. The rewind refuses
-// while the folder stands there, changes nothing, and brings the file back once
-// the folder has moved.
+// A restored folder replaces the file that took its place, and the rewind puts
+// the file back over the folder. Another file in the folder stops the rewind,
+// which then changes nothing.
 func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 	typed := func(path string) error { return os.WriteFile(path, []byte("typed\n"), 0o600) }
 	for name, tc := range map[string]struct {
@@ -296,14 +297,16 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 			anchor := visibleUserMessageIDs(t, messages)[0]
 			WaitForSessionIdleGate(t, h, ctx, id)
 			rewinds := h.Sessions.Manager.Chats.Rewinds
+			own := filepath.Join(blocker, "deep", "own.txt")
+			testutil.FailErr(t, "write another file", os.WriteFile(own, []byte("own\n"), 0o600))
 			preview, err := rewinds.PreviewRewind(ctx, id, anchor)
 			testutil.FailErr(t, "preview rewind", err)
-			if len(preview.Issues) != 1 || preview.Issues[0].Path != "sub" || preview.Issues[0].Code != "destination_occupied" {
-				t.Fatalf("issues = %+v, want the folder at sub", preview.Issues)
+			if len(preview.Issues) != 1 || preview.Issues[0].Path != "sub/deep/own.txt" || preview.Issues[0].Code != "destination_occupied" {
+				t.Fatalf("issues = %+v, want the other file", preview.Issues)
 			}
 			tree := folderContents(t, dir)
 			if _, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), id, anchor, preview.PlanDigest); err == nil {
-				t.Fatal("rewind wrote over the folder")
+				t.Fatal("rewind took the other file")
 			}
 			if now := folderContents(t, dir); !maps.Equal(now, tree) {
 				t.Fatalf("refused rewind changed the project: %v, want %v", now, tree)
@@ -312,7 +315,7 @@ func TestRewindBringsBackTheFileAGitRestoreReplaced(t *testing.T) {
 				t.Fatalf("refused rewind left %d messages, want %d (%v)", len(kept), len(messages), err)
 			}
 
-			testutil.FailErr(t, "move the folder away", os.Rename(blocker, filepath.Join(dir, "moved")))
+			testutil.FailErr(t, "move the other file away", os.Rename(own, filepath.Join(dir, "own.txt")))
 			_, err = rewinds.RewindToPrompt(ctx, uuid.NewString(), id, anchor, rewindDigest(t, h.Sessions.Manager, ctx, id, anchor))
 			testutil.FailErr(t, "rewind", err)
 			after, err := os.Lstat(blocker)

@@ -1902,6 +1902,8 @@
         "ignored_files_unreadable",
         "ignored_files_too_large",
         "ignored_files_not_kept",
+        "folder_holds_repository",
+        "folder_holds_many_files",
         "repository_changed",
         "index_entry_invalid",
         "stash_missing",

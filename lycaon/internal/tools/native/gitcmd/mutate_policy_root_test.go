@@ -78,7 +78,7 @@ func TestGitOutsideTheFoldersIsNotTheProject(t *testing.T) {
 			tc := tools.ToolContext{Source: tools.InvocationSource{Roots: roots, ActiveRootID: project.ID, OutsideRoot: outside}}
 			scoped, err := withRepoRoot(tc, clone)
 			testutil.FailErr(t, "address the clone", err)
-			if scoped.ActiveRootPath() != clone || !slices.Equal(tools.ConfineRootsForAction(scoped), tools.ConfineRootsForAction(tc)) {
+			if scoped.ActiveRootPath() != clone || !slices.Equal(slices.Compact(tools.ConfineRootsForAction(scoped)), slices.Compact(tools.ConfineRootsForAction(tc))) {
 				t.Fatalf("Git works in %q with write roots %v", scoped.ActiveRootPath(), tools.ConfineRootsForAction(scoped))
 			}
 			ctx := tools.WithAgentPolicy(t.Context(), func(_ context.Context, targets []agentpolicy.Target) error {

@@ -146,7 +146,7 @@ func ensureViewRepoInitialized(ctx context.Context, mgr *Manager, view *managedV
 	return startRepo(ctx, mgr, view, repoRel, startForHost)
 }
 
-// endStarts stops the view's starts and admits no other.
+// endStarts stops the view's starts and what still keeps objects for them, and admits no other.
 func (view *managedView) endStarts() {
 	view.mu.Lock()
 	view.released = true
@@ -159,6 +159,8 @@ func (view *managedView) endStarts() {
 		start.stop()
 		<-start.done
 	}
+	view.stopKeeping()
+	view.keepers.Wait()
 }
 
 // beginStart runs a start that outlives the caller who asked first. view.mu is held.
@@ -175,7 +177,7 @@ func beginStart(ctx context.Context, mgr *Manager, view *managedView, repoRel st
 		if known != nil {
 			pending = *known
 		}
-		pending.metrics.State = StatePending
+		pending.failure, pending.metrics.State = nil, StatePending
 		view.repos[repoRel] = &pending
 	}
 	go func() {
@@ -195,6 +197,7 @@ func beginStart(ctx context.Context, mgr *Manager, view *managedView, repoRel st
 			}
 		}
 		maps.Copy(view.repos, made)
+		view.keepStarts(mgr, made)
 		delete(view.starts, repoRel)
 		start.err = err
 	}()
@@ -338,7 +341,7 @@ func findEstablishedRepo(ctx context.Context, mgr *Manager, view *managedView, r
 	if (known == nil || known.privateGitDir == "") && durable.Status != repoStatusEstablished && priorGitDir == "" {
 		return found, nil
 	}
-	gitDir, leaseID, headOID, err := verifyEstablishedPrivateRepo(ctx, mgr, view, view.viewID, repoRel, known, durable, hasDurable, priorGitDir)
+	gitDir, leaseID, headOID, project, err := verifyEstablishedPrivateRepo(ctx, mgr, view, view.viewID, repoRel, known, durable, hasDurable, priorGitDir)
 	if err != nil {
 		return foundRepo{}, err
 	}
@@ -357,6 +360,6 @@ func findEstablishedRepo(ctx context.Context, mgr *Manager, view *managedView, r
 	if known != nil && known.privateGitDir != "" {
 		*found.repo = *known
 	}
-	found.repo.verified, found.repo.failure = true, nil
+	found.repo.verified, found.repo.failure, found.repo.projectObjects = true, nil, project
 	return found, nil
 }

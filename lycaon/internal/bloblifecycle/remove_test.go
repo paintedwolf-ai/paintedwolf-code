@@ -13,28 +13,28 @@ func TestManagedRemovalWaitsForCaptureAndRejectsOutsidePaths(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "projects", "deleted")
 	testutil.FailErr(t, "create managed tree", os.MkdirAll(target, 0o700))
-	release := AcquirePublication(root)
+	folders := Folders(root)
+	folders.RLock()
 	released := false
 	releaseOnce := func() {
 		if !released {
 			released = true
-			release()
+			folders.RUnlock()
 		}
 	}
 	defer releaseOnce()
 
-	lifecycle := ForDevice(root)
 	done := make(chan error, 1)
 	go func() { done <- RemoveTree(root, target) }()
 
-	// Wait until RemoveTree is genuinely queued on the lifecycle write lock
+	// Wait until RemoveTree is genuinely queued on the folder lock
 	// (blocking new TryRLock acquisitions) or finishes early.
-	testutil.WaitFor(t, "removal waiting for lifecycle write lock", func() bool {
+	testutil.WaitFor(t, "removal waiting for the folder lock", func() bool {
 		if len(done) > 0 {
 			return true
 		}
-		if lifecycle.TryRLock() {
-			lifecycle.RUnlock()
+		if folders.TryRLock() {
+			folders.RUnlock()
 			return false
 		}
 		return true
@@ -44,12 +44,17 @@ func TestManagedRemovalWaitsForCaptureAndRejectsOutsidePaths(t *testing.T) {
 		t.Fatalf("cleanup passed active capture: %v", err)
 	default:
 	}
-	if lifecycle.TryRLock() {
-		lifecycle.RUnlock()
-		t.Fatal("expected RemoveTree to hold pending writer contention on lifecycle lock")
+	if folders.TryRLock() {
+		folders.RUnlock()
+		t.Fatal("expected RemoveTree to hold pending writer contention on the folder lock")
 	}
 	_, err := os.Stat(target)
 	testutil.FailErr(t, "captured directory remains", err)
+	if publication := &forDevice(root).bodies; publication.TryRLock() {
+		publication.RUnlock()
+	} else {
+		t.Fatal("a waiting removal keeps a publication out")
+	}
 
 	releaseOnce()
 	err = testutil.Receive(t, "finish deferred removal", done)

@@ -38,7 +38,7 @@ func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(f
 		return err
 	}
 	return withExclusiveProject(stateRoot, branchRoot, func(project *os.Root) error {
-		leave, err := tryHoldFolder(branchRoot, soleUse)
+		held, leave, err := tryHoldFolder(branchRoot, soleUse)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func evictTree(ctx context.Context, stateRoot, branchRoot string, prepare func(f
 				return err
 			}
 			evidence.StateRoot = stateRoot
-			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
+			changes, err := InspectHeldBranch(ctx, held, ReleaseSavedBranch, evidence)
 			if err != nil {
 				return err
 			}

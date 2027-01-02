@@ -263,6 +263,40 @@ type CommandOutcome struct {
 	ChangedNothing bool
 	// Signaled lists the programs that kill and pkill signaled, in order.
 	Signaled []SignaledProgram
+	// EndedJobs lists the jobs whose end a wait of the program took, in order.
+	EndedJobs []string
+	// NotStarted lists the programs that did not start although their command
+	// word was to come from a variable that is not set, in order.
+	NotStarted []UnstartedProgram
+}
+
+// UnstartedProgram is a program that did not start. Program is its command word
+// after expansion and Unset the variables in that word that had no value.
+type UnstartedProgram struct {
+	Program string   `json:"program"`
+	Unset   []string `json:"unset_variables"`
+	Line    int      `json:"line,omitempty"`
+}
+
+// AddUnstartedProgram records a program for the result, once however often a loop
+// tried it.
+func (o *ToolInvocationOut) AddUnstartedProgram(program UnstartedProgram) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if !slices.ContainsFunc(o.Command.NotStarted, func(seen UnstartedProgram) bool {
+			return seen.Program == program.Program && seen.Line == program.Line && slices.Equal(seen.Unset, program.Unset)
+		}) {
+			o.Command.NotStarted = append(o.Command.NotStarted, program)
+		}
+	})
+}
+
+// AddEndedJob records that the program's result has to tell how a job ended.
+func (o *ToolInvocationOut) AddEndedJob(handle string) {
+	o.WithLock(func(o *ToolInvocationOut) {
+		if !slices.Contains(o.Command.EndedJobs, handle) {
+			o.Command.EndedJobs = append(o.Command.EndedJobs, handle)
+		}
+	})
 }
 
 // SignaledProgram is one running program that got a signal. Handle names a job

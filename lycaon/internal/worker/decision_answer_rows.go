@@ -105,7 +105,7 @@ func (s *DecisionAnswerRows) prepare(ctx context.Context, c recordcommits.Commit
 	}
 	job, unlock, err := s.Workers.Asking(ctx, rowActor(c), asked.Worker)
 	if err != nil {
-		return out, ToolRejectFromError(toolcontract.ToolCommand, asked.Worker, "", err)
+		return out, ToolRejectFromError(ctx, toolcontract.ToolCommand, asked.Worker, "", err)
 	}
 	unlock()
 	var found bool

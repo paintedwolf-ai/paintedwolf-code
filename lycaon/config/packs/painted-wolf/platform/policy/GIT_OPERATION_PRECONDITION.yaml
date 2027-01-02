@@ -3,7 +3,7 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_operation, paintedwolf.git_ref, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_nested_repository, paintedwolf.git_operation, paintedwolf.git_ref, paintedwolf.git_replaced_folder, paintedwolf.git_replaced_folder_files, paintedwolf.max_paths, paintedwolf.path, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
@@ -16,7 +16,7 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [branch_exists, branch_missing, branch_required, revision_required, single_upstream_required, paths_required, path_limit, path_outside_repository, path_parent_not_folder, unsupported_file_kind, operation_unsupported, operation_in_progress, nothing_in_progress, unresolved_conflicts, marks_of_another_bisect, ignored_files_in_the_way, ignored_files_not_shown, ignored_files_unreadable, ignored_files_too_large, ignored_files_not_kept, repository_changed, index_entry_invalid, stash_missing, stash_invalid, stash_ambiguous, repository_too_large, copy_limit, lfs_change_unsupported, lfs_content_missing, submodule_change_unsupported, nested_repository_unavailable, sparse_checkout_unsupported, replacement_history_unsupported, repository_root_required, linked_storage_missing, storage_link_not_followed, fetch_head_malformed, git_view_unavailable, git_command_failed] # codegen:GitRefusalReason
+  values: [branch_exists, branch_missing, branch_required, revision_required, single_upstream_required, paths_required, path_limit, path_outside_repository, path_parent_not_folder, unsupported_file_kind, operation_unsupported, operation_in_progress, nothing_in_progress, unresolved_conflicts, marks_of_another_bisect, ignored_files_in_the_way, ignored_files_not_shown, ignored_files_unreadable, ignored_files_too_large, ignored_files_not_kept, folder_holds_repository, folder_holds_many_files, repository_changed, index_entry_invalid, stash_missing, stash_invalid, stash_ambiguous, repository_too_large, copy_limit, lfs_change_unsupported, lfs_content_missing, submodule_change_unsupported, nested_repository_unavailable, sparse_checkout_unsupported, replacement_history_unsupported, repository_root_required, linked_storage_missing, storage_link_not_followed, fetch_head_malformed, git_view_unavailable, git_command_failed] # codegen:GitRefusalReason
   words:
     branch_exists:
       cause: 'The branch {{ paintedwolf.git_ref }} already exists.'
@@ -78,6 +78,12 @@ x-paintedwolf-reasons:
     ignored_files_not_kept:
       cause: 'This would replace a file that Git ignores and that can hold credentials, so the history would keep no copy of it{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'Move it to a new name that Git ignores as well, which `git check-ignore` shows, run the command again, and carry over what the project still needs.'
+    folder_holds_repository:
+      cause: 'The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds the Git repository {{ paintedwolf.git_nested_repository }}, whose history would be deleted with it.'
+      fix: 'Nothing was changed. Once the folder {{ paintedwolf.git_replaced_folder }} is moved elsewhere, the same request can succeed and nothing in the folder is lost. If the task does not cover moving it, report this to the user.'
+    folder_holds_many_files:
+      cause: 'The folder {{ paintedwolf.git_replaced_folder }} stands where the source has a file, and it holds {{ paintedwolf.git_replaced_folder_files }} files that would be deleted; one request may delete at most {{ paintedwolf.max_paths }} that way.'
+      fix: 'Nothing was changed. Once the folder {{ paintedwolf.git_replaced_folder }} is moved elsewhere, the same request can succeed and nothing in the folder is lost. If the task does not cover moving it, report this to the user.'
     repository_changed:
       cause: 'Something else changed the repository or its files while this command was being prepared{% if paintedwolf.path %}: {{ paintedwolf.path }}{% endif %}.'
       fix: 'Look at the state with `git status`. If the command is still right, run it again.'
@@ -178,6 +184,23 @@ x-paintedwolf-scenarios:
       profile: coordinator
       reason: lfs_content_missing
       path: assets/logo.png
+  - id: folder_holds_repository
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_repository
+      path: vendor, vendor/library
+      git_replaced_folder: vendor
+      git_nested_repository: vendor/library
+  - id: folder_holds_many_files
+    vars:
+      tool: git_restore
+      profile: coordinator
+      reason: folder_holds_many_files
+      path: build
+      git_replaced_folder: build
+      git_replaced_folder_files: 240
+      max_paths: 20
   - id: in_progress
     vars:
       tool: command

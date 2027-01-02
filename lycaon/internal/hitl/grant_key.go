@@ -97,6 +97,12 @@ func GrantKey(action ProposedAction) identitykey.Key {
 	if action.Execution.Contained.HostExecution {
 		identity = identity.With("host_execution")
 	}
+	if action.Mutations.Repositories > 0 {
+		if strings.TrimSpace(action.Invocation.ActionID) == "" {
+			return ""
+		}
+		identity = identity.With("repositories:" + action.Invocation.ActionID)
+	}
 	if action.Mutations.RecoveryLoss {
 		if strings.TrimSpace(action.Invocation.ActionID) == "" {
 			return ""

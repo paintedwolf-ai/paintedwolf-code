@@ -716,7 +716,7 @@ func TestReviewSurfaceGateNegativeControl(t *testing.T) {
 	if err := validateReviewSurfaceText(s, "neg/empty-surface", "   ", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
 		t.Fatal("negative control failed: empty surface passed gate")
 	}
-	if err := validateReviewSurfaceText(s, "neg/unauthorized-tool", "Run `pack_board` to inspect the board.", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
-		t.Fatal("negative control failed: unauthorized tool claim `pack_board` passed gate on 0-root Ask/Spec coordinator")
+	if err := validateReviewSurfaceText(s, "neg/unauthorized-tool", "Call `restore_version` to undo the change.", auth, st.SessionMode, st.Posture, false, nil, nil); err == nil {
+		t.Fatal("negative control failed: unauthorized tool claim `restore_version` passed gate on 0-root Ask/Spec coordinator")
 	}
 }

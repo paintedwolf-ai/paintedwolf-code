@@ -48,6 +48,17 @@ func branchView(ctx context.Context, stateRoot, branchRoot string, use folderUse
 	if err != nil {
 		return nil, true, err
 	}
+	return branchViewWithRecord(ctx, stateRoot, branchRoot, rec, leave)
+}
+
+func branchViewIn(ctx context.Context, stateRoot string, held HeldFolder) (*branchRead, bool, error) {
+	if held.root == "" {
+		return nil, true, ErrBranchRetained
+	}
+	return branchViewWithRecord(ctx, stateRoot, held.root, recordedFolder(held.root), func() {})
+}
+
+func branchViewWithRecord(ctx context.Context, stateRoot, branchRoot string, rec branchClaimRecord, leave func()) (*branchRead, bool, error) {
 	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
 		return &branchRead{PreparedView: view, leave: leave}, true, nil
 	}

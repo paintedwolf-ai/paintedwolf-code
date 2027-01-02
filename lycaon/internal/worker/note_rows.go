@@ -125,7 +125,7 @@ func (n *NoteRows) send(ctx context.Context, records *workerrecords.Store, c rec
 	case errors.Is(err, workerrecords.ErrReplyUnknown):
 		return recordcommits.RowResult{}, &toolrejection.ToolReject{Code: policycode.NoteReplyUnknown, Data: map[string]any{"reply_to": r.Values["reply_to"]}}
 	case err != nil:
-		return recordcommits.RowResult{}, ToolRejectFromError("notes.insert", to.Name, "", err)
+		return recordcommits.RowResult{}, ToolRejectFromError(ctx, "notes.insert", to.Name, "", err)
 	}
 	out := recordcommits.RowResult{RowID: receipt.MessageID, Changed: true, Round: receipt.RoundOrdinal}
 	if !spec.Note {

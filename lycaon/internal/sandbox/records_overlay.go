@@ -97,7 +97,7 @@ func grantReleasedOperations(tools map[string]ToolMode, named []string) ([]strin
 			return nil, err
 		}
 		granted = append(granted, operations...)
-		if _, live := toolcontract.Lookup(name); !live && len(operations) > 0 && !strings.Contains(name, "*") {
+		if _, live := toolcontract.Lookup(name); !live && (len(operations) > 0 || recordrelations.RetiredNoEffect(name)) && !strings.Contains(name, "*") {
 			delete(tools, name)
 		}
 	}
@@ -182,10 +182,16 @@ func TranslateReleasedSelectors(
 			}
 			for _, succ := range ret.Successors {
 				if succ == "command" {
+					if hasReleasedRead(relations, matched) {
+						continue
+					}
 					if _, noRow := recordrelations.CommandForms(matched); noRow {
 						continue
 					}
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm || toolcontract.RetiredOperation(matched) {
+						continue
+					}
+					if recordrelations.RetiredNoEffect(matched) {
 						continue
 					}
 					return nil, &OverlayTranslationError{
@@ -209,6 +215,15 @@ func TranslateReleasedSelectors(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func hasReleasedRead(relations []recordrelations.Relation, tool string) bool {
+	for _, rel := range relations {
+		if len(rel.ReleasedReads[tool]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // releasedCommandTokens carries what a profile says of the released wait tool

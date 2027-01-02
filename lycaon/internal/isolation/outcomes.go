@@ -30,6 +30,7 @@ const (
 	PathDenialApprovalRule       PathDenialCause = "approval_rule"
 	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
 	PathDenialPathTooLong        PathDenialCause = "path_too_long"
+	PathDenialOneUseTempPath     PathDenialCause = "one_use_temp_path"
 )
 
 // Outcomes returns every code the effective policy catalog declares in the

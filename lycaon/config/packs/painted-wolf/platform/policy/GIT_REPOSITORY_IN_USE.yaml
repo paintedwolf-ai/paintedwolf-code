@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: GIT_REPOSITORY_IN_USE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.repository_user, paintedwolf.repository_user_attached, paintedwolf.worker_leg]
+when: paintedwolf.rejection_code == "GIT_REPOSITORY_IN_USE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:git
+message: another folder still uses a Git repository in this folder
+what: '{{ paintedwolf.path }} was not removed.'
+cause: 'It holds the Git repository that {{ paintedwolf.repository_user }} uses{% if paintedwolf.repository_user_attached %}, a folder attached to this project{% endif %}.'
+why: Without that repository, the folder would lose its history and Git could no longer work there.
+fix: 'Remove other folders by name and leave this one in place.'
+instead: If it has to go, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that {{ paintedwolf.repository_user }} depends on it.
+x-paintedwolf-scenarios:
+  - id: attached
+    vars: {tool: command, path: /work/app, repository_user: /work/app, repository_user_attached: true}
+  - id: worktree
+    vars: {tool: command, path: /work/library, repository_user: /work/library-fix, repository_user_attached: false}
+  - id: worker_leg
+    vars: {tool: command, path: /work/library, repository_user: /work/library-fix, repository_user_attached: false, worker_leg: true}

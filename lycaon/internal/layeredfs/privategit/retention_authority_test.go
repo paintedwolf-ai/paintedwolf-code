@@ -25,6 +25,7 @@ func TestAgentRetentionKeepsPackedHistoryAndIndexWithoutRunningRepositoryProgram
 	if !managed || dir == f.trunkDir {
 		t.Fatal("expected an independent worker view")
 	}
+	waitForKeepers(t, mgr, "capture")
 	gitDir := filepath.Join(dir, ".git")
 	run := func(args ...string) string {
 		t.Helper()

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"errors"
+	"iter"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -72,16 +73,7 @@ func LookPathAt(name, pathValue, cwd string) (string, error) {
 	if name == "" || filepath.Base(name) != name || !filepath.IsAbs(cwd) {
 		return "", ErrNotInPath
 	}
-	for _, nativeDir := range strings.Split(pathValue, string(os.PathListSeparator)) {
-		dir := nativeDir
-		if !filepath.IsAbs(dir) {
-			if dir == "" {
-				dir = cwd
-			} else {
-				dir = cwd + string(filepath.Separator) + dir
-			}
-		}
-		candidate := dir + string(filepath.Separator) + name
+	for nativeDir, candidate := range pathCandidates(name, pathValue, cwd) {
 		if found, err := lookExecutable(candidate); err == nil {
 			if !filepath.IsAbs(nativeDir) {
 				return strings.TrimPrefix(found, cwd+string(filepath.Separator)), nil
@@ -90,6 +82,40 @@ func LookPathAt(name, pathValue, cwd string) (string, error) {
 		}
 	}
 	return "", ErrNotInPath
+}
+
+// pathCandidates yields each directory of pathValue as written and the place of
+// name in it.
+func pathCandidates(name, pathValue, cwd string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for _, nativeDir := range strings.Split(pathValue, string(os.PathListSeparator)) {
+			dir := nativeDir
+			if !filepath.IsAbs(dir) {
+				if dir == "" {
+					dir = cwd
+				} else {
+					dir = cwd + string(filepath.Separator) + dir
+				}
+			}
+			if !yield(nativeDir, dir+string(filepath.Separator)+name) {
+				return
+			}
+		}
+	}
+}
+
+// unusableInPath is the first file called name on pathValue, for a name without
+// an executable there. A shell tries that file and reports why it cannot start.
+func unusableInPath(name, pathValue, cwd string) string {
+	if name == "" {
+		return ""
+	}
+	for _, candidate := range pathCandidates(name, pathValue, cwd) {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // LookPath resolves a program the way a child launched now finds it: a name

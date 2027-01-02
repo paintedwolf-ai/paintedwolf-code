@@ -51,7 +51,9 @@ type MadeRepository struct {
 	gitDir string
 	taken  map[string]layeredfs.ChangeEntry
 	named  namedObjects
-	close  func()
+	// project are the folders that a clone of one of the view's repositories can borrow from.
+	project []authorizedObjectDir
+	close   func()
 }
 
 // Close gives up the repository's files.
@@ -71,7 +73,7 @@ func (r *MadeRepository) Retain(ctx context.Context, m *Manager, checkpointID st
 	if err != nil {
 		return nil, r.leaveOut(ctx, err)
 	}
-	reachable, err := r.repo.retain(ctx, m.store, tips)
+	_, reachable, err := r.repo.retain(ctx, m.store, retainRequest{tips: tips, project: r.project})
 	if err != nil {
 		return nil, r.leaveOut(ctx, err)
 	}
@@ -242,7 +244,7 @@ func (r *madeReader) find() []string {
 
 // read opens the repository of the folder rel. It is nil when that has no commits of its own.
 func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, error) {
-	made := &MadeRepository{Path: layeredfs.QualifiedPath{RootID: r.view.rootID, Rel: rel}}
+	made := &MadeRepository{Path: layeredfs.QualifiedPath{RootID: r.view.rootID, Rel: rel}, project: r.view.allProjectObjects()}
 	gitDir, pointer, err := r.pointer(path.Join(rel, ".git"))
 	if err != nil {
 		return made, made.leaveOut(ctx, err)
@@ -461,13 +463,14 @@ func (m *Manager) BuildRepository(ctx context.Context, head string, refs map[str
 			built.close()
 		}
 	}()
-	var revisions, packed strings.Builder
+	var revisions strings.Builder
+	packed := map[string]string{}
 	for _, ref := range slices.Sorted(maps.Keys(refs)) {
 		if ref != "HEAD" {
 			if !isValidGitRefName(ref) {
 				return "", nil, fmt.Errorf("%w: ref %q", ErrCorruptObjectStore, ref)
 			}
-			fmt.Fprintf(&packed, "%s %s\n", refs[ref], ref)
+			packed[ref] = refs[ref] + " " + ref + "\n"
 		}
 		fmt.Fprintln(&revisions, refs[ref])
 	}
@@ -479,7 +482,7 @@ func (m *Manager) BuildRepository(ctx context.Context, head string, refs map[str
 	if head == "" {
 		headFile, tree = refs["HEAD"]+"\n", refs["HEAD"]
 	}
-	files := map[string]string{"HEAD": headFile, "packed-refs": "# pack-refs with: sorted \n" + packed.String()}
+	files := map[string]string{"HEAD": headFile, "packed-refs": string(packedRefsFile(packed))}
 	if worktree {
 		if tree != "" {
 			if err := built.run(ctx, []string{"read-tree", tree}, gitexec.Opts{}, io.Discard); err != nil {

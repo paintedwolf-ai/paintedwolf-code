@@ -2,12 +2,15 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/installbinding"
@@ -230,7 +233,7 @@ func resolveLaunchEntry(name, cwd string, environment []string) (string, error) 
 		}
 		found, err := lookExecutable(path)
 		if err != nil {
-			return "", err
+			return "", startRefusal(name, path, err)
 		}
 		if filepath.IsAbs(name) {
 			return found, nil
@@ -244,10 +247,32 @@ func resolveLaunchEntry(name, cwd string, environment []string) (string, error) 
 		}
 	}
 	selected, err := LookPathAt(name, path, cwd)
-	if err != nil {
-		return "", &confine.CommandNotFoundError{Name: name}
+	if err == nil {
+		return selected, nil
 	}
-	return selected, nil
+	if unusable := unusableInPath(name, path, cwd); unusable != "" {
+		return "", confine.ClassifyExecError(unusable, syscall.EACCES)
+	}
+	return "", &confine.CommandNotFoundError{Name: name}
+}
+
+// startRefusal gives a program that was looked up by path the reason the system
+// has for not starting it. Lookup failed with err, which can name none.
+func startRefusal(name, path string, err error) error {
+	var lookup *exec.Error
+	if !errors.As(err, &lookup) && !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	info, statErr := os.Stat(path)
+	var reason syscall.Errno
+	switch {
+	case errors.As(statErr, &reason):
+	case statErr == nil && info.IsDir():
+		reason = syscall.EISDIR
+	default:
+		reason = syscall.EACCES
+	}
+	return confine.ClassifyExecError(name, reason)
 }
 
 // StartPrepared starts the captured native invocation, registers its existing

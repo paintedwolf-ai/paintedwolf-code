@@ -40,6 +40,9 @@ type OccurrenceResolution struct {
 	Resolution      evidence.Resolution
 	// ObservedURL is the URL a web link matched in the ledger.
 	ObservedURL string
+	// ArtifactID is the canonical presentable artifact ID resolved by a
+	// KindArtifact directive or a joined call+artifact citation.
+	ArtifactID string
 }
 
 // Rejected reports whether this occurrence fails supplied-reference validation.
@@ -88,7 +91,7 @@ func ResolveDraftCitations(
 		result := OccurrenceResolution{OccurrenceIndex: occurrence.Index, Kind: occurrence.Kind, Outcome: DirectiveParsed}
 		switch occurrence.Kind {
 		case citationmd.KindCitation, citationmd.KindWorkspaceLink:
-			result = resolveDraftCitation(roots, occurrence, ev.Ledger, handleCode, unverifiableCode)
+			result = resolveDraftCitation(roots, occurrence, ev.Ledger, presentable, handleCode, unverifiableCode)
 			// The ledger moved since the parse: this is code again, not a defect.
 			if occurrence.InlineCode && result.Rejected() {
 				result = OccurrenceResolution{OccurrenceIndex: occurrence.Index, Kind: occurrence.Kind, Outcome: DirectiveParsed}
@@ -103,13 +106,11 @@ func ResolveDraftCitations(
 		case citationmd.KindArtifact:
 			result.Outcome, result.Code = ArtifactNotPresentable, handleCode
 			result.Offender = occurrence.Artifact
-			for _, id := range presentable {
-				if strings.EqualFold(strings.TrimSpace(id), occurrence.Artifact) {
-					result.Outcome, result.Code, result.Offender = ArtifactPresentable, "", ""
-					if handle := observedArtifactHandle(occurrence.Artifact, ev.Ledger); handle != "" {
-						result.Resolution = evidence.Resolution{Handle: handle, Verdict: evidence.VerdictTraced}
-					}
-					break
+			if canonical := canonicalPresentableID(occurrence.Artifact, presentable); canonical != "" {
+				result.Outcome, result.Code, result.Offender = ArtifactPresentable, "", ""
+				result.ArtifactID = canonical
+				if handle := observedArtifactHandle(canonical, ev.Ledger); handle != "" {
+					result.Resolution = evidence.Resolution{Handle: handle, Verdict: evidence.VerdictTraced}
 				}
 			}
 		case citationmd.KindRepair, citationmd.KindReaderAddress:
@@ -155,8 +156,11 @@ func observedWebURL(link citationmd.Link, ev evidence.Ledger) string {
 	return ""
 }
 
-func resolveDraftCitation(roots evidence.CitationRoots, occurrence DraftOccurrence, ev evidence.Ledger, handleCode, unverifiableCode string) OccurrenceResolution {
+func resolveDraftCitation(roots evidence.CitationRoots, occurrence DraftOccurrence, ev evidence.Ledger, presentable []string, handleCode, unverifiableCode string) OccurrenceResolution {
 	c := occurrence.Citation
+	if c != nil && c.ArtifactRef {
+		return resolveJoinedArtifactCitation(occurrence, ev, presentable, handleCode, unverifiableCode)
+	}
 	finding := WorkerFindingInput{Evidence: c.Handle, Path: c.Path, Line: c.Line, EndLine: c.EndLine, Excerpt: c.Excerpt}
 	result := OccurrenceResolution{OccurrenceIndex: occurrence.Index, Kind: occurrence.Kind}
 	classify := classifyDraftFinding
@@ -164,6 +168,143 @@ func resolveDraftCitation(roots evidence.CitationRoots, occurrence DraftOccurren
 		classify = classifyDraftExactPath
 	}
 	return draftCitationResolution(result, classify(roots, finding, ev), occurrence.Token, handleCode, unverifiableCode)
+}
+
+type artifactMatchKind int
+
+const (
+	artifactMatchNone artifactMatchKind = iota
+	artifactMatchExact
+	artifactMatchUniquePrefix
+	artifactMatchAmbiguous
+)
+
+func resolveJoinedArtifactCitation(
+	occurrence DraftOccurrence,
+	ev evidence.Ledger,
+	presentable []string,
+	handleCode, unverifiableCode string,
+) OccurrenceResolution {
+	c := occurrence.Citation
+	result := OccurrenceResolution{
+		OccurrenceIndex: occurrence.Index,
+		Kind:            occurrence.Kind,
+		Offender:        occurrence.Token,
+	}
+	rec, ok := evidence.ResolveHandle(ev, c.Handle)
+	if !ok || rec.IsGate() {
+		result.Outcome, result.Code = CitationNotObserved, handleCode
+		return result
+	}
+	products := callArtifactIDs(ev, rec)
+	if len(products) == 0 {
+		result.Outcome, result.Code = CitationNotObserved, handleCode
+		return result
+	}
+	matched, kind := matchCallArtifact(c.Artifact, products, presentable)
+	switch kind {
+	case artifactMatchExact, artifactMatchUniquePrefix:
+		result.Outcome = CitationGrounded
+		result.Offender = ""
+		result.Resolution = evidence.Resolution{Handle: rec.Handle, Verdict: evidence.VerdictTraced}
+		if canonical := canonicalPresentableID(matched, presentable); canonical != "" {
+			result.ArtifactID = canonical
+		}
+		return result
+	case artifactMatchAmbiguous:
+		result.Outcome, result.Code = CitationUnverifiable, unverifiableCode
+		return result
+	default:
+		result.Outcome, result.Code = CitationNotObserved, handleCode
+		return result
+	}
+}
+
+// callArtifactIDs returns the distinct non-empty artifact IDs recorded on rec
+// or on any non-gate record whose Origin.Handle names rec.Handle.
+func callArtifactIDs(ev evidence.Ledger, rec evidence.Record) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		key := strings.ToLower(id)
+		if id != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, id)
+		}
+	}
+	add(rec.ArtifactID)
+	for _, handle := range evidence.HandlesSorted(ev) {
+		other, ok := ev.Handles[handle]
+		if !ok || other.IsGate() {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(other.Origin.Handle), rec.Handle) {
+			add(other.ArtifactID)
+		}
+	}
+	return out
+}
+
+func matchCallArtifact(wanted string, products, presentable []string) (string, artifactMatchKind) {
+	wanted = strings.TrimSpace(wanted)
+	if wanted == "" {
+		if len(products) == 1 {
+			return products[0], artifactMatchExact
+		}
+		return "", artifactMatchAmbiguous
+	}
+	for _, prod := range products {
+		if strings.EqualFold(prod, wanted) {
+			return prod, artifactMatchExact
+		}
+	}
+	lowerWanted := strings.ToLower(wanted)
+	var matches []string
+	for _, prod := range products {
+		if strings.HasPrefix(strings.ToLower(prod), lowerWanted) {
+			matches = append(matches, prod)
+		}
+	}
+	if len(matches) == 0 {
+		return "", artifactMatchNone
+	}
+	if len(matches) > 1 {
+		return "", artifactMatchAmbiguous
+	}
+	matched := matches[0]
+	// When the matched product is a presentable picture, a shortened id counts
+	// only when exactly one presentable picture of the chat fits it.
+	if canonicalPresentableID(matched, presentable) != "" && countPresentablePrefixMatches(lowerWanted, presentable) != 1 {
+		return "", artifactMatchAmbiguous
+	}
+	return matched, artifactMatchUniquePrefix
+}
+
+func canonicalPresentableID(id string, presentable []string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	for _, p := range presentable {
+		if trimmed := strings.TrimSpace(p); strings.EqualFold(trimmed, id) {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func countPresentablePrefixMatches(lowerPrefix string, presentable []string) int {
+	seen := map[string]bool{}
+	count := 0
+	for _, p := range presentable {
+		key := strings.ToLower(strings.TrimSpace(p))
+		if key != "" && !seen[key] && strings.HasPrefix(key, lowerPrefix) {
+			seen[key] = true
+			count++
+		}
+	}
+	return count
 }
 
 // draftCitationResolution maps a citation class to the draft outcome. Only the

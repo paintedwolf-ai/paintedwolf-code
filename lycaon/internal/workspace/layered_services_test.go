@@ -126,7 +126,7 @@ func TestDestroyReportsLostWritesWhileCompletingRelease(t *testing.T) {
 	_, err = coord.LoadWorkerJournal(binding.ID)
 	testutil.FailErr(t, "load live worker journal", err)
 	references := 0
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	binding.ReleaseReference = func(_ workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
 			return false, errors.New("missing proof for the worker's backing storage")
 		}
@@ -224,7 +224,7 @@ func TestDestroyRetainsWriteLossWhenForgetReleasedViewFails(t *testing.T) {
 		t.Fatal("worker did not acquire a mounted view")
 	}
 	references := 0
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	binding.ReleaseReference = func(_ workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil || proof.BackingDir() != binding.View.BackingDir {
 			return false, errors.New("missing proof for the worker's backing storage")
 		}
