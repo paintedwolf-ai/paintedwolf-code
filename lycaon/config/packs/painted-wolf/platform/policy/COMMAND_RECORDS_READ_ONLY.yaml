@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_RECORDS_READ_ONLY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: These host records are read-only here
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to change {% if paintedwolf.records_write_target %}{{ paintedwolf.records_write_target }} in {% endif %}host records and did not run.

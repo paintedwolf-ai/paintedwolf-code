@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write
+x-paintedwolf-decided-by: outside
 message: searched text not found in file
 what: 'Nothing was written: no line {% if paintedwolf.searched_part %}that the edit selects in{% else %}of{% endif %} {{ paintedwolf.path }} ({{ paintedwolf.total_lines }} lines) matches the searched text.'
 cause: >-

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "IMAGE_IS_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_image
+x-paintedwolf-decided-by: outside
 message: view_image path is a directory
 what: '{{ tool }} cannot view {{ paintedwolf.path }} because it is a directory.'
 cause: The path names a directory, not an image file.

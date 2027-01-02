@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_PATH_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: git path denied for {{ tool }}
 what: '{{ tool }} refused path {{ paintedwolf.path }} outside the allowed git scope.'
 cause: Git tools only operate on paths inside the attached folders.

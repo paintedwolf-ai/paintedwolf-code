@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_TRANSITION_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'Phase `{{ paintedwolf.phase }}` has no exit with this `transition_id`.'
 what: 'Phase `{{ paintedwolf.phase }}` has no exit with this `transition_id`.'
 cause: 'The value is not one of the exits that the phase declares.'

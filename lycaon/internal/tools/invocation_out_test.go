@@ -98,7 +98,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
-	out.Command = tools.CommandOutcome{Started: true}
+	out.Command = tools.CommandOutcome{Started: true, ChangedNothing: true}
 	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
@@ -169,6 +169,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 					}
 				case advisoryFact:
 				}
+			}
+			if scope == tools.MergeProgram && (!parent.Command.Started || !parent.Command.ChangedNothing) {
+				t.Errorf("command outcome %+v lost fields across MergeProgram", parent.Command)
 			}
 			if lost := emptyFields(parent.RecordDeliveries); len(lost) != 0 {
 				t.Errorf("record deliveries %v did not cross", lost)

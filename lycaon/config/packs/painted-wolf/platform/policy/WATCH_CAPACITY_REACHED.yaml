@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "WATCH_CAPACITY_REACHED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: outside
 message: Too many proposed watches are open
 what: The `standing_watches` row was refused, because this chat already has the most proposals that can wait for the person. Nothing in this transaction was saved.
 cause: The person has not decided on the earlier proposals.

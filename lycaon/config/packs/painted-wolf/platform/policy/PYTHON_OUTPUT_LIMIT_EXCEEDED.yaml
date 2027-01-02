@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PYTHON_OUTPUT_LIMIT_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:python_runtime_stop
+x-paintedwolf-decided-by: outside
 message: Python reached its output limit
 what: The Python execution stopped at its output limit.
 fix: Reduce printed output or emit a compact summary.

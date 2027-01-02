@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "CWD_OUT_OF_SCOPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: '`{{ tool }}` cwd outside project scope'
 what: The requested working directory {{ paintedwolf.cwd }} is outside this invocation's permitted directory scope.
 cause: The working directory must resolve within the permitted directory scope.

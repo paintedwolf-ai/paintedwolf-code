@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SURVEY_PATH_ESCAPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:survey
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [peer_shared]
 message: path is outside the attached folders
 what: '{{ tool }} did not open {{ paintedwolf.path }}.'

@@ -261,6 +261,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.Merge(child.Facts)
 		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.Command.Started = o.Command.Started || child.Command.Started
+		o.Command.ChangedNothing = child.Command.ChangedNothing
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
 	}
@@ -306,6 +307,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 type CommandOutcome struct {
 	// Started records whether any operation started.
 	Started bool
+	// ChangedNothing is set when the program ended and every step is recorded as
+	// without effect. Unset means that something may have changed.
+	ChangedNothing bool
 	// Signaled lists the programs that kill and pkill signaled, in order.
 	Signaled []SignaledProgram
 	// EndedJobs lists the jobs whose end a wait of the program took, in order.

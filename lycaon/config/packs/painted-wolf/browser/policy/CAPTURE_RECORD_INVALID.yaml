@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_RECORD_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: Timeline recording options are invalid
 what: '{{ tool }} received recording options it cannot use{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
 cause: record takes up to {% if paintedwolf.max %}{{ paintedwolf.max }}{% else %}8{% endif %} non-empty watch selectors and a tail_ms from 0 to 5000, and on capture_page it applies only with capture timeline.

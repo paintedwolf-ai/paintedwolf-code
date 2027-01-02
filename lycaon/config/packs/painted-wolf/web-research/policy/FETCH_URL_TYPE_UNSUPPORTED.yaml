@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FETCH_URL_TYPE_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
+x-paintedwolf-decided-by: outside
 message: fetch_url cannot read this source
 what: 'fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The source is neither readable text nor a supported document or image.{% endif %}'

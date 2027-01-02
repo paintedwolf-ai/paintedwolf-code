@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "RECORD_TURN_END_REPEATED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: Two rows that each end the work of this call
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} after the same call had put one into {{ paintedwolf.database_other_relation }}. Neither row was kept.

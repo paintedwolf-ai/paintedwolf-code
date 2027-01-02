@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_EDIT_RESULT_COUNT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: the program produced several documents from one
 what: The program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written.
 cause: The program emits several values, for example by iterating with `.[]` or using `,` at the top level.

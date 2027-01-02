@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_LANE_WORKSPACE_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}This worker{% endif %} cannot continue{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}.'
 what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}.'
 cause: '{% if paintedwolf.root_status %}The folders of the earlier work could not be confirmed.{% else %}{% if paintedwolf.path %}The pending work was started in folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %} (`{{ paintedwolf.path }}`), which this chat does not use now.{% else %}The pending work was started before that folder was attached.{% endif %}{% endif %}'

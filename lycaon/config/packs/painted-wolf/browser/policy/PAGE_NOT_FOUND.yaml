@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PAGE_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_page_session
+x-paintedwolf-decided-by: host
 message: page id is not a live held page in this session
 what: 'No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened).{% if paintedwolf.none_open %} No page is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}'
 cause: Page handles are session-scoped and reaped on idle timeout, page_close, or session end.

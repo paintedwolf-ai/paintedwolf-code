@@ -8,6 +8,7 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:extract_archive
+x-paintedwolf-decided-by: host
 message: archive entry leaves the destination
 what: archive entry {{ paintedwolf.entry }} resolves outside the destination directory.
 cause: Zip-slip paths (.. segments or absolute names) are rejected before write.

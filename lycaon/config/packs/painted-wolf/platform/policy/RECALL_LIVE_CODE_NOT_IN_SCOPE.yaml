@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "RECALL_LIVE_CODE_NOT_IN_SCOPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: A search of the records does not read the files as they are now.
 what: A search of the records does not read the files as they are now. The statement did not run.
 cause: The query asked for kind:code or kind:file.

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_EXPIRY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: Watch expiry is outside the allowed window
 what: '{{ paintedwolf.rejection_reason }}'
 cause: A watch ends by itself at a time between 1 minute and 30 days after it starts.

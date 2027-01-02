@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.database_file_not_found %}No database file at that path{% else %}Session database name unknown{% endif %}'
 what: >-
   {% if paintedwolf.database_file_not_found %}There is no file at {% if paintedwolf.path %}`{{ paintedwolf.path }}`{% else %}that path{% endif %}, and no session database has that name.{% else %}No session database in this view has that name.{% endif %}

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "git_restore" && paintedwolf.rejection_code == "G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: Restore of a path refused
 what: The restore of {{ paintedwolf.path }} was refused.
 cause: The path is outside restore scope or not a tracked file the host allows.

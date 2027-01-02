@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PAGE_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_page_session
+x-paintedwolf-decided-by: outside
 message: page id exists but the CDP page is no longer running
 what: Page {{ paintedwolf.id }} was closed or the browser target ended.
 cause: The registry entry no longer has a usable browser page.

@@ -8,6 +8,7 @@ when: paintedwolf.progress_gated_tool && paintedwolf.progress_missing && !painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-prerequisite-record: plan
 message: The plan needs an open item first
 what: '**`{{ tool }}`** did not run: the plan has no open item for the current request.'

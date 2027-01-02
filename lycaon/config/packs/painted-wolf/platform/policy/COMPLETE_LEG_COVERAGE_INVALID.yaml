@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMPLETE_LEG_COVERAGE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The delivery requires the assigned coverage assessment
 what: The coverage assessment is missing, incomplete, or stale.
 cause: "{{ paintedwolf.detail }}"

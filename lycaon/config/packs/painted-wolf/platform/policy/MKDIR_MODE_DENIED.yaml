@@ -8,6 +8,7 @@ when: paintedwolf.operation == "mkdir" && paintedwolf.rejection_code == "MKDIR_M
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mkdir
+x-paintedwolf-decided-by: host
 message: mkdir:mkdir mode not in allowlist
 what: mkdir rejected mode {{ paintedwolf.mode }}.
 cause: The mode must be a complete three- or four-digit octal permission value from the current allowlist, without special bits.

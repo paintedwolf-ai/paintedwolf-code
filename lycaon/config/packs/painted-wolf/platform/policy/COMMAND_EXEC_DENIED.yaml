@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_EXEC_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: The kernel refused the resolved executable
 what: '{% if paintedwolf.path %}Executable `{{ paintedwolf.path }}` could not be started.{% else %}The executable could not be started.{% endif %}'
 cause: The launch was refused. This observation does not distinguish file permissions, operating-system policy or confinement.

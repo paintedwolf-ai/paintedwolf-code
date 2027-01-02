@@ -11,6 +11,7 @@ x-paintedwolf-audience:
   - explore_readonly
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_summary
+x-paintedwolf-decided-by: host
 message: The work was reported complete before any project file was read
 what: You reported the work complete, but no call of yours read the project successfully.
 cause: A worker that explores the project reads at least one file before it reports `complete`.
