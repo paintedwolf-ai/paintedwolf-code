@@ -216,7 +216,7 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 		return fmt.Errorf("path contains NUL byte")
 	}
 	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
-		return newOutsideReadScope(relPath, profileID, nil)
+		return newRecoveryReadScope(relPath, profileID)
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {

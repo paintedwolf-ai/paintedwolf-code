@@ -13,6 +13,13 @@ import (
 
 // readOnlyProfiles pairs a bundled profile holding the remedy with a pack
 // profile that does not.
+func readOnlySchemas() *toolschema.Config {
+	return &toolschema.Config{Tools: map[string]toolschema.Entry{
+		"command":         {Description: "run command"},
+		"restore_version": {Description: "restore file version"},
+	}}
+}
+
 func readOnlyProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
 		{ID: "explore_readonly", Tools: map[string]bool{"command": true, "restore_version": true}},
@@ -39,7 +46,7 @@ func surfaces() toolvocab.Surfaces {
 // a defect: a narrow profile is what the unit kind is for.
 func TestARemedyUnreachableFromAnotherAuthorsProfileIsANote(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(
-		&toolschema.Config{}, readOnlyProfiles(),
+		readOnlySchemas(), readOnlyProfiles(),
 		toolvocab.Provenance{
 			ToolProfile: func(id string) string {
 				if id == "acme_narrow" {
@@ -109,11 +116,11 @@ func TestCredentialAssignmentAudienceFollowsInvokingTool(t *testing.T) {
 }
 
 func TestRecoveryReachabilityIncludesCallExamples(t *testing.T) {
-	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
+	catalog, err := toolvocab.NewCatalog(readOnlySchemas(), readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "create catalog", err)
 	for _, remedy := range []string{"Call `restore_version`.", "Call `restore_version(pattern=\"needle\")`.", "Use `restore_version (pattern=…)` then inspect the result."} {
 		rules := oar.NewRuleSet([]*oar.Rule{{ID: "RECOVERY", Anchor: oar.AnchorToolRejected,
-			Selector: oar.Selector{"tools": {"recall"}}, Copy: oar.Copy{Fix: remedy}}})
+			Selector: oar.Selector{"tools": {"command"}}, Copy: oar.Copy{Fix: remedy}}})
 		if _, err := toolvocab.CheckRules(catalog, surfaces(), rules); err == nil || !strings.Contains(err.Error(), "acme_narrow") {
 			t.Errorf("unreachable call %q was not rejected: %v", remedy, err)
 		}
