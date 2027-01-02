@@ -77,7 +77,6 @@ func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 			cmdArgs := map[string]any{"command": fmt.Sprintf(`sqlite3 "$db/%s" %q`, tcCase.dbName, tcCase.sql)}
 			var cmdStop *toolrejection.ToolReject
 			_, cmdRunErr := f.Invoke(t, ctx, "command", cmdArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				tc.Identity.Agent = "records-parity"
 				tc.Identity.ToolCallID = "call-cmd-" + tcCase.name
 				tc.Host.Databases = frame
 				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { cmdStop = stop }

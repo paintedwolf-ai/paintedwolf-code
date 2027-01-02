@@ -85,6 +85,7 @@ func TestDatabaseEffectsConfirmedOnlyCountsDirectRecordCommits(t *testing.T) {
 	})
 
 	t.Run("records-only", func(t *testing.T) {
+		recSvc := newRealPortablePythonService(t)
 		bench := recordcommitstest.New(t)
 		rootDir := t.TempDir()
 		publicDir := filepath.Join(t.TempDir(), "db")
@@ -133,7 +134,7 @@ con.close()
 				},
 			},
 		}
-		resp, err := svc.ExecuteTool(t.Context(), req)
+		resp, err := recSvc.ExecuteTool(t.Context(), req)
 		testutil.FailErr(t, "run records-only", err)
 		if resp.ExitCode != 0 || !resp.CleanCompletion {
 			t.Fatalf("records-only failed: exit=%d clean=%v stderr=%q", resp.ExitCode, resp.CleanCompletion, resp.Stderr)
