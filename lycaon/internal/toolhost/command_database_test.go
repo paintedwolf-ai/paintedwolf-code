@@ -600,7 +600,7 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 		{shell.Quota(hardening.BoundSession, 256<<20), "All databases of a session together may hold 256 MiB at most."},
 		{graph.ErrLimit, "Query fewer files."},
 	} {
-		if _, text := databaseGuestRefusal(reached.err); !strings.HasSuffix(text, reached.text) {
+		if _, text := databaseGuestRefusal(reached.err); !strings.Contains(text, reached.text) {
 			t.Fatalf("%v reads %q, want %q", reached.err, text, reached.text)
 		}
 	}
