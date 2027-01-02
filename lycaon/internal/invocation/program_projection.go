@@ -28,6 +28,8 @@ type ProgramProjection struct {
 	OmittedNonzero      int
 	CompletedEffects    int
 	UncertainEffects    int
+	// Unsettled executions have not recorded their effect yet.
+	Unsettled           int
 	ExecutedChildren    int
 	StartedChildren     int
 	HasAdmittedActivity bool
@@ -39,6 +41,12 @@ type ProgramProjection struct {
 	DetailReference           string
 	FreshInvocationReference  string
 	FreshInvocationLimitation string
+}
+
+// ChangedNothing reports whether the program ended and no execution had, or may
+// have had, an effect.
+func (p ProgramProjection) ChangedNothing() bool {
+	return p.Program.State == api.CommandProgramStateCompleted && p.Unsettled == 0 && p.CompletedEffects == 0 && p.UncertainEffects == 0
 }
 
 // ExecutionProjection keeps the real dynamic identity beside its static span.
@@ -93,8 +101,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if err := tx.QueryRowContext(ctx, `SELECT r.tool_call_id,r.tool_name,r.session_id,p.source_unit_id FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE p.id=? AND r.session_id=?`, programID, sessionID).Scan(&out.ParentToolCallID, &out.ParentTool, &out.ParentSessionID, &out.RootSourceUnitID); err != nil {
 		return out, err
 	}
-	var unsettled int
-	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.HasAdmittedActivity)
+	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &out.Unsettled, &out.NativeGaps, &out.HasAdmittedActivity)
 	if err != nil {
 		return out, err
 	}
@@ -143,7 +150,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	switch {
 	case out.StartedChildren > 0:
 		out.FreshInvocationLimitation = "reached_execution_requires_specific_remaining_action"
-	case unsettled > 0 || out.UncertainEffects > 0 || out.CompletedEffects > 0:
+	case out.Unsettled > 0 || out.UncertainEffects > 0 || out.CompletedEffects > 0:
 		out.FreshInvocationLimitation = "outcome_requires_owner_reconciliation"
 	case !exact:
 		out.FreshInvocationLimitation = "exact_source_not_retained"

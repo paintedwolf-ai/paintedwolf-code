@@ -30,6 +30,7 @@ type DoomLoopGuard interface {
 	FruitlessSearchRun(sessionID, tool string, args map[string]any) int
 	SetPageTargetResolver(func(sessionID, pageID string) string)
 	SetReviewIntentResolver(func(context.Context, string) (string, error))
+	SetOutsideStateResolver(func(context.Context, string) (string, error))
 	SetProgressPrerequisiteResolver(func(context.Context, string) (progress.PrerequisiteState, error))
 }
 

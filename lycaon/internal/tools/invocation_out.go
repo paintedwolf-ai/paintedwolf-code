@@ -253,6 +253,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 type CommandOutcome struct {
 	// Started records whether any operation started.
 	Started bool
+	// ChangedNothing is set when the program ended and every step is recorded as
+	// without effect. Unset means that something may have changed.
+	ChangedNothing bool
 	// Signaled lists the programs that kill and pkill signaled, in order.
 	Signaled []SignaledProgram
 }
