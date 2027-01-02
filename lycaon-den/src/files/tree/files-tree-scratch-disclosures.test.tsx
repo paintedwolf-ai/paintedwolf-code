@@ -90,6 +90,9 @@ function createStatefulScratchHost(args: {
       const { rows, sections } = args.buildTree(intent.disclosures ?? []);
       const start = query.offset ?? 0;
       const end = Math.min(rows.length, start + (query.limit ?? 200));
+      const target = query.anchor
+        ? Math.max(0, rows.findIndex(row => addressKey(row.address) === addressKey(query.anchor!)))
+        : undefined;
       const frame: SourceTreeFrame = {
         kind: "tree",
         view_id: id,
@@ -99,6 +102,7 @@ function createStatefulScratchHost(args: {
         extent: view.extent,
         span: { start, end },
         anchor: rows[start]?.address ?? { root_id: "r1", path: "." },
+        ...(target !== undefined ? { target } : {}),
         rows: rows.slice(start, end),
         ancestors: [],
       };
