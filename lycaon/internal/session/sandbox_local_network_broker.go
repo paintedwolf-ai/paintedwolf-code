@@ -141,9 +141,6 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	if err != nil {
 		return out, err
 	}
-	if b.connectPortBlocked(ctx, invokingSessionID, ports) {
-		return tools.LoopbackConnectResult{Denied: true}, nil
-	}
 	if ok, covered := b.listenAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}

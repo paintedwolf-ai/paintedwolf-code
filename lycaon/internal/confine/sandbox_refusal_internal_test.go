@@ -565,7 +565,7 @@ func TestListenReportsReachTheirAction(t *testing.T) {
 func TestNoQuestionWhoseYesCannotHelp(t *testing.T) {
 	project := t.TempDir()
 	viewDenied := filepath.Join(t.TempDir(), "view-backing")
-	rules, err := buildFilesystemRules(Confinement{
+	rules, err := filesystemRules(Confinement{
 		Roots: []string{project},
 		View: ViewBoundary{
 			DeniedPaths:         []string{viewDenied},
