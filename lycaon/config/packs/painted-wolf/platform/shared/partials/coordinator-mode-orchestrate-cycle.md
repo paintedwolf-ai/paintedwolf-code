@@ -3,8 +3,9 @@
 | Situation | End the turn with |
 |-----------|---------------|
 | Settled request | Final answer |
-| Workers are in flight; no independent dispatch, decision, or integration is ready | {% include "partials/act-wait-workers.md" %} ends when a result waits for you, a worker needs you, or none has work left |
+{% if token_await_host_condition %}| Workers are in flight; no independent dispatch, decision, or integration is ready | {% include "partials/act-wait-workers.md" %} ends when a result waits for you, a worker needs you, or none has work left |
 | Workers you will only act on as a set | {% include "partials/act-wait-workers.md" with wait_all=true %} ends when all are done, or one is blocked |
+{% endif %}
 | Host wake | Act on open work, then wait again if workers still run |
 | Workers run and you have nothing to add | A wait, not text (`Code: COORDINATOR_HOST_TURN_REQUIRES_WAIT`) |
 

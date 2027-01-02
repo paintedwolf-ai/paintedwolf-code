@@ -299,6 +299,12 @@ func ProgramCallWithOperands(words []string, operands []int) (Call, bool) {
 	return call, true
 }
 
+// RecordsOperand is the command word for the session records database, or empty
+// when the turn has no session records address.
+func (r Request) RecordsOperand() string {
+	return r.recordsDatabase
+}
+
 // RecordsDatabase is the command word under which this request can query the
 // relation now, or empty when it cannot.
 func (r Request) RecordsDatabase(relation recordrelations.Name) string {

@@ -96,7 +96,11 @@ func runSecretRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, c
 			return nil
 		}
 		faultsOf[i] = make([]error, len(refusals))
+		runsPrograms := cell.Reach.Program("[")
 		for r, refusal := range refusals {
+			if refusal.data["secret_in_sql"] != true && !runsPrograms {
+				continue
+			}
 			faultsOf[i][r] = deliverSecretRefusal(ctx, s, h, cell, refusal, part)
 		}
 		return nil

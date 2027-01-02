@@ -4,7 +4,7 @@ Record the verdict as a row:
 sqlite3 {{ coordination_records }} <<'SQL'
 INSERT INTO verdicts(verdict, cited_evidence) VALUES (
   json_object('verdict', 'VALUE'),
-  json_array(json_object('path', 'PATH', 'line', LINE)));
+  json_array(json_object('path', 'PATH', 'line', <line>)));
 SQL
 ```
 

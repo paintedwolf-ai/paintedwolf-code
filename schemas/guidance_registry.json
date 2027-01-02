@@ -2694,7 +2694,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in `\"$db/\u003cfolder\u003e.db\"`."
+      "summary": "## Scan evidence\nRead the findings of these scans by `scan_id` from `scan_findings` in the folder's database."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",

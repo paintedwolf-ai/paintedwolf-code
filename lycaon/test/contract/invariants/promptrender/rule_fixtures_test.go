@@ -117,9 +117,12 @@ func TestPromptInputs(t *testing.T) {
 		{"phase-exits-are-callable-on-their-surface", workflow, "demo@1.0.0", 1,
 			manifest + "implement_routing\n", manifest + "orchestrate_plan\n", map[string]string{
 				"lycaon/internal/workflow/definition/manifest.go": "package definition\nfunc ResolveSurfaceBinding(){}\n",
+				surfaces: "implement_routing:\n  floor: [web_search]\norchestrate_plan:\n  floor: [command]\n",
 			}},
 		{"coordinator-modes-have-shipped-templates", surfaces, "implement_routing", 2,
 			"implement_routing:\n  mode_ref: retired\n", "implement_routing:\n  mode_ref: implement-routing\n", nil},
+		{"packs-name-no-literal-database-namespace", kick, "config/packs/painted-wolf/platform/guidance/coordinator-roots-changed.md", 2,
+			"Read\n`sqlite3 \"$db/records.db\" 'SELECT 1'`\n", "Read\n`sqlite3 {{ session_records }} 'SELECT 1'`\n", nil},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()

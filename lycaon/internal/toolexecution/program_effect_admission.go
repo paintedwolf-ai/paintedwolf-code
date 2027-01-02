@@ -394,6 +394,15 @@ func (e *Metadata) ProgramTable(ctx context.Context, filter platform.ToolFilter)
 	if err != nil {
 		return nil, err
 	}
+	if records.reach.CommandScope == recordrelations.CommandScopeRecords {
+		for name := range reachable {
+			if _, ok := recordrelations.LookupRecordsCommandForm(name); !ok {
+				reachable[name] = false
+				delete(modes, name)
+			}
+		}
+		redirectAllowed = false
+	}
 	return toolreach.NewProgramTable(reachable, modes).
 		WithRedirectPublication(redirectAllowed).
 		WithRecordsDatabase(filter.RecordsDatabase).

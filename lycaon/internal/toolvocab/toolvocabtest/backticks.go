@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 // BacktickKind classifies an inline backtick span in model-facing host prose.
@@ -217,6 +218,23 @@ func (v *BacktickVocab) populateToolsAndCommands(schemas *toolschema.Config) err
 			indexSchemaVocabulary(meta.ArgsSchema, v.schemaItems)
 		}
 	}
+	if entries, err := fs.ReadDir(config.Source(), "packs/painted-wolf/platform/tools/operation-schemas"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+				continue
+			}
+			raw, rErr := fs.ReadFile(config.Source(), "packs/painted-wolf/platform/tools/operation-schemas/"+entry.Name())
+			if rErr != nil {
+				continue
+			}
+			var doc struct {
+				Schema map[string]any `yaml:"schema"`
+			}
+			if yaml.Unmarshal(raw, &doc) == nil && doc.Schema != nil {
+				indexSchemaVocabulary(doc.Schema, v.schemaItems)
+			}
+		}
+	}
 	for kind := range evidence.ActiveBinding().KindShapeMap() {
 		v.evidenceKinds[kind] = true
 	}
@@ -343,8 +361,9 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		runstate.ReviewBlockedReason, string(api.WorkerSummaryStatusNeedsDecision),
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",
+		"omitted_groups", "more_facts",
 		"initialization_required", "off_menu", "review_work_id", "source_evidence",
-		"gates_satisfied", "fixed_versions",
+		"gates_satisfied", "fixed_versions", "multi_choice", "accepted_residual",
 		"evidence_passed:", "evidence_passed:*", "hitl_consulted:", "hitl_consulted:*", "resolved_by:user",
 		"invoked:false", "invoked:true", "status:rejected", "Cause:", "Fix:",
 	} {
@@ -473,6 +492,12 @@ func (v *BacktickVocab) classifyToolOrCall(s string) (BacktickKind, string, bool
 		if v.catalog.KnownName(callee) || v.operations[callee] || v.retiredTools[callee] || v.commands[callee] {
 			return BacktickToolOrOperation, "tool call example", true
 		}
+		if callee == "json_array" || callee == "json_object" {
+			return BacktickSchemaToken, "sqlite json function call", true
+		}
+		if _, known := v.tables[callee]; known {
+			return BacktickSchemaToken, "session database table-valued function", true
+		}
 		return BacktickUnclassified, fmt.Sprintf("unknown callable %q in call span", callee), true
 	}
 	return "", "", false
@@ -503,7 +528,7 @@ func (v *BacktickVocab) classifyCommand(s string) (BacktickKind, string, bool) {
 }
 
 func (v *BacktickVocab) classifySchema(s string) (BacktickKind, string, bool) {
-	norm := strings.TrimSuffix(normalizeSchemaPath(s), ":")
+	norm := strings.TrimSuffix(strings.TrimSuffix(normalizeSchemaPath(s), ":"), "[]")
 	if v.schemaItems[norm] {
 		return BacktickSchemaToken, "schema path or enum", true
 	}
@@ -542,8 +567,16 @@ func (v *BacktickVocab) classifySchema(s string) (BacktickKind, string, bool) {
 	return "", "", false
 }
 
+var (
+	sqlSelectFromRe = regexp.MustCompile(`(?i)\bFROM\s+([a-z][a-z0-9_]*)\b`)
+	sqlFuncCallRe   = regexp.MustCompile(`^([a-z][a-z0-9_]*)\(.*\)$`)
+	sqlClauseColRe  = regexp.MustCompile(`^(?:AND|OR|WHERE|ORDER BY)\s+([a-z][a-z0-9_]*)(?:\s*(?:=|<>|!=|<|>|<=|>=|IN|IS|LIKE|DESC|ASC).*)?$`)
+)
+
 // classifyTable places a table, a column, or table.column of the session
-// databases. A column the named table does not have stays unclassified.
+// databases, plus SQL queries, table-valued function calls, JSON helper calls,
+// and SQL column predicates over those declared tables. A column the named
+// table does not have stays unclassified.
 func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 	table, column, qualified := strings.Cut(s, ".")
 	if columns, known := v.tables[table]; known {
@@ -557,6 +590,39 @@ func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 	for _, columns := range v.tables {
 		if columns[s] {
 			return BacktickSchemaToken, "session database column", true
+		}
+	}
+	if s == "json_array" || s == "json_object" {
+		return BacktickSchemaToken, "sqlite json function", true
+	}
+	if m := sqlFuncCallRe.FindStringSubmatch(s); m != nil {
+		if m[1] == "json_array" || m[1] == "json_object" {
+			return BacktickSchemaToken, "sqlite json function call", true
+		}
+		if _, known := v.tables[m[1]]; known {
+			return BacktickSchemaToken, "session database table-valued function", true
+		}
+	}
+	if strings.HasPrefix(strings.ToUpper(strings.TrimLeft(s, "(")), "SELECT ") {
+		matches := sqlSelectFromRe.FindAllStringSubmatch(s, -1)
+		if len(matches) > 0 {
+			allKnown := true
+			for _, m := range matches {
+				if _, known := v.tables[m[1]]; !known {
+					allKnown = false
+					break
+				}
+			}
+			if allKnown {
+				return BacktickSchemaToken, "session database query", true
+			}
+		}
+	}
+	if m := sqlClauseColRe.FindStringSubmatch(s); m != nil {
+		for _, columns := range v.tables {
+			if columns[m[1]] {
+				return BacktickSchemaToken, "session database predicate", true
+			}
 		}
 	}
 	return "", "", false
@@ -601,7 +667,7 @@ func (v *BacktickVocab) matchesDeclaredCode(code string) bool {
 }
 
 func isExplicitSyntaxLiteral(s string) bool {
-	if s == `os.environ["NAME"]` {
+	if s == `os.environ["NAME"]` || s == "127.0.0.1:PORT" {
 		return true
 	}
 	if strings.HasPrefix(s, "{{paintedwolf-secret:") && strings.HasSuffix(s, "}}") {

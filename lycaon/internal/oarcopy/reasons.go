@@ -34,6 +34,10 @@ type ReasonWords struct {
 	Cause string `yaml:"cause"`
 	// Fix is empty when the reason has no known remedy.
 	Fix string `yaml:"fix,omitempty"`
+	// UserTerminal marks a fix that instructs the agent to tell the user to run
+	// a command in a terminal outside the app, rather than a command for the
+	// agent itself to execute.
+	UserTerminal bool `yaml:"user_terminal,omitempty"`
 }
 
 // UnmarshalYAML refuses a table that leaves a value without words, explains a

@@ -55,9 +55,9 @@ The coordinator gave you copies of these from its scratch folder. They are yours
 {% for name in handed_over %}- `$scratch/{{ name }}`
 {% endfor %}{% endif %}{% if attachments %}
 
-Parent attachments (metadata only — page with the named tool; `prompt-attachments/` paths are host data, not project paths):
-{% for a in attachments %}- **{{ a.filename }}** — {{ a.mime }}{% if a.size_bytes %}, {{ a.size_bytes }} bytes{% endif %}, path=`{{ a.path }}`
-  {{ a.hint }}
+Parent attachments (metadata only{% if command_runs_programs %} — page with the named tool{% endif %}; `prompt-attachments/` paths are host data, not project paths):
+{% for a in attachments %}- **{{ a.filename }}** — {{ a.mime }}{% if a.size_bytes %}, {{ a.size_bytes }} bytes{% endif %}, path=`{{ a.path }}`{% if command_runs_programs %}
+  {{ a.hint }}{% endif %}
 {% endfor %}{% endif %}{% if elisions %}
 
 Shortened for this block (the source is unchanged — read it directly for the rest):

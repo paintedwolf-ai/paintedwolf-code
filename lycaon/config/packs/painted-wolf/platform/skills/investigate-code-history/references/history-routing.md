@@ -17,7 +17,7 @@ Run the `SELECT` statements with `sqlite3 -readonly` on {{ folder_databases }}. 
 | Which release contains a commit? | `command`: `git describe --tags --always REV`; `git log` between the named tags |
 | Where did a branch point before a reset or rebase? | `command`: `git reflog -n 20 [REF]`; `git show` the earlier entry before restoring anything |
 | Which files or objects exist at a revision? | `command`: `git ls-tree -r --name-only REV`, `git cat-file -t`/`-p REV:PATH`; Read the current file before comparing |
-| Which code changes often, and what calls it? | {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %} with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
+| Which code changes often, and what calls it? | {% if folder_databases %}{{ folder_databases }}{% else %}The folder's database{% endif %} with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
 {% endif %}{% if can_read.source_changes %}| What changed in this session, whoever changed it? | `SELECT path, last_actor, change_count, unrecorded FROM source_files` |
 | What has this file changed since the session began? | `SELECT op, text FROM source_diff('<path>', 'baseline', 'head')` |
 | Who changed this file, and when? | `SELECT seq, timestamp, actor, detail, effect_kind, version_id FROM source_changes WHERE path = '<path>' ORDER BY seq DESC` |
