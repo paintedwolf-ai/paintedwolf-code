@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
