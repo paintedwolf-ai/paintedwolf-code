@@ -343,6 +343,12 @@ func storedCards(t *testing.T, s *commandProgramSession) string {
 	return said
 }
 
+// asksAsDestructive reports the forms that stock detection rules ask about under
+// the balanced posture, whatever folder they work in.
+func asksAsDestructive(form string) bool {
+	return strings.HasPrefix(form, "restore ") || strings.HasPrefix(form, "checkout ") || strings.Contains(form, " -delete")
+}
+
 // Every form does its work when no rule covers its files, so that what a rule
 // stops in the tests below is stopped by the rule.
 func TestPathCallsSucceedWithoutARule(t *testing.T) {
@@ -356,12 +362,7 @@ func TestPathCallsSucceedWithoutARule(t *testing.T) {
 			s, _, _, cards := call.run(t, host, template, coveredPlaces[0], "", approveCard)
 			// diff answers 1 for files that differ, check-ignore for one that is not ignored.
 			differs := strings.HasPrefix(call.covers, "diff") || strings.HasPrefix(call.covers, "tracked check-ignore ")
-			// Destructive git restore/checkout and find -delete match stock
-			// detection-pack rules under balanced posture even without a path rule.
-			destructiveAsk := call.covers == "git_restore" ||
-				strings.HasPrefix(call.covers, "tracked restore ") ||
-				strings.HasPrefix(call.covers, "tracked checkout ") ||
-				strings.Contains(call.covers, " -delete")
+			destructiveAsk := call.covers == "git_restore" || asksAsDestructive(strings.TrimPrefix(call.covers, "tracked "))
 			if out := s.outcome(t, "witness-1"); out.Refusal != nil || out.Status != 0 && !(differs && out.Status == 1) || (!destructiveAsk && cards != 0) {
 				t.Errorf("exit = %d, approvals = %d: %s", out.Status, cards, describePath(t, s, call.pathTemplate))
 			}

@@ -24,13 +24,18 @@ type pathRefusal struct {
 }
 
 func pathRefusals() []pathRefusal {
-	const outside, socket = "/outside/logs", "/var/run/service.sock"
+	const outside, socket, appFile = "/outside/logs", "/var/run/service.sock", "/state/approvals.yaml"
 	return []pathRefusal{
 		{code: policycode.SurveyPathEscape, state: "field", tools: []string{"view_image"}, data: map[string]any{"path": outside}},
 		{code: policycode.SurveyPathEscape, state: "command asks", tools: []string{"command"}, data: map[string]any{"path": outside, "address_in_command": true, "outside_read_asks": true}},
 		{code: policycode.SurveyPathEscape, state: "command cannot ask", tools: []string{"command"}, data: map[string]any{"path": outside, "address_in_command": true, "outside_read_asks": false}, worker: true},
 		{code: policycode.SurveyPathEscape, state: "app storage in a field", tools: []string{"view_image", "scan_pack"}, data: map[string]any{"path": ".paintedwolf/recovery", "app_storage": true}},
 		{code: policycode.SurveyPathEscape, state: "app storage", tools: []string{"command"}, data: map[string]any{"path": ".paintedwolf/recovery", "address_in_command": true, "app_storage": true}},
+		{code: policycode.SandboxControlPlaneDenied, state: "app file, exact read asks", tools: []string{"command"}, data: map[string]any{"path": appFile, "mode": "read", "exact_read_asks": true}},
+		{code: policycode.SandboxControlPlaneDenied, state: "app file, read closed", tools: []string{"command", "view_image"}, data: map[string]any{"path": appFile, "mode": "read", "exact_read_asks": false}},
+		{code: policycode.SandboxControlPlaneDenied, state: "app file, write", tools: []string{"command"}, data: map[string]any{"path": appFile, "mode": "write", "exact_read_asks": false}},
+		{code: policycode.SandboxControlPlaneDenied, state: "app file, read requested", tools: []string{"command"}, data: map[string]any{"path": appFile, "capability": "read_path"}},
+		{code: policycode.SandboxControlPlaneDenied, state: "app file, write requested", tools: []string{"command"}, data: map[string]any{"path": appFile, "capability": "write_root"}},
 		{code: policycode.SandboxSocketPathChanged, state: "socket replaced", tools: []string{"command"}, data: map[string]any{"path": socket}},
 		{code: policycode.SandboxSocketPathNotFound, state: "socket missing", tools: []string{"command"}, data: map[string]any{"path": socket}},
 	}
