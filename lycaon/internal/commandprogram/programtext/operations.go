@@ -23,7 +23,7 @@ type ResolvedNativeOperation struct {
 	Spec    toolcontract.CommandSpecification
 	// Review is the bound form's review record; its OperationID is the
 	// caller's to set to the stage identity, as the dispatcher does.
-	Review ArgvReview
+	Review commandprogram.ArgvReview
 	// Argv is the words the stage runs with, as far as the text decides them.
 	Argv []string
 	// Directory is where the text has the stage run: absolute, or relative to
