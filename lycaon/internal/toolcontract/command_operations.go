@@ -72,7 +72,7 @@ func RetiredCommandForms(name string) ([]string, bool) {
 			return slices.Clone(disposition.CommandForms), true
 		}
 	}
-	if name == "verify" && slices.Contains(catalog.RequiredCommands, name) {
+	if name == "verify" && slices.Contains(catalog.Language.RequiredCommands, name) {
 		return []string{"verify"}, true
 	}
 	return nil, false
