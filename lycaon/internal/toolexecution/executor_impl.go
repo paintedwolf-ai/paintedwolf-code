@@ -130,6 +130,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	}
 	var terminalStop *toolrejection.ToolReject
 	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
+	tc.Effects.RenderRefusal = func(renderCtx context.Context, rej *toolrejection.ToolReject) error {
+		if rej == nil {
+			return nil
+		}
+		return e.Rejections.settleReject(renderCtx, qualifiedName, profileID, canonicalArgs, rej)
+	}
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
 	tc.Effects.LeftOut.State(tc.Effects.Out)
 	if err == nil && terminalStop != nil {

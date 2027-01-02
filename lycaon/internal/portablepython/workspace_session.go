@@ -23,6 +23,7 @@ import (
 const maxWorkspaceConnections = 16
 
 type workspaceConnection struct {
+	root     string
 	reader   *shell.Reader
 	cursor   *workspaceCursor
 	cursorID string
@@ -71,6 +72,8 @@ type workspaceSession struct {
 	used            map[string]bool
 	discardedWrites int
 	unlisted        []shell.UnlistedValue
+	refusals        []DatabaseRefusal
+	confirmed       int
 	// records is the call that every connection writes records through.
 	records *shell.RecordRequests
 }
@@ -147,6 +150,7 @@ func (s *workspaceSession) closeConnection(id string) error {
 	}
 	delete(s.connections, id)
 	s.discardedWrites += conn.reader.UncommittedWrites()
+	s.confirmed += conn.reader.Result().Confirmed()
 	err := conn.reader.Close()
 	s.unlisted = append(s.unlisted, conn.reader.UnlistedValues()...)
 	s.settle(err)
@@ -212,21 +216,36 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		isError = true
 		s.usage.Refused++
 		var code, reason string
-		if s.access.Refusal != nil {
+		conn := s.connections[req.Connection]
+		if errors.Is(err, shell.ErrPartial) {
+			s.usage.Partial++
+			code, reason = "", "partial"
+		} else if s.access.RefusalDetail != nil {
+			var result shell.Result
+			rootName := s.access.name(req.Root)
+			if conn != nil {
+				result = conn.reader.Result()
+				rootName = conn.root
+			}
+			result.Status = 1
+			ref := s.access.RefusalDetail(s.ctx, rootName, result, err)
+			code, reason = ref.Code, ref.Text
+			if ref.Reject != nil {
+				s.refusals = append(s.refusals, ref)
+			}
+		} else if s.access.Refusal != nil {
 			code, reason = s.access.Refusal(err)
 		} else {
 			reason = string(shell.Kind(err))
 		}
-		if errors.Is(err, shell.ErrPartial) {
-			s.usage.Partial++
-			code, reason = "", "partial"
-		}
-		var limit *hardening.Limit
-		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
-			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
+		if s.access.RefusalDetail == nil {
+			var limit *hardening.Limit
+			if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) && limit.Bound == "" {
+				reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
+			}
 		}
 		reply = workspaceReply{Error: reason, Code: code, ErrorClass: errorClass(err)}
-		if conn := s.connections[req.Connection]; conn != nil {
+		if conn != nil {
 			inTx := conn.reader.InTransaction()
 			reply.InTransaction = &inTx
 		}
@@ -475,7 +494,7 @@ func (s *workspaceSession) connect(q workspaceRequestFrame) (workspaceReply, err
 		return out, err
 	}
 	id := workspaceID()
-	s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
+	s.connections[id] = &workspaceConnection{root: rootName, reader: r, unstaged: unstaged}
 	out.Connection = id
 	inTx := r.InTransaction()
 	out.InTransaction = &inTx

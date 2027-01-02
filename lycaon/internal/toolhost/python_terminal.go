@@ -38,8 +38,8 @@ func refusedPythonFileChange(resp *portablepython.ToolResponse, tool string) *to
 }
 
 // pythonTerminalRejectionForTurn answers for a program that did not end well,
-// with what it changed all the same. A refusal that the program saw as an
-// exception is not the cause of what it did next, except for a refused copy.
+// with what it changed all the same. A refused database statement or commit
+// stands in the tool result even when the program caught its exception.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) *toolrejection.ToolReject {
 	if resp == nil {
 		return nil
@@ -49,12 +49,21 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
 		reject.Data["program_effects_final"] = true
 	} else if reject = pythonRunRejection(resp, tc); reject == nil {
-		return nil
+		if len(resp.DatabaseRefusals) == 0 {
+			return nil
+		}
+		last := resp.DatabaseRefusals[len(resp.DatabaseRefusals)-1]
+		if last.Reject == nil {
+			return nil
+		}
+		reject = last.Reject.Clone()
+		reject.Data["program_effects_final"] = true
 	}
 	if reject.Code == policycode.PythonDatabaseProtected {
 		reject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
 	}
 	completed, uncertain := pythonEffects(resp)
+	reject.Data["tool"] = toolcontract.ToolPython
 	reject.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
 	reject.Data["program_executed_children"] = int64(1)
 	reject.Data["program_completed_effects"] = int64(completed)
@@ -66,7 +75,12 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 // requests that were answered, and its shared temporary folder.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = int(changes.saved()+changes.held()), int(changes.unresolved())
+	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseConfirmed, int(changes.unresolved())
+	for _, ref := range resp.DatabaseRefusals {
+		if ref.Uncertain {
+			uncertain++
+		}
+	}
 	// A settlement that discarded its changes ended before it made any.
 	if settlement := resp.Settlement; settlement != nil && settlement.PartialFailure != nil && len(settlement.Conflicts) == 0 && len(settlement.Discarded) == 0 && uncertain == 0 {
 		uncertain++

@@ -671,6 +671,9 @@ type InvocationLocal struct {
 type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
+	// RenderRefusal renders a structured refusal through the invocation's own
+	// policy plane and reject formatter, without inventing a second renderer.
+	RenderRefusal func(context.Context, *toolrejection.ToolReject) error
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error

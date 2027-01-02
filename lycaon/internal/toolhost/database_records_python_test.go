@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -209,8 +210,9 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			if cmdStop.Code != c.code || pyStop.Code != c.code {
 				t.Fatalf("codes differ: cmd=%q py=%q want=%q", cmdStop.Code, pyStop.Code, c.code)
 			}
-			if code, text := databaseGuestRefusal(c.err); code != c.code.String() || text != code {
-				t.Fatalf("guest exception = %q %q, want %q", code, text, c.code)
+			guestRef := databaseGuestRefusalDetail(f.boundary, f.tc, f.tc.Host.Databases)(ctx, recordrelations.RecordsName, shell.Result{Status: 1}, c.err)
+			if guestRef.Code != c.code.String() || !strings.Contains(guestRef.Text, "Code: "+c.code.String()) {
+				t.Fatalf("guest exception = %q %q, want rendered refusal for %q", guestRef.Code, guestRef.Text, c.code)
 			}
 			if !maps.EqualFunc(cmdStop.Data, pyStop.Data, equalFactValue) {
 				t.Fatalf("facts differ:\ncmd=%+v\npy=%+v", cmdStop.Data, pyStop.Data)
@@ -255,19 +257,34 @@ func equalFactValue(a, b any) bool {
 	return a == b
 }
 
-// TestPythonObservedRefusalsWithholdCausalTerminalStop verifies at the response
-// boundary that host-observed records refusals never synthesize a causal
-// terminal stop, while host-proven latched CopyRefused does.
-func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
+// TestPythonObservedRefusalsSurfaceInToolResult verifies at the response
+// boundary that a recorded database refusal stands in the tool result (even
+// when Python caught the exception), and that CopyRefused still takes priority.
+func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-obs"
 	tc.Identity.Agent = "records-parity"
 	tc.Host.Databases = frame
 
-	obsResp := &portablepython.ToolResponse{ExitCode: 1, Workspace: portablepython.WorkspaceUsage{Refused: 1}}
-	if tr := pythonTerminalRejectionForTurn(obsResp, tc, f.Boundary); tr != nil {
-		t.Fatalf("observed records refusal synthesized causal stop: %+v", tr)
+	noDetailResp := &portablepython.ToolResponse{ExitCode: 1, Workspace: portablepython.WorkspaceUsage{Refused: 1}}
+	if tr := pythonTerminalRejectionForTurn(noDetailResp, tc, f.Boundary); tr != nil {
+		t.Fatalf("refusal count without structured refusal synthesized stop: %+v", tr)
+	}
+
+	caughtResp := &portablepython.ToolResponse{
+		ExitCode: 0,
+		DatabaseRefusals: []portablepython.DatabaseRefusal{{
+			Code: policycode.WorkerEvidenceHandleUnknown.String(),
+			Reject: &toolrejection.ToolReject{
+				Code: policycode.WorkerEvidenceHandleUnknown,
+				Data: map[string]any{"offender_count": 1},
+			},
+		}},
+	}
+	caughtStop := pythonTerminalRejectionForTurn(caughtResp, tc, f.Boundary)
+	if caughtStop == nil || caughtStop.Code != policycode.WorkerEvidenceHandleUnknown {
+		t.Fatalf("caught database refusal stop = %+v, want WORKER_EVIDENCE_HANDLE_UNKNOWN", caughtStop)
 	}
 
 	copyResp := &portablepython.ToolResponse{
@@ -295,10 +312,10 @@ func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
 		t.Fatalf("write through read-only broker: %v", err)
 	}
 	for reason, failure := range map[shell.ErrorKind]error{shell.ReadOnly: err, shell.Interrupted: context.Canceled} {
-		code, cause := databaseGuestRefusal(failure)
-		want := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
-		if code != policycode.CommandDatabaseStopped.String() || want == "" || cause != want {
-			t.Fatalf("guest refusal for %s: code %q, cause %q, want %q", reason, code, cause, want)
+		code, rendered := databaseGuestRefusal(failure)
+		wantCause := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
+		if code != policycode.CommandDatabaseStopped.String() || wantCause == "" || !strings.Contains(rendered, wantCause) || !strings.Contains(rendered, "Code: "+code) {
+			t.Fatalf("guest refusal for %s: code %q, rendered %q, want cause %q", reason, code, rendered, wantCause)
 		}
 	}
 }
