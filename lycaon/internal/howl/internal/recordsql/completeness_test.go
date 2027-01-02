@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"testing"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
 )
 
 func TestCompletenessRulesAndCoverageTable(t *testing.T) {
