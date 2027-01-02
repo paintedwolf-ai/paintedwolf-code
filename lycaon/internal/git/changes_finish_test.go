@@ -202,6 +202,7 @@ var repositoryChanges = []repositoryChange{
 	operation("checkout", nil, OperationRequest{Kind: "checkout", Branch: "feature"}),
 	operation("checkout new branch", dirty, OperationRequest{Kind: "checkout", Branch: "topic", Create: true}),
 	operation("checkout detached", nil, OperationRequest{Kind: "checkout", Action: "detach", Ref: "feature"}),
+	operation("checkout the current commit again", dirty, OperationRequest{Kind: "checkout", Action: actionStay, Mode: ModeForce}),
 	operation("checkout files", dirty, OperationRequest{Kind: "checkout", Action: "paths", Ref: "feature", Paths: []string{"shared.txt"}}),
 	operation("merge", nil, OperationRequest{Kind: "merge", Ref: "feature"}),
 	operation("merge with conflicts", nil, OperationRequest{Kind: "merge", Ref: "conflicting"}),

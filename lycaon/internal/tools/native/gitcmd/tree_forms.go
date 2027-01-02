@@ -73,5 +73,6 @@ func (p Prepared) mutations() native.GitMutations {
 	return native.GitMutations{
 		Git: p.owners.Git, Boundary: p.owners.Boundary, View: p.view,
 		BeforeWorktree: p.saveWorktreeDrafts,
+		SessionStaged:  func(sessionID, root string) []string { return sessionStaged(p.owners, sessionID, root) },
 	}
 }
