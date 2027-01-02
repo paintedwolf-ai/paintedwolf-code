@@ -308,11 +308,11 @@ func requireCaptureProcessWith(
 		}
 		return &toolrejection.ToolReject{Code: code, Data: map[string]any{"handle": handle, "reason": reason}}
 	}
-	host, port, ok := loopbackTargetEndpoint(urlStr)
+	targetAddr, port, ok := loopbackTargetEndpoint(urlStr)
 	if !ok {
 		return nil
 	}
-	check := hostprocess.CheckProcessListener(ctx, inv, sessionID, host, port, hostprocess.ProcessOwnership{
+	check := hostprocess.CheckProcessListener(ctx, inv, sessionID, targetAddr, port, hostprocess.ProcessOwnership{
 		Lineages: own.Lineages,
 		PIDs:     own.PIDs,
 	})

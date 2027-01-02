@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
 )
@@ -175,7 +176,11 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := hostprocess.CheckProcessListener(t.Context(), tc.inv, "sess", tc.host, tc.port, own)
+			target, ok := egress.ParseLocalTargetAddr(tc.host)
+			if !ok {
+				t.Fatalf("ParseLocalTargetAddr(%q) = false", tc.host)
+			}
+			got := hostprocess.CheckProcessListener(t.Context(), tc.inv, "sess", target, tc.port, own)
 			if got.Status != tc.wantStatus {
 				t.Fatalf("status = %q, want %q (%+v)", got.Status, tc.wantStatus, got)
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/lineage"
 )
@@ -76,12 +75,14 @@ type PortConflict struct {
 var ipv4Loopback = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 
 // CheckProcessListener verifies that the process identified by ownership (or one
-// of its descendants) listens on a TCP address reachable by (host, port) and
-// that no other program answers there.
+// of its descendants) listens on a TCP address reachable by (target, port) and
+// that no other program answers there. An invalid target denotes a loopback
+// hostname (localhost) that may resolve to either IPv4 or IPv6 loopback.
 func CheckProcessListener(
 	ctx context.Context,
 	inv PortInventory,
-	sessionID, host string,
+	sessionID string,
+	target netip.Addr,
 	port uint16,
 	ownership ProcessOwnership,
 ) ListenerCheckResult {
@@ -115,7 +116,7 @@ func CheckProcessListener(
 		if owned && holder.Socket.Address.IsValid() {
 			allOwnedAddresses = append(allOwnedAddresses, formatSocketHost(holder.Socket.Address.Unmap()))
 		}
-		if !socketMatchesTargetHost(holder.Socket, host) {
+		if !socketMatchesTarget(holder.Socket, target) {
 			continue
 		}
 		switch {
@@ -269,17 +270,12 @@ func ownedByProcess(proc *CapturedProcess, ownership ProcessOwnership) bool {
 	return proc.PID > 0 && slices.Contains(ownership.PIDs, proc.PID)
 }
 
-func socketMatchesTargetHost(sock ListeningSocket, host string) bool {
+func socketMatchesTarget(sock ListeningSocket, target netip.Addr) bool {
 	sockAddr := sock.Address.Unmap()
 	if !sockAddr.IsValid() {
 		return false
 	}
-	folded := strings.TrimSpace(host)
-	if len(folded) > 1 && strings.HasPrefix(folded, "[") && strings.HasSuffix(folded, "]") {
-		folded = folded[1 : len(folded)-1]
-	}
-	folded = strings.TrimRight(strings.ToLower(folded), ".")
-	if target, err := netip.ParseAddr(folded); err == nil {
+	if target.IsValid() {
 		target = target.Unmap()
 		if target.Is4() {
 			if sockAddr.Is4() {
@@ -292,7 +288,8 @@ func socketMatchesTargetHost(sock ListeningSocket, host string) bool {
 		}
 		return false
 	}
-	// Hostnames such as localhost or *.localhost can resolve to either IPv4 or IPv6 loopback.
+	// An invalid target denotes a loopback hostname (localhost / *.localhost),
+	// which can resolve to either IPv4 or IPv6 loopback.
 	return sockAddr == ipv4Loopback || sockAddr == netip.IPv6Loopback() || sockAddr.IsUnspecified()
 }
 
