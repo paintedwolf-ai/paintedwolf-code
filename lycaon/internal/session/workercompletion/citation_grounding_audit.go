@@ -30,7 +30,7 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 			return citationGroundingAudit{}, err
 		}
 	}
-	if in.SessionLedger != nil && strings.TrimSpace(in.ChildSessionID) != "" {
+	if in.SessionLedger != nil {
 		all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
 		if err != nil {
 			return citationGroundingAudit{}, err
