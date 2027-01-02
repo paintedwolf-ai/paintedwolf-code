@@ -62,11 +62,11 @@ func (g *RuleApprovalGate) factsForAction(
 		ProcessAccess: action.Execution.ProcessAccess,
 		Recoverable:   ClassifyTier(action) != TierIrreversible,
 	}
-	if action.Mutations.RecoveryLoss {
+	if action.Mutations.RecoveryLoss || action.Mutations.Repositories > 0 {
 		facts.Ran |= gate.ProducerApprovalRequest
 		facts.ApprovalRequest = &gate.ApprovalRequest{Count: 1}
 		facts.Recoverable = false
-	} else if action.Mutations.ContentReview || action.Mutations.Repositories > 0 {
+	} else if action.Mutations.ContentReview {
 		facts.Ran |= gate.ProducerApprovalRequest
 		facts.ApprovalRequest = &gate.ApprovalRequest{Count: 1}
 	}

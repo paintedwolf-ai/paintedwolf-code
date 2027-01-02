@@ -132,27 +132,31 @@ func checkStoresUnused(tc tools.ToolContext, folder, display string, stores []st
 	return nil
 }
 
+// repositoryKeptWhole reports whether the host keeps a removed folder whole
+// for undo.
+func repositoryKeptWhole(tc tools.ToolContext, m agentMutation) bool {
+	_, recoverable := recoverableRemoval(tc, m)
+	return recoverable && !m.Unrecoverable && m.Recursive
+}
+
 // repositoriesToAsk is how many repositories a person is asked about before
-// their folder goes. The chat's scratch is its own.
-func repositoriesToAsk(tc tools.ToolContext, folder string, stores []string) int {
-	if tc.InSessionScratch(folder) {
+// their folder goes. The chat's scratch is its own, and a removal the host
+// keeps whole for undo stays quiet.
+func repositoriesToAsk(tc tools.ToolContext, m agentMutation, stores []string) int {
+	if len(stores) == 0 || tc.InSessionScratch(m.AbsPath) || repositoryKeptWhole(tc, m) {
 		return 0
 	}
 	return len(stores)
 }
 
-// addRepositoryNote says what goes with the folder. Only a removal without a
-// recovery copy loses the history for good.
-func addRepositoryNote(ctx context.Context, tc tools.ToolContext, display string, m *agentMutation) error {
+// addRepositoryNote says what goes with the folder when the host cannot keep
+// it whole for undo.
+func addRepositoryNote(ctx context.Context, display string, m *agentMutation) error {
 	if m.Repositories == 0 {
 		return nil
 	}
-	_, recoverable := recoverableRemoval(tc, *m)
-	recoverable = recoverable && !m.Unrecoverable
 	note, err := guidance.RenderGuidance(ctx, "utility/source-remove-repository", map[string]any{
-		"path": display, "repositories": m.Repositories, "moved": m.MovedToAbsPath != "", "lost": !recoverable,
-		// Removed entry by entry, a large repository can outgrow the recovery quota.
-		"kept": recoverable && m.Recursive,
+		"path": display, "repositories": m.Repositories, "moved": m.MovedToAbsPath != "",
 	})
 	m.MetadataChange = strings.TrimSpace(m.MetadataChange + "\n" + note)
 	return err

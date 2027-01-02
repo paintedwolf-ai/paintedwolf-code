@@ -115,7 +115,14 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	if err != nil {
 		return err
 	}
-	if err := addRepositoryNote(ctx, tc, target.Location.Rel, mutation); err != nil {
+	if mutation.IsDir && mutation.Repositories == 0 {
+		stores, err := storesIn(ctx, target.Abs)
+		if err != nil {
+			return err
+		}
+		mutation.Repositories = repositoriesToAsk(tc, *mutation, stores)
+	}
+	if err := addRepositoryNote(ctx, target.Location.Rel, mutation); err != nil {
 		return err
 	}
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
@@ -131,7 +138,7 @@ type treeRemoval struct {
 func prepareTreeRemoval(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (treeRemoval, error) {
 	removal := treeRemoval{release: func() {}, mutation: agentMutation{
 		Memory: memory, Inside: target.Inside, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo, BeforeSize: summary.bytes,
-		IsDir: true, Recursive: true, RemovalIdentity: summary.identity, Repositories: repositoriesToAsk(tc, target.Abs, summary.stores),
+		IsDir: true, Recursive: true, RemovalIdentity: summary.identity,
 	}}
 	if summary.identity == "" {
 		return removal, errMutationSnapshotMoved
@@ -139,7 +146,8 @@ func prepareTreeRemoval(ctx context.Context, tc tools.ToolContext, target mutati
 	if err := measureAgentRemoval(ctx, tc, target, &removal.mutation, display); err != nil {
 		return removal, err
 	}
-	if err := addRepositoryNote(ctx, tc, display, &removal.mutation); err != nil {
+	removal.mutation.Repositories = repositoriesToAsk(tc, removal.mutation, summary.stores)
+	if err := addRepositoryNote(ctx, display, &removal.mutation); err != nil {
 		return removal, err
 	}
 	// The instruction files in the tree belong to the same question.
@@ -210,14 +218,14 @@ func (t *DeleteTool) reviewMovedRepositories(ctx context.Context, tc tools.ToolC
 		return ctx, err
 	}
 	summary, err := inspectDeleteTree(ctx, t.Boundary, tc, from, tc.ProfileID(), memory, false)
-	if err != nil || repositoriesToAsk(tc, from.Abs, summary.stores) == 0 {
+	if err != nil || len(summary.stores) == 0 || tc.InSessionScratch(from.Abs) {
 		return ctx, err
 	}
 	target := resolvedMutationTarget(from)
 	target.MovedTo = to.Abs
 	removal, err := prepareTreeRemoval(ctx, tc, target, treeDisplay(from, path), summary, memory)
 	defer func() { removal.release() }()
-	if err != nil {
+	if err != nil || removal.mutation.Repositories == 0 {
 		return ctx, err
 	}
 	m := removal.mutation

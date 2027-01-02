@@ -118,7 +118,9 @@ func present(path string) bool {
 }
 
 // A folder that holds a whole repository goes like any other folder: silently in
-// the chat's scratch, and after one question in the project, however it is removed.
+// the chat's scratch and wherever the host keeps it whole for undo, and after
+// one question only where the host cannot keep it whole (such as entry-by-entry
+// removal from the python tool).
 func TestAWholeRepositoryIsRemovedAlikeEveryWay(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
@@ -142,13 +144,17 @@ func TestAWholeRepositoryIsRemovedAlikeEveryWay(t *testing.T) {
 					if present(dir) {
 						t.Fatalf("%s is still there", dir)
 					}
-					if asks := made.history && !scratch; asks && cards != 1 || scratch && cards != 0 || cards > 1 {
-						t.Errorf("%d questions", cards)
+					wantCards := 0
+					if made.history && !scratch && way == "python" {
+						wantCards = 1
+					}
+					if cards != wantCards {
+						t.Errorf("%d questions, want %d", cards, wantCards)
 					}
 					if way == "mv" && made.history && shape != "bare" && shape != "folder of repositories" && gittest.Run(t, away, "rev-parse", "HEAD") == "" {
 						t.Error("the moved repository has lost its history")
 					}
-					if shape == "repository" && way == "rm" && !scratch && !heldForUndo(t, c.project) {
+					if shape == "repository" && !scratch && way != "python" && !heldForUndo(t, c.project) {
 						t.Error("the removed repository is not kept for undo")
 					}
 				})
@@ -157,17 +163,126 @@ func TestAWholeRepositoryIsRemovedAlikeEveryWay(t *testing.T) {
 	}
 }
 
-// A folder that mv replaces is removed too, so its repository is asked about.
-func TestAMoveOverARepositoryAsks(t *testing.T) {
+// Where the host cannot keep a removed repository whole for undo (such as an
+// approved folder outside the project and outside scratch), every removal way
+// asks once.
+func TestUnrecoverableRepositoryRemovalAsksOnce(t *testing.T) {
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
-	c := newRemovalChat(t, newProgramHost(t))
-	seedRepository(t, filepath.Join(c.project, "clone"))
-	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(c.project, "next"), 0o755))
-	tool, args := shellCall(`mv -T '` + filepath.Join(c.project, "next") + `' '` + filepath.Join(c.project, "clone") + `'`)
-	cards := c.run(t, "replace", tool, args)
-	if gone := !present(filepath.Join(c.project, "clone", ".git")); gone != (cards == 1) || cards > 1 {
-		t.Errorf("repository gone %t after %d questions", gone, cards)
+	host := newProgramHost(t)
+	for _, way := range []string{"rm", "find", "mv"} {
+		t.Run(way, func(t *testing.T) {
+			c := newRemovalChat(t, host)
+			outside := realTempDir(t)
+			dir := filepath.Join(outside, "clone")
+			seedRepository(t, dir)
+			away := filepath.Join(c.scratch, "away")
+			// Grant the outside folder once so the removal itself is what asks.
+			c.run(t, "grant", "command", map[string]any{"command": `mkdir -p '` + filepath.Join(outside, "ready") + `'`, "write_root": []string{outside}})
+			tool, args := removalWays[way](dir, away)
+			cards := c.run(t, "remove", tool, args)
+			if present(dir) {
+				t.Fatalf("%s is still there", dir)
+			}
+			if cards != 1 {
+				t.Errorf("%d questions, want 1", cards)
+			}
+		})
+	}
+}
+
+// A folder that mv replaces is removed too: quiet where the host keeps it whole
+// for undo, and asking once where it cannot.
+func TestAMoveOverARepository(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	host := newProgramHost(t)
+	t.Run("project kept for undo", func(t *testing.T) {
+		c := newRemovalChat(t, host)
+		seedRepository(t, filepath.Join(c.project, "clone"))
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(c.project, "next"), 0o755))
+		tool, args := shellCall(`mv -T '` + filepath.Join(c.project, "next") + `' '` + filepath.Join(c.project, "clone") + `'`)
+		cards := c.run(t, "replace", tool, args)
+		if present(filepath.Join(c.project, "clone", ".git")) {
+			t.Fatalf("repository was not replaced")
+		}
+		if cards != 0 {
+			t.Errorf("%d questions, want 0", cards)
+		}
+		if !heldForUndo(t, c.project) {
+			t.Error("the replaced repository is not kept for undo")
+		}
+	})
+	t.Run("outside cannot be kept", func(t *testing.T) {
+		c := newRemovalChat(t, host)
+		outside := realTempDir(t)
+		seedRepository(t, filepath.Join(outside, "clone"))
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(outside, "next"), 0o755))
+		c.run(t, "grant", "command", map[string]any{"command": `mkdir -p '` + filepath.Join(outside, "ready") + `'`, "write_root": []string{outside}})
+		tool, args := shellCall(`mv -T '` + filepath.Join(outside, "next") + `' '` + filepath.Join(outside, "clone") + `'`)
+		cards := c.run(t, "replace", tool, args)
+		if present(filepath.Join(outside, "clone", ".git")) {
+			t.Fatalf("repository was not replaced")
+		}
+		if cards != 1 {
+			t.Errorf("%d questions, want 1", cards)
+		}
+	})
+}
+
+// A folder removal removes the whole tree or leaves every entry untouched,
+// never half-removed.
+func TestFolderRemovalIsWholeOrNothing(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	host := newProgramHost(t)
+	for way, program := range removalWays {
+		for _, scratch := range []bool{true, false} {
+			place := "project"
+			if scratch {
+				place = "scratch"
+			}
+			t.Run("succeeds/"+way+"/"+place, func(t *testing.T) {
+				c := newRemovalChat(t, host)
+				dir, away := filepath.Join(c.project, "tree"), filepath.Join(c.scratch, "away")
+				if scratch {
+					dir, away = filepath.Join(c.scratch, "tree"), filepath.Join(c.project, "away")
+				}
+				testutil.FailErr(t, "create sub", os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
+				testutil.FailErr(t, "seed outer", os.WriteFile(filepath.Join(dir, "outer.txt"), []byte("a\n"), 0o644))
+				testutil.FailErr(t, "seed inner", os.WriteFile(filepath.Join(dir, "sub", "inner.txt"), []byte("b\n"), 0o644))
+				tool, args := program(dir, away)
+				cards := c.run(t, "remove", tool, args)
+				if present(dir) || cards != 0 {
+					t.Errorf("present %t, %d questions", present(dir), cards)
+				}
+			})
+			t.Run("refused/"+way+"/"+place, func(t *testing.T) {
+				c := newRemovalChat(t, host)
+				dir, away := filepath.Join(c.project, "tree"), filepath.Join(c.scratch, "away")
+				if scratch {
+					dir, away = filepath.Join(c.scratch, "tree"), filepath.Join(c.project, "away")
+				}
+				repo := filepath.Join(dir, "repo")
+				seedRepository(t, repo)
+				gittest.Run(t, repo, "worktree", "add", "-q", "--detach", filepath.Join(c.project, "linked"))
+				outer := filepath.Join(dir, "outer.txt")
+				inner := filepath.Join(dir, "sub", "inner.txt")
+				testutil.FailErr(t, "create sub", os.MkdirAll(filepath.Dir(inner), 0o755))
+				testutil.FailErr(t, "seed outer", os.WriteFile(outer, []byte("a\n"), 0o644))
+				testutil.FailErr(t, "seed inner", os.WriteFile(inner, []byte("b\n"), 0o644))
+				tool, args := program(dir, away)
+				cards := c.run(t, "remove", tool, args)
+				for _, kept := range []string{outer, inner, filepath.Join(repo, ".git", "HEAD")} {
+					if !present(kept) {
+						t.Errorf("half-removed: %s is gone", kept)
+					}
+				}
+				if cards != 0 {
+					t.Errorf("%d questions, want 0", cards)
+				}
+			})
+		}
 	}
 }
 

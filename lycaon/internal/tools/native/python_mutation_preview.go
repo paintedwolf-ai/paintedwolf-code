@@ -221,15 +221,19 @@ func (d *PythonMutationDoor) RepositoryRemovals(ctx context.Context, changes []p
 		if err := checkStoresUnused(d.tctx, folder, display, stores); err != nil {
 			return nil, nil, err
 		}
-		target := targets[folder]
-		mutation := agentMutation{Op: api.SourceChangeOpDelete, AbsPath: folder, IsDir: true, Repositories: repositoriesToAsk(d.tctx, folder, stores)}
-		if mutation.Repositories == 0 {
+		if len(stores) == 0 || d.tctx.InSessionScratch(folder) {
 			continue
 		}
+		target := targets[folder]
+		mutation := agentMutation{Op: api.SourceChangeOpDelete, AbsPath: folder, IsDir: true}
 		if err := measureAgentRemoval(ctx, d.tctx, target, &mutation, display); err != nil {
 			return nil, nil, err
 		}
-		if err := addRepositoryNote(ctx, d.tctx, display, &mutation); err != nil {
+		mutation.Repositories = repositoriesToAsk(d.tctx, mutation, stores)
+		if mutation.Repositories == 0 {
+			continue
+		}
+		if err := addRepositoryNote(ctx, display, &mutation); err != nil {
 			return nil, nil, err
 		}
 		review = append(review, d.describe(mutation, target.Location, fseffect.Location{}, true))
