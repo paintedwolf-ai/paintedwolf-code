@@ -66,7 +66,7 @@ func StockToolReach(t testing.TB, names ...string) toolreach.Request {
 func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, modes map[string]map[string]bool) *toolreach.ProgramTable {
 	var writes shell.TurnWrites
 	if len(reach.WriteOperations) > 0 {
-		writes = shell.TurnWrites{Serves: func(string) bool { return true }}
+		writes = shell.TurnWrites{Mode: recordrelations.WriteModeNormal, Serves: func(string) bool { return true }}
 	}
 	return toolreach.NewProgramTable(programs, modes).
 		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
