@@ -12,8 +12,8 @@ import (
 
 // recordDeliveredRead states a committed delivery as text the model received:
 // its lines show as read in the editor when an attached folder holds the file, and
-// the file joins the result's source context. Lines a later stage or the output window dropped were never
-// delivered, so they are never stated.
+// the file joins the result's source context. Lines a later stage or the output
+// window dropped were never delivered, so they are never stated.
 func recordDeliveredRead(run *programRun, pin toolcontract.SourcePin, obs evidence.DeliveredSourceObservation) {
 	location, ok := run.tc.ResolveSourceCapture(pin.SourceID)
 	fact := obs.Record().SourceDelivery
