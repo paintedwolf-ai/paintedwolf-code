@@ -436,7 +436,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
 
-	task, ok = restored.reads.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
