@@ -30,6 +30,15 @@ func showProject(t *testing.T, view *managedView) {
 	testutil.FailErr(t, "show the project's objects", os.Symlink(objects, filepath.Join(shown, "0")))
 }
 
+func privateGitDirOf(t *testing.T, mgr *Manager, viewID string) string {
+	t.Helper()
+	view, err := getManagedView(mgr, viewID)
+	testutil.FailErr(t, "find view", err)
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	return view.repos["."].privateGitDir
+}
+
 func projectWithHistory(t *testing.T, commits int) string {
 	t.Helper()
 	trunk := t.TempDir()
@@ -183,14 +192,15 @@ func TestAWorkerHasTheProjectsRefsInOneFile(t *testing.T) {
 
 	mgr := newTestManager(t, t.TempDir())
 	newMountedViewWithManager(t, mgr, "w", trunk)
-	repo, err := mgr.InitRepo(t.Context(), "w", ".")
+	_, err := mgr.InitRepo(t.Context(), "w", ".")
 	testutil.FailErr(t, "start", err)
+	gitDir := privateGitDirOf(t, mgr, "w")
 	const format = "--format=%(refname) %(symref) %(objectname) %(*objectname)"
 	want := gittest.Run(t, trunk, "for-each-ref", format)
-	if got := gittest.Run(t, filepath.Dir(repo.PrivateGitDir), "for-each-ref", format); got != want {
+	if got := gittest.Run(t, filepath.Dir(gitDir), "for-each-ref", format); got != want {
 		t.Errorf("the worker's refs:\n%s\nthe project's:\n%s", got, want)
 	}
-	if files, err := os.ReadDir(filepath.Join(repo.PrivateGitDir, "refs", "heads")); err != nil || len(files) > 0 {
+	if files, err := os.ReadDir(filepath.Join(gitDir, "refs", "heads")); err != nil || len(files) > 0 {
 		t.Errorf("branches are files of their own: %v %v", files, err)
 	}
 }
