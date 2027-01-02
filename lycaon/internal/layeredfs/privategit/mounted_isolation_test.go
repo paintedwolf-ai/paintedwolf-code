@@ -312,7 +312,7 @@ func TestCoreGitOverlaySyncPrimaryAndSecondaryRootsToCheckpointAndExport(t *test
 	for _, vid := range []string{viewID, SecondaryViewID(viewID, "second")} {
 		v, gErr := getManagedView(mgr, vid)
 		testutil.FailErr(t, "getManagedView "+vid, gErr)
-		v.kernelMounted = true
+		showProject(t, v)
 		_, iErr := mgr.InitRepo(t.Context(), vid, ".")
 		testutil.FailErr(t, "InitRepo "+vid, iErr)
 	}
@@ -386,10 +386,11 @@ func TestMountedDirectMutableGitCoherenceLockContentionAndStoreStockMetrics(t *t
 
 	v, err := getManagedView(mgr, viewID)
 	testutil.FailErr(t, "getManagedView", err)
-	v.kernelMounted = true
+	showProject(t, v)
 
 	_, err = mgr.InitRepo(t.Context(), viewID, ".")
 	testutil.FailErr(t, "InitRepo", err)
+	waitForKeepers(t, mgr, viewID)
 	v.mu.Lock()
 	privGitDir := v.repos["."].privateGitDir
 	v.mu.Unlock()

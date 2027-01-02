@@ -118,14 +118,14 @@ func (m *Manager) ReattachInstalledRepo(ctx context.Context, base, gitDir string
 	for _, oid := range at.InitialRefs {
 		tips = append(tips, oid)
 	}
-	if _, err := opened.retain(ctx, m.store, tips, hostObjects...); err != nil {
+	if _, _, err := opened.retain(ctx, m.store, retainRequest{tips: tips, stores: hostObjects}); err != nil {
 		return err
 	}
 	return opened.borrowFrom(m.store.ObjectsDir())
 }
 
 // borrowFrom writes the repository's alternates.
-func (r *openedRepo) borrowFrom(objectsDir string) error {
+func (r *openedRepo) borrowFrom(objectDirs ...string) error {
 	objects, err := openFolderIn(r.root, "objects")
 	if err != nil {
 		return err
@@ -139,7 +139,7 @@ func (r *openedRepo) borrowFrom(objectsDir string) error {
 		return err
 	}
 	defer func() { _ = info.Close() }()
-	want := objectsDir + "\n"
+	want := strings.Join(objectDirs, "\n") + "\n"
 	switch raw, _, err := readBoundedRegularFromRoot(info, "alternates", maxGitMetadataBytes); {
 	case err == nil && string(raw) == want:
 		return nil
@@ -161,14 +161,30 @@ func (r *openedRepo) borrowFrom(objectsDir string) error {
 	return info.Rename(next, "alternates")
 }
 
-// capturedTips reads a repository the host staged below base.
-func capturedTips(ctx context.Context, store *RetainedObjectStore, base, gitDir string) ([]string, map[string]string, error) {
+// repoStartState is what a repository starts from: its refs, and the tips to keep for it.
+type repoStartState struct {
+	refs map[string]string
+	tips []string
+}
+
+// capturedObjects reads a repository the host staged below base. A mounted view leaves the project's refs
+// to the project, so only HEAD and the index are to be kept.
+func capturedObjects(ctx context.Context, mgr *Manager, view *managedView, base, gitDir string) (repoStartState, error) {
 	opened, err := openPrivateRepo(base, gitDir)
 	if err != nil {
-		return nil, nil, err
+		return repoStartState{}, err
 	}
 	defer opened.close()
-	return opened.tips(ctx, store.ObjectsDir())
+	named, err := opened.namedObjects()
+	if err != nil {
+		return repoStartState{}, err
+	}
+	refs := named.refs
+	if !view.materialized {
+		named = named.beyond(refs)
+	}
+	tips, err := named.tips(ctx, mgr.store.ObjectsDir())
+	return repoStartState{refs: refs, tips: tips}, err
 }
 
 // seedAlternates lists the stores a seeded repository borrows from. The host wrote it, and no worker
@@ -369,19 +385,36 @@ func indexOIDs(ctx context.Context, objectsDir string, files map[string][]byte) 
 	return sink.oids, nil
 }
 
-// retain copies the repository's objects into the store and returns what tips reach there. borrowed
-// names further stores the host itself gave the repository; its own alternates are not read.
-func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, tips []string, borrowed ...string) ([]string, error) {
+// retainRequest names what to keep of a repository.
+type retainRequest struct {
+	tips []string
+	// beyond are commits whose history the store already keeps.
+	beyond []string
+	// stores are further stores the host itself gave the repository, which are copied.
+	stores []string
+	// project are the folders it borrows from, of which only what tips reach is copied.
+	project []authorizedObjectDir
+	// leaseID gets what is kept, and everything that it retains is given back.
+	leaseID string
+}
+
+func (want retainRequest) importedTips() importedTips {
+	return importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project), leaseID: want.leaseID}
+}
+
+// retain copies the repository's objects into the store and returns what the tips reach there. The
+// repository's own alternates are not read.
+func (r *openedRepo) retain(ctx context.Context, store *RetainedObjectStore, want retainRequest) (InitMetrics, []string, error) {
 	sources := []objectSource{{workerWritten: true, open: func() (*os.Root, bool, error) {
 		objects, err := openFolderIn(r.root, "objects")
 		return objects, err == nil, err
 	}}}
-	for _, dir := range borrowed {
+	for _, dir := range want.stores {
 		sources = append(sources, objectSource{open: func() (*os.Root, bool, error) { return openHostObjectRoot(dir) }})
 	}
-	_, reachable, err := importObjects(ctx, store, sources, tips)
+	metrics, reachable, err := importObjects(ctx, store, sources, want.importedTips())
 	if err != nil {
-		return nil, fmt.Errorf("objects of %s: %w", r.path, err)
+		return InitMetrics{}, nil, fmt.Errorf("objects of %s: %w", r.path, err)
 	}
-	return reachable, because(CauseRepositoryUnreadable, r.unchanged())
+	return metrics, reachable, because(CauseRepositoryUnreadable, r.unchanged())
 }

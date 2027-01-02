@@ -52,7 +52,8 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 		t.Fatalf("expected staged diff, got:\n%s", stagedDiff)
 	}
 
-	// Verify initialization metrics and that alternates never point to trunk.
+	// A repository whose worker has the project only through a folder borrows from the store first.
+	waitForKeepers(t, mgr, viewID)
 	met, ok = mgr.RepoMetrics(viewID, ".")
 	if !ok || met.State != StateReady || met.ObjectsImported == 0 || met.BytesImported == 0 {
 		t.Fatalf("expected ready InitMetrics with imported objects, got %+v", met)
@@ -60,8 +61,8 @@ func TestGitOperationsInAMountedViewLeaveTheProjectUnchanged(t *testing.T) {
 	altBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: ".git/objects/info/alternates"})
 	testutil.FailErr(t, "read .git/objects/info/alternates via Core", err)
 	altStr := strings.TrimSpace(string(altBytes))
-	if altStr != mgr.Store().ObjectsDir() || strings.Contains(altStr, fix.trunkDir) {
-		t.Fatalf("alternates must point only to retained store %q, got %q", mgr.Store().ObjectsDir(), altStr)
+	if want := mgr.Store().ObjectsDir() + "\n" + filepath.Join(fix.trunkDir, ".git", "objects"); altStr != want {
+		t.Fatalf("the repository borrows from %q, want %q", altStr, want)
 	}
 
 	// Prove index refresh (`git status`) did not manufacture authored file changes in Core!

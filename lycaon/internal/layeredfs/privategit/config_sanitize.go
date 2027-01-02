@@ -20,8 +20,9 @@ const (
 	MountedWorktree
 )
 
-// privateGitBaseConfig is the host's own setting for every private repository.
-const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n[gc]\n\tauto = 0\n"
+// privateGitBaseConfig is the host's own setting for every private repository. A commit there starts no
+// housekeeping, which would read the objects of all refs; newer Gits no longer go by gc.auto alone.
+const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
 
 // A mount presents its own inode and change time. Comparing them to the source index
 // opens every file on first status. Git still reads entries as new as the index, but
