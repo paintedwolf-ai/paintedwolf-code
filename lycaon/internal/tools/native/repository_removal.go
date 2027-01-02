@@ -147,9 +147,12 @@ func addRepositoryNote(ctx context.Context, tc tools.ToolContext, display string
 	if m.Repositories == 0 {
 		return nil
 	}
-	_, kept := recoverableRemoval(tc, *m)
+	_, recoverable := recoverableRemoval(tc, *m)
+	recoverable = recoverable && !m.Unrecoverable
 	note, err := guidance.RenderGuidance(ctx, "utility/source-remove-repository", map[string]any{
-		"path": display, "repositories": m.Repositories, "moved": m.MovedToAbsPath != "", "kept": kept && !m.Unrecoverable,
+		"path": display, "repositories": m.Repositories, "moved": m.MovedToAbsPath != "", "lost": !recoverable,
+		// Removed entry by entry, a large repository can outgrow the recovery quota.
+		"kept": recoverable && m.Recursive,
 	})
 	m.MetadataChange = strings.TrimSpace(m.MetadataChange + "\n" + note)
 	return err
