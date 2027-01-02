@@ -179,6 +179,11 @@ func TestSourceMutationRecoveryParentReplacedByFile(t *testing.T) {
 			_, _ = service.Rename(ctx, id, p, SourceRenameRequest{RootID: p.Roots[0].ID, From: "dir/from.txt", To: "dir/to.txt"})
 		}()
 
+		row, _, err := service.Journal.load(t.Context(), id)
+		testutil.FailErr(t, "load prepared rename", err)
+		row.Plan.EffectStarted = true
+		testutil.FailErr(t, "mark rename effect started", service.Journal.update(t.Context(), row))
+
 		replaceDirWithFile(t, parent)
 		restarted := restartSourceMutations(t, service)
 		testutil.FailErr(t, "recover rename with parent replaced by file", restarted.Recover(t.Context()))
@@ -206,6 +211,11 @@ func TestSourceMutationRecoveryParentReplacedByFile(t *testing.T) {
 			}()
 			_, _ = service.Copy(ctx, id, p, SourceCopyRequest{RootID: p.Roots[0].ID, From: "src.txt", To: "dst/copied.txt"})
 		}()
+
+		row, _, err := service.Journal.load(t.Context(), id)
+		testutil.FailErr(t, "load prepared copy", err)
+		row.Plan.EffectStarted = true
+		testutil.FailErr(t, "mark copy effect started", service.Journal.update(t.Context(), row))
 
 		replaceDirWithFile(t, dstParent)
 		restarted := restartSourceMutations(t, service)
@@ -240,6 +250,11 @@ func TestSourceMutationRecoveryParentReplacedByFile(t *testing.T) {
 			}()
 			_, _ = service.Undo(ctx, id, p, SourceHistoryMutationRequest{ExpectedEntryID: history.Undo.ID})
 		}()
+
+		row, _, err := service.Journal.load(t.Context(), id)
+		testutil.FailErr(t, "load prepared restore", err)
+		row.Plan.EffectStarted = true
+		testutil.FailErr(t, "mark restore effect started", service.Journal.update(t.Context(), row))
 
 		replaceDirWithFile(t, parent)
 		restarted := restartSourceMutations(t, service)

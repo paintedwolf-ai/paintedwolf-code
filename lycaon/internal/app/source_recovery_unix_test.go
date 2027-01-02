@@ -100,5 +100,7 @@ func interruptPreparedRename(t *testing.T, app *ServeApp, p *project.Project, fr
 			RootID: p.Roots[0].ID, From: from, To: to,
 		})
 	}()
+	_, err := app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = json_set(plan_json, '$.effect_started', json('true')) WHERE id = ?`, id)
+	testutil.FailErr(t, "mark rename effect started", err)
 	return id
 }
