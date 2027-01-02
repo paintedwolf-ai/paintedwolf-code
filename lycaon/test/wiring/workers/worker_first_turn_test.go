@@ -30,9 +30,8 @@ initial_posture: build
 phases:
   - id: work
     activity_label: Looking
-    intake: [change_size]
     complete_when: gates_satisfied
-    gates: [user_decision_received:change_size]
+    gates: [evidence_passed:verify]
     next: done
   - id: done
     activity_label: Complete
