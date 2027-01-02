@@ -140,21 +140,23 @@ func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Prom
 	if err != nil {
 		return nil, err
 	}
-	return promotionFromRow(row)
+	promotion, err := promotionFromRow(row)
+	if err != nil {
+		return nil, &UnreadableProjectError{ProjectID: projectID, Err: err}
+	}
+	return promotion, nil
 }
 
-func (r *SQLRegistry) ListPromotions(ctx context.Context) ([]Promotion, error) {
+// PromotingProjects names the projects with a stored promotion, also where the
+// promotion itself cannot be read.
+func (r *SQLRegistry) PromotingProjects(ctx context.Context) ([]string, error) {
 	rows, err := r.queries.ListProjectPromotions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Promotion, 0, len(rows))
+	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		promotion, parseErr := promotionFromRow(row)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		out = append(out, *promotion)
+		out = append(out, row.ProjectID)
 	}
 	return out, nil
 }

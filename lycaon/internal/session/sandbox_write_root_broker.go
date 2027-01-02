@@ -129,11 +129,9 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}, nil
 	}
 	subject := confine.ClassifyBlockedWrite(proposed)
-	// The invocation's own scratch is already inside its boundary.
-	ownScratch := confine.WithinSessionDirectory(proposed, in.SessionScratchRoot)
-	if subject.Kind == confine.WriteSubjectOrdinary && !ownScratch {
+	if subject.Kind == confine.WriteSubjectOrdinary {
 		// A root granted here must also pass the boundary's granted lane.
-		if refused, _ := confine.GrantedWriteRootRefused(proposed); refused {
+		if refused, _ := confine.GrantedWriteRootRefused(proposed, in.SessionScratchRoot); refused {
 			return command.SandboxWriteRootResult{
 				Denied:            true,
 				DenialCause:       isolation.PathDenialControlPlanePolicy,
@@ -173,7 +171,8 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	}
 	// guarded paths need an answer that was given for them, not for a wider folder.
 	guarded := len(userRules) > 0 || location != nil && location.Protected
-	if ownScratch && !guarded {
+	// The invocation's own scratch is already inside its boundary.
+	if confine.WithinSessionDirectory(proposed, in.SessionScratchRoot) && !guarded {
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
 	roots := []string{}

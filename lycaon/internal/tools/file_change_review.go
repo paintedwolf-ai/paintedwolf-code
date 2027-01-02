@@ -316,7 +316,7 @@ func (tc ToolContext) ReviewSeparateFileChanges(ctx context.Context, changes []F
 
 // AgentPolicyTarget classifies a change against this invocation's project roots.
 func (tc ToolContext) AgentPolicyTarget(path string) (hitl.AgentPolicyTarget, bool) {
-	return hitl.AgentPolicyTargetFor(path, HostWriteRoot(tc), ConfineRootsForAction(tc)...)
+	return hitl.AgentPolicyTargetFor(path, ProjectWriteRoot(tc), ConfineRootsForAction(tc)...)
 }
 
 // contentReviews carries one invocation's content decisions. Keys hold the

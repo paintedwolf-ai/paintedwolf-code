@@ -61,7 +61,7 @@ func TestStoppedStepThatCannotBeRecorded(t *testing.T) {
 
 func TestRecoveryErrorIsConfinedOnlyWhenEveryCauseIs(t *testing.T) {
 	step := error(&PromotionStepError{Phase: PromotionCommitted, Code: PromotionRecoveryCleanupFailed, Err: ErrPromotionCleanupFailed})
-	confined := []error{step, ErrProjectBusy, ErrMutationInProgress, ErrPromotionConflict, ErrNotFound, ErrPromotionNotFound}
+	confined := []error{step, ErrProjectBusy, ErrMutationInProgress, ErrPromotionConflict, ErrNotFound, ErrPromotionNotFound, &UnreadableProjectError{Err: errors.New("no date")}}
 	structural := []error{sql.ErrConnDone, wrapPromotionStoreError("commit", sql.ErrConnDone), &PromotionStepError{Err: wrapPromotionStoreError("commit", sql.ErrConnDone)}}
 	check := func(err error, want, wantStep bool) {
 		t.Helper()

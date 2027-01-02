@@ -113,7 +113,7 @@ func TestGrantedWriteRootRefused(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			refused, code := GrantedWriteRootRefused(tc.root)
+			refused, code := GrantedWriteRootRefused(tc.root, "")
 			if tc.code == "" {
 				if refused {
 					t.Fatalf("GrantedWriteRootRefused(%q)=true code=%q want allowed", tc.root, code)
@@ -218,12 +218,12 @@ func TestGrantedLaneAgreesWithSplitTaskOverlay(t *testing.T) {
 	}
 	roots, protected := SplitChatOverlay(paths)
 	for _, root := range roots {
-		if refused, code := GrantedWriteRootRefused(root); refused {
+		if refused, code := GrantedWriteRootRefused(root, ""); refused {
 			t.Errorf("SplitChatOverlay routed %q as a plain root but GrantedWriteRootRefused refuses it (%s)", root, code)
 		}
 	}
 	for _, grant := range protected {
-		if refused, _ := GrantedWriteRootRefused(grant.ApprovedPath); !refused {
+		if refused, _ := GrantedWriteRootRefused(grant.ApprovedPath, ""); !refused {
 			t.Errorf("SplitChatOverlay routed %q as protected but the plain-root lane would accept it", grant.ApprovedPath)
 		}
 	}
@@ -254,7 +254,7 @@ func TestAncestorsOfCredentialStoresSplitByLane(t *testing.T) {
 		if ok, code := AttachedWriteRootRefused(p); ok {
 			t.Errorf("AttachedWriteRootRefused(%q) refused with %s; floors protect contained stores", p, code)
 		}
-		if ok, code := GrantedWriteRootRefused(p); ok {
+		if ok, code := GrantedWriteRootRefused(p, ""); ok {
 			t.Errorf("GrantedWriteRootRefused(%q) = true (%s), want allowed — the floor protects the stores inside", p, code)
 		}
 	}
@@ -267,7 +267,7 @@ func TestAncestorsOfCredentialStoresSplitByLane(t *testing.T) {
 		if ok, _ := AttachedWriteRootRefused(p); !ok {
 			t.Errorf("AttachedWriteRootRefused(%q) = false, want refused", p)
 		}
-		if ok, _ := GrantedWriteRootRefused(p); !ok {
+		if ok, _ := GrantedWriteRootRefused(p, ""); !ok {
 			t.Errorf("GrantedWriteRootRefused(%q) = false, want refused — store descendants travel as protected grants", p)
 		}
 	}
@@ -282,7 +282,7 @@ func TestAncestorsOfCredentialStoresSplitByLane(t *testing.T) {
 		if ok, code := AttachedWriteRootRefused(p); ok {
 			t.Errorf("AttachedWriteRootRefused(%q) = true (%s), want allowed", p, code)
 		}
-		if ok, code := GrantedWriteRootRefused(p); ok {
+		if ok, code := GrantedWriteRootRefused(p, ""); ok {
 			t.Errorf("GrantedWriteRootRefused(%q) = true (%s), want allowed", p, code)
 		}
 	}
@@ -298,14 +298,48 @@ func TestDraftWorkspaceGrantableOnBothLanes(t *testing.T) {
 	if refused, code := AttachedWriteRootRefused(draft); refused {
 		t.Fatalf("AttachedWriteRootRefused(draft scratch)=(%v,%q) want allowed", refused, code)
 	}
-	if refused, code := GrantedWriteRootRefused(draft); refused {
+	if refused, code := GrantedWriteRootRefused(draft, ""); refused {
 		t.Fatalf("GrantedWriteRootRefused(draft scratch)=(%v,%q) want allowed", refused, code)
 	}
 	if refused, code := AttachedWriteRootRefused(cfg); !refused || code != WriteRootCodeSecretStore {
 		t.Fatalf("AttachedWriteRootRefused(configdir)=(%v,%q) want refused secret store", refused, code)
 	}
-	if refused, code := GrantedWriteRootRefused(cfg); !refused || code != WriteRootCodeControlPlane {
+	if refused, code := GrantedWriteRootRefused(cfg, ""); !refused || code != WriteRootCodeControlPlane {
 		t.Fatalf("GrantedWriteRootRefused(configdir)=(%v,%q) want refused control plane", refused, code)
+	}
+}
+
+// A launch may be leased any folder of its own scratch, which its boundary opens
+// anyway. Every other place in the state tree stays refused, however it is named.
+func TestGrantedLaneFollowsTheSessionsOwnScratch(t *testing.T) {
+	state := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	own, other := enginepaths.SessionScratchUnder(state, "own"), enginepaths.SessionScratchUnder(state, "other")
+	for _, dir := range []string{own, other} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(own, "link")
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	for root, allowed := range map[string]bool{
+		own: true, filepath.Join(own, "repos"): true, filepath.Join(own, "repos", "made", "later"): true,
+		other: false, filepath.Join(other, "repos"): false, link: false, filepath.Join(link, "repos"): false,
+		filepath.Join(own, "..", "other"): false, filepath.Dir(own): false, own + "-beside": false, state: false,
+		filepath.Join(state, "approvals.yaml"): false,
+	} {
+		want := ""
+		if !allowed {
+			want = WriteRootCodeControlPlane
+		}
+		if refused, code := GrantedWriteRootRefused(root, own); refused == allowed || code != want {
+			t.Errorf("lease on %s = (%v,%q), want allowed %v", root, refused, code, allowed)
+		}
+		if refused, code := GrantedWriteRootRefused(root, ""); !refused || code != WriteRootCodeControlPlane {
+			t.Errorf("lease on %s without a scratch = (%v,%q), want refused", root, refused, code)
+		}
 	}
 }
 
@@ -551,7 +585,7 @@ func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	testutil.FailErr(t, "resolve home", err)
 
 	dockerParent := filepath.Join(home, ".docker")
-	if err := ValidateGrantedWriteRoots([]string{dockerParent}); err != nil {
+	if err := ValidateGrantedWriteRoots([]string{dockerParent}, ""); err != nil {
 		t.Fatalf("granted store ancestor refused: %v", err)
 	}
 	if err := ValidateAttachedWriteRoots([]string{dockerParent}); err != nil {
@@ -559,16 +593,16 @@ func TestValidateGrantedWriteRootsLane(t *testing.T) {
 	}
 	state := filepath.Join(home, ".config", "fixture-state")
 	t.Setenv("LYCAON_CONFIG_DIR", state)
-	if err := ValidateGrantedWriteRoots([]string{home}); err != nil {
+	if err := ValidateGrantedWriteRoots([]string{home}, ""); err != nil {
 		t.Fatalf("reviewed state ancestor refused: %v", err)
 	}
-	if err := ValidateGrantedWriteRoots([]string{state}); err == nil || err.Code != WriteRootCodeControlPlane {
+	if err := ValidateGrantedWriteRoots([]string{state}, ""); err == nil || err.Code != WriteRootCodeControlPlane {
 		t.Fatalf("state directory should require an exact file: %v", err)
 	}
 
 	link := filepath.Join(t.TempDir(), "store")
 	testutil.FailErr(t, "create symlink", os.Symlink(filepath.Join(home, ".kube"), link))
-	if err := ValidateGrantedWriteRoots([]string{link}); !errors.Is(err, ErrWriteRootRefused) {
+	if err := ValidateGrantedWriteRoots([]string{link}, ""); !errors.Is(err, ErrWriteRootRefused) {
 		t.Fatalf("symlink alias of a store accepted on the granted lane: %v", err)
 	}
 }
