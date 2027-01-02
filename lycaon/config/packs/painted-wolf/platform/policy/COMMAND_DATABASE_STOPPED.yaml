@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_narrower_path, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_bracket_column, paintedwolf.database_bracket_line, paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_columns, paintedwolf.database_columns_more, paintedwolf.database_columns_named, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_fault_before, paintedwolf.database_fault_column, paintedwolf.database_fault_ended, paintedwolf.database_fault_function, paintedwolf.database_fault_line, paintedwolf.database_fault_name, paintedwolf.database_fault_quote, paintedwolf.database_fault_text, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_missing_column, paintedwolf.database_missing_table, paintedwolf.database_narrower_path, paintedwolf.database_parameter_missing, paintedwolf.database_parameter_other_form, paintedwolf.database_parameter_unsupported, paintedwolf.database_parameter_values, paintedwolf.database_parameters, paintedwolf.database_parameters_differ, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_table_in_folder, paintedwolf.database_table_in_records, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_values_given, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -23,7 +23,7 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [read_only, unsupported, syntax, unknown_object, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling, records_held] # codegen:DatabaseErrorKind.stopped
+  values: [read_only, unsupported, syntax, unknown_object, value_count, attach_refused, admission, execution, uncommitted_transaction, busy, source_changed, interrupted, budget_exceeded, filling, records_held, records_failed] # codegen:DatabaseErrorKind.stopped
   words:
     read_only:
       cause: The invocation was read-only and could not save changes.
@@ -32,11 +32,17 @@ x-paintedwolf-reasons:
       cause: The view does not support this option, statement or value.
       fix: Report the failed step and any confirmed effects.
     syntax:
-      cause: The SQL is incomplete, or its parameters do not match their values.
-      fix: Correct the statement.
+      cause: >-
+        {% if paintedwolf.database_parameters_differ %}{% if paintedwolf.database_parameter_unsupported %}The parameter {{ paintedwolf.database_parameter_missing }} is numbered, or has the name of another parameter with a different first sign.{% else %}{% if paintedwolf.database_parameter_other_form %}The values do not have the form that the parameter {{ paintedwolf.database_parameter_missing }} takes.{% else %}The statement has {{ paintedwolf.database_parameters }} parameters, and {{ paintedwolf.database_parameter_values }} values were given.{% if paintedwolf.database_parameter_missing %} The parameter {{ paintedwolf.database_parameter_missing }} has no value.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.database_fault_ended %}The statement ends{% if paintedwolf.database_fault_line %} at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}{% endif %} before it is complete.{% if paintedwolf.database_bracket_line %} The bracket opened at line {{ paintedwolf.database_bracket_line }}, column {{ paintedwolf.database_bracket_column }} is not closed.{% endif %}{% else %}{% if paintedwolf.database_fault_quote %}{% if paintedwolf.database_fault_line %}The quoted text that starts at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}{% else %}A quoted text{% endif %} is not closed.{% else %}{% if paintedwolf.database_fault_line %}SQLite can read the statement only up to line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}: {{ paintedwolf.database_fault_text }} cannot stand there{% if paintedwolf.database_fault_before %}, after {{ paintedwolf.database_fault_before }}{% endif %}.{% else %}The SQL is not valid.{% endif %}{% endif %}{% endif %}{% endif %}
+      fix: >-
+        {% if paintedwolf.database_parameters_differ %}{% if paintedwolf.database_parameter_unsupported %}Write each parameter as `?`, or with its own name.{% else %}{% if paintedwolf.database_parameter_other_form %}Give named parameters their values by name and `?` parameters their values in order.{% else %}Give each parameter one value.{% endif %}{% endif %}{% else %}{% if paintedwolf.database_bracket_line %}Close the bracket where its list ends.{% else %}{% if paintedwolf.database_fault_ended %}Complete the statement.{% else %}{% if paintedwolf.database_fault_quote %}Close the quoted text. A quotation mark inside it is written twice.{% else %}{% if paintedwolf.database_fault_line %}Correct the SQL at that place or just before it.{% else %}Correct the statement.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
     unknown_object:
-      cause: The command names a database, table or column that this view does not have, or its SQL is not valid.
-      fix: Correct the name or the statement.
+      cause: >-
+        {% if paintedwolf.database_missing_column %}{{ paintedwolf.database_missing_table }} has no column {{ paintedwolf.database_missing_column }}.{% if paintedwolf.database_columns %} Available columns: {{ paintedwolf.database_columns }}{% if paintedwolf.database_columns_more %} and {{ paintedwolf.database_columns_more }} more{% endif %}.{% endif %}{% else %}{% if paintedwolf.database_missing_table %}{% if paintedwolf.database_table_in_folder %}This database has no table {{ paintedwolf.database_missing_table }}. It is in the database of each folder.{% else %}{% if paintedwolf.database_table_in_records %}This database has no table {{ paintedwolf.database_missing_table }}. It is in `records.db`.{% else %}SQLite does not find the table {{ paintedwolf.database_missing_table }}, or it is a view of a table that is gone.{% endif %}{% endif %}{% else %}{% if paintedwolf.database_fault_name %}SQLite cannot tell what {{ paintedwolf.database_fault_text }} at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }} names: no table that the statement reads there has it, or more than one has it.{% if paintedwolf.database_columns %} Available columns: {{ paintedwolf.database_columns }}{% if paintedwolf.database_columns_more %} and {{ paintedwolf.database_columns_more }} more{% endif %}.{% endif %}{% else %}{% if paintedwolf.database_fault_function %}SQLite cannot call {{ paintedwolf.database_fault_text }} at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}: it has no such function, or not with these arguments or in this place.{% else %}{% if paintedwolf.database_fault_line %}SQLite refuses what stands at line {{ paintedwolf.database_fault_line }}, column {{ paintedwolf.database_fault_column }}, {{ paintedwolf.database_fault_text }}.{% else %}The command names a database, table or column that this view does not have, or uses a name in a way that SQLite refuses.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+      fix: "{% if paintedwolf.database_table_in_folder %}Run the statement on a folder’s database.{% else %}{% if paintedwolf.database_table_in_records %}Run the statement on `records.db`.{% else %}{% if paintedwolf.database_fault_line %}Correct the statement at that place.{% else %}Correct the name or the statement.{% endif %}{% endif %}{% endif %}"
+    value_count:
+      cause: "The statement does not give one value for each column that it names. Columns named: {{ paintedwolf.database_columns_named }}. Values in the row: {{ paintedwolf.database_values_given }}."
+      fix: Give one value for each named column.
     attach_refused:
       cause: ATTACH accepts only another listed session database, by its address.
       fix: "Report the failed step and any confirmed effects.{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}"
@@ -52,6 +58,9 @@ x-paintedwolf-reasons:
     records_held:
       cause: An earlier change to the session's records has yet to settle.
       fix: Check which changes took effect before sending any more.
+    records_failed:
+      cause: An error in the host stopped this change to the session's records.
+      fix: Do not send the same change in another form. Report the failed step and any confirmed effects.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
@@ -68,6 +77,24 @@ x-paintedwolf-reasons:
       cause: "The project read reached {{ paintedwolf.database_files_read }} of {{ paintedwolf.database_files_total }} files."
       fix: Narrow the statement by path or name, or try again. The files already read are kept.
 x-paintedwolf-scenarios:
+  - id: value-count
+    vars:
+      tool: command
+      database_reason: value_count
+      database_line: 1
+      database_columns_named: 5
+      database_values_given: 4
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: records-failed
+    vars:
+      tool: command
+      database_reason: records_failed
+      database_line: 1
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: records-held
     vars:
       tool: command
@@ -205,6 +232,119 @@ x-paintedwolf-scenarios:
       program_uncertain_effects: 0
     expect_contains:
       - "git_commit_files"
+  - id: statement-ends-with-open-bracket
+    vars:
+      tool: command
+      database_reason: syntax
+      database_line: 1
+      database_fault_line: 9
+      database_fault_column: 12
+      database_fault_ended: true
+      database_fault_before: '`…notes(a) VALUES (1`'
+      database_bracket_line: 1
+      database_bracket_column: 30
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: quote-not-closed
+    vars:
+      tool: command
+      database_reason: syntax
+      database_line: 1
+      database_fault_line: 2
+      database_fault_column: 4
+      database_fault_quote: true
+      database_fault_text: "`'it is`"
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: word-cannot-stand-there
+    vars:
+      tool: command
+      database_reason: syntax
+      database_line: 1
+      database_fault_line: 1
+      database_fault_column: 10
+      database_fault_text: '`FORM`'
+      database_fault_before: '`SELECT a`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: parameters-and-values-differ
+    vars:
+      tool: command
+      database_reason: syntax
+      database_line: 1
+      database_parameters_differ: true
+      database_parameters: 2
+      database_parameter_values: 0
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: table-missing
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_missing_table: '`notez`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: table-of-a-folder
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_missing_table: '`source_files`'
+      database_table_in_folder: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: table-of-the-records
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_missing_table: '`workers`'
+      database_table_in_records: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: declared-columns
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_fault_line: 1
+      database_fault_column: 8
+      database_fault_name: true
+      database_fault_text: '`landed_at`'
+      database_columns: ['`landings.landing_id`', '`landings.outcome`', '`landings.settled_at`']
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: column-missing
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_missing_table: '`notes`'
+      database_missing_column: '`titel`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: name-not-resolved
+    vars:
+      tool: command
+      database_reason: unknown_object
+      database_line: 1
+      database_fault_line: 1
+      database_fault_column: 8
+      database_fault_name: true
+      database_fault_text: '`titel`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: too-many-calls
     vars:
       tool: command

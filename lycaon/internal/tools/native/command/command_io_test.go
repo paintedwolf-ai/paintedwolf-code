@@ -3,13 +3,14 @@ package command
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -149,7 +150,7 @@ func commandIOFor(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	if err != nil {
 		return hostcmd.IOParams{}, err
 	}
-	return CommandIO(ctx, b, tctx, plan, nil, tool)
+	return CommandIO(ctx, b, tctx, plan, tool)
 }
 
 func TestCommandIOInlineReadResolveFailure(t *testing.T) {
@@ -248,7 +249,7 @@ func TestRedirectReportsOnlyUsableScopePatterns(t *testing.T) {
 		if tokens.Self == "alice" || tokens.Job == "alice" {
 			want = []string{"work/alice/**"}
 		}
-		if rejection.Data["patterns_count"] != len(want) || rejection.Data["patterns_list"] != formatGlobsMarkdown(want) {
+		if rejection.Data["patterns_count"] != len(want) || rejection.Data["patterns_list"] != toolrejection.PatternsList(want) {
 			t.Errorf("tokens %+v, report %v", tokens, rejection.Data)
 		}
 	}

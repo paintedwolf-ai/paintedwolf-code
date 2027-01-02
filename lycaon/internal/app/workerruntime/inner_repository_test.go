@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -221,14 +222,9 @@ func TestARepositoryTheWorkerMadeIsKept(t *testing.T) {
 	}
 }
 
-// In a mounted folder the .git of a repository the worker makes is among its changes.
-func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
-	f := newEngineFixture(t)
-	projectWithInnerRepository(f)
-	task := f.claimMountedWorker()
-	tool := filepath.Join(t.TempDir(), "tool")
-	oid := makeRepository(t, tool)
-	core := f.liveView(task.WorkspaceRoot).Core
+// copyIn writes the folder tool into a mounted view.
+func copyIn(t *testing.T, core *layeredfs.Core, tool string) {
+	t.Helper()
 	testutil.FailErr(t, "copy the repository in", fs.WalkDir(os.DirFS(tool), ".", func(rel string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -244,10 +240,80 @@ func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+// In a mounted folder the .git of a repository the worker makes is among its changes.
+func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
+	f := newEngineFixture(t)
+	projectWithInnerRepository(f)
+	task := f.claimMountedWorker()
+	tool := filepath.Join(t.TempDir(), "tool")
+	oid := makeRepository(t, tool)
+	core := f.liveView(task.WorkspaceRoot).Core
+	copyIn(t, core, tool)
+	behind := layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "behind"}
+	_, err := core.Mkdir(behind, 0o755)
+	testutil.FailErr(t, "make a folder", err)
+	_, err = core.Symlink("../tool/.git", layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "behind/.git"})
+	testutil.FailErr(t, "link a repository", err)
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-	saved := f.checkpointOf(task).PrivateGit.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
+	git := f.checkpointOf(task).PrivateGit
+	saved := git.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
 	if !saved.Made || saved.Refs[saved.HeadRef] != oid {
-		t.Fatalf("checkpoint holds %+v, want %s", saved, oid)
+		t.Errorf("checkpoint holds %+v, want %s", saved, oid)
+	}
+	if want := (checkpoint.UnsavedRepository{Path: behind, Reason: "not_followed"}); len(git.Unsaved) != 1 || git.Unsaved[0] != want {
+		t.Errorf("unsaved repositories %+v, want %+v", git.Unsaved, want)
+	}
+}
+
+// A clone can have any size and the worker's writes wait during the hold, so the checkpoint uses the files
+// and objects it copied before. Here the view's own ones are unusable from the start of the hold.
+func TestTheHoldOfACheckpointReadsNothingOfACloneCopiedBefore(t *testing.T) {
+	f := newEngineFixture(t)
+	projectWithInnerRepository(f)
+	task := f.claimMountedWorker()
+	tool := filepath.Join(t.TempDir(), "tool")
+	oid := makeRepository(t, tool)
+	view := f.liveView(task.WorkspaceRoot)
+	copyIn(t, view.Core, tool)
+	copied := map[string]bool{"made\n": true}
+	testutil.FailErr(t, "list objects", filepath.WalkDir(filepath.Join(tool, ".git", "objects"), func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(name)
+		copied[string(data)] = true
+		return err
+	}))
+	damaged := 0
+	f.bound.LinuxAdapter.(*adaptertest.Mounted).Held = func(string) {
+		testutil.FailErr(t, "damage the view's files", filepath.WalkDir(view.BackingDir, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			data, err := os.ReadFile(name)
+			if err != nil || !copied[string(data)] {
+				return err
+			}
+			damaged++
+			return os.Truncate(name, 0)
+		}))
+	}
+	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	saved := f.checkpointOf(task)
+	git := saved.PrivateGit
+	if damaged < len(copied) {
+		t.Fatalf("damaged %d of %d files", damaged, len(copied))
+	}
+	repo := git.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
+	if !repo.Made || repo.Refs[repo.HeadRef] != oid {
+		t.Errorf("checkpoint holds %+v, unsaved %+v, want %s", repo, git.Unsaved, oid)
+	}
+	made, err := checkpointStore(f).ReadEntryContent(saved.CheckpointID, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "tool/made.txt"})
+	testutil.FailErr(t, "read the checked-out file", err)
+	if string(made) != "made\n" {
+		t.Errorf("the checked-out file holds %q", made)
 	}
 }
 
@@ -284,8 +350,16 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	makeRepository(t, filepath.Join(root, "node_modules", "one"))
 	makeRepository(t, filepath.Join(root, "node_modules", "two"))
 	writeTreeFile(t, root, "linked/.git", "gitdir: "+filepath.Join(outside, ".git")+"\n")
+	testutil.FailErr(t, "make a folder", os.Mkdir(filepath.Join(root, "behind"), 0o755))
+	testutil.FailErr(t, "link a repository", os.Symlink(filepath.Join(outside, ".git"), filepath.Join(root, "behind", ".git")))
 	writeTreeFile(t, root, "broken/.git/HEAD", strings.Repeat("a", 40)+"\n")
 	gittest.Run(t, root, "clone", "-q", outside, "plain-clone")
+	makeRepository(t, filepath.Join(root, "headless"))
+	testutil.FailErr(t, "remove HEAD", os.Remove(filepath.Join(root, "headless", ".git", "HEAD")))
+	// Neither of these has a commit to lose.
+	writeTreeFile(t, root, "uncommitted/code.txt", "new\n")
+	gittest.Init(t, filepath.Join(root, "uncommitted"))
+	writeTreeFile(t, root, "hollow/.git/description", "no repository\n")
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
 	git := f.checkpointOf(task).PrivateGit
@@ -293,7 +367,7 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	for _, unsaved := range git.Unsaved {
 		named[unsaved.Path.Rel] = unsaved.Reason
 	}
-	want := map[string]string{"node_modules": "cached", "linked": "outside", "broken": "unreadable"}
+	want := map[string]string{"node_modules": "cached", "linked": "outside", "behind": "not_followed", "broken": "unreadable", "headless": "unreadable"}
 	if !maps.Equal(named, want) {
 		t.Errorf("unsaved repositories %v, want %v", named, want)
 	}

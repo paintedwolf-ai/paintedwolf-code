@@ -3,7 +3,7 @@ id: REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.review_verdict_gate_open, paintedwolf.verdict_delay_count, paintedwolf.workers_idle]
+requires_facts: [paintedwolf.review_verdict_gate_open, paintedwolf.verdict_delay_count, paintedwolf.workers_idle]
 when: paintedwolf.workers_idle && paintedwolf.review_verdict_gate_open && paintedwolf.verdict_delay_count < 2
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,7 +12,7 @@ message: Close out blocked — this review phase has no recorded verdict yet
 what: Tried to deliver the closing synthesis while the active review_loop phase's evidence gate is still open.
 cause: No terminal verdict has been recorded for this review phase — prose cannot record one.
 why: 'A review phase only leaves through its verdict; closing out without it strands the workflow with the review still pending.'
-fix: '{{ paintedwolf.next_steps }} Choose a terminal value only when the evidence supports it; preserve unresolved findings and user limits. Other gates and advancement rules still apply.'
+fix: 'Write the verdict as a row in `verdicts`, in the shape that the current phase states, citing review evidence that you observed. Choose a terminal value only when the evidence supports it; preserve unresolved findings and user limits. Other gates and advancement rules still apply.'
 instead: "If the required review cannot be completed, report the specific blocker through the available decision channel rather than fabricating a terminal verdict."
 x-paintedwolf-scenarios:
   - id: verdict_missing

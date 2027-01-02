@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -38,9 +39,14 @@ type Resolved struct {
 	ToolOutput bool
 }
 
-// EffectLocation returns descriptor-relative path authority.
+// EffectLocation returns descriptor-relative path authority. ScopeRel is empty
+// for the root folder itself of a worker, the scratch area or an outside grant.
 func (r Resolved) EffectLocation() fseffect.Location {
-	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(r.ScopeRel)}
+	rel := r.ScopeRel
+	if rel == "" {
+		rel = "."
+	}
+	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(rel)}
 }
 
 // controlPlaneReject refuses an absolute or resolved path inside the host state
@@ -60,7 +66,8 @@ func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.Pat
 	}
 	return &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied,
-		Data: map[string]any{"path": filepath.ToSlash(abs), "mode": mode},
+		Data: map[string]any{"path": filepath.ToSlash(abs), "mode": mode,
+			"exact_read_asks": op == sandbox.PathOpRead && confine.ExactReadAsks(abs, tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir)},
 	}
 }
 
@@ -104,7 +111,7 @@ func ResolveWriteRootRelative(
 	check func(Resolved) error,
 ) (Resolved, error) {
 	if sandbox.HasParentTraversal(relPath) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
 	}
 	if strings.ContainsRune(relPath, 0) {
 		return Resolved{}, fmt.Errorf("path contains NUL byte")
@@ -115,7 +122,7 @@ func ResolveWriteRootRelative(
 	}
 	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
 	if cleanRel == "" || cleanRel == "." || cleanRel == "/" || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
 	}
 	if class, denied := repositoryMetadataClass(cleanRel); denied {
 		return Resolved{}, gitInternalsWriteReject(relPath, class)
@@ -154,7 +161,7 @@ func ResolveWriteRootRelative(
 			return Resolved{}, reject
 		}
 		if settingsoverlay.IsRecoveryRelPath(child.ScopeRel) || settingsoverlay.HasRecoverySegment(child.Abs) {
-			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+			return Resolved{}, appStorageReject(relPath)
 		}
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
@@ -208,6 +215,7 @@ func unfollowedEntry(tctx tools.ToolContext, writeRoot string, root projectroot.
 		DisplayPath: QualifyAbs(tctx, root, filepath.Join(root.Path, filepath.FromSlash(scopeRel))),
 		ScopeRel:    scopeRel,
 		Root:        root,
+		External:    root.External,
 	}
 }
 
@@ -219,7 +227,7 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 		return Resolved{}, err
 	}
 	if resolved.External {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
 	}
 	if _, err := ResolveRead(ctx, b, tctx, modelPath); err != nil {
 		return Resolved{}, err
@@ -228,7 +236,8 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 }
 
 // ResolveReviewEntry is ResolveReview for a place whose own entry counts, as in
-// the Git index. A symbolic link there is not followed, so it can lead nowhere.
+// the Git index. A symbolic link there is not followed, so it can lead nowhere,
+// and the index can still hold an entry whose folder has become a file.
 func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	folder, err := ResolveReview(ctx, b, tctx, filepath.Dir(modelPath))
 	if err == nil {
@@ -242,7 +251,26 @@ func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			}
 		}
 	}
-	return ResolveReview(ctx, b, tctx, modelPath)
+	resolved, err := ResolveReview(ctx, b, tctx, modelPath)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return belowFile(ctx, b, tctx, modelPath)
+	}
+	return resolved, err
+}
+
+// belowFile is the place of an entry whose folder has become a file. Nothing
+// can lie there, so the limits of that file decide about it.
+func belowFile(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	above := filepath.Dir(modelPath)
+	file, err := ResolveReview(ctx, b, tctx, above)
+	if errors.Is(err, syscall.ENOTDIR) && above != filepath.Dir(above) {
+		file, err = belowFile(ctx, b, tctx, above)
+	}
+	if err != nil {
+		return Resolved{}, err
+	}
+	entry := ChildResolved(tctx, file, filepath.Base(modelPath))
+	return entry, ReachedEntryReject(entry, modelPath)
 }
 
 // resolveMutationScope resolves a write that follows the links above the entry.
@@ -269,7 +297,11 @@ func resolveWriteScope(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		return Resolved{}, err
 	}
 	// Resolution can expose repository metadata hidden by its input spelling.
-	if class, denied := repositoryMetadataClass(resolved.ScopeRel); denied {
+	place := resolved.ScopeRel
+	if resolved.External {
+		place = resolved.Abs
+	}
+	if class, denied := repositoryMetadataClass(place); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
 	}
 	return resolved, nil
@@ -317,7 +349,7 @@ func IsSpecialMutationRel(rel string) bool {
 
 // RecordResolvedMutation records a primary-tree write for an already-resolved path.
 func RecordResolvedMutation(ctx context.Context, tctx tools.ToolContext, resolved Resolved) {
-	if tctx.Source.MutationRecorder == nil || resolved.External || strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
+	if tctx.Source.MutationRecorder == nil || resolved.External || resolved.Root.External || strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
 		return
 	}
 	rel := resolved.ScopeRel
@@ -338,6 +370,33 @@ func repositoryMetadataClass(path string) (string, bool) {
 		return "metadata", true
 	}
 	return "", false
+}
+
+// WriteRefusal is the refusal of a write into repository metadata or the
+// recovery store, which no answer lifts. Any other path has none.
+func WriteRefusal(tctx tools.ToolContext, modelPath string) error {
+	names := []string{modelPath}
+	if path, err := tools.ApprovalFilePath(tctx, modelPath); err == nil {
+		path = fspath.CanonicalPath(path)
+		inside := false
+		for _, root := range workspaceRoots(tctx) {
+			if rel, err := filepath.Rel(fspath.CanonicalPath(root), path); err == nil && filepath.IsLocal(rel) {
+				names, inside = append(names, rel), true
+			}
+		}
+		if !inside {
+			names = append(names, path)
+		}
+	}
+	for _, name := range names {
+		if class, denied := repositoryMetadataClass(name); denied {
+			return gitInternalsWriteReject(modelPath, class)
+		}
+		if settingsoverlay.HasRecoverySegment(name) {
+			return appStorageReject(modelPath)
+		}
+	}
+	return nil
 }
 
 func gitInternalsWriteReject(path, class string) error {
@@ -376,7 +435,7 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	// without a branch writes there too.
 	if scratchResolved, ok, err := resolveSessionArea(ctx, b, tctx, modelPath, op); ok || err != nil {
 		if err != nil {
-			return Resolved{}, mapResolveErr(err, modelPath)
+			return Resolved{}, mapResolveErr(tctx, err, modelPath)
 		}
 		return scratchResolved, nil
 	}
@@ -430,7 +489,7 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		if ordinary, ok, scopeErr := resolveFilesystemPath(ctx, b, tctx, modelPath, op); ok || scopeErr != nil {
 			return ordinary, scopeErr
 		}
-		return Resolved{}, mapResolveErr(err, modelPath)
+		return Resolved{}, mapResolveErr(tctx, err, modelPath)
 	}
 	if reject := controlPlaneReject(tctx, abs, op); reject != nil {
 		return Resolved{}, reject
@@ -441,19 +500,17 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	}
 	scopeRel := placed.ScopeRel
 	if b != nil {
-		switch op {
-		case sandbox.PathOpRead:
-			if err := b.AssertReadScope(ctx, root.Path, scopeRel, tctx.ProfileID()); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
+		check := b.AssertPathAllowed(ctx, root.Path, scopeRel, op)
+		if op == sandbox.PathOpRead {
+			check = b.AssertReadScope(ctx, root.Path, scopeRel, tctx.ProfileID())
+		}
+		if errors.Is(check, sandbox.ErrPathEscape) {
+			if granted, ok, err := resolveBeyondLink(tctx, abs, op); ok || err != nil {
+				return granted, err
 			}
-		case sandbox.PathOpWrite:
-			if err := b.AssertPathAllowed(ctx, root.Path, scopeRel, sandbox.PathOpWrite); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
-			}
-		default:
-			if err := b.AssertPathAllowed(ctx, root.Path, scopeRel, op); err != nil {
-				return Resolved{}, mapResolveErr(err, modelPath)
-			}
+		}
+		if check != nil {
+			return Resolved{}, mapResolveErr(tctx, check, modelPath)
 		}
 	}
 	return placed, nil
@@ -467,7 +524,7 @@ func placeInFolder(tctx tools.ToolContext, root projectroot.RootRef, abs, modelP
 	}
 	scopeRel := projectroot.ScopeRel(root, abs)
 	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(abs) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, appStorageReject(modelPath)
 	}
 	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
 		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
@@ -519,34 +576,36 @@ func resolveHostDataRead(tctx tools.ToolContext, modelPath string) (Resolved, bo
 	}, true, nil
 }
 
-func mapResolveErr(err error, modelPath string) error {
+func mapResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 	if errors.Is(err, sandbox.ErrPathEscape) {
-		return surveyPathEscapeReject(modelPath)
+		return surveyPathEscapeReject(tctx, modelPath)
 	}
 	switch {
 	case errors.Is(err, projectroot.ErrNoProjectRoots):
 		return noRootsReject()
 	case errors.Is(err, projectroot.ErrPathEscape):
-		return surveyPathEscapeReject(modelPath)
+		return surveyPathEscapeReject(tctx, modelPath)
 	default:
 		return err
 	}
 }
 
-// surveyPathEscapeReject names the boundary in fixed copy: the reason never
-// echoes err.Error(), whose payload can carry host absolute paths.
-func surveyPathEscapeReject(modelPath string) error {
-	return &toolrejection.ToolReject{
-		Code: policycode.SurveyPathEscape,
-		Data: map[string]any{"path": modelPath, "reason": "path escapes the attached folders"},
-	}
+// surveyPathEscapeReject refuses a path outside the attached folders.
+func surveyPathEscapeReject(tctx tools.ToolContext, modelPath string) error {
+	place := projectroot.LeadsTo(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
+	return pathEscapeReject(modelPath, place != "" && appStorage(tctx, place, false))
 }
 
-// appStorageReject refuses a write to what the app keeps for its own recovery.
-func appStorageReject(modelPath string) error {
+// appStorageReject refuses a path already found in the app's own storage,
+// which its spelling need not show.
+func appStorageReject(modelPath string) error { return pathEscapeReject(modelPath, true) }
+
+// pathEscapeReject names the boundary in fixed copy: the reason never echoes
+// err.Error(), whose payload can carry host absolute paths.
+func pathEscapeReject(modelPath string, ownStorage bool) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.SurveyPathEscape,
-		Data: map[string]any{"path": modelPath, "app_storage": true, "reason": "path holds the app's recovery data"},
+		Data: map[string]any{"path": modelPath, "app_storage": ownStorage, "reason": "path escapes the attached folders"},
 	}
 }
 
@@ -574,22 +633,38 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }
 
-// FolderVariables returns the shell variable bindings for the caller's
-// attached/draft folders plus scratch and output. Each value follows the
-// caller's own resolution (workers with a branch receive their branch
-// directories) via tools.CallerRootDir. The outside namespace receives no
-// variable.
-func FolderVariables(tctx tools.ToolContext) map[string]string {
-	vars := make(map[string]string, len(tctx.Source.Roots)+2)
+// NamedFolder is a folder that the caller's programs find in an environment
+// variable, and the directory that the variable names.
+type NamedFolder struct {
+	Root projectroot.RootRef
+	Dir  string
+}
+
+// NamedFolders returns the caller's attached/draft folders that have an
+// environment variable. Each directory follows the caller's own resolution
+// (workers with a branch receive their branch directories) via
+// tools.CallerRootDir. The outside namespace has no variable. Prompts list
+// these folders and FolderVariables sets them.
+func NamedFolders(tctx tools.ToolContext) []NamedFolder {
+	folders := make([]NamedFolder, 0, len(tctx.Source.Roots))
 	for _, r := range tctx.Source.Roots {
 		if r.Outside || r.Path == "" || r.Variable == "" {
 			continue
 		}
-		dir, err := tools.CallerRootDir(tctx, r)
-		if err != nil {
-			continue
+		if dir, err := tools.CallerRootDir(tctx, r); err == nil {
+			folders = append(folders, NamedFolder{Root: r, Dir: dir})
 		}
-		vars[r.Variable] = dir
+	}
+	return folders
+}
+
+// FolderVariables returns the environment variables of the caller's folders
+// plus scratch and output.
+func FolderVariables(tctx tools.ToolContext) map[string]string {
+	folders := NamedFolders(tctx)
+	vars := make(map[string]string, len(folders)+2)
+	for _, folder := range folders {
+		vars[folder.Root.Variable] = folder.Dir
 	}
 	if scratch := strings.TrimSpace(tctx.Host.SessionScratchDir); scratch != "" {
 		vars[projectroot.VirtualScratchLabel] = filepath.Clean(scratch)
@@ -804,11 +879,7 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 	if !filepath.IsAbs(path) {
 		return "", "", "", false
 	}
-	areas := projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
-	}
-	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	display, matched := tc.SessionAreas().DisplayAbs(fspath.CanonicalPath(path), "@")
 	if !matched {
 		return "", "", "", false
 	}
@@ -820,12 +891,4 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		return area, rel, tc.Host.SessionOutputDir, true
 	}
 	return area, rel, tc.Host.SessionScratchDir, true
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

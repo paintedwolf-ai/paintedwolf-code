@@ -32,9 +32,6 @@ import (
 
 func NewServerForTest(t *testing.T, deps hostapi.Dependencies, opts ...TestDeps) *hostapi.Server {
 	t.Helper()
-	if deps.Core.UserNotices == nil {
-		deps.Core.UserNotices = TestUserNotices(t)
-	}
 	for _, opt := range opts {
 		opt(&deps)
 	}
@@ -117,13 +114,15 @@ func NewTestServerWithWorkflows(t *testing.T, opts ...TestDeps) *hostapi.Server 
 	return NewTestServerWithWorkflowRegistry(t, toolstest.NewRegistry(), opts...)
 }
 
+// RequiredTestDeps supplies every dependency the route families require that
+// deps leaves unset.
 func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependencies {
 	t.Helper()
 	fill := apitestdeps.Deps{
 		ApprovalGate:      deps.Approvals.ApprovalGate,
 		ApprovalDecisions: deps.Approvals.Authority.ApprovalDecisions,
 		Database:          deps.Core.Database, Store: deps.Core.Store, Projects: deps.Core.Projects, Sessions: deps.Core.Sessions,
-		Settings: deps.Core.Settings, Invocations: deps.Core.Invocations, MutationGate: deps.Core.MutationGate,
+		Settings: deps.Core.Settings, Invocations: deps.Core.Invocations, MutationGate: deps.Core.MutationGate, UserNotices: deps.Core.UserNotices,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, SecretIgnores: deps.Approvals.SecretIgnores, SourceLedger: deps.Source.SourceLedger,
 		SourceMutations: deps.Source.SourceMutations, FileOperations: deps.Source.FileOperations,
 		EditorDocuments: deps.Source.EditorDocuments, FileBriefings: deps.Source.Briefings.Files, Workflows: deps.Workflow.Workflows,
@@ -133,7 +132,7 @@ func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependenc
 		MCP: deps.External.MCP, ExtensionViews: deps.Extensions.ExtensionViews,
 		ContributionReceipts: deps.Extensions.Contributions.Receipts, ContributionAuthority: deps.Extensions.Contributions.Authority,
 		LLM: deps.Providers.LLM, CostTracker: deps.Providers.CostTracker, Events: deps.Host.Events, EventPublisher: deps.Host.EventPublisher,
-		HostIdentity: deps.Host.HostIdentity, Checkpoints: deps.Approvals.Checkpoints, ProgressStore: deps.Source.ProgressStore,
+		HostIdentity: deps.Host.HostIdentity, Checkpoints: deps.Approvals.Checkpoints, ReviewSkips: deps.Approvals.ReviewSkips, ProgressStore: deps.Source.ProgressStore,
 		VisualStore: deps.Source.VisualStore, HistoryStorage: deps.External.HistoryStorage, HostResources: deps.Host.HostResources,
 		HostPower: deps.Host.HostPower, Pricing: deps.Host.Pricing, AgentPresence: deps.Source.AgentPresence, Workers: deps.Workflow.Workers, Tasks: deps.Workflow.Tasks, Branches: deps.Workflow.Branches,
 		WorkerCancel: deps.Workflow.WorkerCancel, Board: deps.Workflow.Board,
@@ -144,6 +143,7 @@ func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependenc
 	deps.Approvals.Authority.ApprovalDecisions = fill.ApprovalDecisions
 	deps.Core.Database, deps.Core.Store, deps.Core.Projects, deps.Core.Sessions = fill.Database, fill.Store, fill.Projects, fill.Sessions
 	deps.Core.Settings, deps.Core.Invocations, deps.Core.MutationGate = fill.Settings, fill.Invocations, fill.MutationGate
+	deps.Core.UserNotices = fill.UserNotices
 	deps.Approvals.ManagedSecrets, deps.Approvals.SecretIgnores, deps.Source.SourceLedger = fill.ManagedSecrets, fill.SecretIgnores, fill.SourceLedger
 	deps.Source.SourceMutations, deps.Source.FileOperations = fill.SourceMutations, fill.FileOperations
 	if deps.Source.SourceInventory == nil {
@@ -156,7 +156,7 @@ func RequiredTestDeps(t *testing.T, deps hostapi.Dependencies) hostapi.Dependenc
 	deps.External.MCP, deps.Extensions.ExtensionViews = fill.MCP, fill.ExtensionViews
 	deps.Extensions.Contributions.Receipts, deps.Extensions.Contributions.Authority = fill.ContributionReceipts, fill.ContributionAuthority
 	deps.Providers.LLM, deps.Providers.CostTracker, deps.Host.Events, deps.Host.EventPublisher = fill.LLM, fill.CostTracker, fill.Events, fill.EventPublisher
-	deps.Host.HostIdentity, deps.Approvals.Checkpoints, deps.Source.ProgressStore = fill.HostIdentity, fill.Checkpoints, fill.ProgressStore
+	deps.Host.HostIdentity, deps.Approvals.Checkpoints, deps.Approvals.ReviewSkips, deps.Source.ProgressStore = fill.HostIdentity, fill.Checkpoints, fill.ReviewSkips, fill.ProgressStore
 	deps.Source.VisualStore, deps.External.HistoryStorage, deps.Host.HostResources = fill.VisualStore, fill.HistoryStorage, fill.HostResources
 	deps.Host.HostPower, deps.Host.Pricing, deps.Source.AgentPresence = fill.HostPower, fill.Pricing, fill.AgentPresence
 	deps.Workflow.Workers, deps.Workflow.Tasks, deps.Workflow.WorkerCancel, deps.Workflow.Board = fill.Workers, fill.Tasks, fill.WorkerCancel, fill.Board
@@ -204,9 +204,6 @@ func WithSQLProjects(t *testing.T) TestDeps {
 		d.Core.Projects = project.NewSQLRegistry(database)
 	}
 }
-
-// requiredTestDeps supplies every dependency the route families require that
-// deps leaves unset.
 
 func WithTrustSurfaces(t *testing.T) TestDeps {
 	t.Helper()

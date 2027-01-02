@@ -30,13 +30,14 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	if err != nil {
 		return result, err
 	}
-	originalCheck := check
-	check = func() error {
+	// The exceptions are read again only before output leaves.
+	checkSource := check
+	checkRelease := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if originalCheck != nil {
-			if err := originalCheck(); err != nil {
+		if checkSource != nil {
+			if err := checkSource(); err != nil {
 				return err
 			}
 		}
@@ -67,8 +68,9 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 	if len(prefix) > window {
 		return result, &StreamLimitError{"screen_label_bytes", int64(window), int64(len(prefix))}
 	}
-	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: check, observe: observe}
+	state := streamScreen{matcher: m, memory: memory, needles: needles, hits: streamHits{memory: memory}, bounds: bounds, policy: policy, check: checkRelease, observe: observe}
 	state.result.ClassificationRevision = revision
+	state.result.LongestMatch = int64(max(longest, overlap))
 	if err := state.grow(len(prefix) + streamReadBytes); err != nil {
 		return result, err
 	}
@@ -84,8 +86,10 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 		if err := ctx.Err(); err != nil {
 			return state.result, err
 		}
-		if err := check(); err != nil {
-			return state.result, err
+		if checkSource != nil {
+			if err := checkSource(); err != nil {
+				return state.result, err
+			}
 		}
 		// A complete detector window plus the largest exact spelling and token
 		// context makes every candidate beginning in the next committed prefix whole.
@@ -117,14 +121,19 @@ func (m *Matcher) ScreenBytes(ctx context.Context, src io.Reader, dst io.Writer,
 					return state.result, readErr
 				}
 				eof = true
+				if policy.Cut {
+					if err := state.findOpenEnd(ctx); err != nil {
+						return state.result, err
+					}
+				}
 			}
 			continue
 		}
 		if err := state.advance(ctx, dst, window, overlap, eof); err != nil {
 			return state.result, err
 		}
-		if eof && state.emit == state.base+int64(len(state.buffer)) {
-			return state.result, check()
+		if eof && state.catalog == state.base+int64(len(state.buffer)) {
+			return state.result, checkRelease()
 		}
 	}
 }
@@ -142,7 +151,24 @@ type streamScreen struct {
 	buffer                           []byte
 	bufferCharge                     int64
 	base, catalog, emit, inputOrigin int64
-	result                           StreamResult
+	// openEnd is where an unfinished value may begin in an input that was cut.
+	openEnd *int64
+	result  StreamResult
+}
+
+func (s *streamScreen) findOpenEnd(ctx context.Context) error {
+	charge := int64(len(s.buffer))*3 + int64(len(s.buffer)/referenceContextBytes+1)*256
+	if err := s.memory.take(charge); err != nil {
+		return err
+	}
+	defer s.memory.release(charge)
+	at, err := s.matcher.openEnd(ctx, maskReferenceTokens(string(s.buffer)).text, s.needles, s.policy.ManagedEchoes)
+	if err != nil {
+		return err
+	}
+	end := s.base + int64(at)
+	s.openEnd = &end
+	return nil
 }
 
 func (s *streamScreen) grow(n int) error {
@@ -194,6 +220,9 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 	}
 	s.catalog = next
 	cutoff := harvestUntil
+	if s.openEnd != nil {
+		cutoff = min(cutoff, *s.openEnd)
+	}
 	// Do not split a pending covered interval. Later windows may extend it and the
 	// existing union/attribution policy must see the complete interval before use.
 	for changed := true; changed; {

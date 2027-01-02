@@ -5,11 +5,6 @@ import { expect, type APIRequestContext } from "@playwright/test";
 import { apiConfig, apiJson, apiPostPrompt, modelIndependentWebE2e, openProjectFilesFixture, webE2e } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
 
-// The tool result may prefix its JSON payload with display text.
-function programResult(content: string): { status: number; stdout: string; stderr: string } {
-  return JSON.parse(content.slice(content.indexOf("{")));
-}
-
 // An open editor document can briefly hold the per-path lock while syncing an update;
 // retry only the host's retryable source_path_busy refusal with the same operation_id
 // (prepareExecution resets sourceMutationFailed rows for idempotent retry) and fail
@@ -151,24 +146,15 @@ webE2e("a process the agent launches reads the person's unsaved text", async ({ 
     const prompt = await apiPostPrompt(request, sessionId, { text: "Report what changed in shared.txt." });
     expect(prompt.ok(), await prompt.text()).toBe(true);
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("update_progress");
-    await driver.completed(await driver.invoke("update_progress", {
-      replace: [{ label: "Report what changed in shared.txt" }],
-    }));
-    const run = async (command: string) => {
-      const content = await driver.completed(await driver.invoke("command", { command }));
-      const result = programResult(content);
-      expect(result.status, content).toBe(0);
-      return { content, ...result };
-    };
-    expect((await run("git ls-files")).stdout).toContain("shared.txt");
+    await driver.insert("plan", { label: "Report what changed in shared.txt" });
+    expect((await driver.run("git ls-files")).stdout).toContain("shared.txt");
 
     await typeAndConfirm("Home", "Unsaved person 🐺\n");
 
-    expect((await run("cat shared.txt")).stdout).toContain("Unsaved person 🐺");
+    expect((await driver.run("cat shared.txt")).stdout).toContain("Unsaved person 🐺");
     expect(onDisk()).toBe("First line\nLast line\n");
 
-    const diff = await run("git diff -- shared.txt");
+    const diff = await driver.run("git diff -- shared.txt");
     expect(diff.stdout, diff.content).toContain("+Unsaved person 🐺");
     expect(diff.content).not.toContain("unsaved_documents");
     expect(onDisk()).toBe("Unsaved person 🐺\nFirst line\nLast line\n");
@@ -177,7 +163,7 @@ webE2e("a process the agent launches reads the person's unsaved text", async ({ 
 
     await typeAndConfirm("End", "Typed after the launch 世界\n");
     expect(onDisk()).not.toContain("Typed after the launch");
-    expect((await run("git diff -- shared.txt")).stdout).toContain("+Typed after the launch 世界");
+    expect((await driver.run("git diff -- shared.txt")).stdout).toContain("+Typed after the launch 世界");
     expect(onDisk()).toBe("Unsaved person 🐺\nFirst line\nLast line\nTyped after the launch 世界\n");
     await expect(editor).toContainText("Typed after the launch 世界");
   } finally {

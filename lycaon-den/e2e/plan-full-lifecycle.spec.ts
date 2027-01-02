@@ -293,33 +293,33 @@ webE2e.describe("plan full lifecycle", () => {
       const driver = manualHarnessTools(request, sessionId);
       const read = await driver.invoke("command", { command: `cat ${shellWord(blueprintPath)}` });
       await driver.completed(read);
-      const verdict = await driver.invoke("submit_verdict", {
+      await driver.insert("verdicts", {
         verdict: { verdict: "APPROVED", bullets: "Scope matches the fixture endpoint." },
         cited_evidence: [{ path: blueprintPath, line: 1 }],
       });
-      await driver.completed(verdict);
+      await expect
+        .poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase, {
+          timeout: 30_000,
+        })
+        .toBe("approve");
+
+      await apiApprovePlan(request, project.id, blueprintPath, planRunId);
+
+      // An automatic reply would end the implementation at once.
+      await expect
+        .poll(async () => {
+          const active = await apiTryGetActiveWorkflowRun(request, sessionId);
+          return active?.workflow_id === "implement" && active.current_phase === "work"
+            ? active
+            : null;
+        }, { timeout: 60_000 })
+        .toBeTruthy();
+
+      const planRun = await apiGetWorkflowRun(request, planRunId);
+      expect(planRun.current_phase).toBe("execute");
     } finally {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
     }
-    await expect
-      .poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase, {
-        timeout: 30_000,
-      })
-      .toBe("approve");
-
-    await apiApprovePlan(request, project.id, blueprintPath, planRunId);
-
-    await expect
-      .poll(async () => {
-        const active = await apiTryGetActiveWorkflowRun(request, sessionId);
-        return active?.workflow_id === "implement" && active.current_phase === "work"
-          ? active
-          : null;
-      }, { timeout: 60_000 })
-      .toBeTruthy();
-
-    const planRun = await apiGetWorkflowRun(request, planRunId);
-    expect(planRun.current_phase).toBe("execute");
 
     const decidedCard = liveChatStage(page).getByTestId("blueprint-card");
     await expect(decidedCard.getByTestId("blueprint-card-decision")).toContainText(

@@ -8,9 +8,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // handlerErrorTree names the HTTP handler layer of a module the
@@ -28,6 +29,8 @@ type handlerErrorTree struct {
 	// struct whose Code field every error response is built through.
 	codeType  string
 	errorBody string
+	// refusal is the interface a handler's typed refusals are passed as.
+	refusal string
 }
 
 // Keep the source position after releasing the SSA program.

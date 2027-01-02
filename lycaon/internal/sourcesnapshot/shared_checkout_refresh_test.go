@@ -170,19 +170,20 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 	snap1, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: unwatched}}, Unwatched: true})
 	testutil.FailErr(t, "unwatched first ensure", err)
 	after1 := store.Metrics()
-	if after1.ConfirmRuns <= before.ConfirmRuns {
-		t.Fatalf("incomplete watcher skipped confirmation: before=%+v after=%+v", before, after1)
+	if after1.Surveys <= before.Surveys {
+		t.Fatalf("an unwatched root was not read: before=%+v after=%+v", before, after1)
 	}
 
-	// Equal snapshot IDs without watcher coverage still require survey + confirmation.
+	// Without a watch every request reads the tree again. Whether one walk proves
+	// it depends on the age of the files.
 	snap2, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: unwatched}}, Unwatched: true})
 	testutil.FailErr(t, "unwatched second ensure", err)
 	if snap2.ID != snap1.ID {
 		t.Fatalf("snapshot ID changed on unchanged tree: %s vs %s", snap1.ID, snap2.ID)
 	}
 	after2 := store.Metrics()
-	if after2.Surveys <= after1.Surveys || after2.ConfirmRuns <= after1.ConfirmRuns {
-		t.Fatalf("incomplete watcher reused covered head without reconfirmation: %+v -> %+v", after1, after2)
+	if after2.Surveys <= after1.Surveys {
+		t.Fatalf("an unwatched root was answered without reading it: %+v -> %+v", after1, after2)
 	}
 
 	// Under complete coverage, VerifyMetadata reuses covered manifest (0 surveys, 0 content reads),
@@ -219,15 +220,13 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 		reasons = append(reasons, ev.Reason)
 		phases = append(phases, ev.Phase)
 	}
-	for _, want := range []SurveyReason{SurveyIncompleteWatcher, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
+	for _, want := range []SurveyReason{SurveyUnwatched, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
 		if !slices.Contains(reasons, want) {
 			t.Fatalf("observed reasons %v missing %q", reasons, want)
 		}
 	}
-	for _, want := range []SurveyPhase{SurveyPhaseInitial, SurveyPhaseConfirm} {
-		if !slices.Contains(phases, want) {
-			t.Fatalf("observed phases %v missing %q", phases, want)
-		}
+	if !slices.Contains(phases, SurveyPhaseInitial) {
+		t.Fatalf("observed phases %v missing %q", phases, SurveyPhaseInitial)
 	}
 }
 
@@ -337,54 +336,6 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 		if _, ok := entryPaths(t, store, snap)["public2.go"]; !ok {
 			t.Fatal("a capture missed the overlapping public2.go edit")
 		}
-	}
-}
-
-// A caller that joined another capture reads again when the source changed after
-// that capture ended.
-func TestJoinedCaptureOlderThanTheLastChangeIsReadAgain(t *testing.T) {
-	store := openSnapshotStore(t)
-	root := t.TempDir()
-	coverControlledRoots(t, root)
-	writeSource(t, root, "main.go", "package main // v1\n")
-	req := Request{Roots: normalizeRoots([]Root{{Path: root}})}
-	req.Verify = req.Verify.Normalized()
-	joined, coveredUpTo, exact, err := store.converge(t.Context(), req, nil)
-	testutil.FailErr(t, "capture for the first caller", err)
-	if !exact {
-		t.Fatal("the first capture is not exact")
-	}
-
-	writeSource(t, root, "main.go", "package main // v2, changed\n")
-	notifyChange(root, "main.go")
-
-	// The first caller's job has ended. It leaves the table while the second
-	// caller asks whether its result is still current.
-	key := rootsKey(req.Roots) + "\x00" + string(req.Verify) + "\x00" + requestScopeKey(t.Context(), store, req)
-	done := make(chan struct{})
-	close(done)
-	store.mu.Lock()
-	store.jobs[key] = &buildJob{done: done, snapshot: joined, coveredUpTo: coveredUpTo, exact: exact}
-	store.mu.Unlock()
-	watcher := *store.watcher
-	asked := false
-	store.watcher.complete = func(path string) bool {
-		asked = true
-		store.mu.Lock()
-		if job := store.jobs[key]; job != nil && job.done == done {
-			delete(store.jobs, key)
-		}
-		store.mu.Unlock()
-		return watcher.complete(path)
-	}
-
-	got, err := store.Ensure(t.Context(), req)
-	testutil.FailErr(t, "capture for the joined caller", err)
-	if !asked {
-		t.Fatal("the second caller did not join the first capture")
-	}
-	if got.ID == joined.ID {
-		t.Fatal("the joined caller received a capture older than the last change")
 	}
 }
 

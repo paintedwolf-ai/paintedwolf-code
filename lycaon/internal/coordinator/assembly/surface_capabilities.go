@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,14 +150,15 @@ func (e *promptSurface) resolveTurnRoster(
 	if len(declared) == 0 {
 		declared = spawn.AmbientAllowedAgents()
 	}
-	if sess.Mode == api.SessionModeAsk {
-		declared = prompts.ReadOnlyAgents(declared)
-	}
 	roster := inject.ResolveAgentRoster(profile.SurfaceID, declared, rootCount, repoKnownEmpty, webSearchEnabled)
+	if sess.Mode == api.SessionModeAsk {
+		roster.ExcludeWriters()
+	}
 	return &roster
 }
 
-func (e *promptSurface) taskOffered(sess *api.Session, surfaceID string, rootCount int) bool {
+// startsWorkers reports whether the turn offers the command that starts workers.
+func (e *promptSurface) startsWorkers(sess *api.Session, surfaceID string, rootCount int) bool {
 	var mode api.SessionMode
 	if sess != nil {
 		mode = sess.Mode
@@ -165,10 +167,10 @@ func (e *promptSurface) taskOffered(sess *api.Session, surfaceID string, rootCou
 	if err != nil {
 		return false
 	}
-	if plan.Immediate("task") {
+	if plan.Immediate(toolcontract.ToolCommand) {
 		return true
 	}
-	return plan.Deferred("task") && e.loadedTools(sess)["task"]
+	return plan.Deferred(toolcontract.ToolCommand) && e.loadedTools(sess)[toolcontract.ToolCommand]
 }
 
 // turnReader is the Reader of the coordinator request this assembly precedes,

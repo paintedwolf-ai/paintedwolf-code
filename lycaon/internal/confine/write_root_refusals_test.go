@@ -93,13 +93,13 @@ func TestWriteRootRefusalHoldsForEverySpelling(t *testing.T) {
 	targets := []string{resolvedConfigDir, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg")}
 	checked := 0
 	for _, target := range targets {
-		if confine.ValidateGrantedWriteRoots([]string{target}) == nil {
+		if confine.ValidateGrantedWriteRoots([]string{target}, "") == nil {
 			t.Errorf("protected target %q was not refused directly", target)
 			continue
 		}
 		for name, alias := range testutil.AliasSpellings(t, target) {
 			checked++
-			if confine.ValidateGrantedWriteRoots([]string{alias}) == nil {
+			if confine.ValidateGrantedWriteRoots([]string{alias}, "") == nil {
 				t.Errorf("%s via %s: %q is refused but the same directory spelled %q is accepted",
 					target, name, target, alias)
 			}

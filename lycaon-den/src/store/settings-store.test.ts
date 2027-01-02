@@ -67,6 +67,7 @@ describe("scoped settings projections", () => {
       review_paths: [],
       owned_review_paths: [],
       inherited_review_paths: [],
+      skips: [],
       revision,
       merged_from: ["project"],
     });

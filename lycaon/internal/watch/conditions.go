@@ -1,23 +1,16 @@
 package watch
 
 import (
-	"context"
 	"fmt"
-	"net"
-	"net/url"
-
 	"path"
-
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/watchkind"
@@ -75,12 +68,14 @@ func invalidDraft(msg string, fields ...string) error {
 	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
 }
 
-func parseConditionsArg(ctx context.Context, raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
+// parseStandingConditions reads the conditions of a proposed standing watch. A
+// chat without a folder has no source to watch.
+func parseStandingConditions(raw any, now, effectiveExpiry time.Time, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
 	items, ok := raw.([]any)
 	if !ok || len(items) < api.AgentWatchConditionsMinItems || len(items) > api.AgentWatchConditionsMaxItems {
 		return nil, invalidField("conditions", fmt.Sprintf("conditions must be an array of %d to %d objects", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems))
 	}
-	allowed := allowedConditionsForCall(deps.ProfileConditions, profileID, len(nonOutsideRoots(roots)) == 0 && len(roots) > 0)
+	rootless := len(nonOutsideRoots(roots)) == 0 && len(roots) > 0
 	out := make([]awaitstore.Condition, 0, len(items))
 	for i, item := range items {
 		prefix := fmt.Sprintf("conditions.%d", i)
@@ -93,13 +88,10 @@ func parseConditionsArg(ctx context.Context, raw any, now, effectiveExpiry time.
 		if !ok || kind == "" {
 			return nil, invalidField(prefix+".kind", "condition kind is required")
 		}
-		if declared, ok := watchkind.Lookup(kind); !ok || !declared.Watch {
-			return nil, invalidField(prefix+".kind", fmt.Sprintf("condition kind %q is not valid for watch", kind))
+		if rootless && watchkind.Is(kind, watchkind.IsSourceBacked) {
+			return nil, invalidField(prefix+".kind", fmt.Sprintf("%s needs a folder in the chat", kind))
 		}
-		if allowed != nil && !allowed[kind] {
-			return nil, notAllowedReject(kind, profileID, allowed)
-		}
-		cond, err := parseSingleWatchCondition(ctx, prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
+		cond, err := parseStandingCondition(prefix, kind, obj, now, effectiveExpiry)
 		if err != nil {
 			return nil, err
 		}
@@ -108,67 +100,11 @@ func parseConditionsArg(ctx context.Context, raw any, now, effectiveExpiry time.
 	return out, nil
 }
 
-func allowedConditionsForCall(profiles map[string]map[string]bool, profileID string, rootless bool) map[string]bool {
-	if len(profiles) == 0 {
-		return nil
-	}
-	src := profiles[strings.TrimSpace(profileID)]
-	out := make(map[string]bool, len(src))
-	for k, v := range src {
-		if !v {
-			continue
-		}
-		if rootless && watchkind.Is(k, watchkind.IsSourceBacked) {
-			continue
-		}
-		out[k] = true
-	}
-	return out
-}
-
-func parseSingleWatchCondition(ctx context.Context, prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
+func parseStandingCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time) (awaitstore.Condition, error) {
 	if err := checkAllowedConditionKeys(prefix, kind, obj); err != nil {
 		return awaitstore.Condition{}, err
 	}
 	switch kind {
-	case "all_workers_idle", "overlay_promote_pending", "scan_done":
-		return awaitstore.Condition{Kind: kind}, nil
-	case "next_worker_done", "worker_decision_needed", "worker_failed":
-		handles, err := parseOptionalHandles(prefix+".handles", obj["handles"], true)
-		if err != nil {
-			return awaitstore.Condition{}, err
-		}
-		if deps.WorkerKnown != nil {
-			for _, h := range handles {
-				known, err := deps.WorkerKnown(ctx, sessionID, h)
-				if err != nil {
-					return awaitstore.Condition{}, err
-				}
-				if !known {
-					return awaitstore.Condition{}, invalidField(prefix+".handles", fmt.Sprintf("unknown worker %q", h))
-				}
-			}
-		}
-		return awaitstore.Condition{Kind: kind, Handles: handles}, nil
-	case "process_done":
-		handles, err := parseOptionalHandles(prefix+".handles", obj["handles"], true)
-		if err != nil {
-			return awaitstore.Condition{}, err
-		}
-		if deps.ProcessKnown != nil {
-			for _, h := range handles {
-				if !deps.ProcessKnown(sessionID, h) {
-					return awaitstore.Condition{}, invalidField(prefix+".handles", fmt.Sprintf("unknown command handle %q", h))
-				}
-			}
-		}
-		return awaitstore.Condition{Kind: kind, Handles: handles}, nil
-	case "process_output":
-		return parseProcessOutputCondition(prefix, obj, deps, sessionID)
-	case "http_ready":
-		return parseHTTPWatchCondition(prefix, obj)
-	case "port_ready":
-		return parsePortWatchCondition(prefix, obj)
 	case "file_change":
 		return parseFileChangeCondition(prefix, obj)
 	case "git_ref":
@@ -176,7 +112,7 @@ func parseSingleWatchCondition(ctx context.Context, prefix, kind string, obj map
 	case "timer":
 		return parseTimerCondition(prefix, obj, now, effectiveExpiry)
 	default:
-		return awaitstore.Condition{}, invalidField(prefix+".kind", "unsupported condition kind")
+		return awaitstore.Condition{}, invalidField(prefix+".kind", "a standing watch takes file_change, git_ref or timer")
 	}
 }
 
@@ -187,129 +123,6 @@ func checkAllowedConditionKeys(prefix, kind string, obj map[string]any) error {
 		}
 	}
 	return nil
-}
-
-func parseOptionalHandles(field string, raw any, capAtEight bool) ([]string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	items, ok := raw.([]any)
-	if !ok || len(items) == 0 || (capAtEight && len(items) > MaxWaitHandles) {
-		return nil, invalidField(field, fmt.Sprintf("handles must be a non-empty array of up to %d strings", MaxWaitHandles))
-	}
-	out := make([]string, 0, len(items))
-	seen := map[string]bool{}
-	for _, item := range items {
-		s, ok := item.(string)
-		s = strings.TrimSpace(s)
-		if !ok || s == "" {
-			return nil, invalidField(field, "each handle must be a non-empty string")
-		}
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out, nil
-}
-
-func parseProcessOutputCondition(prefix string, obj map[string]any, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
-	handle, ok := obj["handle"].(string)
-	handle = strings.TrimSpace(handle)
-	if !ok || handle == "" {
-		return awaitstore.Condition{}, invalidField(prefix+".handle", "process_output requires a command handle")
-	}
-	if deps.ProcessKnown != nil && !deps.ProcessKnown(sessionID, handle) {
-		return awaitstore.Condition{}, invalidField(prefix+".handle", fmt.Sprintf("unknown command handle %q", handle))
-	}
-	cond := awaitstore.Condition{Kind: "process_output", Handle: handle}
-	if rawCursor, present := obj["cursor"]; present {
-		cursor, ok := awaitstore.ConditionInteger(rawCursor)
-		if !ok || cursor < 0 {
-			return awaitstore.Condition{}, invalidField(prefix+".cursor", "cursor must be a non-negative integer")
-		}
-		cond.Cursor = &cursor
-	}
-	return cond, nil
-}
-
-func parseHTTPWatchCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
-	rawURL, ok := obj["url"].(string)
-	if !ok || strings.TrimSpace(rawURL) == "" {
-		return awaitstore.Condition{}, invalidField(prefix+".url", "http_ready requires url")
-	}
-	declared, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || declared.Fragment != "" {
-		return awaitstore.Condition{}, invalidField(prefix+".url", "http_ready url is invalid or contains a fragment")
-	}
-	if portRaw, present := obj["port"]; present {
-		portVal, ok := awaitstore.ConditionInteger(portRaw)
-		if !ok || portVal <= 0 || portVal > 65535 {
-			return awaitstore.Condition{}, invalidField(prefix+".port", "http_ready port must be within 1..65535")
-		}
-		if declaredPort := declared.Port(); declaredPort != "" {
-			if declaredPort != strconv.FormatInt(portVal, 10) {
-				return awaitstore.Condition{}, invalidField(prefix+".port", "http_ready port conflicts with url port")
-			}
-		} else {
-			declared.Host = net.JoinHostPort(declared.Hostname(), strconv.FormatInt(portVal, 10))
-			rawURL = declared.String()
-		}
-	}
-	target, err := outboundhttp.NormalizeURL(rawURL)
-	if err != nil {
-		return awaitstore.Condition{}, invalidField(prefix+".url", err.Error())
-	}
-	method := "GET"
-	if rawMethod, present := obj["method"]; present {
-		m, ok := rawMethod.(string)
-		m = strings.ToUpper(strings.TrimSpace(m))
-		if !ok || (m != "GET" && m != "HEAD") {
-			return awaitstore.Condition{}, invalidField(prefix+".method", "http_ready method must be GET or HEAD")
-		}
-		method = m
-	}
-	minCode, err := optionalStatusBound(prefix+".status_min", obj, "status_min", 200)
-	if err != nil {
-		return awaitstore.Condition{}, err
-	}
-	maxCode, err := optionalStatusBound(prefix+".status_max", obj, "status_max", 399)
-	if err != nil {
-		return awaitstore.Condition{}, err
-	}
-	if minCode > maxCode {
-		return awaitstore.Condition{}, invalidField(prefix+".status_min", "status_min must not exceed status_max")
-	}
-	return awaitstore.Condition{Kind: "http_ready", URL: target.String(), Method: method, StatusMin: minCode, StatusMax: maxCode}, nil
-}
-
-func optionalStatusBound(field string, obj map[string]any, key string, fallback int) (int, error) {
-	raw, present := obj[key]
-	if !present {
-		return fallback, nil
-	}
-	val, ok := awaitstore.ConditionInteger(raw)
-	if !ok || val < 100 || val > 599 {
-		return 0, invalidField(field, key+" must be an integer in 100..599")
-	}
-	return int(val), nil
-}
-
-func parsePortWatchCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
-	host := "localhost"
-	if rawHost, present := obj["host"]; present {
-		h, ok := rawHost.(string)
-		h = strings.TrimSpace(h)
-		if !ok || h == "" || (net.ParseIP(h) == nil && strings.ContainsAny(h, "\x00\r\n\t:/")) {
-			return awaitstore.Condition{}, invalidField(prefix+".host", "port_ready host must be a hostname or IP without a port")
-		}
-		host = h
-	}
-	portVal, ok := awaitstore.ConditionInteger(obj["port"])
-	if !ok || portVal < 1 || portVal > 65535 {
-		return awaitstore.Condition{}, invalidField(prefix+".port", "port_ready requires a port in 1..65535")
-	}
-	return awaitstore.Condition{Kind: "port_ready", Host: host, Port: uint16(portVal)}, nil
 }
 
 func parseFileChangeCondition(prefix string, obj map[string]any) (awaitstore.Condition, error) {
@@ -401,21 +214,11 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 }
 
 func resolveTimerLocation(field string, raw any) (string, *time.Location, error) {
-	if raw == nil {
-		name := time.Local.String()
-		if name == "" || name == "Local" {
-			name = "UTC"
-		}
-		if loc, lErr := time.LoadLocation(name); lErr == nil {
-			return name, loc, nil
-		}
-		return "UTC", time.UTC, nil
-	}
 	tz, ok := raw.(string)
-	tz = strings.TrimSpace(tz)
-	if !ok || tz == "" || strings.EqualFold(tz, "Local") {
+	if raw != nil && (!ok || strings.TrimSpace(tz) == "" || strings.EqualFold(strings.TrimSpace(tz), "Local")) {
 		return "", nil, invalidField(field, "time_zone must be a valid IANA time zone name")
 	}
+	tz = hostzone.Resolve(tz)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		return "", nil, invalidField(field, fmt.Sprintf("unknown IANA time_zone %q", tz))
@@ -498,59 +301,17 @@ func parseCalendarTimes(field string, raw any) ([]string, error) {
 	return out, nil
 }
 
-func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery DeliveryMode, explicitDelivery bool, isWorker, projectChat bool, projectID string, deps ToolDeps) (*StandingDraft, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	if isWorker || !projectChat {
-		return nil, invalidDraft("standing watch drafts are allowed only on coordinator turns in a project chat", "standing")
-	}
-	if explicitDelivery && delivery == DeliveryWake {
-		return nil, invalidDraft("standing watch drafts force delivery=collect and cannot use delivery=wake", "standing", "delivery")
-	}
-	for i, cond := range conditions {
-		if !watchkind.Is(cond.Kind, watchkind.IsStanding) {
-			return nil, invalidDraft("standing drafts allow only "+standingConditionKindList()+" conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
-		}
-		if cond.IncludeOwn {
-			return nil, invalidDraft("standing file_change watches cannot set include_own", "standing", fmt.Sprintf("conditions.%d.include_own", i))
-		}
-	}
-	obj, ok := raw.(map[string]any)
-	if !ok {
-		return nil, invalidDraft("standing must be an object", "standing")
-	}
-	for k := range obj {
-		if k != "name" && k != "prompt" && k != "replaces" {
-			return nil, invalidDraft("standing accepts only name, prompt, and replaces", "standing."+k)
-		}
-	}
-	name, _ := obj["name"].(string)
-	name = strings.TrimSpace(name)
+// newStandingDraft checks the text of a proposal. prefix stands before the name
+// of a refused field.
+func newStandingDraft(name, prompt, prefix string) (*StandingDraft, error) {
+	name, prompt = strings.TrimSpace(name), strings.TrimSpace(prompt)
 	if n := utf8.RuneCountInString(name); n < api.AgentStandingDraftNameMinLength || n > api.AgentStandingDraftNameMaxLength {
-		return nil, invalidDraft(fmt.Sprintf("standing.name must be %d to %d characters", api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), "standing.name")
+		return nil, invalidDraft(fmt.Sprintf("%sname must be %d to %d characters", prefix, api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), prefix+"name")
 	}
-	prompt, _ := obj["prompt"].(string)
-	prompt = strings.TrimSpace(prompt)
 	if n := utf8.RuneCountInString(prompt); n < api.AgentStandingDraftPromptMinLength || n > api.AgentStandingDraftPromptMaxLength {
-		return nil, invalidDraft(fmt.Sprintf("standing.prompt must be %d to %d characters", api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), "standing.prompt")
+		return nil, invalidDraft(fmt.Sprintf("%sprompt must be %d to %d characters", prefix, api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), prefix+"prompt")
 	}
-	draft := &StandingDraft{Name: name, Prompt: prompt}
-	if rawReplaces, present := obj["replaces"]; present {
-		rep, ok := rawReplaces.(string)
-		rep = strings.TrimSpace(rep)
-		if !ok || rep == "" {
-			return nil, invalidDraft("standing.replaces must be a UUID string", "standing.replaces")
-		}
-		if _, err := uuid.Parse(rep); err != nil {
-			return nil, invalidDraft("standing.replaces must be a valid UUID", "standing.replaces")
-		}
-		if deps.StandingWatchExists == nil || !deps.StandingWatchExists(projectID, rep) {
-			return nil, invalidDraft("standing.replaces does not name a standing watch in this project", "standing.replaces")
-		}
-		draft.Replaces = rep
-	}
-	return draft, nil
+	return &StandingDraft{Name: name, Prompt: prompt}, nil
 }
 
 func nonOutsideRoots(roots []projectroot.RootRef) []projectroot.RootRef {

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -79,7 +80,7 @@ func TestExitKeepsTheRunWhenItsStartRecordCannotBeCleared(t *testing.T) {
 			mgr, st, _, _ := testManagerWithRegistry(t)
 			run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
 			testutil.FailErr(t, "start workflow", err)
-			testutil.FailErr(t, "propose workflow", mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(ctx, "sess-1", "plan", "1.0.1"))
+			testutil.FailErr(t, "propose workflow", runstatetest.Propose(ctx, mgr.Blueprints.Scaffold.Store, "sess-1", "plan", "1.0.1"))
 
 			restore := testdbfixture.RejectScaffoldChange(t, st.DB(), reading)
 			if _, err := mgr.Controls.Exit(ctx, "sess-1", run.ID, run.Revision, "reviewed exit"); err == nil {

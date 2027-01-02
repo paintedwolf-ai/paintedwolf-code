@@ -316,9 +316,9 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			archive, _, _, err := tool.loadArchive(t.Context(), tctx, name)
 			testutil.FailErr(t, "load archive", err)
 			dest := newExtractDest(t, tool, tctx)
-			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
+			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest), folder: &extractFolder{}}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
-			err = tc.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
+			err = tc.extract(sink, resolvedMutationTarget(archive).Location, budget, protectedEntryGuard)
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 				t.Fatalf("over-limit extraction: %v", err)
@@ -436,11 +436,17 @@ func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
 	writeTestZip(t, filepath.Join(tmpDir, "sdk.zip"), map[string]string{"a.txt": "a"})
 	testutil.FailErr(t, "mkdir dir.zip", os.MkdirAll(filepath.Join(tmpDir, "dir.zip"), 0o755))
 	testutil.FailErr(t, "write file dest", os.WriteFile(filepath.Join(tmpDir, "file"), []byte("x"), 0o644))
+	for _, name := range []string{"text.zip", "text.tar", "text.tar.gz"} {
+		testutil.FailErr(t, "write unreadable archive", os.WriteFile(filepath.Join(tmpDir, name), []byte("not an archive"), 0o644))
+	}
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 	for _, tc := range []struct {
 		path, dest string
 		code       policycode.Code
 	}{
+		{"text.zip", "out", policycode.ToolOwnerFailed},
+		{"text.tar", "out", policycode.ToolOwnerFailed},
+		{"text.tar.gz", "out", policycode.ToolOwnerFailed},
 		{"missing.zip", "out", policycode.ExtractNotFound},
 		{"dir.zip", "out", policycode.ExtractIsDirectory},
 		{"sdk.zip", "file", policycode.ExtractDestNotDir},
@@ -851,8 +857,8 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		if !errors.As(err, &rej) {
 			t.Fatalf("expected ToolReject, got %v", err)
 		}
-		if rej.BeforeEffect {
-			t.Fatal("BeforeEffect = true after creating brand-new dest dir, want false")
+		if !rej.BeforeEffect {
+			t.Fatal("BeforeEffect = false, but no entry was begun")
 		}
 		if entries, _ := rej.Data["extracted_entries"].(int); entries != 0 {
 			t.Fatalf("extracted_entries = %d, want 0", entries)
@@ -860,8 +866,8 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		if paths, _ := rej.Data["extracted_paths"].([]string); len(paths) != 0 {
 			t.Fatalf("extracted_paths = %v, want empty", paths)
 		}
-		if info, statErr := os.Stat(filepath.Join(tmpDir, "brand-new")); statErr != nil || !info.IsDir() {
-			t.Fatalf("expected brand-new dir on disk, stat err=%v", statErr)
+		if _, statErr := os.Lstat(filepath.Join(tmpDir, "brand-new")); !os.IsNotExist(statErr) {
+			t.Fatalf("the destination was made for no entry, lstat err=%v", statErr)
 		}
 	})
 

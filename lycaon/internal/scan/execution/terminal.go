@@ -110,6 +110,8 @@ func (r *Runner) failWithCode(ctx context.Context, job *api.CodeScan, code strin
 	job.Error = cause.Error()
 	job.FailureCode = code
 	job.CoverageStatus = api.ScanCoverageUnavailable
+	now := time.Now().UTC()
+	job.CompletedAt = &now
 	r.notifyTerminal(ctx, job)
 }
 

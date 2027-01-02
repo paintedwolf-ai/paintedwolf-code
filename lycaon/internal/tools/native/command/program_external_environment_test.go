@@ -288,7 +288,7 @@ func TestProgramEnvNeverLeaksEngineOrSecretVarsAndMatchesExternalChild(t *testin
 		"USER=paintedwolf",
 		"LANG=en_US.UTF-8",
 		"TMPDIR=",
-		"SCRATCH_DIR=",
+		"scratch=",
 		"PROGRAM_VAR=exported_value",
 	} {
 		if !strings.Contains(nativeStdout, required) {

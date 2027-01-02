@@ -120,11 +120,13 @@ const (
 	ScanWarningRuleParseError       ScanWarningKind = "rule_parse_error"
 	ScanWarningFilePartialParse     ScanWarningKind = "file_partial_parse"
 	ScanWarningFilePartialSemantics ScanWarningKind = "file_partial_semantics"
-	// ScanWarningTargetUnscanned is a coverage gap: the engine failed on a
-	// target, so its absence from the findings proves nothing.
+	// ScanWarningTargetUnscanned is a coverage gap: the target was not read, so
+	// its absence from the findings proves nothing.
 	ScanWarningTargetUnscanned ScanWarningKind = "target_unscanned"
 	// ScanWarningSourceMoved marks files that changed during scanning, leaving coverage uncertain.
 	ScanWarningSourceMoved ScanWarningKind = "source_moved"
+	// ScanWarningRunUnfinished marks a run that ended before it was done.
+	ScanWarningRunUnfinished ScanWarningKind = "run_unfinished"
 )
 
 type CodeScan struct {

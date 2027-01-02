@@ -80,7 +80,7 @@ func TestPipelineMonitorSuppressesActions(t *testing.T) {
 	p := NewGuardPipeline(NewRuleSet([]*Rule{r}), nil, store)
 	gc := NewGuardContext()
 	gc.Session.SessionID = "s"
-	gc.Invocation.Tool = "state_start"
+	gc.Invocation.Tool = "workflow_proposals.insert"
 	gc.DeriveToolClassFacts()
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, gc)
 	testutil.FailErr(t, "eval", err)
@@ -170,7 +170,7 @@ func TestRendererMapsEffects(t *testing.T) {
 
 type stubFmt struct{}
 
-func (stubFmt) Format(code string, data map[string]any) (string, error) {
+func (stubFmt) Format(_ context.Context, code string, data map[string]any) (string, error) {
 	return "Rejected:\nCode: " + code, nil
 }
 

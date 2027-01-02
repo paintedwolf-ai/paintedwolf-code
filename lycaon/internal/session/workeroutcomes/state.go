@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -36,7 +35,7 @@ type ProgressReader interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type ProgressReconciliationReader interface {
-	Reconciliation(string) *progress.Reconciliation
+	Reconciliation(context.Context, string) (*progress.Reconciliation, error)
 }
 
 type VerificationFacts interface {
@@ -78,19 +77,17 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
-// AffordanceSnapshot is the per-turn worker-control tool set and observed
-// worker roster returned for a coordinator session.
+// AffordanceSnapshot is what a turn observed of a coordinator session's
+// workers.
 type AffordanceSnapshot struct {
-	Tools             []string
 	ObservedKnown     bool
 	ObservationFailed bool
 	ObservedRounds    map[string]int64
 }
 
 // WorkerAffordances derives transient worker-control affordances and observed
-// round ordinals for a coordinator session. requestedAt is when the person made
-// the current request, zero when none is known.
-type WorkerAffordances func(ctx context.Context, sessionID string, requestedAt time.Time) (AffordanceSnapshot, error)
+// round ordinals for a coordinator session.
+type WorkerAffordances func(ctx context.Context, sessionID string) (AffordanceSnapshot, error)
 
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
@@ -102,36 +99,18 @@ func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs 
 func (m *State) SetWorkerAffordances(fn WorkerAffordances) { m.affordances = fn }
 
 // AffordancesForSession returns the transient worker-control affordances and
-// observed round ordinals justified by sess's current workers and active intent.
-func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, history []api.Message) AffordanceSnapshot {
+// observed round ordinals justified by sess's current workers.
+func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session) AffordanceSnapshot {
 	if m == nil || m.affordances == nil || sess == nil || sess.IsWorkerChild() {
 		return AffordanceSnapshot{}
 	}
-	aff, err := m.affordances(ctx, sess.ID, m.requestedAt(ctx, sess, history))
+	aff, err := m.affordances(ctx, sess.ID)
 	if err != nil {
 		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
 		return AffordanceSnapshot{ObservationFailed: true}
 	}
 	aff.ObservedKnown = true
 	return aff
-}
-
-// requestedAt is when the person made the current request. A window that lost the
-// request, as after compaction, falls back to the stored transcript.
-func (m *State) requestedAt(ctx context.Context, sess *api.Session, history []api.Message) time.Time {
-	request, ok := api.LastUserIntentMessage(history)
-	if !ok && m.transcriptStore != nil {
-		canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID)
-		if err != nil {
-			workerCycleLog.Warn("current request unreadable", "session_id", sess.ID, "error", err)
-			return time.Time{}
-		}
-		request, ok = api.LastUserIntentMessage(canonical)
-	}
-	if !ok {
-		return time.Time{}
-	}
-	return request.CreatedAt
 }
 
 type StatePorts struct {
@@ -476,12 +455,16 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			progressErr = err
 		} else {
 			if m.reconciliation != nil {
-				snapshot.Reconciliation = m.reconciliation.Reconciliation(rootID)
+				snapshot.Reconciliation, progressErr = m.reconciliation.Reconciliation(ctx, rootID)
 			}
 			progressSnapshot = snapshot
 			// Progress reads project stored facts. Explicit tool results supply source identities.
-			encoded, _ := json.Marshal(progress.ForRequest(rootID, snapshot)) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
-			state.ProgressSnapshot = string(encoded)
+			if request, err := progress.ForRequest(rootID, snapshot); err != nil {
+				progressErr = err
+			} else {
+				encoded, _ := json.Marshal(request) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
+				state.ProgressSnapshot, state.OpenPlanItem = string(encoded), request.OpenItem()
+			}
 		}
 	}
 	state.ProgressOpenCount = progressSnapshot.OpenStepCount()

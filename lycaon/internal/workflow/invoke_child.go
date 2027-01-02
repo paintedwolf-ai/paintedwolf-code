@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -275,9 +276,6 @@ func (m *Children) invokeChild(
 	})
 	if err != nil {
 		return nil, err
-	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
 	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)

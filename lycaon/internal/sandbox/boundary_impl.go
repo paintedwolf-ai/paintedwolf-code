@@ -216,14 +216,14 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 		return fmt.Errorf("path contains NUL byte")
 	}
 	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+		return newOutsideReadScope(relPath, profileID, nil)
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
-		return newOutsideReadScope(relPath, profileID)
+	if scope := resolveScope(ctx, prof.ReadGlobs); !scope.allows(relPath) {
+		return newOutsideReadScope(relPath, profileID, scope.patterns)
 	}
 	return nil
 }
@@ -315,24 +315,6 @@ func (b *Boundary) ToolDeferred(profileID, toolName string, access ToolAccess) b
 		return true
 	}
 	return false
-}
-
-// WaitConditions returns the profile's closed condition vocabulary.
-func (b *Boundary) WaitConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WaitConditions...)
-}
-
-// WatchConditions returns the profile's closed watch condition vocabulary.
-func (b *Boundary) WatchConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WatchConditions...)
 }
 
 // ResolveAbs returns the absolute path for relPath under projectDir after sandbox checks.

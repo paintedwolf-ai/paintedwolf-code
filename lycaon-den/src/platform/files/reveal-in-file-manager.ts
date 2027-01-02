@@ -154,7 +154,7 @@ export async function revealInFileManager(
 }
 
 /**
- * Reveals an existing absolute path the person typed or pasted into search, even outside
+ * Reveals an existing absolute path the person asked for, even outside
  * project roots. Revealing only selects the item; opening it stays jailed to project roots.
  */
 export async function revealTypedPathInFileManager(

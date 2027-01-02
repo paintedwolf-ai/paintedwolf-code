@@ -177,15 +177,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 	case "fetch_url":
 		// Embedded links are not observed pages.
 		rec.Fidelity = FidelityStructured
-		rec.touchURL(stringArg(args, "url"))
-		populateFetchTitle(&rec, stringArg(args, "url"), content)
-		for _, shown := range urlsInToolBody(content) {
-			rec.showURL(shown)
-		}
-		if dest := stringArg(args, "dest"); dest != "" {
-			rec.touchIdentity(custodyIdentity(roots, dest), FidelityStructured)
-			rec.Custody.External = true
-		}
+		populateFetchRecord(roots, &rec, args, content)
 	case "diff":
 		// Diff evidence binds both inputs to the captured body.
 		addRecordPath(roots, &rec, stringArg(args, "path_a"), FidelityStructured)
@@ -211,21 +203,17 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		// Skill paths are relative to the skill directory.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
-	case "command_output", "task", "instruct_worker", "shelve_overlay", "render_view", "verify", "preview_overlay", "promote_overlay", "reject_overlay", "secret_generate", "secret_list", "secret_revoke":
+	case "task", "command_output", "render_view", "verify", "secret_generate", "secret_list", "secret_revoke":
 		// Result receipts do not establish observations of referenced file contents.
 		rec.Fidelity = FidelityStructured
 		captureRecordBody(&rec, content)
 	case "capture_page", "page_snapshot", "page_open", "page_act", "page_close":
 		rec.Fidelity = FidelityStructured
 		rec.Surface = SurfaceDOM
-		rec.touchURL(stringArg(args, "url"))
-		populateURLFromPayload(&rec, content)
-		captureRecordBody(&rec, content)
+		populatePageRecord(&rec, args, content)
 	case "measure_page":
 		rec.Fidelity = FidelityStructured
-		rec.touchURL(stringArg(args, "url"))
-		populateURLFromPayload(&rec, content)
-		captureRecordBody(&rec, content)
+		populatePageRecord(&rec, args, content)
 	case "http_request":
 		populateHTTPRequestRecord(roots, &rec, args, content)
 	case "terminal_snapshot", "terminal_open", "terminal_send", "terminal_read", "terminal_close":

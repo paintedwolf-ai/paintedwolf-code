@@ -125,6 +125,11 @@ CREATE TABLE worker_messages (
     sender_role TEXT NOT NULL CHECK (sender_role != '' AND sender_role NOT GLOB '*[^a-z_]*'),
     sender_id TEXT NOT NULL CHECK (sender_id != ''),
     recipient_role TEXT NOT NULL CHECK (recipient_role != '' AND recipient_role NOT GLOB '*[^a-z_]*'),
+    -- An instruction directs the worker. A note only informs, in either direction.
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/workerrecords.MessageKind
+        'instruction', 'note'
+    )),
     round_ordinal INTEGER,
     body TEXT NOT NULL DEFAULT '',
     artifact_ref TEXT NOT NULL DEFAULT '',
@@ -132,6 +137,7 @@ CREATE TABLE worker_messages (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     UNIQUE (worker_id, seq),
+    CHECK (kind = 'note' OR recipient_role = 'worker'),
     CHECK (body != '' OR artifact_ref != ''),
     FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)
 ) STRICT;

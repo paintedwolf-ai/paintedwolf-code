@@ -210,7 +210,7 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 		prepare func(t *testing.T, dir, own string) []gitStep
 		status  OperationStatus
 		step    StashStep
-		refusal string
+		refusal RefusalReason
 		kept    bool
 		text    string
 	}{
@@ -231,7 +231,7 @@ func TestFailedStashOperationSaysHowFarItCame(t *testing.T) {
 				operationWrite(t, dir, "kept.txt", "ignored\n")
 				return nil
 			},
-			refusal: ReasonIgnoredFilesInTheWay, kept: true, text: "base\n",
+			refusal: RefusedIgnoredFilesInTheWay, kept: true, text: "base\n",
 		},
 		"apply never ran": {
 			prepare: func(*testing.T, string, string) []gitStep {

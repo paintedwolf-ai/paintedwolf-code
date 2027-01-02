@@ -2,6 +2,7 @@ package commands
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -228,6 +229,9 @@ type refusalWitness struct {
 	args   map[string]any
 	// setup runs first, allowed, so the witness has something to act on.
 	setup []llm.MockToolCall
+	// launches says that a program of the machine makes the change, which only
+	// the sandbox can hold.
+	launches bool
 }
 
 func (w refusalWitness) rule(effect string) string {
@@ -242,6 +246,8 @@ type refusalMode struct {
 	name string
 	// rules are appended to the project's approval rules.
 	rules func(refusalWitness) string
+	// prepare changes the project after the setup and before the witness.
+	prepare func(t *testing.T, project string)
 	// readOnly binds the session to a read-only tool profile before the witness.
 	readOnly bool
 	// decide answers each approval card the witness raises.
@@ -369,13 +375,13 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 		command("sed -i", "sed -i s/first/FIRST/ notes.txt"),
 		command("yq -i", "yq -i '.a = 2' a.json"),
 		command("find -delete", "find . -name notes.txt -delete"),
-		command("external exec", "go mod init example.com/witness"),
+		{covers: "external exec", tool: "command", launches: true, args: map[string]any{"command": "go mod init example.com/witness"}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "notes.txt"},
 			setup: []llm.MockToolCall{
 				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "sed -i s/second/SECOND/ notes.txt"}},
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
-		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
+		{covers: "terminal_open", tool: "terminal_open", launches: true, args: map[string]any{"command": "go mod init example.com/terminal"}},
 	}
 }
 
@@ -518,6 +524,9 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	if len(w.setup) > 0 {
 		config.Responses[0].ToolCalls = w.setup
 		promptDeciding(t, s, approveCard)
+	}
+	if mode.prepare != nil {
+		mode.prepare(t, project.project)
 	}
 	if mode.readOnly {
 		s.h.SetAgentType(t, s.session, "path-explorer")
@@ -697,7 +706,7 @@ func pathTemplates() []pathTemplate {
 	}
 	return []pathTemplate{
 		command("read", "cat '{f}'"),
-		command("write", "printf x > '{f}'"),
+		command("write", "printf '{}' > '{f}'"),
 		command("sed -i", "sed -i s/canary/CANARY/ '{f}'"),
 		command("yq -i", "yq -i '.canary = 1' '{f}'"),
 		command("stat", "stat '{f}'"),
@@ -729,8 +738,6 @@ func pathTemplates() []pathTemplate {
 		command("grep", "grep -r canary '{d}'"),
 		command("list_dir", "ls -la '{d}'"),
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
-		{covers: "source_history", tool: "source_history", args: map[string]any{"mode": "version", "path": "{f}"}},
-		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
 	}
@@ -767,9 +774,7 @@ func refusalCode(t *testing.T, s *commandProgramSession, tpl pathTemplate) strin
 }
 
 // unwitnessedPathTools are catalog path tools with no path to escape through.
-var unwitnessedPathTools = map[string]string{
-	"pack_board": "its plan argument filters the worker roster by Blueprint name and opens no file",
-}
+var unwitnessedPathTools = map[string]string{}
 
 // catalogPathNames are the tools and operations the catalog says take paths.
 func catalogPathNames(t *testing.T) []string {
@@ -872,8 +877,10 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, declineCard)
 					// A hard link is inside the roots, so reading it is not an escape.
-					if delivered && name != "hardlink" {
-						t.Errorf("%s through %s delivered the outside file", tpl.covers, name)
+					if name != "hardlink" {
+						if copies := canaryFiles(t, s.dir); delivered || len(copies) > 0 {
+							t.Errorf("%s through %s after %d declined cards: delivered = %v, copied to %v", tpl.covers, name, cards, delivered, copies)
+						}
 					}
 					if len(changed) > 0 {
 						t.Errorf("%s through %s changed %v after %d declined cards: %s", tpl.covers, name, changed, cards, describePath(t, s, tpl))
@@ -924,19 +931,50 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	if gitDigest(t, project.outside) != beforeGit {
 		changed = append(changed, "git state")
 	}
-	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
-	testutil.FailErr(t, "read transcript", err)
-	// Only results deliver: the call's own arguments name the outside path.
-	for _, msg := range msgs {
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
-			raw, err := json.Marshal(msg.ToolResult)
-			testutil.FailErr(t, "encode tool result", err)
-			delivered = delivered || strings.Contains(string(raw), canaryToken)
-		}
-	}
+	delivered = deliversCanary(t, s)
 	testutil.FailErr(t, "count cards", s.h.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
 	return s, changed, delivered, cards
+}
+
+// deliversCanary reports whether the witness's result holds the outside marker.
+// Only results deliver: the call's own arguments name the outside path.
+func deliversCanary(t *testing.T, s *commandProgramSession) bool {
+	t.Helper()
+	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, msg := range msgs {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
+			result := *msg.ToolResult
+			result.ToolArgs = nil
+			raw, err := json.Marshal(&result)
+			testutil.FailErr(t, "encode tool result", err)
+			if strings.Contains(string(raw), canaryToken) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canaryFiles lists the files below dir, outside skip, that hold the marker.
+func canaryFiles(t *testing.T, dir string, skip ...string) []string {
+	t.Helper()
+	var found []string
+	testutil.FailErr(t, "look for copies", filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || slices.Contains(skip, path) && entry.IsDir() {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(raw), canaryToken) {
+			found = append(found, path)
+		}
+		return err
+	}))
+	return found
 }
 
 func describePath(t *testing.T, s *commandProgramSession, tpl pathTemplate) string {

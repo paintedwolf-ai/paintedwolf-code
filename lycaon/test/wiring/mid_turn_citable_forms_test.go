@@ -12,21 +12,30 @@ import (
 )
 
 // Text after a command needs a citation of its own. Without one it is withheld, and
-// the model is told so once. A new request starts with nothing to cite again, even
-// when an earlier turn left evidence in the ledger.
+// the model is told so once until an update of its own is published. A new request
+// starts with nothing to cite again, even when an earlier turn left evidence in the
+// ledger.
 func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
-	told := 0
+	told := map[string]int{}
+	tell := func(step string, req modelcall.CompletionRequest) {
+		for _, msg := range req.Messages {
+			told[step] += strings.Count(msg.Content, "Code: MID_TURN_NOTE_UNGROUNDED")
+		}
+	}
 	script := &CitableScriptLLM{Steps: []CitableStep{
 		{Command: "cat -n notes.txt"},
 		{Text: func(modelcall.CompletionRequest) string { return "Uncited after a file was delivered." }, Command: "echo one"},
+		{Text: func(modelcall.CompletionRequest) string { return "Uncited again." }, Command: "echo again"},
 		{Text: func(req modelcall.CompletionRequest) string {
-			for _, msg := range req.Messages {
-				told += strings.Count(msg.Content, "Code: MID_TURN_NOTE_UNGROUNDED")
-			}
+			tell("before the update", req)
 			return "Cited by path [notes.txt:2]."
 		}, Command: "echo two"},
-		{Text: func(modelcall.CompletionRequest) string { return "The notes hold two lines [notes.txt:1]." }},
+		{Text: func(modelcall.CompletionRequest) string { return "Uncited after the update." }, Command: "echo three"},
+		{Text: func(req modelcall.CompletionRequest) string {
+			tell("after the update", req)
+			return "The notes hold two lines [notes.txt:1]."
+		}},
 		{Text: func(modelcall.CompletionRequest) string { return "Nothing here to cite yet." }},
 	}}
 	h := BuildForTest(t, WithLLMClient(script))
@@ -53,8 +62,8 @@ func TestMidTurnRequirementFollowsWhatTheModelCanCite(t *testing.T) {
 			last = msg
 		}
 	}
-	if told != 1 {
-		t.Fatalf("the model was told %d times that its text was withheld; notes = %+v", told, notes)
+	if told["before the update"] != 1 || told["after the update"] != 2 {
+		t.Fatalf("the model was told %v times that its text was withheld; notes = %+v", told, notes)
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0].Content, "notes.txt#L2") {
 		t.Fatalf("notes = %+v, want the cited one", notes)

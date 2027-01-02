@@ -3,13 +3,14 @@ package closeoutassembly
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -62,45 +63,18 @@ func executionObservationPayload(messages []api.Message, summary *api.Completion
 	}
 	out := &modelcall.CloseoutObservations{VerificationSummary: summary}
 	updatedInTurn := false
-	var fallbackRows []progress.Row
 	for _, message := range messages[api.UserIntentBoundary(messages):] {
 		result := message.ToolResult
-		if result == nil || result.Tool != toolcontract.ToolUpdateProgress || result.Outcome != api.ToolResultOutcomeCompleted {
-			continue
-		}
-		updatedInTurn = true
-		if rows := extractToolResultRows(message.Content); len(rows) > 0 {
-			fallbackRows = rows
+		if result != nil && slices.Contains(result.RecordsChanged, string(recordrelations.Plan)) {
+			updatedInTurn = true
 		}
 	}
-	if updatedInTurn {
-		var rendered string
-		if snapshot != nil && !snapshot.Missing() {
-			rendered = snapshot.RenderMarkdown()
-		} else if len(fallbackRows) > 0 {
-			rendered = progress.RenderMarkdown(fallbackRows)
-		}
-		out.ModelChecklist = runeclamp.FitBytes(strings.TrimSpace(rendered), 800)
+	if updatedInTurn && snapshot != nil && !snapshot.Missing() {
+		out.ModelChecklist = runeclamp.FitBytes(strings.TrimSpace(snapshot.RenderMarkdown()), 800)
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, ""
 	}
 	return out, string(raw)
-}
-
-func extractToolResultRows(output string) []progress.Row {
-	output = strings.TrimSpace(output)
-	if output == "" {
-		return nil
-	}
-	var payload struct {
-		Snapshot struct {
-			Rows []progress.Row `json:"rows"`
-		} `json:"snapshot"`
-	}
-	if err := json.Unmarshal([]byte(output), &payload); err != nil {
-		return nil
-	}
-	return payload.Snapshot.Rows
 }

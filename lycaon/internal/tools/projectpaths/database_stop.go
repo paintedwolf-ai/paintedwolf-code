@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -64,12 +65,20 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 	}
+	if count, ok := shell.RowCounts(err); ok {
+		data["database_columns_named"] = count.Columns
+		data["database_values_given"] = count.Values
+	}
+	sqlFaultFacts(data, err)
 	if reason == shell.Filling {
 		var filling *relation.Filling
 		if errors.As(err, &filling) {
 			data["database_files_read"] = filling.Read
 			data["database_files_total"] = filling.Total
 		}
+	}
+	if reason == shell.RecordsFailed {
+		slog.Error("record change failed", "error", causes(err))
 	}
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {
@@ -79,8 +88,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
 	case shell.RecordsReadOnly:
-		target, _ := shell.RecordsWrite(err)
+		target, onlyCoordinator := shell.RecordsWrite(err)
 		data["records_write_target"] = target
+		if onlyCoordinator {
+			data["records_coordinator_writes"] = true
+			data["records_directs_workers"] = recordrelations.Name(target).DirectsWorkers()
+		}
 		code = policycode.CommandRecordsReadOnly
 	case shell.RecordsFilterRequired:
 		if missing, ok := shell.RecordsFilter(err); ok {
@@ -115,6 +128,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["records_only_coordinator"] = true
 			case recordrelations.OnlyReviewerRows:
 				data["records_only_reviewer"] = true
+			case recordrelations.WithoutReader:
+				data["records_without_reader"] = true
 			}
 		}
 		code = policycode.CommandRecordsNotAvailable
@@ -125,6 +140,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 			if copyErr.Target != "" {
 				data["records_save_target"] = copyErr.Target
+			}
+			if copyErr.Unseen {
+				data["records_values_unseen"] = true
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
@@ -159,6 +177,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandPlanInvalid
+		if data["change_in_ask_mode"] == true {
+			code = policycode.SessionAskModeActive
+		}
 	case shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
@@ -173,14 +194,100 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_relation"] = string(limit.Relation)
 			data["database_limit_filters"] = limit.NarrowBy
 		}
-	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
+	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.ValueCount,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,
-		shell.Filling, shell.AlreadyPublished:
+		shell.Filling, shell.AlreadyPublished, shell.RecordsFailed:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// sqlFaultFacts states where SQL does not compile, and why, in the author's own
+// words.
+func sqlFaultFacts(data map[string]any, err error) {
+	if wrong, ok := shell.StatementParameters(err); ok {
+		data["database_parameters_differ"] = true
+		data["database_parameters"], data["database_parameter_values"] = int64(wrong.Parameters), int64(wrong.Values)
+		if wrong.Missing != "" {
+			data["database_parameter_missing"] = codeSpan(wrong.Missing)
+		}
+		if wrong.Unsupported {
+			data["database_parameter_unsupported"] = true
+		}
+		if wrong.OtherForm {
+			data["database_parameter_other_form"] = true
+		}
+	}
+	fault, ok := shell.SQLFault(err)
+	if !ok {
+		return
+	}
+	if fault.At.Line > 0 {
+		data["database_fault_line"], data["database_fault_column"] = int64(fault.At.Line), int64(fault.At.Column)
+	}
+	for fact, text := range map[string]string{
+		"database_fault_text": fault.Text, "database_fault_before": fault.Before,
+		"database_missing_table": fault.Table, "database_missing_column": fault.Column,
+	} {
+		if text != "" {
+			data[fact] = codeSpan(text)
+		}
+	}
+	if len(fault.Columns) > 0 {
+		columns := make([]string, len(fault.Columns))
+		for i, column := range fault.Columns {
+			columns[i] = codeSpan(column)
+		}
+		data["database_columns"] = columns
+		if fault.ColumnsMore > 0 {
+			data["database_columns_more"] = int64(fault.ColumnsMore)
+		}
+	}
+	switch fault.HeldBy {
+	case recordrelations.RootDatabase:
+		data["database_table_in_folder"] = true
+	case recordrelations.RecordsDatabase:
+		data["database_table_in_records"] = true
+	}
+	if fault.Bracket != nil {
+		data["database_bracket_line"], data["database_bracket_column"] = int64(fault.Bracket.Line), int64(fault.Bracket.Column)
+	}
+	switch fault.Kind {
+	case shell.SQLEnded:
+		data["database_fault_ended"] = true
+	case shell.SQLQuoteOpen:
+		data["database_fault_quote"] = true
+	case shell.SQLNameUnresolved:
+		if fault.At.Line > 0 {
+			data["database_fault_name"] = true
+		}
+	case shell.SQLFunctionRefused:
+		if fault.At.Line > 0 {
+			data["database_fault_function"] = true
+		}
+	case shell.SQLUnexpected, shell.SQLPartRefused, shell.SQLTableMissing, shell.SQLColumnMissing:
+		// The place, or the missing name, says all.
+	}
+}
+
+// causes is the innermost text of every branch of err. The outer errors of a
+// database stop say only its kind.
+func causes(err error) string {
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		var texts []string
+		for _, branch := range e.Unwrap() {
+			texts = append(texts, causes(branch))
+		}
+		return strings.Join(texts, "; ")
+	case interface{ Unwrap() error }:
+		if inner := e.Unwrap(); inner != nil {
+			return causes(inner)
+		}
+	}
+	return err.Error()
 }
 
 // explainChange states the fact that explains why a change to host records was

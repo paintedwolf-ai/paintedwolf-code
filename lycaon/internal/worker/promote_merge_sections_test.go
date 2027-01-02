@@ -766,10 +766,12 @@ func TestReplacingALargeFileKeepsItsEncoding(t *testing.T) {
 		if !project.Large {
 			t.Fatalf("%s: %d bytes are held", encoding, len(project.Body))
 		}
-		got, err := resolvedPrimaryBytes(project, true, encoding, api.WorkerPromoteResolution{Content: "größe\n"})
-		testutil.FailErr(t, "replace "+encoding, err)
-		if !bytes.Equal(got, encode("größe\n")) {
-			t.Errorf("%s: the replacement is %q", encoding, got)
+		for _, text := range []string{"größe\n", strings.Repeat("größe\n", promoteConflictMaxFileBytes/4)} {
+			got, err := resolvedPrimaryBytes(project, true, encoding, api.WorkerPromoteResolution{Content: text})
+			testutil.FailErr(t, "replace "+encoding, err)
+			if !bytes.Equal(got, encode(text)) {
+				t.Errorf("%s: the replacement of %d bytes holds %d others", encoding, len(encode(text)), len(got))
+			}
 		}
 	}
 }

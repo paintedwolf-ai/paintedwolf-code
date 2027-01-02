@@ -94,9 +94,9 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           Empty folder.
         </p>
       )}</Match>
-      <Match when={rowOfKind("error")}>{(row) => (
-        <p class="den-files-tree__hint--error den-files-tree__hint truncate" role="alert" data-tip={row().message}>
-          {row().message}
+      <Match when={rowOfKind("unavailable")}>{(row) => (
+        <p class="den-files-tree__hint" style={{ "padding-left": treeIndent(row().depth, ctx.fold()) }}>
+          Could not list files.
         </p>
       )}</Match>
       <Match when={props.row.kind === "outside-section"}>
@@ -196,7 +196,7 @@ function WorkspaceEntryRow(props: {
   const state = () => descriptor()?.state ?? row().workspaceState ?? "ready";
   const restore = () => workerRestoreState(ctx.props.projectId, wsKey());
   const label = () => workerWorkspaceLabel(descriptor(), row().name);
-  const expandable = () => state() === "ready";
+  const expandable = () => state() === "ready" || row().holdsScratch === true;
   const expanded = () => expandable() && row().expanded === true;
   const isSelected = createMemo(
     () =>
@@ -297,7 +297,7 @@ function WorkspaceEntryRow(props: {
             Restoring…
           </span>
         </Show>
-        <Show when={!restore().restoring && state() !== "ready" && !restore().error && !hasActionButton()}>
+        <Show when={!restore().restoring && workerWorkspaceShortStateCopy(state()) && !restore().error && !hasActionButton()}>
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-state"
@@ -334,7 +334,7 @@ function WorkspaceEntryRow(props: {
           data-tip={`${changeSummary()?.deleted ?? 0} deleted`}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "changed-paths");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {changeSummary()?.deleted ?? 0} deleted
@@ -350,7 +350,7 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreUnavailableCountCopy(unavailableCount())}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {restoreUnavailableShortCountCopy(unavailableCount())}
@@ -366,7 +366,7 @@ function WorkspaceEntryRow(props: {
           data-tip={restoreSubstitutedCountCopy(substitutedCount())}
           onClick={(e) => {
             e.stopPropagation();
-            ctx.openWorkerDetail(bindingJobId(), "restore-report");
+            ctx.openWorker(bindingJobId());
           }}
         >
           {restoreSubstitutedShortCountCopy(substitutedCount())}

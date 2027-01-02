@@ -48,7 +48,7 @@ Each message records what the person had in view: open editors and selections, t
 
 ## Human checkpoints vs workflow gates
 
-A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker decision and `ask_user` carry questions to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
+A workflow gate asks whether a declared phase obligation is satisfied; a tool checkpoint asks whether a concrete effect may proceed; a worker's decision request and a question carry a choice to the coordinator and the person. A gate grants no authority, a tool approval advances no phase, and rewind is separate from both.
 
 Parked requests are durable and fail closed; restart rehydrates them rather than guessing an answer from later prose. Checkpoint events share the ordered outbox with worker registration, so Den learns a child's parent before its approval, and a parent's attention includes its workers' checkpoints.
 
@@ -92,7 +92,7 @@ An export reads the transcript from one snapshot. It carries messages, tool resu
 
 ## Continuous context budgets
 
-The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is rebuilt if anything it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
+The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is repaired or rebuilt if what it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
 
 ### Prompt caching
 
@@ -117,6 +117,18 @@ The host records each event in the transaction that makes it true. The `events` 
 The `requirements` table describes what still needs to happen. For example, a promotion stays open until the changes have actually been applied, and ending a job voids its open question. The [coordinator's wake rules](coordination.md) also govern `workers_idle`.
 
 [Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
+
+### Watching a question
+
+`wait DATABASE "SELECT …"` holds a command until a question has an answer, and `subscribe` returns a handle that `wait HANDLE` reads. `lycaon/internal/watch/queryengine` runs both.
+
+- **No change is missed.** A write stores its revision and a wake row in its own transaction, and a subscription is stored together with the revisions its first look read. A look at a source that changed meanwhile is thrown away. After a restart every subscription is evaluated once; the wait of a command ends with the host.
+- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all.
+- **What is not known is said.** When a source cannot be read in full, only rows that further records could not take away are told.
+- **Rights are read at every evaluation.** When they change, unread fires are made again from what the reader may see now.
+- **A subscription cannot keep itself alive.** Wakes count against the session's hourly limit, unread fires are bounded, and a question about what its own delivery writes is refused.
+
+A question is refused when the host could not tell that its answer changed. The catalog states for each relation which writes change it.
 
 ## Machine truth
 

@@ -5,9 +5,10 @@ import (
 	"slices"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"gopkg.in/yaml.v3"
 )
 
 func platformCatalog(t *testing.T) map[string]map[string]any {
@@ -121,7 +122,7 @@ func compiledTables() map[Name]Table {
 }
 
 func compiledVocabulary() Vocabulary {
-	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, HasCard: func(string) bool { return true }, EvidenceKinds: map[string]bool{}}
+	v := Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
 	for _, r := range compiled {
 		v.Owners[r.Owner] = true
 		v.Tools[r.RequiresTool] = true
@@ -171,7 +172,9 @@ func TestCatalogDDLAndGenerationClose(t *testing.T) {
 		}
 		vocab := compiledVocabulary()
 		delete(vocab.Owners, r.Owner)
-		if _, err := Close(catalog, compiledTables(), vocab); err == nil {
+		unowned := catalog
+		unowned.Owners = slices.DeleteFunc(slices.Clone(catalog.Owners), func(owner string) bool { return owner == r.Owner })
+		if _, err := Close(unowned, compiledTables(), vocab); err == nil {
 			t.Errorf("closed %s with an unknown owner", r.Name)
 		}
 		if r.RequiresTool == "" {

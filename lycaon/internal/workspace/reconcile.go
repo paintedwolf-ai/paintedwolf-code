@@ -22,13 +22,23 @@ import (
 // keeps the sandbox, and the settler retains the state a later retry resumes from.
 type SandboxSettler func(context.Context, *Binding) (FolderRelease, error)
 
-// ReconcileStaleSandboxes removes branch trees whose directory name current state does not
-// retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
+// ReleasedFolders returns which of the named worker folders are free to remove.
+// A folder it does not know may belong to a newer copy of the store.
+type ReleasedFolders func(ctx context.Context, names []string) (map[string]struct{}, error)
+
+func (released ReleasedFolders) has(ctx context.Context, name string) (bool, error) {
+	free, err := released(ctx, []string{name})
+	_, ok := free[name]
+	return ok && err == nil, err
+}
+
+// ReconcileStaleSandboxes removes the worker folders of a project that are released, settling
+// each one first. A blocked candidate is kept and reported; the rest proceed.
 func ReconcileStaleSandboxes(
 	ctx context.Context,
 	branchRoot, primaryDir string,
 	settle SandboxSettler,
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	released ReleasedFolders,
 ) (removed int, err error) {
 	stateRoot := filepath.Dir(strings.TrimSpace(branchRoot))
 	listing, err := listAllSandboxEntries(stateRoot, branchRoot, primaryDir)
@@ -36,7 +46,11 @@ func ReconcileStaleSandboxes(
 	if err != nil {
 		return 0, err
 	}
-	retainJobIDs, err := loadRetainedBranches(ctx)
+	names := make([]string, 0, len(listing.jobs))
+	for _, dir := range listing.jobs {
+		names = append(names, dir.jobID)
+	}
+	free, err := released(ctx, names)
 	if err != nil {
 		return 0, err
 	}
@@ -56,10 +70,10 @@ func ReconcileStaleSandboxes(
 		if err := ctx.Err(); err != nil {
 			return removed, errors.Join(append(blocked, err)...)
 		}
-		if _, keep := retainJobIDs[dir.jobID]; keep {
+		if _, ok := free[dir.jobID]; !ok {
 			continue
 		}
-		didRemove, blockedErr, fatalErr := reconcileStaleSandboxCandidate(ctx, stateRoot, primaryDir, dir, settle, loadRetainedBranches)
+		didRemove, blockedErr, fatalErr := reconcileStaleSandboxCandidate(ctx, stateRoot, primaryDir, dir, settle, released)
 		if fatalErr != nil {
 			return removed, errors.Join(append(blocked, fatalErr)...)
 		}
@@ -78,7 +92,7 @@ func reconcileStaleSandboxCandidate(
 	stateRoot, primaryDir string,
 	dir sandboxDir,
 	settle SandboxSettler,
-	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
+	released ReleasedFolders,
 ) (removed bool, blockedErr error, fatalErr error) {
 	releaseLifecycle, err := acquireBranchReconcile(ctx, dir.jobID)
 	if err != nil {
@@ -94,12 +108,8 @@ func reconcileStaleSandboxCandidate(
 	}
 	defer locks.close()
 	eligible := func() (bool, error) {
-		latest, err := loadRetainedBranches(ctx)
-		if err != nil {
+		if free, err := released.has(ctx, dir.jobID); !free {
 			return false, err
-		}
-		if _, keep := latest[dir.jobID]; keep {
-			return false, nil
 		}
 		info, err := adapter.BoundedLstatIn(dir.project, dir.jobID)
 		if err == nil {
@@ -125,6 +135,9 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	metadata, err := sweepFolder(ctx, stateRoot, locks, dir.root, settle, eligible)
+	if errors.Is(err, ErrBranchInUse) {
+		return false, nil, nil
+	}
 	if err != nil {
 		return metadata == metadataGone, err, nil
 	}

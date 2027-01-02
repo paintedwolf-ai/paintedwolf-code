@@ -30,7 +30,7 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		var err error
 		branchRel, err = relativeUnderBranch(branch, modelPath)
 		if err != nil {
-			return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+			return Resolved{}, mapResolveErr(tctx, fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
 		}
 		displayPath = projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, branchRel)
 	} else {
@@ -45,9 +45,9 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		scopeRel = ""
 	}
 	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(scopeRel) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+		return Resolved{}, appStorageReject(modelPath)
 	}
-	if err := prepareBranchPath(ctx, tctx, scopeRel, op); err != nil {
+	if err := validateBranch(ctx, tctx); err != nil {
 		return Resolved{}, err
 	}
 	var abs string
@@ -70,8 +70,9 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		// Validate root-scoped branch locations structurally against the branch
 		// layout instead of re-resolving the display spelling through the root
 		// grammar. Branch-meta locations (the branch root itself, .git, ...) are
-		// not root-scoped and stay outside this check.
-		if projectroot.IsRootScopedBranchRel(branchRel) {
+		// not root-scoped; they can be read, and nothing is written beside the
+		// root folders.
+		if projectroot.IsRootScopedBranchRel(branchRel) || op != sandbox.PathOpRead && scopeRel != "" {
 			if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, branchRel); !ok {
 				return Resolved{}, rootResolveErr(tctx, fmt.Errorf("%w: branch location %q does not match an attached root", projectroot.ErrUnknownRootLabel, modelPath), modelPath)
 			}
@@ -113,22 +114,12 @@ func relativeUnderBranch(branch, modelPath string) (string, error) {
 	return "", projectroot.ErrPathEscape
 }
 
-func prepareBranchPath(ctx context.Context, tctx tools.ToolContext, scopeRel string, op sandbox.PathOp) error {
+func validateBranch(ctx context.Context, tctx tools.ToolContext) error {
 	branch := tctx.Source.BranchWorkspace
 	if branch == nil {
 		return fmt.Errorf("worker branch workspace not configured")
 	}
-	if err := branch.ValidateMeta(ctx); err != nil {
-		return err
-	}
-	rel := scopeRel
-	if rel == "" || rel == "." {
-		return nil
-	}
-	if op == sandbox.PathOpWrite {
-		return branch.EnsureParents(ctx, rel)
-	}
-	return nil
+	return branch.ValidateMeta(ctx)
 }
 
 func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, cwdArg string) (abs, display string, err error) {
@@ -171,7 +162,7 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	if scopeRel == "." {
 		scopeRel = ""
 	}
-	if branchErr := prepareBranchPath(ctx, tctx, scopeRel, sandbox.PathOpRead); branchErr != nil {
+	if branchErr := validateBranch(ctx, tctx); branchErr != nil {
 		if os.IsNotExist(branchErr) || errors.Is(branchErr, os.ErrNotExist) {
 			return "", "", &toolrejection.ToolReject{
 				Code: policycode.CwdNotDirectory,

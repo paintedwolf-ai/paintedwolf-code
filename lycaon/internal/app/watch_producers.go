@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -43,7 +44,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		}})
 	})
 	if b.startup.resources != nil {
-		b.startup.resources.Track("watch-source-observers", 90, func(context.Context) error {
+		b.startup.resources.TrackInput("watch-source-observers", 90, func(context.Context) error {
 			unsubRepo()
 			unsubSource()
 			return nil
@@ -60,12 +61,10 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			stored.SetOnChanged(decisionChanged)
 		}
 	}
-	if b.boards != nil && b.boards.AnswerDecision != nil {
-		if resolver, ok := b.boards.AnswerDecision.Resolver.(*worker.SQLDecisionResolver); ok {
-			resolver.SetOnResolved(func(ctx context.Context, answered api.WorkerDecisionRequest) {
-				decisionChanged(ctx, strings.TrimSpace(answered.ChildSessionID))
-			})
-		}
+	if b.boards != nil && b.boards.DecisionAnswers != nil {
+		b.boards.DecisionAnswers.Resolver.SetOnResolved(func(ctx context.Context, answered api.WorkerDecisionRequest) {
+			decisionChanged(ctx, strings.TrimSpace(answered.ChildSessionID))
+		})
 	}
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
@@ -138,6 +137,9 @@ func wireProcessOutputWatchProducer(b *serveBuilder, watchStore *watch.Store) {
 			return watchStore.NotifyProcessOutput(ctx, sessionID, handle)
 		}})
 	})
+	if b.watchQueries != nil {
+		bg.Output.SetChangedHook(b.startup.ctx, b.watchQueries.CommandChanged)
+	}
 }
 
 func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBridge) {
@@ -233,12 +235,27 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 		})
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
-		scans, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+		states, err := b.scanning.Store.Reads.SessionScanStates(ctx, sessionID)
 		if err != nil {
 			return snap, err
 		}
-		for _, sc := range scans {
-			if fact, ok := scanCompletionFact(sc); ok {
+		for _, state := range slices.Backward(states) {
+			if !api.CodeScanStatus(state.Status).IsTerminal() {
+				continue
+			}
+			sc, err := b.scanning.Store.Reads.Get(ctx, state.ID)
+			if db.IsDamaged(err) {
+				// It ended, whatever its result was.
+				snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{ScanID: state.ID, Status: state.Status})
+				continue
+			}
+			if err != nil {
+				return snap, err
+			}
+			if sc == nil {
+				continue
+			}
+			if fact, ok := scanCompletionFact(*sc); ok {
 				snap.CompletedScans = append(snap.CompletedScans, fact)
 			}
 		}
@@ -261,7 +278,7 @@ func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
 		ScanID:        scan.ID,
 		Status:        string(scan.Status),
 		Categories:    strings.Join(categories, ", "),
-		FindingsCount: scan.FindingsCount,
+		FindingsCount: &scan.FindingsCount,
 	}, true
 }
 

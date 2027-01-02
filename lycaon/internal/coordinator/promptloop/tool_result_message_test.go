@@ -28,7 +28,7 @@ func TestToolResultMessageRetainsProvenanceAfterMetadata(t *testing.T) {
 			run := toolInvocation{
 				content:  body,
 				facts:    guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted},
-				captures: toolCaptures{completion: &api.ToolCompletion{Operation: "fetch", State: "completed"}},
+				captures: toolCaptures{callRecord: callRecord{completion: &api.ToolCompletion{Operation: "fetch", State: "completed"}}},
 			}
 			call := api.ToolCall{ID: "call-1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com"}}
 			message := loop.Tools.composeToolResultMessage(t.Context(), nil, "session-1", call, "assistant-1", origin, &run)
@@ -56,31 +56,13 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}}
 	result := &api.ToolResult{Content: "promoted", ToolCallID: "merge-call"}
 	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"promote_overlay", result.Content, result, toolCapturesFrom(capture))
+		"command", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal promotion result", err)
 	var restored api.ToolResult
 	testutil.FailErr(t, "restore promotion result", json.Unmarshal(raw, &restored))
 	if restored.OverlayPromotion == nil || restored.OverlayPromotion.Files[0].After != "merged" {
 		t.Fatalf("promotion snapshots missing: %#v", restored.OverlayPromotion)
-	}
-}
-
-func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
-	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
-		Outcome:        api.WorkerInstructOutcomeStarted,
-		Round:          2,
-		InstructionSeq: 5,
-	}}
-	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
-	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
-	raw, err := json.Marshal(result)
-	testutil.FailErr(t, "marshal instruction result", err)
-	var restored api.ToolResult
-	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
-	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
-		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
 	}
 }
 
@@ -128,7 +110,7 @@ func TestFailedEffectEvidenceRetainsOutcomeWithoutInventingFileProof(t *testing.
 		}
 		run := toolInvocation{contract: contract, hostAnswered: tc.hostAnswered,
 			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError},
-			receipt: &api.InvocationReceipt{Invoked: tc.invoked, Status: tc.status}}
+			receipt: &api.InvocationReceipt{Invoked: new(tc.invoked), Status: tc.status}}
 		if got := toolEvidenceEligible(run, tc.tool, nil); got != tc.want {
 			t.Fatalf("case %+v: eligible=%v", tc, got)
 		}
@@ -141,7 +123,7 @@ func TestApplyToolResultSidecars_stampsProcessHandle(t *testing.T) {
 	applyToolResultSidecars(
 		context.Background(), nil, nil, "proj-1", "root-1", "root-1",
 		"command", `{"running":true,"handle":"h-1"}`, tr,
-		toolCaptures{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}},
+		toolCaptures{callRecord: callRecord{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}}},
 	)
 	if tr.Process == nil {
 		t.Fatal("tool result carries no process handle")
@@ -173,7 +155,7 @@ func TestInvocationOwnerRefPrefersHandlerCapture(t *testing.T) {
 func TestApplyToolResultSidecarsRetainsResolvedSubject(t *testing.T) {
 	out := &tools.ToolInvocationOut{DisplaySubject: "./task den:test:fast"}
 	result := &api.ToolResult{Tool: "command_output", ToolArgs: map[string]any{"handle": "exact-handle"}}
-	applyToolResultSidecars(t.Context(), nil, nil, "project", "session", "session", "command_output", "done", result, toolCapturesFrom(out))
+	applyToolResultSidecars(t.Context(), nil, nil, "project", "session", "session", "command_output", "done", result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}}))
 	if result.DisplaySubject != out.DisplaySubject || result.ToolArgs["handle"] != "exact-handle" {
 		t.Fatalf("resolved target or routing identity lost: %+v", result)
 	}
@@ -217,7 +199,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		t.Fatal("missing contract for write")
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
-	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
+	runErr := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{

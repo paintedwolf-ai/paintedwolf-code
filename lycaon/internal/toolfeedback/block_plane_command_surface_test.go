@@ -8,6 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,17 +38,10 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: policycode.CommandPwdNotCwd, Data: map[string]any{
-				"command": "go mod tidy", "cwd": "@app/src", "pwd": "@app/src/subdir",
-			}},
-			want: []string{"env.PWD", "@app/src/subdir", "resolved working directory"},
-		},
-		{
-			tool: "command",
 			reject: &toolrejection.ToolReject{Code: policycode.CommandInFlight, Data: map[string]any{
 				"live_command_handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
-			want: []string{"command-1", "command_output"},
+			want: []string{"command-1"},
 		},
 		{
 			tool: "command",
@@ -70,22 +65,10 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			reject: &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": "api.example.test"}},
 			want:   []string{"The HTTP destination was not authorized"},
 		},
-		{
-			tool: "wait", reject: &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
-				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch_handle=watch-1",
-				"replacement_args_json": `{"until_complete":true,"conditions":[{"kind":"watch_match","handles":["watch-1"]}]}`,
-			}},
-			want: []string{"watch_match", "watch-1", "until_complete"},
-		},
-		{
-			tool:   "wait",
-			reject: &toolrejection.ToolReject{Code: policycode.WaitConditionNotAllowed, Data: map[string]any{"condition": "process_done", "profile": "implement", "wait_allowed_conditions": []string{"timer"}}},
-			want:   []string{"process_done", "implement", "timer"},
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reject.Code.String(), func(t *testing.T) {
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "command_output"}))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool}))
 			err := bp.RejectObservation(ctx, tc.tool, "implement", map[string]any{}, tc.reject)
 			if err == nil {
 				t.Fatalf("%s produced no Decision — the agent would receive the bare code", tc.reject.Code)
@@ -172,45 +155,45 @@ func TestSandboxCapabilityRejectsRenderGuidance(t *testing.T) {
 	}
 }
 
-func TestDuplicateCommandRecoveryTargetsOnlyKnownJobs(t *testing.T) {
+// A refusal for a command that still runs offers to wait for it, read its
+// output and stop it, each naming that command, exactly when the request can.
+func TestRunningCommandRefusalsOfferCallsOnThatCommand(t *testing.T) {
+	const running = "3f0c9a52-6d1e-4b7a-9c58-2e4f7b81d603"
 	bp := stockBlockPlane(t)
-	for _, code := range []policycode.Code{policycode.CommandDuplicateRunning, policycode.CommandInFlight} {
-		for mask := 0; mask < 16; mask++ {
+	for _, code := range []policycode.Code{policycode.CommandDuplicateRunning, policycode.CommandInFlight, policycode.CommandConcurrencyCapReached} {
+		for mask := range 32 {
+			offered, known := mask&1 != 0, mask&2 != 0
+			programs := map[string]bool{"wait": mask&4 != 0, "kill": mask&8 != 0, "sqlite3": mask&16 != 0}
+			modes := map[string]map[string]bool{
+				"wait": {"jobs": programs["wait"]}, "kill": {"default": programs["kill"]}, "sqlite3": {"query": programs["sqlite3"]},
+			}
 			var names []string
-			if mask&1 != 0 {
-				names = append(names, "command_output")
+			if offered {
+				names = []string{"command"}
 			}
-			if mask&2 != 0 {
-				names = append(names, "command")
+			data := map[string]any{"handles_text": running}
+			if known {
+				data["live_command_handles"] = []string{running}
 			}
-			data := map[string]any{"handles_text": "command-1"}
-			if mask&4 != 0 {
-				data["live_command_handles"] = []string{"command-1"}
-			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" && mask&8 != 0 }))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).
+				WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{}, programs, modes)))
 			err := bp.RejectObservation(ctx, "command", "implement", nil, &toolrejection.ToolReject{Code: code, Data: data})
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref.Code() != code {
 				t.Fatalf("missing refusal %s: %v", code, err)
 			}
 			calls, _ := ref.Facts.FeedbackFor(code).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
-			var reads, stops bool
+			named := map[string]bool{}
 			for _, call := range calls {
-				switch call.Tool {
-				case "command_output":
-					reads = true
-					if call.Partial || call.Args["handle"] != "command-1" || call.Args["cursor"] != 0 {
-						t.Errorf("invalid read: %+v", call)
-					}
-				case "command":
-					stops = true
-					if call.Partial || call.Args["command"] != toolreach.ProgramCall("kill", "command-1").Args["command"] {
-						t.Errorf("invalid stop: %+v", call)
-					}
+				named[call.Program] = true
+				if written, _ := call.Args["command"].(string); call.Partial || !strings.Contains(written, running) || !strings.Contains(err.Error(), call.Text()) {
+					t.Errorf("%s: call does not act on the running command: %+v", code, call)
 				}
 			}
-			if reads != (mask&5 == 5) || stops != (mask&14 == 14) {
-				t.Errorf("%s offered=%v mask=%d: %+v", code, names, mask, calls)
+			for program, reachable := range programs {
+				if want := offered && known && reachable; named[program] != want {
+					t.Errorf("%s offered=%v known=%v: %s is named=%v, want %v", code, offered, known, program, named[program], want)
+				}
 			}
 		}
 	}

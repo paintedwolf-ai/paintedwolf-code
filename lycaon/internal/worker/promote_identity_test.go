@@ -164,6 +164,19 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	}
 }
 
+// A change whose folder is no longer one of the project's is not blamed on a version of the file.
+func TestChangeWithoutAProjectFolderSaysSo(t *testing.T) {
+	primary, branch := t.TempDir(), t.TempDir()
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}}
+	promote := &PromoteResult{task: task, PromoteRoots: PromoteRoots{BranchRoot: branch, Roots: []projectroot.RootRef{
+		{ID: "main", Path: primary, IsPrimary: true}, {ID: "lib", Label: "library", Path: t.TempDir()},
+	}}}
+	got := assessPromotePath3Way(t.Context(), promote, "@gone/a.go", nil)
+	if want := (conflictWhy{Cause: CauseFolderUnknown}); !got.isConflict || len(got.conflict.why) != 1 || got.conflict.why[0] != want {
+		t.Fatalf("verdict %+v, want %+v", got.conflict, want)
+	}
+}
+
 func TestConflictWritesFollowTheirResultAndRecordedRoot(t *testing.T) {
 	main, library := t.TempDir(), t.TempDir()
 	roots := []projectroot.RootRef{

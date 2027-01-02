@@ -54,7 +54,8 @@ type OwedEntry struct {
 	Covers []owedresults.Occurrence
 }
 
-// OwedPresenter describes an owed result from the source's own record.
+// OwedPresenter describes an owed result from the source's own record. A notice
+// without an anchor leaves the result owed: another message is showing it.
 type OwedPresenter func(ctx context.Context, sessionID string, entry OwedEntry) (OwedNotice, error)
 
 // PresentOwed installs the presenter for a kind. A kind without one stays owed.
@@ -140,13 +141,21 @@ func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) 
 	return shown, nil
 }
 
-// owedEntries gives each worker one entry, for its latest readable round, and all ended
-// commands one entry together.
+// owedEntries gives each worker one entry, for its latest readable round,
+// each subscription one for all its fires, and all ended commands one together.
 func owedEntries(rows []OwedRow) []OwedEntry {
 	entries := make([]OwedEntry, 0, len(rows))
 	byWorker := map[string]int{}
+	byHandle := map[string]int{}
 	commands := -1
 	for _, row := range rows {
+		if row.Handle != "" {
+			if at, seen := byHandle[row.Handle]; seen {
+				entries[at].Covers = append(entries[at].Covers, row.Occurrence)
+				continue
+			}
+			byHandle[row.Handle] = len(entries)
+		}
 		if row.Kind == owedresults.KindProcess && commands >= 0 {
 			entries[commands].Covers = append(entries[commands].Covers, row.Occurrence)
 			continue
@@ -253,7 +262,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		if notice.Covers != nil {
 			entry.Covers = notice.Covers
 		}
-		if len(entry.Covers) == 0 {
+		if notice.Anchor == "" || len(entry.Covers) == 0 {
 			continue
 		}
 		view := live

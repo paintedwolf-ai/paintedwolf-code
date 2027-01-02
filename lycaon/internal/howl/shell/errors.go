@@ -8,6 +8,9 @@ import (
 	"io"
 	"io/fs"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -17,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -30,11 +31,12 @@ var ErrUnknownName = errors.New("no database with that name in this view")
 // it can never accept.
 var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
 
-// RecordsWrite returns the object a refused records write named.
-func RecordsWrite(err error) (string, bool) {
+// RecordsWrite returns the object a refused records write named, and whether a
+// worker tried to change what only its coordinator may.
+func RecordsWrite(err error) (target string, onlyCoordinator bool) {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) && denied.Records {
-		return denied.Target, true
+		return denied.Target, denied.OnlyCoordinator
 	}
 	return "", false
 }
@@ -58,6 +60,15 @@ func RecordsDenied(err error) (*recordrelations.NotAvailableError, bool) {
 		return refusal.NotAvailable, true
 	}
 	return nil, false
+}
+
+// FunctionRefused returns the SQL function that managed SQL does not run.
+func FunctionRefused(err error) (string, bool) {
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.Function != "" {
+		return refusal.Function, true
+	}
+	return "", false
 }
 
 // RecordsCopy returns the non-persistable relations read and the save target
@@ -175,6 +186,24 @@ func nameLimit(err error, valueBytes int64) error {
 // raw storage diagnostic that only the operation that met it can classify.
 func Decided(err error) bool { return decidedKind(err) != "" }
 
+// Limit names the budget a BudgetExceeded error ran out of.
+func Limit(err error) string {
+	var limit *hardening.Limit
+	switch {
+	case errors.As(err, &limit) && limit.Time > 0:
+		return "time"
+	case limit != nil:
+		return "instructions"
+	case errors.Is(err, sqlite.ErrRowLimit):
+		return "rows"
+	case errors.Is(err, graph.ErrLimit):
+		return "graph"
+	case errors.Is(err, ErrQuota):
+		return "storage"
+	}
+	return "statement"
+}
+
 // Kind says what ended an operation. A saved state that is not known outranks
 // what stopped the work, and the host's own limit is not an interruption.
 func Kind(err error) ErrorKind {
@@ -242,6 +271,9 @@ func causeKind(err error) ErrorKind {
 	}
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
+	}
+	if _, ok := errors.AsType[*recordrelations.HostFaultError](err); ok {
+		return RecordsFailed
 	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
@@ -318,7 +350,7 @@ func prepareError(tokens []string, err error) error {
 		return err
 	}
 	// SQLite returns SQLITE_ERROR for both invalid SQL and unresolved
-	// names. Never probe the hidden schema to distinguish those cases.
+	// names. compileError tells them apart without the schema that access hides.
 	depth := 0
 	for _, tok := range tokens {
 		switch tok {

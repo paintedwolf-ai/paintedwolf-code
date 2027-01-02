@@ -470,11 +470,10 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			fmt.Fprintf(&toolBits, "|%s=%d", t, cell.Auth.Reach.Status(t))
 		}
 		sig := fmt.Sprintf(
-			"%s|%s|%s|%s|%s|cmd=%t|req=%t|ask=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
+			"%s|%s|%s|%s|%s|cmd=%t|req=%t|mp=%t|fu=%t|ws=%t|mut=%v|ext=%v|git=%v%s",
 			cell.Role, cell.Mode, cell.Posture, surfPart, profPart,
 			slices.Contains(cell.Auth.Offered, "command"),
 			slices.Contains(cell.Auth.Offered, "request_tools"),
-			slices.Contains(cell.Auth.Offered, "ask_user"),
 			slices.Contains(cell.Auth.Offered, "measure_page"),
 			slices.Contains(cell.Auth.Offered, "fetch_url"),
 			slices.Contains(cell.Auth.Offered, "web_search"),
@@ -519,7 +518,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 
 	// Negative witness across distinct tool selectors so every tool.rejected rule records #when == false.
 	negCell := cells[0]
-	negTools := map[string]bool{"recall": true, "command": true}
+	negTools := map[string]bool{"command": true}
 	for _, r := range h.Rules.All() {
 		if r != nil && r.Anchor == oar.AnchorToolRejected {
 			for _, t := range r.Tools() {
@@ -612,7 +611,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 // depends on the reader, so no fixed occurrence sample can carry it.
 func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) {
 	for idx, cell := range cells {
-		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolSubmitVerdict) && !cell.IsBoundary {
+		if !slices.Contains(cell.Auth.Offered, toolcontract.ToolCommand) && !cell.IsBoundary {
 			continue
 		}
 		sessID := fmt.Sprintf("verdict-cited-%d", idx)
@@ -621,7 +620,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 		data["ungrounded_sample"] = []string{uncreditedHandle}
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()
-		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolSubmitVerdict, cell.ProfileID, sessID, nil,
+		err := RejectObservation(cell.Context(ctx, sessID), h.BlockPlane, toolcontract.ToolCommand, cell.ProfileID, sessID, nil,
 			&toolrejection.ToolReject{Code: policycode.SubmitVerdictCitationUngrounded, Data: data})
 		h.EvalCount++
 		if ref, ok := guidance.RefusalFromError(err); ok && ref != nil {
@@ -635,7 +634,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 // the real audit and the same frozen request for all points in the sequence.
 func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	for _, cell := range cells {
-		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "command") {
 			continue
 		}
 		service := toolhost.GroundingService{
@@ -650,13 +649,13 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, e
 		cctx := cell.Context(ctx, session)
 		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
 		for attempt := 1; attempt <= 3; attempt++ {
-			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
+			auditErr := service.AuditFinding(cctx, "", "grep#99", false, tc)
 			tr := toolrejection.AsToolReject(auditErr)
 			if tr == nil {
 				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
 			}
 			h.resetExercisedEdges()
-			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
+			err := RejectObservation(cctx, h.BlockPlane, "command", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref == nil {
@@ -781,6 +780,16 @@ func buildToolNotOfferedVariants(base map[string]any) []rejectVariant {
 	return []rejectVariant{
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{"cat"}, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{}, "tool_loadable": false}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_command": "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'w';\nSQL", "tool_record_unplaced": []string{"force"}}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_schema": "sqlite3 \"$db/records.db\" '.schema workers'"}),
+		mk(map[string]any{"tool_retired_to_records": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "records_coordinator_writes": true, "records_directs_workers": true}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT DISTINCT path FROM source_changes\nWHERE actor = 'you';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_opens": true, "tool_record_unplaced": []string{"offset"}, "tool_record_command": "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT version_path FROM source_changes\nWHERE version_id = 'v1';\nSQL"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true, "tool_record_schema": "sqlite3 \"$db/app.db\" '.schema source_changes'"}),
+		mk(map[string]any{"tool_retired_to_records": true, "tool_record_reads": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": true}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "mcp_disabled", "tool_discovery_available": false}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": false, "tool_discovery_status": "", "tool_discovery_available": true}),
@@ -820,7 +829,7 @@ func resolveRejectedInvocation(
 			reqs := cell.Auth.Reader.Requestable()
 			if len(reqs) == 0 {
 				if cell.IsBoundary {
-					return "ask_user", args, data, false
+					return "recall", args, data, false
 				}
 				return "", nil, nil, false
 			}

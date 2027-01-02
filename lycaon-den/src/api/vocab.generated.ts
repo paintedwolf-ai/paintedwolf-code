@@ -59,9 +59,7 @@ import type {
   CommandActivityPhase,
   CommandActivityState,
   CommandExecutionState,
-  CommandProgramProgressState,
   CommandProgramState,
-  CommandProgressReceiptState,
   CommitComparisonStage,
   CompletionLegStatus,
   CompletionReportAskEffort,
@@ -71,7 +69,9 @@ import type {
   ConsequenceBand,
   ConsequenceCode,
   ContentApplyDecision,
+  ContentApplyUncomparedReason,
   ContentAuthority,
+  ContentReviewSkipDuration,
   ContentTrustTier,
   ContinuationAction,
   ContinuationReason,
@@ -275,6 +275,7 @@ import type {
   TrustSurfaceGroup,
   TrustSurfaceId,
   TurnCancellationSource,
+  TurnEffectKind,
   TurnLoadCacheState,
   TurnLoadColdReason,
   TurnLoadMatchBy,
@@ -301,7 +302,6 @@ import type {
   WebSearchProvider,
   WorkerBlockerClass,
   WorkerDependencyState,
-  WorkerInstructOutcome,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
@@ -467,10 +467,14 @@ export const API_ERROR_CODE = {
   DIAGNOSTICS_EXPORT_FAILED: "diagnostics_export_failed",
   PRICING_NO_SOURCE: "pricing_no_source",
   BACKUP_INVALID: "backup_invalid",
+  BACKUP_STORAGE_FAILED: "backup_storage_failed",
+  BACKUP_UPLOAD_INCOMPLETE: "backup_upload_incomplete",
+  RECOVERY_SNAPSHOT_NOT_FOUND: "recovery_snapshot_not_found",
   BACKUP_INCOMPLETE: "backup_incomplete",
   BACKUP_INCOMPATIBLE: "backup_incompatible",
   BACKUP_UNAVAILABLE: "backup_unavailable",
   STORE_INCOMPATIBLE: "store_incompatible",
+  HISTORY_INTEGRITY_FAILED: "history_integrity_failed",
   EXPORT_FORMAT_INVALID: "export_format_invalid",
   CHECKPOINT_NOT_FOUND: "checkpoint_not_found",
   APPROVAL_GRANT_NOT_FOUND: "approval_grant_not_found",
@@ -503,6 +507,9 @@ export const API_ERROR_CODE = {
   FILE_BRIEFING_NOT_FOUND: "file_briefing_not_found",
   FILE_BRIEFING_UNAVAILABLE: "file_briefing_unavailable",
   SOURCE_VERSION_UNAVAILABLE: "source_version_unavailable",
+  ROOT_WITHOUT_REPOSITORY: "root_without_repository",
+  GIT_COMPARISON_FAILED: "git_comparison_failed",
+  GIT_MOVEMENT_COMMIT_UNRECORDED: "git_movement_commit_unrecorded",
   CHOICE_TRANSITION_NOT_FOUND: "choice_transition_not_found",
   CHOICE_TRANSITION_ACTOR_DENIED: "choice_transition_actor_denied",
   CHOICE_TRANSITION_NOT_ARMED: "choice_transition_not_armed",
@@ -521,8 +528,16 @@ export const API_ERROR_CODE = {
   GIT_STASH_FAILED: "git_stash_failed",
   WORKTREE_NOT_BOUND: "worktree_not_bound",
   WORKTREE_ALREADY_BOUND: "worktree_already_bound",
+  SESSION_HAS_WORKTREE: "session_has_worktree",
   WORKTREE_BRANCH_EXISTS: "worktree_branch_exists",
   WORKTREE_DIRTY: "worktree_dirty",
+  WORKTREE_SAVE_PENDING: "worktree_save_pending",
+  WORKTREE_SAVE_CONFLICT: "worktree_save_conflict",
+  WORKTREE_UNSAVED_EDITS: "worktree_unsaved_edits",
+  WORKTREE_UNMANAGED: "worktree_unmanaged",
+  WORKTREE_REPLACED: "worktree_replaced",
+  WORKTREE_BRANCH_CHANGED: "worktree_branch_changed",
+  WORKTREE_DAMAGED: "worktree_damaged",
   WORKTREE_STALE: "worktree_stale",
   WORKTREE_LAND_BLOCKED: "worktree_land_blocked",
   WORKTREE_NOT_FOUND: "worktree_not_found",
@@ -555,6 +570,7 @@ export const API_ERROR_CODE = {
   EVENT_REPLAY_UNAVAILABLE: "event_replay_unavailable",
   INVALID_REQUEST: "invalid_request",
   PROVIDER_CATALOG_UNAVAILABLE: "provider_catalog_unavailable",
+  MODEL_ASSIGNMENT_REFUSED: "model_assignment_refused",
   INVALID_WORKFLOW_TRANSITION: "invalid_workflow_transition",
   INVALID_WORKFLOW_TARGET: "invalid_workflow_target",
   INVALID_WORKFLOW_REVISION: "invalid_workflow_revision",
@@ -581,6 +597,7 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
+  DEVICE_SETTINGS_NEED_REPAIR: "device_settings_need_repair",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
   PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
@@ -639,6 +656,9 @@ export const API_ERROR_CODE = {
   EDITOR_REVISION_CONFLICT: "editor_revision_conflict",
   EDITOR_REPLICA_EPOCH: "editor_replica_epoch",
   EDITOR_REPLICA_IDENTITY: "editor_replica_identity",
+  WINDOW_IDENTITY_MISMATCH: "window_identity_mismatch",
+  PYTHON_ACTIVITY_AMBIGUOUS: "python_activity_ambiguous",
+  PYTHON_ACTIVITY_NOT_VISIBLE: "python_activity_not_visible",
   EDITOR_ROOT_DETACHED: "editor_root_detached",
   SOURCE_PRESENTATION_EFFECT_CHANGED: "source_presentation_effect_changed",
   SOURCE_ALREADY_EXISTS: "source_already_exists",
@@ -795,6 +815,8 @@ export const API_ERROR_CODE = {
   WORKFLOW_VALIDATION_FAILED: "workflow_validation_failed",
   MANAGED_SECRET_NOT_FOUND: "managed_secret_not_found",
   SOURCE_HISTORY_NOT_FOUND: "source_history_not_found",
+  SOURCE_LOCATION_NOT_FOUND: "source_location_not_found",
+  COMMAND_OBSERVATION_NOT_FOUND: "command_observation_not_found",
   SOURCE_PRESENTATION_NOT_FOUND: "source_presentation_not_found",
   SOURCE_PIN_NOT_FOUND: "source_pin_not_found",
   SOURCE_EFFECT_NOT_FOUND: "source_effect_not_found",
@@ -965,6 +987,7 @@ export const APPROVAL_SECRET_DESTINATION_KIND = {
   SERVICE: "service",
   PROCESS: "process",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretDestinationKind>;
 
 export const APPROVAL_SECRET_ORIGIN_KIND = {
@@ -982,6 +1005,7 @@ export const APPROVAL_SECRET_SURFACE = {
   COMMAND: "command",
   TERMINAL: "terminal",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretSurface>;
 
 export const APPROVAL_SUBJECT_KIND = {
@@ -1214,13 +1238,6 @@ export const COMMAND_EXECUTION_STATE = {
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandExecutionState>;
 
-export const COMMAND_PROGRAM_PROGRESS_STATE = {
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgramProgressState>;
-
 export const COMMAND_PROGRAM_STATE = {
   RUNNING: "running",
   WAITING: "waiting",
@@ -1229,14 +1246,6 @@ export const COMMAND_PROGRAM_STATE = {
   FAILED: "failed",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, CommandProgramState>;
-
-export const COMMAND_PROGRESS_RECEIPT_STATE = {
-  RUNNING: "running",
-  UNCHANGED: "unchanged",
-  COMMITTED: "committed",
-  REJECTED: "rejected",
-  UNKNOWN: "unknown",
-} as const satisfies Record<string, CommandProgressReceiptState>;
 
 export const COMMIT_COMPARISON_STAGE = {
   WORKING: "working",
@@ -1297,6 +1306,12 @@ export const CONTENT_APPLY_DECISION = {
   APPROVE_PARTIAL: "approve_partial",
 } as const satisfies Record<string, ContentApplyDecision>;
 
+export const CONTENT_APPLY_UNCOMPARED_REASON = {
+  TOO_LARGE: "too_large",
+  NOT_TEXT: "not_text",
+  SAME_TEXT: "same_text",
+} as const satisfies Record<string, ContentApplyUncomparedReason>;
+
 export const CONTENT_AUTHORITY = {
   SYSTEM: "system",
   DEVELOPER: "developer",
@@ -1304,6 +1319,11 @@ export const CONTENT_AUTHORITY = {
   NONE: "none",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ContentAuthority>;
+
+export const CONTENT_REVIEW_SKIP_DURATION = {
+  DAY: "day",
+  ALWAYS: "always",
+} as const satisfies Record<string, ContentReviewSkipDuration>;
 
 export const CONTENT_TRUST_TIER = {
   TRUSTED: "trusted",
@@ -2085,6 +2105,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CARD: "worker_card",
   WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   PERSON_DECISION: "person_decision",
@@ -2388,6 +2409,7 @@ export const SCAN_WARNING_KIND = {
   FILE_PARTIAL_SEMANTICS: "file_partial_semantics",
   TARGET_UNSCANNED: "target_unscanned",
   SOURCE_MOVED: "source_moved",
+  RUN_UNFINISHED: "run_unfinished",
 } as const satisfies Record<string, ScanWarningKind>;
 
 export const SEARCH_BUDGET = {
@@ -2869,6 +2891,11 @@ export const TURN_CANCELLATION_SOURCE = {
   SHUTDOWN: "shutdown",
 } as const satisfies Record<string, TurnCancellationSource>;
 
+export const TURN_EFFECT_KIND = {
+  ENDS: "ends",
+  PARKS: "parks",
+} as const satisfies Record<string, TurnEffectKind>;
+
 export const TURN_LOAD_CACHE_STATE = {
   WARM: "warm",
   COLD: "cold",
@@ -3136,11 +3163,6 @@ export const WORKER_DEPENDENCY_STATE = {
   UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
 
-export const WORKER_INSTRUCT_OUTCOME = {
-  QUEUED: "queued",
-  STARTED: "started",
-} as const satisfies Record<string, WorkerInstructOutcome>;
-
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",
   APPLYING: "applying",
@@ -3230,6 +3252,7 @@ export const WORKER_ROUND_NEXT_REFUSED = {
   RESULTS_WAITING: "results_waiting",
   RESULT_UNSEALED: "result_unsealed",
   WRITE_OVERLAP: "write_overlap",
+  COORDINATION_PROFILE_REQUIRED: "coordination_profile_required",
   INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
 } as const satisfies Record<string, WorkerRoundNextRefused>;
 
@@ -3308,6 +3331,7 @@ export const WORKER_WORKSPACE_STATE = {
   READY: "ready",
   CLEARED: "cleared",
   GONE: "gone",
+  NONE: "none",
 } as const satisfies Record<string, WorkerWorkspaceState>;
 
 export const WORKFLOW_BOUNDARY_KIND = {

@@ -4,8 +4,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 type collectionRole struct {
@@ -79,8 +80,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 		goTable("git/operation_plan", "*operationPlan.merge=flags", "map"))
 	link(property("schemas/render_view", "theme"),
 		goTable("browser/designkit/viewport", "=themes", "slice"))
-	link(property("schemas/ask_user", "purpose"),
-		goTable("workflow/inputs/asks", "=askUserPurposes", "slice"),
+	link(goTable("workflow/inputs/asks", "=askUserPurposes", "slice"),
 		collectionRole{stockPacks + "hitl/policy/ASK_USER_PURPOSE_INVALID.yaml", "/x-paintedwolf-scenarios/0/vars/ask_purposes", "sequence"})
 	link(collectionRole{platformTools + "schemas/view_video.yaml", "/schema/properties/crop/required", "sequence"},
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))

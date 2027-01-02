@@ -534,7 +534,7 @@ func TestAFinishedCommandsEditsAreStoredOnce(t *testing.T) {
 		t.Fatalf("%d jobs run, want 1", len(jobs))
 	}
 	testutil.FailErr(t, "store result", row.Append(t.Context(), chat.ID, api.Message{ID: "row", Role: api.MessageRoleTool, Content: "{}", ToolResult: &api.ToolResult{
-		Tool: "command", ToolCallID: "model-call-1", FileEdits: out.FileEdits, FileEditsOmitted: out.FileEditsOmitted,
+		Tool: "command", ToolCallID: "model-call-1", FileEdits: out.FileEdits, FileEditsOmitted: out.OmittedEdits.Count,
 	}}))
 	assertRow := func(when string, paths []string, omitted int) {
 		t.Helper()

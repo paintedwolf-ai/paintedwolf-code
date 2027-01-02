@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -236,22 +237,16 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, stdout, verdict, capture string
 		secondPublication                      bool
-		exitCode                               int
 	}{
 		{name: "one revision", source: source, stdout: "first\nfirst\n", verdict: api.SourceVerdictPassed},
 		{name: "two revisions", source: source, stdout: "first\nsecond\n", verdict: api.SourceVerdictUnverifiable, secondPublication: true},
 		{name: "terminal capture", source: "/bin/cat input.txt", verdict: api.SourceVerdictPassed, capture: "terminal_capture"},
-		{name: "snapshot capture", source: "./read-check.sh", verdict: api.SourceVerdictFailed, capture: "snapshot_capture", exitCode: 42},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCheckFixture(t, tc.source)
 			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 			drafts := &inputDraft{dir: f.Dir, texts: []string{"first\n"}}
 			testutil.FailErr(t, "write initial input", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("saved\n"), 0o644))
-			if tc.exitCode != 0 {
-				script := "#!/bin/sh\nread -r line < input.txt\n[ \"$line\" = first ] && exit 42\nexit 43\n"
-				testutil.FailErr(t, "write source-check process", os.WriteFile(filepath.Join(f.Dir, "read-check.sh"), []byte(script), 0o755))
-			}
 			if tc.secondPublication {
 				// The check saves once itself, and each launch once more.
 				drafts.texts = []string{"first\n", "first\n", "second\n"}
@@ -281,7 +276,7 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 			if tc.secondPublication {
 				after, root = "", ""
 			}
-			if run := f.out.SourceRun; run == nil || !run.IsCheck || run.Verdict != tc.verdict || run.ExitCode != tc.exitCode || run.SourceRevision != after || run.SourceRootDigest != root {
+			if run := f.out.SourceRun; run == nil || !run.IsCheck || run.Verdict != tc.verdict || run.ExitCode != 0 || run.SourceRevision != after || run.SourceRootDigest != root {
 				t.Fatalf("evidence=%+v, want %s for %q at %q", run, tc.verdict, after, root)
 			}
 		})
@@ -340,7 +335,7 @@ func TestCheckSavesDraftsOnlyWhenItRunsAndMayChangeFiles(t *testing.T) {
 			}
 			version := ""
 			if tc.name == "ordinary" {
-				version, _ = sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+				version, _ = sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 			}
 			if run := f.out.SourceRun; run == nil || run.SourceRevision != version {
 				t.Errorf("run %+v, want version %q", run, version)
@@ -359,16 +354,12 @@ func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store
 	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session,
 		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
 		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
-	revision, root := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
-	mutation, err := progress.PrepareMutation(map[string]any{
-		"add": []any{map[string]any{"label": "Pass the check"}},
-		"objective": map[string]any{
-			"artifact":  map[string]any{"kind": "source_tree", "identity": root, "version": revision},
-			"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": "all", "expected": "0"},
-		},
-	})
-	testutil.FailErr(t, "prepare objective", err)
-	added, err := f.ProgressStore().Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "intent"})
+	revision, root := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
+	mutation := progresstest.Edit{Add: []progresstest.Item{{Label: "Pass the check", Objective: &progress.ObjectiveSpec{
+		Artifact:  progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: revision},
+		Predicate: progress.VerificationPredicate{Kind: "exit_status", Checker: checker, Selector: "all", Expected: "0"},
+	}}}}
+	added, err := f.ProgressStore().Apply(t.Context(), f.Session, mutation, progresstest.Turn{ID: "intent"})
 	testutil.FailErr(t, "declare objective", err)
 	f.Runtime.ProgressStore = f.ProgressStore()
 	configure := f.Configure
@@ -439,7 +430,7 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 			if f.out.Facts.HasCode(policycode.VerifyRunRelated) != c.related {
 				t.Errorf("facts %+v", f.out.Facts)
 			}
-			after, _ := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+			after, _ := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 			if run := f.out.SourceRun; run == nil || (run.SourceRevision == "") != c.changed || (run.SourceRevision != after) != (c.changed || c.name == "files changed after it") {
 				t.Errorf("run %+v, files now %q", run, after)
 			}

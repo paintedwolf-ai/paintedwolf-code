@@ -24,12 +24,17 @@ type Invocation struct {
 	Broker         Broker
 	Budget         relation.Budget
 	OperationID    string
+	// WrittenOut says that the agent's command contains the statements as they
+	// are, so a value comes from their text or from what they read.
+	WrittenOut bool
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
 	// Records makes record relations writable for the tool call. Nil leaves
 	// every record relation read-only.
 	Records *RecordRequests
+	// Secrets knows the secrets that the script's text stands for. Nil means none.
+	Secrets SecretText
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -177,11 +182,16 @@ type Result struct {
 	Commits         []Commit
 	// Records holds what became of each commit's record requests. A part that
 	// waits for the end of the call has no outcome here.
-	Records  []recordcommits.Record
+	Records []recordcommits.Record
+	// Asked counts the rows that commits of record requests asked each operation
+	// for, also when they were refused.
+	Asked    []api.CommandDatabaseWrite
 	Evidence []Source
 	// Ran distinguishes an admission refusal from a stop during execution,
 	// including read-only and rolled-back work.
 	Ran bool
+	// changedRecords and didOther say what the admitted statements were for.
+	changedRecords, didOther bool
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
@@ -193,6 +203,8 @@ type Result struct {
 	UncreditedRecordReads []UncreditedRecordRead
 	// RecordPins lists the records whose rows were written to stdout.
 	RecordPins []RecordPin
+	// ShownEnds lists the work whose end the rows written to stdout showed.
+	ShownEnds []recordrelations.End
 	// UnlistedValues names the closed columns whose compared value left a
 	// completed statement without rows.
 	UnlistedValues []UnlistedValue
@@ -236,6 +248,12 @@ type StatementResult struct {
 	Read               api.CommandDatabaseStatement
 }
 
+// OnlyChangedRecords reports that every statement asked for a change of record
+// rows, also when it matched none. Transaction control and ATTACH do not count.
+func (r Result) OnlyChangedRecords() bool {
+	return r.changedRecords && !r.didOther
+}
+
 // PrefixNarrows reports files left out at the resource limit only by reads
 // of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
 func (r Result) PrefixNarrows() bool {
@@ -258,9 +276,22 @@ func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
 
-// Reads is what the completed statements read; it is empty when none completed.
+// ask counts the requests of one commit by operation.
+func (r *Result) ask(requests []recordrelations.WriteRequest) {
+	for _, request := range requests {
+		i := slices.IndexFunc(r.Asked, func(w api.CommandDatabaseWrite) bool { return w.Operation == request.Operation })
+		if i < 0 {
+			i = len(r.Asked)
+			r.Asked = append(r.Asked, api.CommandDatabaseWrite{Operation: request.Operation})
+		}
+		r.Asked[i].Rows++
+	}
+}
+
+// Reads is what the completed statements read, empty when none completed, and
+// the record changes asked for.
 func (r Result) Reads() *api.CommandDatabaseReads {
-	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}}
+	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}, Writes: r.Asked}
 	for _, stmt := range r.Statements {
 		out.Statements = append(out.Statements, stmt.Read)
 	}

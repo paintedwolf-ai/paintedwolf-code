@@ -6,21 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -420,6 +423,46 @@ func TestSourceMappingsConfirmHeadAndTailAndMapScratchReadsBackToSource(t *testi
 	}
 }
 
+// A line that does not fit shows its start and its end, the command in the
+// notice reads on inside it, and only the lines shown whole count as read.
+func TestLongLineShowsItsEndsAndIsReadOnWithTheGivenCommand(t *testing.T) {
+	f := newOutputDeliveryFixture(t)
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.ModelContextWindow = 16000 // 12 KiB budget
+	}
+	body := "first line\n[" + strings.Repeat(`{"name":"item","size":12},`, 2000) + `"the end"]` + "\n"
+	testutil.FailErr(t, "write list.json", os.WriteFile(filepath.Join(f.Dir, "list.json"), []byte(body), 0o644))
+	raw, err := f.Call(t, t.Context(), "cat list.json")
+	testutil.FailErr(t, "cat list.json", err)
+	out := decodeProgramOutcome(t, raw)
+	if len(out.Outputs) != 1 {
+		t.Fatalf("outcome %+v", out)
+	}
+	window := out.Outputs[0]
+	if window.HeadEndByte < 1000 || window.TailStartByte > int64(len(body)-1000) || window.HeadEndLine != 1 || window.OmittedLines != 1 ||
+		!strings.HasPrefix(out.Stdout, body[:window.HeadEndByte]) || !strings.HasSuffix(out.Stdout, body[window.TailStartByte:]) {
+		t.Fatalf("window %+v does not describe %q", window, out.Stdout)
+	}
+	delivered := f.Delivered()
+	if len(delivered) != 1 || delivered[0].SourceDelivery.StartLine != 1 || delivered[0].SourceDelivery.EndLine != 1 {
+		t.Fatalf("lines counted as read: %+v", delivered)
+	}
+
+	given := regexp.MustCompile(`\((tail -c \+\d+ "\$output/[^"]+" \| head -c (\d+))\)`).FindStringSubmatch(out.Stdout)
+	if given == nil {
+		t.Fatalf("no command reads on inside the line: %q", out.Stdout)
+	}
+	size, err := strconv.Atoi(given[2])
+	testutil.FailErr(t, "parse read size", err)
+	raw, err = f.Call(t, t.Context(), given[1])
+	testutil.FailErr(t, "run the given command", err)
+	next := decodeProgramOutcome(t, raw)
+	want := body[window.HeadEndByte:][:size]
+	if len(next.Outputs) != 1 || next.Outputs[0].TotalBytes != int64(size) || !strings.HasPrefix(next.Stdout, want[:1000]) {
+		t.Fatalf("%s gave %q", given[1], next.Stdout)
+	}
+}
+
 func TestScreenedSecretsAreRedactedOnceAndMatchOutputCopy(t *testing.T) {
 	f := newOutputDeliveryFixture(t)
 	secret := "sk-live-super-secret-value-1234567890"
@@ -634,5 +677,61 @@ func TestScreeningLimitKeepsExecutionOutcomeAndIncompleteReceipt(t *testing.T) {
 	testutil.FailErr(t, "read partial receipt", err)
 	if page.Program.State != "completed" || page.Program.StopCode != "" || !reflect.DeepEqual(page.Program.Outputs, out.Outputs) {
 		t.Fatalf("partial receipt=%+v", page.Program)
+	}
+}
+
+// openingDocs counts the documents a command opened.
+type openingDocs struct {
+	*stubEditorDocs
+	opened atomic.Int64
+}
+
+func (d *openingDocs) OpenDocument(ctx context.Context, project string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d.opened.Add(1)
+	return d.stubEditorDocs.OpenDocument(ctx, project, branch, rootID, path)
+}
+
+// However many lines of a file a command prints, and in however many pieces, it
+// opens the file's document as often as for one line.
+func TestPrintingAFileOpensItsDocumentPerFileNotPerLine(t *testing.T) {
+	for _, source := range []string{
+		"cat FILES", "cat -n FILES", "cat -n FILES | sed -n '1,$p'", "cat FILES | nl -ba", "sed -n '1,$p' FILES", "sed -n '/odd/p' FILES",
+		"head -n 500 FILES", "tail -n 500 FILES", "grep -n needle FILES", "grep -n odd FILES", "rg -n odd FILES", "awk '{print NR\": \"$0}' FILES", "sort FILES",
+	} {
+		t.Run(source, func(t *testing.T) {
+			opened := func(files, lines int) int64 {
+				f := newComposedProgramFixture(t)
+				docs := &openingDocs{stubEditorDocs: newStubEditorDocs()}
+				f.Configure = func(tc *tools.ToolContext) {
+					tc.Effects.Out = &tools.ToolInvocationOut{}
+					tc.Source.EditorDocuments = docs
+				}
+				var names []string
+				for n := range files {
+					var text strings.Builder
+					for i := 1; i <= lines; i++ {
+						fmt.Fprintf(&text, "needle %d %s\n", i, []string{"even", "odd"}[i%2])
+					}
+					name := fmt.Sprintf("file-%d.txt", n)
+					path := filepath.Join(f.Dir, name)
+					testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(text.String()), 0o600))
+					docs.addOpen("r1", name, path, "doc-"+name, text.String())
+					names = append(names, name)
+				}
+				outcome := callComposedProgram(t, f, strings.Replace(source, "FILES", strings.Join(names, " "), 1))
+				if outcome.Status != 0 || !strings.Contains(outcome.Stdout, "needle 1 odd") {
+					t.Fatalf("%q: %+v", source, outcome)
+				}
+				return docs.opened.Load()
+			}
+			for _, files := range []int{1, 2} {
+				one := opened(files, 1)
+				for _, lines := range []int{2, 200} {
+					if got := opened(files, lines); got != one {
+						t.Errorf("%d files of %d lines were opened %d times, files of one line %d times", files, lines, got, one)
+					}
+				}
+			}
+		})
 	}
 }

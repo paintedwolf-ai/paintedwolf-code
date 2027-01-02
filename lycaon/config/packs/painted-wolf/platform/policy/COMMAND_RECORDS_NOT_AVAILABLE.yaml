@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.command, paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_command_form_refused, paintedwolf.records_command_refused, paintedwolf.records_kind, paintedwolf.records_only_coordinator, paintedwolf.records_only_reviewer, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.command, paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_command_form_refused, paintedwolf.records_command_refused, paintedwolf.records_kind, paintedwolf.records_only_coordinator, paintedwolf.records_only_reviewer, paintedwolf.records_reader, paintedwolf.records_scope, paintedwolf.records_without_folder, paintedwolf.records_without_reader, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,11 +15,11 @@ message: Requested host records are not available in this session
 what: >-
   {% if paintedwolf.records_command_refused %}{% if paintedwolf.command %}Command `{{ paintedwolf.command }}`{% else %}This command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.records_command_form_refused %}This form of {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}this command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.{% endif %}{% endif %}
 cause: >-
-  {% if paintedwolf.records_command_refused %}This session's tool profile limits command execution to host record queries.{% else %}{% if paintedwolf.records_command_form_refused %}This session's tool profile limits command execution to host record queries and read-only skill reads.{% else %}{% if paintedwolf.records_only_coordinator %}Only the coordinator has rows in this relation. A worker has none.{% else %}{% if paintedwolf.records_only_reviewer %}Only the coordinator and a worker with a review assignment have rows in this relation.{% else %}Your profile or session scope excludes these records.{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.records_without_folder %}This chat has no folder, so `command` reaches the session records and nothing else.{% else %}{% if paintedwolf.records_command_refused %}This session's tool profile limits command execution to host record queries.{% else %}{% if paintedwolf.records_command_form_refused %}This session's tool profile limits command execution to host record queries and read-only skill reads.{% else %}{% if paintedwolf.records_only_coordinator %}Only the coordinator has rows in this relation. A worker has none.{% else %}{% if paintedwolf.records_only_reviewer %}Only the coordinator and a worker with a review assignment have rows in this relation.{% else %}{% if paintedwolf.records_without_reader %}Nothing in this session answers questions about this relation. This does not mean that it has no rows.{% else %}Your profile or session scope excludes these records.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 why: >-
   {% if paintedwolf.records_command_refused %}This command did not run.{% else %}{% if paintedwolf.records_command_form_refused %}This command did not run.{% else %}This statement did not run.{% endif %}{% endif %}{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  {% if paintedwolf.records_command_refused %}Use sqlite3 against the session records database{% if paintedwolf.command %} instead of `{{ paintedwolf.command }}`{% endif %}.{% else %}{% if paintedwolf.records_command_form_refused %}Use only read-only sqlite3 queries against managed records databases or read-only skill file reads in this session.{% else %}{% if paintedwolf.database_discovery %}Inspect available relations with .tables on {{ paintedwolf.database_discovery }}.{% else %}Use only the relations available to this session.{% endif %}{% endif %}{% endif %}{% if paintedwolf.records_reader %} Ask the {{ paintedwolf.records_reader }} if {% if paintedwolf.records_command_refused %}this command is{% else %}{% if paintedwolf.records_command_form_refused %}this command is{% else %}these records are{% endif %}{% endif %} needed.{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
+  {% if paintedwolf.records_command_refused %}Use sqlite3 against the session records database{% if paintedwolf.command %} instead of `{{ paintedwolf.command }}`{% endif %}.{% else %}{% if paintedwolf.records_command_form_refused %}Use sqlite3 on the session databases, wait, subscribe, or read a skill's files.{% else %}{% if paintedwolf.database_discovery %}Inspect available relations with .tables on {{ paintedwolf.database_discovery }}.{% else %}Use only the relations available to this session.{% endif %}{% endif %}{% endif %}{% if paintedwolf.records_without_folder %} For files and programs, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to attach a folder (Folders button).{% else %}{% if paintedwolf.records_reader %} Ask the {{ paintedwolf.records_reader }} if {% if paintedwolf.records_command_refused %}this command is{% else %}{% if paintedwolf.records_command_form_refused %}this command is{% else %}these records are{% endif %}{% endif %} needed.{% endif %}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: sandbox-withheld-worker
@@ -117,6 +117,29 @@ x-paintedwolf-scenarios:
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
+  - id: chat-without-a-folder
+    vars:
+      tool: command
+      command: ls
+      records_command_refused: true
+      records_without_folder: true
+      records_kind: root
+      records_reader: person
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: worker-without-a-folder
+    vars:
+      tool: command
+      command: cat
+      worker_leg: true
+      records_command_form_refused: true
+      records_without_folder: true
+      records_kind: root
+      records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: worker-without-review-assignment
     vars:
       tool: command
@@ -126,6 +149,18 @@ x-paintedwolf-scenarios:
       records_kind: review
       records_only_reviewer: true
       records_reader: coordinator
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: relation-without-reader
+    vars:
+      tool: command
+      database_line: 1
+      database_text: '`SELECT ready FROM endpoint_readiness`'
+      database_relation: endpoint_readiness
+      database_discovery: '"$db/records.db"'
+      records_kind: sandbox
+      records_without_reader: true
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0

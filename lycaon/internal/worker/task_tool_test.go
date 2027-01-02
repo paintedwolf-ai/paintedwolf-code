@@ -3,7 +3,6 @@ package worker_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,11 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -33,13 +32,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestTaskToolWorkflowWorkSuppliesOmittedFields(t *testing.T) {
+func TestWorkflowWorkSuppliesOmittedColumns(t *testing.T) {
 	var enqueued api.WorkerTask
 	var boundWorkID string
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir)
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-1", "parent-1", testdbseed.DefaultProjectID)
-	reg := taskTool(t, sqlDB, capture(&enqueued), worker.TaskToolDeps{
+	host := startHost(t, sqlDB, capture(&enqueued), worker.StartDeps{
 		WorkflowWork: func(_ context.Context, _ string, workID string) (spawn.WorkflowWork, bool, error) {
 			if workID != "leg-2" {
 				return spawn.WorkflowWork{}, false, nil
@@ -54,9 +53,9 @@ func TestTaskToolWorkflowWorkSuppliesOmittedFields(t *testing.T) {
 			return nil
 		}),
 	})
-	_, err := reg.Run(t.Context(), "task", map[string]any{
+	err := start(t, host, toolContext("parent-1", dir), map[string]any{
 		"brief": taskBrief("trace the subsystem"), "workflow_work_id": "leg-2",
-	}, toolContext("parent-1", dir))
+	})
 	testutil.FailErr(t, "dispatch a planned leg by id", err)
 	if enqueued.AgentType != "repo-researcher" || boundWorkID != "leg-2" {
 		t.Fatalf("task = %+v bound=%q want the leg's agent", enqueued, boundWorkID)
@@ -78,20 +77,19 @@ func taskStore(t *testing.T, dir string, sessions ...string) *db.Store {
 	return sqlDB
 }
 
-// taskTool registers the task tool over sqlDB's queue and worker records;
-// wrap observes the queue.
-func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.TaskToolDeps) *tools.DefaultRegistry {
+// startHost starts workers over sqlDB's queue and worker records; wrap observes
+// the queue.
+func startHost(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.StartDeps) worker.RowHost {
 	t.Helper()
 	services := worker.NewSQLServices(sqlDB, 4)
 	var queue worker.WorkerQueue = services.Queue
 	if wrap != nil {
 		queue = wrap(queue)
 	}
-	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
+	deps.Coordination = admissiontest.Allow()
+	deps.Queue, deps.Tasks, deps.WorkerRecords = queue, services.Tasks, workerrecords.New(sqlDB)
 	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: services.Tasks}}
-	if deps.Agents == nil {
-		deps.Agents = orchestrationtest.Registry(t)
-	}
+	deps.Agents = orchestrationtest.Registry(t)
 	deps.Workers = worker.DefaultWorkersConfig()
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
@@ -101,9 +99,13 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 			return brief.Goal, nil
 		}
 	}
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
-	return reg
+	return worker.RowHost{DB: sqlDB, Starts: deps, Queue: services.Queue}
+}
+
+func start(t *testing.T, h worker.RowHost, tc tools.ToolContext, args map[string]any) error {
+	t.Helper()
+	_, err := h.Write(t, worker.StartRow, tc, args)
+	return err
 }
 
 func capture(out *api.WorkerTask) func(worker.WorkerQueue) worker.WorkerQueue {
@@ -119,22 +121,12 @@ type captureQueue struct {
 	out *api.WorkerTask
 }
 
-func (c *captureQueue) EnqueueWithTx(
-	ctx context.Context,
-	projectID string,
-	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
-) (api.WorkerTask, error) {
-	*c.out = task
-	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
-}
-
 func (c *captureQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
 	*c.out = task
 	return c.WorkerQueue.InsertTaskTx(ctx, tx, task)
 }
 
-func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
+func TestAStartInADraftUsesItsScratchFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	var enqueued api.WorkerTask
@@ -149,15 +141,14 @@ func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
 		t.Fatalf("len(roots) = %d want 1", len(roots))
 	}
 	testdbseed.InsertSession(t, sqlDB, "parent-draft", p.ID)
-	reg := taskTool(t, sqlDB, capture(&enqueued), worker.TaskToolDeps{})
-	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-	_, err = exec.Invoke(ctx, "task", map[string]any{
+	host := startHost(t, sqlDB, capture(&enqueued), worker.StartDeps{})
+	err = start(t, host, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "parent-draft", ProjectID: p.ID, ToolCallID: "call-draft"},
+		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: roots[0].ID},
+	}, map[string]any{
 		"agent_type": "implementer",
 		"brief":      taskBrief("ship core module"),
 		"scope":      map[string]any{"mode": "write", "paths": []any{"src"}},
-	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "parent-draft",
-		ProjectID: p.ID, ToolCallID: "call-draft"}, Source: tools.InvocationSource{Roots: roots,
-		ActiveRootID: roots[0].ID},
 	})
 	testutil.FailErr(t, "task implementer on draft scratch", err)
 	if enqueued.WorkspacePath != scratch {
@@ -168,12 +159,10 @@ func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
 	}
 }
 
-func TestTaskToolFreshDispatchRequiresAgentType(t *testing.T) {
+func TestANewWorkerNeedsAnAgentType(t *testing.T) {
 	dir := t.TempDir()
-	reg := taskTool(t, taskStore(t, dir, "p"), nil, worker.TaskToolDeps{})
-	_, err := reg.Run(t.Context(), "task", map[string]any{
-		"brief": taskBrief("new work"),
-	}, toolContext("p", dir))
+	host := startHost(t, taskStore(t, dir, "p"), nil, worker.StartDeps{})
+	err := start(t, host, toolContext("p", dir), map[string]any{"brief": taskBrief("new work")})
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %v want TOOL_ARGS_INVALID", err)
@@ -184,19 +173,18 @@ func TestTaskToolFreshDispatchRequiresAgentType(t *testing.T) {
 	}
 }
 
-func TestTaskToolCapsAggregateBriefText(t *testing.T) {
+func TestABriefIsLimited(t *testing.T) {
 	dir := t.TempDir()
-	reg := taskTool(t, taskStore(t, dir, "parent-1"), nil, worker.TaskToolDeps{})
-	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-	_, err := exec.Invoke(context.Background(), "task", map[string]any{
+	host := startHost(t, taskStore(t, dir, "parent-1"), nil, worker.StartDeps{})
+	err := start(t, host, toolContext("parent-1", dir), map[string]any{
 		"agent_type": "implementer",
 		"brief": map[string]any{
 			"goal":      strings.Repeat("x", spawn.MaxTaskCharterRunes),
 			"done_when": []any{"done"},
 		},
-	}, toolContext("parent-1", dir))
+	})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["brief_limit"] != spawn.MaxTaskCharterRunes || reject.Data["brief_characters"] != spawn.MaxTaskCharterRunes+len("done") {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
 	}
 
@@ -204,14 +192,14 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 	for i := range tooManyFacts {
 		tooManyFacts[i] = "f"
 	}
-	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+	err = start(t, host, toolContext("parent-1", dir), map[string]any{
 		"agent_type": "implementer",
 		"brief": map[string]any{
 			"goal":        "short goal",
 			"known_facts": tooManyFacts,
 			"done_when":   []any{"done"},
 		},
-	}, toolContext("parent-1", dir))
+	})
 	reject = toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
 		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
@@ -227,7 +215,7 @@ func toolContext(sessionID, dir string) tools.ToolContext {
 	return tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: call}, Source: tools.InvocationSource{Roots: roots, ActiveRootID: "r1"}}
 }
 
-func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
+func TestAStartKeepsAScopeInALinkedWorktree(t *testing.T) {
 	root := t.TempDir()
 	wt := filepath.Join(root, "worktree")
 	testutil.FailErr(t, "mkdir worktree/pkg", os.MkdirAll(filepath.Join(wt, "pkg"), 0o755))
@@ -235,13 +223,13 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	testutil.FailErr(t, "write worktree file", os.WriteFile(filepath.Join(wt, "pkg", "a.go"), []byte("package pkg\n"), 0o644))
 
 	var enqueued api.WorkerTask
-	reg := taskTool(t, taskStore(t, root, "parent-wt"), capture(&enqueued), worker.TaskToolDeps{})
+	host := startHost(t, taskStore(t, root, "parent-wt"), capture(&enqueued), worker.StartDeps{})
 
-	rawReceipt, err := reg.Run(t.Context(), "task", map[string]any{
+	err := start(t, host, toolContext("parent-wt", root), map[string]any{
 		"agent_type": "implementer",
 		"brief":      taskBrief("update pkg/a.go in linked worktree"),
 		"scope":      map[string]any{"mode": "write", "paths": []any{"worktree/pkg/a.go"}},
-	}, toolContext("parent-wt", root))
+	})
 	testutil.FailErr(t, "dispatch write leg in linked worktree", err)
 
 	checkScope := func(mode api.TaskScopeMode) {
@@ -252,42 +240,21 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	}
 	checkScope(api.TaskScopeModeWrite)
 
-	var receipt map[string]any
-	testutil.FailErr(t, "decode dispatch receipt", json.Unmarshal([]byte(rawReceipt), &receipt))
-	if receipt["linked_checkout"] != true || receipt["vcs_access"] != false {
-		t.Fatalf("expected dispatch receipt to report linked_checkout=true and vcs_access=false, got: %#v", receipt)
-	}
-	note, _ := receipt["vcs_note"].(string)
-	if strings.TrimSpace(note) == "" || receipt["workspace_kind"] != "private_snapshot" {
-		t.Fatalf("expected dispatch receipt vcs_note, got: %#v", receipt)
-	}
-
-	// Read-scoped leg in the same linked worktree does not set the write-isolation fact.
-	rawReadReceipt, err := reg.Run(t.Context(), "task", map[string]any{
+	err = start(t, host, toolContext("parent-wt", root), map[string]any{
 		"agent_type": "repo-researcher",
 		"brief":      taskBrief("inspect git history in linked worktree"),
 		"scope":      map[string]any{"mode": "read", "paths": []any{"worktree/pkg/a.go"}},
-	}, toolContext("parent-wt", root))
+	})
 	testutil.FailErr(t, "dispatch read leg in linked worktree", err)
 	checkScope(api.TaskScopeModeRead)
-	var readReceipt map[string]any
-	testutil.FailErr(t, "decode read dispatch receipt", json.Unmarshal([]byte(rawReadReceipt), &readReceipt))
-	if readReceipt["workspace_kind"] != "primary" {
-		t.Fatalf("unexpected read workspace: %v", readReceipt)
-	}
-	for _, key := range []string{"linked_checkout", "vcs_access", "vcs_note"} {
-		if _, has := readReceipt[key]; has {
-			t.Fatalf("read receipt includes write restriction %s: %v", key, readReceipt)
-		}
-	}
 }
 
-// TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker verifies
+// TestAStartBrokenOffAnywhereLeavesItsNameUsable verifies
 // that a real task call with a name leaves no orphan worker occupying its name
 // when interrupted before worker_jobs insert or before worker_rounds insert,
 // that a committed start is immediately pending without an extra update, and
 // that a worker planned beforehand stays intact.
-func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *testing.T) {
+func TestAStartBrokenOffAnywhereLeavesItsNameUsable(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir, "parent-1")
@@ -303,10 +270,10 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	testutil.FailErr(t, "create planned worker", err)
 
 	var sqlQueue *worker.SQLQueue
-	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
+	host := startHost(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
 		sqlQueue = q.(*worker.SQLQueue)
 		return q
-	}, worker.TaskToolDeps{})
+	}, worker.StartDeps{})
 
 	execSQL := func(stmt string) {
 		t.Helper()
@@ -321,7 +288,7 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 			t.Fatalf("planned worker after %s = %+v, want unchanged name and charter", stage, got)
 		}
 	}
-	callTask := func(callID, name string) (string, error) {
+	callTask := func(callID, name string) error {
 		tctx := toolContext("parent-1", dir)
 		tctx.Identity.ToolCallID = callID
 		args := map[string]any{
@@ -330,20 +297,20 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 			"brief":      taskBrief("inspect " + name),
 			"scope":      map[string]any{"mode": "read"},
 		}
-		return reg.Run(ctx, "task", args, tctx)
+		return start(t, host, tctx, args)
 	}
 
 	// Step 1: break off before worker_jobs insert (simulating process death so
 	// no in-process Discard cleanup can run).
 	execSQL(`CREATE TEMP TRIGGER block_worker_delete BEFORE DELETE ON workers BEGIN SELECT RAISE(ABORT, 'process died before discard'); END;`)
 	execSQL(`CREATE TEMP TRIGGER crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
-	if _, err := callTask("call-before-job-1", "alpha"); err == nil {
+	if err := callTask("call-before-job-1", "alpha"); err == nil {
 		t.Fatal("task call succeeded despite crash_before_job trigger")
 	}
 	execSQL(`DROP TRIGGER crash_before_job;`)
 	execSQL(`DROP TRIGGER block_worker_delete;`)
 	testutil.FailErr(t, "restart settle after crash_before_job", sqlQueue.SettleLeftHeldJobs(ctx))
-	if _, err := callTask("call-before-job-2", "alpha"); err != nil {
+	if err := callTask("call-before-job-2", "alpha"); err != nil {
 		t.Fatalf("reusing name alpha after crash before job failed: %v", err)
 	}
 	assertPlannedStillThere("crash_before_job")
@@ -352,13 +319,13 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	// (simulating process death between job and round so Discard never runs).
 	execSQL(`CREATE TEMP TRIGGER block_worker_delete BEFORE DELETE ON workers BEGIN SELECT RAISE(ABORT, 'process died before discard'); END;`)
 	execSQL(`CREATE TEMP TRIGGER crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
-	if _, err := callTask("call-before-round-1", "beta"); err == nil {
+	if err := callTask("call-before-round-1", "beta"); err == nil {
 		t.Fatal("task call succeeded despite crash_before_round trigger")
 	}
 	execSQL(`DROP TRIGGER crash_before_round;`)
 	execSQL(`DROP TRIGGER block_worker_delete;`)
 	testutil.FailErr(t, "restart settle after crash_before_round", sqlQueue.SettleLeftHeldJobs(ctx))
-	if _, err := callTask("call-before-round-2", "beta"); err != nil {
+	if err := callTask("call-before-round-2", "beta"); err != nil {
 		t.Fatalf("reusing name beta after crash before round failed: %v", err)
 	}
 	assertPlannedStillThere("crash_before_round")
@@ -366,7 +333,7 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	// Step 3: once the worker + job + round transaction commits, the job is
 	// immediately pending without any follow-up UPDATE to worker_jobs.
 	execSQL(`CREATE TEMP TRIGGER forbid_job_update BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'unexpected post-commit update'); END;`)
-	if _, err := callTask("call-immediate-pending-1", "gamma"); err != nil {
+	if err := callTask("call-immediate-pending-1", "gamma"); err != nil {
 		t.Fatalf("task call failed when worker_jobs updates were forbidden: %v", err)
 	}
 	execSQL(`DROP TRIGGER forbid_job_update;`)
@@ -386,21 +353,12 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	if job.Status != api.WorkerStatusPending {
 		t.Fatalf("gamma job status after restart = %s, want pending", job.Status)
 	}
-	if _, err := callTask("call-before-release-2", "gamma"); err == nil {
+	if err := callTask("call-before-release-2", "gamma"); err == nil {
 		t.Fatal("fresh task call with gamma name succeeded despite committed pending worker")
 	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.TaskWorkerNameTaken {
 		t.Fatalf("fresh task call with gamma name = %v (%+v), want TASK_WORKER_NAME_TAKEN", err, reject)
 	}
 	assertPlannedStillThere("crash_before_release")
-
-	// Sanity: a fresh named task after all three crashes returns valid JSON naming its worker.
-	raw, err := callTask("call-clean-delta", "delta")
-	testutil.FailErr(t, "clean delta task", err)
-	var out map[string]any
-	testutil.FailErr(t, "decode task output", json.Unmarshal([]byte(raw), &out))
-	if out["worker"] != "delta" {
-		t.Fatalf("delta output worker = %v, want delta", out["worker"])
-	}
 }
 
 // TestEnqueueWithTxPropagatesReceiptLookupErrors verifies that a failed

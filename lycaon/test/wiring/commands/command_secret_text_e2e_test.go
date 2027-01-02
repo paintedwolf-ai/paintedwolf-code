@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,18 +60,18 @@ func TestCommandSavesAStatedTextWithItsSecrets(t *testing.T) {
 		{name: "all.env", command: `echo "API_KEY=$SINK_TOKEN" &> all.env`, want: "API_KEY=" + sinkSentinel + "\n", mode: 0o600},
 		{name: "star.env", command: `printf '%*sAPI_KEY=%s\n' -4 A= "$SINK_TOKEN" > star.env`, want: "A=  API_KEY=" + sinkSentinel + "\n", mode: 0o600},
 		{name: "first.env", command: `printf '%s=%c\n' K "$SINK_TOKEN" > first.env`, stop: "SECRET_VALUE_OPAQUE"},
-		{name: "padded.env", command: `printf '%*s\n' 80 "$SINK_TOKEN" > padded.env`, stop: "SECRET_VALUE_OPAQUE"},
+		{name: "padded.env", command: `printf '%*s\n' 80 "$SINK_TOKEN" > padded.env`, want: fmt.Sprintf("%80s\n", sinkSentinel), mode: 0o600},
 		{name: "single.env", command: `echo 'API_KEY=$SINK_TOKEN' > single.env`, want: "API_KEY=$SINK_TOKEN\n", mode: 0o644},
 		{name: "cut.env", command: `printf '%.5s\n' "$SINK_TOKEN" > cut.env`, stop: "SECRET_VALUE_OPAQUE"},
 		{name: "named-key.env", command: `echo "KEY=$SINK_KEY" > named-key.env`, stop: unsafe},
-		{name: "echoed.env", command: `echo "FOUND=$(cat named.txt)" > echoed.env; echo "$SINK_TOKEN" "$(cat named.txt)" > echoed.env`, stop: outside},
+		{name: "echoed.env", command: `echo "FOUND=$(cat named.txt)" > echoed.env; echo "$SINK_TOKEN" "$(cat named.txt)" > echoed.env`, stop: outside, want: "FOUND=" + token + "\n"},
 		{name: "joined.env", command: "printf '%s %s%s\n' \"$SINK_TOKEN\" '" + key[:20] + "' '" + key[20:] + "' > joined.env", stop: outside},
 		{name: "inline.env", command: "cat > inline.env <<EOF\nKEY=$SINK_KEY\nEOF", stop: unsafe},
 		{name: "indented.yaml", command: "cat > indented.yaml <<EOF\nkey: |\n  $SINK_KEY\nEOF", stop: unsafe},
 		{name: "open.txt", before: "unfinished", command: "cat >> open.txt <<EOF\n$SINK_KEY\nEOF", stop: unsafe, want: "unfinished"},
 		{name: "read.env", command: "cat > read.env <<EOF\nAPI_KEY=$SINK_TOKEN\nFOUND=$(cat named.txt)\nEOF", stop: outside},
-		{name: "assigned.env", command: "FOUND=$(cat named.txt); cat > assigned.env <<EOF\nFOUND=$FOUND\nEOF", stop: outside},
-		{name: "piped.env", command: "cat <<EOF | tee piped.env\nAPI_KEY=$SINK_TOKEN\nEOF", stop: outside},
+		{name: "assigned.env", command: "FOUND=$(cat named.txt); cat > assigned.env <<EOF\nFOUND=$FOUND\nEOF", want: "FOUND=" + token + "\n"},
+		{name: "piped.env", command: "cat <<EOF | tee piped.env\nAPI_KEY=$SINK_TOKEN\nEOF", want: "API_KEY=" + sinkSentinel + "\n", mode: 0o600},
 	}
 	const readBack = "cat new.env; head -3 multiline.txt; grep -h q7Rk multiline.txt between.txt; tail -n 2 string.txt"
 	for _, tc := range cases {

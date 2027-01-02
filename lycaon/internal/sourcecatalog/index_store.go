@@ -207,14 +207,19 @@ func (c *TreeStores) lookupIndexStore(ctx context.Context, projectID string, roo
 	if err := policy.scope.Err(); err != nil {
 		return nil, nil, err
 	}
+	c.learnPlaces(root)
 	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
 			return nil, nil, err
 		}
 	}
+	dir, err := c.treeDirPath()
+	if err != nil {
+		return nil, nil, err
+	}
 	s, err := admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
-		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir, pin)
+		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, dir, createdDir, pin)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -229,7 +234,7 @@ func (c *TreeStores) lookupIndexStore(ctx context.Context, projectID string, roo
 }
 
 // admitIndexStoreLocked runs with treeLifecycle read-locked.
-func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string, pin bool) (*indexStore, storeAdmission, error) {
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, dir, createdDir string, pin bool) (*indexStore, storeAdmission, error) {
 	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
 		return nil, storeAdmission{}, pagedview.ErrExpired
 	}
@@ -254,10 +259,6 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		}
 		found.lastUsed = time.Now()
 		return found, storeAdmission{}, nil
-	}
-	dir, err := c.treeDirPath()
-	if err != nil {
-		return nil, storeAdmission{}, err
 	}
 	if dir != createdDir {
 		return nil, storeAdmission{dir: dir}, nil

@@ -233,6 +233,16 @@ func TestACommandThatChangesAFileIsAChange(t *testing.T) {
 			t.Errorf("with files changed %t: labels = %+v, want kind %s", changed, labels, want)
 		}
 	}
+	lost, err := json.Marshal(api.ToolResult{Tool: "command", ToolCallID: "call", FilesChangedUnknown: true})
+	testutil.FailErr(t, "encode the lost result", err)
+	labels, found := observedLabels([]db.ListSessionMessagesRow{
+		{ID: "u", Role: "user"},
+		{ID: "a", Role: "assistant", ToolCallsJson: sql.NullString{String: string(calls), Valid: true}},
+		{ID: "r", Role: "tool", ToolResultJson: sql.NullString{String: string(lost), Valid: true}},
+	}, "u", []string{"command"})
+	if !found || labels.Kind != nil {
+		t.Errorf("with the record of the changes lost: labels = %+v, want no kind", labels)
+	}
 }
 
 func assertExitCode(t *testing.T, err error, want int) {

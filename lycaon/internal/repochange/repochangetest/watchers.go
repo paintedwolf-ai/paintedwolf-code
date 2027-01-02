@@ -217,3 +217,17 @@ func ControlStream(t testing.TB, root string, barrier repochange.SettleStatus) {
 		}
 	})
 }
+
+// StallStream stops a controlled stream from settling, as a busy machine does.
+func StallStream(t testing.TB, root string) {
+	t.Helper()
+	key := fspath.CanonicalPath(root)
+	controlledMu.Lock()
+	defer controlledMu.Unlock()
+	control, ok := controlledRoots[key]
+	if !ok {
+		t.Fatalf("no controlled stream for %s", root)
+	}
+	control.stalled = true
+	controlledRoots[key] = control
+}

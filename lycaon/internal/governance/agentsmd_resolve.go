@@ -233,7 +233,7 @@ func findAgentsMD(root string, relSlash string) (*ResolvedAgentsMD, error) {
 	full := filepath.Join(root, filepath.FromSlash(relSlash))
 	info, err := os.Lstat(full)
 	if err != nil {
-		// Nothing exists below a file either.
+		// Nothing lies below a file.
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, nil
 		}

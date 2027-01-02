@@ -121,7 +121,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
 		wokeCh <- winner
 	})
-	parkRes, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkRes, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{failWatch.Handle},
 		AllowPark: true,
@@ -607,7 +607,7 @@ func TestSW06AllWorkersIdleOverlayPromoteAndScanDone(t *testing.T) {
 	}
 
 	claimedScan, err := store.RecordScanDone(t.Context(), owner.SessionID, ScanDoneFact{
-		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: 0,
+		ScanID: "scan-42", Status: "completed", Categories: "sast", FindingsCount: new(0),
 	})
 	testutil.FailErr(t, "record scan done", err)
 	if !claimedScan {

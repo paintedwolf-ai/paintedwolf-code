@@ -1,7 +1,6 @@
 package cadence
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,25 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
-	"github.com/lycaon/lycaon/internal/scan/toolapi"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func readPassReceipt(t *testing.T, store *scanbase.SQLStore, passID string) toolapi.ScanPackToolResult {
-	t.Helper()
-	pass, err := store.FullPasses.FullPass(t.Context(), passID)
-	testutil.FailErr(t, "FullPass "+passID, err)
-	if pass == nil {
-		t.Fatalf("FullPass %s not found", passID)
-	}
-	raw, err := (toolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}).FullPassReceipt(t.Context(), *pass, toolapi.ReceiptOptions{})
-	testutil.FailErr(t, "FullPassReceipt "+passID, err)
-	var out toolapi.ScanPackToolResult
-	testutil.FailErr(t, "unmarshal FullPassReceipt", json.Unmarshal([]byte(raw), &out))
-	return out
-}
 
 func assessmentIsComplete(t *testing.T, store *scanbase.SQLStore, assessmentID string) bool {
 	t.Helper()
@@ -129,10 +113,6 @@ func testTwoFolderBFinishesWhileAWaiting(t *testing.T) {
 	if got := scannerStateByID(t, overviewA, sast).LastFullAt; got != nil {
 		t.Fatalf("overview(root-a) LastFullAt = %v, want nil (took root-b completion time)", got)
 	}
-	receipt := readPassReceipt(t, f.store, pass.ID)
-	if receipt.Status != api.CodeScanStatusPending {
-		t.Fatalf("receipt status while A waiting = %s, want pending", receipt.Status)
-	}
 	for _, row := range f.totals(t, pass.ID, "root-a") {
 		if row.ScopeComplete != 0 {
 			t.Fatalf("records root-a ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
@@ -160,10 +140,6 @@ func testTwoFolderBFinishesWhileAWaiting(t *testing.T) {
 	}
 	if got := scannerStateByID(t, overviewA, sast).LastFullAt; got == nil {
 		t.Fatal("overview(root-a) LastFullAt = nil after root-a completed")
-	}
-	receipt = readPassReceipt(t, f.store, pass.ID)
-	if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
-		t.Fatalf("receipt after both complete = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
 	}
 	for _, rootKey := range []string{"root-a", "root-b"} {
 		for _, row := range f.totals(t, pass.ID, rootKey) {
@@ -212,10 +188,6 @@ func testTwoFolderAFinishesWhileBWaiting(t *testing.T) {
 	if overviewA.Running == nil || overviewA.LastFull != nil {
 		t.Fatalf("overview while B waiting = running:%v lastFull:%v", overviewA.Running, overviewA.LastFull)
 	}
-	receipt := readPassReceipt(t, f.store, pass.ID)
-	if receipt.Status != api.CodeScanStatusPending {
-		t.Fatalf("receipt status while B waiting = %s, want pending", receipt.Status)
-	}
 	for _, row := range f.totals(t, pass.ID, "root-b") {
 		if row.ScopeComplete != 0 {
 			t.Fatalf("records root-b ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
@@ -235,10 +207,6 @@ func testTwoFolderAFinishesWhileBWaiting(t *testing.T) {
 	testutil.FailErr(t, "AssessmentView after B finished", err)
 	if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
 		t.Fatalf("board after B finished = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
-	}
-	receipt = readPassReceipt(t, f.store, pass.ID)
-	if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
-		t.Fatalf("receipt after B finished = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
 	}
 }
 
@@ -280,10 +248,6 @@ func testTwoFolderOneFailed(t *testing.T) {
 	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
 	}
-	receipt := readPassReceipt(t, f.store, pass.ID)
-	if receipt.Status != api.CodeScanStatusFailed || receipt.CoverageStatus != api.ScanCoveragePartial {
-		t.Fatalf("receipt with failed B = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
-	}
 	for _, row := range f.totals(t, pass.ID, "root-b") {
 		if row.ScopeComplete != 0 {
 			t.Fatalf("records root-b ScopeComplete = %d after failure, want 0", row.ScopeComplete)
@@ -324,10 +288,6 @@ func testTwoFolderOneWithoutScanner(t *testing.T) {
 	testutil.FailErr(t, "SecurityOverview(root-a)", err)
 	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
-	}
-	receipt := readPassReceipt(t, f.store, pass.ID)
-	if receipt.CoverageStatus != api.ScanCoveragePartial || len(receipt.UncoveredRoots) != 1 {
-		t.Fatalf("receipt = coverage:%s uncovered:%+v, want partial + 1 uncovered root", receipt.CoverageStatus, receipt.UncoveredRoots)
 	}
 	for _, row := range f.totals(t, pass.ID, "root-b") {
 		if row.ScopeComplete != 0 {

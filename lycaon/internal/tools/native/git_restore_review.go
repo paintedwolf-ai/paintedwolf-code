@@ -3,16 +3,21 @@ package native
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,13 +29,136 @@ type gitReview struct {
 	boundary *sandbox.Boundary
 	tool     string
 	paths    map[string]string
+	// root is the folder that the paths of a change start from.
+	root string
+	// keeps is set when Git itself keeps the content that it takes away.
+	keeps bool
+	// stages is set when the command writes the index itself, as git add does.
+	// The file then holds the newer text, or CheckUnstaging came first.
+	stages bool
+	// stagedHere holds the paths that the session itself staged.
+	stagedHere []string
+	// taken holds the unread changes that Git may still discard, by path.
+	taken map[string][]sourceview.UnseenChange
 }
 
-// keepReservations keeps the files reserved that Git changed.
-func (r *gitReview) keepReservations(result git.OperationResult) {
+// settle keeps the files reserved that Git changed, and reports the unread
+// changes that went with them.
+func (r *gitReview) settle(ctx context.Context, result git.OperationResult) {
+	var gone []sourceview.UnseenChange
 	for _, file := range result.Changed {
 		keepWorkerReservation(r.tc, r.paths[file.Path])
+		for _, change := range r.taken[file.Path] {
+			if change.StagedObject() == "" {
+				gone = append(gone, change)
+			}
+		}
 	}
+	gone = append(gone, r.unstaged(ctx)...)
+	sourceview.ReportReplaced(ctx, r.tc, gone...)
+}
+
+// unstaged returns the unread staged text that the index no longer holds.
+func (r *gitReview) unstaged(ctx context.Context) []sourceview.UnseenChange {
+	staged := map[string]sourceview.UnseenChange{}
+	for path, changes := range r.taken {
+		for _, change := range changes {
+			if change.StagedObject() != "" {
+				staged[path] = change
+			}
+		}
+	}
+	paths := slices.Sorted(maps.Keys(staged))
+	now, err := git.StagedObjects(ctx, r.root, paths)
+	if err != nil {
+		slog.WarnContext(ctx, "the index after a Git command is not known", "error", err)
+		return nil
+	}
+	var gone []sourceview.UnseenChange
+	for _, path := range paths {
+		if change := staged[path]; now[path] != change.StagedObject() {
+			gone = append(gone, change)
+		}
+	}
+	return gone
+}
+
+// checkDiscarded stops a change that would discard an unread change. Content
+// that a commit or a stash holds is not lost.
+func (r *gitReview) checkDiscarded(ctx context.Context, files []git.RestoreFile) error {
+	var saved []git.RestoreFile
+	var unstaged []string
+	for _, file := range files {
+		switch {
+		case !file.Before.Exists || !file.Before.Mode.IsRegular():
+		case !file.IndexOnly:
+			saved = append(saved, file)
+		// The other stages of a conflict come from commits.
+		case file.IndexStage == 0 && !r.stages && file.Before.SHA256 != file.After.SHA256:
+			unstaged = append(unstaged, file.Path)
+		}
+	}
+	return r.check(ctx, saved, unstaged)
+}
+
+// check stops a change that takes unread content of the saved files away, or
+// unread staged text of the unstaged paths.
+func (r *gitReview) check(ctx context.Context, saved []git.RestoreFile, unstaged []string) error {
+	if r.keeps || r.tc.Source.History.Reads == nil {
+		return nil
+	}
+	var discarded []sourceview.Replaced
+	paths := map[string]string{}
+	uncommitted := map[string]bool{}
+	if len(saved) > 0 {
+		var err error
+		if uncommitted, err = git.UncommittedPaths(ctx, r.root); err != nil {
+			return err
+		}
+	}
+	for _, file := range saved {
+		if !uncommitted[file.Path] {
+			continue
+		}
+		resolved, err := resolveGitReviewTarget(ctx, r.tc, r.boundary, r.tool, file)
+		if err != nil {
+			return err
+		}
+		held, release, err := takenFiles(ctx, r.tc, nil, taking{removes: !file.After.Exists, savesDrafts: true}, resolvedMutationTarget(resolved))
+		defer release()
+		if err != nil {
+			return err
+		}
+		discarded, paths[resolved.Abs] = append(discarded, held...), file.Path
+	}
+	staged, err := git.StagedOnly(ctx, r.root, unstaged)
+	if err != nil {
+		return err
+	}
+	for _, text := range staged {
+		resolved, err := resolveGitReviewTarget(ctx, r.tc, r.boundary, r.tool, git.RestoreFile{Path: text.Path, IndexOnly: true})
+		if err != nil {
+			return err
+		}
+		discarded = append(discarded, sourceview.Replaced{Abs: resolved.Abs, SHA256: text.Content.SHA256, Content: text.Content.Bytes,
+			StagedObject: text.Object, StagedHere: slices.Contains(r.stagedHere, text.Path)})
+		paths[resolved.Abs] = text.Path
+	}
+	allowed, err := sourceview.CheckReplaced(ctx, r.tc, discarded...)
+	r.taken = map[string][]sourceview.UnseenChange{}
+	for _, change := range allowed {
+		path := paths[change.Path()]
+		r.taken[path] = append(r.taken[path], change)
+	}
+	return err
+}
+
+// approved is ctx for the change that the gate let pass.
+func (r *gitReview) approved(ctx context.Context, reads, writes []string) (context.Context, error) {
+	if r.tc.Files.FileChangeReview == nil {
+		return ctx, nil
+	}
+	return gitexec.Approved(ctx, reads, writes)
 }
 
 func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
@@ -76,6 +204,12 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 		}
 		r.paths[file.Path] = resolved.Abs
 		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview, Removes: op == api.SourceChangeOpDelete})
+	}
+	if err := r.checkDiscarded(ctx, files); err != nil {
+		return err
+	}
+	if err := tc.AskAboutFolder(ctx, changes...); err != nil {
+		return err
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
 }

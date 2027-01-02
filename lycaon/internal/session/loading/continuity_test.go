@@ -32,12 +32,8 @@ func (p staticPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[
 
 func allCoordinatorTestMetas() []tools.ToolMeta {
 	names := []string{
-		"answer_decision", "ask_user", "command", "command_output",
-		"fetch_url", "instruct_worker", "pack_board", "preview_overlay", "promote_overlay",
-		"python", "read_findings", "read_review", "recall", "reject_overlay",
-		"request_tools", "secret_generate", "shelve_overlay", "skills_read", "source_history",
-		"task", "terminal_open", "update_progress",
-		"wait", "watch", "web_search", "worker_cancel", "worker_history",
+		"capture_page", "command", "fetch_url", "python", "request_tools", "restore_version",
+		"secret_generate", "skills_read", "terminal_open", "view_image", "web_search",
 	}
 	out := make([]tools.ToolMeta, 0, len(names))
 	for _, n := range names {
@@ -48,7 +44,7 @@ func allCoordinatorTestMetas() []tools.ToolMeta {
 
 func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 	t.Parallel()
-	// Policy omits promote_overlay and instruct_worker (revoked), includes MCP tool with source ID.
+	// Policy omits restore_version and terminal_open (revoked), includes MCP tool with source ID.
 	metas := []tools.ToolMeta{
 		{Name: "command"},
 		{Name: "request_tools"},
@@ -67,8 +63,8 @@ func TestTurnToolSetsPolicyFiltersFloorAndLoadableTogether(t *testing.T) {
 	if !slices.Contains(surf.Immediate, "command") || !slices.Contains(surf.Immediate, "request_tools") || !slices.Contains(surf.Immediate, "mcp_always_tool") {
 		t.Fatalf("unexpected immediate set: %v", surf.Immediate)
 	}
-	if slices.Contains(surf.Immediate, "ask_user") {
-		t.Fatalf("unpermitted floor tool ask_user leaked into immediate: %v", surf.Immediate)
+	if slices.Contains(surf.Immediate, "terminal_open") {
+		t.Fatalf("unpermitted floor tool terminal_open leaked into immediate: %v", surf.Immediate)
 	}
 	if slices.Contains(surf.Loadable, "web_search") || slices.Contains(surf.Authorized, "web_search") {
 		t.Fatalf("disabled web_search leaked into surface: loadable=%v auth=%v", surf.Loadable, surf.Authorized)
@@ -107,7 +103,7 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 		Identities:       invSurf.Identities,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{Tools: map[string]float64{"secret_generate": 0.9}})
-	svc.Ledger.Activate(sess.ID, []string{"pack_board", "read_findings", "web_search"}, "read boards and docs")
+	svc.Ledger.Activate(sess.ID, []string{"capture_page", "view_image", "web_search"}, "read pictures and docs")
 
 	// Continuation on implement_overlay_promote writes a visibility receipt with standing intact.
 	promSurf := mustToolSets(t, svc, sess, "implement_overlay_promote", 1)
@@ -145,21 +141,21 @@ func TestContinuationAcrossInvestigatePromoteParkPreservesRequestedReceipts(t *t
 
 	svc.reconcileVisibility(t.Context(), sess, "u1", "implement_investigate", invSurf, "")
 	active := svc.Ledger.Active(sess.ID)
-	for _, want := range []string{"pack_board", "read_findings", "web_search"} {
+	for _, want := range []string{"capture_page", "view_image", "web_search"} {
 		if !active[want] {
 			t.Fatalf("requested tool %s missing after investigate->promote->park->restart->investigate: active=%v", want, active)
 		}
 	}
-	if active["promote_overlay"] {
-		t.Fatalf("floor-only promote_overlay leaked into active: %v", active)
+	if active["restore_version"] {
+		t.Fatalf("floor-only restore_version leaked into active: %v", active)
 	}
 
-	// Observe/vet surface: web_search and pack_board are loadable; secret_generate is absent.
+	// observe_investigate can load web_search; capture_page and secret_generate are absent.
 	obsSurf := mustToolSets(t, svc, sess, "observe_investigate", 1)
 	svc.reconcileVisibility(t.Context(), sess, "u1", "observe_investigate", obsSurf, "")
 	obsActive := svc.Ledger.Active(sess.ID)
-	if !obsActive["pack_board"] || !obsActive["web_search"] {
-		t.Fatalf("observe_investigate missing permitted requested tools: %v", obsActive)
+	if obsActive["capture_page"] || !obsActive["web_search"] {
+		t.Fatalf("observe_investigate must offer web_search of the requested tools only: %v", obsActive)
 	}
 	if obsActive["secret_generate"] {
 		t.Fatalf("absent secret_generate must not be active on observe_investigate: %v", obsActive)
@@ -184,7 +180,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 		Authorized:       invSurf.Authorized,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{})
-	svc.Ledger.Activate(sess.ID, []string{"pack_board", "web_search"}, "continue work")
+	svc.Ledger.Activate(sess.ID, []string{"capture_page", "web_search"}, "continue work")
 
 	// Undecided turn on implement_park preserves standing, then returning to investigate restores active.
 	svc.beginUndecidedTurn(t.Context(), sess, mustToolSets(t, svc, sess, "implement_park", 1), "u1")
@@ -192,7 +188,7 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 		t.Fatalf("park undecided active = %v, want empty", svc.Ledger.Active(sess.ID))
 	}
 	svc.beginUndecidedTurn(t.Context(), sess, mustToolSets(t, svc, sess, "implement_investigate", 1), "u1")
-	if !svc.Ledger.Active(sess.ID)["pack_board"] || !svc.Ledger.Active(sess.ID)["web_search"] {
+	if !svc.Ledger.Active(sess.ID)["capture_page"] || !svc.Ledger.Active(sess.ID)["web_search"] {
 		t.Fatalf("investigate undecided lost requested tools: %v", svc.Ledger.Active(sess.ID))
 	}
 }

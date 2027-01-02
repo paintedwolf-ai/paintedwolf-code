@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -63,20 +64,17 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 		if beginErr != nil {
 			return nil, beginErr
 		}
-		tctx.Invocation = tools.Invocation{
-			ID:             receipt.ID,
-			ProjectID:      child.ProjectID,
-			SessionID:      child.ID,
-			MessageID:      tctx.Identity.MessageID,
-			ToolCallID:     tctx.Identity.ToolCallID,
-			ToolName:       toolcontract.ToolCommand,
-			ArgsDigest:     argsDigest,
-			ContractDigest: contract.Digest(),
-			Contract:       contract,
-		}
+		tctx.Invocation = tools.RecordedInvocation(
+			receipt, m.invocations,
+			child.ProjectID, child.ID, tctx.Identity.MessageID, tctx.Identity.ToolCallID,
+			toolcontract.ToolCommand, argsDigest, contract,
+		)
 		defer func() {
+			ownerInvoked := tctx.Effects.Out != nil && tctx.Effects.Out.OwnerInvoked
 			status := api.InvocationStatusCompleted
 			evidenceKind := "source_run"
+			invoked := ownerInvoked
+			invokedUnknown := false
 			var evidenceRef string
 			var failure *api.InvocationFailure
 			var rev, rootDigest, verdict string
@@ -87,10 +85,16 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 				evidenceRef = tctx.Effects.Out.SourceRun.CheckID
 			}
 			if retErr != nil {
-				if ctx.Err() != nil {
+				if toolrejection.CallInterrupted(ctx, retErr) {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted"}
+					ran := invocation.InterruptedRun(ctx, m.invocations, receipt, ownerInvoked)
+					invoked, invokedUnknown = ran != nil && *ran, ran == nil
+					failure = &api.InvocationFailure{
+						Code:      policycode.ToolOwnerInterrupted.String(),
+						Class:     "interrupted",
+						Retryable: ran != nil && !*ran,
+					}
 				} else {
 					status = api.InvocationStatusError
 					evidenceKind = "error"
@@ -99,7 +103,8 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 			}
 			if _, settleErr := m.invocations.Settle(context.WithoutCancel(ctx), receipt.ID, invocation.Settlement{
 				Status:           status,
-				Invoked:          true,
+				Invoked:          invoked,
+				InvokedUnknown:   invokedUnknown,
 				EvidenceKind:     evidenceKind,
 				EvidenceRef:      evidenceRef,
 				Failure:          failure,

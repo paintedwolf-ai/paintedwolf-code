@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -43,11 +42,12 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 		} {
 			t.Run(string(status)+" "+name, func(t *testing.T) {
 				f := newWorkerFlow(t, "damaged-worker-chat")
+				f.seed("main.go", "package main\n")
 				f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "Read the project."))
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
 				chat := f.worker("reader").Worker.ChildSessionID
-				f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Look again."})
+				f.instruct("reader", "Look again.")
 				rounds := f.worker("reader").Rounds
 				jobID := rounds[len(rounds)-1].JobID
 				f.damageChat(chat)
@@ -76,11 +76,12 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 // closes its worker and then lets the unrelated chat delete cleanly.
 func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T) {
 	f := newWorkerFlow(t, "cross-tree-damaged-chat")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "Read the project."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
 	chat := f.worker("reader").Worker.ChildSessionID
-	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Look again."})
+	f.instruct("reader", "Look again.")
 	rounds := f.worker("reader").Rounds
 	jobID := rounds[len(rounds)-1].JobID
 	otherID := f.damageChat(chat)
@@ -121,6 +122,7 @@ func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T
 // a new round under a fabricated read scope.
 func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	f := newWorkerFlow(t, "unreadable-latest-scope")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
@@ -132,13 +134,10 @@ func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	_, err := f.h.Store.DB().ExecContext(f.ctx, `UPDATE worker_jobs SET scope_json = '{"mode":"unknown"}' WHERE id = ?`, rounds[0].JobID)
 	testutil.FailErr(t, "corrupt scope_json", err)
 
-	_, instructErr := f.invoke("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."}, tools.TurnWorkerRoster{
-		Known:  true,
-		Rounds: map[string]int64{"reader": rounds[0].Ordinal},
-	})
-	if rej := toolrejection.AsToolReject(instructErr); rej == nil || rej.Code != policycode.InstructWorkerRecovering {
-		t.Fatalf("instruct_worker with unreadable scope err = %v, want %s", instructErr, policycode.InstructWorkerRecovering)
-	}
+	call := f.newCall()
+	call.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"reader": rounds[0].Ordinal}}
+	_, err = f.h.InstructWorker(t, call, map[string]any{"worker_id": "reader", "text": "Second pass."})
+	refusedWith(t, err, policycode.InstructWorkerRecovering)
 	var roundCount int
 	err = f.h.Store.DB().QueryRowContext(f.ctx, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, snap.Worker.ID).Scan(&roundCount)
 	testutil.FailErr(t, "count worker rounds", err)
@@ -179,11 +178,12 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 		} {
 			t.Run(string(status)+" "+name, func(t *testing.T) {
 				f := newWorkerFlow(t, "damaged-scope-stop")
+				f.seed("main.go", "package main\n")
 				f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
 				chat := f.worker("reader").Worker.ChildSessionID
-				f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Second pass."})
+				f.instruct("reader", "Second pass.")
 				rounds := f.worker("reader").Rounds
 				jobID := rounds[len(rounds)-1].JobID
 				f.bringRoundTo(jobID, chat, status)
@@ -221,11 +221,12 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 // disturb the target chat's own waiting worker.
 func TestRefusedCrossTreeDeletionLeavesWaitingWorkerUntouched(t *testing.T) {
 	f := newWorkerFlow(t, "refused-delete-keeps-waiting-worker")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
 	workerChat := f.worker("reader").Worker.ChildSessionID
-	f.run("instruct_worker", map[string]any{"worker": "reader", "instructions": "Wait on second pass."})
+	f.instruct("reader", "Wait on second pass.")
 	rounds := f.worker("reader").Rounds
 	waitingJobID := rounds[len(rounds)-1].JobID
 	f.bringRoundTo(waitingJobID, workerChat, api.WorkerStatusWaiting)

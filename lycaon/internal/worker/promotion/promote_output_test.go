@@ -8,13 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -22,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -164,17 +162,15 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertWorkflowRun(t, database, "run-coord", "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", t.TempDir())
-	progStore := progress.NewSQLStore(database, sessionstore.NewSQL(database))
-	_, err := progStore.Apply(t.Context(), "coord", progress.Mutation{
-		Replace: []progress.RowSpec{{Label: "Deliver"}},
-	}, progress.ApplyOptions{})
+	progStore := progresstest.Over(database, progress.NewSQLStore(database, sessionstore.NewSQL(database)))
+	_, err := progStore.Apply(t.Context(), "coord", progresstest.Edit{
+		Replace: []progresstest.Item{{Label: "Deliver"}},
+	}, progresstest.Turn{})
 	testutil.FailErr(t, "seed progress row", err)
 
 	services := worker.NewSQLServices(database, 1)
 	records := workerrecords.New(database)
 	closure := progressclosure.New(records)
-	closure.SetProgress(progStore)
-	closure.SetNames(records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	cpStoreDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(testbaseline.DataDir(t, database)), "checkpoints")
 	cpStore, err := checkpoint.NewStore(cpStoreDir)
@@ -185,12 +181,11 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 		records:  records,
 		closure:  closure,
 		merge: &worker.MergeService{
-			Queue:     services.Tasks,
-			Branches:  services.Queue.Branches,
-			Store:     services.Promotions,
-			Sessions:  services.Tasks,
-			DataDir:   t.TempDir(),
-			Accounted: closure.Release,
+			Queue:    services.Tasks,
+			Branches: services.Queue.Branches,
+			Store:    services.Promotions,
+			Sessions: services.Tasks,
+			DataDir:  t.TempDir(),
 		},
 		coord:        coord,
 		cpStore:      cpStore,
@@ -269,16 +264,15 @@ func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession
 	if err != nil || n != 1 {
 		t.Fatalf("settle round %s: n=%d err=%v", jobID, n, err)
 	}
+	owedtest.Owe(t, f.database, jobID)
 }
 
-func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
+func TestRejectingAResultEndsTheWaitForLaterRounds(t *testing.T) {
 	t.Run("two_rounds_on_one_worker", func(t *testing.T) {
 		f := newRejectReleaseFixture(t)
 		f.deliverRound(t, f.workerID, "child", "job-1", "checkpoint-1", "")
 		f.deliverRound(t, f.workerID, "child", "job-2", "checkpoint-2", "")
-		f.closure.Arm(t.Context(), "coord", "job-1")
-		f.closure.Arm(t.Context(), "coord", "job-2")
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 2 {
+		if got := owedtest.Waiting(t, f.closure, "coord"); len(got) != 2 {
 			t.Fatalf("unaccounted results before reject = %+v, want 2", got)
 		}
 
@@ -287,61 +281,26 @@ func TestRejectOverlayReleasesLaterRoundsAndAdmitsStart(t *testing.T) {
 		if len(out.Later) != 1 || out.Later[0] != "job-2" {
 			t.Fatalf("later rounds rejected = %v, want [job-2]", out.Later)
 		}
-		if got := f.closure.UnaccountedResults("coord"); len(got) != 0 {
+		if got := owedtest.Waiting(t, f.closure, "coord"); len(got) != 0 {
 			t.Fatalf("unaccounted results after reject = %+v, want empty", got)
-		}
-		baseline, armed := f.closure.Baseline("coord")
-		if armed {
-			t.Fatalf("closure remained armed after rejecting both rounds: %+v", baseline)
-		}
-
-		pipeline := oartest.NewCoordinatorGuardPipeline(t)
-		if pipeline == nil {
-			t.Fatal("stock progress guard rules failed to load")
-		}
-		facts := oar.NewGuardContext()
-		guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "coord"}, 1, "instruct_worker", baseline, armed, facts)
-		res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-		testutil.FailErr(t, "evaluate guard after reject", err)
-		if res != nil && res.Decision != nil {
-			t.Fatalf("guard blocked start after rejecting both rounds: %s", res.Decision.Code)
 		}
 	})
 
-	t.Run("orphaned_child_stays_latched", func(t *testing.T) {
+	t.Run("orphaned_child_is_still_waited_for", func(t *testing.T) {
 		f := newRejectReleaseFixture(t)
 		f.deliverRound(t, f.workerID, "child", "job-1", "checkpoint-1", "")
 		f.deliverRound(t, f.workerID, "child", "job-2", "checkpoint-2", "")
 		stackedID := f.createWorker(t, "stacked", "child-stacked", workerrecords.ScopeWrite)
 		f.deliverRound(t, stackedID, "child-stacked", "job-child", "checkpoint-child", "job-1")
 
-		f.closure.Arm(t.Context(), "coord", "job-1")
-		f.closure.Arm(t.Context(), "coord", "job-2")
-		f.closure.Arm(t.Context(), "coord", "job-child")
-
 		out, err := f.merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
 		testutil.FailErr(t, "reject with stacked child", err)
 		if len(out.Later) != 1 || out.Later[0] != "job-2" || len(out.Orphaned) != 1 || out.Orphaned[0] != "job-child" {
 			t.Fatalf("reject outcome = %+v, want later=[job-2] orphaned=[job-child]", out)
 		}
-		got := f.closure.UnaccountedResults("coord")
+		got := owedtest.Waiting(t, f.closure, "coord")
 		if len(got) != 1 || got[0].Handle != "result-job-child" {
 			t.Fatalf("unaccounted results after reject = %+v, want only result-job-child", got)
-		}
-		baseline, armed := f.closure.Baseline("coord")
-		if !armed {
-			t.Fatal("orphaned child was released despite having no durable accounting")
-		}
-		pipeline := oartest.NewCoordinatorGuardPipeline(t)
-		if pipeline == nil {
-			t.Fatal("stock progress guard rules failed to load")
-		}
-		facts := oar.NewGuardContext()
-		guard.ObserveProgressReconciliationBeforeDispatch(&api.Session{ID: "coord"}, 1, "instruct_worker", baseline, armed, facts)
-		res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, facts)
-		testutil.FailErr(t, "evaluate guard with orphaned child", err)
-		if res == nil || res.Decision == nil || res.Decision.Code != policycode.ProgressReconciliationRequired {
-			t.Fatalf("guard decision with orphaned child = %+v, want %s", res, policycode.ProgressReconciliationRequired)
 		}
 	})
 }

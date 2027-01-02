@@ -3,6 +3,7 @@ package promptstest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -70,12 +71,46 @@ func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, mod
 		})
 }
 
+// WithRecords is a host that lists its records and folder databases and carries
+// out every record write.
+func WithRecords(host prompts.HostFacts) prompts.HostFacts {
+	host.FolderDatabase = host.RootCount > 0
+	host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	host.RecordServices = nil
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(relation.Name)
+		if err != nil {
+			panic(err)
+		}
+		if !slices.Contains(host.RecordServices, service) {
+			host.RecordServices = append(host.RecordServices, service)
+		}
+	}
+	return host
+}
+
 // RecordsReach is StockToolReach for a turn that can query the host records
 // under reach.
 func RecordsReach(t testing.TB, reach recordrelations.Reach, names ...string) toolreach.Request {
 	t.Helper()
 	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
 		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
+}
+
+// RecordsWriteReach is RecordsReach for a turn that reads every host record and
+// carries out operations.
+func RecordsWriteReach(t testing.TB, operations []string, names ...string) toolreach.Request {
+	t.Helper()
+	writes := make(map[string]bool, len(operations))
+	for _, operation := range operations {
+		writes[operation] = true
+	}
+	reach := recordrelations.Reach{WriteOperations: writes}
+	return StockToolReach(t, names...).WithProgramTable(DatabasePrograms(reach,
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRecordWrites(writes))
 }
 
 // GuidanceRenderer returns a renderer over the bundled guidance templates.

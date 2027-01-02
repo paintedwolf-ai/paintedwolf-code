@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
@@ -299,35 +300,33 @@ func recoverStore(ctx context.Context, s *Store) error {
 	s.heap.Reset()
 	s.sampler = newSampler()
 	s.manifests = newManifestStore()
-	if err := recoverStoppedSessions(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverRequests(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverLiveWatches(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverArmedLeases(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverWakeRetries(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
-		return err
+	var unsettled []error
+	for _, step := range []func(context.Context, *Store) error{
+		recoverStoppedSessions, recoverRequests, recoverLiveWatches, recoverArmedLeases, recoverWakeRetries,
+		func(ctx context.Context, s *Store) error {
+			return recoverStandingWatches(ctx, s.Standing(), s.clock.Now())
+		},
+	} {
+		err := step(ctx, s)
+		unsettled = append(unsettled, err)
+		if _, fault := bootrecovery.SplitItems(err); fault != nil {
+			return errors.Join(unsettled...)
+		}
 	}
 	// Deadline errors are reported and rearmed per key. Recovery of
 	// unrelated waits must continue even when a gate is unavailable.
 	if err := s.AdvanceDue(ctx); err != nil {
-		return ctx.Err()
+		unsettled = append(unsettled, ctx.Err())
 	}
-	return nil
+	return errors.Join(unsettled...)
 }
 
+// stoppedSessionsSQL lists the chats a stop has fenced. Recovery arms nothing
+// of theirs, also when canceling their watches and waits failed.
+const stoppedSessionsSQL = `SELECT session_id FROM watch_session_state WHERE stopped_at != ''`
+
 func recoverStoppedSessions(ctx context.Context, s *Store) error {
-	stoppedRows, err := s.db.QueryContext(ctx,
-		`SELECT session_id FROM watch_session_state WHERE stopped_at IS NOT NULL AND stopped_at != ''`)
+	stoppedRows, err := s.db.QueryContext(ctx, stoppedSessionsSQL)
 	if err != nil {
 		return err
 	}
@@ -344,17 +343,15 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 		return err
 	}
 	_ = stoppedRows.Close()
-	if len(stoppedIDs) > 0 {
-		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "chat", stoppedIDs, bootrecovery.Self, func(ctx context.Context, id string) error {
+		_, err := s.ReconcileStoppedSessions(ctx, id)
+		return err
+	})
 }
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	liveRegs, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
+	liveRegs, err := queryRegistrations(ctx, s, s.db, `SELECT `+registrationColumns+` FROM watch_registrations WHERE (state='live' AND COALESCE(session_id, '') NOT IN (`+stoppedSessionsSQL+`)) OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
@@ -382,7 +379,7 @@ func recoverArmedLeases(ctx context.Context, s *Store) error {
 	leaseRows, err := s.db.QueryContext(ctx, `SELECT wl.id, COALESCE(wl.deadline_at, ''), COALESCE(MIN(wws.expires_at), '')
 		FROM wait_leases wl
 		LEFT JOIN watch_wait_selections wws ON wws.lease_id = wl.id
-		WHERE wl.status = 'armed'
+		WHERE wl.status = 'armed' AND wl.session_id NOT IN (`+stoppedSessionsSQL+`)
 		GROUP BY wl.id, wl.deadline_at`)
 	if err != nil {
 		return err

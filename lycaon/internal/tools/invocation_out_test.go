@@ -33,37 +33,36 @@ const (
 
 // Every exported field of ToolInvocationOut has exactly one merge rule.
 var invocationOutRules = map[string]mergeRule{
-	"SourceContext":         committedEffect,
-	"ChangedFiles":          committedEffect,
-	"FileEdits":             committedEffect,
-	"FileEditsOmitted":      committedEffect,
-	"SourceReads":           committedEffect,
-	"SourceDeliveries":      committedEffect,
-	"RecordDeliveries":      committedEffect,
-	"ShownEnds":             shownByResult,
-	"Listener":              committedEffect,
-	"ExternalAccess":        committedEffect,
-	"Facts":                 advisoryFact,
-	"DisplaySubject":        outerEnvelope,
-	"OwnerInvoked":          outerEnvelope,
-	"OwnerRef":              outerEnvelope,
-	"Dispatch":              outerEnvelope,
-	"WorkerReport":          outerEnvelope,
-	"Instruction":           outerEnvelope,
-	"Completion":            outerEnvelope,
-	"OverlayPromotion":      outerEnvelope,
-	"Visual":                outerEnvelope,
-	"Skill":                 outerEnvelope,
-	"Process":               outerEnvelope,
-	"Verdict":               outerEnvelope,
-	"CommandProgram":        outerEnvelope,
-	"PythonReceiptID":       outerEnvelope,
-	"ProgramRefusal":        outerEnvelope,
-	"CommandStarted":        wholeProgramFact,
-	"CommandDeliveryReject": wholeProgramFact,
-	"SourceRun":             outerEnvelope,
-	"Retrieval":             outerEnvelope,
-	"CardFacts":             outerEnvelope,
+	"SourceContext":    committedEffect,
+	"ChangedFiles":     committedEffect,
+	"FileEdits":        committedEffect,
+	"OmittedEdits":     committedEffect,
+	"SourceReads":      committedEffect,
+	"SourceDeliveries": committedEffect,
+	"RecordDeliveries": committedEffect,
+	"ShownEnds":        shownByResult,
+	"Listener":         committedEffect,
+	"ExternalAccess":   committedEffect,
+	"TurnEffect":       committedEffect,
+	"Facts":            advisoryFact,
+	"DisplaySubject":   outerEnvelope,
+	"OwnerInvoked":     outerEnvelope,
+	"OwnerRef":         outerEnvelope,
+	"WorkerReport":     committedEffect,
+	"Completion":       outerEnvelope,
+	"OverlayPromotion": outerEnvelope,
+	"Visual":           outerEnvelope,
+	"Skill":            outerEnvelope,
+	"Process":          outerEnvelope,
+	"Verdict":          outerEnvelope,
+	"CommandProgram":   outerEnvelope,
+	"PythonReceiptID":  outerEnvelope,
+	"ProgramRefusal":   outerEnvelope,
+	"Command":          wholeProgramFact,
+	"ShownFires":       wholeProgramFact,
+	"SourceRun":        outerEnvelope,
+	"Retrieval":        outerEnvelope,
+	"CardFacts":        outerEnvelope,
 }
 
 func sourceTarget(path string) api.NavigationTarget {
@@ -99,15 +98,32 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
+	out.Command = tools.CommandOutcome{Started: true}
+	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.ShownEnds = []api.ShownEnd{{Kind: "scan", SourceID: "scan-1"}}
 	out.RecordDeliveries = tools.RecordDeliveries{
 		Uncredited: []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}},
 		Emitted:    []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}},
+		Ends:       []tools.EmittedEnd{{End: api.ShownEnd{Kind: "scan", SourceID: "scan-1"}, Sink: tools.RecordSinkStdout}},
+	}
+	if missing := emptyFields(out.RecordDeliveries); len(missing) != 0 {
+		t.Fatalf("teach filledOut to set RecordDeliveries %v", missing)
 	}
 	out.Facts.Confine.Applied = true
 	return out
+}
+
+// emptyFields names the fields of a struct that hold nothing.
+func emptyFields(of any) (names []string) {
+	value := reflect.ValueOf(of)
+	for i := range value.NumField() {
+		if value.Field(i).IsZero() {
+			names = append(names, value.Type().Field(i).Name)
+		}
+	}
+	return names
 }
 
 func TestToolInvocationOutFieldsEachHaveOneMergeRule(t *testing.T) {
@@ -153,6 +169,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 					}
 				case advisoryFact:
 				}
+			}
+			if lost := emptyFields(parent.RecordDeliveries); len(lost) != 0 {
+				t.Errorf("record deliveries %v did not cross", lost)
 			}
 			facts := parent.Facts
 			wantFeedback := scope != tools.MergeStageFailed

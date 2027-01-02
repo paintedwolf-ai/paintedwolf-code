@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
-	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -63,54 +62,63 @@ func bindCommand(t *testing.T, name string, words ...string) (commandprogram.Bou
 	return bound, fields
 }
 
-func TestSedSecretSinkParserRejectsDisallowedForms(t *testing.T) {
-	const oldRef = "{{paintedwolf-secret:11111111-1111-4111-8111-111111111111}}"
-	const newRef = "{{paintedwolf-secret:22222222-2222-4222-8222-222222222222}}"
-	const malformedRef = "{{paintedwolf-secret:not-a-uuid}}"
-
-	cases := []struct {
-		name string
-		argv []string
-		code string
-	}{
-		{"missing_in_place", []string{"sed", "s/^K=old$/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"backup_suffix_attached", []string{"sed", "-i.bak", "s/^K=old$/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"backup_suffix_separate", []string{"sed", "-i", ".bak", "s/^K=old$/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"quiet_flag", []string{"sed", "-n", "-i", "s/^K=old$/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"print_flag", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/p", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"write_flag", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/w leak.txt", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"execute_flag", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/e", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"multiline_flag", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/M", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"extra_command", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/; p", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"multiple_e", []string{"sed", "-i", "-e", "s/^K=old$/K=" + newRef + "/", "-e", "p", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"script_file", []string{"sed", "-i", "-f", newRef, ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"multiple_targets", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/", "a.env", "b.env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"stdin_target", []string{"sed", "-i", "s/^K=old$/K=" + newRef + "/", "-"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"ref_in_path", []string{"sed", "-i", "s/a/b/", newRef}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"unanchored_old_ref", []string{"sed", "-i", "s/K=" + oldRef + "/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"regex_wildcard_with_old_ref", []string{"sed", "-i", "s/^.*" + oldRef + ".*$/K=" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"two_old_refs_in_pattern", []string{"sed", "-i", "s/^" + oldRef + ":" + oldRef + "$/" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"fold_on_guarded_rotation", []string{"sed", "-i", "s/^K=" + oldRef + "$/K=" + newRef + "/I", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"backref_on_guarded_rotation", []string{"sed", "-i", "s/^K=" + oldRef + "$/&" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"case_escape_in_replacement", []string{"sed", "-i", "s/^K=old$/K=\\U" + newRef + "/", ".env"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"malformed_ref", []string{"sed", "-i", "s/^K=old$/K=" + malformedRef + "/", ".env"}, "SECRET_REFERENCE_MALFORMED"},
+func rotation(t *testing.T, script, file string) *managedwrite.Request {
+	t.Helper()
+	bound, _ := bindCommand(t, "sed", "sed", "-i", script, file)
+	request, ok := managedwrite.ParseSedRotation(bound)
+	if !ok {
+		t.Fatalf("%q is not read as a replacement of its secret", script)
 	}
+	return request
+}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			bound, fields := bindCommand(t, "sed", tc.argv...)
-			req, err := managedwrite.ParseSedRequest(bound, fields)
-			if err == nil || req != nil {
-				t.Fatalf("expected rejection for %v, got req=%+v err=%v", tc.argv, req, err)
+// Only a sed that finds its one line by a whole secret is read as a rotation.
+// A form that could tell anything else about the value, or keep it, is not.
+func TestSedRotationIsOneWholeLineWithItsSecret(t *testing.T) {
+	const old, next = "{{paintedwolf-secret:11111111-1111-4111-8111-111111111111}}", "{{paintedwolf-secret:22222222-2222-4222-8222-222222222222}}"
+	for script, want := range map[string]*managedwrite.GuardedLineReplace{
+		"s/^K=OLD$/K=NEW/":                      {Prefix: "K=", Replacement: "K=" + next},
+		" 2,$ s;^K=OLD \\[x\\]$;\\tNEW\\&;g ; ": {Prefix: "K=", Suffix: " [x]", Address: "2,$ ", Replacement: "\t" + next + "&"},
+		"s/^OLD$/plain/":                        {Replacement: "plain"},
+		"s/^K=old$/K=NEW/":                      nil,
+		"s/K=OLD/K=NEW/":                        nil,
+		"s/^.*OLD.*$/K=NEW/":                    nil,
+		"s/^OLD:OLD$/NEW/":                      nil,
+		"s/^K=OLD\\$/K=NEW/":                    nil,
+		"s/^K=OLD$/K=NEW/I":                     nil,
+		"s/^K=OLD$/K=NEW/p":                     nil,
+		"s/^K=OLD$/K=NEW/w leak.txt":            nil,
+		"s/^K=OLD$/&NEW/":                       nil,
+		"s/^K=OLD$/\\0NEW/":                     nil,
+		"s/^K=OLD$/\\UNEW/":                     nil,
+		"s/^K=OLD$/K=NEW/; p":                   nil,
+		"/^K=OLD$/d":                            nil,
+	} {
+		words := strings.NewReplacer("OLD", old, "NEW", next).Replace(script)
+		for name, argv := range map[string][]string{"word": {"sed", "-i", words, ".env"}, "option": {"sed", "-i", "-E", "-e", words, ".env"}} {
+			bound, _ := bindCommand(t, "sed", argv...)
+			request, ok := managedwrite.ParseSedRotation(bound)
+			if ok != (want != nil) {
+				t.Errorf("%s %q is a rotation: %t, want %t", name, script, ok, want != nil)
+			} else if ok {
+				expected := *want
+				expected.OldID = "11111111-1111-4111-8111-111111111111"
+				if *request.GuardedLine != expected || request.Target != ".env" {
+					t.Errorf("%s %q = %+v in %q, want %+v", name, script, *request.GuardedLine, request.Target, expected)
+				}
 			}
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code.String() != tc.code {
-				t.Fatalf("code = %v, want %s (err=%v)", reject, tc.code, err)
-			}
-			if !reject.NoFallback {
-				t.Fatalf("expected NoFallback=true on %s", tc.code)
-			}
-		})
+		}
+	}
+	script := "s/^K=" + old + "$/K=" + next + "/"
+	for name, argv := range map[string][]string{
+		"backup": {"sed", "-i.bak", script, ".env"}, "quiet": {"sed", "-n", "-i", script, ".env"},
+		"two scripts": {"sed", "-i", "-e", script, "-e", "p", ".env"}, "two files": {"sed", "-i", script, "a.env", "b.env"},
+		"standard input": {"sed", "-i", script, "-"}, "secret path": {"sed", "-i", script, next},
+	} {
+		bound, _ := bindCommand(t, "sed", argv...)
+		if _, ok := managedwrite.ParseSedRotation(bound); ok {
+			t.Errorf("%s is read as a rotation", name)
+		}
 	}
 }
 
@@ -212,8 +220,6 @@ func newManagedWriteTestEnv(t *testing.T) *managedWriteTestEnv {
 		return res, nil
 	})
 
-	regexEngine, err := textsearch.NewPOSIXEngine()
-	testutil.FailErr(t, "posix engine", err)
 	writeTool := &native.WriteTool{Boundary: boundary}
 	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, env.tc, "")
 	testutil.FailErr(t, "program paths", err)
@@ -229,7 +235,6 @@ func newManagedWriteTestEnv(t *testing.T) *managedWriteTestEnv {
 		Paths:        paths,
 		MaxFileBytes: 1 << 20,
 		ExecutionID:  "exec-1",
-		Regex:        regexEngine,
 		Resolver:     resolver,
 	}
 	return env
@@ -244,9 +249,7 @@ func TestManagedWriteExecuteSedGuardedRotationAndInvariants(t *testing.T) {
 	envBefore := "HOST=localhost\nAPI_KEY=" + env.oldSecret + "\nPORT=5432"
 	testutil.FailErr(t, "write .env", os.WriteFile(envPath, []byte(envBefore), 0o600))
 
-	bound, fields := bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dir with spaces/.env")
-	req, err := managedwrite.ParseSedRequest(bound, fields)
-	testutil.FailErr(t, "parse sed rotation", err)
+	req := rotation(t, "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dir with spaces/.env")
 	res, err := managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute sed rotation", err)
 	if !res.Published {
@@ -260,9 +263,7 @@ func TestManagedWriteExecuteSedGuardedRotationAndInvariants(t *testing.T) {
 	}
 
 	// 2. Sed rejects NUL/newline in resolved secret with SECRET_REFERENCE_VALUE_UNSAFE and no mutation.
-	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.newRef+"$|API_KEY="+env.multiRef+"|", "dir with spaces/.env")
-	req, err = managedwrite.ParseSedRequest(bound, fields)
-	testutil.FailErr(t, "parse sed multiline", err)
+	req = rotation(t, "s|^API_KEY="+env.newRef+"$|API_KEY="+env.multiRef+"|", "dir with spaces/.env")
 	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SecretReferenceValueUnsafe {
 		t.Fatalf("sed multiline err = %v, want SECRET_REFERENCE_VALUE_UNSAFE", err)
@@ -272,9 +273,7 @@ func TestManagedWriteExecuteSedGuardedRotationAndInvariants(t *testing.T) {
 	// 3. Sed rejects ambiguous multiple matches without leaking secret bytes.
 	dupPath := filepath.Join(env.root, "dup.env")
 	testutil.FailErr(t, "write dup.env", os.WriteFile(dupPath, []byte("API_KEY="+env.oldSecret+"\nAPI_KEY="+env.oldSecret+"\n"), 0o600))
-	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dup.env")
-	req, err = managedwrite.ParseSedRequest(bound, fields)
-	testutil.FailErr(t, "parse sed dup", err)
+	req = rotation(t, "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dup.env")
 	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.EditOldStringAmbiguous {
 		t.Fatalf("sed ambiguous err = %v, want EDIT_OLD_STRING_AMBIGUOUS", err)
@@ -401,9 +400,7 @@ func TestSedLineAddressesMeanTheSameForSecrets(t *testing.T) {
 			want := strings.Join(lines, "\n") + "\n"
 			testutil.FailErr(t, "write lines", os.WriteFile(path, []byte(strings.Replace(want, "marker", env.oldSecret, 1)), 0o600))
 
-			bound, fields := bindCommand(t, "sed", "sed", "-i", address+"s|^KEY="+env.oldRef+"$|KEY="+env.newRef+"|", "lines.env")
-			request, err := managedwrite.ParseSedRequest(bound, fields)
-			testutil.FailErr(t, "parse address "+address, err)
+			request := rotation(t, address+"s|^KEY="+env.oldRef+"$|KEY="+env.newRef+"|", "lines.env")
 			result, err := managedwrite.Execute(t.Context(), env.deps, env.tc, request)
 			selected := strings.Contains(chosen, strconv.Itoa(guarded))
 			if result.Published != selected || (err == nil) != selected {
@@ -424,33 +421,36 @@ func TestSedLineAddressesMeanTheSameForSecrets(t *testing.T) {
 
 type lastRead struct{ content string }
 
-func (r lastRead) LastDeliveredSource(context.Context, string, string, string) (toolcontract.SourcePin, bool, error) {
+func (r lastRead) DeliveredSources(context.Context, string, string, string) ([]toolcontract.SourcePin, error) {
+	if r.content == "" {
+		return nil, nil
+	}
 	digest := sourceview.NewTextDigest()
 	_, _ = digest.Write([]byte(r.content))
-	return toolcontract.SourcePin{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}, r.content != "", nil
+	return []toolcontract.SourcePin{{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}}, nil
+}
+
+func (lastRead) DeliveredSourcePaths(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
 }
 
 // A refused search for a line says whether the file changed since the session
-// read it, for a public pattern and for one with a secret.
+// read it.
 func TestARefusedSecretEditSaysWhetherTheFileChanged(t *testing.T) {
 	env := newManagedWriteTestEnv(t)
 	const text = "HOST=localhost\n"
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(env.root, "app.env"), []byte(text), 0o600))
-	for _, pattern := range []string{"^API_KEY=.*$", "^API_KEY=" + env.oldRef + "$"} {
-		for read, want := range map[string]string{"": "read_not_recorded", text: "unchanged_since_read", "API_KEY=x\n": "changed_since_read"} {
-			bound, fields := bindCommand(t, "sed", "sed", "-i", "s|"+pattern+"|API_KEY="+env.newRef+"|", "app.env")
-			req, err := managedwrite.ParseSedRequest(bound, fields)
-			testutil.FailErr(t, "parse", err)
-			tc := env.tc
-			tc.Source.History.Reads = lastRead{read}
-			_, err = managedwrite.Execute(t.Context(), env.deps, tc, req)
-			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != policycode.EditOldStringNotFound {
-				t.Fatalf("refusal = %v", err)
-			}
-			if got, _ := reject.Data[want].([]string); !slices.Equal(got, []string{"app.env"}) {
-				t.Errorf("read %q: %s = %q in %v", read, want, got, reject.Data)
-			}
+	for read, want := range map[string]string{"": "read_not_recorded", text: "unchanged_since_read", "API_KEY=x\n": "changed_since_read"} {
+		req := rotation(t, "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "app.env")
+		tc := env.tc
+		tc.Source.History.Reads = lastRead{read}
+		_, err := managedwrite.Execute(t.Context(), env.deps, tc, req)
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != policycode.EditOldStringNotFound {
+			t.Fatalf("refusal = %v", err)
+		}
+		if got, _ := reject.Data[want].([]string); !slices.Equal(got, []string{"app.env"}) {
+			t.Errorf("read %q: %s = %q in %v", read, want, got, reject.Data)
 		}
 	}
 }
@@ -459,11 +459,9 @@ func TestARefusedSecretEditSaysWhetherTheFileChanged(t *testing.T) {
 func TestARefusedSecretEditSaysHowMuchItSearched(t *testing.T) {
 	env := newManagedWriteTestEnv(t)
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(env.root, "app.env"), []byte("HOST=localhost\nAPI_KEY=x\n"), 0o600))
-	for script, want := range map[string]string{"1s|^API_KEY=.*$": "searched_part", "s|^TOKEN=.*$": "searched_all", "1s|^API_KEY=" + env.oldRef + "$": "searched_part", "s|^TOKEN=" + env.oldRef + "$": "searched_all"} {
-		bound, fields := bindCommand(t, "sed", "sed", "-i", script+"|API_KEY="+env.newRef+"|", "app.env")
-		req, err := managedwrite.ParseSedRequest(bound, fields)
-		testutil.FailErr(t, "parse", err)
-		_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
+	for script, want := range map[string]string{"1s|^API_KEY=" + env.oldRef + "$": "searched_part", "s|^TOKEN=" + env.oldRef + "$": "searched_all"} {
+		req := rotation(t, script+"|API_KEY="+env.newRef+"|", "app.env")
+		_, err := managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.EditOldStringNotFound {
 			t.Fatalf("%s: refusal = %v", script, err)

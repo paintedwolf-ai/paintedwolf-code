@@ -28,7 +28,7 @@ func TestInspectionDeliveryDoesNotRequireSelectedCheck(t *testing.T) {
 			case 3:
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "inspect-guide", Name: "command", Args: map[string]any{"command": "cat docs/guide.md"}}}}
 			case 4:
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "deliver", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "deliver", Name: "command", Args: RowsCommand(PlanItemDone)}}}
 			default:
 				return modelcall.Completion{Content: `Updated the guide and read back the result [docs/guide.md:1 "Updated operating instructions."]. No executable checks were needed.`}
 			}

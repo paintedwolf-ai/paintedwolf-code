@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
@@ -38,25 +39,24 @@ func factsFromOffered(t *testing.T, offered []string, webSearch bool) map[string
 
 func TestCommandParkFactFollowsProfileAndRequestSchema(t *testing.T) {
 	t.Parallel()
-	offered := []string{"command", "wait"}
+	offered := []string{"command"}
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	for _, profile := range profiles {
 		reader, err := prompts.DeclaredReader(nil, profile.ID)
 		testutil.FailErr(t, "DeclaredReader", err)
 		facts := reader.Facts()
-		want := facts["profile_has_command"] == true && facts["profile_has_wait"] == true &&
-			slices.Contains(profile.WaitConditions, "process_done")
+		want := facts["profile_has_command"] == true && toolschema.CanParkCommand(profile.CommandEffects)
 		if got := facts["profile_can_park_command"]; got != want {
 			t.Errorf("profile %q park fact = %v, want %v", profile.ID, got, want)
 		}
 	}
 	if got := factsFromOffered(t, offered, false)["profile_can_park_command"]; got != false {
-		t.Errorf("profile without wait conditions park fact = %v, want false", got)
+		t.Errorf("profile that cannot hold a job park fact = %v, want false", got)
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
-		ID: "worker", Tools: map[string]bool{"command": true, "wait": true},
-		WaitConditions: []string{"process_done"},
+		ID: "worker", Tools: map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
 	}}}, prompts.TurnProjection{
 		ProfileID: "worker", Plan: toolsurface.Compile(offered, nil), Offered: offered,
 		ProjectedSchemas: map[string]map[string]any{"command": {"type": "object"}},
@@ -69,8 +69,8 @@ func TestCommandParkFactFollowsProfileAndRequestSchema(t *testing.T) {
 
 func TestHTTPActionVarsFollowOfferedTools(t *testing.T) {
 	t.Parallel()
-	vars := factsFromOffered(t, []string{"read", "wait"}, true)
-	if vars["profile_has_fetch_url"] != false || vars["profile_has_wait"] != true {
+	vars := factsFromOffered(t, []string{"read"}, true)
+	if vars["profile_has_fetch_url"] != false {
 		t.Fatalf("vars = %#v", vars)
 	}
 	disabled := factsFromOffered(t, []string{"fetch_url", "web_search"}, false)
@@ -111,9 +111,6 @@ func profileAgentForProfile(t *testing.T, profileID string) string {
 
 func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "implement")
-	if vars["profile_has_update_progress"] != false {
-		t.Fatal("worker must not be taught an unoffered checklist tool")
-	}
 	if vars["profile_has_command"] != true {
 		t.Fatalf("implement must have command: %#v", vars["profile_has_command"])
 	}
@@ -123,9 +120,6 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	}
 	if vars["profile_has_managed_secrets"] != false {
 		t.Fatalf("implement must not teach the managed-secret lifecycle before it loads: %#v", vars)
-	}
-	if vars["profile_has_source_history"] != true {
-		t.Fatalf("implement holds source_history sticky: %#v", vars["profile_has_source_history"])
 	}
 	// Isolated branches omit VCS metadata and commit tools.
 	if vars["profile_has_git_commit"] == true {
@@ -154,14 +148,11 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_scan_drilldown"] != false || !canRequest["scan_query"] {
-		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
+	if canRequest, _ := vars["profile_can_request"].(map[string]bool); vars["profile_has_page_open"] != false || !canRequest["page_open"] {
+		t.Fatal("unloaded page tools stay untaught while the profile says more can load")
 	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
-	}
-	if vars["profile_has_source_history"] != false {
-		t.Fatalf("a deferred source_history stays untaught until it loads: %#v", vars["profile_has_source_history"])
 	}
 	if vars["profile_mutation_capable"] != false {
 		t.Fatalf("explore_readonly must not be mutation-capable")
@@ -169,7 +160,7 @@ func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("explore_readonly must offer read-only command")
 	}
-	if vars["profile_has_fetch_url"] != false || vars["profile_has_wait"] != true {
+	if vars["profile_has_fetch_url"] != false {
 		t.Fatalf("explore_readonly HTTP capability flags are wrong: %#v", vars)
 	}
 	if vars["profile_has_managed_secrets"] != false {
@@ -264,11 +255,8 @@ func TestAgentScoutAndResearcherFollowDeclarations(t *testing.T) {
 
 func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "web_research")
-	if vars["profile_has_command"] != false {
-		t.Fatalf("web_research must not have command")
-	}
-	if vars["profile_has_scan_drilldown"] != true {
-		t.Fatal("web_research must expose the advisory inventory query")
+	if vars["command_runs_programs"] != false || vars["has_file_tools"] != false {
+		t.Fatal("web_research must not reach project files")
 	}
 }
 
@@ -297,9 +285,9 @@ func TestPreferNativeAndHostRunnerDerivedFromSurface(t *testing.T) {
 }
 
 func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
-	offered := []string{"command", "restore_version", "task"}
+	offered := []string{"command", "restore_version"}
 	vars := factsFromOffered(t, offered, true)
-	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"command", "restore_version", "task"}) {
+	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, offered) {
 		t.Fatalf("offered progress guidance = %v", got)
 	}
 	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -310,7 +298,6 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 			Tools: map[string]bool{
 				"command":         true,
 				"restore_version": true,
-				"task":            true,
 			},
 			CommandEffects: readOnly,
 		}},
@@ -321,7 +308,7 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 	})
 	testutil.FailErr(t, "new reader", err)
 	vars = reader.Facts()
-	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"restore_version", "task"}) {
+	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"restore_version"}) {
 		t.Fatalf("read-only command progress guidance = %v", got)
 	}
 }

@@ -7,15 +7,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -123,7 +127,7 @@ func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.R
 	if named, ok := data["tools"].([]string); ok && slices.ContainsFunc(named, func(t string) bool { return !slices.Contains(offered, t) }) {
 		return false
 	}
-	if data["advance_when_gate_met"] == "coordinator" && !slices.Contains(offered, "workflow_advance") {
+	if data["advance_when_gate_met"] == "coordinator" && !reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	mints := reader.Mints()
@@ -277,7 +281,7 @@ func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) 
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var holding []workerRep
 	for _, wr := range allReps {
-		if wr.auth.Reader.Held()["complete_leg"] {
+		if writesRow(wr.auth.Reader, "deliveries_insert") {
 			holding = append(holding, wr)
 		}
 	}
@@ -347,16 +351,16 @@ func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[str
 		if closeout {
 			var closeMetas []tools.ToolMeta
 			for _, m := range wr.auth.Metas {
-				if m.Name == "complete_leg" {
+				if m.Name == "command" {
 					closeMetas = append(closeMetas, m)
 				}
 			}
 			target.Metas = closeMetas
 			target.Schemas = map[string]map[string]any{}
 			if len(closeMetas) > 0 {
-				target.Schemas["complete_leg"] = closeMetas[0].ArgsSchema
+				target.Schemas["command"] = closeMetas[0].ArgsSchema
 			}
-			target.Offered = []string{"complete_leg"}
+			target.Offered = []string{"command"}
 		}
 		return checkClaimsOnce(k.s, label, text, target, wr.ws.ParentSessionMode, wr.ws.Posture, subj, followup, nil, nil, true)
 	})
@@ -436,6 +440,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 			"direct_work_returns": true,
 		})
 	}
+	if kick == "coordinator-process-finished" {
+		out = append(out, commandEndEnvelopes()...)
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
@@ -484,7 +491,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"partial_workers":                   0,
 		"batch_phase":                       "integrate",
 		"guidance":                          "Store secret via Den settings.",
-		"tools":                             []string{"command", "recall"},
+		"tools":                             []string{"command"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
 		"scan_status":                       "failed",
@@ -502,6 +509,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"cleared_omitted_count":             1,
 		"scan_categories":                   "sast",
 		"scan_findings_count":               3,
+		"watch_handle":                      "w_one",
+		"watch_unread":                      1,
 		"worker":                            "impl-1",
 		"producer":                          "scout-1",
 		"notice_kind":                       "quiet",
@@ -538,6 +547,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	}
 	extraB := map[string]any{
 		"after_count":              0,
+		"watch_handle":             "w_many",
+		"watch_unread":             2,
 		"changes":                  []map[string]any{},
 		"changes_omitted":          0,
 		"primary_changed":          true,
@@ -633,4 +644,25 @@ func phaseKickVariants(ctx context.Context) []map[string]any {
 		},
 		{},
 	}
+}
+
+// commandEndEnvelopes holds one ended command for each way an end is reported:
+// by itself, at its limit, and stopped by the agent, the person or the host.
+func commandEndEnvelopes() []map[string]any {
+	ends := []bgprocess.Completion{{TerminationReason: bgprocess.TerminationExited}, {TerminationReason: bgprocess.TerminationExited, ExitCode: 1}}
+	for _, reason := range []bgprocess.TerminationReason{
+		bgprocess.TerminationTimedOut, bgprocess.TerminationStopped, bgprocess.TerminationStoppedByAgent,
+		bgprocess.TerminationStoppedByUser, bgprocess.TerminationRootDetached,
+	} {
+		ends = append(ends, bgprocess.Completion{
+			TerminationReason: reason, ExitCode: 130,
+			ProgramStop: bgprocess.ProgramStop{Code: policycode.ToolOwnerInterrupted.String(), Feedback: "Rejected: The operation was interrupted."},
+		})
+	}
+	out := make([]map[string]any, len(ends))
+	for i, end := range ends {
+		end.Handle, end.OriginTool, end.Mode = "cmd-1", "command", bgprocess.JobModeBackground
+		out[i] = map[string]any{"commands_finished": true, "command_completion": processcontrol.CommandCompletionDigest(end)}
+	}
+	return out
 }

@@ -122,6 +122,12 @@ type ProducerResult struct {
 	Evidence            OperationEvidence
 	// DatabaseReads is set by sqlite3 only.
 	DatabaseReads *api.CommandDatabaseReads
+	// DecidesTurn states that the operation wrote the record row that ends or
+	// parks the turn of its call, so the program starts nothing more.
+	DecidesTurn bool
+	// Bookkeeping states that the operation only asked for changes of the
+	// session's own records, so its status says nothing about the work.
+	Bookkeeping bool
 }
 
 // PublicationBasis is supplied by a classified native producer. Ordinary or

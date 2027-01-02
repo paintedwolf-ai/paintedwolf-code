@@ -32,6 +32,7 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 - **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
 - **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
 - **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
+- **Personal folders are left out quietly.** A program that walks the home folder rarely needs the person's documents or photos. Asking at each walk would teach people to agree, and on macOS that answer would open the folder to the whole app.
 - **Light keeps non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **Approvals off** grants every capability; the sandbox stays the floor.
 - **Detections protect the quiet.** No capability approval silences a detection or a person's ask rule.
 
@@ -42,6 +43,8 @@ A **resolved fact** is what the operating system returns: the address a name res
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
 Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
+
+A path rule is about the person's files where they lie. Git works out a change first in a private copy of the repository, which no agent command or file tool can read and in which no program of the project runs; it is removed afterwards, also after a crash. Each path of the result is judged by its real place before anything there changes.
 
 ## Isolation is an approval tripwire
 
@@ -97,7 +100,7 @@ The layers compose. A policy allow cannot widen kernel confinement; a detection 
 
 ## Trust boundaries
 
-Project trust admits content, not authority: repository policy may tighten the host but never grants or lowers the floor ([Project overlay](project-overlay.md#project-trust)). Inbound external content stays data. The outbound secret screen inspects host-built plaintext before it leaves. MCP definition consent admits an exact sanitized definition.
+Project trust admits content, not authority: repository policy may tighten the host but never grants or lowers the floor ([Project overlay](project-overlay.md#project-trust)). A project rule against file changes holds a started program or a terminal through the sandbox. One that runs without it, by a reviewed `host_execution` or because the sandbox is off, can write what the rule refuses. Inbound external content stays data. The outbound secret screen inspects host-built plaintext before it leaves. MCP definition consent admits an exact sanitized definition.
 
 ---
 
@@ -109,7 +112,7 @@ Agent commands start from a reduced environment; the engine's inherited environm
 
 ### Filesystem
 
-Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Reads are broad enough for toolchains; the app's configuration tree and protected locations are held separately. [Chat databases](chat-databases.md#who-can-read-and-save) are never reachable as files. Tool homes and their `bin` directories are not write roots: programs there run unsandboxed. Nor, on Linux, are XDG data and state directories, which hold user services and desktop entries.
+Writes reach attached folders, path grants, operating-system cache conventions, bounded package stores and session scratch. Programs may read the home folder, because toolchains keep their files all over it. What the [personal folders](../lycaon/config/packs/painted-wolf/security/host/ask-triggers/paths.yaml) hold is closed to them for as long as the approval question would ask about it: a walk leaves them out without a card, and the agent asks when it needs one. Attached folders stay open there. The app's configuration tree and protected locations are held separately. [Chat databases](chat-databases.md#who-can-read-and-save) are never reachable as files. Tool homes and their `bin` directories are not write roots: programs there run unsandboxed. Nor, on Linux, are XDG data and state directories, which hold user services and desktop entries.
 
 One ordered rule list, `confine.FilesystemRules`, renders the macOS profile, compiles the Linux plan and answers host verdicts, so the three cannot disagree; a kernel parity test holds them together. A worker's mounted view is its only path to its work; the backing store and other workers' branches are floors with no approval route.
 

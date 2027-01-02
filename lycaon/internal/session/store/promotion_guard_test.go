@@ -20,9 +20,9 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	testdbseed.InsertWorkflowRun(t, st.DB(), "run-"+sess.ID, sess.ID, "proj-1")
 
-	progressStore := progress.NewSQLStore(st.DB(), st)
-	initialSeed := progresstest.SeedRows(t, progressStore, sess.ID, progress.RowSpec{Label: "Card 1"})
-	seeded := progresstest.UpdateRows(t, progressStore, sess.ID, progress.UpdateRowSpec{ID: initialSeed.Rows[0].ID, State: progresstest.State("done")})
+	progressStore := progresstest.Over(st.DB(), progress.NewSQLStore(st.DB(), st))
+	initialSeed := progresstest.SeedRows(t, progressStore, sess.ID, progresstest.Item{Label: "Card 1"})
+	seeded := progresstest.UpdateRows(t, progressStore, sess.ID, progresstest.Change{ID: initialSeed.Rows[0].ID, State: progresstest.State("done")})
 	initialProgressVer := int64(seeded.DocumentVersion())
 
 	// Append a provisional internal assistant draft.
@@ -48,7 +48,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	)
 	testutil.FailErr(t, "bump sessions.worker_generation", err)
 
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 0,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -65,14 +65,14 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	// Case 2: Second writer commits a new required progress row (bumping document_version)
 	// AFTER eligibility was read at initialProgressVer and BEFORE StoreAnswer commits.
 	updatedSnap := progresstest.SeedRows(t, progressStore, sess.ID,
-		progress.RowSpec{Label: "Card 1", State: "done"},
-		progress.RowSpec{Label: "Card 2", State: "pending"},
+		progresstest.Item{Label: "Card 1", State: "done"},
+		progresstest.Item{Label: "Card 2", State: "pending"},
 	)
 	if int64(updatedSnap.DocumentVersion()) == initialProgressVer {
 		t.Fatal("expected progress document version to advance")
 	}
 
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -88,7 +88,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 
 	// Case 3: Matching current (workerGen=1, progressVer=updatedSnap.DocumentVersion())
 	// commits atomically and promotes the message to the transcript.
-	committed, err := st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	committed, _, err := st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  int64(updatedSnap.DocumentVersion()),
 		ProgressRootID:   sess.ID,
@@ -104,7 +104,7 @@ func TestStoreAnswer_AtomicWorkerGenerationAndProgressChecks(t *testing.T) {
 	}
 
 	// Case 4: Invalid negative guard versions fail closed without mutating the row.
-	_, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, promotePatch, &store.PromotionVersionGuard{
+	_, _, err = st.Transcript.StoreAnswer(ctx, sess.ID, draft.ID, storetest.With(promotePatch), &store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  -1,
 		ProgressRootID:   sess.ID,

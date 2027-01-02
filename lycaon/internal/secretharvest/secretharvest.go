@@ -32,10 +32,14 @@ type Value struct {
 	// NonDisclosable prevents this exact value from crossing the model boundary.
 	NonDisclosable bool
 	secret         string
+	spellings      *secretmatch.Spellings
 }
 
 // Secret returns the raw value for exact matching.
 func (v Value) Secret() string { return v.secret }
+
+// Spellings returns the forms of the value that screens look for.
+func (v Value) Spellings() *secretmatch.Spellings { return v.spellings }
 
 // Runtime holds session evidence and retained project file bindings.
 type Runtime struct {
@@ -217,6 +221,7 @@ func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 			out = append(out, held)
 			continue
 		}
+		v.spellings = secretmatch.SpellingsOf(v.secret)
 		sess[v.secret] = v
 		out = append(out, v)
 	}

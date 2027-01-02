@@ -1,0 +1,6 @@
+name: ContentReviewSkipDuration
+go_const_prefix: ContentReviewSkip
+description: How long the file on an edit card is left out of the edit review settings.
+values:
+  - id: day
+  - id: always

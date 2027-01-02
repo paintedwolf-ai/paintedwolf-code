@@ -17,13 +17,20 @@ func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, endin
 	if err == nil {
 		content = r.renderParkedResult(ctx, run, content, raisedFacts(run), ending.feedback)
 	}
+	// A job that goes on from the program has taken over its fires.
+	if !ending.continued.Load() {
+		parked.HoldUntilTold(func() { tools.ReleaseFires(ending.fires) })
+	}
 	parked.Settle(ctx, content, ending.shownEnds(run), err)
 }
 
 // raisedFacts reads what the program raised so far and no result told.
 func raisedFacts(run *programRun) guidance.ToolResultFacts {
 	var facts guidance.ToolResultFacts
-	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { facts = out.Facts })
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		run.tc.Effects.LeftOut.State(out)
+		facts = out.Facts
+	})
 	return facts
 }
 
@@ -59,15 +66,12 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			}
 			delivery <- won
 		}
-		handle, stamped, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
+		job, err := r.startProgramJob(ctx, e, ending, e.call.started, delivery)
 		if err != nil {
 			published(false)
 			return tools.PromotedProgram{}, err
 		}
-		body, err := literaljson.Marshal(RunningProgramResult{
-			ProgramID: e.run.root.Identity.ProgramID, State: api.CommandProgramStateRunning, Handle: handle,
-			NextCalls: jobControls(ctx, r.Supervisor, e.callTC, handle),
-		})
+		body, err := literaljson.Marshal(r.runningProgram(ctx, e, job))
 		if err != nil {
 			published(false)
 			return tools.PromotedProgram{}, err
@@ -75,9 +79,9 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 		// One read serves the result and what the end leaves out, so nothing raised meanwhile is told twice.
 		raised := raisedFacts(e.run)
 		told = raised.Feedback
-		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
+		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, job.stamped)
 		content := r.renderParkedResult(ctx, e.run, string(body), raised, facts)
-		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
+		return tools.PromotedProgram{Handle: job.handle, Result: content, Delivery: published}, nil
 	})
 	if err != nil && !errors.Is(err, tools.ErrWaitEnded) {
 		slog.WarnContext(ctx, "could not continue parked program", "program_id", e.run.root.Identity.ProgramID, "error", err)

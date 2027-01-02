@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,17 +32,6 @@ func TestLoadBindingParity(t *testing.T) {
 	}
 	if b.ToolKind("replace_lines") != "replace" {
 		t.Fatalf("replace_lines kind = %q want replace", b.ToolKind("replace_lines"))
-	}
-	if b.ToolKind("scan_pack") != "scan" {
-		t.Fatalf("scan_pack kind = %q want scan", b.ToolKind("scan_pack"))
-	}
-	for _, tool := range []string{"scan_list", "scan_summary", "scan_query"} {
-		if b.ToolKind(tool) != "scan" {
-			t.Fatalf("%s kind = %q want scan", tool, b.ToolKind(tool))
-		}
-		if b.ShapeForToolKind(tool, "scan") != evidence.ShapeArtifact {
-			t.Fatalf("%s shape = %q want artifact", tool, b.ShapeForToolKind(tool, "scan"))
-		}
 	}
 	if b.KindShape("read") != evidence.ShapeFileRegion {
 		t.Fatalf("read shape = %q", b.KindShape("read"))
@@ -159,6 +149,13 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 	testutil.FailErr(t, "minted with command", err)
 	if !withCommand[held] || withCommand[sealed] || !withCommand[readKind] {
 		t.Fatalf("with read-only command: held %t sealed %t read %t", withCommand[held], withCommand[sealed], withCommand[readKind])
+	}
+	narrowed := toolcontract.NarrowedCommandMarks(true, func(form string) bool { return form == "cat" })
+	narrowed["command"] = true
+	withRecords, err := b.MintedKinds(narrowed)
+	testutil.FailErr(t, "minted with narrowed command", err)
+	if withRecords[readKind] || !withRecords[b.ToolKind("command")] {
+		t.Fatalf("with narrowed command: read %t command %t", withRecords[readKind], withRecords[b.ToolKind("command")])
 	}
 	withExec, err := b.MintedKinds(map[string]bool{"terminal_snapshot": true, "command": true, "command_external_exec": true})
 	testutil.FailErr(t, "minted with command external exec", err)

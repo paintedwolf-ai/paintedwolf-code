@@ -134,6 +134,42 @@ func TestPreparedImagesChangeNoDatabaseUntilTheyArePlaced(t *testing.T) {
 	}
 }
 
+// A program that saves several databases together is a writer like any other:
+// it interrupts the background reads in its way, and its commits are told once
+// it has let go of them, each once.
+func TestPlacedImagesInterruptBackgroundReadsAndAreTold(t *testing.T) {
+	const count = 3
+	for _, placed := range []bool{true, false} {
+		fx := newHeldFixture(t, count)
+		var told []string
+		fx.d.OnCommit(func(c Commit) { told = append(told, c.Database) })
+		reading, release, err := fx.broker.frame.Observe(t.Context(), fx.stages[0].(*Stage).entry)
+		testutil.FailErr(t, "observe", err)
+		context.AfterFunc(reading, release)
+		held, operations := fx.hold()
+		if !errors.Is(context.Cause(reading), ErrBusy) {
+			t.Fatalf("background read beside a writer: %v", context.Cause(reading))
+		}
+		images, err := held.Seal(t.Context(), operations)
+		testutil.FailErr(t, "seal", err)
+		var want []string
+		for _, image := range images {
+			if placed {
+				testutil.FailErr(t, "place", held.Place(t.Context(), image))
+				want = append(want, image.RootID)
+			}
+		}
+		if len(told) != 0 {
+			t.Fatal("commit told while its writer still held the database")
+		}
+		held.Release(t.Context())
+		slices.Sort(told)
+		if !slices.Equal(told, want) {
+			t.Fatalf("placed = %t: told %v, want %v", placed, told, want)
+		}
+	}
+}
+
 func TestOtherWorkIsNoticedBeforeAnyDatabaseChanges(t *testing.T) {
 	const count = 3
 	for name, occupy := range map[string]func(*heldFixture) func(){
@@ -231,8 +267,13 @@ func TestDecidedChangesArePlacedBeforeADatabaseIsRead(t *testing.T) {
 			fx.d.Decide(record)
 			held.Release(t.Context())
 			fx.reopen(record)
+			told := 0
+			fx.d.OnCommit(func(Commit) { told++ })
 			if got, want := fx.rows(), repeated("2\n", count, "1\n"); !slices.Equal(got, want) || len(record.images) != 0 {
 				t.Fatalf("databases show %q, want %q; still waiting %v", got, want, record.images)
+			}
+			if told != count-placed {
+				t.Fatalf("%d of %d late changes were told", told, count-placed)
 			}
 		})
 	}

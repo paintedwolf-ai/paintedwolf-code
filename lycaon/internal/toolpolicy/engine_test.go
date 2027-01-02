@@ -80,7 +80,7 @@ func TestEngineEvaluateInvokeSpecDenyUsesToolRejectFormatter(t *testing.T) {
 		RejectFormatter: formatter,
 		BlockPlane:      phaseTestBlockPlane(t),
 	})
-	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "plan_from_blueprint", nil)
+	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "task", nil)
 	if err == nil {
 		t.Fatal("expected deny")
 	}
@@ -93,7 +93,7 @@ func TestEngineEvaluateInvokeSpecDenyUsesToolRejectFormatter(t *testing.T) {
 		t.Fatalf("expected compact block error, got %q", got)
 	}
 	for _, want := range []string{
-		"plan_from_blueprint",
+		"task",
 		"Phase 1 — Research depth (stub plan file)",
 		"complete the plan workflow before delegation tools",
 		policycode.SpecPostureDelegationForbidden.String(),
@@ -184,10 +184,8 @@ func TestListForPromptIncludesDeferredWhenInvokeWouldDeny(t *testing.T) {
 // scoped tools reach the schema. Names resolve against the shipped contracts.
 func TestListForPromptFiltersBySessionScope(t *testing.T) {
 	inv := listInvoker{metas: []tools.ToolMeta{
-		{Name: "read"},             // unscoped
-		{Name: "git_checkout"},     // addressed_session
-		{Name: "complete_leg"},     // worker_child
-		{Name: "request_decision"}, // worker_child
+		{Name: "read"},         // unscoped
+		{Name: "git_checkout"}, // addressed_session
 	}}
 	eng := NewEngine(EngineDeps{ToolLister: inv})
 
@@ -203,7 +201,7 @@ func TestListForPromptFiltersBySessionScope(t *testing.T) {
 	}
 
 	worker := list(&api.Session{ID: "s2", ParentSessionID: "s1"})
-	wantWorker := []string{"read", "complete_leg", "request_decision"}
+	wantWorker := []string{"read"}
 	if !reflect.DeepEqual(worker, wantWorker) {
 		t.Fatalf("worker child listed %v want %v", worker, wantWorker)
 	}
@@ -290,18 +288,18 @@ func (d denyToolRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContex
 	return &rules.RuleOutcome{Allowed: true}, nil
 }
 
-func TestListSpecHidesPlanFromBlueprint(t *testing.T) {
-	inv := listInvoker{metas: []tools.ToolMeta{{Name: "plan_from_blueprint"}, {Name: "read"}}}
+func TestListHidesWhatTheRulesDeny(t *testing.T) {
+	inv := listInvoker{metas: []tools.ToolMeta{{Name: "task"}, {Name: "read"}}}
 	eng := NewEngine(EngineDeps{
 		ToolLister: inv,
-		Rules:      denyToolRuleEvaluator{denied: "plan_from_blueprint"},
+		Rules:      denyToolRuleEvaluator{denied: "task"},
 	})
 	listed, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator")
 	testutil.FailErr(t, "list tools", err)
 	names := listedNames(listed)
 	want := []string{"read"}
 	if !reflect.DeepEqual(names, want) {
-		t.Fatalf("listed = %v, want %v (plan_from_blueprint hidden, read retained)", names, want)
+		t.Fatalf("listed = %v, want %v (task hidden, read retained)", names, want)
 	}
 }
 
@@ -325,7 +323,7 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 	rule, _ := bp.Pipeline.Rules().Get(code)
 	rule.OnFire = []oar.OnFireAction{oar.OnFireIncrementCounter}
 	eng := NewEngine(EngineDeps{
-		ToolLister: listInvoker{metas: []tools.ToolMeta{{Name: "state_start"}}},
+		ToolLister: listInvoker{metas: []tools.ToolMeta{{Name: "task"}}},
 		Rules:      staticRuleEvaluator{outcome: &rules.RuleOutcome{Code: policycode.SpecPostureStateForbidden}},
 		BlockPlane: bp,
 	})
@@ -336,7 +334,7 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 	if got := bp.Pipeline.Counters().Report(""); len(got) != 0 {
 		t.Fatalf("listing invented an occurrence: %v", got)
 	}
-	err := eng.EvaluateInvoke(t.Context(), sess, "state_start", nil)
+	err := eng.EvaluateInvoke(t.Context(), sess, "task", nil)
 	refusal, ok := guidance.RefusalFromError(err)
 	if !ok || refusal.Code().String() != code || refusal.Copy == nil {
 		t.Fatalf("actual refusal lost OAR copy: %v", err)
@@ -425,15 +423,16 @@ func TestProjectRuleRefusalKeepsTheCodeTheSessionCatalogDeclares(t *testing.T) {
 	rulesDir := rules.ProjectRulesDir(dir)
 	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "house.yaml"),
-		[]byte("rules:\n  - when: tool_is_write\n    code: "+code+"\n    phase_required: review\n"), 0o644))
+		[]byte("rules:\n  - when: tool_is_write\n    code: "+code+"\n    message: Read only.\n    phase_required: review\n"), 0o644))
 	eng := NewEngine(EngineDeps{Rules: posture})
 
 	for session, want := range map[string]policycode.Code{"declares": registered.Row(row), "undeclared": policycode.ApprovalRuleDenied} {
 		err := eng.EvaluateInvoke(t.Context(), &api.Session{ID: session, ProjectID: "p1", Posture: api.SessionPostureBuild, WorkspacePath: dir}, "write", nil)
 		refusal, ok := guidance.RefusalFromError(err)
 		reject := toolrejection.AsToolReject(err)
-		if !ok || refusal.Code() != want || reject == nil || reject.Code != want || reject.Data["phase_required"] != "review" {
-			t.Fatalf("session %s: refusal = %+v, want code %v and review phase", session, reject, want)
+		if !ok || refusal.Code() != want || reject == nil || reject.Code != want || reject.Data["phase_required"] != "" ||
+			reject.Data["rule_pattern"] != code || reject.Data["rule_message"] != "Read only." || reject.Data["rule_file"] != filepath.Join(rulesDir, "house.yaml") {
+			t.Fatalf("session %s: refusal = %+v, want code %v and the rule with its file", session, reject, want)
 		}
 	}
 }

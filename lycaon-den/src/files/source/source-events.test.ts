@@ -207,20 +207,15 @@ describe("source-events", () => {
     }
   });
 
-  it("refreshes outside locations even when a change uses a known anchor", () => {
+  it("leaves the chat's list of places to the host whatever changed", () => {
     const project = "outside-project";
     const outside = "outside-root";
     recordOutsideRoot(project, outside);
-    recordChatLocations(project, [{
-      id: "loc", root_id: outside, session_id: "chat", kind: "folder", anchor: "home/me/notes",
-      path: "/home/me/notes", label: "notes", hidden: false, available: true,
-    }]);
     const epoch = chatLocationsEpoch(project);
-    applySourceChangesEvent({
-      project_id: project, workspace_id: WORKSPACE, workspace_kind: "project", resync: false,
-      changes: [change("home/me/notes/index.txt", { root_id: outside })],
-    });
-    expect(chatLocationsEpoch(project)).toBe(epoch + 1);
+    for (const changes of [[], [change("home/me/notes/index.txt", { root_id: outside })], [change("src/a.ts", { from_root_id: outside, from_path: "home/me/a.ts" })]]) {
+      applySourceChangesEvent({ project_id: project, workspace_id: WORKSPACE, workspace_kind: "project", resync: false, changes });
+    }
+    expect(chatLocationsEpoch(project)).toBe(epoch);
   });
 
   it("refreshes root-derived views once when promoted changes land", async () => {
@@ -429,7 +424,6 @@ describe("source-events", () => {
     const history = vi.fn();
     const unsubContent = subscribeSourceInvalidation(content);
     const unsubHistory = subscribeSourceHistoryInvalidation(history);
-    const epochBefore = chatLocationsEpoch(project);
 
     try {
       applySourceChangesEvent({
@@ -443,7 +437,6 @@ describe("source-events", () => {
 
       expect(content).not.toHaveBeenCalled();
       expect(history).toHaveBeenCalledExactlyOnceWith({ projectId: project, workspaceId: WORKSPACE });
-      expect(chatLocationsEpoch(project)).toBe(epochBefore + 1);
 
       await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
       expect(refresh).toHaveBeenCalledExactlyOnceWith({ watchCoverage: false });

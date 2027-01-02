@@ -24,14 +24,25 @@ type WorkerLegContext struct {
 	ReservedPaths     []ReservedPath
 	// ReservedPathsUnread says that the siblings' holds could not be read.
 	ReservedPathsUnread bool
-	AgentsMDMessage     api.Message
-	LayoutTopLevel      []string
+	// OtherWorkers says whether other workers of the chat are still open.
+	OtherWorkers     OtherWorkers
+	AgentsMDMessages []api.Message
+	LayoutTopLevel   []string
 	// ReviewHandle names the sealed result a reviewer reads; ReviewWorker
 	// the worker that delivered it.
 	ReviewHandle string
 	ReviewWorker string
 	ViewKind     string
 }
+
+// OtherWorkers is what a worker is told about the other workers of its chat.
+type OtherWorkers string
+
+const (
+	OtherWorkersNone   OtherWorkers = ""
+	OtherWorkersOpen   OtherWorkers = "open"
+	OtherWorkersUnread OtherWorkers = "unread"
+)
 
 // SiblingNote is one cross-cutting finding from another worker, pushed into a
 // worker's per-turn context so peers never poll for shared findings.

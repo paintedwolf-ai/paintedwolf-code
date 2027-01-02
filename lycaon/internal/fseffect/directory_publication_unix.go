@@ -11,12 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +113,7 @@ func isDirectoryAt(parentFD int, name string) bool {
 
 func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
 
-func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
+func hardLinkWithSync(req HardLinkRequest, sync func(int) error) (err error) {
 	src, err := cleanLocation(req.Source)
 	if err != nil {
 		return err
@@ -124,7 +125,7 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	unlock := lockTarget(dst)
 	defer unlock()
 
-	srcParent, err := openParent(src, false, 0)
+	srcParent, err := openParent(src, existingParent, 0)
 	if err != nil {
 		return err
 	}
@@ -142,11 +143,21 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	}
 
 	dirMode := req.DirMode.Perm()
-	dstParent, err := openParent(dst, dirMode != 0, dirMode)
+	access := existingParent
+	if dirMode != 0 {
+		access = makeParent
+	}
+	dstParent, err := openParent(dst, access, dirMode)
 	if err != nil {
 		return err
 	}
 	defer dstParent.close()
+	published := false
+	defer func() {
+		if !published {
+			dstParent.removeMade()
+		}
+	}()
 
 	var dstStat unix.Stat_t
 	dstErr := unix.Fstatat(dstParent.fd, dstParent.name, &dstStat, unix.AT_SYMLINK_NOFOLLOW)
@@ -161,7 +172,9 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 	defer func() {
-		_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		if !errors.Is(err, errKeptAside) {
+			_ = unix.Unlinkat(dstParent.fd, tmpName, 0)
+		}
 		held.retire()
 	}()
 	// A durable name must never reference bytes or a link count that a crash can lose.
@@ -169,21 +182,28 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 		return err
 	}
 
-	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
-			return err
-		}
-	}
 	if !req.Replace {
+		if req.BeforeCommit != nil {
+			if err := req.BeforeCommit(targetAt{parent: dstParent}); err != nil {
+				return err
+			}
+		}
 		if err := renameNoReplace(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				return os.ErrExist
 			}
 			return err
 		}
+	} else if req.BeforeCommit != nil {
+		if err := publishCompared(dstParent, tmpName, nil, func() error {
+			return req.BeforeCommit(targetAt{parent: dstParent})
+		}); err != nil {
+			return err
+		}
 	} else if err := unix.Renameat(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 		return err
 	}
+	published = true
 	return sync(dstParent.fd)
 }
 

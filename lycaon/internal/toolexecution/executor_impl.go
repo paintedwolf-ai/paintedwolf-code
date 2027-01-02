@@ -60,7 +60,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 				err = e.Rejections.settleReject(ctx, qualifiedName, tc.Identity.Agent, args, capabilityrequest.SocketResolveReject(socketErr))
 			}
 		}
-		err = e.Rejections.renderUnrenderedReject(qualifiedName, err)
+		err = e.Rejections.renderUnrenderedReject(ctx, qualifiedName, err)
 		if tc.Effects.Out != nil && ingestion.IsMCPToolName(qualifiedName) {
 			tc.Effects.Out.Facts.ProviderErrorCode = oar.MCPMachineErrorCode(err)
 		}
@@ -102,6 +102,11 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		}
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
 	}
+	if reject, err := e.Metadata.admitTerminalProgram(ctx, qualifiedName, profileID, tc); err != nil {
+		return "", err
+	} else if reject != nil {
+		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+	}
 	if reject, err := admitCredentialFiles(ctx, qualifiedName, tc); err != nil {
 		return "", err
 	} else if reject != nil {
@@ -118,6 +123,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		return "", err
 	}
 	canonicalArgs := args
+	tc.Effects.LeftOut = &tools.LeftOutRecord{}
 	ctx, executionArgs, err := e.prepareOwnerDispatch(ctx, qualifiedName, profileID, canonicalArgs, &tc, nil)
 	if err != nil {
 		return "", err
@@ -125,6 +131,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	var terminalStop *toolrejection.ToolReject
 	tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { terminalStop = stop }
 	out, err = e.Metadata.registry.Run(ctx, qualifiedName, executionArgs, tc)
+	tc.Effects.LeftOut.State(tc.Effects.Out)
 	if err == nil && terminalStop != nil {
 		err = terminalStop
 	}
@@ -175,7 +182,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 			}
 		}
 		// Subsystem-owner output survives this failure.
-		return out, e.Rejections.renderReject(tr)
+		return out, e.Rejections.renderReject(ctx, tr)
 	}
 	observePostExecutionAuthorityEffectWEA(ctx, tc)
 	return out, nil
@@ -243,6 +250,9 @@ func (e *Executor) validateInvocation(
 
 // withAskModeState adds the mode the chat has now, when it left ask mode since.
 func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if tc.Turn.Closing {
+		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
+	}
 	reject = reject.Clone()
 	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
 	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
@@ -378,7 +388,9 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	if err != nil {
 		return "", err
 	}
-	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
+	tc.ShareActionReview(args)
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(tool, args, tc)
+	tc.Files.FileReadReview, tc.Files.FileAsks = e.Boundary.fileReadReview(ctx, tool, args, tc)
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)

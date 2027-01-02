@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -13,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type storedLineRangesPayload struct {
@@ -198,7 +202,7 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return evidence.Ledger{}, fmt.Errorf("load evidence ledger: %w", err)
 	}
@@ -218,7 +222,61 @@ func loadLedger(ctx context.Context, s *sqlCore, q *db.Queries, sessionID string
 		evidence.StampDisplayKeys(roots, &rec)
 		records = append(records, rec)
 	}
-	return evidence.AssembleLedgerWithUnavailable(records, unavailable), nil
+	ledger := evidence.AssembleLedgerWithUnavailable(records, unavailable)
+	own, err := ownWrites(ctx, q, sessionID, roots)
+	if err != nil {
+		return evidence.Ledger{}, err
+	}
+	// A later selection of records may leave out the one that names the origin.
+	maps.DeleteFunc(own, func(path string, _ []string) bool {
+		return evidence.ExternalCustody(ledger, []string{path}).Held
+	})
+	ledger.SetOwnWrites(own, roots.Areas)
+	return ledger, nil
+}
+
+// ownWrites are the contents that the session's own writes stored in attached
+// folders and in its own. A file it moved counts when the session wrote what it holds.
+func ownWrites(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (map[string][]string, error) {
+	if len(roots.Roots) == 0 {
+		return nil, nil
+	}
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of the session's writes: %w", err)
+	}
+	rows, err := q.ListSessionStoredFiles(ctx, db.ListSessionStoredFilesParams{ProjectID: projectID, SessionID: sessionID})
+	if err != nil {
+		return nil, fmt.Errorf("load the session's own writes: %w", err)
+	}
+	outsideID, err := q.GetProjectOutsideRootID(ctx, projectID)
+	if err != nil && !db.IsNoRows(err) {
+		return nil, fmt.Errorf("resolve where the session's writes outside its folders are recorded: %w", err)
+	}
+	attached := roots.VisibleRootIDs()
+	wrote := map[string]bool{}
+	out := map[string][]string{}
+	for _, row := range rows {
+		if row.Op != string(api.SourceChangeOpRename) {
+			wrote[row.ContentSha256] = true
+		}
+		if !wrote[row.ContentSha256] {
+			continue
+		}
+		var key string
+		if attached[row.RootID] {
+			key = evidence.NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, row.Path))
+		} else if row.RootID == outsideID {
+			key, _ = roots.Areas.DisplayAbs(projectroot.OutsideAbs(row.Path), "@")
+		}
+		if key == "" {
+			continue
+		}
+		if !slices.Contains(out[key], row.ContentSha256) {
+			out[key] = append(out[key], row.ContentSha256)
+		}
+	}
+	return out, nil
 }
 
 func (ev *sqlEvidence) UpsertEvidenceRecord(ctx context.Context, sessionID string, rec evidence.Record) error {

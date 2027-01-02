@@ -101,11 +101,10 @@ func (t *CheckObserver) measurePages(ctx context.Context, tc tools.ToolContext, 
 
 func (t *CheckObserver) publish(ctx context.Context, actual progress.VerificationArtifact, check progress.VerificationObservation) (commandprogram.CheckObservation, error) {
 	var none commandprogram.CheckObservation
-	applied, err := t.Progress.Apply(ctx, check.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{CurrentArtifact: actual, Observation: &check})
+	observed, err := t.Progress.Observe(ctx, check.Objective.SessionID, progress.Observed{Artifact: actual, Observation: check})
 	if err != nil {
 		return none, err
 	}
-	observed := applied.ObservedCheck
 	raw, err := literaljson.Marshal(struct {
 		CheckID uint64 `json:"check_id"`
 		// SupersededBy is set when the item has another check by now, which

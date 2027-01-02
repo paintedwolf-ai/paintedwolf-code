@@ -12,21 +12,14 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 var declaredReachGuidanceFacts = func() map[string]bool {
 	facts := map[string]bool{
-		"can_sed_read":              true,
-		"can_read_records":          true,
-		"can_recall_history":        true,
-		"can_recall_history_record": true,
-		"can_recall_query":          true,
-		"can_read_history":          true,
-		"can_preview_overlay":       true,
-		"can_promote_overlay":       true,
-		"can_instruct_worker":       true,
-		"can_task":                  true,
+		"can_sed_read":     true,
+		"can_read_bytes":   true,
+		"can_read_records": true,
+		"can_task":         true,
 	}
 	for _, fact := range recordDatabaseFacts {
 		facts[fact.key.Name] = true
@@ -228,38 +221,16 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 	callableField := func(tool, field string) bool {
 		return req.Status(tool) == toolreach.Callable && req.AcceptsField(tool, field)
 	}
-	canRecallHistory := callableField("recall", "history.after_ord") && callableField("recall", "history.through_ord")
 	merged := make(map[string]any, len(occurrence)+len(declaredReachGuidanceFacts))
 	maps.Copy(merged, occurrence)
 	merged["can_sed_read"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sed", "-n", "1,1p", "FILE")
+	merged["can_read_bytes"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "tail", "-c", "+1", "FILE") && req.ProgramInvocation(ctx, "head", "-c", "1")
 	merged["can_read_records"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sqlite3", "-readonly", "FILE", "SELECT 1")
-	merged["can_recall_history"] = canRecallHistory
-	merged["can_recall_history_record"] = canRecallHistory &&
-		callableField("recall", "history.search") &&
-		callableField("recall", "history.message_id") &&
-		callableField("recall", "history.offset") &&
-		explicitEnumAccepted(req, "recall", "history.format", "record")
-	merged["can_recall_query"] = callableField("recall", "query")
-	merged["can_read_history"] = req.ReadsHistory()
 	for _, fact := range recordDatabaseFacts {
 		merged[fact.key.Name] = req.RecordsDatabase(fact.relation)
 	}
-	merged["can_preview_overlay"] = callableField("preview_overlay", "overlay_id")
-	merged["can_promote_overlay"] = callableField("promote_overlay", "overlay_id") &&
-		callableField("promote_overlay", "resolutions.path") &&
-		callableField("promote_overlay", "resolutions.content")
-	merged["can_instruct_worker"] = callableField("instruct_worker", "worker") &&
-		callableField("instruct_worker", "instructions")
-	merged["can_task"] = req.Status("task") == toolreach.Callable
+	merged["can_task"] = req.WritesRecord("workers.insert")
 	return r.engine.RenderGuidance(ctx, name, merged)
-}
-
-func explicitEnumAccepted(req toolreach.Request, tool, field, value string) bool {
-	if req.Status(tool) != toolreach.Callable {
-		return false
-	}
-	schema, ok := req.ToolSchema(tool)
-	return ok && toolschema.SchemaAcceptsEnumValue(schema, field, value)
 }
 
 // RenderWithReader executes guidance/{ref}.md against a validated Reader merged with occurrence data.

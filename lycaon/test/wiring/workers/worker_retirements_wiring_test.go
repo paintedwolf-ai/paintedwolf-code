@@ -11,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,9 +68,6 @@ func TestRetirementsAbsentFromActiveSurfacesAndMapped(t *testing.T) {
 		}
 	}
 
-	assertSchemaOmitsProps(t, h, "task", "max_tool_loops", "child_session_id")
-	assertSchemaOmitsProps(t, h, "pack_board", "finding_id", "findings_after", "review_view", "assignment_id")
-
 	for _, route := range []string{"/v1/delegations", "/v1/delegations/del-1"} {
 		req := httptest.NewRequest(http.MethodGet, route, nil)
 		req.Header.Set("Authorization", "Bearer "+h.APIToken)
@@ -85,20 +85,6 @@ func TestRetirementsAbsentFromActiveSurfacesAndMapped(t *testing.T) {
 	).Scan(&count))
 	if count != 0 {
 		t.Fatalf("delegation table count = %d, want 0", count)
-	}
-}
-
-func assertSchemaOmitsProps(t *testing.T, h *wiring.Harness, toolName string, forbidden ...string) {
-	t.Helper()
-	def, ok := h.ToolRegistry.Definition(toolName)
-	if !ok {
-		t.Fatalf("tool %q missing from registry", toolName)
-	}
-	props, _ := def.Meta.ArgsSchema["properties"].(map[string]any)
-	for _, prop := range forbidden {
-		if _, exists := props[prop]; exists {
-			t.Fatalf("tool %q schema still exposes retired property %q", toolName, prop)
-		}
 	}
 }
 
@@ -120,77 +106,38 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 
 	scripts.Push("implementer",
-		api.ToolCall{ID: "m1", Name: "message_coordinator", Args: map[string]any{
-			"text":        "Scope touches validation too.",
-			"needs_reply": true,
-		}},
+		runsOnRecords("INSERT INTO notes(text, needs_reply) VALUES ('Scope touches validation too.', 1)"),
 		api.ToolCall{ID: "observe-mod", Name: "command", Args: map[string]any{"command": "cat -n mod.go"}},
-		api.ToolCall{ID: "f1", Name: "record_finding", Args: map[string]any{
-			"summary": "Input parser skips empty lines",
-			"ref":     "mod.go",
-		}},
-		api.ToolCall{ID: "q1", Name: "request_decision", Args: map[string]any{
-			"question":      "How should empty input be handled?",
-			"blocker_class": "decision",
-		}},
+		api.ToolCall{ID: "f1", Name: "command", Args: wiring.RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('Input parser skips empty lines', 'mod.go')")},
+		asks("How should empty input be handled?", "decision"),
 		api.ToolCall{ID: "w1", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 1\\n' > mod.go"}},
-		api.ToolCall{ID: "d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}},
+		wiring.Delivery("d1", map[string]any{"leg_status": "complete", "summary": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}),
 	)
 	args := wiring.TaskToolArgs("implementer", "Fix mod.go.", "mod.go")
 	args["name"] = "mod-fixer"
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+	_, err = h.StartWorker(t, call, args)
 	testutil.FailErr(t, "start mod-fixer", err)
 	testutil.FailErr(t, "drain to open question", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	_, _, err = h.Sessions.Manager.Coordinator.Assembly.WorkerRoster(ctx, sess.ID)
-	testutil.FailErr(t, "render roster before answer", err)
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "answer_decision", map[string]any{
-		"worker": "mod-fixer",
-		"answer": "Return nil slice on empty input without error.",
-	}, call)
-	testutil.FailErr(t, "free-text answer_decision", err)
+	scripts.Push("coordinator", runsOnRecords("INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Return nil slice on empty input without error.' FROM decision_requests WHERE state = 'waiting';"))
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Go on")
+	testutil.FailErr(t, "answer the worker", err)
 	testutil.FailErr(t, "drain round 1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	verifyFindingsAndHistoryReplacements(t, h, ctx, call)
+	verifyFindingsAndHistoryReplacements(t, h, scripts, sess.ID)
 	verifyOverlayHandlesAndWithdraw(t, h, ctx, sess, dir, call, actor, scripts)
 }
 
-func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx context.Context, call tools.ToolContext) {
+func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session string) {
 	t.Helper()
-	call.Identity.ToolCallID = uuid.NewString()
-	pagedRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"findings_after": float64(0)}, call)
-	testutil.FailErr(t, "read_findings page", err)
-	if !strings.Contains(pagedRaw, "Input parser skips empty lines") {
-		t.Fatalf("read_findings page missing finding summary: %s", pagedRaw)
+	found := coordinatorReads(t, h, scripts, session, `sqlite3 "$db/records.db" "SELECT summary, ref FROM shared_findings"`)
+	if !strings.Contains(found.Stdout, "Input parser skips empty lines|mod.go") {
+		t.Fatalf("shared_findings lacks the worker's finding: %+v", found)
 	}
-	call.Identity.ToolCallID = uuid.NewString()
-	byIDRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"finding_id": float64(1)}, call)
-	testutil.FailErr(t, "read_findings by id", err)
-	if !strings.Contains(byIDRaw, "mod.go") {
-		t.Fatalf("read_findings by id missing ref: %s", byIDRaw)
-	}
-
-	call.Identity.ToolCallID = uuid.NewString()
-	histRaw, err := h.ToolRegistry.Run(ctx, "worker_history", map[string]any{"worker": "mod-fixer"}, call)
-	testutil.FailErr(t, "worker_history", err)
-	if !strings.Contains(histRaw, "Scope touches validation too.") {
-		t.Fatalf("worker_history missing worker message: %s", histRaw)
-	}
-
-	for _, level := range []string{"compact", "forensic"} {
-		call.Identity.ToolCallID = uuid.NewString()
-		boardRaw, bErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": level}, call)
-		testutil.FailErr(t, "pack_board "+level, bErr)
-		var view api.BoardView
-		testutil.FailErr(t, "decode board "+level, json.Unmarshal([]byte(boardRaw), &view))
-		if len(view.Workers) != 1 || view.Workers[0].Name != "mod-fixer" {
-			t.Fatalf("board(%s) workers = %+v, want single mod-fixer row", level, view.Workers)
-		}
-		if level == "forensic" && (view.ForensicWorkers == nil || len(view.ForensicWorkers.Tasks) == 0) {
-			t.Fatalf("forensic pack_board omitted worker tasks: %+v", view.ForensicWorkers)
-		}
+	notes := coordinatorReads(t, h, scripts, session, `sqlite3 "$db/records.db" "SELECT text FROM notes"`)
+	if !strings.Contains(notes.Stdout, "Scope touches validation too.") {
+		t.Fatalf("notes lack the worker message: %+v", notes)
 	}
 }
 
@@ -212,21 +159,21 @@ func verifyOverlayHandlesAndWithdraw(
 	r1 := rounds[0].ResultID
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "preview_overlay", map[string]any{"overlay_id": r1}, call)
-	testutil.FailErr(t, "preview_overlay R1", err)
+	_, err = worker.PreviewResult(ctx, h.Workers.Merge, h.Workers.Ops, sess.ID, r1)
+	testutil.FailErr(t, "look at R1", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "shelve_overlay", map[string]any{"overlay_id": r1, "reason": "Hold while checking round 2"}, call)
-	testutil.FailErr(t, "shelve_overlay R1", err)
+	_, err = h.Decide(t, call, recordrelations.Shelvings, map[string]any{"overlay_id": r1, "reason": "Hold while checking round 2"})
+	testutil.FailErr(t, "shelve R1", err)
 
 	scripts.Push("implementer",
 		api.ToolCall{ID: "w2", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 999\\n' > mod.go"}},
-		api.ToolCall{ID: "d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 2 experiment.", "objectives_met": []any{"Tried V=999"}}},
+		wiring.Delivery("d2", map[string]any{"leg_status": "complete", "summary": "Round 2 experiment.", "objectives_met": []any{"Tried V=999"}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": "mod-fixer", "instructions": "Try V=999."}, call)
-	testutil.FailErr(t, "instruct_worker R2", err)
+	_, err = h.InstructWorker(t, call, map[string]any{"worker_id": "mod-fixer", "text": "Try V=999."})
+	testutil.FailErr(t, "instruct for R2", err)
 	testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	rounds, err = h.Workers.Records.Rounds(ctx, actor, ws[0].ID)
@@ -235,21 +182,19 @@ func verifyOverlayHandlesAndWithdraw(
 
 	// Rejecting R2 drops only R2 and restores R1's checkpoint for promotion.
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "reject_overlay", map[string]any{"overlay_id": r2, "reason": "Drop experiment"}, call)
-	testutil.FailErr(t, "reject_overlay R2", err)
+	_, err = h.Decide(t, call, recordrelations.Rejections, map[string]any{"overlay_id": r2, "reason": "Drop experiment"})
+	testutil.FailErr(t, "reject R2", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": r1}, call)
-	testutil.FailErr(t, "promote_overlay R1", err)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": r1})
+	testutil.FailErr(t, "land R1", err)
 	landed, err := os.ReadFile(filepath.Join(dir, "mod.go"))
 	testutil.FailErr(t, "read landed mod.go", err)
 	if !strings.Contains(string(landed), "V = 1") {
 		t.Fatalf("landed mod.go = %q, want R1 content V = 1", string(landed))
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] mod-fixer landed\n")
 
 	run, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
 	testutil.FailErr(t, "read session workflow run", err)
@@ -315,12 +260,6 @@ func TestRetirementsHistoricalTranscriptReadback(t *testing.T) {
 	evRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "delegate_dispatch", map[string]any{"leg_id": "leg-1"}, evidence.ToolOutput{Body: `{"job_id":"job-hist-1"}`})
 	if evRec.Kind != "" {
 		t.Fatalf("retired non-observation tool unexpectedly minted evidence kind %q", evRec.Kind)
-	}
-	for _, repl := range []string{"instruct_worker", "shelve_overlay"} {
-		replRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, repl, map[string]any{}, evidence.ToolOutput{Body: `{"status":"ok"}`})
-		if replRec.Kind == "" || replRec.Fidelity != evidence.FidelityStructured {
-			t.Fatalf("replacement tool %q failed to build structured evidence record: %+v", repl, replRec)
-		}
 	}
 	_, err = h.Store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger with retired tool history", err)

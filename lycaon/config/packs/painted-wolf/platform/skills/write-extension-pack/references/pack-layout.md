@@ -1,7 +1,5 @@
 # Extension pack layout
 
-Maintained source of truth: `docs/extend.md`. This file is a compact author recipe, not a private API.
-
 ## Manifest
 
 ```yaml
@@ -79,14 +77,14 @@ Do not infer collision mode from task prose — ask the user{% if worker_leg %} 
 ## Author loop commands
 
 ```bash
-./task extensions -- install path:<pack-dir> [--project DIR|--device]
-./task extensions -- reload <pack-id>
-./task extensions:validate [--project DIR] [--json]
-./task extensions -- apply-profile <pack-id> <profile-name> …
-./task extensions -- disable|enable <pack-id|unit-id> …
-./task extensions -- own <unit-id> <pack-id> …
+pw extensions install path:<pack-dir> [--project DIR|--device]
+pw extensions reload <pack-id>
+pw extensions validate [--project DIR|--device] [--json]
+pw extensions apply-profile <pack-id> <profile-name>
+pw extensions disable|enable <pack-id|unit-id> …
+pw extensions own <unit-id> <pack-id>
 ```
 
-Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits, run `./task extensions -- reload <pack-id>`, or ask the user{% if worker_leg %} through your coordinator{% endif %} to choose **Reload from disk** in Settings → Extensions. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
+Linked-folder (`kind: path`) installs do not copy bodies into the cache. After edits, run `pw extensions reload <pack-id>`, or ask the user{% if worker_leg %} through your coordinator{% endif %} to choose **Reload from disk** in Settings → Extensions. Inspect effective units and diagnostics before declaring the contribution active. Open sessions may need a new turn after reload.
 
 Optional read-only verify verbs in the shipped app: `pw rules test` and `pw prompts render`.

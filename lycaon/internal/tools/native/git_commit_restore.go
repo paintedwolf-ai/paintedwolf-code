@@ -5,12 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -44,9 +48,11 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 		gitPaths = append(gitPaths, gitPath)
 	}
 	opts.Paths = gitPaths
-	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool}
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: tool, root: gitRoot, stagedHere: m.stagedHere(tctx, gitRoot)}
 	var saved []string
-	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
+	recordFiles := func(files []git.RestoreFile) {
+		saved = saved[:0]
+		written = 0
 		for _, file := range files {
 			if !file.IndexOnly {
 				saved = append(saved, file.Path)
@@ -55,19 +61,23 @@ func (m GitMutations) restore(ctx context.Context, tctx tools.ToolContext, tool 
 				}
 			}
 		}
+	}
+	opts.Approved = review.approved
+	opts.BeforeWorktree = m.BeforeWorktree
+	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
+		recordFiles(files)
 		return review.review(ctx, files)
 	}
-	if m.BeforeWorktree != nil {
-		if err := m.BeforeWorktree(ctx); err != nil {
-			return result, 0, err
-		}
+	opts.ReviewSaved = func(ctx context.Context, files []git.RestoreFile) error {
+		recordFiles(files)
+		return review.checkDiscarded(ctx, files)
 	}
 	ctx, err = tools.GitHistoryContext(ctx, tctx, gitRoot)
 	if err != nil {
 		return result, 0, err
 	}
 	result, err = m.Git.Restore(ctx, gitRoot, opts)
-	review.keepReservations(result)
+	review.settle(ctx, result)
 	if err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {
@@ -181,9 +191,47 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 			return "", git.CommitStaging{}, err
 		}
 	}
-	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
+	ctx, fromIndex, err := readForCommit(ctx, tc, cwd, staged)
+	if err != nil {
+		return "", git.CommitStaging{}, err
+	}
+	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, FromIndex: fromIndex, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	return hash, staging, err
+}
+
+// GitEntryAbs is where a path of Git's index lies, in the repository at root.
+func GitEntryAbs(root, rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+
+// readForCommit asks about the files under a rule whose content the commit takes
+// from disk, and returns the context in which Git may read them. Where the index
+// holds the same content already, the commit takes that and nobody is asked. Git
+// records only the target of a link.
+func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths []string) (reading context.Context, fromIndex []string, err error) {
+	closed := pathrule.Close(tc.Files.PathRules)
+	if tc.Files.FileReadReview == nil || closed == nil {
+		return ctx, nil, nil
+	}
+	ruled := slices.DeleteFunc(slices.Clone(paths), func(rel string) bool {
+		place := GitEntryAbs(root, rel)
+		info, err := os.Lstat(place)
+		_, held := closed.At(place, pathrule.Read)
+		return err != nil || !info.Mode().IsRegular() || !held
+	})
+	if fromIndex, err = git.StagedAsOnDisk(ctx, root, ruled); err != nil {
+		return ctx, nil, err
+	}
+	var reads []string
+	for _, rel := range ruled {
+		if !slices.Contains(fromIndex, rel) {
+			reads = append(reads, GitEntryAbs(root, rel))
+		}
+	}
+	if err := tc.ReviewFileReads(ctx, reads...); err != nil {
+		return ctx, nil, err
+	}
+	reading, err = gitexec.Approved(ctx, reads, nil)
+	return reading, fromIndex, err
 }
 
 func assertGitCommitPath(
@@ -201,9 +249,11 @@ func assertGitCommitPath(
 	resolved, err := projectpaths.ResolveReviewEntry(ctx, boundary, tctx, relPath)
 	if err == nil {
 		// The folder of a link was resolved; following the link itself would
-		// judge the place it leads to, which Git does not record.
+		// judge the place it leads to, which Git does not record. An entry
+		// whose folder has become a file is in the index alone.
 		assert := assertResolvedProfileWriteScope
-		if info, statErr := os.Lstat(resolved.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, statErr := os.Lstat(resolved.Abs)
+		if statErr == nil && info.Mode()&os.ModeSymlink != 0 || errors.Is(statErr, syscall.ENOTDIR) {
 			assert = assertResolvedProfileWriteGlobs
 		}
 		err = assert(ctx, boundary, tctx, resolved, relPath, "git_commit")

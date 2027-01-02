@@ -10,7 +10,9 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,9 +20,10 @@ import (
 
 // Runtime binds topology units to worker records and the queue.
 type Runtime struct {
-	Records *workerrecords.Store
-	Queue   worker.WorkerQueue
-	Tasks   worker.WorkerTasks
+	Coordination *workeradmission.Coordination
+	Records      *workerrecords.Store
+	Queue        worker.WorkerQueue
+	Tasks        worker.WorkerTasks
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch
@@ -356,7 +359,7 @@ func (r *Runtime) UpdateUnit(ctx context.Context, operationID, batchID string, u
 		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + operationID}
 		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
 			if errors.Is(err, workerrecords.ErrWorkerClosed) {
-				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w", unit.ID, batchID, orchestration.ErrTopologyUnitNotFound, err)
+				return fmt.Errorf("topology unit %q closed in batch %q: %w: %w: %w", unit.ID, batchID, orchestration.ErrTopologyChangeRefused, orchestration.ErrTopologyUnitNotFound, err)
 			}
 			var refusal workerrecords.RefusalError
 			if errors.As(err, &refusal) {

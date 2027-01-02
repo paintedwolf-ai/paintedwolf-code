@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -53,7 +54,8 @@ func recordedViewForBranch(coord *recovery.Coordinator, stateRoot, jobID, root s
 		}
 		return recovery.RecordedView{}, false, nil
 	}
-	if !id.Mounted {
+	// Either record of a mount is enough: a folder that was one holds nothing without it.
+	if !id.Mounted && meta.folderState() != folderMounted {
 		return recovery.RecordedView{}, false, nil
 	}
 	if id.WorkerID != jobID || id.ViewID != viewID || id.RuntimeViewDir == "" || meta.AdapterID != "" && id.AdapterID != meta.AdapterID {
@@ -406,10 +408,38 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 	return nil
 }
 
-// RebuildRecoveredBranch reconstructs a branch from its worker's last published checkpoint on
-// whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
-// the caller's other rebuild source still gets its turn.
+// RebuildRecoveredBranch brings a branch back on whichever adapter selection now chooses: from its
+// working storage while a mount can reopen it, otherwise from its worker's last published
+// checkpoint. It reports false when neither could apply, so the caller's other rebuild source still
+// gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
+	release, present, err := m.holdRebuild(ctx, root)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if present {
+		return true, nil
+	}
+	return m.rebuildRecoveredBranch(ctx, root)
+}
+
+// holdRebuild lets one caller at a time rebuild a branch, from reading its records until its new view
+// is in use. It reports a tree that somebody else rebuilt while this caller waited.
+func (m *Manager) holdRebuild(ctx context.Context, root string) (func(), bool, error) {
+	release, err := m.rebuilds.Acquire(ctx, filepath.Clean(root))
+	if err != nil {
+		return nil, false, err
+	}
+	present, err := BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, false, err
+	}
+	return release, present, nil
+}
+
+func (m *Manager) rebuildRecoveredBranch(ctx context.Context, root string) (bool, error) {
 	jobID := BranchName(root)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
@@ -418,7 +448,8 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 	if err != nil {
 		return false, err
 	}
-	if journal.LastPublishedCheckpointID == "" {
+	onlyWorkingStorage := journal.LastPublishedCheckpointID == ""
+	if onlyWorkingStorage && !coord.ResumesWorkingStorage(journal) {
 		return false, nil
 	}
 	project, err := openBranchProject(m.placement.stateRoot, root, false)
@@ -445,6 +476,9 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		if err != nil {
 			return false, err
 		}
+		if onlyWorkingStorage && choice.Facts.PreparationKind != adapter.PreparationMounted {
+			return false, nil
+		}
 		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
 		runtimeDir := workerRuntimeDir(m.placement.branchRoot, root)
 		req := adapter.PrepareRequest{
@@ -465,6 +499,10 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root string) (bool
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
 			continue
+		}
+		if errors.Is(err, recovery.ErrNoValidCheckpoint) {
+			slog.WarnContext(ctx, "worker branch not rebuilt from its checkpoint", "job_id", jobID, "checkpoint_id", journal.LastPublishedCheckpointID, "err", err)
+			return false, nil
 		}
 		if err != nil {
 			return false, err

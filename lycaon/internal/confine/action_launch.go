@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -31,9 +32,72 @@ func cloneEgressCommand(command EgressCommand) EgressCommand {
 
 func (l *ActionLease) captureLaunch(c *Confinement) {
 	l.launch.boundary = c
-	if c == nil {
-		return
+	if c != nil {
+		l.launch.snapshot = c.frozen()
 	}
+}
+
+// InCopy returns the admitted boundary for processes that work in folder, a copy
+// of the person's files that the host made in this action's own workspace, and a
+// check that both are still what was admitted. The path rules hold for the files
+// in their own place, so a rule that names an entry anywhere does not hold for
+// the copy. Nothing else differs.
+func (l *ActionLease) InCopy(folder string) (*Confinement, func() error, error) {
+	boundary, err := l.admitted()
+	if err != nil {
+		return nil, nil, err
+	}
+	workspace := boundary.Workspaces.Action.Path()
+	if workspace == "" || filepath.Dir(folder) != filepath.Clean(workspace) {
+		return nil, nil, fmt.Errorf("a copy lies in its action's own workspace")
+	}
+	made, err := fspath.EntryIdentity(folder)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, rule := range boundary.PathRules {
+		boundary.PathRules[i] = rule.LeaveCopy(fspath.CanonicalPath(folder))
+	}
+	admitted := boundary.frozen()
+	return boundary, func() error {
+		if now, err := fspath.EntryIdentity(folder); err != nil || now != made || l.closed.Load() || !reflect.DeepEqual(admitted, boundary) {
+			return fmt.Errorf("launch action or its copy changed")
+		}
+		return nil
+	}, nil
+}
+
+// Approved returns the admitted boundary for a process that reads and changes the
+// places that a person's answer allowed, and a check that it is still what was
+// admitted. A rule that asks is open at exactly these places, without what lies
+// below them. A rule that denies, and everything else, stays as it is.
+func (l *ActionLease) Approved(reads, writes []string) (*Confinement, func() error, error) {
+	boundary, err := l.admitted()
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, rule := range boundary.PathRules {
+		boundary.PathRules[i] = rule.OpenEntries(reads, writes)
+	}
+	admitted := boundary.frozen()
+	return boundary, func() error {
+		if l.closed.Load() || !reflect.DeepEqual(admitted, boundary) {
+			return fmt.Errorf("launch action changed")
+		}
+		return nil
+	}, nil
+}
+
+// admitted is a copy of the boundary that the action was admitted with.
+func (l *ActionLease) admitted() (*Confinement, error) {
+	if l == nil || l.closed.Load() || l.launch.snapshot == nil || !reflect.DeepEqual(l.launch.snapshot, l.launch.boundary) {
+		return nil, fmt.Errorf("launch action is not live")
+	}
+	return l.launch.snapshot.frozen(), nil
+}
+
+// frozen is a copy that later changes to c do not reach.
+func (c *Confinement) frozen() *Confinement {
 	frozen := *c
 	frozen.Roots = slices.Clone(c.Roots)
 	frozen.GrantedWriteRoots = slices.Clone(c.GrantedWriteRoots)
@@ -62,7 +126,7 @@ func (l *ActionLease) captureLaunch(c *Confinement) {
 	frozen.DirectIPPermits = slices.Clone(c.DirectIPPermits)
 	frozen.LocalListenPorts = slices.Clone(c.LocalListenPorts)
 	frozen.LoopbackConnectPorts = slices.Clone(c.LoopbackConnectPorts)
-	l.launch.snapshot = &frozen
+	return &frozen
 }
 
 // ValidateLaunch rechecks the actual admitted action without consuming permits

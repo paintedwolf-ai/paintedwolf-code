@@ -424,8 +424,8 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	planned := make(map[layeredfs.QualifiedPath]checkpoint.Content, len(cpPreview.PlannedChanges))
 	for _, ch := range cpPreview.PlannedChanges {
 		if ch.Action == checkpoint.ActionWriteRegular || ch.Action == checkpoint.ActionReplaceDirWithRegular {
-			content := checkpoint.Content{Body: ch.MergedBytes, SHA256: ch.MergedSHA256}
-			if ch.MergedBytes == nil {
+			content := checkpoint.Content{Body: ch.MergedBytes, SHA256: ch.MergedSHA256, Large: ch.Source != nil, Source: ch.Source}
+			if ch.MergedBytes == nil && ch.Source == nil {
 				var err error
 				if content, err = store.Content(ch.MergedSHA256, promoteConflictMaxFileBytes); err != nil {
 					return PromoteAssessment{}, err

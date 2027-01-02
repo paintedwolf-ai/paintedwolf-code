@@ -58,6 +58,9 @@ func (m *Service) projectSnapshotMode(ctx context.Context, sess *api.Session, re
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
+	if sc, ok := m.Compactor.(*compaction.SimpleCompactor); ok && refresh && !preview && m.viewRepair(sc.WithConfig(cfg)).run(ctx, sess) {
+		m.Schedule(ctx, sess)
+	}
 	bounds := canonicalTailBounds(cfg)
 	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
 	if err != nil {

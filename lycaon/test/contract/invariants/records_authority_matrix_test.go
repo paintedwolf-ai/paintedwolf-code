@@ -3,8 +3,6 @@ package invariants_test
 import (
 	"context"
 	"errors"
-	"maps"
-	"path"
 	"slices"
 	"testing"
 
@@ -283,6 +281,7 @@ func independentWriteOracle(
 	tc topologyCase,
 	form recordrelations.WriteFormKind,
 	cols []string,
+	values map[string]any,
 	wctx recordrelations.WriteContext,
 	mode recordrelations.WriteMode,
 ) (bool, recordrelations.WriteRefusalReason, *recordrelations.WriteOperation) {
@@ -307,6 +306,11 @@ func independentWriteOracle(
 	var matchedOp *recordrelations.WriteOperation
 	for i := range rel.Write.Operations {
 		op := &rel.Write.Operations[i]
+		if d := op.Discriminator; d != nil {
+			if named, ok := values[d.Column].(string); ok && !slices.Contains(d.Values, named) {
+				continue
+			}
+		}
 		for _, f := range op.Forms {
 			if f.Kind != form {
 				continue
@@ -477,22 +481,8 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 				readSet[k] = true
 			}
 		}
-		// What the profile offers as tools decides, read from its lists.
-		has := func(list []string, tool string) bool {
-			return slices.ContainsFunc(list, func(pattern string) bool {
-				ok, err := path.Match(pattern, tool)
-				contractcheck.FailErr(t, "tool pattern "+pattern, err)
-				return ok
-			})
-		}
-		offered := slices.Collect(maps.Keys(prof.Tools))
 		granted := func(op recordrelations.WriteOperation) bool {
-			if slices.Contains(prof.DenyRecordWriteOperations, op.ID) {
-				return false
-			}
-			return slices.Contains(prof.RecordWriteOperations, op.ID) || slices.ContainsFunc(op.ReleasedTools, func(tool string) bool {
-				return has(offered, tool) && !has(prof.DenyTools, tool)
-			})
+			return slices.Contains(prof.RecordWriteOperations, op.ID) && !slices.Contains(prof.DenyRecordWriteOperations, op.ID)
 		}
 
 		for _, tc := range topologies {
@@ -543,11 +533,12 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 						for _, wctx := range writeContexts {
 							for _, mode := range writeModes {
 								cells++
-								wantOK, wantReason, wantOp := independentWriteOracle(readSet, granted, rel, tc, form, cols, wctx, mode)
+								values := namedOperation(rel, form, cols)
+								wantOK, wantReason, wantOp := independentWriteOracle(readSet, granted, rel, tc, form, cols, values, wctx, mode)
 								got := reach.AuthorizeWrite(rel, recordrelations.WriteAttempt{
 									Form:      form,
 									Columns:   cols,
-									Values:    namedOperation(rel, form, cols),
+									Values:    values,
 									TargetRow: tc.targetRow,
 									Context:   wctx,
 									Mode:      mode,

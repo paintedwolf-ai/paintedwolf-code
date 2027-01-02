@@ -1,11 +1,17 @@
 package promptrender
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"modernc.org/sqlite"
+	"modernc.org/sqlite/vtab"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -16,7 +22,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
-	_ "modernc.org/sqlite"
 )
 
 // The full sweep owns every state. This test isolates the distinct recipient
@@ -72,7 +77,6 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 	if err := runDatabaseOAR(ctx, stock, h, append(transitions, boundaries...), &summary); err != nil {
 		contractcheck.FailErr(t, "runDatabaseOAR failed", err)
 	}
-	contractcheck.FailErr(t, "runPlanOAR failed", runPlanOAR(ctx, stock, h, append(transitions, boundaries...), &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}
@@ -104,12 +108,10 @@ func TestRecommendedDatabaseQueriesAgainstSchema(t *testing.T) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", ":memory:")
-	contractcheck.FailErr(t, "open reference database", err)
+	db := sql.OpenDB(referenceConnector{&sqlite.Driver{}})
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	_, err = db.ExecContext(ctx, schema.Reference())
-	contractcheck.FailErr(t, "apply reference schema", err)
+	contractcheck.FailErr(t, "apply reference schema", applyReferenceSchema(ctx, db))
 	_, err = db.ExecContext(ctx, `INSERT INTO scan_passes(pass_id, started_at, required_roots, state, complete) VALUES
 		('a', '2026-01-01', '[]', 'settled', 1),
 		('c', '2026-01-02', '[]', 'running', 0),
@@ -137,6 +139,64 @@ func TestRecommendedDatabaseQueriesAgainstSchema(t *testing.T) {
 		}
 	}
 	t.Logf("executed %d distinct recommended queries", len(results))
+}
+
+// referenceConnector opens the reference database through a driver of its own,
+// so that the modules of this test reach no other connection.
+type referenceConnector struct{ driver *sqlite.Driver }
+
+func (c referenceConnector) Connect(context.Context) (driver.Conn, error) {
+	return c.driver.Open(":memory:")
+}
+func (c referenceConnector) Driver() driver.Driver { return c.driver }
+
+// argumentRelation is an empty relation that takes arguments. An ordinary table
+// has the same columns, but SQLite calls only a virtual table with arguments.
+type argumentRelation struct{ declaration string }
+
+func (r argumentRelation) Create(c vtab.Context, _ []string) (vtab.Table, error) {
+	return r, c.Declare(r.declaration)
+}
+
+func (r argumentRelation) Connect(c vtab.Context, args []string) (vtab.Table, error) {
+	return r.Create(c, args)
+}
+func (argumentRelation) BestIndex(*vtab.IndexInfo) error        { return nil }
+func (r argumentRelation) Open() (vtab.Cursor, error)           { return r, nil }
+func (argumentRelation) Disconnect() error                      { return nil }
+func (argumentRelation) Destroy() error                         { return nil }
+func (argumentRelation) Filter(int, string, []vtab.Value) error { return nil }
+func (argumentRelation) Next() error                            { return nil }
+func (argumentRelation) Eof() bool                              { return true }
+func (argumentRelation) Column(int) (vtab.Value, error)         { return nil, nil }
+func (argumentRelation) Rowid() (int64, error)                  { return 0, nil }
+func (argumentRelation) Close() error                           { return nil }
+
+// applyReferenceSchema creates the reference tables, each one that declares
+// arguments as a relation that can be called with them.
+func applyReferenceSchema(ctx context.Context, db *sql.DB) error {
+	objects, err := schema.Objects()
+	if err != nil {
+		return err
+	}
+	objects = slices.DeleteFunc(objects, func(o schema.Object) bool {
+		return !slices.ContainsFunc(o.Columns, func(c schema.Column) bool { return c.Hidden })
+	})
+	// A module reaches only connections opened after it.
+	for _, object := range objects {
+		if err := vtab.RegisterModule(db, "arguments_"+object.Name, argumentRelation{object.SQL}); err != nil {
+			return err
+		}
+	}
+	if _, err := db.ExecContext(ctx, schema.Reference()); err != nil {
+		return err
+	}
+	for _, object := range objects {
+		if _, err := db.ExecContext(ctx, "DROP TABLE "+object.Name+"; CREATE VIRTUAL TABLE "+object.Name+" USING arguments_"+object.Name); err != nil {
+			return fmt.Errorf("%s: %w", object.Name, err)
+		}
+	}
+	return nil
 }
 
 func runRecommendedQuery(t *testing.T, db *sql.DB, source, query string) [][]any {

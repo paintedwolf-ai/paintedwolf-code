@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +23,12 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -192,48 +193,12 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 						t.Fatal("immediate-wait match was not inserted")
 					}
 
-					loop := loopwake.NewLoopEngine()
-					t.Cleanup(func() { loop.ForgetSession(context.Background(), sessID) })
-					toolReg := tools.NewDefaultRegistry()
-					testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(toolReg, loop.Subscriptions, loopwake.WaitToolDeps{
-						Store:   &awaitstore.Store{DB: ws.Database()},
-						Watches: ws,
-						ProfileConditions: map[string]map[string]bool{
-							"implement": {"watch_match": true},
-						},
-						RuntimeContext: t.Context(),
-						WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
-					}))
-					invoker, _ := toolReg.Definition("wait")
-					outCap := &tools.ToolInvocationOut{}
-					rawWait, err := invoker.Handler(t.Context(), map[string]any{
-						"conditions": []any{map[string]any{"kind": "watch_match", "handles": []any{reg2.Handle}}},
-					}, tools.ToolContext{
-						Identity: tools.InvocationIdentity{
-							SessionID: sessID, ProjectID: testdbseed.DefaultProjectID,
-							ToolCallID: "wait-imm-1", Agent: "implement",
-						},
-						Effects: tools.InvocationEffects{Out: outCap},
-					})
-					testutil.FailErr(t, "invoke immediate wait", err)
-					if len(outCap.SourceDeliveries) != 1 {
-						t.Fatalf("expected 1 SourceDeliveryTag on immediate wait, got %+v", outCap.SourceDeliveries)
+					selected, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{Owner: owner, Handles: []string{reg2.Handle}})
+					testutil.FailErr(t, "take the match", err)
+					if len(selected.Matches) != 1 || selected.Matches[0].ReceiptHandle == "" || !slices.Equal(selected.Winner.ReceiptHandles, []string{selected.Matches[0].ReceiptHandle}) {
+						t.Fatalf("taken match %+v of %+v", selected.Matches, selected.Winner)
 					}
-					waitHandle := outCap.SourceDeliveries[0].Handle
-					if !strings.HasPrefix(rawWait, "["+waitHandle+"]\n") {
-						t.Fatalf("immediate wait output did not lead with [%s]:\n%s", waitHandle, rawWait)
-					}
-					jsonPayload := strings.TrimPrefix(rawWait, "["+waitHandle+"]\n")
-					var waitRes loopwake.WaitToolResult
-					testutil.FailErr(t, "unmarshal wait result", json.Unmarshal([]byte(jsonPayload), &waitRes))
-					var report struct {
-						Matches []watch.RecordedMatch `json:"matches"`
-					}
-					testutil.FailErr(t, "unmarshal wait winner report", json.Unmarshal([]byte(waitRes.Conditions[0].Report), &report))
-					if len(report.Matches) != 1 || report.Matches[0].ReceiptHandle != waitHandle {
-						t.Fatalf("unexpected wait report matches: %+v", report.Matches)
-					}
-					verifyLedgerWatchMatch(t, repos, sessID, waitHandle, report.Matches[0])
+					verifyLedgerWatchMatch(t, repos, sessID, selected.Matches[0].ReceiptHandle, selected.Matches[0])
 
 				case watch.DestinationLease:
 					verifyParkedWatchReceipt(t, ws, repos, owner, reg, clock.Now().Add(time.Minute), matchInput)
@@ -256,7 +221,7 @@ func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 		wokeCalled = true
 		wokeWinner = winner
 	})
-	parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+	parkRes, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{reg.Handle},
 		AllowPark: true,
@@ -278,11 +243,25 @@ func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 	if !inserted || !wokeCalled {
 		t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
 	}
-	handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
-	if len(handles) != 1 {
+	// A resumed wait rebuilds citations after checking the durable report.
+	raw, err := json.Marshal(wokeWinner)
+	testutil.FailErr(t, "store winner", err)
+	var restored awaitstore.Condition
+	testutil.FailErr(t, "restore winner", json.Unmarshal(raw, &restored))
+	for _, damaged := range []string{"{", "{}", "null"} {
+		broken := restored
+		broken.Report = damaged
+		if _, err := ws.PresentWait(t.Context(), owner.SessionID, "", broken); err == nil {
+			t.Errorf("presented unreadable watch report %q without its receipts", damaged)
+		}
+	}
+	presented, err := ws.PresentWait(t.Context(), owner.SessionID, "", restored)
+	testutil.FailErr(t, "present resumed wait", err)
+	handles := presented.ReceiptHandles
+	if len(handles) != 1 || len(wokeWinner.ReceiptHandles) != 1 || handles[0] != wokeWinner.ReceiptHandles[0] {
 		t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
 	}
-	wakeText := loopwake.WaitEndedText(wokeWinner)
+	wakeText := loopwake.WaitEndedText(presented)
 	if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
 		t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
 	}
@@ -434,7 +413,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				if hasReserved {
 					continue
 				}
-				sel, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+				sel, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 					Owner:     owner,
 					Handles:   []string{reg.Handle},
 					AllowPark: false,
@@ -519,56 +498,35 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 
 	delivered := batch.Matches[0]
 	svc := recall.NewService(ws.Database().(db.ReadHandle), dataDir)
-	res, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:" + delivered.ReceiptHandle,
-		Caller: recall.Caller{
-			SessionID: sessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall watch_match handle", err)
-	if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
-		t.Fatalf("recall did not resolve %s: resolution=%s hits=%+v", delivered.ReceiptHandle, res.Resolution, res.Hits)
+	read := func(session, handle string) []string {
+		t.Helper()
+		readers := &recordrelations.Readers{}
+		svc.BindRelations(readers, recall.RelationCaller{ProjectID: testdbseed.DefaultProjectID, Topology: recordrelations.Topology{SessionID: session, RootSessionID: session}})
+		rows, _, err := readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": handle}})
+		testutil.FailErr(t, "read "+handle, err)
+		lines := []string{}
+		for _, row := range rows {
+			lines = append(lines, row.Text)
+		}
+		return lines
 	}
-	wantBody := []string{watch.FormatDeliveredMatch(delivered)}
-	if res.Hits[0].Handle != delivered.ReceiptHandle || !reflect.DeepEqual(res.Hits[0].Body, wantBody) {
-		t.Fatalf("recall hit mismatch: handle=%q body=%v, want handle=%q body=%v",
-			res.Hits[0].Handle, res.Hits[0].Body, delivered.ReceiptHandle, wantBody)
+	if got, want := read(sessID, delivered.ReceiptHandle), strings.Split(watch.FormatDeliveredMatch(delivered), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("%s reads %q, want %q", delivered.ReceiptHandle, got, want)
 	}
-
-	// Out-of-scope session in the same project cannot recall another session's watch_match.
+	// Another session of the project does not read it.
 	otherSessID := "sess-recall-other"
 	testdbseed.InsertSession(t, ws.Database(), otherSessID, testdbseed.DefaultProjectID)
-	otherRes, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:" + delivered.ReceiptHandle,
-		Caller: recall.Caller{
-			SessionID: otherSessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall out-of-scope watch_match handle", err)
-	if otherRes.Resolution == recall.ResolutionMatched || len(otherRes.Hits) != 0 {
-		t.Fatalf("out-of-scope session recalled %s: resolution=%s hits=%+v", delivered.ReceiptHandle, otherRes.Resolution, otherRes.Hits)
+	if got := read(otherSessID, delivered.ReceiptHandle); len(got) != 0 {
+		t.Fatalf("another session reads %q", got)
 	}
 
-	// Tool-produced evidence kinds are not served through the non-tool ledger fallback.
-	testutil.FailErr(t, "seed unindexed tool record", repos.Evidence.UpsertEvidenceRecord(t.Context(), sessID, evidence.Record{
+	// A recorded tool result that no message holds is not read back.
+	testutil.FailErr(t, "seed a result without a message", repos.Evidence.UpsertEvidenceRecord(t.Context(), sessID, evidence.Record{
 		Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Fidelity: evidence.FidelityStructured,
 		Path: "a.go", Body: []string{"package main"},
 	}))
-	toolRes, err := svc.Answer(t.Context(), recall.Request{
-		Query: "handle:read#1",
-		Caller: recall.Caller{
-			SessionID: sessID,
-			ProjectID: testdbseed.DefaultProjectID,
-		},
-		Widen: recall.WidenDefault,
-	})
-	testutil.FailErr(t, "recall unindexed tool handle", err)
-	if toolRes.Resolution == recall.ResolutionMatched || len(toolRes.Hits) != 0 {
-		t.Fatalf("non-tool fallback unexpectedly served tool-produced read#1: %+v", toolRes)
+	if got := read(sessID, "read#1"); len(got) != 0 {
+		t.Fatalf("a result without a message reads %q", got)
 	}
 }
 

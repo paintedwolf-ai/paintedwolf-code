@@ -52,11 +52,16 @@ type GitDiffOpts struct {
 // GitRestoreOpts configures which Git tree receives content and from where.
 // With no mode fields, Git's ordinary default is worktree from index.
 type GitRestoreOpts struct {
-	Review   func(context.Context, []RestoreFile) error
-	Paths    []string
-	Source   string
-	Staged   bool
-	Worktree bool
+	Review func(context.Context, []RestoreFile) error
+	// Approved is OperationRequest.Approved.
+	Approved func(ctx context.Context, reads, writes []string) (context.Context, error)
+	// BeforeWorktree and ReviewSaved are as in OperationRequest.
+	BeforeWorktree func(context.Context) error
+	ReviewSaved    func(context.Context, []RestoreFile) error
+	Paths          []string
+	Source         string
+	Staged         bool
+	Worktree       bool
 	// Checkout restores as git checkout does: files the source lacks stay, and
 	// the number of files has no limit.
 	Checkout bool

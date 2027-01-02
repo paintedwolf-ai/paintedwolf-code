@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -185,6 +186,11 @@ type RootSpec struct {
 	// Materialize puts a file the host creates on demand in place before the
 	// guest reads it. It returns nil for every other path.
 	Materialize func(ctx context.Context, relPath string) error
+}
+
+// hostPath is where relPath lies on the host, as guests spell it.
+func (r RootSpec) hostPath(relPath string) string {
+	return filepath.Join(filepath.FromSlash(r.GuestPath), filepath.FromSlash(relPath))
 }
 
 // DocumentSnapshot is the host-captured representation of a workspace entry,

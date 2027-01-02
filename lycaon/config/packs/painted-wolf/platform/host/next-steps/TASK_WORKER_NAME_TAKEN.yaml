@@ -1,11 +1,11 @@
 steps:
   - when: "paintedwolf.worker_takes_instructions"
-    tool: "instruct_worker"
-    args:
-      worker: "{{ paintedwolf.worker }}"
+    record: "instructions"
+    set: {worker_id: "{{ paintedwolf.worker }}", text: "WHAT TO DO"}
     say: "To give that worker this work, send the brief as its instructions with {% if load %}{{ load }}, then {% endif %}{{ call }}."
   - when: "paintedwolf.state == 'asking'"
-    tool: "answer_decision"
-    args:
-      worker: "{{ paintedwolf.worker }}"
-    say: "It takes other work after its question is answered with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+    record: "decision_requests"
+    where: {worker: "{{ paintedwolf.worker }}", state: "waiting"}
+    complete: true
+    say: "It takes other work after its question is answered, with the statement that came with the question. {% if load %}After {{ load }}, {% endif %}{{ call }} shows the question again."
+    otherwise: "It takes other work after its question is answered."

@@ -5,19 +5,20 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.refused_path_rules, paintedwolf.refused_rule_paths, paintedwolf.sandbox_advice_applies, paintedwolf.worker_leg]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.refused_path_rules, paintedwolf.refused_project_rule, paintedwolf.refused_project_rule_file, paintedwolf.refused_project_rule_message, paintedwolf.refused_rule_paths, paintedwolf.sandbox_advice_applies, paintedwolf.worker_leg]
 when: >-
   paintedwolf.confine_applied && size(paintedwolf.refused_rule_paths) > 0 && paintedwolf.sandbox_advice_applies
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
-message: a path rule kept a file closed
+message: a rule kept a file closed
 what: The sandbox kept {{ paintedwolf.refused_rule_paths }} closed.
-cause: The approval settings deny {{ paintedwolf.refused_path_rules }}.
-why: The rule holds for the file itself, for reading and writing, however its path is written.
-fix: 'Continue without these files. If the task needs them, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.'
+cause: >-
+  {% if paintedwolf.refused_path_rules %}The approval settings deny {{ paintedwolf.refused_path_rules }}.{% endif %}{% if paintedwolf.refused_path_rules %}{% if paintedwolf.refused_project_rule %} {% endif %}{% endif %}{% if paintedwolf.refused_project_rule %}The project's own rule `{{ paintedwolf.refused_project_rule }}` in `{{ paintedwolf.refused_project_rule_file }}` forbids changing the project's files{% if paintedwolf.refused_project_rule_message %}: "{{ paintedwolf.refused_project_rule_message }}"{% endif %}.{% endif %}
+why: >-
+  {% if paintedwolf.refused_path_rules %}A denied path is closed for reading and writing, however it is written.{% endif %}{% if paintedwolf.refused_path_rules %}{% if paintedwolf.refused_project_rule %} {% endif %}{% endif %}{% if paintedwolf.refused_project_rule %}The project's files can still be read.{% endif %}
+fix: 'Continue without {% if paintedwolf.refused_path_rules %}these files{% else %}changing these files{% endif %}. If the task needs them, ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to change the rule.'
 instead: Do not retry with another program, spelling, link or copy
 x-paintedwolf-scenarios:
   - id: file_read
@@ -31,3 +32,10 @@ x-paintedwolf-scenarios:
       refused_rule_paths: [/work/project/notes/private.txt, /work/project/notes/plan.txt]
       refused_path_rules: [notes]
       worker_leg: true
+  - id: project_rule
+    vars:
+      tool: command
+      refused_rule_paths: [/work/project/main.go]
+      refused_project_rule: PROJECT_DENY_WRITE
+      refused_project_rule_file: /work/project/.paintedwolf/rules/house.yaml
+      refused_project_rule_message: This project is read-only.

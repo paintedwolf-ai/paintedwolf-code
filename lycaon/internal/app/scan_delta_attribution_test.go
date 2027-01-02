@@ -103,7 +103,7 @@ func runScanDeltaNoticeScenario(
 			Findings:      ledgerOpen,
 		}
 		testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
-		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
+		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingHistory(ctx, &seedJob, scanbase.FindingHistory{Introduced: ledgerOpen}, seedJob.CreatedAt))
 	}
 
 	// Capture base snapshot with content marker "base" and cache its scan findings.
@@ -170,7 +170,7 @@ func runScanDeltaNoticeScenario(
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles: []sandbox.ToolProfile{{
 			ID:    prompts.CoordinatorProfileID,
-			Tools: map[string]bool{"scan_query": true},
+			Tools: map[string]bool{"command": true},
 		}},
 	}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "build prompt reader", err)

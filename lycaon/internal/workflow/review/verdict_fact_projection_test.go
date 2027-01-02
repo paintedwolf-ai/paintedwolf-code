@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func newReviewFactEvaluationPlane(t *testing.T) (*oar.GuardPipeline, toolfeedback.BlockPlane) {
@@ -37,7 +37,7 @@ func newReviewFactEvaluationPlane(t *testing.T) (*oar.GuardPipeline, toolfeedbac
 }
 
 // TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
-// submit_verdict refusal -> OAR evaluation path twice with independently varied
+// verdict refusal -> OAR evaluation path twice with independently varied
 // sibling fields of identical types (string, int, []string) so any field swap
 // fails against expectations derived directly from the controlled inputs.
 func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
@@ -58,7 +58,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_alpha",
 			reason:           "alpha-reason-unique",
-			expectedCall:     "submit_verdict(alpha-call)",
+			expectedCall:     "alpha-call",
 			terminalValue:    "ALPHA_TERMINAL",
 			attempt:          2,
 			iterationCap:     5,
@@ -70,7 +70,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_beta",
 			reason:           "beta-reason-distinct",
-			expectedCall:     "submit_verdict(beta-call)",
+			expectedCall:     "beta-call",
 			terminalValue:    "BETA_TERMINAL",
 			attempt:          7,
 			iterationCap:     9,
@@ -94,11 +94,9 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 				"ungrounded_sample": sc.ungroundedSample,
 				"observed_handles":  sc.observedHandles,
 			}
-			out := &tools.ToolInvocationOut{}
-			_, rawErr := rejectSubmitVerdict(
-				tools.ToolContext{Effects: tools.InvocationEffects{Out: out}},
+			rawErr := refuseVerdict(
+				&api.WorkflowRun{CurrentPhase: "review-phase"},
 				policycode.SubmitVerdictInvalid,
-				"review-phase",
 				details,
 			)
 			reject := toolrejection.AsToolReject(rawErr)
@@ -143,7 +141,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 
 			// Verify end-to-end consumption through the real OAR rule evaluator.
 			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
-			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
+			failure := plane.RejectObservation(ctx, "command", "coordinator", nil, reject)
 			refusal, ok := guidance.RefusalFromError(failure)
 			if !ok {
 				t.Fatalf("expected OAR refusal, got %v", failure)
@@ -158,24 +156,22 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	}
 
 	t.Run("rejects_mismatched_review_detail_type", func(t *testing.T) {
-		_, err := rejectSubmitVerdict(
-			tools.ToolContext{},
+		err := refuseVerdict(
+			&api.WorkflowRun{CurrentPhase: "review-phase"},
 			policycode.SubmitVerdictInvalid,
-			"review-phase",
 			map[string]any{"attempt": "not-an-int"},
 		)
 		if err == nil {
-			t.Fatal("rejectSubmitVerdict accepted string attempt, want error")
+			t.Fatal("refuseVerdict accepted string attempt, want error")
 		}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			t.Fatalf("mismatched detail type must not produce a ToolReject carrier, got %+v (authenticated=%v)", reject, reject.ReviewDetails.Authenticated())
 		}
 
 		// Positive control: the same call with an int attempt produces an authenticated ToolReject.
-		_, okErr := rejectSubmitVerdict(
-			tools.ToolContext{},
+		okErr := refuseVerdict(
+			&api.WorkflowRun{CurrentPhase: "review-phase"},
 			policycode.SubmitVerdictInvalid,
-			"review-phase",
 			map[string]any{"attempt": 2},
 		)
 		reject := toolrejection.AsToolReject(okErr)
@@ -198,7 +194,7 @@ func TestUnauthenticatedReviewDetailsFailClosedEndToEnd(t *testing.T) {
 		ReviewDetails: &reviewdetails.Details{},
 	}
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
-	failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, forged)
+	failure := plane.RejectObservation(ctx, "command", "coordinator", nil, forged)
 	if failure == nil {
 		t.Fatal("RejectObservation with unauthenticated ReviewDetails returned nil, want fail-closed error")
 	}
@@ -210,7 +206,7 @@ func TestUnauthenticatedReviewDetailsFailClosedEndToEnd(t *testing.T) {
 
 	// Direct pipeline observation confirms TraceErrored without publishing forged review facts.
 	gc := oar.NewGuardContext()
-	gc.ObserveToolCall("submit_verdict", nil)
+	gc.ObserveToolCall("command", nil)
 	toolfeedback.ApplyToolRejectObservations(gc, forged)
 	res, err := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 	testutil.FailErr(t, "EvaluateBlock(forged review details)", err)

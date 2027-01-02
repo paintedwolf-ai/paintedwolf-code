@@ -3,6 +3,7 @@ package guidance
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -63,6 +64,9 @@ type MidTurnNoteAudit struct {
 	Attempted bool
 	// CitationsRequired echoes the requirement this audit applied.
 	CitationsRequired bool
+	// UncitedTold reports that the model was already told about uncited text and
+	// has published nothing since.
+	UncitedTold bool
 	// RepairMoot reports directives whose kept answer the calls beside them retired.
 	RepairMoot bool
 	// EvidenceUnreadable reports that the host could not check the text.
@@ -113,7 +117,7 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
 	if !cited && in.CitationsRequired {
-		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), nil)
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(map[string]any{}, in.RecentHandles))
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {
@@ -229,6 +233,20 @@ func IntentWindowHasCitableObservations(history []api.Message) bool {
 	return false
 }
 
+// UncitedTextTold reports that the model already knows, in this intent, that
+// uncited text stays hidden. A published update of its own ends that.
+func UncitedTextTold(history []api.Message) bool {
+	for _, msg := range slices.Backward(intentWindow(history)) {
+		if api.PolicyFeedbackTells(msg, policycode.MidTurnNoteUngrounded.String()) {
+			return true
+		}
+		if api.IsAgentNoteMessage(msg) && msg.Origin != api.MessageOriginHost {
+			return false
+		}
+	}
+	return false
+}
+
 // IntentWindowHandles lists this intent's newest handles first, bounded.
 func IntentWindowHandles(history []api.Message, limit int) []string {
 	window := intentWindow(history)
@@ -255,34 +273,24 @@ func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, session
 	return UnionCloseoutEvidence(ctx, reader, sessionID, history)
 }
 
-// MidTurnWorkerFact is one worker's state as dispatch and result rows record it.
-type MidTurnWorkerFact struct {
-	AgentType string `json:"agent_type"`
-	Status    string `json:"status"`
-}
-
-// Worker states the host reports. A summary row's own status replaces started.
-const midTurnWorkerStarted = "started"
-
-// IntentWindowWorkerFacts lists this intent's workers from structured rows, in
-// dispatch order. No text from a worker or the model enters it.
-func IntentWindowWorkerFacts(history []api.Message) []MidTurnWorkerFact {
-	var facts []MidTurnWorkerFact
-	byWorker := map[string]int{}
+// WorkersWithoutResult reports whether a worker that this intent started at once
+// has not reported back. One that waits for others may not have begun.
+func WorkersWithoutResult(history []api.Message) bool {
+	waiting := map[string]bool{}
 	for _, msg := range intentWindow(history) {
-		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil && strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID) != "" {
-			dispatch := msg.ToolResult.Dispatch
-			byWorker[dispatch.WorkerID] = len(facts)
-			facts = append(facts, MidTurnWorkerFact{AgentType: dispatch.AgentType, Status: midTurnWorkerStarted})
-		}
-		if summary := msg.WorkerSummary; summary != nil {
-			if i, ok := byWorker[summary.WorkerID]; ok {
-				facts[i].Status = string(summary.Status)
-				continue
+		for _, started := range msg.ToolResult.StartedWorkers() {
+			if _, known := waiting[started.WorkerID]; !known && !started.Waiting {
+				waiting[started.WorkerID] = true
 			}
-			byWorker[summary.WorkerID] = len(facts)
-			facts = append(facts, MidTurnWorkerFact{AgentType: summary.AgentType, Status: string(summary.Status)})
+		}
+		if msg.WorkerSummary != nil {
+			waiting[msg.WorkerSummary.WorkerID] = false
 		}
 	}
-	return facts
+	for _, without := range waiting {
+		if without {
+			return true
+		}
+	}
+	return false
 }

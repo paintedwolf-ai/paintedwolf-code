@@ -1,0 +1,14 @@
+{% if interrupted %}What is known of the call before it was cut off:{% else %}What the call did is not undone:{% endif %}{% if changed %}
+- It changed {% for name in changed %}{% if not forloop.First %}, {% endif %}`{{ name }}`{% endfor %}{% if changed_more %} and {{ changed_more }} more{% endif %}.{% elif changed_unnamed %}
+- It changed files. Their names were not recorded.{% endif %}{% if records %}
+- It wrote records in {% for name in records %}{% if not forloop.First %}, {% endif %}`{{ name }}`{% endfor %}.{% endif %}{% for notice in notices %}
+- {{ notice }}{% endfor %}{% if exited %}
+- Its command exited with status {{ exit_status }}.{% endif %}{% if running %}
+- Its process `{{ running }}` was still running when the call ended.{% elif ended %}
+- Its process `{{ ended }}` has ended.{% endif %}{% if jobs %}
+- It started {% for job in jobs %}{% if not forloop.First %}, {% endif %}`{{ job }}`{% endfor %} in the background.{% endif %}{% if worker %}
+- It gave `{{ worker }}` its work.{% endif %}{% if instruction %}
+- Its instruction to the worker was recorded as `{{ instruction }}`.{% endif %}{% if step_done %}
+- It completed a plan step.{% endif %}{% if report_accepted %}
+- Its report was accepted.{% endif %}{% if operation %}
+- It left `{{ operation }}` in the state `{{ state }}`.{% endif %}

@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"context"
 	"fmt"
 	"slices"
 )
@@ -13,6 +14,7 @@ const (
 	ReasonSettling               IncompleteReason = "settling"
 	ReasonUnrecordedHistory      IncompleteReason = "unrecorded_history"
 	ReasonShallowHistory         IncompleteReason = "shallow_history"
+	ReasonFileUnreadable         IncompleteReason = "file_unreadable"
 	ReasonLedgerUnavailable      IncompleteReason = "ledger_unavailable"
 	ReasonInventoryRevisionMoved IncompleteReason = "inventory_revision_moved"
 	ReasonUnobserved             IncompleteReason = "unobserved"
@@ -24,8 +26,8 @@ const (
 	ReasonNotRetained IncompleteReason = "not_retained"
 	// ReasonUnreadable says that a stored record could not be parsed.
 	ReasonUnreadable IncompleteReason = "unreadable"
-	// ReasonNotCompleted says that the work behind an answer ended without a
-	// result.
+	// ReasonNotCompleted says that the work behind an answer ended before it was
+	// done, with or without part of a result.
 	ReasonNotCompleted IncompleteReason = "not_completed"
 	// ReasonNotStarted says that the work an answer needs was never done.
 	ReasonNotStarted IncompleteReason = "not_started"
@@ -39,6 +41,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonUnrecordedHistory,
 	ReasonShallowHistory,
 	ReasonLedgerUnavailable,
+	ReasonFileUnreadable,
 	ReasonInventoryRevisionMoved,
 	ReasonUnobserved,
 	ReasonBudget,
@@ -53,6 +56,12 @@ var incompleteReasons = []IncompleteReason{
 // IncompleteReasons returns the closed set of typed incompleteness reasons.
 func IncompleteReasons() []IncompleteReason { return slices.Clone(incompleteReasons) }
 
+// Passes reports whether the gap closes by itself, so that a later read can be
+// complete although no record changed.
+func (r IncompleteReason) Passes() bool {
+	return r == ReasonFileUnreadable || r == ReasonSettling || r == ReasonLedgerUnavailable || r == ReasonInventoryRevisionMoved
+}
+
 // Allows reports whether a relation with completeness rule c may report reason r.
 func (c Completeness) Allows(r IncompleteReason) bool {
 	if r == ReasonBudget {
@@ -64,7 +73,7 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	case RetainedBody:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
-		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
+		return r == ReasonFileUnreadable || r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
 		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld
 	case InventoryRevision:
@@ -87,6 +96,14 @@ type Incomplete struct {
 	Reason  IncompleteReason
 	Subject string
 	Count   int64
+}
+
+// CompleteReader is a reader of a relation that is read whole or not at all.
+func CompleteReader[T any](read func(context.Context, Request) ([]T, error)) func(context.Context, Request) ([]T, []Incomplete, error) {
+	return func(ctx context.Context, req Request) ([]T, []Incomplete, error) {
+		rows, err := read(ctx, req)
+		return rows, nil, err
+	}
 }
 
 // CoverageEntry is one row of records.coverage bound to the statement that read

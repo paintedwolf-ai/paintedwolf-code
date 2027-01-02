@@ -38,8 +38,22 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 	}
 	// Events are numbered when written, so a filter on kind leaves gaps instead
 	// of numbering the rest again.
-	rows, err := readMaterializedEventsTx(ctx, rc.Tx, view, ledgerEpoch, slices.Sorted(maps.Keys(shown)))
+	rows, err := readMaterializedEventsTx(ctx, rc.Tx, view, ledgerEpoch, req.Above["seq"], slices.Sorted(maps.Keys(shown)))
 	return rows, withheld, err
+}
+
+// ReadEventBounds reads how far the numbering of the reader's view reaches,
+// whichever of its rows the reader is shown. Before the first event it is empty.
+func ReadEventBounds(ctx context.Context, rc ReaderContext) (recordrelations.Bounds, error) {
+	if rc.Tx == nil {
+		return recordrelations.Bounds{}, errors.New("questionrelations: read transaction required")
+	}
+	view, _, ok, err := rc.eventView(ctx, rc.sessionID())
+	if err != nil || !ok {
+		return recordrelations.Bounds{}, err
+	}
+	oldest, latest, err := questionledgers.VisibleBoundsTx(ctx, rc.Tx, view)
+	return recordrelations.Bounds{Epoch: view, Oldest: oldest, Latest: latest}, err
 }
 
 // eventView returns the stored epoch of the numbering that the reader's
@@ -61,9 +75,9 @@ func (rc ReaderContext) eventBasis() string {
 	return basis
 }
 
-func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeLedgerEpoch string, allowedKinds []string) ([]recordrelations.EventsRow, error) {
-	args := make([]any, 0, 2+len(allowedKinds))
-	args = append(args, visEpoch, activeLedgerEpoch)
+func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeLedgerEpoch string, above int64, allowedKinds []string) ([]recordrelations.EventsRow, error) {
+	args := make([]any, 0, 3+len(allowedKinds))
+	args = append(args, visEpoch, above, activeLedgerEpoch)
 	for _, kind := range allowedKinds {
 		args = append(args, kind)
 	}
@@ -73,7 +87,7 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 		       e.task_outcome, e.requirement_state
 		FROM event_log_visible_seq vs
 		JOIN event_log e ON e.global_seq = vs.global_seq
-		WHERE vs.visible_epoch = ? AND e.epoch = ?
+		WHERE vs.visible_epoch = ? AND vs.seq > ? AND e.epoch = ?
 		  AND e.kind IN (`+db.INPlaceholders(len(allowedKinds))+`)
 		ORDER BY vs.seq ASC`, args...)
 	if err != nil {

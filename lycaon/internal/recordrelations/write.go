@@ -7,8 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // WriteOwnerScope names the run-graph ownership rule for a writable relation.
@@ -150,22 +151,10 @@ type WriteColumnSpec struct {
 	Values []string `yaml:"values,omitempty"`
 }
 
-// ContentFree reports whether value can carry none of the text a command has
-// read: a number, one of a closed set, or the key of a row that must exist.
-func (c WriteColumnSpec) ContentFree(value any) bool {
-	switch {
-	case c.Authority != ColumnAgent:
-		return false
-	case value == nil || c.References != nil:
-		return true
-	case len(c.Values) > 0:
-		text, ok := value.(string)
-		return ok && slices.Contains(c.Values, text)
-	case c.Shape == ShapeInteger:
-		_, ok := value.(int64)
-		return ok
-	}
-	return false
+// Lists reports whether value is one of the column's declared values.
+func (c WriteColumnSpec) Lists(value any) bool {
+	text, ok := value.(string)
+	return ok && slices.Contains(c.Values, text)
 }
 
 // KeepsText reports whether some value of the column can carry text that a
@@ -211,6 +200,20 @@ const (
 
 var validSettlePoints = []SettlePoint{SettleCommit, SettleInvocationEnd}
 
+// TurnRule says what an applied row does to the turn of the call that wrote it.
+type TurnRule string
+
+const (
+	// TurnContinues leaves the turn alone.
+	TurnContinues TurnRule = ""
+	// TurnEnds ends the round of the worker that wrote the row.
+	TurnEnds TurnRule = "ends"
+	// TurnParks holds the turn until the row is answered.
+	TurnParks TurnRule = "parks"
+)
+
+var validTurnRules = []TurnRule{TurnContinues, TurnEnds, TurnParks}
+
 // EffectClass classifies the side-effect boundary of a write service.
 type EffectClass string
 
@@ -251,6 +254,8 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
 	Values []string `yaml:"values,omitempty"`
+	// Omitted also selects the operation for a row without a value there.
+	Omitted bool `yaml:"omitted,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -261,6 +266,7 @@ type WriteOperation struct {
 	Forms         []WriteFormSpec     `yaml:"forms"`
 	Discriminator *WriteDiscriminator `yaml:"discriminator,omitempty"`
 	Settles       SettlePoint         `yaml:"settles"`
+	Turn          TurnRule            `yaml:"turn,omitempty"`
 	Service       string              `yaml:"service"`
 	Effect        EffectClass         `yaml:"effect"`
 	Ask           AskRule             `yaml:"ask,omitempty"`
@@ -280,26 +286,34 @@ type WriteOperation struct {
 	ImmutableRows      bool `yaml:"immutable_rows,omitempty"`
 	ReadBackStagedOnly bool `yaml:"read_back_staged_only,omitempty"`
 	OpensNewRound      bool `yaml:"opens_new_round,omitempty"`
+	// Alone keeps every other change out of the row's transaction: its effect
+	// lies outside the database, where a refusal of another row cannot undo it.
+	Alone bool `yaml:"alone,omitempty"`
+	// Facts are what rules of a workflow, a posture or a project can be about.
+	// Every operation states them, if only as an empty list.
+	Facts []OperationFact `yaml:"facts"`
+	// Label names a step that asked for one row, where the approval has no title.
+	Label string `yaml:"label,omitempty"`
+	// Several names a step that asked for more than one row.
+	Several string `yaml:"several,omitempty"`
+	// Chat is what shows the row in the chat.
+	Chat ChatItem `yaml:"chat"`
+	// Approval is what the gate and the card know the operation as.
+	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
-	// write permission this catalog operation supersedes. Overlay translation
-	// joins released selectors directly to these validated operation IDs. The
-	// first is the tool whose call one row stands for.
+	// write permission this catalog operation supersedes, and whose rules hold
+	// for it. Overlay translation joins released selectors directly to these
+	// validated operation IDs. The first is the tool whose call one row stands for.
 	ReleasedTools []string `yaml:"released_tools,omitempty"`
-}
-
-// Tool is the tool whose call a row of the operation stands for, or empty when
-// the declaration names none.
-func (op WriteOperation) Tool() string {
-	if len(op.ReleasedTools) == 0 {
-		return ""
-	}
-	return op.ReleasedTools[0]
+	// ReleasedCalls describes how a call of a released tool is written as the
+	// operation, where its arguments are not the inserted columns.
+	ReleasedCalls map[string]ReleasedCall `yaml:"released_calls,omitempty"`
 }
 
 // Request completes r, a row of the relation, with what the operation declares.
 func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
 	r.Relation, r.Operation = relation, op.ID
-	r.Service, r.Settles, r.Effect, r.Tool = op.Service, op.Settles, op.Effect, op.Tool()
+	r.Service, r.Settles, r.Turn, r.Effect = op.Service, op.Settles, op.Turn, op.Effect
 	return r
 }
 
@@ -321,11 +335,14 @@ type WriteSpec struct {
 	// relation whose reader also shows the rows of other workers. A worker
 	// changes the rows of its running job and no others.
 	JobColumn string `yaml:"job_column,omitempty"`
-	// OutcomeNotices maps committed RowResult.Outcome values that did not carry
-	// out what the caller asked for to the notice written to the command output.
-	// {other} stands for the row of somebody else that caused the outcome.
+	// OutcomeNotices maps committed RowResult.Outcome values to the notice
+	// written to the command output.
+	// {other} stands for what else the outcome names, such as the row of
+	// somebody else that caused it. Without that, such a notice is not written.
 	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
-	Operations     []WriteOperation  `yaml:"operations"`
+	// Label names a step that did several of the operations.
+	Label      string           `yaml:"label,omitempty"`
+	Operations []WriteOperation `yaml:"operations"`
 }
 
 // OutcomeNotice returns the caller-facing notice for a committed row outcome,
@@ -335,7 +352,11 @@ func (w *WriteSpec) OutcomeNotice(outcome, other string) string {
 	if w == nil || outcome == "" {
 		return ""
 	}
-	return strings.ReplaceAll(w.OutcomeNotices[outcome], "{other}", other)
+	notice := w.OutcomeNotices[outcome]
+	if other == "" && strings.Contains(notice, "{other}") {
+		return ""
+	}
+	return strings.ReplaceAll(notice, "{other}", other)
 }
 
 // IsRowidAlias reports whether col is one of SQLite's built-in rowid aliases.
@@ -412,6 +433,21 @@ func (w *WriteSpec) OperationByID(id string) (WriteOperation, bool) {
 		}
 	}
 	return WriteOperation{}, false
+}
+
+// OperationOf returns the declaration that r was admitted by. A nil relations
+// stands for the compiled catalog.
+func OperationOf(relations []Relation, r WriteRequest) (*WriteSpec, WriteOperation, bool) {
+	if relations == nil {
+		relations = compiled
+	}
+	for _, relation := range relations {
+		if relation.Name == r.Relation {
+			op, ok := relation.Write.OperationByID(r.Operation)
+			return relation.Write, op, ok
+		}
+	}
+	return nil, WriteOperation{}, false
 }
 
 // ResolveReleasedToolOperations validates every WriteOperation.ReleasedTools
@@ -604,10 +640,19 @@ func (w *WriteSpec) validate() error {
 			return fmt.Errorf("outcome notice %q requires a non-empty message", outcome)
 		}
 	}
+	if len(w.Operations) > 1 && strings.TrimSpace(w.Label) == "" {
+		return errors.New("write block with several operations requires a label for a mix of them")
+	}
 	seenID := map[string]bool{}
 	for i := range w.Operations {
 		op := &w.Operations[i]
 		if err := validateWriteOperation(op, w.Columns); err != nil {
+			return err
+		}
+		if err := op.validateLabels(); err != nil {
+			return err
+		}
+		if err := op.validateReleasedCalls(w); err != nil {
 			return err
 		}
 		if seenID[op.ID] {
@@ -698,6 +743,12 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 	if !slices.Contains(validSettlePoints, op.Settles) {
 		return fmt.Errorf("write operation %q has unknown settle point %q", op.ID, op.Settles)
 	}
+	if !slices.Contains(validTurnRules, op.Turn) {
+		return fmt.Errorf("write operation %q has unknown turn rule %q", op.ID, op.Turn)
+	}
+	if op.Turn != TurnContinues && op.Settles != SettleInvocationEnd {
+		return fmt.Errorf("write operation %q has turn rule %q and must settle at %s", op.ID, op.Turn, SettleInvocationEnd)
+	}
 	if strings.TrimSpace(op.Service) == "" || !strings.Contains(op.Service, ".") {
 		return fmt.Errorf("write operation %q service %q must name a qualified host function", op.ID, op.Service)
 	}
@@ -752,6 +803,12 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 			return fmt.Errorf("write operation %q column %q cannot appear in both defaults and host_defaults", op.ID, col)
 		}
 	}
+	if err := op.validateFacts(cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
+	}
+	if err := op.Approval.validate(op.Effect, cols); err != nil {
+		return fmt.Errorf("write operation %q: %w", op.ID, err)
+	}
 	return nil
 }
 
@@ -796,7 +853,7 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.Column != b.Column {
+	if a.Column != b.Column || a.Omitted && b.Omitted {
 		return false
 	}
 	for _, va := range a.Values {

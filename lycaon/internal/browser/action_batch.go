@@ -52,11 +52,12 @@ func withCompleted(err error, actions []CaptureAction, results []json.RawMessage
 }
 
 func (h *HeldPage) runCaptureActions(page *rod.Page, actions []CaptureAction, idle bool, afterAction func(CaptureAction, json.RawMessage) error) ([]json.RawMessage, error) {
+	settling := newSettleBudget()
 	results, err := runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if idle && act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
-		return h.runAction(page, act)
+		return h.runAction(page, act, settling)
 	}, afterAction)
 	return results, h.withPendingNavigation(err)
 }

@@ -23,27 +23,34 @@ type RosterClaims struct {
 func SplitRosterClaims(text string, agents map[string]bool) RosterClaims {
 	var out RosterClaims
 	var own, under []string
-	current := -1
+	first := -1
 	flush := func() {
-		if current >= 0 {
-			out.Rows[current].Under = strings.Join(under, "\n")
+		if first >= 0 {
+			for i := first; i < len(out.Rows); i++ {
+				out.Rows[i].Under = strings.Join(under, "\n")
+			}
 		}
-		current, under = -1, nil
+		first, under = -1, nil
 	}
 	for _, line := range strings.Split(text, "\n") {
-		if current >= 0 && strings.HasPrefix(line, "  ") && strings.TrimSpace(line) != "" {
+		if first >= 0 && strings.HasPrefix(line, "  ") && strings.TrimSpace(line) != "" {
 			under = append(under, line)
 			continue
 		}
 		flush()
 		own = append(own, line)
-		rest, ok := strings.CutPrefix(line, "- **`")
-		if !ok {
-			continue
-		}
-		if id, _, ok := strings.Cut(rest, "`**"); ok && agents[id] {
+		start := len(out.Rows)
+		rest, more := strings.CutPrefix(line, "- **`")
+		for more {
+			id, after, ok := strings.Cut(rest, "`**")
+			if !ok || !agents[id] {
+				break
+			}
 			out.Rows = append(out.Rows, RosterRowClaim{AgentID: id, Row: line})
-			current = len(out.Rows) - 1
+			rest, more = strings.CutPrefix(after, ", **`")
+		}
+		if len(out.Rows) > start {
+			first = start
 		}
 	}
 	flush()

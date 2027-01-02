@@ -428,9 +428,13 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPassDraft{}, fmt.Errorf("full pass %s scanners: %w", id, err)
 	}
+	requestedAt, err := db.ParseTime(row.RequestedAt)
+	if err != nil {
+		return FullPassDraft{}, fmt.Errorf("full pass %s request time: %w", id, err)
+	}
 	return FullPassDraft{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Scanners: scanners,
-		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt), StartOrder: row.StartOrder,
+		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: requestedAt, StartOrder: row.StartOrder,
 	}, nil
 }
 
@@ -475,6 +479,11 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 	}
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
 		now := time.Now().UTC()
+		if bind.RequestID != "" {
+			if err := qtx.StartScanRequestAsPass(ctx, db.StartScanRequestAsPassParams{PassID: passID, ID: bind.RequestID}); err != nil {
+				return err
+			}
+		}
 		if sessionID != "" {
 			if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{
 				PassID: passID, SessionID: sessionID, CreatedAt: timelayout.Format(now),
@@ -753,21 +762,26 @@ func summaryScansFromRows(passID string, rows []db.CodeScans) ([]api.CodeScan, e
 }
 
 // hydratePassScanRows keeps what a damaged scan still holds beside the error.
-func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) ([]api.CodeScan, error) {
-	out := make([]api.CodeScan, 0, len(rows))
-	var damaged []error
+// unread names damaged state, such as a date, of scans whose findings are whole.
+func hydratePassScanRows(ctx context.Context, qtx *db.Queries, passID string, rows []db.CodeScans, hydrateFindings bool) (out []api.CodeScan, unread, err error) {
+	out = make([]api.CodeScan, 0, len(rows))
+	var states, damaged []error
 	for _, row := range rows {
-		scan := codeScanFromRow(row)
+		scan, state := scanStateFromRow(row)
+		states = append(states, state)
+		if scan.Status == api.CodeScanStatusComplete {
+			damaged = append(damaged, decodeScanResult(row, scan))
+		}
 		if _, err := hydrateStoredScan(ctx, qtx, scan, hydrateFindings); err != nil {
 			if !db.IsDamaged(err) {
-				return nil, err
+				return nil, nil, err
 			}
 			damaged = append(damaged, fmt.Errorf("scan %s: %w", row.ID, err))
 		}
 		scan.AssessmentID = passID
 		out = append(out, *scan)
 	}
-	return out, errors.Join(damaged...)
+	return out, errors.Join(states...), errors.Join(damaged...)
 }
 
 func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, passID string) ([]api.CodeScan, error) {
@@ -775,7 +789,8 @@ func (s *FullPassStore) passScansWith(ctx context.Context, qtx *db.Queries, pass
 	if err != nil {
 		return nil, err
 	}
-	return hydratePassScanRows(ctx, qtx, passID, rows, s.reads != nil)
+	scans, unread, err := hydratePassScanRows(ctx, qtx, passID, rows, s.reads != nil)
+	return scans, errors.Join(unread, err)
 }
 
 // PassIDsForScan returns the passes a scan answers, including passes that
@@ -860,6 +875,9 @@ type FullScanContext struct {
 	ProjectID           string
 	Categories          []api.ScanCategory
 	AdditionalRootPaths []string
+	// RequestID names the stored request that asks. It is also the ID of a pass
+	// made for it, so asking again for the same request finds that pass.
+	RequestID string
 	// GuardAdmission, when set, wraps the short durable admission critical
 	// section in RequestFull (acquiring the run-state lock outside the cadence
 	// mutex and releasing both before preemption or dispatch).

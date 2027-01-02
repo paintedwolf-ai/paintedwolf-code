@@ -44,8 +44,8 @@ func TestRejectedPageMemoDoesNotRepeatRanking(t *testing.T) {
 	c.cfg.MessageSlice, c.cfg.SessionMinSavingsTokens = 2, 1
 	c = c.WithContinuationRanker(ranker)
 	rows := []ContextMessage{
-		{ID: "one", Role: "assistant", Content: strings.Repeat("previous ", 30)},
-		{ID: "two", Role: "assistant", Content: strings.Repeat("previous ", 30)},
+		{ID: "one", Role: "assistant", Content: strings.Repeat("previous ", 16)},
+		{ID: "two", Role: "assistant", Content: strings.Repeat("previous ", 16)},
 		{ID: "tail", Role: "assistant", Content: "Continue."},
 	}
 	info := SessionInfo{ID: "session", Attempts: &attemptFixture{}}

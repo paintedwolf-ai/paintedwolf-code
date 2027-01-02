@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -36,7 +37,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -193,7 +193,7 @@ func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root s
 		ToolCallID:       call,
 		ArgsDigest:       digest,
 		Status:           wire.InvocationStatusCompleted,
-		Invoked:          true,
+		Invoked:          new(true),
 		StartedAt:        startedAt,
 		SettledAt:        &settled,
 		SourceVerdict:    verdict,
@@ -235,7 +235,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "session-fitted.db")
 	st := store.NewSQL(sqlDB)
-	prog := progress.NewSQLStore(sqlDB, st)
+	prog := progresstest.Over(sqlDB, progress.NewSQLStore(sqlDB, st))
 	client := &fittedScriptedClient{steps: steps}
 
 	var reg tools.ToolRegistry
@@ -246,15 +246,15 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 		schemas, err := toolschema.LoadBundled()
 		testutil.FailErr(t, "LoadBundled", err)
 		rt.Executor.Metadata.SetToolSchemas(schemas)
-		for _, name := range []string{"command", "instruct_worker", "wait", "task", "worker_history", "pack_board", "promote_overlay"} {
+		for _, name := range []string{"instruct_worker", "task", "worker_history"} {
 			n := name
 			err := dreg.Register(n, func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 				return "ok:" + n, nil
 			})
 			testutil.FailErr(t, "register "+n, err)
 		}
-		err = dreg.Register("update_progress", reporting.ProgressHandler(prog, nil))
-		testutil.FailErr(t, "register update_progress", err)
+		err = dreg.Register("command", progresstest.Command(prog))
+		testutil.FailErr(t, "register command", err)
 		reg = dreg
 		rtMeta = func(m *session.Host) {
 			m.Coordinator.Guards.SetToolMetadata(rt.Executor.Metadata)
@@ -514,20 +514,20 @@ func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
 
 func assertProgressLive(t *testing.T, h fittedSessionHarness, req modelcall.CompletionRequest, m fittedMetrics, wantPending int) {
 	t.Helper()
-	if !slices.Contains(m.toolNames, "update_progress") || !slices.Contains(m.toolNames, "command") {
-		t.Fatalf("expected update_progress and command in offered tools, got %v", m.toolNames)
+	if !slices.Contains(m.toolNames, "command") {
+		t.Fatalf("expected command in offered tools, got %v", m.toolNames)
 	}
 	sawProgressReceipt := false
 	for _, msg := range req.Messages {
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "update_progress" {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "command" {
 			sawProgressReceipt = true
 			if msg.ToolResult.Outcome == wire.ToolResultOutcomeRejected {
-				t.Fatalf("update_progress tool receipt rejected: %q", msg.ToolResult.Content)
+				t.Fatalf("plan command receipt rejected: %q", msg.ToolResult.Content)
 			}
 		}
 	}
 	if !sawProgressReceipt {
-		t.Fatal("expected at least one update_progress tool receipt in fitted request")
+		t.Fatal("expected at least one plan command receipt in fitted request")
 	}
 	snap, err := h.prog.Snapshot(t.Context(), h.sess.ID)
 	testutil.FailErr(t, "progress.Snapshot", err)
@@ -576,25 +576,25 @@ func runFittedProgressBranches(t *testing.T, defLimits settings.SessionLimits) m
 	}
 
 	run("zero_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Settled."},
 	}, "Complete single card.", 0, 2)
 
 	run("one_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Continuing."},
 	}, "Complete two cards.", 1, 2)
 
 	run("many_pending", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2", "P3", "P4")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2", "P3", "P4")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "Continuing."},
 	}, "Complete four cards.", 3, 2)
 
 	run("plain_acknowledgement", []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2")}}},
 		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"command": "cat 1.txt"}}}},
 		{ToolCalls: []wire.ToolCall{{ID: "c3", Name: "command", Args: map[string]any{"command": "cat 2.txt"}}}},
 		{ToolCalls: []wire.ToolCall{{ID: "c4", Name: "command", Args: map[string]any{"command": "cat 3.txt"}}}},
@@ -614,7 +614,7 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 	// Fresh kick during open (unsettled) work with a pending overlay handle.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
 			{Content: "Waiting for worker."},
 			{Content: "Acting on fresh worker result."},
 		}, true)
@@ -640,8 +640,8 @@ func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[s
 	// Late result arriving AFTER the coordinator settled progress (0 pending) and answered.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "All planned work is settled."},
 			{Content: "Accounting for late worker result."},
 		}, true)
@@ -773,9 +773,6 @@ func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) 
 		t.Fatal("older_unresolved_overlay missing the live result handle")
 	}
 	m := inspectFittedRequest(t, "older_unresolved_overlay", req)
-	if !slices.Contains(m.toolNames, "promote_overlay") {
-		t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
-	}
 	m.retainedOvHandle = findMessageContaining(req, overlayResult) != "" && findMessageContaining(req, "src/ov.go") != ""
 	return m
 }
@@ -886,8 +883,8 @@ func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) 
 		forcedLimits := defLimits
 		forcedLimits.MaxIterations = 2
 		h := newFittedSessionHarness(t, forcedLimits, []modelcall.StreamChunk{
-			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2", "P3")}}},
-			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1", "P2", "P3")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "Forced closeout."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run until forced closeout.")
@@ -992,8 +989,8 @@ func TestSessionHeadInvariants(t *testing.T) {
 func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	ctx := t.Context()
 	h := newFittedSessionHarness(t, settings.DefaultSessionLimits(), []modelcall.StreamChunk{
-		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: seedArgs("P1")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "All planned work is settled."},
 		{Content: "Accounting for late worker result."},
 	}, true)

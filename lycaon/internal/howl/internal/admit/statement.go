@@ -7,15 +7,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
+
+	"modernc.org/sqlite"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 type Object struct{ DB, Name string }
@@ -97,6 +99,17 @@ func (p *Plan) Calls(name string) bool {
 	return false
 }
 
+// Functions lists the SQL functions the statement calls, sorted.
+func (p *Plan) Functions() []string {
+	seen := map[string]bool{}
+	for action := range p.actions {
+		if name := Fold(action.Y); action.Code == sqlite.AuthFunction && name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 	if p.actions[Action{code, x, y, db, origin}] {
 		return sqlite.AuthorizerOK
@@ -109,12 +122,15 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records        bool
-	Target         string
-	Database       string
-	NotAvailable   *recordrelations.NotAvailableError
-	HostOwned      *recordrelations.HostOwnedError
-	RequestInvalid *recordrelations.RequestInvalidError
+	Records bool
+	Target  string
+	// OnlyCoordinator is set for a worker's change of its coordinator's rows.
+	OnlyCoordinator bool
+	Database        string
+	Function        string
+	NotAvailable    *recordrelations.NotAvailableError
+	HostOwned       *recordrelations.HostOwnedError
+	RequestInvalid  *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -333,7 +349,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				continue
 			}
 			if len(param) < 2 || !strings.ContainsAny(param[:1], ":@$") || seen[param[1:]] {
-				return errors.New("ambiguous or positional parameter")
+				return &ParameterFormError{Parameter: param}
 			}
 			seen[param[1:]] = true
 		}
@@ -380,6 +396,12 @@ func (a Policy) judge(p *Plan, v Action) *Refusal {
 	}
 	refusal := &Refusal{Code: v.Code, ReadOnly: a.readOnlyViolation(v)}
 	refusal.Target, refusal.Records = a.recordWrite(v)
+	if rel, ok := recordrelations.Lookup(refusal.Target); ok && refusal.Records && a.Reach != nil {
+		refusal.OnlyCoordinator = a.Reach.Topology.OnlyCoordinatorWrites(rel)
+	}
+	if v.Code == sqlite.AuthFunction {
+		refusal.Function = Fold(v.Y)
+	}
 	return refusal
 }
 
@@ -657,3 +679,9 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 	}
 	return nil
 }
+
+// ParameterFormError is a numbered parameter, or a second one that differs from
+// another only in its first sign.
+type ParameterFormError struct{ Parameter string }
+
+func (*ParameterFormError) Error() string { return "ambiguous or positional parameter" }

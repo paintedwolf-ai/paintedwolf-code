@@ -98,11 +98,6 @@ func projectionRows() map[string]evidenceProjectionRow {
 				`"exit_code":1`:                  `"exit_code":1`,
 			},
 		},
-		"recall": {
-			payload: `{"hits":[{"hit_id":"hidden-recall-hit-id","path":"fixture.go","body":["recall says \"hello\" today"]}]}`,
-			quotes:  map[string]string{"recall says \"hello\" today": "recall says \"hello\" today"},
-			hidden:  []string{"hidden-recall-hit-id", "\"hit_id\":"},
-		},
 		"source_history": {
 			payload: `{"mode":"version","path":"fixture.go","content":"     1: version says \"hello\" today","offset":1,"end_line":1,"receipt":{"tool":"source_history"}}`,
 			args:    pathArgs,
@@ -174,7 +169,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 	var rec evidence.Record
 	if row.program {
 		status := 0
-		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: true}
+		invocation = &wire.InvocationReceipt{ID: "invocation-1", Tool: tool, ToolCallID: "call-1", Invoked: new(true)}
 		callID = invocation.ToolCallID
 		receipt = &wire.CommandProgramReceipt{ID: "program-1", ParentReceiptID: invocation.ID, State: "completed", StatusCode: &status}
 		if tool == "command" {

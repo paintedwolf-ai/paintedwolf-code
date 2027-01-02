@@ -20,7 +20,7 @@ func TestRetiredProgramToolsKeepTheirReceiptsThroughCompaction(t *testing.T) {
 				ToolCallID: "call",
 				Content:    "internal/auth",
 				Outcome:    api.ToolResultOutcomeCompleted,
-				Invocation: &api.InvocationReceipt{ID: "inv", Tool: tool, ToolCallID: "call", Invoked: true},
+				Invocation: &api.InvocationReceipt{ID: "inv", Tool: tool, ToolCallID: "call", Invoked: new(true)},
 				CommandProgram: &api.CommandProgramReceipt{
 					ID:              "prog",
 					ParentReceiptID: "inv",

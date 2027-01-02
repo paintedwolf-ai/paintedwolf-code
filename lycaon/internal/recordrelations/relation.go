@@ -122,19 +122,30 @@ type Relation struct {
 	WorkerRows          WorkerRows
 	Evidence            Evidence
 	ReadColumns         ReadColumns
+	ShowsEnd            ShowsEnd
 	Untrusted           []string
-	Persistable         bool
-	Completeness        Completeness
+	// FileText are the columns with text of files.
+	FileText     []string
+	Persistable  bool
+	Completeness Completeness
 	// Subject is the word a list of databases uses for what the relation holds,
 	// or empty for a root relation and for one that only qualifies others.
 	Subject       string
 	Requires      []Require
 	Disambiguates []Require
-	Presentation  Presentation
+	Pattern       string
+	ReadsFrom     string
+	// Label is what a step that read only this relation is called.
+	Label        string
+	Presentation Presentation
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
+	// ReleasedReads are the calls of released tools that these rows answer.
+	ReleasedReads map[string][]ReleasedRead
+	// Watch carries compiled watchability metadata when declared in the catalog.
+	Watch *Watch
 	// Write declares how a relation may be written. Nil means read-only.
 	Write *WriteSpec
 }
@@ -180,6 +191,33 @@ func ValidWriteOperation(id string) bool {
 	})
 }
 
+// WriteOperations lists the id of every declared write operation.
+func WriteOperations() []string {
+	var out []string
+	for _, r := range compiled {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			out = append(out, op.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// AboutWorkers reports whether a query of the named relation, bound to kinds if
+// it is bound to any, looks at the session's workers.
+func AboutWorkers(name string, kinds []string) bool {
+	relation, ok := Lookup(name)
+	if !ok {
+		return false
+	}
+	return relation.Subject == "workers" || relation.Watch != nil && slices.ContainsFunc(relation.Watch.Kinds, func(part WatchKindEntry) bool {
+		return (part.Kind == "worker" || part.Kind == "workers_idle") && (len(kinds) == 0 || slices.Contains(kinds, part.Kind))
+	})
+}
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {
@@ -209,7 +247,8 @@ func WriteService(name Name) (string, error) {
 // column or argument name. Values are SQLite values (string, int64, float64,
 // []byte or nil).
 type Request struct {
-	Equal map[string]any
+	Patterns []Pattern
+	Equal    map[string]any
 	// Above holds a lower bound per integer column: the statement keeps only
 	// rows whose value is greater. SQLite still filters, so a reader uses it
 	// only to tell whether rows it lost were asked for.
@@ -224,6 +263,8 @@ type Request struct {
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
+	// fileTexts collects what ShowsFileText names.
+	fileTexts *[]FileText
 }
 
 // States reports whether the statement itself contains a column's value.
@@ -245,6 +286,14 @@ type Order struct {
 // Reads reports whether the statement may read any of these columns.
 func (r Request) Reads(columns ...string) bool {
 	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
+}
+
+// Bounds says how far a numbered relation reaches for one reader. They are facts
+// of the numbering, so a row that the reader is not shown counts too.
+type Bounds struct {
+	Epoch string
+	// Oldest is the first number still kept, or one past Latest when none is.
+	Oldest, Latest int64
 }
 
 // FilterRequiredError reports a read without a value it requires, or with an
@@ -290,7 +339,8 @@ type CodedError interface {
 func (r Relation) Pins() []Require { return slices.Concat(r.Requires, r.Disambiguates) }
 
 // Example is a query of the right shape for a relation that requires a value:
-// each value that names the record comes from the newest row of its declared source.
+// each value that names the record comes from the newest row of its declared source,
+// or is the declared example.
 // Names are catalog identifiers, never model text.
 func (r Relation) Example() string {
 	pins := r.Pins()
@@ -306,6 +356,10 @@ func (r Relation) Example() string {
 	var groups []*group
 	pin := make([]string, 0, len(pins))
 	for _, q := range pins {
+		if q.Example != "" {
+			pin = append(pin, fmt.Sprintf("r.%s = %s", q.Column, SQLText(q.Example)))
+			continue
+		}
 		var g *group
 		for _, candidate := range groups {
 			if candidate.source == q.From.Relation && candidate.order == q.From.Order {
@@ -356,18 +410,31 @@ type ReadRow struct {
 // read dispatches one statement read to a bound reader.
 type reader func(context.Context, Request) ([]ReadRow, []CoverageEntry, error)
 
+// Serves reports whether a reader is bound for a relation.
+func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != nil }
+
 // ReadRows calls the reader bound for a relation once and returns its rows
 // with per-row untrusted flags in visible column order alongside any typed
 // coverage gaps.
 func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, []CoverageEntry, error) {
-	if r == nil {
-		return nil, nil, ErrNoReader
+	if !r.Serves(name) {
+		denied := &NotAvailableError{Relation: name, Reason: WithoutReader}
+		if rel, ok := Lookup(string(name)); ok {
+			denied.Kind = rel.Kind
+		}
+		return nil, nil, denied
 	}
-	read := r.reader(name)
-	if read == nil {
-		return nil, nil, ErrNoReader
+	req.fileTexts = &[]FileText{}
+	rows, coverage, err := r.reader(name)(ctx, req)
+	if err != nil {
+		return nil, nil, err
 	}
-	return read(ctx, req)
+	if rel, ok := Lookup(string(name)); ok {
+		if err := r.recordFileText(ctx, rel, req, len(rows)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return rows, coverage, nil
 }
 
 // Read calls the reader bound for a relation once and returns its rows as
@@ -443,3 +510,40 @@ func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incompl
 		return out, coverage, nil
 	}
 }
+
+// Pattern is one SQLite LIKE or GLOB pattern.
+type Pattern struct {
+	Text string
+	Glob bool
+}
+
+// literal is the text before the first wildcard. LIKE ignores ASCII case.
+func (p Pattern) literal() string {
+	wildcards := "%_"
+	if p.Glob {
+		wildcards = "*?["
+	}
+	text := p.Text
+	if i := strings.IndexAny(text, wildcards); i >= 0 {
+		text = text[:i]
+	}
+	return p.fold(text)
+}
+
+func (p Pattern) fold(s string) string {
+	if p.Glob {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+// Starts reports whether value begins with the pattern's literal start.
+func (p Pattern) Starts(value string) bool { return strings.HasPrefix(p.fold(value), p.literal()) }
+
+// Within reports whether the pattern's literal start begins with value.
+func (p Pattern) Within(value string) bool { return strings.HasPrefix(p.literal(), p.fold(value)) }

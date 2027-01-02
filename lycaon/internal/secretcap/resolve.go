@@ -22,6 +22,8 @@ type ResolveContext struct {
 	// Slots restricts reference resolution to declared argument paths.
 	// Empty resolves across the entire argument tree.
 	Slots []string
+	// Derived finds the texts that the running program made from secrets.
+	Derived secretmatch.DerivedTexts
 }
 
 // ParseReference accepts only a complete capability token.
@@ -249,27 +251,20 @@ func (s *Service) resolveString(ctx context.Context, value string, access Resolv
 	end := 0
 	for _, match := range matches {
 		id := value[match[2]:match[3]]
-		secret, ok := r.values[id]
-		if !ok {
-			if len(r.values) >= maxReferencesPerCall {
-				return "", &ReferenceLimitError{Count: len(r.values) + 1, Limit: maxReferencesPerCall}
-			}
-			var err error
-			secret, err = s.substitute(ctx, id, access)
-			if err != nil {
-				return "", err
-			}
-			secret.useID = s.repository.recordUse(ctx, id, secret.version, UseResolved, access)
-			r.values[id] = secret
+		text, ids, err := s.resolveReference(ctx, id, access, r)
+		if err != nil {
+			return "", err
 		}
-		r.bindings = append(r.bindings, binding{path: path, id: id})
+		for _, id := range ids {
+			r.bindings = append(r.bindings, binding{path: path, id: id})
+		}
 		resolved.WriteString(value[end:match[0]])
 		if path == "/input" && quotesTerminalInput(access.ToolName) {
 			start := resolved.Len()
-			resolved.WriteString(ptyinput.QuoteLiteral(secret.value))
+			resolved.WriteString(ptyinput.QuoteLiteral(text))
 			r.terminalSpans = append(r.terminalSpans, terminalSpan{id: id, start: start, end: resolved.Len()})
 		} else {
-			resolved.WriteString(secret.value)
+			resolved.WriteString(text)
 		}
 		end = match[1]
 	}

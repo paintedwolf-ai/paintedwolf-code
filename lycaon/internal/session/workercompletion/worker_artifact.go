@@ -24,6 +24,13 @@ var (
 	ErrWorkspaceCheckerUnavailable = errors.New("git workspace checker unavailable")
 )
 
+// ChangesUnread reports whether report is of a round whose changes could not all be
+// read. Such a report is dirty and has no summary. Any paths it names did change,
+// but others may have too.
+func ChangesUnread(report *api.WorkerChangeReport) bool {
+	return report != nil && report.WorkspaceDirty && report.Changed == nil
+}
+
 // WorkspaceChangeObservation is the host inspection of a worker-owned baseline.
 // Reported file names and primary-workspace dirt are not baseline observations.
 type WorkspaceChangeObservation struct {
@@ -48,7 +55,7 @@ func (c *GitWorkspaceChangeChecker) HasChanges(ctx context.Context, projectDir, 
 	if c == nil || c.Git == nil || projectDir == "" {
 		return false, ErrWorkspaceCheckerUnavailable
 	}
-	// complete_leg evaluates inside the worker's tool-call agent context; mark
+	// A delivery is checked inside the worker's tool-call agent context; mark
 	// this host-side workspace probe with a named host purpose so gitexec allows
 	// the read-only Status and Compare checks.
 	ctx = gitexec.WithHostPurpose(ctx, "worker_artifact_probe")
@@ -94,10 +101,14 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		}
 		return artifactAbsent
 	}
+	unknown := slices.ContainsFunc(msgs, func(msg api.Message) bool { return msg.ToolResult.MayHaveChangedFiles() })
 	if wc == nil || strings.TrimSpace(projectDir) == "" {
+		if unknown {
+			return artifactUndetermined
+		}
 		return artifactAbsent
 	}
-	if !childHadAnySuccessfulTool(msgs) {
+	if !unknown && !childHadAnySuccessfulTool(msgs) {
 		return artifactAbsent
 	}
 	changed, err := wc.HasChanges(ctx, projectDir, baseRevision)

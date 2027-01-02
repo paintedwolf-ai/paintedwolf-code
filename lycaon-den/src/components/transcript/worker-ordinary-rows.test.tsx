@@ -212,7 +212,7 @@ describe("ordinary worker rows rendering", () => {
     expect(forbiddenReads).toEqual([]);
   });
 
-  it("updates a round-starting row only on its message update while a queued instruction keeps Queued", () => {
+  it("updates a round-starting row only on its message update while a start that waits keeps Queued", () => {
     const startedAction: ActionDescriptor = {
       label: "Start worker",
       row_target: "fixer",
@@ -228,10 +228,10 @@ describe("ordinary worker rows rendering", () => {
       preview: { kind: "output", lines: [{ text: "Fixed parser edge case." }] },
     };
     const queuedAction: ActionDescriptor = {
-      label: "Instruct worker",
-      row_target: "fixer",
+      label: "Start worker",
+      row_target: "tester",
       status: "done",
-      ran: { text: "Add regression test", noun: "message" },
+      ran: { text: "Add regression test", noun: "brief" },
       facts: [{ kind: "worker", role: "implementer", state: "queued" }],
       row: ["worker", "result"],
       links: [{ kind: "input" }, { kind: "output" }],
@@ -249,7 +249,7 @@ describe("ordinary worker rows rendering", () => {
         content: "",
         tool_calls: [
           { id: "tc-start", name: "task", args: { name: "fixer", brief: { goal: "Fix parser" } } },
-          { id: "tc-queue", name: "instruct_worker", args: { worker: "fixer", instructions: "Add regression test" } },
+          { id: "tc-queue", name: "task", args: { name: "tester", brief: { goal: "Add regression test" } } },
         ],
         created_at: "t2",
       },
@@ -282,9 +282,10 @@ describe("ordinary worker rows rendering", () => {
         content: '{"status":"queued"}',
         tool_result: {
           content: '{"status":"queued"}',
-          tool: "instruct_worker",
+          tool: "task",
           tool_call_id: "tc-queue",
           assistant_message_id: "a1",
+          dispatch: { worker_id: "job-2", agent_type: "implementer" },
           action: queuedAction,
           outcome: "completed",
         },
@@ -303,7 +304,7 @@ describe("ordinary worker rows rendering", () => {
     expect(cards[0]?.textContent).toContain("Started");
     expect(cards[1]?.textContent).toContain("Queued");
 
-    // Host rewrites the round-starting message on completion; queued instruction is untouched.
+    // Host rewrites the round-starting message on completion; the queued start is untouched.
     flush(() =>
       setMessages((prev) =>
         prev.map((msg) =>

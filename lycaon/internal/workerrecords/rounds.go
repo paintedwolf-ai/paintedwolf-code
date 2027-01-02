@@ -1,6 +1,7 @@
 package workerrecords
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -174,10 +175,12 @@ type RoundSpec struct {
 	InstructionLastSeq  int64                    `json:"instruction_last_seq,omitempty"`
 	ExecutionTarget     string                   `json:"execution_target"`
 	ReviewSubject       json.RawMessage          `json:"review_subject,omitempty"`
-	Instruction         string                   `json:"instruction,omitempty"`
-	Goal                string                   `json:"goal,omitempty"`
-	AgentType           string                   `json:"agent_type,omitempty"`
-	ScopeMode           string                   `json:"scope_mode,omitempty"`
+	// InstructionID names the starting instruction when its row already has an id.
+	InstructionID string `json:"instruction_id,omitempty"`
+	Instruction   string `json:"instruction,omitempty"`
+	Goal          string `json:"goal,omitempty"`
+	AgentType     string `json:"agent_type,omitempty"`
+	ScopeMode     string `json:"scope_mode,omitempty"`
 	// Observed is the round the sender last saw, as on MessageSpec.
 	Observed *int64 `json:"-"`
 	// Accounts is the result this round answers; admission accounts for it
@@ -197,9 +200,8 @@ type RoundReceipt struct {
 	Ordinal        int64  `json:"ordinal"`
 	JobID          string `json:"job_id"`
 	InstructionSeq int64  `json:"instruction_seq,omitempty"`
-	// Accounted is the result admission accounted for, and AccountedJob its job.
-	Accounted    string `json:"accounted,omitempty"`
-	AccountedJob string `json:"accounted_job,omitempty"`
+	// Accounted is the result admission accounted for.
+	Accounted string `json:"accounted,omitempty"`
 }
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
@@ -335,7 +337,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	var opening OutstandingPage
 	if spec.Instruction == "" {
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, MessageInstruction, "", w.ChildSessionID.String, 0, sql.NullInt64{}, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -359,13 +361,13 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	if spec.Instruction != "" {
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
-			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
-			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: spec.Instruction,
+			ID: cmp.Or(spec.InstructionID, uuid.Must(uuid.NewV7()).String()), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
+			RecipientRole: string(RoleWorker), Kind: string(MessageInstruction), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: spec.Instruction,
 			OperationID: opID, CreatedAt: now,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, MessageInstruction, "", w.ChildSessionID.String, 0, sql.NullInt64{}, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -387,7 +389,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if spec.Accounts == "" {
 		return receipt, nil
 	}
-	owner, result, err := resultOwner(ctx, q, actor, spec.Accounts)
+	owner, _, err := resultOwner(ctx, q, actor, spec.Accounts)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -401,7 +403,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, err
 	}
 	if accounted == 1 {
-		receipt.Accounted, receipt.AccountedJob = spec.Accounts, result.WorkerJobID
+		receipt.Accounted = spec.Accounts
 	}
 	return receipt, nil
 }

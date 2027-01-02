@@ -67,36 +67,30 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if field, msg := validateLimitsPatch(raw, req); msg != "" {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field}, msg)
+	if field, reason := validateLimitsPatch(raw, req); field != "" {
+		s.responses.InvalidField(w, field, reason)
 		return
 	}
 
-	current := s.Service.Limits.Get(scope, projectDir)
-	var base settings.SessionLimits
-	if scope == llm.SettingsScopeProject {
-		base = s.Service.Limits.Get(llm.SettingsScopeGlobal, "")
-	} else {
-		base = settings.DefaultSessionLimits()
-	}
-	lim := applyLimitsPatch(current, base, raw, req)
-
 	switch scope {
 	case llm.SettingsScopeProject:
+		base := s.Service.Limits.Get(llm.SettingsScopeGlobal, "")
+		lim := applyLimitsPatch(s.Service.Limits.Get(scope, projectDir), base, raw, req)
 		overlay, refusal := settings.ProjectSpendOverlay(lim, base, slices.Collect(maps.Keys(raw)))
 		if refusal != nil {
 			s.responses.FailDetails(w, refusal.Code(), map[string]any{"field": refusal.Field}, projectSpendRefusalMessage(refusal))
 			return
 		}
-		lim = overlay
-		if err := s.Service.Limits.PutProject(projectDir, lim); err != nil {
+		if err := s.Service.Limits.PutProject(projectDir, overlay); err != nil {
 			if !ProjectSettingsWriteError(s.responses, w, err) {
 				s.responses.InternalError(w, r, err)
 			}
 			return
 		}
 	default:
-		if err := s.Service.Limits.PutGlobal(lim); err != nil {
+		if err := s.Service.Limits.UpdateGlobal(func(current settings.SessionLimits) settings.SessionLimits {
+			return applyLimitsPatch(current, settings.DefaultSessionLimits(), raw, req)
+		}); err != nil {
 			s.responses.InternalError(w, r, err)
 			return
 		}

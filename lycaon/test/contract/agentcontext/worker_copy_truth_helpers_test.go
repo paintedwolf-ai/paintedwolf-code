@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -144,14 +145,13 @@ func rosterMapForCell(cell workerStateMatrixCell, workerName, handle, workspace 
 	return row
 }
 
-var workerToolOps = map[string]workerstate.Operation{
-	"instruct_worker": workerstate.OpInstruct,
-	"answer_decision": workerstate.OpAnswer,
-	"preview_overlay": workerstate.OpPreview,
-	"promote_overlay": workerstate.OpPromote,
-	"reject_overlay":  workerstate.OpReject,
-	"shelve_overlay":  workerstate.OpShelve,
-	"worker_history":  workerstate.OpHistory,
+// workerActs maps the statement of each act to the operation it needs.
+var workerActs = map[string]workerstate.Operation{
+	"INTO instructions":   workerstate.OpInstruct,
+	"FROM result_changes": workerstate.OpPreview,
+	"INTO landings":       workerstate.OpPromote,
+	"INTO rejections":     workerstate.OpReject,
+	"INTO shelvings":      workerstate.OpShelve,
 }
 
 var volatilePromptVars = map[string]bool{
@@ -163,10 +163,10 @@ var volatilePromptVars = map[string]bool{
 	"worker_result": true, "last_worker_decision_request": true,
 	"message_count": true, "has_needs_reply": true, "round_instructions": true,
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,
-	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true,
+	"spend_under_cent": true, "latest_message_seq": true, "progress_snapshot": true, "open_plan_item": true,
 	"progress_closure_armed": true, "earlier_results": true, "instruction_count": true,
-	"prior_change": true, "workers_to_preview": true,
-	"workers_to_promote": true, "workers_to_reject": true, "workers_to_shelve": true,
+	"prior_change": true, "results_to_preview": true,
+	"results_to_promote": true, "results_to_reject": true, "results_to_shelve": true,
 }
 
 var (
@@ -235,7 +235,7 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	jobs := admissionJobMap{}
 	decs := admissionDecisionMap{}
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	svc := &workerops.Service{
+	svc := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Agents: func(agent string) (bool, bool) {

@@ -179,6 +179,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
+		RecordWriteOperations: recordcommitstest.Operations(),
 	}})
 	af.Boundary, af.Runtime.Boundary = boundary, boundary
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -850,6 +851,10 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 		"every tool":                   {ask("*"), "cat a*; rm b.txt", 1},
 		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
 		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
+		"nothing but changes":          {ask("command"), "rm a.txt && rm b.txt", 1},
+		"a change in a loop":           {ask("command"), "for f in a.txt b.txt; do rm $f; done", 1},
+		"a single change":              {ask("command", "rm"), "rm b.txt", 1},
+		"a rule about each change":     {ask("command", "rm"), "rm a.txt && rm b.txt", 2},
 		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -979,16 +984,22 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 			for _, pattern := range tc.rules {
 				rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: pattern, Effect: settings.ApprovalEffectAsk})
 			}
-			af, mgr := newPipelineApprovalFixtureWith(t, rules, []string{"task"})
+			af, mgr := newPipelineApprovalFixtureWith(t, rules, nil)
 			mgr.once = true
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
-				ID: "fixture", Tools: map[string]bool{"command": true, "read": true, "task": true}, CommandEffects: toolcontract.AllCommandEffects(),
+				ID: "fixture", Tools: map[string]bool{"command": true, "read": true}, CommandEffects: toolcontract.AllCommandEffects(),
 				RecordWriteOperations: recordcommitstest.Operations(),
 			}})
 			bench := recordcommitstest.New(t, af.Session)
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
-				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+				Store: bench.Store, Profiles: boundary,
+				Relations: recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
+					op := &specs[recordrelations.SharedFindings].Operations[0]
+					op.ReleasedTools = []string{"task"}
+					op.Approval = recordrelations.RowApproval{Tier: recordrelations.TierReversible, Title: "Save a finding", Text: "{summary}"}
+				}),
+				Rules:   recordcommitstest.NoRules,
 				Current: func(_ context.Context, call tools.ToolContext) (tools.ToolContext, error) { return call, nil },
 			})
 			inner := af.Runtime.Owners
@@ -1005,7 +1016,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 						// The program's own context writes, as its database commands do.
 						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
 						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
-							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Tool: "task", Op: recordrelations.RequestInsert,
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
 							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
 						}}, call.Host.RecordRequests.Admission())
 						if err == nil {

@@ -7,7 +7,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -62,7 +66,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 					t.Fatalf("unknown worker %s", w.ID)
 				}
 			}
-			_, err = f.svc.Instruct(ctx, f.coord, op("instruction"), workerops.Instruction{Worker: "surveyor", Instructions: "inspect", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}, f.enqueue("other"))
+			_, err = f.instruct(t, "instruction", workerops.Instruction{Worker: "surveyor", Instructions: "inspect", Observed: onRound(1)}, f.enqueue("other"))
 			var refused *workerops.Refusal
 			if !errors.As(err, &refused) || refused.View.Reason != workerstate.ReasonUnreadable || len(f.enqueued) != 0 {
 				t.Errorf("instruct error=%v enqueued=%d", err, len(f.enqueued))
@@ -72,10 +76,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			if len(history.Rounds) != 1 || history.Rounds[0].JobID != "active" {
 				t.Fatalf("damaged worker history %+v", history.Rounds)
 			}
-			stop, err := f.svc.Stop(ctx, f.coord, op("stop"), "surveyor", "", func(_ context.Context, id string) error {
-				f.settle(t, id, "", "")
-				return nil
-			})
+			stop, err := f.stop(t, "stop", f.workerID, "", func(jobID string) { f.settle(t, jobID, "", "") })
 			testutil.FailErr(t, "stop", err)
 			if stop.JobID != "active" {
 				t.Fatalf("stopped %q", stop.JobID)
@@ -86,7 +87,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			if !errors.Is(err, db.ErrDamaged) || !errors.As(err, &d) || d.WorkerID != f.workerID || d.Field != tc.field {
 				t.Fatalf("another round error=%v", err)
 			}
-			withdraw, err := f.svc.Stop(ctx, f.coord, op("close"), "surveyor", "", nil)
+			withdraw, err := f.stop(t, "close", f.workerID, "", nil)
 			testutil.FailErr(t, "withdraw", err)
 			if !withdraw.Withdrawn {
 				t.Fatal("worker remained open")
@@ -109,7 +110,7 @@ func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
 	if v := f.state(t); v.State != api.WorkerStateRecovering || v.Reason != workerstate.ReasonResultUnread || !v.Admits(workerstate.OpWithdraw) {
 		t.Fatalf("damaged result left %+v", v)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("more"), workerops.Instruction{Worker: "surveyor", Instructions: "go on", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 2}, nil)
+	_, err = f.instruct(t, "more", workerops.Instruction{Worker: "surveyor", Instructions: "go on", Observed: onRound(2)}, nil)
 	var refused *workerops.Refusal
 	if !errors.As(err, &refused) || !slices.Equal(refused.ClearableResults, []string{"result-earlier"}) {
 		t.Fatalf("an instruction past the damaged result: %v", err)
@@ -118,5 +119,40 @@ func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
 	testutil.FailErr(t, "account for the damaged result", err)
 	if v := f.state(t); v.State != api.WorkerStateIdle {
 		t.Fatalf("accounted result left %+v", v)
+	}
+}
+
+type damagedJobs struct{ jobs }
+
+func (j damagedJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := j.Get(id)
+	if !found {
+		return nil, false, nil
+	}
+	return nil, false, &jobstate.DamagedError{Task: task, Err: errors.New("date cannot be read")}
+}
+
+// A session can account for a result whose job is damaged, or it waits for that
+// result for good.
+func TestAResultOfADamagedJobCanBeAccountedFor(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.round(t, "done", "complete", "")
+			f.jobs["done"].Status = status
+			f.svc.Reader.Jobs = damagedJobs{f.jobs}
+			closure := progressclosure.New(f.records)
+			closure.SetStoppedWithWorkLeft(f.svc.WorkerStoppedWithWorkLeft)
+			rows := []recordrelations.WriteRequest{{
+				Relation: recordrelations.ResultAcknowledgements, Op: recordrelations.RequestInsert, ID: "result-done",
+				Values: map[string]any{"result_ref": "result-done"},
+			}}
+			prepared, err := progressclosure.AcknowledgementPreparer{Closure: closure, Database: f.db}.Prepare(t.Context(),
+				recordcommits.Commit{SessionID: f.coord.SessionID, Principal: f.coord.PrincipalID}, rows)
+			testutil.FailErr(t, "prepare the acknowledgement", err)
+			if len(prepared) != 1 || prepared[0] != nil {
+				t.Fatalf("stated %s of a worker whose job cannot be read", prepared)
+			}
+		})
 	}
 }

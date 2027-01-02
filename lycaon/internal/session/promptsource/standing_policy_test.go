@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -207,8 +208,8 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 	for _, meta := range []tools.ToolMeta{
 		{Name: "command", Description: "Run command"},
 		{Name: "request_tools", Description: "Request tools"},
-		{Name: "source_history", Deferred: true, Description: "Source history"},
-		{Name: "read_findings", Deferred: true, Description: "Read findings"},
+		{Name: "render_view", Deferred: true, Description: "Render a view"},
+		{Name: "view_image", Deferred: true, Description: "View an image"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
@@ -237,13 +238,13 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 		ProviderID:    "anthropic-primary",
 		Model:         "claude-sonnet-4-6",
 	}
-	loadable := []string{"source_history", "read_findings", "web_search", "mcp_alpha", "mcp_beta"}
+	loadable := []string{"render_view", "view_image", "web_search", "mcp_alpha", "mcp_beta"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "read_findings": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	}, turnload.Decision{Tools: map[string]float64{"render_view": 0.9, "view_image": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
@@ -277,8 +278,8 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 			LoadedTools:      loadingSvc.LoadedTools,
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 				WebSearchEnabled: func() bool { return true },
-				ReconcileStandingTools: func(ctx context.Context, s *api.Session, permitted []tools.ToolMeta) {
-					loadingSvc.ReconcileStandingTools(ctx, s, permitted, reg)
+				ReconcileStandingTools: func(ctx context.Context, s *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+					loadingSvc.ReconcileStandingTools(ctx, s, permitted, plan, reg)
 				},
 				OnModelFailover: loadingSvc.RecordModelFailover,
 			},
@@ -318,18 +319,18 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		switch round {
 		case 0:
 			h.reg.remove("mcp_alpha")
-			h.lister.revoke("read_findings", "mcp_beta")
+			h.lister.revoke("view_image", "mcp_beta")
 			return modelcall.Completion{
 				ProviderID: "anthropic-primary",
 				Model:      "claude-sonnet-4-6",
-				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "source_history", Args: map[string]any{}}},
+				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "render_view", Args: map[string]any{}}},
 			}, nil
 		case 1:
 			return modelcall.Completion{
 				ProviderID: "openai-backup",
 				Model:      "gpt-5",
 				ToolCalls: []api.ToolCall{
-					{ID: "c2", Name: "read_findings", Args: map[string]any{}},
+					{ID: "c2", Name: "view_image", Args: map[string]any{}},
 					{ID: "c3", Name: "mcp_beta", Args: map[string]any{}},
 				},
 			}, nil
@@ -357,7 +358,7 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 	if len(h.client.offered) != 3 {
 		t.Fatalf("expected 3 model rounds, got %d: %v", len(h.client.offered), h.client.offered)
 	}
-	for _, want := range []string{"source_history", "read_findings", "mcp_alpha", "mcp_beta"} {
+	for _, want := range []string{"render_view", "view_image", "mcp_alpha", "mcp_beta"} {
 		if !slices.Contains(h.client.offered[0], want) {
 			t.Fatalf("round 0 missing %q: %v", want, h.client.offered[0])
 		}
@@ -365,29 +366,29 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 	if slices.Contains(h.client.offered[0], "web_search") {
 		t.Fatalf("round 0 should not offer web_search: %v", h.client.offered[0])
 	}
-	for _, absent := range []string{"mcp_alpha", "mcp_beta", "read_findings", "web_search"} {
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "view_image", "web_search"} {
 		if slices.Contains(h.client.offered[1], absent) {
 			t.Fatalf("round 1 leaked %q into req.Tools: %v", absent, h.client.offered[1])
 		}
 	}
-	for _, absent := range []string{"mcp_alpha", "mcp_beta", "read_findings", "web_search"} {
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "view_image", "web_search"} {
 		if slices.Contains(h.client.offered[2], absent) {
 			t.Fatalf("round 2 after failover leaked revoked %q: %v", absent, h.client.offered[2])
 		}
 	}
-	if h.invoked["source_history"] != 1 {
-		t.Fatalf("expected survey_repo invoked once, got %d", h.invoked["source_history"])
+	if h.invoked["render_view"] != 1 {
+		t.Fatalf("expected render_view invoked once, got %d", h.invoked["render_view"])
 	}
-	if h.invoked["read_findings"] != 0 || h.invoked["mcp_beta"] != 0 || h.invoked["mcp_alpha"] != 0 {
+	if h.invoked["view_image"] != 0 || h.invoked["mcp_beta"] != 0 || h.invoked["mcp_alpha"] != 0 {
 		t.Fatalf("revoked/unavailable tools must never execute: %v", h.invoked)
 	}
-	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "read_findings", nil); err == nil {
-		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked read_findings")
+	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "view_image", nil); err == nil {
+		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked view_image")
 	}
 	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "mcp_beta", nil); err == nil {
 		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked mcp_beta")
 	}
-	for _, name := range []string{"mcp_alpha", "mcp_beta", "read_findings"} {
+	for _, name := range []string{"mcp_alpha", "mcp_beta", "view_image"} {
 		if h.ledger.Loadable(h.sess.ID, name) {
 			t.Fatalf("%s can still be activated", name)
 		}
@@ -399,8 +400,8 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 	ledger := turnload.NewLedger()
 	reg := newProdTestRegistry()
 	for _, meta := range []tools.ToolMeta{
-		{Name: "source_history", Deferred: true, Description: "Source history"},
-		{Name: "read_findings", Deferred: true, Description: "Read findings"},
+		{Name: "render_view", Deferred: true, Description: "Render a view"},
+		{Name: "view_image", Deferred: true, Description: "View an image"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 	} {
@@ -421,12 +422,12 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 		ProviderID:    "anthropic-primary",
 		Model:         "claude-sonnet-4-6",
 	}
-	loadable := []string{"source_history", "read_findings", "web_search", "mcp_alpha"}
+	loadable := []string{"render_view", "view_image", "web_search", "mcp_alpha"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "read_findings": 0.9}})
+	}, turnload.Decision{Tools: map[string]float64{"render_view": 0.9, "view_image": 0.9}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Loadable:         loadable,
@@ -462,19 +463,19 @@ func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
 	}
 
 	permitted := []tools.ToolMeta{
-		{Name: "source_history"},
+		{Name: "render_view"},
 		{Name: "web_search"},
 	}
-	deps.ReconcileStandingTools(ctx, sess, permitted)
+	deps.ReconcileStandingTools(ctx, sess, permitted, toolsurface.Compile(nil, []string{"render_view", "web_search"}))
 	loaded = deps.LoadedTools(sess.ID)
-	if loaded["read_findings"] || !loaded["source_history"] {
-		t.Fatalf("after revocation loaded=%v, want source_history active and read_findings withdrawn", loaded)
+	if loaded["view_image"] || !loaded["render_view"] {
+		t.Fatalf("after revocation loaded=%v, want render_view active and view_image withdrawn", loaded)
 	}
 
 	deps.OnModelFailover(ctx, sess, sess.ProviderID, sess.Model, "openai-backup", "gpt-5")
-	ledger.Activate(sess.ID, []string{"read_findings", "web_search"}, "research")
+	ledger.Activate(sess.ID, []string{"view_image", "web_search"}, "research")
 	loaded = deps.LoadedTools(sess.ID)
-	if loaded["read_findings"] || !loaded["web_search"] || !loaded["source_history"] {
+	if loaded["view_image"] || !loaded["web_search"] || !loaded["render_view"] {
 		t.Fatalf("invalid grant after failover: %v", loaded)
 	}
 }

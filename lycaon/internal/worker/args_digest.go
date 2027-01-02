@@ -26,16 +26,3 @@ func taskToolArgsDigest(args map[string]any, tctx tools.ToolContext) (string, er
 	digest := sha256.Sum256(raw)
 	return fmt.Sprintf("%x", digest[:]), nil
 }
-
-func instructArgsDigest(args map[string]any, tctx tools.ToolContext) (string, error) {
-	raw, err := json.Marshal(struct {
-		Tool      string         `json:"tool"`
-		SessionID string         `json:"session_id"`
-		Args      map[string]any `json:"args"`
-	}{InstructWorkerTool, strings.TrimSpace(tctx.Identity.SessionID), args})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", sum[:]), nil
-}

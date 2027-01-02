@@ -108,10 +108,14 @@
         "diagnostics_export_failed",
         "pricing_no_source",
         "backup_invalid",
+        "backup_storage_failed",
+        "backup_upload_incomplete",
+        "recovery_snapshot_not_found",
         "backup_incomplete",
         "backup_incompatible",
         "backup_unavailable",
         "store_incompatible",
+        "history_integrity_failed",
         "export_format_invalid",
         "checkpoint_not_found",
         "approval_grant_not_found",
@@ -144,6 +148,9 @@
         "file_briefing_not_found",
         "file_briefing_unavailable",
         "source_version_unavailable",
+        "root_without_repository",
+        "git_comparison_failed",
+        "git_movement_commit_unrecorded",
         "choice_transition_not_found",
         "choice_transition_actor_denied",
         "choice_transition_not_armed",
@@ -162,8 +169,16 @@
         "git_stash_failed",
         "worktree_not_bound",
         "worktree_already_bound",
+        "session_has_worktree",
         "worktree_branch_exists",
         "worktree_dirty",
+        "worktree_save_pending",
+        "worktree_save_conflict",
+        "worktree_unsaved_edits",
+        "worktree_unmanaged",
+        "worktree_replaced",
+        "worktree_branch_changed",
+        "worktree_damaged",
         "worktree_stale",
         "worktree_land_blocked",
         "worktree_not_found",
@@ -196,6 +211,7 @@
         "event_replay_unavailable",
         "invalid_request",
         "provider_catalog_unavailable",
+        "model_assignment_refused",
         "invalid_workflow_transition",
         "invalid_workflow_target",
         "invalid_workflow_revision",
@@ -222,6 +238,7 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "device_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
         "project_spend_ceiling_required",
@@ -280,6 +297,9 @@
         "editor_revision_conflict",
         "editor_replica_epoch",
         "editor_replica_identity",
+        "window_identity_mismatch",
+        "python_activity_ambiguous",
+        "python_activity_not_visible",
         "editor_root_detached",
         "source_presentation_effect_changed",
         "source_already_exists",
@@ -436,6 +456,8 @@
         "workflow_validation_failed",
         "managed_secret_not_found",
         "source_history_not_found",
+        "source_location_not_found",
+        "command_observation_not_found",
         "source_presentation_not_found",
         "source_pin_not_found",
         "source_effect_not_found",
@@ -545,8 +567,16 @@
           "unauthorized",
           "forbidden"
         ],
+        "no_editable_file": [
+          "source_path_denied",
+          "source_not_found",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
         "notice_rail_suppressed": [
           "source_view_not_found",
+          "source_view_revision_changed",
           "source_workspace_mismatch",
           "rate_limited"
         ],
@@ -561,6 +591,11 @@
           "provider_unreachable",
           "provider_silent"
         ],
+        "recovery_snapshot_unusable": [
+          "recovery_snapshot_not_found",
+          "backup_incompatible",
+          "recovery_snapshot_invalid"
+        ],
         "refused_before_write": [
           "unsupported_media_type",
           "method_not_allowed",
@@ -568,6 +603,7 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "device_settings_need_repair",
           "project_limits_device_only",
           "project_spend_looser",
           "project_spend_ceiling_required",
@@ -602,7 +638,7 @@
         "source_observation_missing": [
           "not_found",
           "session_not_found",
-          "source_history_not_found"
+          "command_observation_not_found"
         ],
         "source_only_document": [
           "source_read_only",
@@ -712,7 +748,8 @@
         "visual_perception",
         "command",
         "terminal",
-        "file"
+        "file",
+        "comparison"
       ]
     },
     "ApprovalTargetKind": {
@@ -1109,14 +1146,6 @@
         ]
       }
     },
-    "CommandProgramProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "CommandProgramState": {
       "values": [
         "running",
@@ -1143,15 +1172,6 @@
           "interrupted"
         ]
       }
-    },
-    "CommandProgressReceiptState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "CommitComparisonStage": {
       "values": [
@@ -1220,6 +1240,13 @@
         "direct_ip"
       ]
     },
+    "ContentApplyUncomparedReason": {
+      "values": [
+        "too_large",
+        "not_text",
+        "same_text"
+      ]
+    },
     "ContentAuthority": {
       "values": [
         "system",
@@ -1235,6 +1262,12 @@
           "user"
         ]
       }
+    },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
     },
     "ContentTrustTier": {
       "values": [
@@ -1363,6 +1396,7 @@
         "unsupported",
         "syntax",
         "unknown_object",
+        "value_count",
         "unknown_name",
         "attach_refused",
         "recovery",
@@ -1385,7 +1419,8 @@
         "records_coded",
         "database_host_owned",
         "plan_invalid",
-        "records_held"
+        "records_held",
+        "records_failed"
       ],
       "groups": {
         "recovery_safe": [
@@ -1404,6 +1439,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "unknown_name",
           "attach_refused",
           "stale",
@@ -1421,6 +1457,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "attach_refused",
           "admission",
           "execution",
@@ -1430,7 +1467,8 @@
           "interrupted",
           "budget_exceeded",
           "filling",
-          "records_held"
+          "records_held",
+          "records_failed"
         ],
         "undecided": [
           "recovery",
@@ -1822,6 +1860,49 @@
         "tag"
       ]
     },
+    "GitRefusalReason": {
+      "values": [
+        "branch_exists",
+        "branch_missing",
+        "branch_required",
+        "revision_required",
+        "single_upstream_required",
+        "paths_required",
+        "path_limit",
+        "path_outside_repository",
+        "path_parent_not_folder",
+        "unsupported_file_kind",
+        "operation_unsupported",
+        "operation_in_progress",
+        "nothing_in_progress",
+        "unresolved_conflicts",
+        "marks_of_another_bisect",
+        "ignored_files_in_the_way",
+        "ignored_files_not_shown",
+        "ignored_files_unreadable",
+        "ignored_files_too_large",
+        "ignored_files_not_kept",
+        "repository_changed",
+        "index_entry_invalid",
+        "stash_missing",
+        "stash_invalid",
+        "stash_ambiguous",
+        "repository_too_large",
+        "copy_limit",
+        "lfs_change_unsupported",
+        "lfs_content_missing",
+        "submodule_change_unsupported",
+        "nested_repository_unavailable",
+        "sparse_checkout_unsupported",
+        "replacement_history_unsupported",
+        "repository_root_required",
+        "linked_storage_missing",
+        "storage_link_not_followed",
+        "fetch_head_malformed",
+        "git_view_unavailable",
+        "git_command_failed"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -2120,23 +2201,6 @@
         ]
       }
     },
-    "InvocationProgressRecordState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
-    "InvocationProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "InvocationRecoveryPolicy": {
       "values": [
         "none",
@@ -2424,6 +2488,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
         "worker_continuation",
         "worker_decision_answer",
         "person_decision",
@@ -3503,6 +3568,12 @@
         "shutdown"
       ]
     },
+    "TurnEffectKind": {
+      "values": [
+        "ends",
+        "parks"
+      ]
+    },
     "TurnOrigin": {
       "values": [
         "user",
@@ -3757,6 +3828,105 @@
         ]
       }
     },
+    "WatchQueryEnd": {
+      "values": [
+        "completed",
+        "expired",
+        "canceled",
+        "authority_lost",
+        "definition_changed",
+        "relation_removed",
+        "budget",
+        "sql_error",
+        "source_ended",
+        "session_stopped",
+        "stored_state_unreadable"
+      ]
+    },
+    "WatchQueryRefusal": {
+      "values": [
+        "invalid_sql",
+        "unknown_object",
+        "unknown_database",
+        "filter_required",
+        "query_fails",
+        "writes",
+        "no_change_source",
+        "relation_history",
+        "relation_feeds_delivery",
+        "relation_host_operation",
+        "relation_withheld",
+        "relation_undeclared",
+        "kind_required",
+        "kind_unread",
+        "column_not_applicable",
+        "target_unbound",
+        "snapshot_scoped_id",
+        "undeclared_function",
+        "nondeterministic",
+        "clock_dependent",
+        "time_shape",
+        "calendar_shape",
+        "never_due",
+        "occurrence_source",
+        "since_unsupported",
+        "occurrence_shape",
+        "order_sensitive",
+        "subquery_rows",
+        "unread_rows",
+        "unprovable",
+        "unstable_order",
+        "transition_key",
+        "parameters",
+        "other",
+        "budget",
+        "records_unavailable",
+        "watches_unavailable"
+      ],
+      "groups": {
+        "no_answer": [
+          "budget",
+          "records_unavailable",
+          "watches_unavailable"
+        ],
+        "unwatchable": [
+          "invalid_sql",
+          "unknown_object",
+          "unknown_database",
+          "filter_required",
+          "query_fails",
+          "writes",
+          "no_change_source",
+          "relation_history",
+          "relation_feeds_delivery",
+          "relation_host_operation",
+          "relation_withheld",
+          "relation_undeclared",
+          "kind_required",
+          "kind_unread",
+          "column_not_applicable",
+          "target_unbound",
+          "snapshot_scoped_id",
+          "undeclared_function",
+          "nondeterministic",
+          "clock_dependent",
+          "time_shape",
+          "calendar_shape",
+          "never_due",
+          "occurrence_source",
+          "since_unsupported",
+          "occurrence_shape",
+          "order_sensitive",
+          "subquery_rows",
+          "unread_rows",
+          "unprovable",
+          "unstable_order",
+          "transition_key",
+          "parameters",
+          "other"
+        ]
+      }
+    },
     "WatchReservationState": {
       "values": [
         "pending",
@@ -3962,6 +4132,7 @@
         "results_waiting",
         "result_unsealed",
         "write_overlap",
+        "coordination_profile_required",
         "instructions_unreadable"
       ]
     },

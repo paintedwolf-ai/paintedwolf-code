@@ -35,6 +35,8 @@ type State struct {
 	// ordinal interval omitted by a HistoryCoverage frame.
 	OmittedFromOrd    int64
 	OmittedThroughOrd int64
+	// OmittedReportOrds are the ordinals of the worker reports in that interval.
+	OmittedReportOrds []int64
 	// Inputs digests, by name, the host facts this row was rendered from, so a
 	// later request can say which of them changed its text.
 	Inputs map[string]string

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -62,6 +63,7 @@ func (a TurnAuthority) ActorAuthority() toolvocabtest.ActorAuthority {
 }
 
 type executorCacheKey struct {
+	hasFolder      bool
 	revision       string
 	posture        api.SessionPosture
 	askClamped     bool
@@ -75,6 +77,16 @@ type programTableKey struct {
 	surfaceID string
 	rootCount int
 	writeMode recordrelations.WriteMode
+	worker    bool
+	reviewer  bool
+}
+
+// tableKey names every part of filter that decides a program table here.
+func tableKey(filter platform.ToolFilter) programTableKey {
+	return programTableKey{
+		profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode,
+		worker: filter.RecordTopology.IsWorker, reviewer: len(filter.RecordTopology.ReviewAssignments) > 0,
+	}
 }
 
 type executorBundle struct {
@@ -131,8 +143,9 @@ func newAuthorityMemoStore() *authorityMemoStore {
 
 // shared returns the held authority with the same content as auth, or holds
 // auth. Thousands of states freeze to the same turn, and each reader carries
-// its own fact maps. The key covers all that the reader shows and every host
-// fact from which it derives other readers.
+// its own fact maps. The key covers all that the reader shows, every host fact
+// from which it derives other readers, and the tool entries. Their argument
+// schemas are in the digest.
 func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, posture api.SessionPosture) TurnAuthority {
 	if auth.Digest == "" {
 		return auth
@@ -142,7 +155,11 @@ func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, 
 		revision = host.Catalog.Revision
 	}
 	host.Catalog, host.Profiles, host.Schemas = nil, nil, nil
-	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan))
+	metas := slices.Clone(auth.Metas)
+	for i := range metas {
+		metas[i].ArgsSchema = nil
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v|%#v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan, metas))
 	s.frozenMu.Lock()
 	defer s.frozenMu.Unlock()
 	if held, ok := s.distinct[key]; ok {
@@ -287,21 +304,23 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, true, clampReadOnly, webSearch, externalHidden, mcpState)
 }
 
 func executorBundleForOverlayWithStore(
 	store *authorityMemoStore,
 	overlay PackOverlay,
 	posture api.SessionPosture,
-	clampReadOnly, webSearch, externalHidden bool,
+	hasFolder, clampReadOnly, webSearch, externalHidden bool,
 	mcpState MCPState,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
+	narrowed = sandbox.ProfilesFor(narrowed, hasFolder)
 	key := executorCacheKey{
+		hasFolder:      hasFolder,
 		revision:       overlay.Catalog.Revision,
 		posture:        posture,
 		askClamped:     clampReadOnly,
@@ -351,7 +370,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -369,7 +388,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
+	key := tableKey(filter)
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -491,7 +510,7 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
+		store, overlay, state.Posture, state.RootCount > 0, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -589,7 +608,6 @@ func buildCoordinatorTurnInputs(
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       bundle.exec.Metadata,
 		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return state.RootCount, nil },
-		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return state.ProjectChat, nil },
 	})
 	deps := promptloop.ContextDeps{
 		Tools:  bundle.reg,
@@ -690,6 +708,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
 
 		SessionScratchDir: state.SessionScratchDir,
 		AllowedAgents:     state.RunContext.AllowedAgents,
@@ -703,6 +722,15 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 			state.ID, host.RootCount, host.HasGit, host.HasAnyGitRoot, state.RootCount, state.HasGit, state.HasAnyGitRoot)
 	}
 	return host, nil
+}
+
+// closedPersonalPlaces are the closed folders of a computer that has two of
+// them, under the postures that ask before they are read.
+func closedPersonalPlaces(posture gate.Posture) []string {
+	if !posture.Enables(api.GateSensitiveLocation) {
+		return nil
+	}
+	return []string{"~/Desktop", "~/Documents"}
 }
 
 // synthesizedRoots describes a state that names only its root count and Git

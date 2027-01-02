@@ -108,6 +108,17 @@ func (inv *HostStateInventory) envToggleRows(ctx context.Context) []DomainClassR
 			rows = append(rows, c, w)
 		}
 	}
+	for _, held := range []bool{false, true} {
+		val := fmt.Sprintf("%t", held)
+		w := row("held_review", "internal/session/workerworkspace:RecordTopology", val, RecipientWorker)
+		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) { s.HoldsReview = held }, func(ws hoststate.WorkerState) bool { return ws.HoldsReview == held })
+		if ws, _, ok := inv.workerWitness(func(ws hoststate.WorkerState, obs stateObservation) bool {
+			return ws.HoldsReview == held && obs.QueriesReviews == held
+		}); ok {
+			w = w.witness(ws.ID, val, "reader="+val)
+		}
+		rows = append(rows, w)
+	}
 	for _, tmp := range d.TempStates {
 		c := row("temp_roots", "internal/session/profiles:Machine", string(tmp), RecipientCoordinator)
 		c.FuzzSelectable = coordinatorResolvesTo(d, func(s *hoststate.CoordinatorSeed) { s.TempState = tmp }, func(st hoststate.CoordinatorState) bool { return st.TempState == tmp })

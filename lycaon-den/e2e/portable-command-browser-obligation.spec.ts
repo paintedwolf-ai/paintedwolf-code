@@ -45,11 +45,7 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     expect(prompt.ok(), await prompt.text()).toBe(true);
 
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("update_progress");
-    const progressRaw = await driver.completed(await driver.invoke("update_progress", {
-      replace: [{ label: "Build index.html and verify via capture_page" }],
-    }));
-    const [progressItemId] = (JSON.parse(progressRaw) as { open_rows: { id: string }[] }).open_rows.map((row) => row.id);
+    await driver.insert("plan", { label: "Build index.html and verify via capture_page" });
 
     // Phase 1: build index.html via portable command (external_exec / completed receipt).
     const buildHtml = [
@@ -88,10 +84,7 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     const captureOutput = await driver.completed(captureCallId);
     expect(captureOutput).toBeTruthy();
 
-    // Update the progress item after the capture_page verification completes.
-    await driver.completed(await driver.invoke("update_progress", {
-      update: [{ id: progressItemId, state: "done" }],
-    }));
+    await driver.finishPlan();
 
     const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
     expect(pending.pending).toBe(true);
@@ -163,8 +156,9 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     await activateProject(page, project.id);
     await openSessionRow(page, sessionId);
 
-    const reloadedSpan = liveChatStage(page).getByTestId("activity-span-card").last();
-    await expandDisclosure(reloadedSpan);
+    const reloadedSpans = liveChatStage(page).getByTestId("activity-span-card");
+    await expect(reloadedSpans.last()).toBeVisible({ timeout: 30_000 });
+    for (const span of await reloadedSpans.all()) await expandDisclosure(span);
     await expect(liveChatStage(page).locator('[data-tool="capture_page"]').last()).toBeAttached({ timeout: 30_000 });
 
     const afterReloadArtifacts = await apiJson<ArtifactListResponse>(request, "GET", `/v1/projects/${project.id}/artifacts`);

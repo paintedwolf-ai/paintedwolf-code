@@ -23,8 +23,8 @@ type RunnerConfig struct {
 		// ChunkFiles caps each engine invocation. Completed chunks persist until
 		// scan completion so interrupted scans can resume.
 		ChunkFiles int `yaml:"chunk_files"`
-		// FileTimeoutMs bounds one file inside an invocation for engines that
-		// read files one at a time; an overrun is a target_unscanned warning.
+		// FileTimeoutMs bounds one file inside an invocation; an overrun is a
+		// target_unscanned warning.
 		FileTimeoutMs int `yaml:"file_timeout_ms"`
 	} `yaml:"runner"`
 }

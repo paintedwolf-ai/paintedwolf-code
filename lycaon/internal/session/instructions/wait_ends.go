@@ -21,9 +21,10 @@ type WaitEnd struct {
 
 // SetWaitEnds installs the source of waits that ended without a resume turn
 // of their own, such as a parked program the opening input interrupted. The
-// source keeps each one until show has stored its message.
-func (m *Service) SetWaitEnds(deliver func(ctx context.Context, sessionID string, show func(WaitEnd) error) error) {
-	m.waitEnds = deliver
+// source keeps each one until show has stored its message. told is called after
+// a message that shows results is stored; a wait's message has the wait's ID.
+func (m *Service) SetWaitEnds(deliver func(ctx context.Context, sessionID string, show func(WaitEnd) error) error, told func(messageID string)) {
+	m.waitEnds, m.waitTold = deliver, told
 }
 
 // deliverWaitEnds opens the turn with the waits that ended for it, each in a
@@ -49,8 +50,12 @@ func (m *Service) appendShowing(ctx context.Context, id string, msg api.Message,
 	if len(shows) == 0 {
 		return m.transcript.AppendOnce(ctx, id, msg, nil)
 	}
-	return m.transcript.AppendOnce(ctx, id, msg, func(tx *sql.Tx) error {
+	err := m.transcript.AppendOnce(ctx, id, msg, func(tx *sql.Tx) error {
 		_, err := owedresults.CloseSourcesTx(ctx, tx, id, msg.ID, shows)
 		return err
 	})
+	if err == nil && m.waitTold != nil {
+		m.waitTold(msg.ID)
+	}
+	return err
 }

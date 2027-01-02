@@ -26,8 +26,6 @@ type Vocabulary struct {
 	Owners        map[string]bool
 	Tools         map[string]bool
 	EvidenceKinds map[string]bool
-	// HasCard reports whether a tool declares an action card.
-	HasCard func(tool string) bool
 }
 
 // Close joins the catalog with the DDL. Every entry must have exactly one
@@ -51,7 +49,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if t.Database != e.Database {
 			errs = append(errs, fmt.Errorf("record relation %s is declared in the %s database, catalog says %s", name, t.Database, e.Database))
 		}
-		if !vocab.Owners[e.Owner] {
+		if !vocab.Owners[e.Owner] && !slices.Contains(c.Owners, e.Owner) {
 			errs = append(errs, fmt.Errorf("record relation %s: owner %q is not a subsystem owner", name, e.Owner))
 		}
 		if e.RequiresTool != "" && !vocab.Tools[e.RequiresTool] {
@@ -60,11 +58,11 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		if card := e.Presentation; card != (Presentation{}) && !vocab.HasCard(card.Tool) {
-			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
+		if strings.TrimSpace(e.Label) == "" {
+			errs = append(errs, fmt.Errorf("record relation %s has no label", name))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Presentation: e.Presentation, Write: e.Write}
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns, ShowsEnd: e.ShowsEnd,
+			Untrusted: e.Untrusted, FileText: e.FileText, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Label: e.Label, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -83,6 +81,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
 		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted)
+		if e.ShowsEnd.Declared() {
+			named = append(append(named, e.ShowsEnd.ID), e.ShowsEnd.By...)
+		}
 		for _, q := range e.pins() {
 			named = append(named, q.Column)
 		}
@@ -107,6 +108,13 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 				}
 			}
 		}
+		if e.Pattern != "" {
+			named = append(named, e.Pattern)
+		}
+		if e.ReadsFrom != "" {
+			named = append(named, e.ReadsFrom)
+		}
+		named = append(named, e.Watch.namedColumns()...)
 		for _, col := range named {
 			if !slices.Contains(all, col) {
 				errs = append(errs, fmt.Errorf("record relation %s names undeclared column %s", name, col))
@@ -130,6 +138,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 	}
 	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
 	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
+	errs = append(errs, validateDatabaseLabels(c.DatabaseLabels)...)
 	if _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
 		errs = append(errs, err)
 	}
@@ -138,6 +147,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, validateReferences(r, tables)...)
 		}
 		for _, q := range r.Pins() {
+			if q.Example != "" {
+				continue
+			}
 			src, ok := tables[q.From.Relation]
 			if !ok || src.Database != r.Database {
 				errs = append(errs, fmt.Errorf("record relation %s takes %s from %s, outside its database", r.Name, q.Column, q.From.Relation))
@@ -150,6 +162,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			}
 		}
 	}
+	errs = append(errs, checkReleasedReads(out))
 	return out, errors.Join(errs...)
 }
 

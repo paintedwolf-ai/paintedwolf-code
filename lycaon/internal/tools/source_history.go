@@ -12,13 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
-// OffersSourceHistory reports whether this turn's plan can resolve source_history,
-// so rejection copy names it only to an agent that can call it. A profile can
-// hold a tool the turn's surface leaves out.
-func OffersSourceHistory(tc ToolContext) bool {
-	return tc.Turn.TurnToolPlan.Addressable("source_history")
-}
-
 // SourceHistory supplies independent read services to a tool invocation.
 type SourceHistory struct {
 	Files      SourceFileHistory
@@ -87,9 +80,13 @@ type SourceTreeReader interface {
 	TreeMovesUnchanged(ctx context.Context, tree SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error)
 }
 
-// DeliveredSourceReader finds what a session last read of a file.
+// DeliveredSourceReader finds what a session read of a file.
 type DeliveredSourceReader interface {
-	LastDeliveredSource(ctx context.Context, sessionID, rootID, path string) (toolcontract.SourcePin, bool, error)
+	// DeliveredSources returns each content of one file that the session read,
+	// the last one read first.
+	DeliveredSources(ctx context.Context, sessionID, rootID, path string) ([]toolcontract.SourcePin, error)
+	// DeliveredSourcePaths names the files in one folder that the session read.
+	DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error)
 }
 
 // SourceWindowReader lists a session's command windows that have not settled.
@@ -126,6 +123,8 @@ type SourceFileHistory interface {
 	StoredVersions(ctx context.Context, projectID string, versionIDs []string) (map[string]sourceledger.StoredVersion, error)
 	ReadRestorableVersion(context.Context, string, string) (sourceledger.RestorableVersion, error)
 	QueryFileVersions(context.Context, string, string, int, int64) (sourceledger.FileVersionsResult, error)
+	// SessionPathsUnder names the files in one folder that a session changed.
+	SessionPathsUnder(ctx context.Context, projectID, sessionID string, branch sourcebranch.ID, rootID, folder string) ([]string, error)
 	ResolveHeadByFile(context.Context, string, sourcebranch.ID, string) (sourceledger.BranchHead, error)
 	ResolveDeletedPath(context.Context, string, sourcebranch.ID, string, string) (sourceledger.DeletedPath, error)
 	EffectsForBriefClass(ctx context.Context, projectID, viewerSessionID string, duringCommand bool, afterOrdinal, throughOrdinal int64, limit int) ([]sourceledger.Effect, error)

@@ -163,7 +163,6 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}
 	m.WorkerRecords = workerrecords.New(store.DB())
 	m.Coordinator.ProgressClosure = progressclosure.New(m.WorkerRecords)
-	m.Coordinator.ProgressClosure.SetNames(m.WorkerRecords)
 	turnCloseouts := closeouts.New(store.Sessions)
 	turnExecution := execution.NewLifetime(gate)
 	turnStatus := execution.NewStatus(store.Sessions, store.Transcript)
@@ -176,6 +175,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnTranscript.SetResults(store.Evidence)
 	workerNotes := workeroutcomes.NewNotes(store.Sessions, store.Transcript, nil, nil, nil)
 	m.Verification = sessionverification.New(store.Sessions, store.Transcript, m.Workspace, turnTranscript)
+	m.Verification.SetDeliveries(store.Deliveries)
 	m.Verification.Evidence = closeoutevidence.New(store.Sessions, store.Evidence)
 	workerCards := workerresults.NewCards(store.Transcript, turnTranscript, nil, turnCloseouts)
 	research := researchwarm.New(store.Sessions, gate, turnTranscript.Append)
@@ -206,12 +206,12 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Submissions = submissions.New(store.Sessions, store.Submissions, store.People, queueStore, gate, recovery, turnSpend, drafts, turnSubmissionState, &turnExecution.Prompt, m.Admission.RunLocked, turnTranscript.AppendContinuation, m.Admission.RoundComplete, turnTurns.HostTurnBlockedStatus)
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Checkpoints, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
-	m.ToolContext.SetWorkers(m.WorkerRecords)
+	m.ToolContext.SetWorkers(m.WorkerRecords, workerState.WorkerCycleIdle)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})
 
-	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, ProgressClosure: m.Coordinator.ProgressClosure, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
+	m.RewindRuntime = &rewindruntime.Service{Promotion: m.Promotion, Closeouts: turnCloseouts, History: turnHistory, Queue: queueStore, Drafts: drafts, Submissions: turnSubmissionState}
 	rewinds := checkpointcontrol.NewRewinds(store.Sessions, store.Transcript, store.Rewind, captures, &turnExecution.Prompt, m.Workspace, nil, nil, nil, checkpointcontrol.Runtime{
 		WorkersInFlight: func(ctx context.Context, sess *api.Session) (int, bool) {
 			state := workerState.ForSession(ctx, sess)
@@ -220,7 +220,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		ResetWorkers: m.RewindRuntime.ResetWorkers, ResetCoordinator: m.RewindRuntime.ResetCoordinator, ResetTurnLedgers: m.RewindRuntime.ResetTurnLedgers, ResetProgress: m.RewindRuntime.ResetProgress, ResetQueue: m.RewindRuntime.ResetQueue,
 	})
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
-	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{})
+	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{})
 	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
 	_ = m.Resources.RegisterDisposal("left-open-receipts", 98, func(_ context.Context, id string) error {
 		turnSubmissionState.ForgetSession(id)
@@ -231,8 +231,8 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerChanged := workeroutcomes.NewChangedSummaries()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Closure: m.Coordinator.ProgressClosure})
-	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Changed: workerChanged, DataDir: func() string { return m.Workspace.DataDir }, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
+	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations})
+	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, Deliveries: store.Deliveries, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Changed: workerChanged, DataDir: func() string { return m.Workspace.DataDir }, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
 		if task == nil || (task.WorkspaceRoot == "" && !task.EffectiveScope().IsWrite() && CheckpointStoreDirForTask(task) == "") {
 			return nil, nil
 		}
@@ -243,7 +243,8 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Guidance.SetToolResults(interruptions)
 	m.Coordinator.Guidance.SetOwedResults(store.DB())
 	m.Processes = processcontrol.New(store.DB(), store.Sessions, m.Verification, m.ToolPolicy, m.Coordinator.Guidance)
-	m.Workers = workerexecution.New(store.Sessions, store.Evidence, m.Workspace, gate, m.Coordinator.Guidance, m.Limits, router, workerexecution.PeerServices{Cards: workerCards, Cancellations: workerCancellations, Delivery: workerDelivery, Summaries: workerSummaries, Results: workerResults, Changed: workerChanged, State: workerState, Notes: workerNotes, Workspaces: workerworkspace.New(store.Sessions, m.Workspace, newBranchWorkspace)})
+	m.Workers = workerexecution.New(store.Sessions, store.Evidence, m.Workspace, gate, m.Coordinator.Guidance, m.Limits, router, workerexecution.PeerServices{Deliveries: store.Deliveries, Cards: workerCards, Cancellations: workerCancellations, Delivery: workerDelivery, Summaries: workerSummaries, Results: workerResults, Changed: workerChanged, State: workerState, Notes: workerNotes, Workspaces: workerworkspace.New(store.Sessions, m.Workspace, newBranchWorkspace)})
+	m.Workspace.SetFolders(m.Workers.Workspaces.Folders)
 	m.Verification.SetWorkspaceTrackers(m.Workers.Workspaces)
 	turnPreparation := preparation.New(turnHistory, m.Coordinator.Loading, m.Profiles, m.SourceBriefs, m.ViewContexts, m.ToolContext, m.Workers.Workspaces, m.Workers.State)
 	turnPostTurn := postturn.New(store.Sessions, store.Transcript, m.Coordinator.Guidance)
@@ -257,7 +258,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		return m.Coordinator.Runtime.CoordinatorLoop().Deliveries.DeliverEndedWaits(ctx, sessionID, func(ended loopwake.EndedWait) error {
 			return show(instructions.WaitEnd{MessageID: ended.MessageID, Text: loopwake.WaitEndedText(ended.Condition), Shows: loopwake.WaitShows(ended.Condition)})
 		})
-	})
+	}, func(messageID string) { m.Coordinator.Runtime.CoordinatorLoop().Deliveries.WaitTold(messageID) })
 	m.Runner = turnexecution.New(store.Sessions, store.Turns, svc, turnexecution.Components{Execution: turnExecution, Workspace: m.Workspace, Spend: turnSpend, Transcript: turnTranscript, Turns: turnTurns, Chats: m.Chats, SubmissionState: turnSubmissionState, Settlement: turnSettlement, Clocks: turnClocks, Closeouts: turnCloseouts, Guidance: m.Coordinator.Guidance, Curation: turnCuration, Status: turnStatus, Instructions: turnInstructions, Preparation: turnPreparation, Authorization: turnAuthorization, History: turnHistory, PostTurn: turnPostTurn, ToolResults: interruptions, Submissions: store.Submissions})
 	interruptions.SetFinishAnswered(m.Runner.FinishAnsweredTurns)
 	m.ReaderFacts = readerfacts.New(readerfacts.Sources{Catalog: &m.Catalog, Profiles: m.Profiles, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext})
@@ -272,7 +273,8 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.ProjectControl.SetPrompts(turnSubmissionState)
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
-	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
+	m.Coordinator.Guards = turnguards.New(store.Sessions, store.Deliveries, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
+	m.Coordinator.Guards.SetMessages(store.Transcript.GetMessages)
 	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
 	m.Coordinator.Guards.RecordTopology = m.Workers.Workspaces.RecordTopology
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)

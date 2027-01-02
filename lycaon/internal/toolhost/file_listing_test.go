@@ -329,6 +329,7 @@ func TestCommandsAnswerBeforeTheFirstCatalogGeneration(t *testing.T) {
 
 	for _, rt := range routes {
 		t.Run(rt.name, func(t *testing.T) {
+			t.Parallel()
 			env, cat := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, nil)
 			ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 			ownerTools.catalog = cat

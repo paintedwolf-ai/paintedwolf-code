@@ -19,24 +19,22 @@ func TestFrozenPostureToolMatrix(t *testing.T) {
 		posture api.SessionPosture
 		withRun bool
 		include []string
-		exclude []string
 	}{
 		{
 			name:    "spec",
 			posture: api.SessionPostureSpec,
-			include: []string{"restore_version", "workflow_compose", "command"},
-			exclude: []string{"plan_from_blueprint"},
+			include: []string{"restore_version", "command"},
 		},
 		{
 			name:    "build",
 			posture: api.SessionPostureBuild,
-			include: []string{"plan_from_blueprint", "task", "state_start", "workflow_advance", "workflow_transition", "command"},
+			include: []string{"command"},
 		},
 		{
 			name:    "build+active_run",
 			posture: api.SessionPostureBuild,
 			withRun: true,
-			include: []string{"restore_version", "task", "state_start", "workflow_advance", "workflow_transition", "command"},
+			include: []string{"restore_version", "command"},
 		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -59,7 +57,7 @@ func TestFrozenPostureToolMatrix(t *testing.T) {
 					t.Errorf("%q missing from listed tools: %v", tool, listed)
 				}
 			}
-			for _, tool := range append(row.exclude, "read", "write", "edit", "grep", "git_diff") {
+			for _, tool := range []string{"read", "write", "edit", "grep", "git_diff"} {
 				if slices.Contains(listed, tool) {
 					t.Errorf("%q listed: %v", tool, listed)
 				}

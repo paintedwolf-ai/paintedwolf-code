@@ -42,7 +42,7 @@ func RenderOverlayRebaseConflictBanners(ctx context.Context, reach toolreach.Req
 }
 
 // RenderOverlayParentRejectedBanners renders one OVERLAY_PARENT_REJECTED block
-// for each stacked child a reject_overlay orphaned.
+// for each result that a rejection left without its base.
 func RenderOverlayParentRejectedBanners(ctx context.Context, parentOverlayID string, orphanedChildIDs []string) (string, error) {
 	if len(orphanedChildIDs) == 0 {
 		return "", nil

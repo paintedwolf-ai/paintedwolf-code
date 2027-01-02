@@ -43,6 +43,9 @@ type Owners struct {
 	Operations   Operations
 	Admission    tooloutput.SpillAdmission
 	ManagedTemps *ManagedTempTracker
+	// ReviewRead asks about a file outside the attached folders that only the
+	// command's input names.
+	ReviewRead projectpaths.ReadReview
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -132,10 +135,12 @@ type Prepared struct {
 // Program is one invocation's logical cwd.
 type Program struct {
 	Paths *projectpaths.ProgramPaths
+	// Redirects saves a text with secrets as the shell's own > would.
+	Redirects commandprogram.OutputPublication
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// reads and writes nothing. The request names the catalog command.
+// opens and writes nothing. The request names the catalog command.
 func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err

@@ -60,13 +60,12 @@ func (s *streamScreen) flush(ctx context.Context, dst io.Writer, raw string, mas
 	if len(hits) > 0 {
 		safe, replacements = rewriteMatches(prefix, hits, s.policy.ManagedEchoes)
 	}
-	outputStart := s.result.OutputBytes
-	if err := s.write(ctx, dst, safe); err != nil {
-		return err
-	}
 	if len(replacements) > 0 {
 		s.result.Redacted = true
 	}
+	outputStart := s.result.OutputBytes
+	// Every replacement is known before its text leaves, so a prefix that a limit
+	// ends early can still be told from its source.
 	if s.observe != nil {
 		for _, r := range replacements {
 			in := MatchByteSpans(prefix, []Match{{Start: r.SourceStart, End: r.SourceEnd}})
@@ -77,6 +76,9 @@ func (s *streamScreen) flush(ctx context.Context, dst io.Writer, raw string, mas
 				}
 			}
 		}
+	}
+	if err := s.write(ctx, dst, safe); err != nil {
+		return err
 	}
 	s.emit = cutoff
 	next := s.hits.values[:0]

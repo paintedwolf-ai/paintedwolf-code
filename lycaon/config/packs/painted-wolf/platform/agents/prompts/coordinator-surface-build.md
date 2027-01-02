@@ -6,7 +6,7 @@
 
 ### Discovery
 
-- Trust current receipts and any board `Files:` / `Top-level:` map instead of listing them again.{% if profile_has_pack_board %} Call `pack_board` when the board is stale.{% endif %} Board **`Repo: empty · no files yet · nothing to survey`**: skip the survey. Exact leaf facts and quotes use bounded inline reads. **Layout unknown** (and not board-empty) — orient first, as described below.
+- Trust current receipts and any board `Files:` / `Top-level:` map instead of listing them again. Board **`Repo: empty · no files yet · nothing to survey`**: skip the survey. Exact leaf facts and quotes use bounded inline reads. **Layout unknown** (and not board-empty) — orient first, as described below.
 
 {{ units.orientation }}
 

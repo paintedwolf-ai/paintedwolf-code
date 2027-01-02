@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/executionmode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Slot is where a unit renders. Templates place `{{ units.<slot> }}` once per
@@ -285,7 +286,7 @@ func (u Unit) ModeFits(mode string) bool {
 // AttachedTo reports whether one of the unit's tools is in set.
 func (u Unit) AttachedTo(set map[string]bool) bool {
 	for _, tool := range u.Attaches {
-		if set[tool] {
+		if toolcontract.HoldsTool(tool, set) {
 			return true
 		}
 	}

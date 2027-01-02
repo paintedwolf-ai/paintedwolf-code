@@ -385,8 +385,8 @@ components:
     WorkerPromoteConflictTier:
       type: string
       description: |
-        Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
+        Language-agnostic conflict classification on
+        path_status and conflict_digest. line_shift — high
         hunk_count from offset drift after siblings landed. overlapping_edit —
         few hunks with distinct primary vs branch bodies. artifact — binary or
         opaque bytes; host proposes drop.
@@ -983,7 +983,7 @@ components:
     WorkerPromoteResolutionAction:
       type: string
       description: |
-        Host-resolved merge intent for promote_overlay resolutions and
+        Host-resolved merge intent for the resolutions of a landing and
         ready_resolutions entries.
       enum:
       - drop
@@ -1110,7 +1110,7 @@ components:
     WorkerOverlayIntent:
       type: object
       additionalProperties: false
-      description: Compact worker goal excerpt returned by preview_overlay.
+      description: Compact worker goal excerpt beside the changes of a result.
       properties:
         summary:
           type: string
@@ -1139,8 +1139,8 @@ components:
           items:
             type: string
     WorkerMergeResult:
-      x-tool-output: [promote_overlay, preview_overlay]
-      description: The promote_overlay and preview_overlay tool result.
+      x-tool-output: [command]
+      description: What landing a result did or would do.
       type: object
       required:
       - result_handle

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
@@ -56,7 +57,7 @@ func newBatch5Executor(t *testing.T) *toolexecution.Executor {
 			t.Fatalf("register %s: %v", name, err)
 		}
 	}
-	return toolexecution.NewExecutor(nil, reg, "implement")
+	return toolexecution.NewExecutor(toolstest.OpenPolicy{}, reg, "implement")
 }
 
 func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -94,6 +95,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.RemotePackageExecutionRequiresFreshBoundary.String(),
 		"(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
+	)
+
+	planTC := termTC
+	planTC.Turn.TurnSurfaceID = "plan_execute"
+	_, err = newBatch5Executor(t).Invoke(ctx, "terminal_send", map[string]any{
+		"id": "pty-1", "input": "make{Enter}",
+	}, planTC)
+	witnesses.record(t,
+		"terminal_send in a step without installed programs",
+		err,
+		policycode.CommandEffectNotAllowed.String(),
+		"("+executionPackage+".ProgramSurface).admitEffects",
+		rejectinventory.Source{Function: "(*" + executionPackage + ".Metadata).admitTerminalProgram", Target: rejectCarrier},
 	)
 
 	execPkgWiden := newBatch5Executor(t)

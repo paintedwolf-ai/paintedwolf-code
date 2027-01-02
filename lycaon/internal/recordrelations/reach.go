@@ -20,19 +20,29 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
-// Reasons a worker was refused a relation it can never have rows of.
+// Reasons a relation is not available. A worker can never have rows of the first
+// two, and nothing in this session answers for the third.
 const (
 	OnlyCoordinatorRows = "only_coordinator_rows"
 	OnlyReviewerRows    = "only_reviewer_rows"
+	WithoutReader       = "without_reader"
 )
 
-// NotAvailableError reports a relation or scope request outside the actor's reach.
+// NotAvailableError reports a relation or scope request outside the actor's
+// reach, or a relation without a reader.
 type NotAvailableError struct {
 	Relation Name
 	Kind     Kind
 	Scope    string
 	Reader   string
 	Reason   string
+}
+
+func (e *NotAvailableError) Unwrap() error {
+	if e.Reason == WithoutReader {
+		return ErrNoReader
+	}
+	return nil
 }
 
 func (e *NotAvailableError) Error() string {
@@ -86,8 +96,10 @@ type Reach struct {
 	// Withheld lists relations whose required tool the profile does not allow.
 	Withheld map[Name]bool
 	// WriteOperations are the catalog operations that the profile grants.
-	WriteOperations  map[string]bool
-	CommandScope     CommandScope
+	WriteOperations map[string]bool
+	CommandScope    CommandScope
+	// WithoutFolder says that CommandScope is narrow for want of a folder.
+	WithoutFolder    bool
 	RootRelations    []string
 	CommandExecution bool
 	LoopbackProbe    bool
@@ -138,6 +150,8 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "cat", SkillReadOnlyTargets: true},
 	{Name: "head", SkillReadOnlyTargets: true},
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+	{Name: "wait"},
+	{Name: "subscribe"},
 }
 
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.
@@ -263,7 +277,7 @@ const (
 // Width reads the hidden scope value a relation was asked for. Only results
 // widen, and never for a worker; ok is false for a value the caller may not use.
 func (top Topology) Width(rel Name, asked string) (width Width, ok bool) {
-	if rel != Observations && rel != ObservationLines {
+	if rel != Observations && rel != ObservationLines && rel != Search {
 		return WidthOwned, true
 	}
 	switch asked = strings.TrimSpace(asked); {

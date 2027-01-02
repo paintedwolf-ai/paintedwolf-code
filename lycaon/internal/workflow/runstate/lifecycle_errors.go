@@ -52,7 +52,7 @@ var (
 	// ErrDecisionChoiceInvalid is returned when a choice is not among the phase options and the
 	// phase does not allow an "Other" answer, or the selection count is wrong for the type.
 	ErrDecisionChoiceInvalid = errors.New("choice not valid for phase")
-	// ErrWorkflowStartRequiresHumanApproval is returned when coordinator state_start lacks approval.
+	// ErrWorkflowStartRequiresHumanApproval is returned when a start lacks the approval of a person.
 	ErrWorkflowStartRequiresHumanApproval = errors.New("workflow start requires human approval")
 	// ErrHumanApprovalNotReady is returned when SyncHumanApproval / host Yes runs while
 	// human_approval readiness is false (no force-ready override).

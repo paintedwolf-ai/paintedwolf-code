@@ -84,7 +84,7 @@ func (w *openCommandWindow) attachedCoverage(passErr error) []FolderCoverage {
 	out := make([]FolderCoverage, 0, len(w.roots))
 	for _, root := range w.roots {
 		switch {
-		case w.missedLaunch:
+		case w.noBaseline:
 			out = append(out, notObserved(root.ID, "", root.Path, api.SourceWindowGapBaselineIncomplete))
 		case passErr != nil:
 			out = append(out, notObserved(root.ID, "", root.Path, gapReason(passErr, api.SourceWindowGapTimeBudget, api.SourceWindowGapSettlementFailed)))
@@ -142,7 +142,7 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	if err := writeWindowCoverage(ctx, q, w.id, coverage); err != nil {
 		return err
 	}
-	if err := q.DeleteSourceCommandWindowObjects(ctx, w.id); err != nil {
+	if err := q.DeleteSourceCommandWindowStarts(ctx, w.id); err != nil {
 		return err
 	}
 	w.receiptMu.Lock()
@@ -179,22 +179,29 @@ func projectSignalRoots(ctx context.Context, q *db.Queries, w *openCommandWindow
 	if len(w.roots) > 0 {
 		return rootRefsOf(w.roots)
 	}
-	if rows, err := q.ListProjectRoots(ctx, w.projectID); err == nil {
-		refs := make([]projectroot.RootRef, 0, len(rows))
-		for _, row := range rows {
-			if row.Kind == "outside" || row.ID == "" {
-				continue
-			}
-			refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
-		}
-		if len(refs) > 0 {
-			return refs
-		}
+	if refs, err := attachedRootRefs(ctx, q, w.projectID); err == nil && len(refs) > 0 {
+		return refs
 	}
 	if w.outside != nil && w.outside.rootID != "" {
 		return []projectroot.RootRef{projectroot.OutsideRef(w.outside.rootID)}
 	}
 	return nil
+}
+
+// attachedRootRefs reads the project's folders without its outside namespace.
+func attachedRootRefs(ctx context.Context, q *db.Queries, projectID string) ([]projectroot.RootRef, error) {
+	rows, err := q.ListProjectRoots(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]projectroot.RootRef, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind == "outside" || row.ID == "" {
+			continue
+		}
+		refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
+	}
+	return refs, nil
 }
 
 // storeWindowCoverage writes coverage decided before the window's row ends.
@@ -245,7 +252,7 @@ func (o *OpenCommandWindow) Coverage() []FolderCoverage {
 	w.mu.Lock()
 	out := append([]FolderCoverage(nil), w.coverage...)
 	// A missed launch decides the attached roots before settlement does.
-	missed := w.missedLaunch && w.coverage == nil
+	missed := w.noBaseline && w.coverage == nil
 	w.mu.Unlock()
 	if missed {
 		out = w.attachedCoverage(nil)
@@ -261,7 +268,7 @@ func (o *OpenCommandWindow) NoteMissedLaunch() {
 		return
 	}
 	o.window.mu.Lock()
-	o.window.missedLaunch = true
+	o.window.noBaseline = true
 	o.window.mu.Unlock()
 	o.window.outside.noteMissed()
 }

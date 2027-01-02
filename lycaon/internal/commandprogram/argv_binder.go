@@ -110,6 +110,8 @@ type ArgvReview struct {
 	Options     []ReviewedOption `json:"options"`
 	Operands    []string         `json:"operands"`
 	PathTargets []PathTarget     `json:"path_targets,omitempty"`
+	// Inputs are the files the command's own "<" redirects open for it.
+	Inputs []string `json:"inputs,omitempty"`
 	// StopTargets are the running programs a stop names; nil for any other
 	// form.
 	StopTargets []StopTarget `json:"stop_targets,omitempty"`
@@ -165,7 +167,7 @@ func (r ArgvReview) Arguments() map[string]any {
 		}
 	}
 	putStopTargets(result, r.StopTargets)
-	if r.PathTargets != nil {
+	if r.PathTargets != nil || len(r.Inputs) > 0 {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.
 		reads, writes := []string{}, []string{}
@@ -176,7 +178,7 @@ func (r ArgvReview) Arguments() map[string]any {
 				reads = append(reads, target.Path)
 			}
 		}
-		(toolcontract.CommandPaths{Reads: reads, Writes: writes}).Put(result)
+		(toolcontract.CommandPaths{Reads: reads, Writes: writes, Inputs: r.Inputs}).Put(result)
 	}
 	return result
 }
@@ -275,8 +277,10 @@ type argvBinding struct {
 }
 
 // global binds global-scope forms up to and including the subcommand words.
+// global reads the options before the subcommand, then its words, which stand
+// next to each other.
 func (b *argvBinding) global(subcommand []string) error {
-	for _, name := range subcommand {
+	for i, name := range subcommand {
 		for {
 			if b.index >= len(b.argv) {
 				return b.fail(policycode.CommandOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
@@ -286,7 +290,7 @@ func (b *argvBinding) global(subcommand []string) error {
 				b.index++
 				break
 			}
-			if !optionWord(word.Value) {
+			if i > 0 || !optionWord(word.Value) {
 				return b.fail(policycode.CommandOperandInvalid, word, "subcommand "+name)
 			}
 			if err := b.option(word, "global"); err != nil {

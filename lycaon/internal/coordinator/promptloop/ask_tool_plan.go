@@ -2,26 +2,10 @@ package promptloop
 
 import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// ProjectAskToolMetas narrows ask_user schema options for Ask-mode requests.
-func ProjectAskToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
-	out := append([]tools.ToolMeta(nil), metas...)
-	for index, meta := range out {
-		if meta.Name != toolcontract.ToolAskUser {
-			continue
-		}
-		out[index].ArgsSchema = toolschema.PruneAskUserSchema(meta.ArgsSchema)
-	}
-	return out
-}
 
 func clampAskMode(plan toolsurface.Plan, metas []tools.ToolMeta) toolsurface.Plan {
 	allowed := make(map[string]bool, len(metas))
@@ -34,13 +18,6 @@ func clampAskMode(plan toolsurface.Plan, metas []tools.ToolMeta) toolsurface.Pla
 		}
 	}
 	return plan
-}
-
-func readOnlySpawnAllowlist(agents []string) []string {
-	if agents == nil {
-		agents = spawn.AmbientAllowedAgents()
-	}
-	return prompts.ReadOnlyAgents(agents)
 }
 
 func addAskWorkflowTools(plan toolsurface.Plan, run api.CoordinatorRunContext, rootCount int) toolsurface.Plan {

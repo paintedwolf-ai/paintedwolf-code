@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -69,6 +71,15 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 	testutil.FailErr(t, "load tool profiles", err)
 
 	stopsJobs := toolcontract.ReachCommandTokenPrefix + string(toolcontract.TokenSessionProcessControl)
+	withCommand := func(reach map[string]bool) map[string]bool {
+		if !reach["command"] {
+			return reach
+		}
+		for _, token := range []toolcontract.CommandToken{toolcontract.TokenAwaitHostCondition, toolcontract.TokenLoopbackProbe, toolcontract.TokenRegisterSubscription} {
+			reach[toolcontract.ReachCommandTokenPrefix+string(token)] = true
+		}
+		return reach
+	}
 	for _, tc := range []struct {
 		name            string
 		profileID       string
@@ -142,16 +153,16 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			name:            "worker explore_readonly with command offered",
 			profileID:       "explore_readonly",
 			offered:         []string{"command"},
-			requestable:     []string{"source_history"},
-			wantRequestable: []string{"source_history"},
+			requestable:     []string{"page_open"},
+			wantRequestable: []string{"page_open"},
 			wantHeld: map[string]bool{
 				"command": true,
 				stopsJobs: true,
 			},
 			wantReachable: map[string]bool{
-				"command":        true,
-				stopsJobs:        true,
-				"source_history": true,
+				"command":   true,
+				stopsJobs:   true,
+				"page_open": true,
 			},
 		},
 		{
@@ -210,10 +221,10 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			if got := reader.Requestable(); !slices.Equal(got, tc.wantRequestable) {
 				t.Fatalf("Requestable() = %v, want %v", got, tc.wantRequestable)
 			}
-			if got := reader.Held(); !reflect.DeepEqual(got, tc.wantHeld) {
+			if got := reader.Held(); !reflect.DeepEqual(got, withCommand(tc.wantHeld)) {
 				t.Fatalf("Held() = %v, want %v", got, tc.wantHeld)
 			}
-			if got := reader.Reachable(); !reflect.DeepEqual(got, tc.wantReachable) {
+			if got := reader.Reachable(); !reflect.DeepEqual(got, withCommand(tc.wantReachable)) {
 				t.Fatalf("Reachable() = %v, want %v", got, tc.wantReachable)
 			}
 		})
@@ -232,12 +243,12 @@ func TestReaderReachFollowsTheProfileOverTheSurface(t *testing.T) {
 		}
 		profiles[i].Tools = maps.Clone(profiles[i].Tools)
 		profiles[i].StickyTools = maps.Clone(profiles[i].StickyTools)
-		for _, name := range []string{"task", "command"} {
+		for _, name := range []string{"page_open", "command"} {
 			delete(profiles[i].Tools, name)
 			delete(profiles[i].StickyTools, name)
 		}
 	}
-	plan := toolsurface.Compile([]string{"recall", "command"}, []string{"task", "fetch_url"})
+	plan := toolsurface.Compile([]string{"recall", "command"}, []string{"page_open", "fetch_url"})
 	for _, tc := range []struct {
 		name            string
 		profiles        []sandbox.ToolProfile
@@ -245,8 +256,8 @@ func TestReaderReachFollowsTheProfileOverTheSurface(t *testing.T) {
 		wantRequestable []string
 		wantFloor       bool
 	}{
-		{name: "stock profile", profiles: stock, offered: []string{"command", "recall"}, wantRequestable: []string{"fetch_url", "task"}, wantFloor: true},
-		{name: "profile without task or command", profiles: profiles, offered: []string{"recall"}, wantRequestable: []string{"fetch_url"}, wantFloor: false},
+		{name: "stock profile", profiles: stock, offered: []string{"command", "recall"}, wantRequestable: []string{"fetch_url", "page_open"}, wantFloor: true},
+		{name: "profile without page_open or command", profiles: profiles, offered: []string{"recall"}, wantRequestable: []string{"fetch_url"}, wantFloor: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: tc.profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
@@ -354,5 +365,39 @@ func TestVarsRefusesDeclaredAndReservedReaderFactsInOccurrence(t *testing.T) {
 	}
 	if merged["surface_id"] != "implement_investigate" {
 		t.Fatalf("reader fact surface_id = %v, want implement_investigate", merged["surface_id"])
+	}
+}
+
+// A command that reaches only the records counts as the command tool nowhere
+// that programs, files or the network are meant.
+func TestReaderTellsARecordsOnlyCommandApart(t *testing.T) {
+	t.Parallel()
+	for _, scope := range []recordrelations.CommandScope{recordrelations.CommandScopeUnscoped, recordrelations.CommandScopeRecords} {
+		programs := scope == recordrelations.CommandScopeUnscoped
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: []sandbox.ToolProfile{{
+				ID: "worker", Tools: map[string]bool{"command": true},
+				CommandEffects: toolcontract.AllCommandEffects(), CommandScope: scope,
+			}},
+			RootCount: 1,
+		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+		testutil.FailErr(t, "reader", err)
+		facts := reader.Facts()
+		if facts["profile_has_command"] != true {
+			t.Errorf("scope %q: the command tool is not offered", scope)
+		}
+		for _, name := range []string{"command_runs_programs", "profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress"} {
+			if facts[name] != programs {
+				t.Errorf("scope %q: %s = %v, want %t", scope, name, facts[name], programs)
+			}
+		}
+		for program, records := range map[string]bool{"sqlite3": true, "cat": true, "rg": false, "git": false} {
+			if got := reader.CanReachProgram(program); got != (programs || records) {
+				t.Errorf("scope %q: %s is reachable = %t", scope, program, got)
+			}
+		}
+		if got := (promptunit.Unit{Attaches: []string{"command"}}).AttachedTo(reader.Held()); got != programs {
+			t.Errorf("scope %q: a unit about command is attached = %t, want %t", scope, got, programs)
+		}
 	}
 }

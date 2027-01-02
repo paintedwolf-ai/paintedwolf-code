@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type limitedRemoval struct {
@@ -83,31 +85,49 @@ func TestManagedCleanupPersistsAfterPartialRemoval(t *testing.T) {
 	}
 }
 
-func TestRemovalCleansTheFolderThatStoppedWorkCreated(t *testing.T) {
-	o, reg, id := fixture(t)
-	m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
-	o.Managed = m
-	req := review(t, o, id)
-	original, _, err := m.paths(id, req.OperationID)
-	testutil.FailErr(t, "identity", err)
-	testutil.FailErr(t, "projects folder", os.MkdirAll(filepath.Dir(original), 0700))
-	del := o.Delete
-	o.Delete = func(ctx context.Context, removal Removal) error {
-		testutil.FailErr(t, "work creates the folder before it stops", os.Mkdir(original, 0700))
-		testutil.FailErr(t, "work writes", os.WriteFile(filepath.Join(original, "scan"), nil, 0600))
-		ctx, err := removal.Gate.EnterPointOfNoReturn(ctx)
-		if err != nil {
-			return err
-		}
-		return del(ctx, removal)
-	}
-	result, err := o.Remove(t.Context(), id, req)
-	testutil.FailErr(t, "remove", err)
-	if result.ManagedFilesState != wire.ManagedFilesStateRemoved {
-		t.Fatalf("managed files = %q, want removed", result.ManagedFilesState)
-	}
-	if _, err := os.Stat(original); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("managed folder after removal: %v", err)
+func TestRemovalCleansWhatWorkWritesWhileTheProjectIsRemoved(t *testing.T) {
+	for _, tc := range []struct{ name, when string }{
+		{"before the point of no return", "before"},
+		{"after the point of no return", "after"},
+		{"once the project is deleted", "deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, reg, id := fixture(t)
+			m := ManagedFiles{DataDir: t.TempDir(), Projects: reg}
+			o.Managed = m
+			req := review(t, o, id)
+			original, _, err := m.paths(id, req.OperationID)
+			testutil.FailErr(t, "identity", err)
+			write := func(when string) {
+				if when != tc.when {
+					return
+				}
+				testutil.FailErr(t, "work uses the folder", os.MkdirAll(original, 0700))
+				testutil.FailErr(t, "work writes", os.WriteFile(filepath.Join(original, "scan"), nil, 0600))
+			}
+			del := o.Delete
+			o.Delete = func(ctx context.Context, removal Removal) error {
+				write("before")
+				ctx, err := removal.Gate.EnterPointOfNoReturn(ctx)
+				if err != nil {
+					return err
+				}
+				write("after")
+				if err := del(ctx, removal); err != nil {
+					return err
+				}
+				write("deleted")
+				return nil
+			}
+			result, err := o.Remove(t.Context(), id, req)
+			testutil.FailErr(t, "remove", err)
+			if result.ManagedFilesState != wire.ManagedFilesStateRemoved {
+				t.Fatalf("managed files = %q, want removed", result.ManagedFilesState)
+			}
+			if _, err := os.Stat(original); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("managed folder after removal: %v", err)
+			}
+		})
 	}
 }
 

@@ -3,14 +3,19 @@ id: MID_TURN_NOTE_UNGROUNDED
 kind: invariant
 on: coordinator.mid_turn_note
 selector: {}
-requires_facts: [paintedwolf.mid_turn_citation_attempted, paintedwolf.mid_turn_citations_required, paintedwolf.reject_observation]
-when: paintedwolf.reject_observation == "mid_turn_note_ungrounded" && paintedwolf.mid_turn_citations_required && !paintedwolf.mid_turn_citation_attempted
+requires_facts: [paintedwolf.mid_turn_citation_attempted, paintedwolf.mid_turn_citations_required, paintedwolf.mid_turn_uncited_told, paintedwolf.observed_handles_sample, paintedwolf.reject_observation]
+when: paintedwolf.reject_observation == "mid_turn_note_ungrounded" && paintedwolf.mid_turn_citations_required && !paintedwolf.mid_turn_citation_attempted && !paintedwolf.mid_turn_uncited_told
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
 message: Mid-turn text cited nothing and was withheld.
-what: 'Not shown to the user: your text beside the last tool calls cites nothing. Those calls were not affected; their results say what ran.'
+what: 'Not shown to the user: your text beside the last tool calls cites nothing. The results of those calls say what ran.'
+fix: 'The user sees text beside tool calls only when it cites something that your tools returned{% if paintedwolf.observed_handles_sample %}. A printed handle in square brackets does; your newest are {{ paintedwolf.observed_handles_sample }}{% endif %}. In this request, later text that cites nothing stays hidden too.'
 x-paintedwolf-scenarios:
   - id: default
+    vars:
+      session_role: 'coordinator'
+      observed_handles_sample: 'command#4, command#3'
+  - id: no_handle
     vars:
       session_role: 'coordinator'

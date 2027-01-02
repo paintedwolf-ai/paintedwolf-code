@@ -104,9 +104,6 @@ const (
 )
 
 func isProgramObservationTool(tool string) bool {
-	if family, ok := toolcontract.FamilyOf(tool); ok && family == toolcontract.FamilyCommandJob {
-		return true
-	}
 	return toolcontract.StoredProgramResultTool(tool)
 }
 

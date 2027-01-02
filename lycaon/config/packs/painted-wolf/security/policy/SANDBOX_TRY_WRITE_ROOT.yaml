@@ -2,7 +2,7 @@ spec_version: "1.0"
 id: SANDBOX_TRY_WRITE_ROOT
 kind: policy
 on: tool.post_invoke
-# command_output cannot carry a capability request; the retry is a fresh
+# A running job cannot carry a capability request; the retry is a fresh
 # command call.
 selector:
   x-paintedwolf-tools:
@@ -18,7 +18,7 @@ message: the sandbox refused a write this invocation needed
 what: In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}.
 cause: The requestable write grants are {{ paintedwolf.ordinary_write_grants }}; other refused paths may remain unavailable. A refused write can still leave a stage's exit status at 0, and command output cannot widen the boundary.{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}
 why: ''
-fix: '{% if paintedwolf.missing_capability_write_root %}{% if paintedwolf.ordinary_write_grants %}If the operation is still needed, submit only the remaining work. Set `capability_request.write_root` to the paths the remaining work needs from {{ paintedwolf.ordinary_write_grants }}, or a folder holding them. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
+fix: '{% if paintedwolf.missing_capability_write_root %}{% if paintedwolf.ordinary_write_grants %}If the operation is still needed, submit only the remaining work. Set `capability_request.write_root` to the paths the remaining work needs from {{ paintedwolf.ordinary_write_grants }}. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: instruction_file

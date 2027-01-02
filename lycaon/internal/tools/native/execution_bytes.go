@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -33,9 +34,12 @@ type ExecutionStream struct {
 
 // ExecutionBytes is one pinned literal input: the exact stream bytes a native
 // byte utility consumes and the revision naming them. Binary content is data.
+// ModTime is the open file's modification time for disk inputs, or the capture
+// time (time.Now) for unsaved editor text not yet written to disk.
 type ExecutionBytes struct {
 	Path     string
 	Bytes    []byte
+	ModTime  time.Time
 	Revision toolcontract.ExecutionRevision
 	release  func()
 }
@@ -49,38 +53,38 @@ func (e ExecutionRevisions) CaptureBytes(ctx context.Context, tctx tools.ToolCon
 	if err != nil {
 		return ExecutionBytes{}, err
 	}
-	content, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
+	content, modTime, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionBytes{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}
 	if err != nil {
 		return ExecutionBytes{}, err
 	}
-	return ExecutionBytes{Path: resolved.DisplayPath, Bytes: content, Revision: revision, release: release}, nil
+	return ExecutionBytes{Path: resolved.DisplayPath, Bytes: content, ModTime: modTime, Revision: revision, release: release}, nil
 }
 
-func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, toolcontract.ExecutionRevision, func(), error) {
+func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, time.Time, toolcontract.ExecutionRevision, func(), error) {
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes}
-	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
-		return nil, revision, nil, err
+	if err := projectpaths.AdmitAskedRead(tctx, resolved.Abs); err != nil {
+		return nil, time.Time{}, revision, nil, err
 	}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
 	if content, document, release, ok, err := e.captureDocument(ctx, tctx, resolved, maxBytes); ok || err != nil {
-		return content, document, release, err
+		return content, time.Now(), document, release, err
 	}
-	content, release, err := e.readCapturedBytes(ctx, tctx, resolved, maxBytes)
+	content, modTime, release, err := e.readCapturedBytes(ctx, tctx, resolved, maxBytes)
 	if err != nil {
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
 	revision, err = publishedSourceRevision(resolved, content)
 	if err != nil {
 		release()
-		return nil, revision, nil, err
+		return nil, time.Time{}, revision, nil, err
 	}
-	return content, revision, release, nil
+	return content, modTime, revision, release, nil
 }
 
 func publishedSourceRevision(resolved projectpaths.Resolved, content []byte) (toolcontract.ExecutionRevision, error) {
@@ -124,11 +128,42 @@ func (e ExecutionRevisions) OpenNamedStream(ctx context.Context, tctx tools.Tool
 	return stream, err
 }
 
+// OpenNamedDevice opens a character device that the agent named. It may have no
+// end, so nothing is captured and no revision names its bytes. It reports false
+// for any other kind of file.
+func (e ExecutionRevisions) OpenNamedDevice(ctx context.Context, tctx tools.ToolContext, path string) (io.ReadCloser, bool, error) {
+	resolved, err := projectpaths.ResolveRead(ctx, e.Boundary, tctx, path)
+	if err != nil {
+		return nil, false, err
+	}
+	if info, err := os.Stat(resolved.Abs); err != nil || info.Mode()&fs.ModeCharDevice == 0 {
+		return nil, false, nil //nolint:nilerr // the ordinary open reports what is wrong with the path
+	}
+	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
+		return nil, false, err
+	}
+	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
+		return nil, false, err
+	}
+	file, err := projectpaths.OpenSessionFile(ctx, tctx, resolved, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := e.admitOpenedRead(ctx, tctx, resolved, file); err != nil {
+		return nil, false, err
+	}
+	// Another file may have taken the place of the device.
+	if info, err := file.Stat(); err != nil || info.Mode()&fs.ModeCharDevice == 0 {
+		return nil, false, errors.Join(err, file.Close())
+	}
+	return file, true, nil
+}
+
 // OpenWalkedStream pins published disk bytes for an already-resolved path,
 // reusing root when non-nil to avoid re-opening the root directory per file.
 func (e ExecutionRevisions) OpenWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, root *fseffect.ReadRoot, maxBytes int64) (ExecutionStream, error) {
 	return e.openWalkedStream(ctx, tctx, resolved, nil, maxBytes, func() (*os.File, error) {
-		return projectpaths.OpenSessionFile(ctx, tctx, resolved, root)
+		return resolved.OpenRead(ctx, tctx, root)
 	})
 }
 
@@ -154,7 +189,7 @@ func isProtectedStreamPath(tctx tools.ToolContext, resolved projectpaths.Resolve
 }
 
 func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, catalog *CatalogObservation, maxBytes int64, openFile func() (*os.File, error)) (ExecutionStream, error) {
-	if err := projectpaths.AdmitRuledRead(tctx, resolved.Abs); err != nil {
+	if err := projectpaths.AdmitAskedRead(tctx, resolved.Abs); err != nil {
 		return ExecutionStream{}, err
 	}
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
@@ -272,7 +307,7 @@ func (e ExecutionRevisions) captureStream(ctx context.Context, tctx tools.ToolCo
 	if maxBytes <= 0 {
 		maxBytes = sourceview.AccessCommand.MaxBytes()
 	}
-	content, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
+	content, _, revision, release, err := e.captureBytes(ctx, tctx, resolved, maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return ExecutionStream{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)
 	}

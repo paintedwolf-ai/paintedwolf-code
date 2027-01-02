@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -214,6 +215,20 @@ func (o *Owner) execute(ctx, hostCtx context.Context, projectID string, req wire
 		o.settleManagedFiles(receiptCtx, &row.Result)
 		return o.finish(hostCtx, row)
 	}
+	if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
+		err := ctx.Err()
+		var subject *project.Project
+		if err == nil {
+			subject, err = project.GetForRemoval(ctx, o.Projects, projectID)
+		}
+		if err == nil {
+			err = o.Managed.Prepare(ctx, subject, req.OperationID)
+		}
+		if err != nil {
+			row.Result.ManagedFilesState = wire.ManagedFilesStateRetained
+			return fail(err)
+		}
+	}
 	var released []func()
 	drained, release, err := o.Hold(ctx, projectID)
 	if err != nil {
@@ -227,17 +242,6 @@ func (o *Owner) execute(ctx, hostCtx context.Context, projectID string, req wire
 	}()
 	var work db.WorkTally
 	gate.commit = func() (context.Context, error) {
-		// Work that has now stopped may have created the folder until here.
-		if row.Result.ManagedFilesState == wire.ManagedFilesStatePending {
-			subject, err := project.GetForRemoval(ctx, o.Projects, projectID)
-			if err == nil {
-				err = o.Managed.Prepare(ctx, subject, req.OperationID)
-			}
-			if err != nil {
-				row.Result.ManagedFilesState = wire.ManagedFilesStateRetained
-				return nil, err
-			}
-		}
 		if err := o.commitLive(req.OperationID); err != nil {
 			return nil, err
 		}

@@ -58,6 +58,7 @@ describe("files-tree-keyboard Left Arrow lookup errors", () => {
         reportTreeError,
         collapseFolder: vi.fn(),
         openRowMenuAt: vi.fn(),
+        restoreWorkspace: vi.fn(),
       });
       return stop;
     });
@@ -144,6 +145,7 @@ it.each(["while the parent is looked up", "while the tree scrolls"])(
         reportTreeError: (error) => { throw error; },
         collapseFolder: vi.fn(),
         openRowMenuAt: vi.fn(),
+        restoreWorkspace: vi.fn(),
       });
       return stop;
     });

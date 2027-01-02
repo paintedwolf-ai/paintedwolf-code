@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -67,45 +66,45 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 
 	scenarios := []specRejectScenario{
 		{
-			name: "delegation forbidden smoke", tool: "plan_from_blueprint", plan: stubComplete,
+			name: "delegation forbidden smoke", tool: "blueprint_plans.insert", plan: stubComplete,
 			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "4",
 		},
 		{
-			name: "state forbidden", tool: toolcontract.ToolStateStart, plan: stubComplete,
+			name: "state forbidden", tool: "workflow_proposals.insert", plan: stubComplete,
 			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "4",
 		},
 		{
-			name: "stub required critic", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
+			name: "stub required critic", tool: "workers.insert", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubInvalid, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
-			name: "implementer forbidden", tool: "task", args: map[string]any{"agent_type": "implementer"},
+			name: "implementer forbidden", tool: "workers.insert", args: map[string]any{"agent_type": "implementer"},
 			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "4",
 		},
 		{
-			name: "scope required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
+			name: "scope required", tool: "workers.insert", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubMissingScope, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
-			name: "breaking required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
+			name: "breaking required", tool: "workers.insert", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubMissingBreaking, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
-			name: "stub required critic incomplete", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
+			name: "stub required critic incomplete", tool: "workers.insert", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: "## Goal\n\nx\n", vars: runstate.SetHostVar(nil, "phase_skipped.research", true),
 			wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
-			name: "research required before critic", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
+			name: "research required before critic", tool: "workers.insert", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: expandPlan, phase: "expand", wantCode: "SPEC_POSTURE_RESEARCH_REQUIRED", wantPhase: "2",
 		},
 		{
-			name: "phase skipped research", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},
+			name: "phase skipped research", tool: "workers.insert", args: map[string]any{"agent_type": "repo-researcher"},
 			plan: scopeBreaking, vars: runstate.SetHostVar(nil, "phase_skipped.research", true),
 			wantCode: "SPEC_POSTURE_PHASE_SKIPPED", wantPhase: "2",
 		},
 		{
-			name: "disallowed agent", tool: "task", args: map[string]any{"agent_type": "outsider"},
+			name: "disallowed agent", tool: "workers.insert", args: map[string]any{"agent_type": "outsider"},
 			plan: stubComplete, wantCode: "DISALLOWED_AGENT", wantPhase: "",
 		},
 	}

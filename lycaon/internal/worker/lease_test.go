@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -111,15 +110,14 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 }
 
 // acceptReport stores the tool result that carries a host-accepted report.
-func acceptReport(t *testing.T, q *SQLQueue, jobID, child string) {
+func acceptReport(t *testing.T, q *SQLQueue, jobID string) {
 	t.Helper()
-	testdbseed.InsertSessionEntry(t, q.store.db, "report-entry", child, 1)
-	result, err := json.Marshal(api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: &api.WorkerReportAcceptance{
+	report, err := json.Marshal(api.WorkerReportAcceptance{
 		WorkerID: jobID, Report: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "delivered"}, Grounding: &api.CitationGrounding{Traced: true},
-	}})
+	})
 	testutil.FailErr(t, "encode report", err)
-	_, err = q.store.db.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
-		VALUES ('report', 'report-entry', ?, 'tool', '', 'host', 'none', 'untrusted', ?, ?, 1, 1, ?)`, child, jobID, string(result), timelayout.Format(time.Now()))
+	_, err = q.store.db.ExecContext(t.Context(), `INSERT INTO worker_deliveries (job_id, report_json, tool_call_id, accepted_at) VALUES (?, ?, 'deliver', ?)`,
+		jobID, string(report), timelayout.Format(time.Now()))
 	testutil.FailErr(t, "store report", err)
 }
 
@@ -175,7 +173,7 @@ func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
 						poller.execute(t.Context(), task)
 					}
 					if reported {
-						acceptReport(t, q, id, "child")
+						acceptReport(t, q, id)
 					}
 					end(task)
 					settling := 0
@@ -460,67 +458,18 @@ func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
 	}
 }
 
-func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
+// An unreadable report is no reason to treat the job as one that delivered
+// nothing.
+func TestAnUnreadableReportIsNotAMissingOne(t *testing.T) {
 	ctx := t.Context()
 	q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
 	id := enqueueCancellationWorker(t, q)
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, id, "child"))
-	acceptReport(t, q, id, "child")
-	testdbseed.InsertSessionEntry(t, q.store.db, "later-entry", "child", 2)
-	_, err := q.store.db.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
-		SELECT 'later', 'later-entry', session_id, role, content, origin, authority, trust_tier, worker_job_id, '[]', 2, 2, ts FROM messages WHERE id='report'`)
-	testutil.FailErr(t, "insert damaged later result", err)
-	queries := db.New(q.store.db)
-	if result, _, err := latestAcceptedReport(ctx, queries, id); !db.IsDamaged(err) || result != nil {
-		t.Fatalf("latest accepted report = %+v, %v", result, err)
-	}
-	for _, raw := range []string{
-		`{"tool":"complete_leg","outcome":42,"worker_report":{}}`,
-		`{"tool":42,"outcome":"completed","worker_report":{}}`,
-		`{"tool":"complete_leg","worker_report":{}}`,
-	} {
-		_, err = q.store.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='later'`, raw)
-		testutil.FailErr(t, "damage report discriminator", err)
-		if _, accepted, err := q.reads.AttemptsSpent(ctx, id); !db.IsDamaged(err) || accepted {
+	acceptReport(t, q, id)
+	for _, raw := range []string{`[]`, `{}`, `{"worker_id":"` + id + `"}`} {
+		_, err := q.store.db.ExecContext(ctx, `UPDATE worker_deliveries SET report_json=? WHERE job_id=?`, raw, id)
+		testutil.FailErr(t, "damage report", err)
+		if _, accepted, err := q.reads.AttemptsSpent(ctx, id); err == nil || accepted {
 			t.Errorf("attempts after %s: accepted=%v err=%v", raw, accepted, err)
-		}
-	}
-	_, err = q.store.db.ExecContext(ctx, `UPDATE messages SET tool_result_json='{"tool":"read","outcome":"completed"}' WHERE id='later'`)
-	testutil.FailErr(t, "restore unrelated tool result", err)
-	result, _, err := latestAcceptedReport(ctx, queries, id)
-	testutil.FailErr(t, "read accepted report", err)
-	if result == nil || result.WorkerID != id {
-		t.Fatalf("recovered acceptance = %+v", result)
-	}
-}
-
-// A tool call that returned nothing is stored without a structured result. It bears no report, so
-// it neither damages the job nor hides the report accepted before it.
-func TestAMessageWithoutAReportLeavesTheAcceptedOne(t *testing.T) {
-	ctx := t.Context()
-	empty, err := db.MarshalJSON((*api.ToolResult)(nil))
-	testutil.FailErr(t, "encode an absent result", err)
-	for name, stored := range map[string]any{
-		"no_result": empty, "null": "null", "null_report": `{"tool":"read","outcome":"completed","worker_report":null}`,
-	} {
-		for _, reported := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/reported=%v", name, reported), func(t *testing.T) {
-				q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
-				id := enqueueCancellationWorker(t, q)
-				testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, id, "child"))
-				acceptReport(t, q, id, "child")
-				testdbseed.InsertSessionEntry(t, q.store.db, "later-entry", "child", 2)
-				_, err := q.store.db.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
-					SELECT 'later', 'later-entry', session_id, role, '', origin, authority, trust_tier, worker_job_id, ?, 2, 2, ts FROM messages WHERE id='report'`, stored)
-				testutil.FailErr(t, "insert later message", err)
-				if !reported {
-					_, err = q.store.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='report'`, stored)
-					testutil.FailErr(t, "replace the report", err)
-				}
-				if _, accepted, err := q.reads.AttemptsSpent(ctx, id); err != nil || accepted != reported {
-					t.Fatalf("accepted=%v err=%v", accepted, err)
-				}
-			})
 		}
 	}
 }

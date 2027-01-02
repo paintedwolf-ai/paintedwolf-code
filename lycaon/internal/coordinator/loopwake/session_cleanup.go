@@ -44,6 +44,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
 	l.Deliveries.forgetEndedWaits(sessionID)
+	l.Deliveries.forgetTellings(sessionID)
 	if stopped {
 		l.Outcomes.Stop(sessionID)
 	} else {
@@ -73,6 +74,8 @@ func (l *WaitDeliveries) stopWinner(ctx context.Context, sessionID string, reaso
 	switch WaitTrigger(winner.Condition.Kind) {
 	case WaitTriggerProcessDone, WaitTriggerProgramDone:
 		l.rememberEndedWait(sessionID, EndedWait{MessageID: winner.LeaseID, Condition: winner.Condition})
+	default:
+		l.WaitTold(winner.LeaseID)
 	}
 }
 func (l *HostTurns) ForgetSession(sessionID string) { l.promptActive.Delete(sessionID) }

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -34,7 +34,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 		if err != nil || len(raw) > budget {
 			compact := api.ToolFeedback{Code: feedback.Code}
 			limit := maxHostDiagnosticBytes
-			if msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict {
+			if hintregistry.InFamily(feedback.Code, hintregistry.FamilyVerdictRepairable) {
 				limit = maxVerdictDiagnosticBytes
 			}
 			compact.Details = boundedHostDiagnostics(feedback.Details, limit)
@@ -88,12 +88,11 @@ func invocationFeedback(result *api.ToolResult) (json.RawMessage, bool) {
 		Tool             string               `json:"tool"`
 		ToolCallID       string               `json:"tool_call_id"`
 		Status           api.InvocationStatus `json:"status"`
-		Invoked          bool                 `json:"invoked"`
+		Invoked          *bool                `json:"invoked"`
 		Code             string               `json:"code,omitempty"`
 		SourceRevision   string               `json:"source_revision,omitempty"`
 		SourceRootDigest string               `json:"source_root_digest,omitempty"`
-		SourceVerdict    string               `json:"source_verdict,omitempty"`
-	}{receipt.ID, receipt.Tool, receipt.ToolCallID, receipt.Status, receipt.Invoked, code, receipt.SourceRevision, receipt.SourceRootDigest, receipt.SourceVerdict})
+	}{receipt.ID, receipt.Tool, receipt.ToolCallID, receipt.Status, receipt.Invoked, code, receipt.SourceRevision, receipt.SourceRootDigest})
 	if err != nil || len(body) > maxInvocationFeedbackBytes {
 		return nil, true
 	}

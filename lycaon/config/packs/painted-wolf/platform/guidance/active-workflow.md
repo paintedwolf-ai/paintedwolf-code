@@ -1,7 +1,7 @@
 <!-- lycaon-workflow-runtime:v1 -->
 ## Workflow
 
-User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if host_starts_workers %} The host starts the workers of the current phase; do not start copies of them.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
+User limits apply: {% if can_write.user_questions_insert %}ask the user before conflicting action{% else %}stop before conflicting action{% endif %}.{% if host_starts_workers %} The host starts the workers of the current phase; do not start copies of them.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
 
 {% if workflow_id %}- **workflow**: `{{ workflow_id }}`{% if workflow_version %}@{{ workflow_version }}{% endif %}
 {% endif %}{% if run_id %}- **run_id**: `{{ run_id }}`
@@ -10,10 +10,10 @@ User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting ac
 {% endif %}{% if topology %}- **topology**: `{{ topology }}`
 {% endif %}{% if topology_phase_id %}- **topology_phase_id**: {{ topology_phase_id }}
 {% endif %}{% if allowed_agents %}- **allowed_agents**: {% for agent in allowed_agents %}`{{ agent }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
-{% endif %}{% if excluded_agents %}- **unavailable this turn**: {% for agent in excluded_agents %}`{{ agent.name }}` ({% if agent.code == "NOT_A_WORKER" %}not a worker agent{% elif agent.code == "AGENT_LANE_MISMATCH" %}this turn starts only {{ agent.surface_lane }} agents; this one does {{ agent.declared_lanes|join:", "|default:"no matching" }} work{% elif agent.code == "NO_WORKSPACE_ROOTS" %}no workspace root is open and the agent reads or writes the project tree{% elif agent.code == "REPO_EMPTY_READ_ONLY_WORKER" %}the workspace is empty and the agent only surveys the tree{% else %}web search is off and the agent works from external sources{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %} — do not dispatch these
+{% endif %}{% if excluded_agents %}- **unavailable this turn**: {% for agent in excluded_agents %}`{{ agent.name }}` ({% if agent.code == "NOT_A_WORKER" %}not a worker agent{% elif agent.code == "WORKER_WORKSPACE_REQUIRED" %}no workspace root is open and the agent reads or writes the project tree{% elif agent.code == "REPO_EMPTY_READ_ONLY_WORKER" %}the workspace is empty and the agent only surveys the tree{% elif agent.code == "SESSION_ASK_MODE_ACTIVE" %}Ask mode is on and the agent can change files{% else %}web search is off and the agent works from external sources{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %} — do not dispatch these
 {% endif %}{% if waits_for_unread %}- **waiting**: the host cannot read {% if waits_for_unread == "workers" %}the workers of this run{% else %}the records of this run{% endif %} right now. The run goes on by itself once they can be read. Do not start its work a second time or report how it ended; tell the user what it waits for, and that they can end the run
-{% endif %}{% if requires_isolation %}- **requires_isolation**: true — every write worker runs in its own isolated workspace{% if profile_has_promote_overlay %} and lands through `promote_overlay`{% endif %}; do not edit product paths inline on this run
-{% endif %}{% if failed_leaves %}- **failed_leaves**: {% for leaf in failed_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — these gate leaves were evaluated and did not pass. Produce the evidence each one names; {% if phase_exit.coordinator_advances %}do not call `workflow_advance` until they do, and {% endif %}do not claim the phase is done in chat
+{% endif %}{% if requires_isolation %}- **requires_isolation**: true — every write worker runs in its own isolated workspace{% if can_write.landings_insert %}, and you land its result{% endif %}; do not edit product paths inline on this run
+{% endif %}{% if failed_leaves %}- **failed_leaves**: {% for leaf in failed_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — these gate leaves were evaluated and did not pass. Produce the evidence each one names; {% if phase_exit.coordinator_advances %}do not leave the phase until they do, and {% endif %}do not claim the phase is done in chat
 {% endif %}{% if unsatisfied_gate_leaves and not failed_leaves %}- **unsatisfied_gate_leaves**: {% for leaf in unsatisfied_gate_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — not yet satisfied, and not yet failed. The phase work below is what satisfies them
 {% endif %}{% if pending_feedback %}- **pending_feedback**: phase {{ pending_feedback.phase_id }}{% if pending_feedback.prompt %} — "{{ pending_feedback.prompt }}"{% endif %}
 {% endif %}{% if feedback_phases %}- **feedback_phases**: {{ feedback_phases|join:", " }}
@@ -23,7 +23,7 @@ User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting ac
 {% if blueprint_approval and blueprint_approval.status == "approved" %}
 ### Approved Blueprint execution
 
-The user already approved the exact bound Blueprint and this child inherited that approval from its parent workflow. Execute the approved Blueprint now. Do not ask the user to approve it again{% if profile_has_ask_user %}; `ask_user` is only for genuinely new information that the approved Blueprint does not resolve{% endif %}.
+The user already approved the exact bound Blueprint and this child inherited that approval from its parent workflow. Execute the approved Blueprint now. Do not ask the user to approve it again{% if can_write.user_questions_insert %}; ask only for genuinely new information that the approved Blueprint does not resolve{% endif %}.
 {% elif blueprint_approval %}
 ### Blueprint approval invalid
 
@@ -39,7 +39,7 @@ You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% i
 Gates:{% for g in current_phase_gates %} [{% if g.satisfied %}x{% elif g.unread %}?{% else %} {% endif %}] `{{ g.id }}`{% endfor %}
 {% endif %}{% if fanout_plan %}
 ### Stamped fan-out
-The plan is stamped, not automatically started. If no planned worker from this plan has started, {% if profile_has_task %}call `task` for every leg below{% else %}start every leg below{% endif %} with its `workflow_work_id` in one assistant turn{% if profile_has_wait %}, then call `wait(timeout_ms=1800000, conditions=[{"kind":"all_workers_idle"}])`{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}. Do not synthesize until every worker delivers.
+The plan is stamped, not automatically started. If no planned worker from this plan has started, start the workers of all legs below together, each with its `workflow_work_id`{% if can_read.workers %}, then wait for all of them: {% include "partials/act-wait-workers.md" with wait_all=true %}{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if can_write.instructions_insert %} with an instruction{% endif %}. Do not synthesize until every worker delivers.
 
 {{ fanout_plan }}
 {% endif %}{% if gate_obligations %}
@@ -53,14 +53,16 @@ The plan is stamped, not automatically started. If no planned worker from this p
 ### Phase exit
 Outside phase duties, offer advice when asked. Make requested edits.
 {% if phase_exit.kind == "terminal" %}
-This is the last phase. There is no further advance to call.
+This is the last phase. There is nothing to leave it for.
 {% elif phase_exit.kind == "review_loop" %}{% if phase_exit.review_work_ids %}Use these exact `workflow_work_id` values: {% for agent, work_id in phase_exit.review_work_ids %}`{{ agent }}` → `{{ work_id }}`. {% endfor %}
 {% endif %}{% if phase_exit.review_agents %}
-1. Start every owed reviewer ({% for a in phase_exit.review_agents %}`{{ a }}`{% if not forloop.Last %}, {% endif %}{% endfor %}){% if profile_has_task %} with `task`{% endif %} through its workflow review assignment in **one assistant message**, within user limits. Ask before conflicting review. A terminal verdict needs each completed review.
-{% endif %}{% if phase_exit.review_agents %}2{% else %}1{% endif %}. Weigh the critique, then call `submit_verdict`{% if phase_exit.verdict_outline %} with `verdict` shaped `{{ phase_exit.verdict_outline }}` (the first `verdict` value is terminal; the tool schema gives each member's type); arrays may be empty when no entry exists{% endif %}. Only that call records a verdict.
+1. Start every owed reviewer ({% for a in phase_exit.review_agents %}`{{ a }}`{% if not forloop.Last %}, {% endif %}{% endfor %}) together, each with the `workflow_work_id` of its review assignment, within user limits. Ask before conflicting review. A terminal verdict needs each completed review.
+{% endif %}{% if phase_exit.review_agents %}2{% else %}1{% endif %}. Weigh the critique, then record the verdict as a row in `verdicts`{% if phase_exit.verdict_outline %}, its column `verdict` shaped `{{ phase_exit.verdict_outline }}` (the first `verdict` value is terminal); arrays may be empty when no entry exists{% endif %}. Only that row records a verdict.{% if can_write.verdicts_insert %}
+
+{% include "partials/act-give-verdict.md" %}{% endif %}
 {% if phase_exit.review_agents %}3{% else %}2{% endif %}. A terminal verdict satisfies `evidence_passed:{{ phase_exit.review_loop_key }}`. {% if phase_exit.followup_attempts %}A non-terminal verdict registers open questions; start their `workflow_work_id` for focused investigation ({{ phase_exit.followup_attempts }} completed attempts each).{% else %}A non-terminal verdict runs the loop again, up to {{ phase_exit.review_loop_cap }} time(s).{% endif %}
 {% elif phase_exit.kind == "human_approval" %}
-End the turn. The user approves the bound document themselves — chat prose is not approval{% if profile_has_workflow_advance %}, and `workflow_advance` will not stand in for it{% endif %}. Treat any message they send meanwhile as revision feedback on that document.
+End the turn. The user approves the bound document themselves — chat prose is not approval{% if can_write.phase_exits_insert %}, and a row in `phase_exits` does not stand in for it{% endif %}. Treat any message they send meanwhile as revision feedback on that document.
 {% elif phase_exit.kind == "invoke" %}
 Wait for the child workflow `{{ phase_exit.invoke_workflow_id }}` to finish (`child_run_complete`).
 {% elif phase_exit.open_gates or phase_exit.dormant_gates or phase_exit.unread_gates %}{% if phase_exit.open_gates %}
@@ -76,12 +78,12 @@ Every gate for this phase is satisfied.
 {% endif %}{% if phase_exit.repeats and not phase_exit.coordinator_advances %}
 The run stays in this phase, so there is nothing to advance.
 {% elif phase_exit.advances_on_gates %}{% if phase_exit.coordinator_advances %}
-Advancing is your call: when the gates pass, call `workflow_advance`.
+Leaving is your call, when the gates pass.{% if can_write.phase_exits_insert %} {% include "partials/act-leave-phase.md" %}{% endif %}
 {% else %}
 The host advances on its own once the gates pass.
 {% endif %}{% endif %}{% if phase_exit.choice_transitions %}
-**Choice transitions out of this phase**{% if profile_has_workflow_transition %} — call `workflow_transition` with the arm's `transition_id`; do not invent phase ids{% endif %}.
-{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if arm.coordinator_may_fire %}: `workflow_transition(transition_id="{{ arm.id }}")`{% else %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
+**Choice transitions out of this phase**.
+{% for arm in phase_exit.choice_transitions %}- `{{ arm.id }}` — {{ arm.label }}{% if arm.coordinator_may_fire %}{% if can_write.phase_exits_insert %}: {% include "partials/act-leave-phase.md" with transition=arm.id %}{% endif %}{% else %}: {% for a in arm.actors %}{{ a }}{% endfor %} takes this one — you cannot fire it{% endif %}
 {% endfor %}{% endif %}{% if phase_exit.depth_param %}
 Depth parameter: {{ phase_exit.depth_param }}.
 {% endif %}{% endif %}{% if next_phase %}Next: {{ next_phase }}.
@@ -146,5 +148,5 @@ Answer in Markdown with citations inline, then end with one `json` fence of the 
 
 {{ coverage_review }}
 
-Assess the obligations and gaps in the current reconciliation subject, citing evidence and affected obligation IDs. Normal scanner limitations are disclosed; they do not alone reduce completeness. Mark work open when a planned question remains materially unanswered. Submit the supplied revision; the host checks review applicability and prerequisites. Read `read_review(view: "summary")` for current context and exact review work IDs.
+Assess the obligations and gaps in the current reconciliation subject, citing evidence and affected obligation IDs. Normal scanner limitations are disclosed; they do not alone reduce completeness. Mark work open when a planned question remains materially unanswered. Submit the supplied revision; the host checks review applicability and prerequisites.{% if can_read.review_runs %} `sqlite3 -readonly {{ coordination_records }} "SELECT revision, work_ids, questions, review_prerequisite FROM review_runs; SELECT work_id, agent, job_status, revision FROM review_assignments"` shows the current revision, the review work ids and the reviews already started.{% endif %}
 {% endif %}

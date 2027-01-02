@@ -12,19 +12,63 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// RememberCommandSourceDelivery credits the exact bytes delivered from saved files
-// or pinned editor revisions.
-func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *toolcontract.ProgramMemory, mapping toolcontract.StreamSourceMapping, delivered []byte) {
+// CommandSourceRead is one range of a source and the bytes of it that a command delivered.
+type CommandSourceRead struct {
+	Mapping   toolcontract.StreamSourceMapping
+	Delivered []byte
+}
+
+// commandReadCredit is what one delivered range proves about a document.
+type commandReadCredit struct {
+	document EditorDocumentText
+	source   documentcore.ReadSource
+	whole    bool
+}
+
+// RememberCommandSourceDeliveries credits the exact bytes delivered from saved
+// files or pinned editor revisions. Opening a document reads its file and writes
+// to the store, so each source is opened once, however many ranges of it came.
+func RememberCommandSourceDeliveries(ctx context.Context, tc ToolContext, memory *toolcontract.ProgramMemory, reads []CommandSourceRead) {
 	documents, ok := ProjectDocuments(tc)
-	if !ok {
+	if !ok || memory == nil {
 		return
 	}
-	switch mapping.Source.Representation {
+	var sources []toolcontract.SourcePin
+	ranges := map[toolcontract.SourcePin][]int{}
+	for i, read := range reads {
+		source := read.Mapping.Source
+		if _, seen := ranges[source]; !seen {
+			sources = append(sources, source)
+		}
+		ranges[source] = append(ranges[source], i)
+	}
+	credits := make([]commandReadCredit, len(reads))
+	for _, source := range sources {
+		proveCommandReads(ctx, tc, documents, memory, source, reads, ranges[source], credits)
+	}
+	// The newest source of a document decides what is remembered, so ranges are
+	// credited in the order of their delivery.
+	for i, credit := range credits {
+		switch {
+		case credit.document.ID == "":
+		case credit.whole:
+			documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, credit.document)
+		default:
+			documents.RememberAgentReadBytes(tc.Identity.ProjectID, tc.Identity.SessionID, credit.document, credit.source,
+				reads[i].Mapping.SourceStartByte, reads[i].Mapping.SourceEndByte)
+		}
+	}
+}
+
+// proveCommandReads compares the ranges of one source with one reading of its
+// document. A range that differs earns nothing.
+func proveCommandReads(ctx context.Context, tc ToolContext, documents EditorDocuments, memory *toolcontract.ProgramMemory, source toolcontract.SourcePin, reads []CommandSourceRead, ranges []int, credits []commandReadCredit) {
+	switch source.Representation {
 	case toolcontract.OriginalEncodedBytes, toolcontract.UTF8SourceBytes, toolcontract.LogicalUTF8LF:
 	default:
 		return
 	}
-	if memory == nil || mapping.Source.EndByte <= 0 || mapping.Source.EndByte > sourceblob.MaxRevisionContentBytes {
+	if source.EndByte <= 0 || source.EndByte > sourceblob.MaxRevisionContentBytes {
 		return
 	}
 	// Opening reconciles a bounded editable snapshot, which may have grown since
@@ -35,36 +79,36 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		return
 	}
 	defer release()
-	file, ok := commandSourceDocument(ctx, tc, documents, mapping.Source)
+	file, ok := commandSourceDocument(ctx, tc, documents, source)
 	if !ok {
 		return
 	}
 	doc, raw := file.Document, file.Bytes
-	if mapping.Source.Representation == toolcontract.OriginalEncodedBytes && doc.Encoding != textfile.UTF8 && doc.Encoding != textfile.UTF8BOM {
+	if source.Representation == toolcontract.OriginalEncodedBytes && doc.Encoding != textfile.UTF8 && doc.Encoding != textfile.UTF8BOM {
 		return
 	}
-	if mapping.Source.Representation == toolcontract.LogicalUTF8LF {
+	if source.Representation == toolcontract.LogicalUTF8LF {
 		raw = []byte(doc.Text)
 	}
-	if mapping.Source.Representation == toolcontract.UTF8SourceBytes {
+	if source.Representation == toolcontract.UTF8SourceBytes {
 		// Text captures remove a BOM while preserving the source's line endings.
 		raw = []byte(file.Content)
 	}
-	if textfile.SHA256(raw) != mapping.Source.SHA256 {
+	if textfile.SHA256(raw) != source.SHA256 {
 		return
 	}
-	start, end := mapping.SourceStartByte, mapping.SourceEndByte
-	if start < 0 || end <= start || end > int64(len(raw)) || !bytes.Equal(raw[start:end], delivered) {
-		return
+	// The text goes with the admission above.
+	doc.Text = ""
+	size := int64(len(raw))
+	for _, i := range ranges {
+		start, end := reads[i].Mapping.SourceStartByte, reads[i].Mapping.SourceEndByte
+		if start < 0 || end <= start || end > size || !bytes.Equal(raw[start:end], reads[i].Delivered) {
+			continue
+		}
+		credits[i] = commandReadCredit{document: doc, whole: start == 0 && end == size, source: documentcore.ReadSource{
+			ID: source.SourceID, SHA256: source.SHA256, Representation: string(source.Representation), Bytes: size,
+		}}
 	}
-	if start == 0 && end == int64(len(raw)) {
-		documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
-		return
-	}
-	documents.RememberAgentReadBytes(tc.Identity.ProjectID, tc.Identity.SessionID, doc, documentcore.ReadSource{
-		ID: mapping.Source.SourceID, SHA256: mapping.Source.SHA256,
-		Representation: string(mapping.Source.Representation), Bytes: int64(len(raw)),
-	}, start, end)
 }
 
 func commandSourceDocument(ctx context.Context, tc ToolContext, documents EditorDocuments, source toolcontract.SourcePin) (EditorDraftFile, bool) {
@@ -97,7 +141,7 @@ func commandSourceDocument(ctx context.Context, tc ToolContext, documents Editor
 // mapping. An admitted outside read is captured by absolute path; only its
 // delivered bytes may establish the outside document's conversational basis.
 func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path string, ok bool) {
-	if location, found := tc.ResolveSourceCapture(sourceID); found {
+	if location, found := tc.ResolveSourceCapture(sourceID); found && location.RootID != "" {
 		return location.RootID, location.Path, true
 	}
 	abs, rootless := strings.CutPrefix(sourceID, "disk:/")

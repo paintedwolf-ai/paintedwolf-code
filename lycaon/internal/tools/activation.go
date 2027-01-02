@@ -36,10 +36,10 @@ func (m *MemoryActivation) Active(sessionID string) map[string]bool {
 	return out
 }
 
-// Activate records names as loaded for sessionID.
-func (m *MemoryActivation) Activate(sessionID string, names []string, _ string) {
+// Activate records names as loaded for sessionID and returns them.
+func (m *MemoryActivation) Activate(sessionID string, names []string, _ string) (stand []string) {
 	if m == nil {
-		return
+		return nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -52,6 +52,8 @@ func (m *MemoryActivation) Activate(sessionID string, names []string, _ string) 
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
 			set[name] = true
+			stand = append(stand, name)
 		}
 	}
+	return stand
 }

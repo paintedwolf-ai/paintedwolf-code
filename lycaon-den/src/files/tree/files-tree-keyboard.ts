@@ -1,4 +1,5 @@
 import { createEffect, onCleanup } from "solid-js";
+import { readFileRowAddress } from "./file-row-address.ts";
 import type { ProjectRoot } from "../../api/types.ts";
 import type { ContextMenuAnchor } from "../../components/ContextMenu.tsx";
 import type { FilesContextTarget } from "../commands/project-files-context-menu.ts";
@@ -27,6 +28,7 @@ type KeyboardPorts = {
   scrollToDisplayIndex(index: number, align?: "nearest" | "start", complete?: () => void): boolean;
   reportTreeError(error: unknown): void;
   collapseFolder(rootId: string, path: string, workspaceKey?: string): void;
+  restoreWorkspace(workspaceKey: string): void;
   openRowMenuAt(anchor: ContextMenuAnchor, target: FilesContextTarget): void;
 };
 /** A row that scrolled out of the page leaves focus on the body without the person moving it. */
@@ -64,7 +66,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
     try {
     let row = ports.displayModel().rowAt(displayIndex);
     if (end) {
-      const lastRoot = view.presentation().state?.outside_locations.at(-1)?.id ?? ports.roots().at(-1)?.id;
+      const lastRoot = view.presentation().state?.outside_locations.filter(location => !location.workspace_key).at(-1)?.id ?? ports.roots().at(-1)?.id;
       if (!lastRoot) return;
       const frame = await view.frameAt({ root_id: lastRoot, path: "." }, abort.signal, 199, Number.MAX_SAFE_INTEGER);
       displayIndex = ports.displayModel().displayIndex(frame.span.end - 1);
@@ -176,22 +178,14 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       e.key === "ContextMenu"
     ) {
       const row = target.closest<HTMLElement>("[data-files-ctx='tree-row']");
-      if (!row) return;
+      const address = row ? readFileRowAddress(row) : null;
+      if (!address) return;
       e.preventDefault();
       e.stopPropagation();
       const rect = target.getBoundingClientRect();
       ports.openRowMenuAt(
         { x: rect.left, y: rect.bottom },
-        {
-          surface: "tree-row",
-          rootId,
-          path,
-          name: row.dataset.name ?? path,
-          isDir,
-          isRoot: row.dataset.isroot === "true",
-          deleted: row.dataset.deleted === "true",
-          ...(workspaceKey ? { workspaceKey } : {}),
-        },
+        { surface: "tree-row", ...address },
       );
       return;
     }
@@ -213,9 +207,9 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         void focusEntryByDisplayIndex(model.lastEntryIndex(), "nearest", true).catch(ports.reportTreeError);
         break;
       case "Enter":
-        if (isWorkspace && target.dataset.workspaceState === "cleared") {
+        if (isWorkspace && workspaceKey && target.dataset.workspaceState === "cleared") {
           e.preventDefault();
-          target.click();
+          ports.restoreWorkspace(workspaceKey);
         } else if (!isDir && !isWorkspace) {
           e.preventDefault();
           target.click();
@@ -243,8 +237,11 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         if (rootId) {
           const parent = parentDir(path);
           const view = ports.sourceView();
-          const parentAddr = workspaceKey && path === "." && rootId !== workspaceKey
-            ? { workspace_key: workspaceKey, root_id: workspaceKey, path: "." }
+          // A root inside a worker's row steps out to that worker.
+          const worker = path !== "." ? undefined
+            : workspaceKey ?? view?.state()?.outside_locations.find(location => location.id === rootId)?.workspace_key;
+          const parentAddr = worker && rootId !== worker
+            ? { workspace_key: worker, root_id: worker, path: "." }
             : { ...(workspaceKey ? { workspace_key: workspaceKey } : {}), root_id: rootId, path: parent };
           if (view) {
             const navigation = ports.advanceNavigation();

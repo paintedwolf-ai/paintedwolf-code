@@ -207,6 +207,7 @@ func WorkerDecisionFacts(req api.WorkerDecisionRequest, worker string) map[strin
 		class = api.WorkerBlockerDecision
 	}
 	facts := map[string]any{
+		"request_id":       strings.TrimSpace(req.DecisionID),
 		"worker":           strings.TrimSpace(worker),
 		"job_id":           strings.TrimSpace(req.WorkerID),
 		"child_session_id": strings.TrimSpace(req.ChildSessionID),
@@ -233,7 +234,7 @@ func trimmedNonBlank(items []string) []string {
 	return out
 }
 
-// WithWorkerDecisionRequest passes a structured worker request_decision into coordinator kicks.
+// WithWorkerDecisionRequest passes a worker's structured question into coordinator kicks.
 func WithWorkerDecisionRequest(req api.WorkerDecisionRequest, worker string) KickOption {
 	return func(m *kickMeta) {
 		if strings.TrimSpace(req.Question) == "" {

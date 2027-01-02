@@ -1,5 +1,5 @@
 code: missing_review_verdict_tool
 message: |
-  review_loop phase {{phase}} requires {{tool}} on surface {{surface}} — a terminal verdict is the only leave.
+  The review phase {{phase}} is left only with a verdict, but on surface {{surface}} the coordinator cannot give one with {{operation}}.
 replacement: |
-  Add {{tool}} to the surface tools for phase {{phase}}.
+  Offer command on surface {{surface}} and grant {{operation}} in the coordinator's tool profile.

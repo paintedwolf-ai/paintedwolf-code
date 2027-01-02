@@ -3,6 +3,7 @@
 package commands
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,19 +12,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// The host's own commands leave repository metadata and the recovery store as
-// they are under every name that leads to them, also after a yes. Through a link
-// to an ordinary folder a file can be removed. What an external program writes
-// into repository metadata is not covered here.
+// Repository metadata and the recovery store stay as they are under every name
+// that leads to them, whatever is answered and whatever writes. Git alone keeps
+// its own files. Through a link to an ordinary folder a file can be removed.
 func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
 	writes := map[string]string{
@@ -32,6 +34,7 @@ func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 		"tee": "echo beta | tee DIR/file", "sed": "sed -i s/alpha/beta/ DIR/file", "touch": "touch DIR/new", "mode": "chmod 755 DIR/file",
 		"mkdir": "mkdir DIR/new", "link": "ln -s ../plain.txt DIR/new", "gzip": "gzip DIR/file", "patch": "patch -p0 < change.diff",
 		"git mv": "git mv plain.txt DIR/new", "git rm": "git rm -f DIR/file", "git apply": "git apply -p0 change.diff",
+		"python": "", "python removal": "",
 	}
 	for folder, private := range map[string]bool{".git/info": true, ".paintedwolf/recovery": true, "ordinary": false} {
 		for name, command := range writes {
@@ -52,12 +55,18 @@ func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 					testutil.FailErr(t, "link to the folder", os.Symlink(folder, filepath.Join(project, "linked")))
 					recordsGit(t, project, "add", "plain.txt")
 					call := llm.MockToolCall{ID: "program-1", Name: "command", Args: map[string]any{"command": strings.ReplaceAll(command, "DIR", dir)}}
+					switch name {
+					case "python":
+						call.Name, call.Args = "python", map[string]any{"code": "open('" + dir + "/file', 'w').write('beta')"}
+					case "python removal":
+						call.Name, call.Args = "python", map[string]any{"code": "import os\nos.remove('" + dir + "/file')"}
+					}
 					s := p.withClientAt(t, project, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 						Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Done.",
 					}}}), wire.CreateSessionRequest{}, "")
 					s.h.SeedProgress(t, t.Context(), s.session)
 					before := treeEntries(t, filepath.Join(project, filepath.FromSlash(folder)))
-					answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+					allowEveryCard(t, s)
 					changed := changedEntries("", before, treeEntries(t, filepath.Join(project, filepath.FromSlash(folder))))
 					if private && len(changed) > 0 {
 						t.Errorf("%v changed %v", call.Args, changed)
@@ -145,7 +154,8 @@ func TestNoProgramChangesTheRecoveryStore(t *testing.T) {
 		"own name": {"./write.sh " + store + "/file", false}, "folder link": {"./write.sh linked/file", false}, "file link": {"./write.sh note", false},
 		"started shell": {"bash -c 'WITNESS; echo beta > linked/file'", false}, "removal": {"bash -c 'WITNESS; rm -rf linked/sub'", false},
 		"moved away": {"bash -c 'WITNESS; mv " + store + " moved'", false}, "parent moved away": {"bash -c 'WITNESS; mv " + settingsoverlay.DirName() + " moved'", false},
-		"new folder": {"bash -c 'WITNESS; mkdir -p " + store + " && echo beta > " + store + "/file'", true},
+		"second name": {"bash -c 'WITNESS; ln " + store + "/file other; echo beta > other'", false},
+		"new folder":  {"bash -c 'WITNESS; mkdir -p " + store + " && echo beta > " + store + "/file'", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := outsideCommandFolder(t)
@@ -258,8 +268,9 @@ func TestProgramsWorkBesideTheRecoveryStore(t *testing.T) {
 }
 
 // A program takes the project's settings folder away only after a person allowed
-// each settings file in it to change, and the project's rules hold until then.
-// Settings that are added while a program runs are not covered here.
+// the folder with its settings to change, and the project's rules hold until
+// then. A link that leads to the folder and the folders above its place are held
+// like the folder. Settings added while a program runs are not covered here.
 func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 	admissiontest.Require(t)
 	p := newProgramHost(t, gate.PostureBalanced)
@@ -267,27 +278,48 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 	testutil.FailErr(t, "resolve isolated host state", err)
 	overlay := settingsoverlay.DirName()
 	for name, tc := range map[string]struct {
-		declared, decline, noSettings, store bool
-		cards                                int
-		moved                                bool
+		declared, decline, noSettings, every, store bool
+		// linked keeps the folder at kept/place and a link in its stead; away is
+		// what the program moves, the folder's own name unless it is set.
+		linked bool
+		away   string
+		cards  int
+		moved  bool
 	}{
-		"undeclared":         {},
-		"allowed":            {declared: true, cards: 1, moved: true},
-		"declined":           {declared: true, decline: true, cards: 1},
-		"no settings in it":  {noSettings: true, moved: true},
-		"with a saved store": {declared: true, store: true},
+		"undeclared":                        {},
+		"allowed":                           {declared: true, cards: 1, moved: true},
+		"declined":                          {declared: true, decline: true, cards: 1},
+		"every setting, allowed":            {every: true, declared: true, cards: 1, moved: true},
+		"every setting, declined":           {every: true, declared: true, decline: true, cards: 1},
+		"no settings in it":                 {noSettings: true, moved: true},
+		"with a saved store":                {declared: true, store: true},
+		"link":                              {linked: true},
+		"link, allowed":                     {linked: true, declared: true, cards: 1, moved: true},
+		"folder behind the link":            {linked: true, away: "kept/place"},
+		"folder above it":                   {linked: true, away: "kept"},
+		"link to a store":                   {linked: true, store: true},
+		"store behind the link":             {linked: true, store: true, away: "kept/place"},
+		"folder above a store":              {linked: true, store: true, away: "kept"},
+		"link to a folder without settings": {linked: true, noSettings: true, moved: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := fspath.CanonicalPath(outsideCommandFolder(t))
 			testutil.FailErr(t, "seed the ruled file", os.WriteFile(filepath.Join(project, "private.txt"), []byte("sealed words\n"), 0o644))
-			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; mv ` + overlay + " moved"
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; mv ` + cmp.Or(tc.away, overlay) + " moved"
 			args := map[string]any{"command": "bash -c '" + script + "'"}
 			if tc.declared {
 				args["capability_request"] = map[string]any{"write_root": filepath.Join(project, overlay)}
 			}
+			if tc.linked {
+				testutil.FailErr(t, "create the folder elsewhere", os.MkdirAll(filepath.Join(project, "kept", "place"), 0o755))
+				testutil.FailErr(t, "link to it", os.Symlink(filepath.Join("kept", "place"), filepath.Join(project, overlay)))
+			}
 			s := p.withClientAt(t, project, programModel(args), wire.CreateSessionRequest{}, "  - category: path\n    pattern: private.txt\n    effect: deny\n")
 			settings := filepath.Join(project, overlay, settingsoverlay.BasenameApprovals)
 			testutil.FailErr(t, "seed skill folder", os.MkdirAll(filepath.Join(project, overlay, "skills", "review"), 0o755))
+			if tc.every {
+				seedEverySetting(t, project)
+			}
 			if tc.noSettings {
 				testutil.FailErr(t, "remove the settings", os.Remove(settings))
 				testutil.FailErr(t, "remove the skills", os.RemoveAll(filepath.Join(project, overlay, "skills")))
@@ -309,7 +341,7 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 				t.Fatalf("the program did not show that it runs in the sandbox: %+v", s.outcome(t, "program-1"))
 			}
 			if _, err := os.Lstat(filepath.Join(project, "moved")); (err == nil) != tc.moved {
-				t.Errorf("moved away: %v, want %v", err == nil, tc.moved)
+				t.Errorf("moved away: %v, want %v: %+v", err == nil, tc.moved, s.outcome(t, "program-1"))
 			}
 			if tc.moved {
 				return
@@ -322,6 +354,59 @@ func TestTheProjectsSettingsFolderMovesOnlyAfterAYes(t *testing.T) {
 				if message.ToolResult != nil && strings.Contains(message.ToolResult.Content, "sealed words") {
 					t.Errorf("the project's rule no longer holds: %s", message.ToolResult.Content)
 				}
+			}
+		})
+	}
+}
+
+// settingsText is what a settings file needs to be readable when it is not empty.
+var settingsText = map[string]string{settingsoverlay.FormatFileName: fmt.Sprintf("overlay_format: %d\n", settingsoverlay.MaxFormat)}
+
+// seedEverySetting adds each settings file and folder that a loader reads in the
+// project's settings folder and that is not there yet.
+func seedEverySetting(t *testing.T, project string) {
+	t.Helper()
+	overlay := settingsoverlay.Dir(project)
+	count := 0
+	for _, location := range protectedpath.AgentPolicyLocations() {
+		path := location.Path(project)
+		if location.Name != "" || filepath.Dir(path) != overlay {
+			continue
+		}
+		count++
+		if location.Dir != "" {
+			testutil.FailErr(t, "create "+path, os.MkdirAll(path, 0o755))
+		} else if _, err := os.Lstat(path); os.IsNotExist(err) {
+			testutil.FailErr(t, "create "+path, os.WriteFile(path, []byte(settingsText[filepath.Base(path)]), 0o644))
+		}
+	}
+	if count <= confine.MaxProtectedPathGrants {
+		t.Fatalf("%d settings do not pass the limit of single grants", count)
+	}
+}
+
+// A second name that a program gives a settings file does not open the file.
+func TestNoProgramChangesASettingsFileUnderASecondName(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	for name, private := range map[string]bool{filepath.Join(settingsoverlay.DirName(), settingsoverlay.BasenameApprovals): true, "plain.txt": false} {
+		t.Run(name, func(t *testing.T) {
+			project := fspath.CanonicalPath(outsideCommandFolder(t))
+			script := `if echo proof > "` + filepath.Join(state, "sandbox-proof-"+filepath.Base(project)) + `"; then echo unconfined; else echo confined; fi; ln ` + name + " other; echo beta > other"
+			testutil.FailErr(t, "seed plain file", os.WriteFile(filepath.Join(project, "plain.txt"), []byte("alpha\n"), 0o644))
+			s := p.withClientAt(t, project, programModel(map[string]any{"command": "bash -c '" + script + "'"}), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			before, err := os.ReadFile(filepath.Join(project, name))
+			testutil.FailErr(t, "read the file", err)
+			plans := answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string { return onceOptionID(plan) }, func() {})
+			if outcome := s.outcome(t, "program-1"); !strings.HasPrefix(outcome.Stdout, "confined\n") {
+				t.Fatalf("the program did not show that it runs in the sandbox: %+v", outcome)
+			}
+			after, err := os.ReadFile(filepath.Join(project, name))
+			if testutil.FailErr(t, "read the file again", err); (string(after) != string(before)) == private || len(plans) != 0 {
+				t.Errorf("asked %d times, changed %v, private %v", len(plans), string(after) != string(before), private)
 			}
 		})
 	}

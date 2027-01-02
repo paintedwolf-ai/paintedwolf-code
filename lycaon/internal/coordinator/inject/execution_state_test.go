@@ -11,19 +11,27 @@ import (
 )
 
 func executionReceipt(tool, digest string, status api.InvocationStatus, code string) api.Message {
-	r := &api.InvocationReceipt{ID: "receipt-" + digest, Tool: tool, ToolCallID: "call-" + digest, ArgsDigest: digest, Status: status, Invoked: status == api.InvocationStatusCompleted}
+	r := &api.InvocationReceipt{ID: "receipt-" + digest, Tool: tool, ToolCallID: "call-" + digest, ArgsDigest: digest, Status: status, Invoked: new(status == api.InvocationStatusCompleted)}
 	if code != "" {
 		r.Failure = &api.InvocationFailure{Code: code}
 	}
 	return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: tool, ToolCallID: r.ToolCallID, Invocation: r, ToolArgs: map[string]any{"path": "test.py"}}}
 }
 
+// recordWrite is a command that changed rows of the record.
+func recordWrite(digest, record string) api.Message {
+	message := executionReceipt("command", digest, api.InvocationStatusCompleted, "")
+	message.ToolResult.ToolArgs = map[string]any{"command": "sqlite3"}
+	message.ToolResult.RecordsChanged = []string{record}
+	return message
+}
+
 func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 	rejected := executionReceipt("restore_version", "first", api.InvocationStatusRejected, "PROGRESS_MISSING")
-	progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+	progress := recordWrite("progress", "plan")
 	history := []api.Message{rejected, progress}
 	vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
-	if len(vars["operations"].([]map[string]any)) != 1 || vars["operations"].([]map[string]any)[0]["checklist_after"] != true {
+	if len(vars["operations"].([]map[string]any)) != 1 || vars["operations"].([]map[string]any)[0]["record_after"] != true {
 		t.Fatalf("checklist erased rejected restore: %#v", vars)
 	}
 	other := executionReceipt("restore_version", "different", api.InvocationStatusCompleted, "")
@@ -36,6 +44,10 @@ func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 	samePathOther.ToolResult.FileEdits = []api.FileEditSnapshot{{Path: "test.py", After: "b"}}
 	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got != nil {
 		t.Fatalf("successful change to same path retained rejected operation: %#v", got)
+	}
+	samePathOther.ToolResult.FileEdits[0].Path = "./src/../test.py"
+	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got != nil {
+		t.Fatalf("another spelling of the changed path retained the rejected operation: %#v", got)
 	}
 	samePathOther.ToolResult.FileEdits[0].RootID = "another-folder"
 	if got := executionStateVars(t.Context(), append(history, samePathOther), ExecutionStateScope{}); got == nil {
@@ -76,6 +88,36 @@ func TestExecutionStateKeepsOutcomeSeparateFromInvocation(t *testing.T) {
 	}
 }
 
+func TestExecutionStateStatesHowACommandEnded(t *testing.T) {
+	ended := func(call, command string, status int) api.Message {
+		message := executionReceipt("command", call, api.InvocationStatusCompleted, "")
+		receipt := message.ToolResult.Invocation
+		receipt.SourceVerdict = api.SourceVerdictPassed
+		if status != 0 {
+			receipt.SourceVerdict = api.SourceVerdictFailed
+		}
+		message.ToolResult.ToolArgs = map[string]any{"command": command}
+		message.ToolResult.CommandProgram = &api.CommandProgramReceipt{ID: "program-" + call, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: new(status)}
+		return message
+	}
+	plain := []api.Message{ended("list", "ls missing", 2), ended("build", "make", 0)}
+	vars := executionStateVars(t.Context(), plain, ExecutionStateScope{})
+	for i, want := range []int{2, 0} {
+		row := vars["executions"].([]map[string]any)[i]
+		if row["exited"] != true || row["exit_status"] != want || row["source_verdict"] != "" {
+			t.Fatalf("command that is no check = %#v, want exit status %d and no verdict", row, want)
+		}
+	}
+	if vars["verdict_stated"] != false {
+		t.Fatalf("a verdict was announced without a check: %#v", vars)
+	}
+	vars = executionStateVars(t.Context(), append(plain, ended("check", "make test | verify", 1)), ExecutionStateScope{})
+	row := vars["executions"].([]map[string]any)[2]
+	if row["exit_status"] != 1 || row["source_verdict"] != api.SourceVerdictFailed || vars["verdict_stated"] != true {
+		t.Fatalf("check = %#v in %#v, want its exit status and verdict", row, vars)
+	}
+}
+
 func TestExecutionStateBoundsRowsAndExecutableValues(t *testing.T) {
 	var history []api.Message
 	for range 5 {
@@ -98,7 +140,7 @@ func TestExecutionStateRenderIsConditionalAndUsesHostFacts(t *testing.T) {
 	if got := RenderExecutionStateMessage(ctx, renderer, "sess-inject-test", nil, ExecutionStateScope{Check: "project-check"}); got.Content != "" {
 		t.Fatalf("empty history added guidance: %q", got.Content)
 	}
-	history := []api.Message{executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING"), executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")}
+	history := []api.Message{executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING"), recordWrite("progress", "plan")}
 	block := RenderExecutionStateMessage(ctx, renderer, "sess-inject-test", history, ExecutionStateScope{})
 	for _, want := range []string{"call-first", "test.py", "did not execute"} {
 		if !strings.Contains(block.Content, want) {
@@ -148,14 +190,14 @@ func TestExecutionStateKeepsArgumentsOutOfInstructionAuthority(t *testing.T) {
 
 func TestExecutionStatePrerequisitesAreOrderedPerRejectedCall(t *testing.T) {
 	first := executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING")
-	progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+	progress := recordWrite("progress", "plan")
 	second := executionReceipt("write", "second", api.InvocationStatusRejected, "TOOL_NOT_OFFERED")
 	loaded := executionReceipt("request_tools", "loaded", api.InvocationStatusCompleted, "")
 	history := []api.Message{first, progress, second, loaded}
 	before, _ := json.Marshal(history)
 	vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
 	rows := vars["operations"].([]map[string]any)
-	if rows[0]["checklist_after"] != true || rows[1]["checklist_after"] != nil || rows[0]["tool_request_after"] != nil || rows[1]["tool_request_after"] != true {
+	if rows[0]["record_after"] != true || rows[1]["record_after"] != nil || rows[0]["tool_request_after"] != nil || rows[1]["tool_request_after"] != true {
 		t.Fatalf("prerequisites lost event ordering: %#v", rows)
 	}
 	after, _ := json.Marshal(history)
@@ -165,14 +207,14 @@ func TestExecutionStatePrerequisitesAreOrderedPerRejectedCall(t *testing.T) {
 }
 
 func TestExecutionStatePrerequisiteScopingAndPathRetirement(t *testing.T) {
-	for _, code := range []string{"PROGRESS_ITEM_NOT_CLOSED", "PROGRESS_RECONCILIATION_REQUIRED"} {
+	for code, record := range map[string]string{"PROGRESS_MISSING": "plan", "PROGRESS_RECONCILIATION_REQUIRED": "result_acknowledgements"} {
 		t.Run(code, func(t *testing.T) {
 			restoreReject := executionReceipt("restore_version", "restore-old", api.InvocationStatusRejected, "EDITOR_DOCUMENT_READ_REQUIRED")
 			restoreReject.ToolResult.ToolArgs = map[string]any{"path": "game.js"}
-			progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+			progress := recordWrite("progress", record)
 			taskReject := executionReceipt("task", "task-item", api.InvocationStatusRejected, code)
 			taskReject.ToolResult.ToolArgs = nil
-			progress2 := executionReceipt("update_progress", "progress2", api.InvocationStatusCompleted, "")
+			progress2 := recordWrite("progress2", record)
 
 			history := []api.Message{restoreReject, progress, taskReject, progress2}
 			vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
@@ -180,11 +222,11 @@ func TestExecutionStatePrerequisiteScopingAndPathRetirement(t *testing.T) {
 			if len(rows) != 2 {
 				t.Fatalf("expected 2 operations, got %d", len(rows))
 			}
-			if rows[0]["checklist_after"] != nil {
-				t.Fatalf("EDITOR_DOCUMENT_READ_REQUIRED received checklist_after: %#v", rows[0])
+			if rows[0]["record_after"] != nil {
+				t.Fatalf("EDITOR_DOCUMENT_READ_REQUIRED received record_after: %#v", rows[0])
 			}
-			if rows[1]["checklist_after"] != true {
-				t.Fatalf("%s did not receive checklist_after: %#v", code, rows[1])
+			if rows[1]["record_after"] != true {
+				t.Fatalf("%s did not receive record_after: %#v", code, rows[1])
 			}
 
 			restored := executionReceipt("restore_version", "restore-new", api.InvocationStatusCompleted, "")
@@ -213,7 +255,7 @@ func TestExecutionStateSuccessfulExecutionPathIsSilent(t *testing.T) {
 	if got := executionStateVars(t.Context(), []api.Message{passed}, ExecutionStateScope{Check: "project-check"}); got != nil {
 		t.Fatalf("successful path retained recovery guidance: %#v", got)
 	}
-	poll := executionReceipt("command_output", "poll", api.InvocationStatusCompleted, "")
+	poll := executionReceipt("terminal_read", "poll", api.InvocationStatusCompleted, "")
 	if got := executionStateVars(t.Context(), []api.Message{rejected, poll}, ExecutionStateScope{Check: "project-check"}); got == nil {
 		t.Fatal("output retrieval hid failed execution")
 	}
@@ -223,7 +265,7 @@ func TestExecutionStateRetainsRejectionsAfterInvocation(t *testing.T) {
 	for _, path := range []string{"src/main.go", "web/app.ts", "lib/client.py", "config.json"} {
 		t.Run(path, func(t *testing.T) {
 			rejected := executionReceipt("write", "candidate", api.InvocationStatusRejected, "EDIT_OLD_STRING_NOT_FOUND")
-			rejected.ToolResult.Invocation.Invoked = true
+			rejected.ToolResult.Invocation.Invoked = new(true)
 			rejected.ToolResult.ToolArgs["path"] = path
 			before, _ := json.Marshal(rejected)
 			block := RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "sess", []api.Message{rejected}, ExecutionStateScope{})
@@ -244,5 +286,30 @@ func TestExecutionStateRetainsRejectionsAfterInvocation(t *testing.T) {
 				t.Fatalf("successful retry retained rejection: %#v", got)
 			}
 		})
+	}
+}
+
+func TestExecutionStateRendersUnknownInvokedForInterruptedStartedCommand(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	started := &api.InvocationReceipt{
+		ID: "receipt-started", Tool: "command", ToolCallID: "call-started", ArgsDigest: "d1",
+		Status: api.InvocationStatusInterrupted, Invoked: nil,
+		Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED"},
+	}
+	unstarted := &api.InvocationReceipt{
+		ID: "receipt-unstarted", Tool: "command", ToolCallID: "call-unstarted", ArgsDigest: "d2",
+		Status: api.InvocationStatusInterrupted, Invoked: new(false),
+		Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Retryable: true},
+	}
+	history := []api.Message{
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-started", Invocation: started, ToolArgs: map[string]any{"command": "make build"}}},
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-unstarted", Invocation: unstarted, ToolArgs: map[string]any{"command": "make test"}}},
+	}
+	msg := RenderExecutionStateMessage(context.Background(), renderer, "sess-1", history, ExecutionStateScope{})
+	if !strings.Contains(msg.Content, "call=call-started status=interrupted invoked=unknown") {
+		t.Fatalf("started interrupted command did not render invoked=unknown:\n%s", msg.Content)
+	}
+	if !strings.Contains(msg.Content, "call=call-unstarted status=interrupted invoked=false") {
+		t.Fatalf("unstarted interrupted command did not render invoked=false:\n%s", msg.Content)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -27,7 +28,6 @@ const sqlQueueGetTimeout = 3 * time.Second
 type CriteriaEvaluator func(
 	ctx context.Context,
 	task *api.WorkerTask,
-	projectDir string,
 	jobComplete bool,
 	summary string,
 	changes RoundChanges,
@@ -281,13 +281,9 @@ func (q *SQLQueue) SettleLeftHeldJobs(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list held jobs left behind: %w", err)
 	}
-	var errs []error
-	for _, jobID := range left {
-		if err := q.Cancel(ctx, jobID, nil); err != nil {
-			errs = append(errs, fmt.Errorf("settle held job %s: %w", jobID, err))
-		}
-	}
-	return errors.Join(errs...)
+	return bootrecovery.Each(ctx, "held job", left, bootrecovery.Self, func(ctx context.Context, jobID string) error {
+		return q.Cancel(ctx, jobID, nil)
+	})
 }
 
 // jobChanges publishes derived board state after durable job transitions.

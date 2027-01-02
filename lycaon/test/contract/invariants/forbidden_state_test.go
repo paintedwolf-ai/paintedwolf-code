@@ -53,16 +53,37 @@ func TestWriteBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"durable-writes-go-through-one-door", "internal/client/save.go",
 			"package client\nimport \"os\"\nfunc save(path string) { _, _ = os.OpenFile(path, os.$, 0600) }\n",
-			"O_WRONLY", "O_RDONLY", 3, policyPackages("fseffect"),
+			"O_WRONLY", "O_RDONLY", 3, doorPackage,
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
+	})
+	t.Run("renames-that-compare-nothing", func(t *testing.T) {
+		t.Parallel()
+		root := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"os\"\nfunc save(root *os.Root) { _ = root.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, doorPackage,
+		}
+		root.checkKey(t, forbiddencalls.Family, root.file+":save:rename")
+		door := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"github.com/lycaon/lycaon/internal/fseffect\"\nfunc save() { _ = fseffect.$(\"root\", \"staged\", \"settings\") }\n",
+			"Rename", "RenameNoReplace", 3, doorPackage,
+		}
+		door.checkKey(t, forbiddencalls.Family, door.file+":save:rename")
+		kernel := argumentCase{
+			"durable-writes-go-through-one-door", "internal/client/save.go",
+			"package client\nimport \"syscall\"\nfunc save() { _ = syscall.$(\"staged\", \"settings\") }\n",
+			"Rename", "Link", 3, doorPackage,
+		}
+		kernel.checkKey(t, forbiddencalls.Family, kernel.file+":save:rename")
 	})
 	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
 		t.Parallel()
 		tc := argumentCase{
 			"durable-writes-go-through-one-door", "cmd/codegen-detection-packs/structured_cloud.go",
 			"package main\nimport \"os\"\nfunc generateStructuredCloudPacksWithCatalog() { _ = os.Rename$ }\n",
-			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, policyPackages("fseffect"),
+			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, doorPackage,
 		}
 		// The fixture holds one file, so only that file's exemptions can match.
 		rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
@@ -85,6 +106,25 @@ func TestWriteBoundaries(t *testing.T) {
 			},
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+":probe")
+
+		// Another function may take the lock and hand over its release.
+		for name, enter := range map[string]string{
+			"no lock":         "func (Asks) enter(v runstate.Variables) func() { return func() {} }",
+			"lock on release": "func (Asks) enter(v runstate.Variables) func() { return func() { v.Lock() } }",
+			"lock given back": "func (Asks) enter(v runstate.Variables) func() { defer v.Lock()(); return func() {} }",
+			"no release":      "func (Asks) enter(v runstate.Variables) { v.Lock() }",
+		} {
+			t.Run(name, func(t *testing.T) {
+				handed := argumentCase{
+					tc.rule, "internal/workflow/handed.go",
+					"package workflow\nimport \"github.com/lycaon/lycaon/internal/workflow/runstate\"\ntype Asks struct{}\n$\nfunc probe(a Asks, v runstate.Variables) { a.enter(v); v.StampLocked() }\n",
+					enter, "func (Asks) enter(v runstate.Variables) func() { return v.Lock() }", 5, map[string]string{
+						"lycaon/internal/workflow/runstate/variables.go": "package runstate\ntype Variables struct{}\nfunc (Variables) Lock() func() { return nil }\nfunc (Variables) StampLocked() {}\nfunc (Variables) stampLocked() {}\n",
+					},
+				}
+				handed.checkKey(t, forbiddencalls.Family, handed.file+":probe:stamp-lock")
+			})
+		}
 	})
 	t.Run("run-vars-primitive-takes-no-run", func(t *testing.T) {
 		t.Parallel()
@@ -113,9 +153,15 @@ func TestPermittedWritersRequireFreshLoad(t *testing.T) {
 	tc.good = "v.Get(); write()"
 	for name, bad := range map[string]string{"loader never loads": "write()", "loader loads too late": "write(); v.Get()"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			handed := tc
 			handed.bad = bad
 			handed.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")
 		})
 	}
+}
+
+// doorPackage declares the renames of the write door for a fixture.
+var doorPackage = map[string]string{
+	"lycaon/internal/fseffect/rename.go": "package fseffect\nfunc Rename(root, from, to string) error { return nil }\nfunc RenameNoReplace(root, from, to string) error { return nil }\n",
 }

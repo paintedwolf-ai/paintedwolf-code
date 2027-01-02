@@ -270,7 +270,7 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 	}
 	callID := fmt.Sprintf("read-%d", len(w.history))
 	result := &api.ToolResult{Tool: "command", ToolCallID: callID, Content: raw, CommandProgram: receipt,
-		Invocation: &api.InvocationReceipt{ID: receipt.ParentReceiptID, Tool: "command", ToolCallID: callID, Invoked: true, Status: api.InvocationStatusCompleted}}
+		Invocation: &api.InvocationReceipt{ID: receipt.ParentReceiptID, Tool: "command", ToolCallID: callID, Invoked: new(true), Status: api.InvocationStatusCompleted}}
 	w.history = append(w.history,
 		api.Message{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": script}}}},
 		api.Message{Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: raw, ToolResult: result})

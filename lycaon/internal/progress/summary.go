@@ -50,8 +50,8 @@ func AllTerminal(rows []Row) bool {
 	return Summarize(rows).AllRequiredItemsTerminal
 }
 
-// FirstPendingAfterOptional returns the first pending row label placed after an optional row.
-func FirstPendingAfterOptional(rows []Row) (label string, found bool) {
+// firstPendingAfterOptional returns the first pending row placed after an optional one.
+func firstPendingAfterOptional(rows []Row) (id string, found bool) {
 	sawOptional := false
 	for _, r := range rows {
 		if r.State == ProgressStateOptional {
@@ -59,7 +59,7 @@ func FirstPendingAfterOptional(rows []Row) (label string, found bool) {
 			continue
 		}
 		if sawOptional && r.State == ProgressStatePending {
-			return r.Label, true
+			return r.ID, true
 		}
 	}
 	return "", false

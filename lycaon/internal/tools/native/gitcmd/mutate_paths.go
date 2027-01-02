@@ -250,16 +250,9 @@ func withRepoRoot(tc tools.ToolContext, repoRoot string) (tools.ToolContext, err
 		roots[matchIdx].Path = cleanRepo
 		tc.Source.ActiveRootID = roots[matchIdx].ID
 	} else {
-		updated := false
-		for i := range roots {
-			if roots[i].ID == tc.Source.ActiveRootID || (tc.Source.ActiveRootID == "" && roots[i].IsPrimary) {
-				roots[i].Path = cleanRepo
-				updated = true
-			}
-		}
-		if !updated && len(roots) > 0 {
-			roots[0].Path = cleanRepo
-		}
+		// A repository in scratch or an approved folder is not the project's.
+		roots = append(roots, projectroot.RootRef{ID: projectroot.OutsideRepositoryRootID, Path: cleanRepo, External: true})
+		tc.Source.ActiveRootID = projectroot.OutsideRepositoryRootID
 	}
 	tc.Source.Roots = roots
 	return tc, nil

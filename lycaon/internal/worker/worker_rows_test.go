@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -31,8 +32,7 @@ import (
 
 var workersService, _ = recordrelations.WriteService(recordrelations.Workers)
 
-// rowsFixture starts workers through the task tool or through rows, on the
-// same dependencies.
+// rowsFixture starts workers through rows, step by step.
 type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
@@ -62,16 +62,18 @@ func newRowsFixture(t *testing.T) *rowsFixture {
 	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), head: "first", guard: func([]api.WorkerTask) error { return nil }}
 	plan := plantest.Deps(f.records)
 	plan.Approvals = f
-	deps := TaskToolDeps{
-		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
+	deps := StartDeps{Coordination: admissiontest.Allow(),
+		Queue: f.queue, Tasks: f.queue.reads, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
+		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt,
 		WebSearchEnabled: func() bool { return !f.webOff }, HeadSHA: f,
 	}
-	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
-	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
-	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(f.reg, stops))
-	f.rows = NewWorkerRows(deps, stops, f.queue, func(_ context.Context, _ string, _ map[string]any, earlier []api.WorkerTask) error {
-		return f.guard(earlier)
+	stops := StopDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
+	f.rows = NewWorkerRows(deps, stops, f.queue, f.rowHost.Rounds, RowGuard{
+		Start: func(_ context.Context, _ string, _ map[string]any, earlier []api.WorkerTask) error {
+			return f.guard(earlier)
+		},
+		Instruct: func(context.Context, string, map[string]any) error { return nil },
+		Rules:    allowsEveryRow.judge,
 	})
 	return f
 }
@@ -96,9 +98,10 @@ func (f *rowsFixture) admission(call string) recordcommits.Admission {
 		return map[string]recordcommits.Preparer{workersService: WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext(call)}}, nil
 	}}
 	if f.asked != nil {
-		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+		admission.Approve = func(ctx context.Context, _ []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 			f.asked()
-			return answered(ctx, "approval")
+			_, err := answered(ctx, "approval")
+			return err
 		}
 	}
 	return admission
@@ -139,7 +142,7 @@ func (committedRoots) Verdict(context.Context, string, int64) (recordcommits.Roo
 
 func (committedRoots) Release() {}
 
-// rowOf writes the tool's arguments as a row, nested ones as JSON.
+// rowOf writes a start as a row, its nested values as JSON.
 func rowOf(t *testing.T, args map[string]any) map[string]any {
 	t.Helper()
 	row := map[string]any{}
@@ -253,15 +256,10 @@ func generatedStart(rng *rand.Rand, n int) map[string]any {
 	return args
 }
 
-// A row starts exactly the worker that the task tool starts from the same
-// arguments, and refuses with the same code and facts, whether the commit is
-// applied at once, after a root, or by the host that recovers it.
-func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
+// Whether a commit is applied at once, after a root, or by the host that
+// recovers it, its row starts the same worker or is refused for the same reason.
+func TestEveryRouteOfACommitStartsTheSameWorker(t *testing.T) {
 	routes := map[string]func(*testing.T, *rowsFixture, *recordcommits.Call, *recordcommits.Proposal) error{
-		"direct": func(t *testing.T, _ *rowsFixture, c *recordcommits.Call, p *recordcommits.Proposal) error {
-			_, err := c.Commit(t.Context(), p)
-			return err
-		},
 		"after a root": func(t *testing.T, _ *rowsFixture, c *recordcommits.Call, p *recordcommits.Proposal) error {
 			pending, err := c.Prepare(t.Context(), p, "root", 1)
 			if err != nil {
@@ -287,26 +285,29 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 	for name, route := range routes {
 		t.Run(name, func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(1, 2))
-			byTool, byRow := newRowsFixture(t), newRowsFixture(t)
+			direct, routed := newRowsFixture(t), newRowsFixture(t)
 			accepted, refused := 0, 0
 			for n := range 60 {
 				args, call := generatedStart(rng, n), fmt.Sprintf("call-%d", n)
-				_, toolErr := byTool.run(t, "task", call, args)
 				row := rowOf(t, args)
 				row["call"] = call
-				c, p, rowErr := byRow.propose(t, call, row)
-				if rowErr == nil {
-					rowErr = route(t, byRow, c, p)
+				c, p, directErr := direct.propose(t, call, row)
+				if directErr == nil {
+					_, directErr = c.Commit(t.Context(), p)
 				}
-				if toolErr == nil && rowErr == nil {
+				c, p, routedErr := routed.propose(t, call, row)
+				if routedErr == nil {
+					routedErr = route(t, routed, c, p)
+				}
+				if directErr == nil && routedErr == nil {
 					accepted++
-					byRow.keptCriteria(t, args)
+					routed.keptCriteria(t, args)
 				} else {
 					refused++
-					sameRefusal(t, args, toolErr, rowErr)
+					sameRefusal(t, args, directErr, routedErr)
 				}
-				if tool, rows := byTool.started(t), byRow.started(t); !slices.Equal(tool, rows) {
-					t.Fatalf("after %v\ntool %s\nrows %s", args, strings.Join(tool, "\n"), strings.Join(rows, "\n"))
+				if want, got := direct.started(t), routed.started(t); !slices.Equal(want, got) {
+					t.Fatalf("after %v\nat once %s\nrouted %s", args, strings.Join(want, "\n"), strings.Join(got, "\n"))
 				}
 			}
 			if accepted < 5 || refused < 5 {
@@ -333,19 +334,18 @@ func (f *rowsFixture) keptCriteria(t *testing.T, args map[string]any) {
 	}
 }
 
-func sameRefusal(t *testing.T, args map[string]any, toolErr, rowErr error) {
+func sameRefusal(t *testing.T, args map[string]any, wantErr, gotErr error) {
 	t.Helper()
-	tool := toolrejection.AsToolReject(toolErr)
-	var row *recordrelations.RequestRefusedError
-	if tool == nil || !errors.As(rowErr, &row) {
-		t.Fatalf("%v: tool %v, row %v", args, toolErr, rowErr)
+	var want, got *recordrelations.RequestRefusedError
+	if !errors.As(wantErr, &want) || !errors.As(gotErr, &got) {
+		t.Fatalf("%v: %v, want %v", args, gotErr, wantErr)
 	}
-	toolFacts, err := json.Marshal(tool.Data)
-	testutil.FailErr(t, "tool facts", err)
-	rowFacts, err := json.Marshal(row.Data)
-	testutil.FailErr(t, "row facts", err)
-	if tool.Code != row.Code || string(toolFacts) != string(rowFacts) || row.Position != 1 {
-		t.Fatalf("%v: tool %s %s, row %s %s", args, tool.Code, toolFacts, row.Code, rowFacts)
+	wantFacts, err := json.Marshal(want.Data)
+	testutil.FailErr(t, "wanted facts", err)
+	gotFacts, err := json.Marshal(got.Data)
+	testutil.FailErr(t, "facts", err)
+	if want.Code != got.Code || string(wantFacts) != string(gotFacts) || got.Position != 1 {
+		t.Fatalf("%v: %s %s, want %s %s", args, got.Code, gotFacts, want.Code, wantFacts)
 	}
 }
 
@@ -385,25 +385,48 @@ func TestOneCommitStartsAllItsWorkersOrNone(t *testing.T) {
 	}
 }
 
-// stop stops the named worker by a row.
-func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
+// A worker may wait for one that the same commit starts before it, as it may for
+// one of an earlier commit.
+func TestAWorkerWaitsForOneOfItsOwnCommit(t *testing.T) {
+	f := newRowsFixture(t)
+	row := func(name string, after ...string) map[string]any {
+		out := map[string]any{"name": name, "agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`}
+		if len(after) > 0 {
+			raw, err := json.Marshal(after)
+			testutil.FailErr(t, "encode the producers", err)
+			out["after_workers"] = string(raw)
+		}
+		return out
+	}
+	c, p, err := f.propose(t, "both", row("producer"), row("consumer", "producer"))
+	testutil.FailErr(t, "propose", err)
+	record, err := c.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", err)
+	rows := record.CommitOutcome.Rows
+	job, ok := f.queue.reads.Get(rows[1].JobID)
+	if !ok || !slices.Equal(job.AfterWorkers, []string{rows[0].JobID}) || rows[0].Outcome != workerStarted || rows[1].Outcome != workerQueued {
+		t.Fatalf("rows %+v, consumer %+v", rows, job)
+	}
+	// A name that only a later row gives belongs to nobody yet.
+	c, p, err = f.propose(t, "reversed", row("early", "late"), row("late"))
+	if err == nil {
+		_, err = c.Commit(t.Context(), p)
+	}
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Code != policycode.WorkerNameUnknown || refused.Position != 1 {
+		t.Fatalf("a producer of a later row: %v", err)
+	}
+}
+
+// stopRow stops the named worker by a row, with the fixture's provenance.
+func (f *rowsFixture) stopRow(t *testing.T, call, name, reason string) error {
 	t.Helper()
 	w, err := f.records.Resolve(t.Context(), f.coord, name)
 	testutil.FailErr(t, "resolve "+name, err)
-	var prior any
-	rounds, err := f.records.Rounds(t.Context(), f.coord, w.ID)
-	testutil.FailErr(t, "list rounds", err)
-	if len(rounds) > 0 {
-		stop, err := f.records.JobStop(t.Context(), rounds[len(rounds)-1].JobID)
-		testutil.FailErr(t, "read prior stop", err)
-		if stop != nil {
-			prior = "requested"
-		}
-	}
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{workerRequest(t, "workers.stop", recordrelations.WriteRequest{
 		Op: recordrelations.RequestUpdate, Columns: []string{"stop", "stop_reason"},
-		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": prior}, Values: map[string]any{"stop": "requested", "stop_reason": reason}, Copied: f.copied,
+		Before: map[string]any{"worker_id": w.ID, "name": w.Name}, Values: map[string]any{"stop": "requested", "stop_reason": reason}, Copied: f.copied,
 	})}, f.admission(call))
 	if err != nil {
 		return err
@@ -412,61 +435,25 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 	return err
 }
 
-// A stop by a row leaves what worker_cancel leaves, in every state a worker can
-// be stopped in, and refuses the others alike.
-func TestStoppedRowIsTheToolsStop(t *testing.T) {
-	start := func(t *testing.T, f *rowsFixture, name string, after ...any) string {
-		t.Helper()
-		args := map[string]any{"name": name, "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}}
-		if len(after) > 0 {
-			args["after_workers"] = after
-		}
-		_, effects, err := f.runOut(t, "task", "start-"+name, args)
-		testutil.FailErr(t, "start "+name, err)
-		return effects.Dispatch.WorkerID
+// A worker that waits for another is withdrawn: its round never runs, and the
+// worker it waited for is untouched.
+func TestAStopWithdrawsAWaitingWorker(t *testing.T) {
+	f := newRowsFixture(t)
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	producer, err := f.start(t, "producer", map[string]any{"name": "producer", "agent_type": "repo-researcher", "brief": brief})
+	testutil.FailErr(t, "start the producer", err)
+	target, err := f.start(t, "target", map[string]any{"name": "target", "agent_type": "repo-researcher", "brief": brief, "after_workers": []any{"producer"}})
+	testutil.FailErr(t, "start the waiting worker", err)
+	row, err := f.stop(t, "stop", "target", "with `backticks`\nand a line")
+	testutil.FailErr(t, "stop", err)
+	w, err := f.records.Worker(t.Context(), f.coord, target.RowID)
+	testutil.FailErr(t, "worker", err)
+	if row.Outcome != workerWithdrawn || w.ClosedAt == "" || w.ClosedReason != "with `backticks`\nand a line" {
+		t.Fatalf("row %+v, worker %+v", row, w)
 	}
-	states := map[string]func(*testing.T, *rowsFixture){
-		"queued": func(t *testing.T, f *rowsFixture) { start(t, f, "target") },
-		"waiting": func(t *testing.T, f *rowsFixture) {
-			start(t, f, "producer")
-			start(t, f, "target", "producer")
-		},
-		"running": func(t *testing.T, f *rowsFixture) {
-			job := start(t, f, "target")
-			_, err := f.db.ExecContext(t.Context(), `DELETE FROM workers WHERE id = ?`, f.workerID)
-			testutil.FailErr(t, "free the child session", err)
-			claimed, err := f.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-			testutil.FailErr(t, "claim", err)
-			if claimed.ID != job {
-				t.Fatalf("claimed %s, want %s", claimed.ID, job)
-			}
-			testutil.FailErr(t, "bind child", f.queue.store.SetChildSessionID(t.Context(), job, "child"))
-		},
-		"stopped before": func(t *testing.T, f *rowsFixture) {
-			start(t, f, "target")
-			_, err := f.run(t, "worker_cancel", "first-stop", map[string]any{"worker": "target"})
-			testutil.FailErr(t, "stop once", err)
-		},
-	}
-	for state, reach := range states {
-		for _, reason := range []string{"", "with `backticks`\nand a line"} {
-			t.Run(fmt.Sprintf("%s/%t", state, reason != ""), func(t *testing.T) {
-				byTool, byRow := newRowsFixture(t), newRowsFixture(t)
-				reach(t, byTool)
-				reach(t, byRow)
-				args := map[string]any{"worker": "target"}
-				if reason != "" {
-					args["reason"] = reason
-				}
-				_, toolErr := byTool.run(t, "worker_cancel", "stop", args)
-				rowErr := byRow.stop(t, "stop", "target", reason)
-				if toolErr != nil || rowErr != nil {
-					sameRefusal(t, args, toolErr, rowErr)
-				}
-				if tool, rows := byTool.started(t), byRow.started(t); !slices.Equal(tool, rows) {
-					t.Fatalf("tool %s\nrows %s", strings.Join(tool, "\n"), strings.Join(rows, "\n"))
-				}
-			})
+	for id, want := range map[string]api.WorkerStatus{producer.JobID: api.WorkerStatusPending, target.JobID: api.WorkerStatusCanceled} {
+		if job, ok := f.queue.reads.Get(id); !ok || job.Status != want {
+			t.Fatalf("job %+v, want %s", job, want)
 		}
 	}
 }
@@ -479,7 +466,7 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 		{"name": "producer", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}},
 		{"name": "target", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}, "after_workers": []any{"producer"}},
 	} {
-		_, err := f.run(t, "task", "start-"+args["name"].(string), args)
+		_, err := f.start(t, "start-"+args["name"].(string), args)
 		testutil.FailErr(t, "start", err)
 	}
 	w, err := f.records.Resolve(t.Context(), f.coord, "target")
@@ -564,7 +551,10 @@ func TestAWorkerStartsFromAKnownCommitOrNone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newRowsFixture(t)
 			f.headErr = tc.read
-			_, err := f.run(t, "task", "call", map[string]any{"agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
+			c, p, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
+			if err == nil {
+				_, err = c.Commit(t.Context(), p)
+			}
 			if !errors.Is(err, tc.want) || (countJobs(t, f.db) == 1) != (tc.want == nil) {
 				t.Fatalf("start: %v, %d jobs", err, countJobs(t, f.db))
 			}
@@ -605,8 +595,8 @@ func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 }
 
 // A person may take any time to approve a commit. Whatever has changed in the
-// meantime does to a row's start what it does to the task tool, which prepares
-// after its approval: it is refused alike, or it starts the same worker.
+// meantime does to the start what it does to one that is asked for afterwards:
+// it is refused alike, or it starts the same worker.
 func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
 	planned := workerrecords.WorkerSpec{
@@ -656,7 +646,7 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 			args:   map[string]any{"workflow_work_id": "leg-1"},
 			before: plan,
 			change: func(t *testing.T, f *rowsFixture) {
-				_, err := f.run(t, "task", "other", map[string]any{"workflow_work_id": "leg-1"})
+				_, err := f.start(t, "other", map[string]any{"workflow_work_id": "leg-1"})
 				testutil.FailErr(t, "start the planned work", err)
 			},
 		},
@@ -671,34 +661,35 @@ func TestAStartIsWhatHoldsAfterItsApproval(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			byTool, byRow := newRowsFixture(t), newRowsFixture(t)
+			before, after := newRowsFixture(t), newRowsFixture(t)
 			if c.before != nil {
-				c.before(t, byTool)
-				c.before(t, byRow)
+				c.before(t, before)
+				c.before(t, after)
 			}
+			c.change(t, after)
 			var jobs int
-			byRow.asked = func() {
-				c.change(t, byTool)
-				c.change(t, byRow)
-				jobs = countJobs(t, byRow.db)
+			before.asked = func() {
+				c.change(t, before)
+				jobs = countJobs(t, before.db)
 			}
-			call, p, rowErr := byRow.propose(t, "call", rowOf(t, c.args))
-			if rowErr == nil {
-				_, rowErr = call.Commit(t.Context(), p)
+			write := func(f *rowsFixture) error {
+				call, p, err := f.propose(t, "call", rowOf(t, c.args))
+				if err == nil {
+					_, err = call.Commit(t.Context(), p)
+				}
+				return err
 			}
-			tc := byTool.toolContext("call")
-			tc.Turn.TurnWorkerRoster, tc.Effects.Out = byTool.observedRoster(t), &tools.ToolInvocationOut{}
-			_, toolErr := byTool.reg.Run(t.Context(), "task", c.args, tc)
+			wantErr, gotErr := write(after), write(before)
 			if c.starts {
-				testutil.FailErr(t, "tool", toolErr)
-				testutil.FailErr(t, "row", rowErr)
-				if tool, rows := byTool.started(t), byRow.started(t); len(rows) == 0 || !slices.Equal(tool, rows) {
-					t.Fatalf("tool %s\nrows %s", strings.Join(tool, "\n"), strings.Join(rows, "\n"))
+				testutil.FailErr(t, "asked afterwards", wantErr)
+				testutil.FailErr(t, "asked before", gotErr)
+				if want, got := after.started(t), before.started(t); len(got) == 0 || !slices.Equal(want, got) {
+					t.Fatalf("asked before %s\nasked afterwards %s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 				}
 				return
 			}
-			sameRefusal(t, c.args, toolErr, rowErr)
-			if n := countJobs(t, byRow.db); n != jobs {
+			sameRefusal(t, c.args, wantErr, gotErr)
+			if n := countJobs(t, before.db); n != jobs {
 				t.Fatalf("a refused row left %d jobs, want %d", n, jobs)
 			}
 		})
@@ -751,10 +742,10 @@ func TestACopiedStopReasonKeepsItsOrigin(t *testing.T) {
 		for _, reason := range []string{"", "not needed"} {
 			t.Run(fmt.Sprintf("%t/%s", copied, reason), func(t *testing.T) {
 				f := newRowsFixture(t)
-				_, err := f.run(t, "task", "start", map[string]any{"name": "target", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
+				_, err := f.start(t, "start", map[string]any{"name": "target", "agent_type": "repo-researcher", "brief": map[string]any{"goal": "look", "done_when": []any{"seen"}}})
 				testutil.FailErr(t, "start", err)
 				f.copied = copied
-				testutil.FailErr(t, "stop", f.stop(t, "stop", "target", reason))
+				testutil.FailErr(t, "stop", f.stopRow(t, "stop", "target", reason))
 				w, err := f.records.Resolve(t.Context(), f.coord, "target")
 				testutil.FailErr(t, "worker", err)
 				if want := copied && reason != ""; w.TextCopied != want {
@@ -765,8 +756,8 @@ func TestACopiedStopReasonKeepsItsOrigin(t *testing.T) {
 	}
 }
 
-// The checks before the task tool also judge a row again at its commit.
-func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
+// What the host checks before new work also judges a row again at its commit.
+func TestTheGuardJudgesAStartAgainAtItsCommit(t *testing.T) {
 	f := newRowsFixture(t)
 	f.asked = func() {
 		f.guard = func([]api.WorkerTask) error {
@@ -780,11 +771,10 @@ func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
 	}
 }
 
-// A start by row and a start by task with the same wishes produce the same
-// prepared start: omitted name and results_ahead arrive as not given, so a new
-// worker derives its name and default results_ahead, and a planned worker keeps
-// its planned results_ahead unless explicitly overridden.
-func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
+// A column left out arrives as not given: a new worker derives its name and
+// default results_ahead, and a planned worker keeps its planned results_ahead
+// unless the row gives one.
+func TestARowPreparesOnlyWhatItGives(t *testing.T) {
 	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
 	plannedAhead := int64(3)
 	planWorker := func(t *testing.T, f *rowsFixture) {
@@ -795,13 +785,6 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
 		})
 		testutil.FailErr(t, "plan worker", err)
-	}
-	normalize := func(p PreparedStart) PreparedStart {
-		p.Task.ID = ""
-		p.Task.SourceCall.ArgsDigest = ""
-		p.New.WorkerID = ""
-		p.opID = ""
-		return p
 	}
 	cases := []struct {
 		name    string
@@ -832,12 +815,6 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			if tc.planned {
 				planWorker(t, f)
 			}
-			tctx := f.toolContext("call-parity")
-			taskReq, err := newStartRequest(tc.args, tctx)
-			testutil.FailErr(t, "newStartRequest", err)
-			fromTask, err := f.rows.starts.Prepare(t.Context(), taskReq)
-			testutil.FailErr(t, "prepare from task", err)
-
 			rowValues := rowOf(t, tc.args)
 			// Simulate omitted NOT NULL host-defaulted columns arriving as nil.
 			if _, ok := rowValues["name"]; !ok {
@@ -849,16 +826,16 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			req := workerRequest(t, "workers.insert", recordrelations.WriteRequest{
 				Op: recordrelations.RequestInsert, Position: 1, Columns: tc.columns, Values: rowValues,
 			})
-			actTool, actArgs, err := f.store().Act(req)
+			act, err := f.store().Act(req)
 			testutil.FailErr(t, "Act", err)
-			if actTool != "task" || !reflect.DeepEqual(actArgs, tc.args) {
-				t.Fatalf("Act = (%q, %#v), want (task, %#v)", actTool, actArgs, tc.args)
+			if !reflect.DeepEqual(act.Args, tc.args) {
+				t.Fatalf("Act = %#v, want %#v", act.Args, tc.args)
 			}
-			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
+			preparer := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call")}
 			fromRow, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, req, nil)
 			testutil.FailErr(t, "prepare from row", err)
-			if got, want := normalize(fromRow), normalize(fromTask); !reflect.DeepEqual(got, want) {
-				t.Fatalf("prepared start mismatch:\nrow:  %+v\ntask: %+v", got, want)
+			if wantName, _ := tc.args["name"].(string); !tc.planned && (fromRow.New.ResultsAhead != nil || fromRow.New.Name == "" || wantName != "" && fromRow.New.Name != wantName) {
+				t.Fatalf("new worker = %+v", fromRow.New)
 			}
 			if tc.planned {
 				if fromRow.Planned == nil || fromRow.Planned.ResultsAhead != nil {
@@ -867,6 +844,22 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("planned work is judged by its agent", func(t *testing.T) {
+		f := newRowsFixture(t)
+		planWorker(t, f)
+		refused := errors.New("this agent may not start here")
+		var judged []any
+		f.rows.guard.Rules = func(_ context.Context, _ string, op recordrelations.WriteOperation, row map[string]any) error {
+			judged = append(judged, op.ID, row["agent_type"])
+			return refused
+		}
+		row := workerRequest(t, "workers.insert", recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, map[string]any{"workflow_work_id": "leg-1"})})
+		_, err := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call")}.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
+		if !errors.Is(err, refused) || !slices.Equal(judged, []any{"workers.insert", "repo-researcher"}) {
+			t.Errorf("prepare = %v, judged %v", err, judged)
+		}
+	})
 
 	for _, tc := range []struct {
 		name  string
@@ -891,31 +884,19 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			if tc.files != nil || tc.field != "" {
 				args["files"] = tc.files
 			}
-			check := func(path string, start PreparedStart, err error) {
-				t.Helper()
-				if tc.field != "" {
-					reject := toolrejection.AsToolReject(err)
-					if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != tc.field {
-						t.Errorf("%s: got %+v, want refusal at %s", path, err, tc.field)
-					}
-					return
-				}
-				testutil.FailErr(t, path, err)
-				if !slices.Equal(start.Task.Files, tc.want) {
-					t.Errorf("%s: files %v, want %v", path, start.Task.Files, tc.want)
-				}
-			}
-			tctx := f.toolContext("files")
-			req, err := newStartRequest(args, tctx)
-			testutil.FailErr(t, "task arguments", err)
-			start, err := f.rows.starts.Prepare(t.Context(), req)
-			check("task", start, err)
-			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
+			preparer := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("files")}
 			row := workerRequest(t, "workers.insert", recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, args)})
-			start, err = preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
-			check("row", start, err)
+			start, err := preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
 			if tc.field != "" {
+				reject := toolrejection.AsToolReject(err)
+				if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != tc.field {
+					t.Fatalf("got %+v, want refusal at %s", err, tc.field)
+				}
 				return
+			}
+			testutil.FailErr(t, "prepare", err)
+			if !slices.Equal(start.Task.Files, tc.want) {
+				t.Fatalf("files %v, want %v", start.Task.Files, tc.want)
 			}
 			c, proposal, err := f.propose(t, "planned", rowOf(t, args))
 			testutil.FailErr(t, "propose planned start", err)
@@ -1036,7 +1017,7 @@ func TestContinuationPreservesJobFilesApartFromScope(t *testing.T) {
 			testutil.FailErr(t, "plan files", err)
 			_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET files_json=?, scope_json='{"mode":"read","paths":["docs"]}' WHERE id='job-1'`, tc.job)
 			testutil.FailErr(t, "job files", err)
-			_, err = f.run(t, InstructWorkerTool, "continue", map[string]any{"worker": "surveyor", "instructions": "go on"})
+			_, err = f.instruct(t, "continue", map[string]any{"worker_id": "surveyor", "text": "go on"})
 			testutil.FailErr(t, "continue", err)
 			next, ok := NewSQLServices(f.db, 1).Queue.reads.Get(latestJob(t, f.db))
 			if !ok || next.ID == "job-1" || !slices.Equal(next.Files, tc.want) || !slices.Equal(next.EffectiveScope().Paths, []string{"docs"}) {
@@ -1049,12 +1030,8 @@ func TestContinuationPreservesJobFilesApartFromScope(t *testing.T) {
 func TestInstructionStopsOnUnreadablePriorJob(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	f.deliver(t, "job-1")
-	f.reg = tools.NewDefaultRegistry()
-	reads := &failingReads{WorkerTasks: f.queue.reads, failures: 1}
-	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{
-		Ops: f.ops, Queue: f.queue, Tasks: reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
-	}))
-	_, err := f.run(t, InstructWorkerTool, "continue", map[string]any{"worker": "surveyor", "instructions": "go on"})
+	f.rowHost.Rounds.Tasks = &failingReads{WorkerTasks: f.queue.reads, failures: 1}
+	_, err := f.instruct(t, "continue", map[string]any{"worker_id": "surveyor", "text": "go on"})
 	if !errors.Is(err, errJobUnreadable) || latestJob(t, f.db) != "job-1" {
 		t.Fatalf("instruction with an unreadable last job: %v", err)
 	}

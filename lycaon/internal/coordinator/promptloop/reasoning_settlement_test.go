@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,7 +48,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 			loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 				SettleModelOutput: messages.Turns.SettleModelOutput,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, msg)
 					return err
 				},
 				Streams: &testMessageStreams{cachereplay: func(_ string, content string, _ []string) { replay = content }},
@@ -58,7 +60,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 			state := &promptLoopTurnState{attemptID: execution.Attempt.ID}
 			_, err = loop.Projection.settleAssistantStreamTurn(ctx, sess.ID, state, message, completion, nil, uuid.NewString(), nextModelIteration(state), false, projectroot.SessionAreas{})
 			testutil.FailErr(t, "settle output", err)
-			pending, err := store.NewSQL(db).Turns.ListPendingModelOutputProjections(ctx)
+			pending, err := store.NewSQL(db).Turns.ListPendingModelOutputProjectionsForSession(ctx, sess.ID)
 			testutil.FailErr(t, "reload canonical output", err)
 			if len(pending) != 1 || pending[0].Output.ID != state.output.id {
 				t.Fatalf("canonical output identity changed: %+v", pending)
@@ -94,7 +96,7 @@ func TestIncompleteStreamReloadsAsWithdrawnWithObservedStop(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 		UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-			_, err := messages.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+			_, err := storetest.ReplaceMessage(ctx, messages.Transcript, sessionID, messageID, msg)
 			return err
 		},
 	}})
@@ -130,7 +132,7 @@ func TestIncompleteStreamReloadsAsWithdrawnWithObservedStop(t *testing.T) {
 				len(reloaded.ContentParts) != 2 || reloaded.ContentParts[1].Content != data || reloaded.ContentParts[1].Source != "incomplete_model_output" {
 				t.Fatalf("incomplete model output changed on reload: %+v", reloaded)
 			}
-			pending, err := messages.Turns.ListPendingModelOutputProjections(ctx)
+			pending, err := messages.Turns.ListPendingModelOutputProjectionsForSession(ctx, session.ID)
 			testutil.FailErr(t, "list recoverable actions", err)
 			if len(pending) > 0 {
 				t.Fatal("failed response created a repairable model output")

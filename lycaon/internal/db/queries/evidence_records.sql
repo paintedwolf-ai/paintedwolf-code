@@ -60,12 +60,23 @@ WHERE session_id = sqlc.arg(session_id)
   AND json_extract(line_ranges, '$.source_delivery.source_start_byte') = CAST(sqlc.arg(source_start_byte) AS INTEGER)
   AND json_extract(line_ranges, '$.source_delivery.source_end_byte') = CAST(sqlc.arg(source_end_byte) AS INTEGER);
 
--- LatestSourceDelivery returns the newest source window of one file that the
--- session read, whether or not a later record replaced it.
--- name: LatestSourceDelivery :one
+-- ListSourceDeliveries returns one source window for each content of one file
+-- that the session read, newest first, whether or not a later record replaced it.
+-- name: ListSourceDeliveries :many
 SELECT line_ranges
 FROM evidence_records
 WHERE session_id = ? AND path = ? AND root_id = ?
   AND json_type(line_ranges, '$.source_delivery') = 'object'
-ORDER BY ordinal DESC
-LIMIT 1;
+GROUP BY json_extract(line_ranges, '$.source_delivery.source.SourceID'),
+  json_extract(line_ranges, '$.source_delivery.source.SHA256')
+ORDER BY MAX(ordinal) DESC;
+
+-- ListSourceDeliveryPathsUnder names the files in one folder of which the
+-- session read a source window. An empty folder is the whole root.
+-- name: ListSourceDeliveryPathsUnder :many
+SELECT DISTINCT path
+FROM evidence_records
+WHERE session_id = sqlc.arg(session_id) AND root_id = sqlc.arg(root_id)
+  AND (sqlc.arg(folder) = '' OR substr(path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
+  AND json_type(line_ranges, '$.source_delivery') = 'object'
+ORDER BY path;

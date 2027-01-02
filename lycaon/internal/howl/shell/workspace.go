@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -17,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // workspaceStore owns the SQLite connection, lease identities, generation
@@ -51,8 +52,10 @@ type workspaceStore struct {
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store      workspaceStore
-	progress   progress
+	store    workspaceStore
+	progress progress
+	// origin is where the text of the current statement begins in its input.
+	origin     Place
 	connected  connected
 	pending    []pendingOutput
 	reader     *Cursor

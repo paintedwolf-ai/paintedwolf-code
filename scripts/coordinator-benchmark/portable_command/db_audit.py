@@ -8,6 +8,12 @@ from vocab_catalog import load_wire_enum_group
 # (pipeline/list/loop containers with no direct native command or file effect).
 ELIGIBLE_WRAPPER_OPS = {'program |', 'program ;', 'program &&', 'program ||', 'program for', 'program while', 'program if', 'program $()', 'program &'}
 
+# Every commit that asked for a change of the plan, with what became of it.
+PLAN_COMMITS = '''SELECT operation_id, position, tool_call_id, json_extract(commit_outcome, '$.status') AS outcome
+    FROM record_commits
+    WHERE session_id=? AND EXISTS (SELECT 1 FROM json_each(commit_requests) WHERE value->>'relation' = 'plan')
+    ORDER BY created_at, operation_id, position'''
+
 
 def _rows(db, sql, params):
     return [dict(r) for r in db.execute(sql, params).fetchall()]
@@ -37,9 +43,12 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         blob_json_expr = 'blob_json' if 'blob_json' in out_cols else "'' AS blob_json"
         outputs = _rows(db, f'SELECT id,program_id,execution_id,stream,reference,complete,redacted,preview,preview_truncated,line_count,inline_digest,blob_id,{blob_json_expr} FROM invocation_program_outputs WHERE program_id IN ({p_ph}) ORDER BY rowid', p_ids) if p_ids else []
         publications = _rows(db, f'SELECT * FROM invocation_program_publications WHERE program_id IN ({p_ph})', p_ids) if p_ids else []
-        program_progress = _rows(db, f'SELECT execution_id,program_id,session_id,state,owner_invoked,detail_ref FROM invocation_program_progress WHERE program_id IN ({p_ph})', p_ids) if p_ids and _table_exists(db, 'invocation_program_progress') else []
+        plan_commits = [
+            {'id': f"{r['operation_id']}:{r['position']}", 'execution_id': r['operation_id'], 'tool_call_id': r['tool_call_id'], 'outcome': r['outcome']}
+            for r in _rows(db, PLAN_COMMITS, (session_id,)) if r['tool_call_id'] not in prelude_set
+        ] if _table_exists(db, 'record_commits') else []
         program_sources = _rows(db, f'SELECT program_id,source_unit_id,source_id,revision,sha256 FROM invocation_program_sources WHERE program_id IN ({p_ph})', p_ids) if p_ids and _table_exists(db, 'invocation_program_sources') else []
-        session_progress = _rows(db, 'SELECT * FROM session_progress WHERE session_id=?', (session_id,)) if _table_exists(db, 'session_progress') else []
+        plan_items = _rows(db, 'SELECT * FROM session_progress_items WHERE session_id=? ORDER BY ord', (session_id,)) if _table_exists(db, 'session_progress_items') else []
         o_ids = [o['id'] for o in outputs]
         o_ph = ','.join('?' for _ in o_ids) or "''"
         deliveries = _rows(db, f'SELECT * FROM invocation_program_deliveries WHERE output_id IN ({o_ph}) ORDER BY rowid', o_ids) if o_ids and _table_exists(db, 'invocation_program_deliveries') else []
@@ -57,8 +66,8 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         'prelude_receipts': prelude_receipts, 'invocation_receipts': receipts, 'invocation_programs': programs,
         'invocation_program_executions': executions, 'invocation_program_revision_pins': pins,
         'invocation_program_outputs': outputs, 'invocation_program_publications': publications,
-        'invocation_program_progress': program_progress, 'invocation_program_sources': program_sources,
-        'session_progress': session_progress, 'invocation_program_deliveries': deliveries,
+        'plan_commits': plan_commits, 'invocation_program_sources': program_sources,
+        'plan_items': plan_items, 'invocation_program_deliveries': deliveries,
         'invocation_program_revision_pin_segments': pin_segments,
         'source_inventory_state': inventory, 'source_snapshots': snapshots, 'source_snapshot_roots': snap_roots,
         'source_command_windows': windows, 'tool_result_messages': messages,
@@ -68,10 +77,10 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
 def _canonical_op(ex):
     op_id, native_cmd = ex.get('operation_id') or '', ex.get('native_command') or ''
     owner, canonical = ex.get('owner') or '', ex.get('canonical') or ''
-    if op_id == 'write' or (op_id == 'edit' and owner == 'filesystem'):
+    if op_id == 'write':
         return 'write'
-    if op_id == 'code_rewrite' or native_cmd == 'code-rewrite':
-        return 'code_rewrite'
+    if (op_id == 'sed' or native_cmd == 'sed') and (ex.get('accepted_revision') or ex.get('published_revision')):
+        return 'write'
     if op_id == 'http_request' or native_cmd == 'curl':
         return 'http_request'
     if op_id == 'read' and native_cmd in {'', 'cat', 'head', 'read'}:
@@ -92,13 +101,12 @@ def _canonical_op(ex):
     return native_cmd or op_id
 
 
-def receipt_rows(audit, progress_receipts, draft_bindings=None, check_calls=()):
+def receipt_rows(audit, draft_bindings=None, check_calls=()):
     possible_effects = load_wire_enum_group("InvocationEffectCertainty", "possible")
     pubs_by_prog = {p['program_id']: p for p in audit['invocation_program_publications']}
     check_rids = {r['id'] for r in audit.get('invocation_receipts') or () if r.get('tool_call_id') in check_calls}
     check_pids = {p['id'] for p in audit.get('invocation_programs') or () if p.get('parent_receipt_id') in check_rids}
-    receipts = [{'execution_id': pr['id'], 'operation': 'update_progress', 'outcome': pr['status']} for pr in progress_receipts]
-    effects = [{'operation': 'update_progress', 'outcome': pr['status']} for pr in progress_receipts]
+    receipts, effects = [], []
     wrappers = []
     for ex in audit['invocation_program_executions']:
         if ex.get('program_id') in check_pids:
@@ -113,7 +121,7 @@ def receipt_rows(audit, progress_receipts, draft_bindings=None, check_calls=()):
             })
             continue
         op = _canonical_op(ex)
-        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request', 'code_rewrite'} and ex.get('state') == 'refused' else ex['state']
+        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request'} and ex.get('state') == 'refused' else ex['state']
         row = {'execution_id': ex['id'], 'operation': op, 'outcome': outcome}
         effect = {'operation': op, 'outcome': outcome}
         if isinstance(ex.get('status_code'), int):
@@ -148,11 +156,10 @@ def receipt_rows(audit, progress_receipts, draft_bindings=None, check_calls=()):
                         pin_sha = src_pin.get('content_sha256') or src_pin.get('disk_sha256') or ''
                         if len(pin_sha) == 64 and b.get('sha256') == pin_sha and (not src_pin.get('document_revision') or b.get('revision') == src_pin.get('document_revision')):
                             row['input_revision'] = b['alias']
-        if op in {'write', 'code_rewrite'} or op_id in {'write', 'edit', 'code_rewrite'} or ex.get('accepted_revision') or ex.get('published_revision'):
+        if op == 'write' or ex.get('accepted_revision') or ex.get('published_revision'):
             pub = pubs_by_prog.get(ex['program_id'])
             pub_committed = bool(pub and pub.get('state') == 'committed' and pub.get('materialized') == 1)
-            direct_edit_ok = bool((op == 'code_rewrite' or op_id in {'edit', 'code_rewrite'}) and ex.get('owner') == 'filesystem' and ex.get('state') == 'completed' and ex.get('effect_certainty') == 'completed')
-            published = (bool(ex.get('published_revision')) and pub_committed) or direct_edit_ok
+            published = bool(ex.get('published_revision')) and pub_committed
             accepted = bool(ex.get('accepted_revision')) or (published and ex.get('effect_certainty') == 'completed')
             pin = next((p for p in audit['invocation_program_revision_pins'] if p['execution_id'] == ex['id'] and p['role'] == 'destination' and p.get('path')), None)
             if pin is None and published:

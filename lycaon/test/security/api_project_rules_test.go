@@ -1,7 +1,6 @@
 package security
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,24 +10,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 	mock := newScriptedLLM().on("project_rule_write",
-		toolStep("", call("write-denied", "edit", map[string]any{"path": "out.txt", "old_string": "before", "new_string": "x"})),
+		toolStep("", call("write-denied", "command", map[string]any{"command": "printf x > out.txt"}),
+			call("download-denied", "capture_page", map[string]any{"project_dir": ".", "download_dir": "."})),
 		textStep("The project rule blocked the write."),
 	)
-	recording := llmtest.NewRecordingClient(mock)
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
+	// Nobody is asked, so the project rule alone decides.
+	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	srv := h.Server
 	projectDir := t.TempDir()
 	rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
@@ -53,50 +52,25 @@ rules:
 		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
 
-	ctx := context.Background()
-	parent := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
-	task := wire.WorkerTask{
-		ParentSessionID: parent.ID,
-		AgentType:       "implementer",
-		Prompt:          "attempt project write",
-		Brief:           "fixture",
-		Status:          wire.WorkerStatusPending,
-		SpawnReason:     wire.SpawnReasonHumanRequest,
-	}
-	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
-		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
-	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
-	testutil.FailErr(t, "enqueue worker job", err)
-	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, wire.SpawnChildRequest{
-		AgentType:   "implementer",
-		Prompt:      "attempt project write",
-		WorkerJobID: jobID,
-	})
-	testutil.FailErr(t, "spawn implementer", err)
-	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
-	// A worker child's turn resolves its queued task from the bound job.
-	workerCtx := workercontext.WithJob(ctx, jobID)
-	if _, err := h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_write]] attempt project write"); err != nil {
-		testutil.FailErr(t, "prompt denied write", err)
-	}
-	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
+	session := CreateSessionForProjectHTTP(t, srv, p.ID, wire.SessionPostureBuild)
+	h.SeedProgress(t, t.Context(), session.ID)
+	_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), session.ID, "[[scn:project_rule_write]] attempt project write")
+	testutil.FailErr(t, "prompt denied write", err)
+	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), session.ID)
 	testutil.FailErr(t, "read denied tool result", err)
-	for _, tool := range recording.LastRequest().Tools {
-		if tool.Name == "edit" {
-			t.Fatal("project-denied write was advertised to the implementer")
-		}
-	}
-	seenRejection := false
+	denied := map[string]string{"write-denied": "command", "download-denied": "capture_page"}
 	for _, message := range messages {
-		if result := message.ToolResult; result != nil && result.ToolCallID == "write-denied" {
-			if result.Tool != "edit" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
-				t.Fatalf("project-denied write result = %+v", result)
-			}
-			seenRejection = true
+		result := message.ToolResult
+		if result == nil || denied[result.ToolCallID] == "" {
+			continue
 		}
+		if result.Tool != denied[result.ToolCallID] || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
+			t.Fatalf("project-denied write result = %+v", result)
+		}
+		delete(denied, result.ToolCallID)
 	}
-	if !seenRejection {
-		t.Fatal("project-denied write has no structured rejection")
+	if len(denied) != 0 {
+		t.Fatalf("project-denied writes without a structured rejection: %v", denied)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "out.txt")); !os.IsNotExist(err) {
 		t.Fatalf("denied write reached filesystem: %v", err)

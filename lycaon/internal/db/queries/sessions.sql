@@ -18,7 +18,7 @@ SELECT id FROM sessions WHERE scratch_name = ? AND scratch_name != '';
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -29,7 +29,7 @@ WHERE s.id = ?;
 SELECT s.id, s.title, s.project_id, s.owner_person_id, s.workspace_root_id, s.posture,
        s.workflow_id, s.workflow_version, s.agent_type, s.provider_id, s.model, s.parent_session_id,
        s.compaction_generation, s.status, s.created_at, s.activity_at, s.updated_at, s.archived_at,
-       s.pin_rank, s.seen_at, s.root_session_id,
+       s.pin_rank, s.seen_at, s.root_session_id, s.idle_disposition,
        CAST(COALESCE(root.mode, '') AS TEXT) AS effective_mode,
        CAST(COALESCE(root.started, 0) AS INTEGER) AS effective_started
 FROM sessions s
@@ -60,12 +60,21 @@ FROM sessions
 WHERE status = 'preparing'
 ORDER BY created_at, id;
 
--- name: ListBusySessionIDs :many
+-- A turn or an attempt that still runs was not recovered, so its chat is not
+-- listed. A recovering turn runs again later and holds no chat until then.
+-- name: ListSessionsLeftBusy :many
 SELECT id
 FROM sessions
-WHERE status = 'busy'
+WHERE sessions.status = 'busy' AND sessions.id > sqlc.arg(after)
+  AND NOT EXISTS (
+      SELECT 1 FROM turns
+      WHERE turns.session_id = sessions.id AND (
+          turns.status = 'running'
+          OR EXISTS (SELECT 1 FROM turn_attempts WHERE turn_attempts.turn_id = turns.id AND turn_attempts.status = 'running')
+      )
+  )
 ORDER BY id
-LIMIT ?;
+LIMIT sqlc.arg(page_size);
 
 -- name: GetSessionProjectID :one
 SELECT project_id FROM sessions WHERE id = ?;
@@ -94,7 +103,8 @@ UPDATE sessions SET activity_at = sqlc.arg(at), updated_at = sqlc.arg(at) WHERE 
 UPDATE sessions SET
     project_id = sqlc.arg(project_id), posture = sqlc.arg(posture), agent_type = sqlc.arg(agent_type),
     provider_id = sqlc.arg(provider_id), model = sqlc.arg(model),
-    title = sqlc.arg(title), status = sqlc.arg(status), compaction_generation = sqlc.arg(compaction_generation),
+    title = sqlc.arg(title), status = sqlc.arg(status),
+    idle_disposition = sqlc.narg(idle_disposition), compaction_generation = sqlc.arg(compaction_generation),
     archived_at = sqlc.narg(archived_at), updated_at = sqlc.arg(updated_at),
     status_changed_at = CASE
         WHEN status = sqlc.arg(status) THEN status_changed_at ELSE sqlc.arg(updated_at)
@@ -141,6 +151,9 @@ UPDATE sessions SET pin_rank = NULL WHERE project_id = ? AND pin_rank IS NOT NUL
 -- name: UpdateSessionTitleIfUnset :execrows
 UPDATE sessions SET title = ?, updated_at = ?
 WHERE id = ? AND (title IS NULL OR TRIM(title) = '');
+
+-- name: ClearSessionIdleDisposition :exec
+UPDATE sessions SET idle_disposition = NULL WHERE id = ?;
 
 -- Permanent opener identities survive earlier rewinds.
 -- name: GetSessionUserTurnOrdinal :one
@@ -376,10 +389,8 @@ UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND i
 -- name: GetSessionTailMessageOrd :one
 SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
 
--- GetMessageOrdAndTS also returns tool_result_json so an update can carry
--- forward a settled checkpoint decision the updating producer never saw.
--- name: GetMessageOrdAndTS :one
-SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
+-- name: GetMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? AND id = ?;
 
 -- name: GetMessageOrigin :one
 SELECT origin FROM messages
@@ -542,6 +553,27 @@ DELETE FROM compaction_spill_refs WHERE session_id = ?;
 
 -- name: DeleteCompactionView :exec
 DELETE FROM compaction_views WHERE session_id = ?;
+
+-- A write that changes nothing a summary reads moves the revision its view was
+-- built from, unless another covered row has changed since. It runs after the
+-- write, so the written row is the one newer row it allows.
+-- name: AdvanceCompactionViewSource :exec
+UPDATE compaction_views SET source_seq = sqlc.arg(seq)
+WHERE compaction_views.session_id = sqlc.arg(session_id)
+  AND compaction_views.covered_through_ord >= sqlc.arg(ord)
+  AND compaction_views.source_seq >= sqlc.arg(previous_seq)
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = compaction_views.session_id AND messages.seq > 0
+      AND messages.seq > compaction_views.source_seq
+      AND messages.ord <= compaction_views.covered_through_ord
+  ) <= 1;
+
+-- name: ListCompactionSourceMutations :many
+SELECT id
+FROM messages INDEXED BY idx_messages_session_seq_unique
+WHERE session_id = ? AND ord <= ? AND seq > ? AND seq > 0
+ORDER BY ord;
 
 -- name: InvalidateMessageCompactionView :exec
 DELETE FROM compaction_views
@@ -935,3 +967,9 @@ SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
 FROM numbered
 GROUP BY run_id
 ORDER BY first_ord;
+
+-- name: ListEarlierWorkerReportOrds :many
+SELECT ord FROM messages
+WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+  AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+ORDER BY ord;

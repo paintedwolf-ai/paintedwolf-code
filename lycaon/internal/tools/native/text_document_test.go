@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var implicitTextEncodings = testutil.SelfIdentifyingTextEncodings()
@@ -137,11 +139,19 @@ type racingContentApplyGate struct {
 	newer []byte
 }
 
-func (g racingContentApplyGate) GateApply(context.Context, string, string, *string, string, tools.ToolContext) (string, error) {
+func (g racingContentApplyGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (ContentReview, error) {
+	return g, nil
+}
+
+func (g racingContentApplyGate) ApproveText(context.Context, *string, string, tools.ToolContext) (string, error) {
 	if err := os.WriteFile(g.path, g.newer, 0o644); err != nil {
 		return "", err
 	}
 	return "agent replacement\n", nil
+}
+
+func (g racingContentApplyGate) ApproveWhole(context.Context, hitl.UncomparedContent, tools.ToolContext) error {
+	return nil
 }
 
 func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {

@@ -24,7 +24,7 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		return &Scaffold{Store: workflowpersistence.NewSessionScaffoldSQLStore(database)}
 	}
 	propose := func(database db.Handle) error {
-		return scaffoldOn(database).NoteWorkflowStartProposal(t.Context(), sessionID, "plan", "1.0.1")
+		return runstatetest.Propose(t.Context(), scaffoldOn(database).Store, sessionID, "plan", "1.0.1")
 	}
 	pathWriters := map[string]struct {
 		write func(db.Handle) error

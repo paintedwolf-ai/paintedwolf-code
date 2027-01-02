@@ -582,6 +582,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
         reportTreeError: vi.fn(),
         collapseFolder: vi.fn(),
         openRowMenuAt: vi.fn(),
+        restoreWorkspace: vi.fn(),
       });
     });
 

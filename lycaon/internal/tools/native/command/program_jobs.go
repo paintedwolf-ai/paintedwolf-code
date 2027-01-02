@@ -203,7 +203,7 @@ func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
 		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
 			review := binding.origin.reviewPathRefusals
-			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation)
+			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation, false)
 		},
 		Run: func(stopCtx context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
 			defer close(done)
@@ -462,6 +462,22 @@ func (j *SessionJobs) UnjoinedFromCall(ctx context.Context) []string {
 
 // Wait returns the job's own settled outcome; waiting does not stop it.
 func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *commandprogram.ExecutionWait, statement string) (toolcontract.ProducerResult, error) {
+	end, err := j.awaitEnd(ctx, reference, activity, statement)
+	if err != nil {
+		return toolcontract.ProducerResult{}, err
+	}
+	return j.join(ctx, end)
+}
+
+// jobEnd is a job that ended. Until join takes it, a later wait finds it.
+type jobEnd struct {
+	handle   string
+	job      *shellJob
+	exitCode int
+	stopped  bool
+}
+
+func (j *SessionJobs) awaitEnd(ctx context.Context, reference string, activity *commandprogram.ExecutionWait, statement string) (jobEnd, error) {
 	j.mu.Lock()
 	job := launchedHere(ctx, reference)
 	j.mu.Unlock()
@@ -470,11 +486,11 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		var err error
 		handle, err = j.Resolve(reference)
 		if err != nil {
-			return toolcontract.ProducerResult{}, err
+			return jobEnd{}, err
 		}
 	}
 	if own := j.Supervisor.continuedHandle(ctx); own != "" && handle == own {
-		return toolcontract.ProducerResult{}, projectpaths.RefuseOperandEarly("wait", "", reference, "a job other than the program that runs this command")
+		return jobEnd{}, projectpaths.RefuseOperandEarly("wait", "", reference, "a job other than the program that runs this command")
 	}
 	j.mu.Lock()
 	var waiter *jobWaiter
@@ -485,7 +501,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		unblock, err := activity.Block(ctx, commandprogram.WaitState{Statement: statement, Jobs: []string{handle}})
 		if err != nil {
 			j.mu.Unlock()
-			return toolcontract.ProducerResult{}, err
+			return jobEnd{}, err
 		}
 		waiter = &jobWaiter{unblock: unblock}
 		if j.waiters == nil {
@@ -518,16 +534,26 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	}
 	j.mu.Unlock()
 	if waitErr != nil && !(outcome != nil && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
-		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
+		return jobEnd{}, j.jobLookupError(waitErr, handle)
 	}
-	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(handle))
-	if outcome == nil {
-		return heldJobResult(exitCode, stopped), nil
-	}
+	return jobEnd{handle: handle, job: job, exitCode: exitCode, stopped: stopped}, nil
+}
+
+// join takes the job's end: the result shows it, and no later wait finds it.
+func (j *SessionJobs) join(ctx context.Context, end jobEnd) (toolcontract.ProducerResult, error) {
+	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(end.handle))
 	j.mu.Lock()
-	job.joined = true
-	job.number = 0
+	var outcome *jobOutcome
+	if end.job != nil {
+		outcome = end.job.outcome
+	}
+	if outcome != nil {
+		end.job.joined, end.job.number = true, 0
+	}
 	j.mu.Unlock()
+	if outcome == nil {
+		return heldJobResult(end.exitCode, end.stopped), nil
+	}
 	if outcome.result.Terminal == toolcontract.ProducerInterrupted && errors.Is(outcome.err, context.Canceled) {
 		// A stopped job's own cancellation is its status, not the waiter's failure.
 		return outcome.result, nil

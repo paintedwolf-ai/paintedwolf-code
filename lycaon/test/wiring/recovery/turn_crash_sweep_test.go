@@ -149,11 +149,13 @@ var reclaimedTables = map[string]string{
 	"event_outbox":                         "a settled event leaves the outbox; settlement is checked separately",
 	"invocation_program_publication_pages": "staged publication pages are removed once recovery commits the publication's provenance targets",
 	"llm_cost_totals":                      "an aggregate keyed by call status: settling an abandoned call moves its count and drops the empty bucket",
+	"watch_wake_work":                      "every restored watch looks again after a start, so the changes noted for it are dropped",
 }
 
 // bootVolatile are the rows every boot rewrites.
 var bootVolatile = map[string]string{
-	"store_meta": "store_revision counts boots",
+	"store_meta":      "store_revision counts boots",
+	"watch_wake_work": "the start's own changes, until the watches have looked",
 }
 
 // crashRun is one store a child turn left behind, read before and after the
@@ -617,6 +619,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 			}
 			recovered := readCrashRun(t, run.dir, run.boot)
 			checkCrashRun(t, recovered, reference)
+			checkInterruptedReceipts(t, recovered)
 			switch point {
 			case "turn_attempts:update turns:update #2":
 				checkProviderCompletionCut(t, recovered, 0, false)
@@ -628,6 +631,49 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 				checkProviderCompletionCut(t, recovered, 1, true)
 			}
 		})
+	}
+}
+
+// checkInterruptedReceipts holds each call that the kill cut off to what its
+// rows prove: it did not run while it was not handed to its tool or nothing in
+// its program had started, it ran once its program finished, and otherwise
+// nobody knows.
+func checkInterruptedReceipts(t *testing.T, run crashRun) {
+	t.Helper()
+	parents, states := map[any]any{}, map[any]any{}
+	for _, program := range rowsOf(t, run.crashed, "invocation_programs") {
+		parents[program["id"]] = program["parent_receipt_id"]
+		states[program["parent_receipt_id"]] = program["state"]
+	}
+	began := map[any]bool{}
+	for _, execution := range rowsOf(t, run.crashed, "invocation_program_executions") {
+		if execution["owner_started"] == float64(1) {
+			began[parents[execution["program_id"]]] = true
+		}
+	}
+	for _, cut := range rowsOf(t, run.crashed, "invocation_receipts") {
+		if cut["status"] != "running" {
+			continue
+		}
+		var want any = float64(0)
+		switch state, hasProgram := states[cut["id"]]; {
+		case cut["invoked"] != nil:
+		case state == "completed" || state == "failed":
+			want = float64(1)
+		case !hasProgram || began[cut["id"]]:
+			want = nil
+		}
+		for _, dump := range []storeDump{run.boot1, run.boot2} {
+			for _, row := range rowsOf(t, dump, "invocation_receipts") {
+				if row["id"] != cut["id"] {
+					continue
+				}
+				if row["status"] != "interrupted" || row["invoked"] != want || (row["failure_retryable"] == float64(1)) != (want == float64(0)) {
+					t.Errorf("receipt %v cut with invoked %v recovered as status %v, invoked %v, retryable %v; want invoked %v",
+						row["id"], cut["invoked"], row["status"], row["invoked"], row["failure_retryable"], want)
+				}
+			}
+		}
 	}
 }
 
@@ -898,6 +944,9 @@ func runBootChild(t *testing.T, dir string) {
 			testutil.FailErr(t, "let the host come to rest", h.Server.WaitForBackground(t.Context()))
 			if stagingDeletes != nil {
 				waitForCrashStaging(t, h, staging, stagingDeletes)
+			}
+			if dump == crashBoot1 {
+				waitForBlobQueueDrained(t, h)
 			}
 			if dump == crashBoot2 {
 				writeCrashJSON(t, filepath.Join(dir, crashPrompt), assembledPrompt(t, h, dir))

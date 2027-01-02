@@ -3,7 +3,9 @@ package sourcesnapshot
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"hash/fnv"
 	"sort"
 	"strconv"
@@ -144,7 +146,12 @@ func (s *Store) insertChunk(ctx context.Context, chunk manifestChunk, entries []
 	return tx.Commit()
 }
 
+// insertManifest writes a manifest unless the store holds it. The caller pinned
+// it, so what is found here stays.
 func (s *Store) insertManifest(ctx context.Context, manifest rootManifest, chunks []manifestChunk) error {
+	if _, err := s.queries.GetSourceManifest(ctx, manifest.id); !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -165,33 +172,6 @@ func (s *Store) insertManifest(ctx context.Context, manifest rootManifest, chunk
 		}
 	}
 	return tx.Commit()
-}
-
-// buildFromStaging folds a survey's staged entries into a manifest a page
-// at a time, so neither memory nor any one read spans the survey.
-func (b *manifestBuilder) buildFromStaging(ctx context.Context, build string) (rootManifest, error) {
-	after := ""
-	for {
-		rows, err := b.store.queries.ListSourceManifestStagingPage(ctx, db.ListSourceManifestStagingPageParams{
-			BuildID: build, After: after, PageSize: stagingPage,
-		})
-		if err != nil {
-			return rootManifest{}, err
-		}
-		for _, row := range rows {
-			entry, err := entryFrom("", row.Path, row.Sha256, row.GitOid, row.Identity, row.Size, row.Mode, row.ModifiedNs)
-			if err != nil {
-				return rootManifest{}, err
-			}
-			if err := b.add(ctx, entry); err != nil {
-				return rootManifest{}, err
-			}
-		}
-		if len(rows) < stagingPage {
-			return b.finish(ctx)
-		}
-		after = rows[len(rows)-1].Path
-	}
 }
 
 // buildFromBase applies path overrides to a base manifest. It re-chunks
@@ -307,6 +287,17 @@ func manifestHash(chunks []manifestChunk) string {
 	_, _ = hash.Write([]byte("painted-wolf-source-manifest-v1\x00"))
 	for _, chunk := range chunks {
 		_, _ = hash.Write([]byte(chunk.id + "\x00"))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// observationHash names what was found together with what was left out, so a
+// path that can be read again is never taken for one that still cannot.
+func observationHash(content string, boundaries []Boundary) string {
+	hash := sha256.New()
+	_, _ = hash.Write([]byte("painted-wolf-source-observation-v1\x00" + content + "\x00"))
+	for _, b := range boundaries {
+		_, _ = hash.Write([]byte(b.RootPath + "\x00" + b.Path + "\x00" + string(b.Reason) + "\x00"))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }

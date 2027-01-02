@@ -23,6 +23,25 @@ type GitMutations struct {
 	View     tools.GitView
 	// BeforeWorktree publishes admitted inputs before Git inspects the tree.
 	BeforeWorktree func(context.Context) error
+	// SessionStaged names the paths that a session staged in the repository at root.
+	SessionStaged func(sessionID, root string) []string
+}
+
+// stagedHere names the paths below root that the session of tc staged.
+func (m GitMutations) stagedHere(tc tools.ToolContext, root string) []string {
+	if m.SessionStaged == nil {
+		return nil
+	}
+	return m.SessionStaged(tc.ChatSessionID(), root)
+}
+
+// CheckUnstaging stops a command that would take staged text out of the index
+// which the session has not read and nothing else holds. The returned function
+// reports, once the command has ended, what it took away.
+func (m GitMutations) CheckUnstaging(ctx context.Context, tc tools.ToolContext, root string, paths []string) (settle func(), err error) {
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: "git_stage", root: root, stagedHere: m.stagedHere(tc, root)}
+	err = review.check(ctx, nil, paths)
+	return func() { review.settle(ctx, git.OperationResult{}) }, err
 }
 
 // Operate runs one reviewed repository operation in the active root. A
@@ -49,19 +68,20 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 			return git.OperationResult{}, err
 		}
 	}
-	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool}
-	req.Review = review.review
-	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
-	if historyErr != nil {
-		return git.OperationResult{}, historyErr
-	}
 	target := root.Abs
 	if tc.Identity.WorkerJobID != "" {
 		target = cwd
 	}
+	review := gitReview{tc: tc, boundary: m.Boundary, tool: tool, root: target, keeps: req.Kind == "stash",
+		stages: req.Kind == "add" || req.Kind == "stage", stagedHere: m.stagedHere(tc, target)}
+	req.Review, req.Approved, req.ReviewSaved = review.review, review.approved, review.checkDiscarded
+	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
+	if historyErr != nil {
+		return git.OperationResult{}, historyErr
+	}
 	req.BeforeWorktree = m.BeforeWorktree
 	result, err = m.Git.Operate(ctx, target, req)
-	review.keepReservations(result)
+	review.settle(ctx, result)
 	if err != nil && !result.Attempted {
 		return result, preconditionReject(err, tool)
 	}

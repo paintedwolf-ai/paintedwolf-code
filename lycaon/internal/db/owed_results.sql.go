@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const clearChecklistResults = `-- name: ClearChecklistResults :exec
+UPDATE owed_results SET checklist_waits = 0
+WHERE session_id = ?1 AND checklist_waits = 1
+`
+
+// A rewind clears the checklist, so it waits for nothing any more.
+func (q *Queries) ClearChecklistResults(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, clearChecklistResults, sessionID)
+	return err
+}
+
 const closeOwedResult = `-- name: CloseOwedResult :execrows
 UPDATE owed_results
 SET closed_at = ?1, closed_ref = ?2
@@ -64,6 +75,8 @@ WHERE owed_results.session_id = ?1
       WHEN 'process' THEN (
           SELECT run.started_at FROM process_runs run
           WHERE run.handle = owed_results.source_id AND run.attempt = owed_results.attempt)
+      -- A subscription outlives a rewind, so its fires stay owed.
+      WHEN 'watch_fire' THEN ''
       END
 `
 
@@ -101,6 +114,67 @@ func (q *Queries) DeleteSessionScanBindingsCutByRewind(ctx context.Context, arg 
 	return err
 }
 
+const listChecklistResults = `-- name: ListChecklistResults :many
+SELECT job.id AS job_id, res.id AS result_id, worker.name AS worker_name, job.agent_type, job.brief,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.status'), '') AS TEXT) AS status,
+       CAST(COALESCE(json_extract(NULLIF(job.result_json, ''), '$.summary'), '') AS TEXT) AS summary,
+       CAST(owed.closed_ref IS NOT NULL AS INTEGER) AS shown
+FROM owed_results owed
+JOIN worker_jobs job ON job.id = owed.source_id AND job.attempt = owed.attempt
+JOIN worker_rounds this_round ON this_round.job_id = job.id AND this_round.settled_at IS NOT NULL
+JOIN workers worker ON worker.id = this_round.worker_id
+JOIN worker_results res ON res.worker_job_id = job.id
+LEFT JOIN worker_result_dispositions disposition ON disposition.result_id = res.id
+WHERE owed.session_id = ?1 AND owed.kind = 'worker_result' AND owed.checklist_waits = 1
+  AND disposition.accounted_at IS NULL
+ORDER BY owed.opened_at, owed.source_id
+`
+
+type ListChecklistResultsRow struct {
+	JobID      string `json:"job_id"`
+	ResultID   string `json:"result_id"`
+	WorkerName string `json:"worker_name"`
+	AgentType  string `json:"agent_type"`
+	Brief      string `json:"brief"`
+	Status     string `json:"status"`
+	Summary    string `json:"summary"`
+	Shown      int64  `json:"shown"`
+}
+
+// The results a session's checklist waits for, until the session accounts for
+// them.
+func (q *Queries) ListChecklistResults(ctx context.Context, sessionID string) ([]ListChecklistResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChecklistResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChecklistResultsRow
+	for rows.Next() {
+		var i ListChecklistResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.ResultID,
+			&i.WorkerName,
+			&i.AgentType,
+			&i.Brief,
+			&i.Status,
+			&i.Summary,
+			&i.Shown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenOwedResults = `-- name: ListOpenOwedResults :many
 SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        CAST(owed.starts_turn = 1 AND NOT EXISTS (
@@ -108,6 +182,7 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        ) AS INTEGER) AS starts_turn,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
+       CAST(COALESCE(fire.handle, '') AS TEXT) AS watch_handle,
        CAST(EXISTS (
            SELECT 1 FROM worker_current_outcomes outcome
            WHERE outcome.worker_job_id = owed.source_id AND outcome.delivered_at IS NOT NULL
@@ -118,6 +193,8 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
   ON this_round.job_id = owed.source_id
+LEFT JOIN watch_query_deliveries fire
+  ON fire.presentation_id = owed.source_id AND owed.kind = 'watch_fire'
 WHERE owed.session_id = ? AND owed.closed_at IS NULL
 ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt
 `
@@ -130,6 +207,7 @@ type ListOpenOwedResultsRow struct {
 	StartsTurn     int64  `json:"starts_turn"`
 	WorkerID       string `json:"worker_id"`
 	RoundOrdinal   int64  `json:"round_ordinal"`
+	WatchHandle    string `json:"watch_handle"`
 	OutcomeHandled int64  `json:"outcome_handled"`
 	Showable       int64  `json:"showable"`
 }
@@ -156,6 +234,7 @@ func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]
 			&i.StartsTurn,
 			&i.WorkerID,
 			&i.RoundOrdinal,
+			&i.WatchHandle,
 			&i.OutcomeHandled,
 			&i.Showable,
 		); err != nil {
@@ -305,6 +384,31 @@ func (q *Queries) OpenOwedScanResults(ctx context.Context, arg OpenOwedScanResul
 	return err
 }
 
+const openOwedWorkerResult = `-- name: OpenOwedWorkerResult :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, checklist_waits)
+VALUES (?1, 'worker_result', ?2, ?3, ?4, EXISTS (
+    SELECT 1 FROM session_progress_items step WHERE step.session_id = ?1 AND step.state = 'pending'
+))
+ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING
+`
+
+type OpenOwedWorkerResultParams struct {
+	SessionID string `json:"session_id"`
+	SourceID  string `json:"source_id"`
+	Attempt   int64  `json:"attempt"`
+	OpenedAt  string `json:"opened_at"`
+}
+
+func (q *Queries) OpenOwedWorkerResult(ctx context.Context, arg OpenOwedWorkerResultParams) error {
+	_, err := q.db.ExecContext(ctx, openOwedWorkerResult,
+		arg.SessionID,
+		arg.SourceID,
+		arg.Attempt,
+		arg.OpenedAt,
+	)
+	return err
+}
+
 const owedJobRecorded = `-- name: OwedJobRecorded :one
 SELECT CAST(EXISTS (
     SELECT 1 FROM owed_results
@@ -377,6 +481,23 @@ func (q *Queries) ReopenOwedResultsForRewind(ctx context.Context, arg ReopenOwed
 	return err
 }
 
+const setOwedWatchFiresWake = `-- name: SetOwedWatchFiresWake :exec
+UPDATE owed_results SET starts_turn = ?1
+WHERE owed_results.kind = 'watch_fire' AND owed_results.closed_at IS NULL AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = ?2
+)
+`
+
+type SetOwedWatchFiresWakeParams struct {
+	StartsTurn int64  `json:"starts_turn"`
+	WatchID    string `json:"watch_id"`
+}
+
+func (q *Queries) SetOwedWatchFiresWake(ctx context.Context, arg SetOwedWatchFiresWakeParams) error {
+	_, err := q.db.ExecContext(ctx, setOwedWatchFiresWake, arg.StartsTurn, arg.WatchID)
+	return err
+}
+
 const settleShownCommandWatch = `-- name: SettleShownCommandWatch :exec
 UPDATE watch_matches
 SET reservation_state = 'delivered', retained_ref = COALESCE(NULLIF(retained_ref, ''), ?1)
@@ -413,5 +534,27 @@ WHERE kind = 'worker_question' AND source_id = ?1 AND closed_at IS NULL
 // An answered or withdrawn question is no longer owed.
 func (q *Queries) WithdrawOwedQuestion(ctx context.Context, workerJobID string) error {
 	_, err := q.db.ExecContext(ctx, withdrawOwedQuestion, workerJobID)
+	return err
+}
+
+const withdrawOwedWatchFire = `-- name: WithdrawOwedWatchFire :exec
+DELETE FROM owed_results
+WHERE kind = 'watch_fire' AND source_id = ?1 AND closed_at IS NULL
+`
+
+func (q *Queries) WithdrawOwedWatchFire(ctx context.Context, presentationID string) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFire, presentationID)
+	return err
+}
+
+const withdrawOwedWatchFires = `-- name: WithdrawOwedWatchFires :exec
+DELETE FROM owed_results
+WHERE owed_results.kind = 'watch_fire' AND owed_results.source_id IN (
+    SELECT fire.presentation_id FROM watch_query_deliveries fire WHERE fire.watch_id = ?1
+)
+`
+
+func (q *Queries) WithdrawOwedWatchFires(ctx context.Context, watchID string) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwedWatchFires, watchID)
 	return err
 }

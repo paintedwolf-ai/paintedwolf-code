@@ -168,12 +168,26 @@ func lastRead(ctx context.Context, tc tools.ToolContext, abs string) (toolcontra
 	if !ok || tc.Source.History.Reads == nil {
 		return toolcontract.SourcePin{}, false
 	}
-	pin, read, err := tc.Source.History.Reads.LastDeliveredSource(ctx, tc.Identity.SessionID, rootID, rel)
-	if err != nil {
-		slog.WarnContext(ctx, "last reading of an unmatched file is not known", "error", err)
-		return toolcontract.SourcePin{}, false
+	return lastReadAt(ctx, tc, rootID, rel)
+}
+
+func lastReadAt(ctx context.Context, tc tools.ToolContext, rootID, rel string) (toolcontract.SourcePin, bool) {
+	for _, pin := range readingsAt(ctx, tc, rootID, rel) {
+		if !pin.Staged() {
+			return pin, true
+		}
 	}
-	return pin, read
+	return toolcontract.SourcePin{}, false
+}
+
+// readingsAt returns what the session read of a file and of its staged text, the
+// last reading first.
+func readingsAt(ctx context.Context, tc tools.ToolContext, rootID, rel string) []toolcontract.SourcePin {
+	pins, err := tc.Source.History.Reads.DeliveredSources(ctx, tc.Identity.SessionID, rootID, rel)
+	if err != nil {
+		slog.WarnContext(ctx, "readings of a file are not known", "error", err)
+	}
+	return pins
 }
 
 type authorship struct {

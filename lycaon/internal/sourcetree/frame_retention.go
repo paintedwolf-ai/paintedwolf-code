@@ -20,7 +20,7 @@ func (s *snapshot) prefix(ctx context.Context, end int64) (*FramePrefix, error) 
 	if end <= 0 || end > s.total() {
 		return nil, nil
 	}
-	for _, root := range s.roots {
+	for root := range s.folderRoots {
 		if root.projection.Review != nil {
 			return nil, nil
 		}
@@ -55,29 +55,18 @@ func (s *snapshot) prefix(ctx context.Context, end int64) (*FramePrefix, error) 
 			string(w.workspace.State) + ":" + w.workspace.Incarnation + ":" +
 			workerMarksRevision(w.marks) + ":" + strconv.FormatInt(count, 10)
 		result = result.Combine(pagedview.FingerprintOf([]byte(wsIdentity)))
-		if w.expanded && w.mounted && count > 1 {
-			if len(w.roots) == 1 {
-				fp, err := w.roots[0].projection.prefixFingerprint(ctx, ".", count)
-				if err != nil {
-					return nil, err
-				}
-				result = result.Combine(fp)
-			} else {
-				subRemaining := count - 1
-				for j := range w.roots {
-					if subRemaining == 0 {
-						break
-					}
-					rp := &w.roots[j]
-					subCount := min(subRemaining, rp.rows)
-					fp, err := rp.projection.prefixFingerprint(ctx, ".", subCount)
-					if err != nil {
-						return nil, err
-					}
-					result = result.Combine(pagedview.FingerprintOf([]byte(rp.captured.ID + ":" + strconv.Itoa(j) + ":" + hex.EncodeToString(fp[:]))))
-					subRemaining -= subCount
-				}
+		below := count - 1
+		for _, segment := range w.segments() {
+			if below == 0 {
+				break
 			}
+			shown := min(below, segment.rows())
+			fingerprint, err := segment.projection.prefixFingerprint(ctx, ".", shown+segment.hidden())
+			if err != nil {
+				return nil, err
+			}
+			result = result.Combine(pagedview.FingerprintOf([]byte(segment.id + ":" + hex.EncodeToString(fingerprint[:]))))
+			below -= shown
 		}
 		remaining -= count
 	}
@@ -85,8 +74,8 @@ func (s *snapshot) prefix(ctx context.Context, end int64) (*FramePrefix, error) 
 }
 
 func (s *snapshot) retainFrame(ctx context.Context, frame *Frame, proofs []FramePrefix) error {
-	for i := range s.roots {
-		s.roots[i].projection.baseCache = pagedview.NewCache[string, projectedChildren](128, 2<<20)
+	for root := range s.folderRoots {
+		root.projection.baseCache = pagedview.NewCache[string, projectedChildren](128, 2<<20)
 	}
 	var err error
 	frame.Prefix, err = s.prefix(ctx, frame.Span.End)
@@ -129,17 +118,17 @@ func (p *Projection) prefixFingerprint(ctx context.Context, dir string, count in
 		}
 		symlink = entry.IsSymlink
 	}
-	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open, "")
+	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open)
 	if count <= 1 {
 		return result, nil
 	}
 	count--
-	marker, message, err := p.ancillary(ctx, dir)
+	marker, err := p.ancillary(ctx, dir)
 	if err != nil {
 		return pagedview.Fingerprint{}, err
 	}
 	if marker != "" {
-		result = result.Combine(sourcecatalog.TreeRowFingerprint(dir, marker, false, false, message))
+		result = result.Combine(sourcecatalog.TreeRowFingerprint(dir, marker, false, false))
 		count--
 		if count == 0 {
 			return result, nil
@@ -155,7 +144,7 @@ func (p *Projection) prefixFingerprint(ctx context.Context, dir string, count in
 	}
 	result = result.Combine(before)
 	if !last.IsDir {
-		return result.Combine(sourcecatalog.TreeRowFingerprint(last.Path, "file", last.IsSymlink, false, "")), nil
+		return result.Combine(sourcecatalog.TreeRowFingerprint(last.Path, "file", last.IsSymlink, false)), nil
 	}
 	partial, err := p.prefixFingerprint(ctx, last.Path, within+1)
 	return result.Combine(partial), err

@@ -1,48 +1,48 @@
 package contract
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-func TestContentMutationFactHasOneSource(t *testing.T) {
+// A call that names the destination its tool declares changes files, and only such a call.
+func TestCallsThatNameAFileDestinationAreWrites(t *testing.T) {
 	t.Parallel()
-	cfg, err := nativemanifest.Load()
-	contractcheck.FailErr(t, "load native manifest", err)
-
-	catalog := cfg.ContentMutatingTools()
-	if len(catalog) == 0 {
-		t.Fatal("mutates_content axis is empty")
+	cfg, schemas := loadToolEfficiencyCatalog(t)
+	contractcheck.FailErr(t, "validate tool contracts", cfg.ValidateToolContracts())
+	if len(cfg.FileChanges.WhenArg) == 0 {
+		t.Fatal("file_changes.when_arg is empty")
 	}
-
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	contractcheck.FailErr(t, "build conditions registry", err)
-
-	for _, tool := range catalog {
-		if !toolcontract.MutatesContent(tool) {
-			t.Errorf("catalog names %q on mutates_content but the compiled axis does not", tool)
-		}
-
-		ok, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
+	for _, tool := range sortedMapKeys(cfg.FileChanges.WhenArg) {
+		arg := cfg.FileChanges.WhenArg[tool]
+		meta, ok := schemas.ToolMeta(tool)
 		if !ok {
-			t.Errorf("condition tool_is_write is false for %q, which the catalog says authors content", tool)
+			t.Fatalf("%s has no schema", tool)
 		}
-	}
-
-	// Writing a path is not authoring its bytes.
-	for _, tool := range []string{"copy", "move", "extract_archive", "mkdir", "chmod", "chown", "delete"} {
-		if toolcontract.MutatesContent(tool) {
-			t.Errorf("%q moves or stamps bytes without authoring them — it must not be on mutates_content", tool)
+		requireSchemaProperty(t, meta.ArgsSchema, tool, arg)
+		if schemaRequires(meta.ArgsSchema, arg) {
+			t.Errorf("%s.%s is required, so every call changes files", tool, arg)
 		}
-		ok, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
-		if ok {
-			t.Errorf("condition tool_is_write is true for %q", tool)
+		if !slices.Contains(cfg.PathMutatingTools(), tool) {
+			t.Errorf("%q can change files but is absent from mutates_path", tool)
+		}
+		for _, call := range []struct {
+			args map[string]any
+			want bool
+		}{
+			{nil, false}, {map[string]any{arg: "  "}, false}, {map[string]any{arg: "saved"}, true},
+		} {
+			got, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool, ToolArgs: call.args})
+			contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
+			if got != call.want {
+				t.Errorf("%s with %v: tool_is_write = %t, want %t", tool, call.args, got, call.want)
+			}
 		}
 	}
 }

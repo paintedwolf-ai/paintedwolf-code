@@ -64,7 +64,9 @@ An isolated worker scans its active branch folder, including when it omits paths
 
 A run answers what one engine saw in one input. The ledger answers what the project has open and what has left, across every scanner it selects: one row per fingerprint per scanner, written in the same transaction as the finding history it projects, so the two cannot disagree.
 
-The ledger stores three states: `open`, `reopened`, and `fixed`. It also stores the facts of each absence and derives the rest at read time: `not_observed` when a finding left under bounded or partial coverage, `unverified` when it left while the execution identity was moving, and `ignored` when a decision covers an open or reopened finding. The verdict is derived because its execution half is only answerable against the identity the series runs now. Fixed, not observed, and unverified never fold into one "resolved" number: that is how a scan gap becomes a clean bill of health. Den's Security stage reads the same facts, so an empty list states only what scans reported.
+The ledger stores three states: `open`, `reopened`, and `fixed`. It also stores the facts of each absence and derives the rest at read time: `not_observed` when a finding was missing from a scan that cannot prove it gone, `unverified` when it left while the execution identity was moving, and `ignored` when a decision covers an open or reopened finding. The verdict is derived because its execution half is only answerable against the identity the series runs now. Fixed, not observed, and unverified never fold into one "resolved" number: that is how a scan gap becomes a clean bill of health. Den's Security stage reads the same facts, so an empty list states only what scans reported.
+
+One answer decides whether a missing finding is gone ([`absence.go`](../lycaon/internal/scan/absence.go)): the scan covered everything it was given, or it names the finding's files among those it read and no gap touches them. Only then does history record a fix, count it, list it, and tell the agent. Otherwise the finding is `not_observed` without an event, and one that comes back is open again rather than introduced or reopened.
 
 ## Ignoring a finding
 
@@ -76,7 +78,7 @@ Export runs the ledger query in the store. SARIF carries decisions as suppressio
 
 ## Agent summary
 
-The summary never truncates silently. When guidance rows are omitted, it states how many and offers `scan_query` to go deeper. Analysis limitations, such as bounded alias analysis or an unavailable callback body, describe uncertainty; they are not findings, do not raise severity, and cannot turn incomplete analysis into a clean gate.
+The summary never truncates silently. When guidance rows are omitted, it states how many, and `scan_groups` and `scan_findings` hold the rest. Analysis limitations, such as bounded alias analysis or an unavailable callback body, describe uncertainty; they are not findings, do not raise severity, and cannot turn incomplete analysis into a clean gate.
 
 ## Process and result budgets
 
@@ -84,7 +86,7 @@ The bundled policy has no overall deadline, so repository size never decides whe
 
 ## Comparison
 
-`scan_compare` diffs two runs by primary fingerprint and refuses incompatible pairs rather than rendering findings appearing or disappearing ([Scan supply chain](scan-supply-chain.md#scan_compare-verify-fix-diff)).
+`scan_comparison` diffs two runs by primary fingerprint and refuses incompatible pairs rather than rendering findings appearing or disappearing ([Scan supply chain](scan-supply-chain.md#scan_comparison-verify-fix-diff)).
 
 ## Invariants
 

@@ -28,16 +28,21 @@ templates:
   enrich/overlay-parent-rejected: structural_guidance
   enrich/sqlite3-incomplete: structural_guidance
   enrich/overlay-ready-advisory: structural_guidance
-  enrich/progress-receipt: structural_guidance
+  enrich/column-forms: structural_guidance
+  enrich/row-faults: structural_guidance
   enrich/worker-repositories: structural_guidance
+  enrich/worker-repositories-unlisted: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  utility/background-output-unchecked: structural_guidance
+  utility/call-record: structural_guidance
   utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   utility/worker-decision-answer: structural_guidance
+  utility/worker-decision-request: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject
   execution-state: structural_inject
@@ -45,5 +50,4 @@ templates:
   synthesis-evidence: structural_inject
   view-context: structural_inject
   worker-charter: structural_inject
-  worker-messages: structural_inject
   worker-round: structural_inject

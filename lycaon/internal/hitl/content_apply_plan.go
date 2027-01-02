@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/aymanbagabas/go-udiff"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,6 +28,10 @@ type ContentApplyPlan struct {
 	Before     *string                `json:"before,omitempty"`
 	After      string                 `json:"after"`
 	Hunks      []ContentApplyPlanHunk `json:"hunks"`
+	// Uncompared marks a change that can only be accepted or declined as a whole.
+	Uncompared *UncomparedContent `json:"uncompared,omitempty"`
+	// Target is the file a skip covers; plans stored without it cannot skip.
+	Target ContentReviewTarget `json:"target,omitzero"`
 }
 
 // ContentApplyPlanHunk is one host-authored selectable edit. Start and End are
@@ -46,16 +52,19 @@ func CompileContentApplyPlan(payload ContentApplyPayload) (*ContentApplyPlan, er
 	if strings.TrimSpace(payload.Tool) == "" || strings.TrimSpace(payload.Path) == "" {
 		return nil, fmt.Errorf("content_apply tool and path are required")
 	}
-	before := derefContent(payload.Before)
-	hunks, err := compileContentApplyHunks(payload.Path, before, payload.After)
-	if err != nil {
-		return nil, err
+	var hunks []ContentApplyPlanHunk
+	if payload.Uncompared == nil {
+		var err error
+		hunks, err = compileContentApplyHunks(payload.Path, derefContent(payload.Before), payload.After)
+		if err != nil {
+			return nil, err
+		}
 	}
 	plan := ContentApplyPlan{
 		Version: contentApplyPlanVersion,
 		Tool:    payload.Tool, ToolCallID: payload.ToolCallID, Path: payload.Path,
 		Before: cloneStringPointer(payload.Before), After: payload.After,
-		Hunks: hunks,
+		Hunks: hunks, Uncompared: payload.Uncompared, Target: payload.Target,
 	}
 	id, err := plan.canonicalID()
 	if err != nil {
@@ -112,10 +121,17 @@ func newContentApplyHunk(path string, start, end int, before, after string, inde
 }
 
 // Validate proves that the immutable hunk set reconstructs the proposed after
-// bytes and that every selectable id names exactly one non-overlapping edit.
+// bytes and that every selectable id names exactly one non-overlapping edit. A
+// plan without a comparison has no hunks and identifies its bytes by hash.
 func (p ContentApplyPlan) Validate() error {
 	if p.Version != contentApplyPlanVersion || strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.Tool) == "" || strings.TrimSpace(p.Path) == "" {
 		return fmt.Errorf("content_apply plan identity is incomplete")
+	}
+	if change := p.Uncompared; change != nil {
+		if len(p.Hunks) != 0 || p.Before != nil || p.After != "" || change.Reason == "" || change.AfterSHA256 == "" || (change.BeforeSHA256 == "") != (change.BeforeBytes == nil) {
+			return fmt.Errorf("content_apply plan without a comparison is invalid")
+		}
+		return p.validateIdentity()
 	}
 	if len(p.Hunks) == 0 {
 		return fmt.Errorf("content_apply plan has no hunks")
@@ -142,6 +158,10 @@ func (p ContentApplyPlan) Validate() error {
 	if err != nil || composed != p.After {
 		return fmt.Errorf("content_apply plan hunks do not reconstruct proposed content")
 	}
+	return p.validateIdentity()
+}
+
+func (p ContentApplyPlan) validateIdentity() error {
 	expectedID, err := p.canonicalID()
 	if err != nil {
 		return err
@@ -164,7 +184,7 @@ func (p ContentApplyPlan) Compose(decision api.ContentApplyDecision, approvedHun
 		}
 		return p.After, nil
 	}
-	if decision != api.ContentApplyApprovePartial || len(approvedHunks) == 0 {
+	if p.Uncompared != nil || decision != api.ContentApplyApprovePartial || len(approvedHunks) == 0 {
 		return "", ErrContentApplySelectionInvalid
 	}
 	selected := make(map[string]struct{}, len(approvedHunks))
@@ -261,4 +281,12 @@ func cloneStringPointer(value *string) *string {
 	}
 	copy := *value
 	return &copy
+}
+
+// contentApplyTitle says what the person decides about.
+func contentApplyTitle(plan *ContentApplyPlan) string {
+	if plan.Tool == toolcontract.ToolRestoreVersion {
+		return "Restore an earlier version: " + plan.Path
+	}
+	return "Review edit: " + plan.Path
 }

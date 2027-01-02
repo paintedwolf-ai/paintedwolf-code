@@ -2908,6 +2908,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -11820,7 +11822,7 @@ paths:
       x-person-action: record
       summary: Apply model-policy slot assignments
       description: |
-        Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. Rejected role assignments include role, provider_id, model and reject_code in error details. The message explains the failure. Discovery outages retain provider_catalog_unavailable and are retryable.
+        Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. A refused role assignment answers model_assignment_refused with role, provider_id, model and reason in error details. Discovery outages retain provider_catalog_unavailable and are retryable.
       parameters:
         - name: project_id
           in: query
@@ -12376,32 +12378,29 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
-  /v1/settings/review/skip-path:
-    post:
+  /v1/settings/review/skips/{skip_id}:
+    delete:
       tags:
         - settings
-      operationId: skipReviewPath
+      operationId: deleteReviewSkip
       x-person-action: record
-      summary: Narrowly pause or remove exact-path edit review rules for one path
+      summary: Let edits of a skipped file ask for review again
       parameters:
-        - name: project_id
-          in: query
+        - name: skip_id
+          in: path
+          required: true
           schema:
             type: string
             format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SkipReviewPathRequest'
+        - name: project_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Updated edit review settings
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '204':
+          description: Skip removed
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -12410,10 +12409,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-        '413':
-          $ref: '#/components/responses/ContentTooLarge'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -20147,6 +20142,7 @@ components:
         - last_activity_at
         - last_opened_at
         - created_at
+        - fault
       type: object
       required:
         - id
@@ -20239,6 +20235,9 @@ components:
             - 'null'
           format: date-time
           description: When the product-render cover was last designated.
+        fault:
+          type: string
+          description: Why the stored project cannot be opened. Only the project list returns such a project, so that it does not hide the others.
     FileBriefingRequest:
       x-go-generate: true
       type: object
@@ -21127,6 +21126,12 @@ components:
         - rejected
         - expired
         - canceled
+    ContentReviewSkipDuration:
+      type: string
+      description: How long the file on an edit card is left out of the edit review settings.
+      enum:
+        - day
+        - always
     ContentApplyDecision:
       type: string
       enum:
@@ -21181,13 +21186,18 @@ components:
           type: string
         after:
           type: string
+        workflow:
+          type: string
+          description: Name of the workflow whose content review asks. Absent when a review rule asks.
         hunks:
           type: array
-          minItems: 1
           description: |
-            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
+            Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present.
           items:
             $ref: '#/components/schemas/ContentApplyHunk'
+        uncompared:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ContentApplyUncompared'
     ContentApplyResolveBody:
       type: object
       required:
@@ -21209,6 +21219,10 @@ components:
           items:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
+        skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
+          $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
           description: |
@@ -21761,13 +21775,14 @@ components:
           minimum: 1
     ScanWarningKind:
       type: string
-      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.'
+      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the target could not be read, the engine failed on it (timeout, out of memory, an internal error) or has no reader for its kind, so it was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.'
       enum:
         - rule_parse_error
         - file_partial_parse
         - file_partial_semantics
         - target_unscanned
         - source_moved
+        - run_unfinished
     ScanGuidanceSummary:
       x-go-generate: true
       type: object
@@ -21878,7 +21893,7 @@ components:
     ScanDelta:
       x-go-generate: true
       type: object
-      description: Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage.
+      description: Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again.
       required:
         - base_snapshot_id
         - status
@@ -21984,7 +21999,7 @@ components:
         - snapshot_id
         - created_at
         - file_count
-        - unobserved_directories
+        - unobserved_paths
       additionalProperties: false
       properties:
         snapshot_id:
@@ -21996,8 +22011,9 @@ components:
         file_count:
           type: integer
           minimum: 0
-        unobserved_directories:
+        unobserved_paths:
           type: integer
+          description: Folders and files this generation could not observe.
           minimum: 0
     SecurityFullPass:
       x-go-generate: true
@@ -23395,6 +23411,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_card
         - worker_continuation
         - worker_decision_answer
         - person_decision
@@ -23457,23 +23474,6 @@ components:
         - rejected
         - failed
         - interrupted
-    CommandProgramProgressState:
-      type: string
-      description: What a command program's progress envelope did to the checklist.
-      enum:
-        - unchanged
-        - committed
-        - rejected
-        - unknown
-    CommandProgressReceiptState:
-      type: string
-      description: State of the progress envelope invocation inside one command program.
-      enum:
-        - running
-        - unchanged
-        - committed
-        - rejected
-        - unknown
     CommandExecutionState:
       type: string
       description: Lifecycle state of one host execution inside a command program.
@@ -23871,6 +23871,7 @@ components:
         - provider_id
         - model
         - status
+        - idle_disposition
         - parent_session_id
         - compaction_generation
         - untrusted_content
@@ -23939,6 +23940,10 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/SessionStatus'
+        idle_disposition:
+          readOnly: true
+          description: How the session's last turn ended. Omitted while a turn runs and when no turn has ended since the session was created or rewound.
+          $ref: '#/components/schemas/SessionIdleDisposition'
         title:
           type: string
           description: Display title (auto until the user renames); omitted until set
@@ -24593,10 +24598,6 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -24605,6 +24606,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerReportAcceptance'
           description: Report accepted against this worker job's observations and policy.
+        turn_effect:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TurnEffect'
+          description: The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
         file_edit_previews:
           type: array
           description: Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
@@ -24617,7 +24622,25 @@ components:
         files_changed:
           x-go-pointer: true
           type: boolean
-          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Absent on a result stored before the host recorded it; file_edits and file_edits_omitted are then the only sign.
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+        files_changed_unknown:
+          type: boolean
+          description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
+        records_changed:
+          type: array
+          items:
+            type: string
+          description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerDispatch'
+          description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoordinatorNote'
+          description: Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
         file_edits:
           type: array
           maxItems: 64
@@ -24665,7 +24688,7 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/VerdictOutcome'
           description: |
-            Set when submit_verdict recorded a review_loop verdict. The card renders these stated facts, never the result prose.
+            The review verdict that a call of an older chat recorded. Newer calls write verdicts as rows. The card renders these stated facts, never the result prose.
         listener:
           x-go-pointer: true
           $ref: '#/components/schemas/LoopbackListenerFact'
@@ -24713,6 +24736,9 @@ components:
         preview:
           x-go-pointer: true
           $ref: '#/components/schemas/ActionPreview'
+        host_note:
+          type: string
+          description: What the host says about the result, apart from the result's own text in the preview.
         links:
           type: array
           maxItems: 3
@@ -25376,7 +25402,7 @@ components:
         - needs_decision
     WorkerBlockerClass:
       type: string
-      description: Machine class on worker request_decision — never inferred from stderr prose
+      description: Machine class on a worker's question — never inferred from stderr prose
       enum:
         - decision
         - checkpoint
@@ -28070,7 +28096,7 @@ components:
             - 'null'
           minimum: 1000
           multipleOf: 1000
-          description: Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+          description: Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
         await_parent_workers_timeout_ms:
           type:
             - integer
@@ -28154,7 +28180,7 @@ components:
           type: integer
           minimum: 1000
           multipleOf: 1000
-          description: Maximum wait() sleep duration (milliseconds) for the coordinator loop, in whole seconds.
+          description: Longest time one sleep or wait may stay parked, in milliseconds (whole seconds).
         await_parent_workers_timeout_ms:
           type: integer
           minimum: 1000
@@ -28205,7 +28231,39 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
-          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+        - rule
+        - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/ContentReviewRule'
+        origin:
+          type: string
+          enum:
+            - bundled
+            - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
@@ -28214,6 +28272,7 @@ components:
         - review_paths
         - owned_review_paths
         - inherited_review_paths
+        - skips
         - merged_from
       additionalProperties: false
       properties:
@@ -28221,18 +28280,25 @@ components:
           $ref: '#/components/schemas/SettingsScope'
         review_paths:
           type: array
+          description: Effective review rules for this scope.
           items:
             $ref: '#/components/schemas/ContentReviewRule'
         owned_review_paths:
           type: array
+          description: Rules owned directly by the requested scope (editable layer).
           items:
             $ref: '#/components/schemas/ContentReviewRule'
-          description: Rules owned directly by the requested scope (editable layer).
         inherited_review_paths:
           type: array
+          description: Rules of the layers below, which also apply.
           items:
-            $ref: '#/components/schemas/ContentReviewRule'
-          description: Read-only rules inherited from lower layers (bundled or global).
+            $ref: '#/components/schemas/InheritedContentReviewRule'
+        skips:
+          type: array
+          description: |
+            Files a person left out of review from an edit's card. Empty on global scope.
+          items:
+            $ref: '#/components/schemas/ContentReviewSkip'
         revision:
           type: string
           description: Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
@@ -28258,23 +28324,6 @@ components:
         expected_revision:
           type: string
           description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
-    SkipReviewPathRequest:
-      x-go-generate: true
-      type: object
-      required:
-        - path
-        - mode
-      additionalProperties: false
-      properties:
-        path:
-          type: string
-        tool:
-          type: string
-        mode:
-          type: string
-          enum:
-            - day
-            - always
     VerifySettingsResponse:
       x-go-generate: true
       type: object
@@ -29191,8 +29240,8 @@ components:
     WorkerPromoteConflictTier:
       type: string
       description: |
-        Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
+        Language-agnostic conflict classification on
+        path_status and conflict_digest. line_shift — high
         hunk_count from offset drift after siblings landed. overlapping_edit —
         few hunks with distinct primary vs branch bodies. artifact — binary or
         opaque bytes; host proposes drop.
@@ -29203,7 +29252,7 @@ components:
     WorkerPromoteResolutionAction:
       type: string
       description: |
-        Host-resolved merge intent for promote_overlay resolutions and
+        Host-resolved merge intent for the resolutions of a landing and
         ready_resolutions entries.
       enum:
         - drop
@@ -29330,7 +29379,7 @@ components:
     WorkerOverlayIntent:
       type: object
       additionalProperties: false
-      description: Compact worker goal excerpt returned by preview_overlay.
+      description: Compact worker goal excerpt beside the changes of a result.
       properties:
         summary:
           type: string
@@ -29358,9 +29407,8 @@ components:
             type: string
     WorkerMergeResult:
       x-tool-output:
-        - promote_overlay
-        - preview_overlay
-      description: The promote_overlay and preview_overlay tool result.
+        - command
+      description: What landing a result did or would do.
       type: object
       required:
         - result_handle
@@ -30169,7 +30217,7 @@ components:
           description: Route key and stable identity for the pending input.
         prompt:
           type: string
-          description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+          description: Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -31628,10 +31676,14 @@ components:
         - diagnostics_export_failed
         - pricing_no_source
         - backup_invalid
+        - backup_storage_failed
+        - backup_upload_incomplete
+        - recovery_snapshot_not_found
         - backup_incomplete
         - backup_incompatible
         - backup_unavailable
         - store_incompatible
+        - history_integrity_failed
         - export_format_invalid
         - checkpoint_not_found
         - approval_grant_not_found
@@ -31664,6 +31716,9 @@ components:
         - file_briefing_not_found
         - file_briefing_unavailable
         - source_version_unavailable
+        - root_without_repository
+        - git_comparison_failed
+        - git_movement_commit_unrecorded
         - choice_transition_not_found
         - choice_transition_actor_denied
         - choice_transition_not_armed
@@ -31682,8 +31737,16 @@ components:
         - git_stash_failed
         - worktree_not_bound
         - worktree_already_bound
+        - session_has_worktree
         - worktree_branch_exists
         - worktree_dirty
+        - worktree_save_pending
+        - worktree_save_conflict
+        - worktree_unsaved_edits
+        - worktree_unmanaged
+        - worktree_replaced
+        - worktree_branch_changed
+        - worktree_damaged
         - worktree_stale
         - worktree_land_blocked
         - worktree_not_found
@@ -31716,6 +31779,7 @@ components:
         - event_replay_unavailable
         - invalid_request
         - provider_catalog_unavailable
+        - model_assignment_refused
         - invalid_workflow_transition
         - invalid_workflow_target
         - invalid_workflow_revision
@@ -31742,6 +31806,7 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - device_settings_need_repair
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
@@ -31800,6 +31865,9 @@ components:
         - editor_revision_conflict
         - editor_replica_epoch
         - editor_replica_identity
+        - window_identity_mismatch
+        - python_activity_ambiguous
+        - python_activity_not_visible
         - editor_root_detached
         - source_presentation_effect_changed
         - source_already_exists
@@ -31956,6 +32024,8 @@ components:
         - workflow_validation_failed
         - managed_secret_not_found
         - source_history_not_found
+        - source_location_not_found
+        - command_observation_not_found
         - source_presentation_not_found
         - source_pin_not_found
         - source_effect_not_found
@@ -32441,6 +32511,14 @@ components:
           type: string
           format: uuid
           description: Fresh operation the changed first prompt will use.
+    SessionIdleDisposition:
+      type: string
+      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+      enum:
+        - completed
+        - user_stopped
+        - turn_error
+        - interrupted
     PendingWorkflowStart:
       x-go-generate: true
       x-go-field-order:
@@ -33118,7 +33196,6 @@ components:
         - source_digest
         - source_ref
         - state
-        - progress_state
         - detail_ref
         - started_at
       properties:
@@ -33146,10 +33223,6 @@ components:
         stop_code:
           type: string
         detail_ref:
-          type: string
-        progress_state:
-          $ref: '#/components/schemas/CommandProgramProgressState'
-        progress_ref:
           type: string
         started_at:
           type: string
@@ -33540,7 +33613,7 @@ components:
           description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
-          description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
+          description: 'Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
         response_type:
           $ref: '#/components/schemas/FeedbackResponseType'
         options:
@@ -34287,7 +34360,10 @@ components:
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
-          type: boolean
+          type:
+            - boolean
+            - 'null'
+          description: Whether the tool ran. Null means the host does not know, because the call was interrupted after it was given to the tool.
         evidence:
           $ref: '#/components/schemas/InvocationEvidence'
         failure:
@@ -34368,6 +34444,9 @@ components:
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
+        waiting:
+          type: boolean
+          description: True when the round was to begin only after the workers it follows. Absent when it could begin at once.
         child_session_id:
           type: string
           format: uuid
@@ -34379,32 +34458,6 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
-    WorkerInstructOutcome:
-      type: string
-      description: What an instruction to a worker did.
-      enum:
-        - queued
-        - started
-    WorkerInstructReceipt:
-      x-go-generate: true
-      type: object
-      required:
-        - outcome
-        - instruction_seq
-      additionalProperties: false
-      properties:
-        outcome:
-          $ref: '#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -34737,6 +34790,32 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    TurnEffectKind:
+      type: string
+      description: What an applied record row did to the turn of the call that wrote it.
+      enum:
+        - ends
+        - parks
+    TurnEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - kind
+        - operation
+      properties:
+        kind:
+          $ref: '#/components/schemas/TurnEffectKind'
+        operation:
+          type: string
+          description: Declared record operation that wrote the row.
+        row_id:
+          type: string
+          description: ID of the row.
+        job_id:
+          type: string
+          description: Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+      description: What an applied record row did to the turn of the call that wrote it.
     FileEditCheckout:
       x-go-generate: true
       type: object
@@ -34824,6 +34903,19 @@ components:
           type: boolean
         deleted:
           type: boolean
+    CoordinatorNote:
+      x-go-generate: true
+      type: object
+      required:
+        - text
+      additionalProperties: false
+      description: What a worker told its coordinator while it kept working.
+      properties:
+        text:
+          type: string
+        needs_reply:
+          type: boolean
+          description: The worker asks for an answer and goes on without it.
     FileEditSnapshot:
       x-go-generate: true
       type: object
@@ -35283,7 +35375,7 @@ components:
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name (the board name, matching instruct_worker).
+          description: Worker session name (the board name, as its instructions name it).
         root_id:
           type: string
           format: uuid
@@ -35327,6 +35419,7 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
+        - coordination_profile_required
         - instructions_unreadable
     NavigationStatus:
       type: string
@@ -36062,6 +36155,7 @@ components:
         - command
         - terminal
         - file
+        - comparison
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -36069,8 +36163,9 @@ components:
         - service
         - process
         - file
+        - comparison
       description: |
-        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
+        Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk; `comparison` is nobody: the host compares the value and the command gets only the answer.
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object
@@ -36477,6 +36572,34 @@ components:
         suppressed_count:
           type: integer
           minimum: 1
+    ContentApplyUncomparedReason:
+      type: string
+      enum:
+        - too_large
+        - not_text
+        - same_text
+    ContentApplyUncompared:
+      x-go-generate: true
+      type: object
+      description: |
+        A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change.
+      required:
+        - reason
+        - after_bytes
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/ContentApplyUncomparedReason'
+        before_bytes:
+          x-go-pointer: true
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the present file; absent when the change creates it.
+        after_bytes:
+          type: integer
+          format: int64
+          minimum: 0
     PreviewAttachment:
       x-go-generate: true
       type: object
@@ -36565,7 +36688,9 @@ components:
         - ready
         - cleared
         - gone
-      description: Lifecycle state of a worker's own copy of the project in a session family.
+        - none
+      description: |
+        Lifecycle state of a worker's own copy of the project in a session family. A worker in state none has no copy; its row holds only its scratch folder.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -36747,42 +36872,6 @@ components:
         next_cursor:
           type: string
           description: Opaque cursor for the next search page; absent when the search reached the end of the content.
-    CommandProgramProgressReceipt:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Existing progress owner's envelope invocation, independent of shell effects.
-      required:
-        - execution_id
-        - program_id
-        - root_session_id
-        - state
-        - owner_invoked
-        - arguments_digest
-        - arguments_ref
-        - detail_ref
-      properties:
-        execution_id:
-          type: string
-          format: uuid
-        program_id:
-          type: string
-          format: uuid
-        root_session_id:
-          type: string
-          format: uuid
-        state:
-          $ref: '#/components/schemas/CommandProgressReceiptState'
-        owner_invoked:
-          type: boolean
-        arguments_representation:
-          type: string
-        arguments_digest:
-          type: string
-        arguments_ref:
-          type: string
-        detail_ref:
-          type: string
     CommandExecutionOutput:
       x-go-generate: true
       type: object
@@ -36985,11 +37074,26 @@ components:
             type: integer
             format: int64
           description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - rows
+      properties:
+        operation:
+          type: string
+          description: Declared operation on a record relation, such as plan.insert.
+        rows:
+          type: integer
+          minimum: 1
+          description: Rows the operation was asked for.
     CommandDatabaseReads:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
       required:
         - statements
       properties:
@@ -37001,6 +37105,11 @@ components:
           type: integer
           minimum: 0
           description: Later statements left out at the receipt's size ceiling.
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
     CommandExecutionReceipt:
       x-go-generate: true
       type: object
@@ -37194,9 +37303,6 @@ components:
       properties:
         program:
           $ref: '#/components/schemas/CommandProgramReceipt'
-        progress:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CommandProgramProgressReceipt'
         executions:
           type: array
           items:
@@ -39576,6 +39682,10 @@ components:
           type: string
           format: uuid
           description: The root chat the location belongs to.
+        workspace_key:
+          type: string
+          format: uuid
+          description: The worker whose row under Workers holds this location. Absent for a location in the outside section.
         root_id:
           type: string
           format: uuid
@@ -44157,7 +44267,7 @@ components:
       additionalProperties: false
       description: |
         Files a worker job has changed on its own overlay. These have not landed
-        on the project roots — the coordinator lands them with promote_overlay,
+        on the project roots — the coordinator lands them,
         and only then do they appear on the project's change lens.
       properties:
         files:
@@ -44908,7 +45018,7 @@ components:
         - finished
         - running
         - error
-      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: `request_decision` is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
+      description: 'What a session is asking of the human, worst first. `needs_you` means the session is parked on a human answer — a pending checkpoint or an open ask latch — and cannot advance without one. A worker escalation is not in this class: a worker''s question is answered by the coordinator, so it is work in flight, not work waiting on a person. `finished` means an idle session whose newest turn completed after the person last read it: nothing is blocked, but a result is waiting. `running` means a turn is in flight. `error` means the last turn ended in a host failure. Sessions in none of these states are absent from the view — the idle majority is not attention.'
     AttentionReason:
       type: string
       enum:
@@ -49284,7 +49394,8 @@ components:
             - workspace
             - loading
             - empty
-            - error
+            - unavailable
+          description: unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
         depth:
           type: integer
           minimum: 0
@@ -49297,9 +49408,6 @@ components:
         file_id:
           type: string
           format: uuid
-        error:
-          type: string
-          maxLength: 4096
         workspace_key:
           type: string
           format: uuid
@@ -49904,14 +50012,6 @@ components:
         - updated
         - deleted
       description: Durable session lifecycle transition represented by an event.
-    SessionIdleDisposition:
-      type: string
-      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
-      enum:
-        - completed
-        - user_stopped
-        - turn_error
-        - interrupted
     EventEnvelopeSession:
       allOf:
         - $ref: '#/components/schemas/EventEnvelopeBase'

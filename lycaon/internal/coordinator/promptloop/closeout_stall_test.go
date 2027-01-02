@@ -195,8 +195,8 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 			{name: "callable", offered: []string{"read", "request_tools"}, wantResume: true},
 			{name: "unstamped"},
 			{name: "empty", offered: []string{}},
-			{name: "prose_only", offered: []string{"read", "recall"}, prose: true, wantResume: false},
-			{name: "after_document_repair", offered: []string{"read", "recall"}, priorDocument: true, wantResume: true},
+			{name: "prose_only", offered: []string{"read", "skills_read"}, prose: true, wantResume: false},
+			{name: "after_document_repair", offered: []string{"read", "skills_read"}, priorDocument: true, wantResume: true},
 		} {
 			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -277,8 +277,7 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 		keeps   bool
 	}{
 		{"read-only tool", []string{"read"}, nil, false, true},
-		{"recall", []string{"recall"}, nil, false, true},
-		{"bookkeeping", []string{"update_progress"}, nil, false, true},
+		{"skills_read", []string{"skills_read"}, nil, false, true},
 		{"read-only command", []string{"command"}, map[string]string{"command": read}, false, true},
 		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false, false},
 		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false, false},
@@ -287,12 +286,12 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 		{"command with no outcome", []string{"command"}, nil, false, false},
 		{"command the host refused", []string{"command"}, map[string]string{"command": "refused"}, true, true},
 		{"write", []string{"write"}, nil, false, false},
-		{"observer beside a write", []string{"recall", "write"}, nil, false, false},
+		{"observer beside a write", []string{"skills_read", "write"}, nil, false, false},
 		{"unknown tool", []string{"no_such_tool"}, nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
-			for _, name := range []string{"recall", "update_progress", "command"} {
+			for _, name := range []string{"skills_read", "command"} {
 				_ = reg.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 			}
 			retained := guidance.RetainedCloseout{Active: true}
@@ -307,7 +306,7 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 				if output, ok := tc.results[name]; ok {
 					result := &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}
 					if tc.refused {
-						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected}
+						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(bool)}
 					}
 					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: result})
 				}

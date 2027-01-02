@@ -24,6 +24,8 @@ export type FlatTreeRow = {
   isWorkspace?: boolean;
   /** Lifecycle state of a worker workspace row. */
   workspaceState?: WorkerWorkspaceState;
+  /** True when a worker row holds the worker's scratch, which opens whatever the state of its project copy. */
+  holdsScratch?: boolean;
   /** Current opaque incarnation token for a ready worker workspace. */
   incarnation?: string;
   /** Change summary counts on a disclosed worker workspace row. */

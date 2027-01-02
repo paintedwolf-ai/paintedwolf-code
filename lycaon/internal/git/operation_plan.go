@@ -46,10 +46,10 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	}
 	actions, known := operationActions[req.Kind]
 	if !known {
-		return p, operationRefusal("unknown_operation")
+		return p, operationRefusal(RefusedOperationUnsupported)
 	}
 	if !slices.Contains(actions, req.Action) {
-		return p, operationRefusal("invalid_" + strings.ReplaceAll(req.Kind, "-", "_") + "_action")
+		return p, operationRefusal(RefusedOperationUnsupported)
 	}
 	var err error
 	switch req.Kind {
@@ -57,6 +57,8 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 		switch req.Action {
 		case "detach":
 			err = p.detach(ctx, dir)
+		case actionStay:
+			p.args = p.checkoutArgs("HEAD", "--")
 		default:
 			err = p.checkout(ctx, dir)
 		}
@@ -89,13 +91,17 @@ func (p *operationPlan) pin(ctx context.Context, dir, ref string) (string, error
 func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 	r := p.request
 	if r.Branch == "" {
-		return operationRefusal("branch_required")
+		return operationRefusal(RefusedRevisionRequired)
 	}
 	if err := validateGitRef(r.Branch, "branch"); err != nil {
 		return err
 	}
-	if _, err := restoreGit(ctx, dir, hermeticOpts(0), "check-ref-format", "refs/heads/"+r.Branch); err != nil {
-		return err
+	valid := branchNameShape(r.Branch)
+	if !valid && r.Create {
+		return fmt.Errorf("'%s' is not a valid branch name", r.Branch)
+	}
+	if !valid {
+		return refRefusal(RefusedBranchMissing, r.Branch)
 	}
 	ref := "refs/heads/" + r.Branch
 	oid, err := ResolveOptionalObject(ctx, dir, ref)
@@ -105,7 +111,7 @@ func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 	p.refs[ref] = oid
 	if r.Create {
 		if oid != "" {
-			return operationRefusal("branch_exists")
+			return refRefusal(RefusedBranchExists, r.Branch)
 		}
 		start := r.Ref
 		if start == "" {
@@ -115,12 +121,12 @@ func (p *operationPlan) checkout(ctx context.Context, dir string) error {
 		if err != nil {
 			return err
 		}
-		p.args = []string{"checkout", "--no-recurse-submodules", "--no-track", "-b", r.Branch, oid, "--"}
+		p.args = p.checkoutArgs("--no-track", "-b", r.Branch, oid, "--")
 	} else {
 		if oid == "" {
-			return operationRefusal("branch_missing")
+			return refRefusal(RefusedBranchMissing, r.Branch)
 		}
-		p.args = []string{"checkout", "--no-recurse-submodules", r.Branch, "--"}
+		p.args = p.checkoutArgs(r.Branch, "--")
 	}
 	return nil
 }
@@ -140,7 +146,7 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 		flags := map[string]string{"ff": "--ff", "ff_only": "--ff-only", "no_ff": "--no-ff"}
 		flag, ok := flags[mode]
 		if !ok {
-			return operationRefusal("invalid_merge_mode")
+			return operationRefusal(RefusedOperationUnsupported)
 		}
 		message := r.Message
 		if message == "" {
@@ -168,19 +174,19 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 	switch r.Action {
 	case "save":
 		if len(r.Paths) == 0 {
-			return operationRefusal("explicit_paths_required")
+			return operationRefusal(RefusedPathsRequired)
 		}
 		if len(r.Paths) > DefaultGitCommitMaxPaths {
-			return operationRefusal("explicit_path_limit")
+			return operationRefusal(RefusedPathLimit)
 		}
 		for _, path := range r.Paths {
 			if path == "" || filepath.Clean(path) == "." || filepath.IsAbs(path) || filepath.Clean(path) == ".." || strings.HasPrefix(filepath.Clean(path), ".."+string(filepath.Separator)) {
-				return operationRefusal("explicit_repository_paths_required", path)
+				return operationRefusal(RefusedPathOutsideRepository, path)
 			}
 		}
 	case "apply", "drop", "pop":
 		if r.Ref == "" {
-			return operationRefusal("stash_ref_required")
+			return operationRefusal(RefusedRevisionRequired)
 		}
 		oid, err := p.pin(ctx, dir, r.Ref)
 		if err != nil {
@@ -189,7 +195,7 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 		p.stashOID = oid
 		// Stashes have an index parent. Ordinary commits are not stash entries.
 		if _, err = resolveCommit(ctx, dir, oid+"^2"); err != nil {
-			return operationRefusal("invalid_stash")
+			return refRefusal(RefusedStashInvalid, r.Ref)
 		}
 		if r.Action != "drop" {
 			// Status reflects the live index, including unrelated staging.
@@ -250,7 +256,7 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 			current, err = resolveCommit(ctx, dir, ref)
 		}
 		if err != nil || current != expected {
-			return operationRefusal("repository_changed_during_review")
+			return operationRefusal(RefusedRepositoryChanged)
 		}
 	}
 	if p.stashEntry != "" {
@@ -260,7 +266,7 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 		}
 		selector, err := selectStash(entries, p.stashReviewed, p.stashOID, p.request.Ref)
 		if err != nil || selector != p.stashEntry {
-			return operationRefusal("stash_changed_during_review")
+			return operationRefusal(RefusedRepositoryChanged)
 		}
 	}
 	return nil
@@ -289,12 +295,12 @@ func selectStash(entries, reviewed []StashEntry, oid, requested string) (string,
 			continue
 		}
 		if selector != "" {
-			return "", operationRefusal("ambiguous_stash_identity")
+			return "", refRefusal(RefusedStashAmbiguous, requested)
 		}
 		selector = entry.Ref
 	}
 	if selector == "" {
-		return "", operationRefusal("stash_not_in_reflog")
+		return "", refRefusal(RefusedStashMissing, requested)
 	}
 	return selector, nil
 }
@@ -312,7 +318,7 @@ func (m *Manager) ListStashes(ctx context.Context, dir string, offset, limit int
 		return nil, err
 	}
 	if offset < 0 || limit < 1 {
-		return nil, operationRefusal("invalid_stash_page")
+		return nil, operationRefusal(RefusedOperationUnsupported)
 	}
 	return readStashes(ctx, dir, fmt.Sprintf("--skip=%d", offset), fmt.Sprintf("--max-count=%d", limit))
 }

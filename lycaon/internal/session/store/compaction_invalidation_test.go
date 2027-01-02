@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -67,41 +68,82 @@ func TestContinuationCopiesSlices(t *testing.T) {
 	}
 }
 
-func TestCompactionViewInvalidatesOnlyCoveredMessageMutations(t *testing.T) {
-	database := testdbfixture.Open(t, "compaction.db")
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	st := NewSQL(database)
-
-	checkCompactionMutationBoundary(t, st)
-}
-
-func checkCompactionMutationBoundary(t *testing.T, st *Repositories) {
-	t.Helper()
+func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
+	st := newSQLTestStore(t)
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	result := api.Message{ID: "result", Role: api.MessageRoleTool, Content: "original", ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original"}}
+	otherResult := api.Message{ID: "other", Role: api.MessageRoleTool, Content: "other", ToolResult: &api.ToolResult{ToolCallID: "other", Tool: "command", Content: "other"}}
 	testutil.FailErr(t, "append history", st.Transcript.AppendMessages(ctx, sess.ID,
-		api.Message{ID: "covered", Role: api.MessageRoleUser, Content: "original"},
+		api.Message{ID: "first", Role: api.MessageRoleUser, Content: "request"}, otherResult, result,
 		api.Message{ID: "suffix", Role: api.MessageRoleAssistant, Content: "new reply"}))
-	msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
+	rows, err := st.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get history", err)
-	testutil.FailErr(t, "compact prefix", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
-		Generation: 1, CoveredThroughOrd: msgs[0].Ord, CoveredThroughID: msgs[0].ID,
-		SourceSeq: msgs[1].Seq, Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "summary"}},
+	testutil.FailErr(t, "publish view", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
+		Generation: 1, CoveredThroughOrd: rows[2].Ord, CoveredThroughID: rows[2].ID, SourceSeq: rows[2].Seq,
+		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "summary"}},
 	}))
-	for _, mutation := range []struct {
-		id       string
-		wantView bool
-	}{{"suffix", true}, {"covered", false}} {
-		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, mutation.id, api.Message{ID: mutation.id, Role: api.MessageRoleAssistant, Content: "updated"})
-		testutil.FailErr(t, "mutate message", err)
-		view, exists, err := st.Compaction.GetCompactionView(ctx, sess.ID)
-		testutil.FailErr(t, "get compaction view", err)
-		if exists != mutation.wantView {
-			t.Fatalf("mutation %s: view exists=%v, want %v", mutation.id, exists, mutation.wantView)
+	stage := PendingCompactionEnrichment{
+		SourceGeneration: 1, EpisodeID: "episode", ChunkRevision: 1, CoveredThroughOrd: rows[2].Ord, CoveredThroughID: rows[2].ID,
+		SourceSeq: rows[2].Seq, Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "staged"}},
+	}
+	staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, stage)
+	testutil.FailErr(t, "stage enrichment", err)
+	if !staged {
+		t.Fatal("the enrichment was not staged")
+	}
+	update := func(msg api.Message) func() error {
+		return func() error { _, err := replaceMessage(ctx, st.Transcript, sess.ID, msg.ID, msg); return err }
+	}
+	filesChanged := true
+	effects, corrected := result, result
+	effects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original", FilesChanged: &filesChanged}
+	corrected.Content = "corrected"
+	corrected.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "corrected"}
+	correctedEffects := corrected
+	correctedEffects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "corrected", FilesChanged: &filesChanged}
+	otherEffects := otherResult
+	otherEffects.ToolResult = &api.ToolResult{ToolCallID: "other", Tool: "command", Content: "other", FilesChanged: &filesChanged}
+	for _, step := range []struct {
+		name            string
+		write           func() error
+		stored, current bool
+		changed         []string
+	}{
+		{"uncovered row", update(api.Message{ID: "suffix", Role: api.MessageRoleAssistant, Content: "updated"}), true, true, nil},
+		{"late effects", update(effects), true, true, nil},
+		{"covered text", update(corrected), true, false, []string{"result"}},
+		{"effects after an edit", update(correctedEffects), true, false, []string{"result"}},
+		{"effects of another row after an edit", update(otherEffects), true, false, []string{"other", "result"}},
+		{"redaction", func() error {
+			_, _, err := st.Transcript.RescreenMessage(ctx, sess.ID, "first", func(msg *api.Message) (bool, error) {
+				msg.Content = "[REDACTED]"
+				return true, nil
+			})
+			return err
+		}, false, false, nil},
+	} {
+		testutil.FailErr(t, step.name, step.write())
+		view, stored, err := st.Compaction.GetCompactionView(ctx, sess.ID)
+		testutil.FailErr(t, "read view", err)
+		pending, pendingStored, err := st.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+		testutil.FailErr(t, "read staged enrichment", err)
+		if stored != step.stored || pendingStored != step.stored {
+			t.Fatalf("%s: view stored = %v, stage stored = %v, want %v", step.name, stored, pendingStored, step.stored)
 		}
-		if exists && (view.Generation != 1 || view.Messages[0].Content != "summary") {
-			t.Fatalf("suffix mutation changed compaction view: %+v", view)
+		if !stored {
+			continue
+		}
+		if pending.SourceSeq != view.SourceSeq {
+			t.Fatalf("%s: stage follows revision %d, view %d", step.name, pending.SourceSeq, view.SourceSeq)
+		}
+		current, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+		testutil.FailErr(t, "check view", err)
+		changed, intact, err := st.Compaction.CompactionSourceChanges(ctx, sess.ID, *view)
+		testutil.FailErr(t, "list changes", err)
+		if current != step.current || !intact || !slices.Equal(changed, step.changed) {
+			t.Fatalf("%s: current = %v, intact = %v, changed = %v", step.name, current, intact, changed)
 		}
 	}
 }

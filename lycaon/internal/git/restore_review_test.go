@@ -3,11 +3,12 @@ package git
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/sourceblob"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -191,7 +192,7 @@ func TestRestoreRefusesFolderLinkMadeDuringReview(t *testing.T) {
 		return os.Symlink("other", docs)
 	}})
 	var refused *OperationError
-	if !errors.As(err, &refused) || refused.Reason != "repository_changed_during_review" {
+	if !errors.As(err, &refused) || refused.Reason != RefusedRepositoryChanged {
 		t.Fatalf("restore over a link made during the review = %v", err)
 	}
 	target, err := os.Readlink(docs)
@@ -225,6 +226,80 @@ func TestRestoreIndexPreviewUsesStoredBytes(t *testing.T) {
 	testutil.FailErr(t, "read untouched worktree", err)
 	if !reviewed || string(current) != "staged\r\n" {
 		t.Fatal("index restore changed worktree instructions or skipped review")
+	}
+}
+
+// The review shows exactly what the approved restore then leaves at each path,
+// wherever Git finds the attributes that convert it.
+func TestRestoreReviewShowsWhatTheRestoreWrites(t *testing.T) {
+	t.Parallel()
+	const converts = "*.txt text eol=crlf\n*.id ident\n*.wide text working-tree-encoding=UTF-16LE\n"
+	for name, tc := range map[string]struct {
+		// stored and onDisk are attributes files, committed and then on disk.
+		stored, onDisk map[string]string
+		config         []string
+	}{
+		"no attributes":               {},
+		"on disk":                     {stored: map[string]string{".gitattributes": converts}, onDisk: map[string]string{".gitattributes": converts}},
+		"only stored":                 {stored: map[string]string{".gitattributes": converts}},
+		"changed on disk":             {stored: map[string]string{".gitattributes": converts}, onDisk: map[string]string{".gitattributes": "*.txt -text\n"}},
+		"only on disk":                {onDisk: map[string]string{"sub/.gitattributes": converts}},
+		"stored above, on disk below": {stored: map[string]string{".gitattributes": converts}, onDisk: map[string]string{"sub/.gitattributes": "*.txt -text\n"}},
+		"converted by setting":        {config: []string{"core.autocrlf", "true"}},
+		"links as files":              {config: []string{"core.symlinks", "false"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			gittest.Init(t, dir)
+			put := func(name, text string, mode os.FileMode) {
+				path := filepath.Join(dir, name)
+				testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(path), 0o755))
+				testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(text), mode))
+			}
+			var names []string
+			for _, folder := range []string{"", "sub"} {
+				for _, file := range []string{"a.txt", "b.id", "c.wide", "run.sh"} {
+					names = append(names, filepath.Join(folder, file))
+					put(names[len(names)-1], "one\n$Id$\n", map[bool]os.FileMode{true: 0o755, false: 0o644}[file == "run.sh"])
+				}
+				names = append(names, filepath.Join(folder, "link.txt"))
+				testutil.FailErr(t, "link", os.Symlink("a.txt", filepath.Join(dir, names[len(names)-1])))
+			}
+			gittest.Run(t, dir, "add", ".")
+			for file, text := range tc.stored {
+				put(file, text, 0o644)
+				gittest.Run(t, dir, "add", file)
+			}
+			gittest.Run(t, dir, "commit", "-m", "Seed files")
+			for file := range tc.stored {
+				testutil.FailErr(t, "remove the attributes", os.Remove(filepath.Join(dir, file)))
+			}
+			for file, text := range tc.onDisk {
+				put(file, text, 0o644)
+			}
+			if tc.config != nil {
+				gittest.Run(t, dir, append([]string{"config"}, tc.config...)...)
+			}
+			for _, file := range names {
+				testutil.FailErr(t, "remove "+file, os.Remove(filepath.Join(dir, file)))
+			}
+			shown := map[string]RestoreContent{}
+			_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: names, Review: func(_ context.Context, files []RestoreFile) error {
+				for _, file := range files {
+					shown[file.Path] = file.After
+				}
+				return nil
+			}})
+			testutil.FailErr(t, "restore", err)
+			for _, file := range names {
+				written, err := readRestoreContent(filepath.Join(dir, file))
+				testutil.FailErr(t, "read "+file, err)
+				if got := shown[file]; !got.Exists || got.Mode != written.Mode || got.Size != written.Size || got.SHA256 != written.SHA256 || string(got.Bytes) != string(written.Bytes) {
+					t.Errorf("%s: shown %v %q, written %v %q", file, got.Mode, got.Bytes, written.Mode, written.Bytes)
+				}
+			}
+		})
 	}
 }
 

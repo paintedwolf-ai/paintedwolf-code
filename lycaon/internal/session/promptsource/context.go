@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -109,6 +110,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 		ActivateAgentWorkflow: m.ActivateAgentWorkflow,
 		RefreshRoundMachine:   m.Profiles.CompileMachine,
 		Policy:                m.Guards.Policy(),
+		ChangeRules:           m.Guards.ChangeRules(),
 		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
 			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
 			return count, err
@@ -144,10 +146,9 @@ func (m *Context) Build() promptloop.ContextDeps {
 		RecordOffered:       m.Loading.RecordOffered,
 		JoinControls:        m.Loading.JoinControls,
 		StandingActivations: m.Loading.StandingActivations,
-		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
-			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
+		WorkerAffordances: func(ctx context.Context, sess *api.Session) promptloop.WorkerToolAffordances {
+			aff := m.WorkerState.AffordancesForSession(ctx, sess)
 			return promptloop.WorkerToolAffordances{
-				Tools: aff.Tools,
 				Roster: tools.TurnWorkerRoster{
 					Known:      aff.ObservedKnown,
 					Unreadable: aff.ObservationFailed,
@@ -155,7 +156,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				},
 			}
 		},
-		LiveResources: func(ctx context.Context, sessionID string) toolcontract.ResourcePresence {
+		LiveResources: func(_ context.Context, sessionID string) toolcontract.ResourcePresence {
 			presence := toolcontract.ResourcePresence{}
 			if m != nil && m.Processes.Background != nil {
 				presence.CommandJobs = m.Processes.Background.HasPipelineHandles(sessionID)
@@ -163,9 +164,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 			}
 			if m != nil && m.Pages != nil {
 				presence.Pages = m.Pages.CountLive(sessionID) > 0
-			}
-			if m != nil {
-				presence.Watches = m.Processes.HasActionableWatches(ctx, sessionID)
 			}
 			return presence
 		},
@@ -197,8 +195,8 @@ func (m *Context) Build() promptloop.ContextDeps {
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
-			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
-				m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan) {
+				m.Loading.ReconcileStandingTools(ctx, sess, permitted, plan, m.Tools)
 			},
 			OnModelFailover: m.Loading.RecordModelFailover,
 		},

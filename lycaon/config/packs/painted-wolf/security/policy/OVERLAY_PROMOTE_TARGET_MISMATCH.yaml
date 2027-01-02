@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: OVERLAY_PROMOTE_TARGET_MISMATCH
 kind: policy
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {class: overlay_promote}
+selector: {}
 requires_facts: [paintedwolf.chat_worktree, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.path, paintedwolf.project_folder, paintedwolf.rejection_code, paintedwolf.requested_path, paintedwolf.root_label, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_TARGET_MISMATCH"
 effect: block

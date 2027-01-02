@@ -26,8 +26,7 @@ type programBranch struct{}
 
 func (programBranch) ValidateMeta(context.Context) error { return nil }
 
-func (programBranch) EnsureParents(context.Context, string) error { return nil }
-func (programBranch) Watch(func()) func()                         { return func() {} }
+func (programBranch) Watch(func()) func() { return func() {} }
 
 type gitProgramFixture struct {
 	*programtest.Fixture
@@ -47,7 +46,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}
 	}})
 	if workerBranch {
@@ -211,6 +210,8 @@ func (parkedGitLease) Promote(context.Context, func() (tools.PromotedProgram, er
 func (parkedGitLease) LeaseID() string { return "lease" }
 
 func (parkedGitLease) KeepResume(context.Context, json.RawMessage) error { return nil }
+
+func (parkedGitLease) HoldUntilTold(func()) {}
 
 func (parkedGitLease) Settle(context.Context, string, []api.ShownEnd, error) {}
 

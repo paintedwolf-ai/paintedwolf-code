@@ -30,24 +30,25 @@ func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, 
 	core := s.core
 	unlock := core.lockMutation(sessionID)
 	defer unlock()
-	msg, err := s.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return api.Message{}, err
-	}
-	if hasView(msg) {
-		return msg, nil
-	}
-	msg.SourceContext = withView(msg, view)
-	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
-	if err != nil {
-		return api.Message{}, err
-	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Message{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
+	msg, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	if hasView(msg) {
+		return msg, nil
+	}
+	before := msg
+	msg.SourceContext = withView(msg, view)
+	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
+	if err != nil {
+		return api.Message{}, err
+	}
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
 		return api.Message{}, err
@@ -58,6 +59,9 @@ func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, 
 	if err := qtx.PatchMessageNavigation(ctx, db.PatchMessageNavigationParams{
 		NavigationRefsJson: encoded, Seq: msg.Seq, SessionID: sessionID, ID: messageID,
 	}); err != nil {
+		return api.Message{}, err
+	}
+	if err := advanceCompactionSource(ctx, qtx, sessionID, before, msg.Seq); err != nil {
 		return api.Message{}, err
 	}
 	observer := messageview.TranscriptMessage(msg)

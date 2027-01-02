@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -63,12 +62,7 @@ func workerSourceTx(ctx context.Context, q *db.Queries, scanID string) (*WorkerS
 }
 
 func parseWorkerSourceJSON(scanID, raw string) (*WorkerSource, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	var source WorkerSource
-	if err := json.Unmarshal([]byte(raw), &source); err != nil {
-		return nil, fmt.Errorf("worker scan %s: %w", scanID, err)
-	}
-	return &source, nil
+	var source *WorkerSource
+	err := decodeStored(scanID, "worker", raw, &source)
+	return source, err
 }

@@ -6,9 +6,10 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -47,13 +48,12 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"git_merge", policycode.GitCommitPathDenied},
 		{"git_stash", policycode.GitCommitPathDenied},
 
-		{"answer_decision", policycode.DecisionChanged},
+		{"command", policycode.DecisionChanged},
 		{"worker_cancel", policycode.WorkerCancelTerminal},
 		{"task", policycode.WorkerTypeUnavailable},
-		{"promote_overlay", policycode.OverlayPromoteNotFound},
+		{"command", policycode.OverlayPromoteNotFound},
 		{"read", policycode.ProjectHasNoRoots},
-		{"workflow_transition", policycode.WorkflowTransitionInactive},
-		{"read", policycode.ReadArgsConflict},
+		{"command", policycode.WorkflowTransitionInactive},
 		{"capture_page", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureActionsBounds},
 		{"page_act", policycode.CaptureTargetInvalid},
@@ -70,7 +70,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", policycode.BrowserEngineUnavailable},
 		{"render_view", policycode.RenderAssetDenied},
 		{"render_view", policycode.RenderMarkupForbidden},
-		{"wait", policycode.WaitProbeSecretUnsupported},
+		{"command", policycode.WaitProbeSecretUnsupported},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
 			gc := oar.NewGuardContext()

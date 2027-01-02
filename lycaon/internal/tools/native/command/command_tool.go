@@ -35,13 +35,11 @@ type CommandTool struct {
 	Programs *ProgramRuntime
 }
 
-// CaptureInvocation reports the retained one-shot capture interactions,
-// terminal_capture and snapshot_capture, which keep their reviewed confined
-// runner. Every other command call is a v1 program.
+// CaptureInvocation reports a terminal_capture, which keeps its reviewed
+// confined runner. Every other command call is a v1 program.
 func CaptureInvocation(args map[string]any) bool {
-	_, terminal := args["terminal_capture"]
-	_, snapshot := args["snapshot_capture"]
-	return terminal || snapshot
+	_, terminal := args[tools.CommandTerminalCapture]
+	return terminal
 }
 
 // Run executes a v1 program through the program entry, or one retained capture.
@@ -63,13 +61,10 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 		t.FailureTracker = NewCommandFailureTracker()
 	}
 	if !CaptureInvocation(args) {
-		if t.Programs == nil {
-			return "", fmt.Errorf("command program runtime is not configured")
+		if _, snapshot := args[tools.CommandSnapshotCapture]; snapshot {
+			return t.runSnapshot(ctx, args, tctx)
 		}
-		if t.Programs.FailureTracker == nil {
-			t.Programs.FailureTracker = t.FailureTracker
-		}
-		return t.Programs.Run(ctx, "command", args, tctx)
+		return t.runProgram(ctx, args, tctx, nil)
 	}
 	res, outcome, err := t.confined().Run(ctx, args, tctx)
 	if err != nil {
@@ -81,7 +76,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	StampBoundaryRefusal(tctx, res)
 	if out := tctx.Effects.Out; out != nil && (outcome.Terminal == nil || !outcome.Terminal.TimedOut) {
-		reviewPathRefusals(ctx, t.Programs, tctx, "command", CanonicalCommandKey(tctx, args), out.Facts.Confine)
+		t.Programs.awaitPathRefusalReview(ctx, tctx, out, "command", CanonicalCommandKey(tctx, args))
 	}
 	StampIndexWatch(tctx, outcome.IndexWatch)
 	commandVerdict, _ := VerdictFor(res)
@@ -95,17 +90,24 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 			TerminalCapture         terminaltool.SnapshotResult `json:"terminal_capture"`
 			ProgramRunningAtCapture bool                        `json:"program_running_at_capture"`
 		}{Result: res, TerminalCapture: capture, ProgramRunningAtCapture: outcome.Terminal.TimedOut}
-	} else if outcome.SnapshotCapture != nil {
-		payload = struct {
-			*hostcmd.Result
-			SnapshotCapture *SnapshotCaptureResult `json:"snapshot_capture"`
-		}{Result: res, SnapshotCapture: outcome.SnapshotCapture}
 	}
 	out, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command encode: %w", err)
 	}
 	return string(out), nil
+}
+
+// runProgram runs the call through the program entry. environment is what the
+// host adds to the program's own.
+func (t *CommandTool) runProgram(ctx context.Context, args map[string]any, tctx tools.ToolContext, environment []string) (string, error) {
+	if t.Programs == nil {
+		return "", fmt.Errorf("command program runtime is not configured")
+	}
+	if t.Programs.FailureTracker == nil {
+		t.Programs.FailureTracker = t.FailureTracker
+	}
+	return t.Programs.run(ctx, "command", args, tctx, environment)
 }
 
 // confined binds this tool's wiring to the shared confined-foreground path.
@@ -238,19 +240,7 @@ func VerdictFor(res *hostcmd.Result) (string, string) {
 	if res == nil {
 		return api.SourceVerdictUnverifiable, "boundary_refused"
 	}
-	if res.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable, "boundary_refused"
-	}
-	switch {
-	case res.TerminationReason == string(bgprocess.TerminationTimedOut):
-		return api.SourceVerdictUnverifiable, "host_deadline"
-	case bgprocess.TerminationReason(res.TerminationReason).IsStopped():
-		return api.SourceVerdictUnverifiable, "host_stopped"
-	}
-	if res.OK {
-		return api.SourceVerdictPassed, ""
-	}
-	return api.SourceVerdictFailed, ""
+	return bgprocess.TerminationReason(res.TerminationReason).Verdict(res.BoundaryRefusal, res.OK)
 }
 
 // StampSourceRun attaches terminal evidence to the invocation receipt.

@@ -33,7 +33,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:MarkTextCopied", Reason: "marks that a stop's reason was copied from saved text; readers of the worker take it on their next request and no event payload carries it"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
-	{Call: "check", Finding: "violation", Key: "internal/session/progressclosure/reconciliation.go:AcknowledgeTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
+	{Call: "check", Finding: "violation", Key: "internal/session/progressclosure/rows.go:Apply", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:setChangeInTx", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_completion.go:MarkOutcomeDeliveredFor", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
@@ -85,8 +85,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueHold", Reason: "stores or clears the session queue hold; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueArranging", Reason: "stores or clears the session queue arranging hold; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:recoverPromptSubmissionsSQL", Reason: "requeues interrupted receipts at boot, before any subscriber; recovered submissions announce as they dispatch"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsSQL", Reason: "completes running receipts whose turns finished before host exit, at boot before any subscriber; the idle transitions after it announce the sessions"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsForSessionSQL", Reason: "completes a panicked session's running receipts whose turns finished; the session's idle transition after it announces the recovery"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverSessionTurnsSQL", Reason: "completes a session's running receipts whose turns finished before the host exit or the panic; the session's idle transition after it announces the recovery"},
 
 	// Turn admission can announce the session start latch. Turn records
 	// support execution and recovery.

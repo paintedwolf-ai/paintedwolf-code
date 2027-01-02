@@ -5,9 +5,7 @@
 {% include "partials/coordinator-write-scope.md" %}
 - Project instruction, skill, prompt, rule, workflow, and settings files are writable under approval; they ask before they change.
 
-{% if profile_has_pack_board %}Read `pack_board` only when stale.
-
-{% endif %}{{ units.orientation }}
+{{ units.orientation }}
 
 {% elif not has_workspace_roots %}
 ## Investigate (no folder)

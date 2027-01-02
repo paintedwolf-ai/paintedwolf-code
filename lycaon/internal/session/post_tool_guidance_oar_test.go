@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -85,48 +84,6 @@ func TestDoomLoopWarnBannerFiresOnOARPath(t *testing.T) {
 		out += outFacts.HostNote
 		if !strings.Contains(out, "DOOM_LOOP_REPEAT_WARN") {
 			t.Fatalf("identical completion #%d carried no warn banner: %q", count, out)
-		}
-	}
-}
-
-func TestDoomLoopWarnForCommandOutputRoutesToProcessWait(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-1"}
-	args := map[string]any{"handle": "cmd-docker-1", "cursor": 15395}
-
-	out, outFacts := mgr.ToolPolicy.AfterTool(
-		toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"wait"})), sess, "command_output", args, `{"running":true,"next_cursor":15395}`,
-		doomLoopWarnAfter(t, mgr), guidance.ToolResultFacts{},
-	)
-	out += outFacts.HostNote
-	for _, want := range []string{
-		"DOOM_LOOP_REPEAT_WARN",
-		"`wait(",
-		"cmd-docker-1",
-		"process_done",
-		"exact `next_cursor`",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("command_output warning missing %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestDoomLoopBlockForCommandOutputRoutesToProcessWait(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	mgr.ToolPolicy.Pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
-	reject, err := mgr.ToolPolicy.FormatDoomLoopReject(
-		toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"wait"})), "sess-1", "command_output",
-		map[string]any{"handle": "cmd-docker-1", "cursor": 15395},
-		loopguard.DoomLoopMaxAttempts, "",
-	)
-	testutil.FailErr(t, "format command_output doom block", err)
-	if reject == nil {
-		t.Fatal("command_output repetition did not render a block")
-	}
-	for _, want := range []string{"DOOM_LOOP_REPEAT", "`wait(", "cmd-docker-1", "process_done"} {
-		if !strings.Contains(reject.Body, want) {
-			t.Fatalf("command_output block missing %q:\n%s", want, reject.Body)
 		}
 	}
 }
@@ -250,30 +207,19 @@ func TestVerifyUnverifiableBannerFiresOnConfineStop(t *testing.T) {
 }
 
 func TestSandboxBoundaryRefusedBannerFiresOnBrokerDenial(t *testing.T) {
-	for _, tc := range []struct {
-		tool   string
-		args   map[string]any
-		output string
-	}{
-		{tool: "command", args: map[string]any{"command": "check-service"}, output: `{"exit_code":1}`},
-		{tool: "command_output", args: map[string]any{"handle": "cmd-check"}, output: `{"running":true,"chunks":[]}`},
-	} {
-		t.Run(tc.tool, func(t *testing.T) {
-			mgr := newPostToolGuidanceManager(t)
-			sess := &api.Session{ID: "sess-bare"}
-			obs := confine.StampRefusal(tc.tool, sess.ID,
-				confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
-				confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
-			).Observation
-			out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, tc.tool, tc.args, tc.output, 1, guidance.ToolResultFacts{Confine: obs})
-			out += facts.HostNote
-			if !strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
-				t.Fatalf("broker denial carried no boundary banner:\n%s", out)
-			}
-			if !facts.HasCode(policycode.SandboxBoundaryRefused) {
-				t.Fatalf("OAR must state the broker refusal code on facts: %#v", facts)
-			}
-		})
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-bare"}
+	obs := confine.StampRefusal("command", sess.ID,
+		confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
+		confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
+	).Observation
+	out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", map[string]any{"command": "check-service"}, `{"exit_code":1}`, 1, guidance.ToolResultFacts{Confine: obs})
+	out += facts.HostNote
+	if !strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
+		t.Fatalf("broker denial carried no boundary banner:\n%s", out)
+	}
+	if !facts.HasCode(policycode.SandboxBoundaryRefused) {
+		t.Fatalf("OAR must state the broker refusal code on facts: %#v", facts)
 	}
 }
 
@@ -295,7 +241,7 @@ func TestPrintedBoundaryDenialDoesNotProduceGuidance(t *testing.T) {
 }
 
 func TestLoopbackHandlerGuidanceRequiresTypedRejection(t *testing.T) {
-	for _, tool := range []string{"wait", "capture_page", "measure_page", "page_open"} {
+	for _, tool := range []string{"capture_page", "measure_page", "page_open"} {
 		t.Run(tool, func(t *testing.T) {
 			mgr := newPostToolGuidanceManager(t)
 			mgr.ToolPolicy.Pipeline.EnableAnchor(oar.AnchorToolRejected)

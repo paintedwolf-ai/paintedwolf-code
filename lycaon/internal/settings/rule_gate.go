@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -36,47 +37,71 @@ func NewRuleApprovalGate(store *ApprovalStore, sources Sources) hitl.ApprovalGat
 	}
 }
 
+// actionPolicy is the settings one action is judged by.
+type actionPolicy struct {
+	config          ApprovalConfig
+	layers          ApprovalRuleLayers
+	promptsDisabled bool
+}
+
+func (g *RuleApprovalGate) policyFor(ctx context.Context, action hitl.ProposedAction) actionPolicy {
+	scope, ref := approvalScopeRef(action)
+	cfg := g.store.EffectiveConfig(ref)
+	return actionPolicy{
+		config: cfg, layers: EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref),
+		promptsDisabled: promptsDisabled(cfg),
+	}
+}
+
 // Evaluate applies enforcement before discretionary approval policy.
 func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	if g.store == nil {
 		return &hitl.ApprovalResult{}, nil
 	}
+	return g.evaluate(ctx, action, g.policyFor(ctx, action)), nil
+}
 
-	scope, ref := approvalScopeRef(action)
-	cfg := g.store.EffectiveConfig(ref)
-	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+func (g *RuleApprovalGate) evaluate(ctx context.Context, action hitl.ProposedAction, policy actionPolicy) *hitl.ApprovalResult {
+	cfg, layers := policy.config, policy.layers
 
 	// The path resolver applies the same predicate, so no card offers what it refuses.
 	if res := controlPlaneDenyResult(ctx, action); res != nil {
-		return res, nil
+		return res
 	}
 
 	// Deny rules remain active when prompts are disabled.
 	if rule, ok := denyRuleForLayers(layers, action); ok {
 		res := deniedByRules(matchingDenyRules(layers, action), rule, commandTextForAction(action))
 		res.DenySubject = coveredFile(rule, action)
-		return res, nil
+		return res
 	}
 
-	if promptsDisabled(cfg) {
-		return g.evaluateUnheldPathRules(action, cfg.Posture), nil
+	if policy.promptsDisabled {
+		return g.evaluateUnheldPathRules(action, cfg.Posture)
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
-	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
+	facts, detections, matchedRules := g.factsForAction(uncovered, cfg, layers)
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
-	res := &hitl.ApprovalResult{DetectionCitation: citation}
+	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
-		return res, nil
+	called := hitl.ActionInvocation{Tool: cmp.Or(action.Invocation.EntryTool, action.Invocation.Tool)}
+	for i, rule := range matchedRules {
+		matches[i].CalledTool = rule.Category == ApprovalCategoryTool && matchedToolName(rule.Pattern, called) != ""
 	}
-	res.Decision = decision
+	if verdict != gate.Ask {
+		return res
+	}
+	asked := &hitl.ApprovalResult{Detections: detections, Decision: decision, MatchedRules: matches, Shown: hitl.ShowAction(uncovered)}
+	if hitl.CurrentActionReviewCovers(action, asked) {
+		return res
+	}
+	res = asked
 	res.FileAccess = g.currentActionFileAccess(uncovered)
-	res.MatchedRules = matches
 	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
 		res.GrantDelta = "This action was not in the approved action set."
 	}
-	return res, nil
+	return res
 }
 
 func promptsDisabled(cfg ApprovalConfig) bool {
@@ -100,7 +125,7 @@ func (g *RuleApprovalGate) evaluateUnheldPathRules(action hitl.ProposedAction, p
 		LeasedExact:               g.actionExactLeaseCovers(g.effectiveConfig(action), action),
 		Recoverable:               true,
 	}, posture)
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, nil, nil) {
+	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, &hitl.ApprovalResult{Decision: decision}) {
 		return res
 	}
 	res.Decision = decision
@@ -123,7 +148,7 @@ func approvalRuleMatches(rules []ApprovalRule, command string) []hitl.ApprovalRu
 	for _, rule := range rules {
 		match := hitl.ApprovalRuleMatch{
 			Category: string(rule.Category), Pattern: rule.Pattern, Effect: string(rule.Effect),
-			UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope),
+			UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope), Folder: rule.Source.Folder,
 		}
 		if rule.Category == ApprovalCategoryCommand && command != "" {
 			match.Command = command
@@ -442,6 +467,9 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		names = append(append(names, operations...), identity.command)
 		bound = append(bound, identity.tool, identity.command)
 	}
+	if invocation.Row != nil {
+		names = append(names, invocation.Row.ReleasedTools...)
+	}
 	names = append(names, invocation.EntryTool)
 	if invocation.Check {
 		names = append(names, checkRuleName)
@@ -452,9 +480,13 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		}
 	}
 	for _, name := range append(bound, invocation.EntryTool) {
-		if name != "" && matchToolClass(pattern, name) {
+		if name != "" && pattern == ToolClassWrite && toolWritesFiles(name, invocation.Args) {
 			return name
 		}
+	}
+	// A row change states its own files.
+	if row := invocation.Row; row != nil && pattern == ToolClassWrite && slices.ContainsFunc(row.Files, func(file hitl.NativePathTarget) bool { return file.Write }) {
+		return invocation.Tool
 	}
 	return ""
 }
@@ -513,16 +545,12 @@ func isCommandRule(rule ApprovalRule) bool {
 	})
 }
 
-// ToolClassWrite is the approval-rule pattern naming every tool that writes a
-// declared path. Membership is the catalog's mutates_path axis.
+// ToolClassWrite is the approval-rule pattern naming every call that writes files.
 const ToolClassWrite = "write"
 
-// matchToolClass resolves catalog-defined tool classes.
-func matchToolClass(pattern, tool string) bool {
-	if pattern == ToolClassWrite {
-		return IsPathMutatingTool(tool)
-	}
-	return false
+// toolWritesFiles reads the call's declared effect from toolcontract.WritesFiles.
+func toolWritesFiles(tool string, args map[string]any) bool {
+	return toolcontract.WritesFiles(tool, args)
 }
 
 // matchGlob supports recursive path patterns.
@@ -533,28 +561,14 @@ func matchGlob(pattern, value string) bool {
 	return pathglob.Match(pattern, value)
 }
 
-// Tools omitted from pathMutatingSet are treated as read-only.
-var pathMutatingSet = tierSet(pathMutatingTools)
-
-// IsPathMutatingTool reports whether a tool writes a path its own arguments
-// declare.
-func IsPathMutatingTool(tool string) bool {
-	_, ok := pathMutatingSet[strings.TrimSpace(tool)]
-	return ok
-}
-
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
 func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
 	if IsCommandToolName(action.Invocation.Tool) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
-	write := IsPathMutatingTool(action.Invocation.Tool)
-	for i, f := range action.Invocation.Files {
-		pathWrite := write
-		if action.Invocation.NativePathTargets != nil && i < len(action.Invocation.NativePathTargets) {
-			pathWrite = action.Invocation.NativePathTargets[i].Write
-		}
+	for _, target := range action.FileTargets() {
+		f, pathWrite := target.Path, target.Write
 		if strings.TrimSpace(f) == "" || !filepath.IsAbs(f) {
 			continue
 		}
@@ -571,7 +585,9 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 			code = policycode.SandboxControlPlaneDenied
 		}
 		if !code.IsZero() {
-			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
+			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path,
+				DenyReadAsks: !pathWrite && code == policycode.SandboxControlPlaneDenied &&
+					confine.ExactReadAsks(path, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot)}
 		}
 	}
 	return nil

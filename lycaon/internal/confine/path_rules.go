@@ -26,6 +26,8 @@ func holdPathRules(rules []pathrule.Rule) ([]heldPathRule, error) {
 
 func (r heldPathRule) layer(access FilesystemAccess) FloorLayer {
 	switch {
+	case r.Project:
+		return FloorProjectRule
 	case !r.Asks:
 		return FloorPathRule
 	case access == AccessWrite:
@@ -48,7 +50,11 @@ func (r FilesystemRules) heldBy(access FilesystemAccess, path string) (FloorVerd
 			continue
 		}
 		if !rule.Asks {
-			return FloorVerdict{Layer: rule.layer(access), PathRule: rule.Named}, true
+			verdict := FloorVerdict{Layer: rule.layer(access), PathRule: rule.Named}
+			if rule.Project {
+				verdict.ProjectRule = &r.pathRules[i].Rule
+			}
+			return verdict, true
 		}
 		if asked == nil {
 			asked = &r.pathRules[i]
@@ -67,8 +73,12 @@ func (r *FilesystemRules) closePathRules() {
 	for _, rule := range r.pathRules {
 		expression := rule.compiled.Expression()
 		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Read), layer: rule.layer(AccessRead)}}
-		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), layer: rule.layer(AccessWrite)}}
-		r.add(fsRule{op: opRead, matches: reads})
+		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), exceptRegex: rule.compiled.OpenExpression(), layer: rule.layer(AccessWrite)}}
+		read := opRead
+		if rule.ShowsAttributes {
+			read = opReadData
+		}
+		r.add(fsRule{op: read, matches: reads})
 		r.add(fsRule{op: opStart, matches: reads})
 		for _, op := range []fsOperation{opWrite, opWriteData, opUnlink} {
 			r.add(fsRule{op: op, matches: writes})

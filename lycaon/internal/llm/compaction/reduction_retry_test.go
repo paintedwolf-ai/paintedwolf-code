@@ -9,6 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 )
 
+// bulkyHandle makes the reference that replaces a row nearly as large as it.
+func bulkyHandle() []string { return []string{"read#" + strings.Repeat("1", 220)} }
+
 type recoveringReductionSummarizer struct{ calls int }
 
 func (s *recoveringReductionSummarizer) Summarize(context.Context, string, string, int) (string, error) {
@@ -25,7 +28,7 @@ func TestSummaryFailureDoesNotPoisonTheInsufficientSavingsMemo(t *testing.T) {
 	c.cfg.SessionMinSavingsTokens = 1
 	info := SessionInfo{ID: "session", Attempts: &attemptFixture{}}
 	rows := []ContextMessage{
-		{ID: "source", Role: "assistant", Content: strings.Repeat("previous ", 60)},
+		{ID: "source", Role: "assistant", Content: strings.Repeat("previous ", 60), EvidenceHandles: bulkyHandle()},
 		{ID: "tail", Role: "assistant", Content: "Continue."},
 	}
 	for attempt := range 3 {

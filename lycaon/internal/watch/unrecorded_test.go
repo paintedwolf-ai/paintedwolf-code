@@ -296,7 +296,7 @@ func (f *uncheckedFolder) read(reader, key string) []RecordedMatch {
 	f.Helper()
 	switch reader {
 	case "wake":
-		batch, _, _, err := prepareAmbientWakeBatch(f.Context(), f.store, f.owner.SessionID, f.store.clock.Now())
+		batch, _, _, err := prepareAmbientWakeBatch(f.Context(), f.store, f.owner.SessionID, f.store.clock.Now(), false)
 		testutil.FailErr(f.T, "prepare a wake", err)
 		testutil.FailErr(f.T, "give the wake back", releaseAmbientWakeBatch(f.Context(), f.store, f.owner.SessionID, batch.DeliveryID))
 		return batch.Matches
@@ -305,7 +305,7 @@ func (f *uncheckedFolder) read(reader, key string) []RecordedMatch {
 		testutil.FailErr(f.T, "collect", err)
 		return batch.Matches
 	}
-	selected, err := f.store.SelectOrPark(f.Context(), SelectRequest{
+	selected, err := SelectOrPark(f.Context(), f.T, f.store, SelectRequest{
 		Owner: f.owner, Handles: []string{f.watch.Handle}, AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: f.owner.SessionID, ProjectID: f.owner.ProjectID, ToolCallID: key},
 	})

@@ -3,9 +3,11 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -16,12 +18,16 @@ import (
 var ErrStageIncomplete = errors.New("pipeline producer did not complete its stream")
 
 // pipelineStages flattens a | tree into its ordered stage statements. A stage
-// carrying its own modifiers or redirects is a stage, not a further pipe.
-func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
+// carrying its own modifiers or redirects is a stage, not a further pipe. A
+// caller may ask for the further pipes as well.
+func pipelineStages(c commandsurface.BinaryCommand, further ...func(commandsurface.Statement)) []commandsurface.Statement {
 	var out []commandsurface.Statement
 	var walk func(commandsurface.Statement)
 	walk = func(s commandsurface.Statement) {
 		if b, ok := s.Command.(commandsurface.BinaryCommand); ok && b.Operator == "|" && !s.Negated && !s.Background && len(s.Redirects) == 0 {
+			for _, visit := range further {
+				visit(s)
+			}
 			walk(b.Left)
 			walk(b.Right)
 			return
@@ -31,6 +37,18 @@ func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
 	walk(c.Left)
 	walk(c.Right)
 	return out
+}
+
+// pipelinePosition returns the source text on both sides of one stage.
+func pipelinePosition(stages []commandsurface.Statement, index int) toolcontract.PipelinePosition {
+	text := func(side []commandsurface.Statement) string {
+		commands := make([]string, len(side))
+		for i, stage := range side {
+			commands[i] = stage.PipelineText
+		}
+		return strings.Join(commands, " | ")
+	}
+	return toolcontract.PipelinePosition{Before: text(stages[:index]), After: text(stages[index+1:])}
 }
 
 type stageResult struct {
@@ -100,6 +118,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		g.wait = activities[i]
 		g.io.wait = g.wait
 		g.parent, g.loops, g.returnable = run.inv, 0, false
+		g.pipelinePosition = pipelinePosition(stages, i).Within(f.pipelinePosition)
 		g.io.streams = f.io.streams
 		g.io.setWriter(2, stderr)
 		if i > 0 {
@@ -163,7 +182,7 @@ func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Stateme
 	if judged > 0 {
 		upstream.judged, upstream.directory = true, f.state.directory
 		upstream.moved, upstream.altered = f.started()
-		upstream.reading = checks.read(ctx)
+		upstream.reading, upstream.work = checks.read(ctx), &judgedWork{parent: f.work}
 		for i := range judged {
 			readings[i] = upstream.reading
 		}
@@ -173,6 +192,9 @@ func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Stateme
 		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
 		stage.check, stage.failureHandled = scopes[i], false
 		stage.judged = stage.judged || i < judged
+		if i < judged {
+			stage.work = upstream.work
+		}
 		if i > 0 {
 			before := upstream
 			before.pipes, before.results, before.scopes, before.ended = pipes[:i], results[:i], scopes[:i], ended[:i]

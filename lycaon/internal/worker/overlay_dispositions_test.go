@@ -25,11 +25,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -374,7 +377,7 @@ type overlayDispositionHarness struct {
 	records   *workerrecords.Store
 	decisions sessiondecisions.Store
 	ops       *workerops.Service
-	reg       *tools.DefaultRegistry
+	rowHost   RowHost
 	coord     workerrecords.Actor
 }
 
@@ -389,18 +392,13 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
+		Coordination:     admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
-	}))
-	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
-		Merge: f.merge, Results: ops,
-	}))
+	rounds := &NextRounds{Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt}
 	mgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
 	coord, err := mgr.CheckpointCoordinator()
@@ -412,7 +410,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		records:           records,
 		decisions:         decisions,
 		ops:               ops,
-		reg:               reg,
+		rowHost:           RowHost{DB: f.sqlDB, Rounds: rounds, Queue: f.svcs.Queue},
 		coord:             workerrecords.Actor{SessionID: f.parent, Role: workerrecords.RoleCoordinator, PrincipalID: f.parent},
 	}
 }
@@ -494,25 +492,29 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	return w.WorkerID, child.ID, overlaySingleResultID(t, h.sqlDB, jobID)
 }
 
-func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
+// decide reads the changes of a result or decides on it by a row.
+func (h *overlayDispositionHarness) decide(t *testing.T, relation recordrelations.Name, callID string, values map[string]any) (string, error) {
 	t.Helper()
-	var roster tools.TurnWorkerRoster
-	if toolName == InstructWorkerTool && h.ops != nil {
-		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
-		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, time.Time{})
-		testutil.FailErr(t, "observe worker roster", err)
-		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
-	}
-	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
+	return decideByRow(t, h.sqlDB, h.merge, h.ops, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
-		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	})
+	}, relation, values)
 }
 
-// Drive results to landed, rejected, and shelved through real coordinator tools
-// (promote_overlay, reject_overlay, shelve_overlay, instruct_worker) and reach every typed refusal:
+func (h *overlayDispositionHarness) instruct(t *testing.T, callID string, args map[string]any) (recordcommits.RowResult, error) {
+	t.Helper()
+	aff, err := h.ops.Reader.SessionAffordances(t.Context(), h.coord)
+	testutil.FailErr(t, "observe worker roster", err)
+	return h.rowHost.Write(t, InstructRow, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}},
+	}, args)
+}
+
+// Drive results to landed, rejected, and shelved through the coordinator's rows
+// and a later round, and reach every typed refusal:
 // OVERLAY_PROMOTE_NOT_PENDING, OVERLAY_PROMOTE_NO_PATHS, OVERLAY_REJECT_WORKER_WORKING,
 // SHELVE_OVERLAY_NO_CHANGES, RESULT_CHANGES_NOT_ADMITTED, and RESULT_HANDLE_UNKNOWN.
 func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
@@ -523,11 +525,11 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 		"c.go": []byte("package p\nconst C = 1\n"),
 	})
 
-	// 1. Landed disposition via promote_overlay (addressed by result handle).
+	// 1. Landed disposition by a row (addressed by result handle).
 	_, _, handleLand := h.createWorkerAndRound(t, "w-land", "implementer", "write", "overlay-land",
 		[]string{"a.go"}, map[string][]byte{"a.go": []byte("package p\nconst A = 2\n")})
-	_, err := h.runTool(t, "promote_overlay", "call-land", map[string]any{"overlay_id": handleLand})
-	testutil.FailErr(t, "promote_overlay landed", err)
+	_, err := h.decide(t, recordrelations.Landings, "call-land", map[string]any{"overlay_id": handleLand})
+	testutil.FailErr(t, "land", err)
 	rawA, err := os.ReadFile(filepath.Join(h.primary, "a.go"))
 	testutil.FailErr(t, "read landed a.go", err)
 	if string(rawA) != "package p\nconst A = 2\n" {
@@ -542,16 +544,16 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 	}
 	// Re-promoting an already-landed result hits RESULT_CHANGES_NOT_ADMITTED (via tool)
 	// and OVERLAY_PROMOTE_NOT_PENDING (via MergeService directly).
-	_, err = h.runTool(t, "promote_overlay", "call-land-dup", map[string]any{"overlay_id": handleLand})
+	_, err = h.decide(t, recordrelations.Landings, "call-land-dup", map[string]any{"overlay_id": handleLand})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PromoteOverlay(ctx, h.parent, "overlay-land", api.PromoteOverlayInput{})
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
-	// 2. Rejected disposition via reject_overlay — primary untouched, child session survives.
+	// 2. Rejected disposition by a row — primary untouched, child session survives.
 	_, childReject, handleReject := h.createWorkerAndRound(t, "w-reject", "implementer", "write", "overlay-reject",
 		[]string{"b.go"}, map[string][]byte{"b.go": []byte("package p\nconst B = 99\n")})
-	_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handleReject, "reason": "not needed"})
-	testutil.FailErr(t, "reject_overlay", err)
+	_, err = h.decide(t, recordrelations.Rejections, "call-reject", map[string]any{"overlay_id": handleReject, "reason": "not needed"})
+	testutil.FailErr(t, "reject", err)
 	rawB, err := os.ReadFile(filepath.Join(h.primary, "b.go"))
 	testutil.FailErr(t, "read rejected b.go", err)
 	if string(rawB) != "package p\nconst B = 1\n" {
@@ -568,14 +570,14 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 		t.Fatalf("rejected change_state = %q, want rejected", rejectState)
 	}
 
-	// 3. Shelved disposition via shelve_overlay; a later round via instruct_worker ends shelved state.
+	// 3. Shelved disposition by a row; a later round via instruct_worker ends shelved state.
 	_, _, handleShelve := h.createWorkerAndRound(t, "w-shelve", "implementer", "write", "overlay-shelve",
 		[]string{"c.go"}, map[string][]byte{"c.go": []byte("package p\nconst C = 3\n")})
-	shelveOut, err := h.runTool(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": handleShelve, "reason": "defer for now"})
-	testutil.FailErr(t, "shelve_overlay", err)
+	shelveOut, err := h.decide(t, recordrelations.Shelvings, "call-shelve", map[string]any{"overlay_id": handleShelve, "reason": "defer for now"})
+	testutil.FailErr(t, "shelve", err)
 	var shelveReceipt map[string]any
 	testutil.FailErr(t, "decode shelve receipt", json.Unmarshal([]byte(shelveOut), &shelveReceipt))
-	if shelveReceipt["status"] != "shelved" || shelveReceipt["accounted"] != true {
+	if shelveReceipt["accounted"] != true {
 		t.Fatalf("shelve receipt = %s", shelveOut)
 	}
 	rawC, err := os.ReadFile(filepath.Join(h.primary, "c.go"))
@@ -590,33 +592,33 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 
 	_, _, handleNoChanges := h.createWorkerAndRound(t, "w-noop", "implementer", "write", "overlay-noop",
 		[]string{"a.go"}, nil)
-	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
+	_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PreviewForSession(ctx, h.parent, "overlay-noop", "summary", nil)
 	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
 	// 5. RESULT_CHANGES_NOT_ADMITTED: read-only worker result cannot be promoted or shelved.
 	_, _, handleReadOnly := h.createWorkerAndRound(t, "w-read", "repo-researcher", "read", "overlay-read", nil, nil)
-	_, err = h.runTool(t, "promote_overlay", "call-promote-ro", map[string]any{"overlay_id": handleReadOnly})
+	_, err = h.decide(t, recordrelations.Landings, "call-promote-ro", map[string]any{"overlay_id": handleReadOnly})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-ro", map[string]any{"overlay_id": handleReadOnly, "reason": "nope"})
+	_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-ro", map[string]any{"overlay_id": handleReadOnly, "reason": "nope"})
 	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 
 	// 6. Starting a later round on the shelved worker ends the shelved state and transitions it to working;
 	// while that later round is active, RejectOverlay on the earlier round hits OVERLAY_REJECT_WORKER_WORKING.
-	instructOut, err := h.runTool(t, InstructWorkerTool, "call-shelve-next", map[string]any{
-		"worker": "w-shelve", "instructions": "continue with revised approach", "agent_type": "implementer",
+	instructed, err := h.instruct(t, "call-shelve-next", map[string]any{
+		"worker_id": "w-shelve", "text": "continue with revised approach", "agent_type": "implementer",
 	})
-	testutil.FailErr(t, "instruct_worker after shelve", err)
-	if !strings.Contains(instructOut, `"outcome":"started"`) {
-		t.Fatalf("instruct after shelve = %s", instructOut)
+	testutil.FailErr(t, "instruct after shelve", err)
+	if instructed.Outcome != workerStarted {
+		t.Fatalf("instruct after shelve = %+v", instructed)
 	}
 	_, err = h.merge.RejectOverlay(ctx, h.parent, "overlay-shelve", "cannot reject while working")
 	overlayRequireRejectCode(t, err, policycode.OverlayRejectWorkerWorking.String())
 
-	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected across all overlay disposition tools.
-	for _, toolName := range []string{"promote_overlay", "reject_overlay", ShelveOverlayTool} {
-		_, err = h.runTool(t, toolName, "call-unknown-"+toolName, map[string]any{
+	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected for every decision.
+	for _, relation := range []recordrelations.Name{recordrelations.Landings, recordrelations.Rejections, recordrelations.Shelvings} {
+		_, err = h.decide(t, relation, "call-unknown-"+string(relation), map[string]any{
 			"overlay_id": "result-does-not-exist", "reason": "stale",
 		})
 		overlayRequireRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
@@ -1109,8 +1111,8 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					settleWithChanges()
 					if tc.shelveBefore {
 						handleBefore := overlaySingleResultID(t, h.sqlDB, jobID)
-						_, err = h.runTool(t, "shelve_overlay", "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
-						testutil.FailErr(t, "shelve_overlay before phase re-entry", err)
+						_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
+						testutil.FailErr(t, "shelve before phase re-entry", err)
 					}
 				}
 
@@ -1153,8 +1155,8 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 
 				handle := overlaySingleResultID(t, h.sqlDB, jobID)
 				if tc.shelveAfter {
-					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
-					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
+					_, err = h.decide(t, recordrelations.Shelvings, "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
+					testutil.FailErr(t, "shelve after phase re-entry", err)
 				}
 				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain, tc.shelveBefore || tc.shelveAfter)
 			})
@@ -1191,21 +1193,21 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 	}
 
 	// Coordinator previews, then lands or rejects through the real tools.
-	_, err = h.runTool(t, "preview_overlay", "call-preview", map[string]any{"overlay_id": handle})
-	testutil.FailErr(t, "preview_overlay on superseded worker", err)
+	_, err = h.decide(t, recordrelations.ResultChanges, "call-preview", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "preview on superseded worker", err)
 
 	switch action {
 	case "promote":
-		_, err = h.runTool(t, "promote_overlay", "call-promote", map[string]any{"overlay_id": handle})
-		testutil.FailErr(t, "promote_overlay on superseded worker", err)
+		_, err = h.decide(t, recordrelations.Landings, "call-promote", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "land on superseded worker", err)
 		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
 		testutil.FailErr(t, "read landed main.go", err)
 		if string(raw) != editedMain {
 			t.Fatalf("primary main.go = %q, want %q", string(raw), editedMain)
 		}
 	case "reject":
-		_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
-		testutil.FailErr(t, "reject_overlay on superseded worker", err)
+		_, err = h.decide(t, recordrelations.Rejections, "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
+		testutil.FailErr(t, "reject on superseded worker", err)
 		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
 		testutil.FailErr(t, "read untouched main.go", err)
 		if string(raw) != origMain {

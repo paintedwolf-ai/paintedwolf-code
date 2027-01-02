@@ -89,11 +89,37 @@ func ProfileReach(
 		Withheld:         relationsWithoutTool(live, frozen),
 		WriteOperations:  writes,
 		CommandScope:     scope,
+		WithoutFolder:    live.WithoutFolder || frozen != nil && frozen.WithoutFolder,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
 		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
 	}
+}
+
+var recordsOnlyEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress)
+
+// forRecordsOnly is p for a session without a folder: a command reads and writes
+// the host's records as p allows, and reaches no file, program or local endpoint.
+// The network effect stays for the tools that fetch; no records command uses it.
+func (p ToolProfile) forRecordsOnly() ToolProfile {
+	if p.CommandScope != recordrelations.CommandScopeRecords {
+		p.CommandScope, p.RootRelations, p.WithoutFolder = recordrelations.CommandScopeRecords, nil, true
+	}
+	loopback, _ := toolcontract.NewCommandTokens(toolcontract.TokenLoopbackProbe)
+	p.CommandEffects = p.CommandEffects.RestrictClasses(recordsOnlyEffects) &^ loopback
+	return p
+}
+
+// ProfilesFor is the one place where a missing folder narrows a session's profiles.
+func ProfilesFor(profiles []ToolProfile, hasFolder bool) []ToolProfile {
+	out := slices.Clone(profiles)
+	if !hasFolder {
+		for i := range out {
+			out[i] = out[i].forRecordsOnly()
+		}
+	}
+	return out
 }
 
 // relationsWithoutTool lists the relations whose required tool the live or the
@@ -124,26 +150,11 @@ func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
 }
 
 // WriteOperations is what the profile may write of the host records: the
-// operations that stand for a tool it grants, and those it names itself. A
-// denied operation is in neither.
+// operations it grants without those it denies.
 func (p ToolProfile) WriteOperations() map[string]bool {
-	return p.writeOperations(recordrelations.All())
-}
-
-func (p ToolProfile) writeOperations(relations []recordrelations.Relation) map[string]bool {
 	out := make(map[string]bool, len(p.RecordWriteOperations))
 	for _, op := range p.RecordWriteOperations {
 		out[op] = true
-	}
-	for _, rel := range relations {
-		if rel.Write == nil {
-			continue
-		}
-		for _, op := range rel.Write.Operations {
-			if slices.ContainsFunc(op.ReleasedTools, p.ToolAllowed) {
-				out[op.ID] = true
-			}
-		}
 	}
 	for _, op := range p.DenyRecordWriteOperations {
 		delete(out, op)
@@ -152,7 +163,7 @@ func (p ToolProfile) writeOperations(relations []recordrelations.Relation) map[s
 }
 
 func profileHasLoopbackProbe(p ToolProfile) bool {
-	return slices.Contains(p.WaitConditions, "http_ready") || slices.Contains(p.WaitConditions, "port_ready")
+	return slices.Contains(p.CommandEffects.Tokens(), toolcontract.TokenLoopbackProbe)
 }
 
 func intersectStrings(a, b []string) []string {
@@ -163,4 +174,14 @@ func intersectStrings(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// CoordinationAllowed checks the two participants independently. An invocation
+// pins its caller, not the worker profile that will be resolved for a new job.
+func (b *Boundary) CoordinationAllowed(ctx context.Context, session, profile string, worker bool) (bool, bool) {
+	if worker {
+		ctx = withToolProfileSnapshot(ctx, toolProfileSnapshot{})
+	}
+	reach, known := b.ProfileRecordsReach(ctx, session, profile, recordrelations.Topology{})
+	return known && reach.AllowedKind(recordrelations.CoordinationKind), known
 }

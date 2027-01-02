@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -160,9 +161,13 @@ func (r *Reader) BeginImplicit(text string) error {
 	return r.BeginImplicitMode(text, "")
 }
 
+func (p Parameters) mismatch(plan *admit.Plan, missing string) error {
+	return classify(Syntax, &ParameterError{Parameters: len(plan.Params), Values: len(p.Named) + len(p.Positional), Missing: missing})
+}
+
 func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 	if len(p.Named)+len(p.Positional) != len(plan.Params) {
-		return nil, nil, fail(Syntax, "parameter count")
+		return nil, nil, p.mismatch(plan, "")
 	}
 	args := make([]any, len(plan.Params))
 	named := map[string]any{}
@@ -179,12 +184,12 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 			var ok bool
 			v, ok = p.Named[name[1:]]
 			if !ok {
-				return nil, nil, fail(Syntax, "missing parameter")
+				return nil, nil, p.mismatch(plan, name)
 			}
 			named[name] = v
 			args[i] = sql.Named(name[1:], v)
 		default:
-			return nil, nil, fail(Syntax, "unsupported parameter")
+			return nil, nil, classify(Syntax, &ParameterError{Parameters: len(plan.Params), Values: len(plan.Params), Missing: cmp.Or(name, "?"), OtherForm: true})
 		}
 		switch x := v.(type) {
 		case nil, int64:
@@ -243,8 +248,16 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if err := r.available(); err != nil {
 		return nil, err
 	}
+	text, toks, err := r.statementText(text)
+	if err != nil {
+		return nil, err
+	}
+	return r.execute(text, toks, params)
+}
+
+func (r *Reader) statementText(text string) (string, []string, error) {
 	if len(text) > sqlconn.MaxSQL {
-		return nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
+		return "", nil, reached(hardening.BoundStatement, sqlconn.MaxSQL)
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -252,15 +265,18 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
-		return nil, fail(Syntax, "invalid SQL")
+		return "", nil, fail(Syntax, "invalid SQL")
 	}
 	switch schema.Fold(toks[0]) {
 	case ".", ";":
-		return nil, fail(Unsupported, "unsupported reader operation")
+		return "", nil, fail(Unsupported, "unsupported reader operation")
 	}
-	dml := isDMLToken(toks[0])
+	return text, toks, nil
+}
+
+func (r *Reader) execute(text string, toks []string, params Parameters) (*Cursor, error) {
 	cur := &Cursor{
-		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: dml,
+		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: isDMLToken(toks[0]),
 		roots: []string{r.s.store.leases["main"].RootID},
 		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan cursorRow), stop: make(chan struct{}), done: make(chan struct{}),
 	}

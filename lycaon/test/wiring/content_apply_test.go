@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,15 +13,26 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func applyReviewedText(ctx context.Context, gate *toolhost.ContentApplyService, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
+	review, err := gate.PrepareReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return "", err
+	}
+	if review == nil {
+		return after, nil
+	}
+	return review.ApproveText(ctx, before, after, tctx)
+}
 
 func TestContentApplyDefaultOffParity(t *testing.T) {
 	h := BuildForTest(t)
@@ -33,7 +45,7 @@ func TestContentApplyDefaultOffParity(t *testing.T) {
 		Mgr:    h.Sessions.Checkpoints,
 		Review: review,
 	}
-	after, err := gate.GateApply(ctx, "write", "a.txt", nil, "hello", tools.ToolContext{
+	after, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "a.txt"}, nil, "hello", tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -66,7 +78,7 @@ func TestContentApplyEmittedWhenPolicyOn(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := gate.GateApply(ctx, "write", "review.txt", nil, "pending bytes", tools.ToolContext{
+		_, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "review.txt"}, nil, "pending bytes", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -74,15 +86,7 @@ func TestContentApplyEmittedWhenPolicyOn(t *testing.T) {
 		})
 		done <- err
 	}()
-	var checkpointID string
-	testutil.WaitFor(t, "the content apply card is pending", func() bool {
-		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, PtrKind(wire.CheckpointKindContentApply))
-		if err == nil && len(pending) == 1 {
-			checkpointID = pending[0].ID
-			return true
-		}
-		return false
-	})
+	checkpointID := WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindContentApply, done).ID
 	if _, err := h.Sessions.Checkpoints.ResolveCheckpoint(ctx, sess.ID, checkpointID, wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyApprove,
 	}); err != nil {
@@ -111,7 +115,7 @@ func TestContentApplyAppliesWhenPathNotReviewed(t *testing.T) {
 		Mgr:    h.Sessions.Checkpoints,
 		Review: mustReviewStore(t, h.ConfigRoot),
 	}
-	after, err := gate.GateApply(ctx, "write", "docs/readme.md", nil, "instant", tools.ToolContext{
+	after, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "docs/readme.md"}, nil, "instant", tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -143,7 +147,7 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 	gate := &toolhost.ContentApplyService{Mgr: h.Sessions.Checkpoints, Review: review}
 	done := make(chan error, 1)
 	go func() {
-		_, err := gate.GateApply(ctx, "write", "x.txt", nil, "nope", tools.ToolContext{
+		_, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "x.txt"}, nil, "nope", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -151,15 +155,7 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 		})
 		done <- err
 	}()
-	var checkpointID string
-	testutil.WaitFor(t, "the content apply card is pending", func() bool {
-		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, PtrKind(wire.CheckpointKindContentApply))
-		if err == nil && len(pending) == 1 {
-			checkpointID = pending[0].ID
-			return true
-		}
-		return false
-	})
+	checkpointID := WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindContentApply, done).ID
 	if _, err := h.Sessions.Checkpoints.ResolveCheckpoint(ctx, sess.ID, checkpointID, wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyReject,
 		Guidance: "shorten the timeout instead",
@@ -179,24 +175,10 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 	}
 }
 
-// Content review must hold every tool on the catalog's mutates_content axis, so
-// the set is read from the manifests rather than listed here, and each must be
-// one the gate classifies as content mutating. Host-produced identities are
-// skipped: content_apply is the checkpoint this gate raises, not a tool passed
-// into it.
-func TestContentApplyHoldsEveryContentMutatingTool(t *testing.T) {
-	cfg, err := nativemanifest.Load()
-	testutil.FailErr(t, "load native tool manifest", err)
-
-	probed := 0
-	for _, tool := range cfg.ContentMutatingTools() {
-		if cfg.HasHostProducedTool(tool) {
-			continue
-		}
-		if !toolcontract.MutatesContent(tool) {
-			t.Fatalf("manifest declares %s as content mutating but the review gate does not classify it so", tool)
-		}
-		probed++
+// A path rule without a tool holds every change that a tool brings to the gate,
+// and leaves a change that keeps the text as it is without a card.
+func TestContentApplyHoldsEveryChangeOfText(t *testing.T) {
+	for _, tool := range []string{toolcontract.ToolWrite, toolcontract.ToolRestoreVersion} {
 		t.Run(tool, func(t *testing.T) {
 			h := BuildForTest(t)
 			ctx := h.OwnerCtx(t, context.Background())
@@ -217,26 +199,37 @@ func TestContentApplyHoldsEveryContentMutatingTool(t *testing.T) {
 				Review: mustReviewStore(t, h.ConfigRoot),
 			}
 
+			before, place := "present\n", projectpaths.Resolved{DisplayPath: "reviewed.txt"}
+			call := tools.ToolContext{
+				Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
+					ActiveRootID: "r1"},
+				Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID},
+			}
+			same := make(chan error, 1)
+			go func() {
+				after, err := applyReviewedText(ctx, gate, tool, place, &before, before, call)
+				if err == nil && after != before {
+					err = fmt.Errorf("unchanged text became %q", after)
+				}
+				same <- err
+			}()
+			testutil.WaitFor(t, "the unchanged text passes the gate", func() bool {
+				pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, nil)
+				testutil.FailErr(t, "list pending cards", err)
+				if len(pending) != 0 {
+					t.Fatalf("unchanged text waits for a card: %+v", pending[0].ContentApply)
+				}
+				return len(same) == 1
+			})
+			testutil.FailErr(t, "pass unchanged text", <-same)
+
 			done := make(chan error, 1)
 			go func() {
-				_, err := gate.GateApply(ctx, tool, "reviewed.txt", nil, "authored bytes", tools.ToolContext{
-					Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
-						ActiveRootID: "r1"},
-					Identity: tools.InvocationIdentity{SessionID: sess.ID,
-						ProjectID: testdbseed.DefaultProjectID},
-				})
+				_, err := applyReviewedText(ctx, gate, tool, place, &before, "changed\n", call)
 				done <- err
 			}()
 
-			var checkpointID string
-			testutil.WaitFor(t, "the content apply card is pending", func() bool {
-				pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, PtrKind(wire.CheckpointKindContentApply))
-				if err == nil && len(pending) == 1 {
-					checkpointID = pending[0].ID
-					return true
-				}
-				return false
-			})
+			checkpointID := WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindContentApply, done).ID
 			if _, err := h.Sessions.Checkpoints.ResolveCheckpoint(ctx, sess.ID, checkpointID,
 				wire.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
 					Decision: wire.ContentApplyApprove,
@@ -247,60 +240,6 @@ func TestContentApplyHoldsEveryContentMutatingTool(t *testing.T) {
 				testutil.FailErr(t, "gate should complete after approval", err)
 			}
 		})
-	}
-	if probed == 0 {
-		t.Fatal("no content-mutating tool was probed")
-	}
-}
-
-// A tool that authors nothing would raise a card with an empty diff.
-func TestContentApplyPassesThroughNonAuthoringTools(t *testing.T) {
-	h := BuildForTest(t)
-	ctx := context.Background()
-	projectDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(projectDir, settingsoverlay.DirName()), 0o755); err != nil {
-		testutil.FailErr(t, "create project overlay directory", err)
-	}
-	reviewBody := "review_paths:\n  - path: '**'\n"
-	if err := os.WriteFile(filepath.Join(projectDir, settingsoverlay.DirName(), "review.yaml"),
-		[]byte(reviewBody), 0o600); err != nil {
-		testutil.FailErr(t, "write project review.yaml", err)
-	}
-	sess, err := h.CreateHarnessSession(t,
-		wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
-	testutil.FailErr(t, "create test session", err)
-	gate := &toolhost.ContentApplyService{Mgr: h.Sessions.Checkpoints, Review: mustReviewStore(t, h.ConfigRoot)}
-
-	cfg, err := nativemanifest.Load()
-	testutil.FailErr(t, "load native tool manifest", err)
-	authoring := map[string]bool{}
-	for _, tool := range cfg.ContentMutatingTools() {
-		authoring[tool] = true
-	}
-	probed := 0
-	for _, tool := range cfg.PathMutatingTools() {
-		if authoring[tool] {
-			continue
-		}
-		probed++
-		after, err := gate.GateApply(ctx, tool, "reviewed.txt", nil, "bytes", tools.ToolContext{
-			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
-				ActiveRootID: "r1"},
-			Identity: tools.InvocationIdentity{SessionID: sess.ID,
-				ProjectID: testdbseed.DefaultProjectID},
-		})
-		testutil.FailErr(t, "gate "+tool, err)
-		if after != "bytes" {
-			t.Fatalf("%s = %q want passthrough", tool, after)
-		}
-		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, nil)
-		testutil.FailErr(t, "list pending checkpoints", err)
-		if len(pending) != 0 {
-			t.Fatalf("%s raised %d checkpoints: %+v", tool, len(pending), pending)
-		}
-	}
-	if probed == 0 {
-		t.Fatal("no path-mutating, non-authoring tool was probed")
 	}
 }
 

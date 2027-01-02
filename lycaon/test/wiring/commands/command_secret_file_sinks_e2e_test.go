@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,6 +29,10 @@ type secretSinkRun struct {
 	session string
 	dir     string
 	script  *wiring.CitableScriptLLM
+	// decline answers every card about a secret with no.
+	decline bool
+	// page is what the recording server answers; empty means "ok".
+	page string
 }
 
 func newSecretSinkRun(t *testing.T, opts ...wiring.Option) (*secretSinkRun, *wire.Session) {
@@ -153,6 +158,46 @@ func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	}
 }
 
+// An edit keeps what was approved for its file when the new text names a secret,
+// so the file outside the project is written and asked about once.
+func TestCommandFileSinkKeepsTheApprovalOfItsFile(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	reference := run.generatedReference(t, sess, secretcap.ScopeChat)
+	target := filepath.Join(outsideCommandFolder(t), "config.env")
+	testutil.FailErr(t, "seed the file", os.WriteFile(target, []byte("TOKEN=old\n"), 0o644))
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' " + target}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
+		done <- err
+	}()
+	var cards []string
+	testutil.WaitFor(t, "the edit settles", func() bool {
+		select {
+		case err := <-done:
+			testutil.FailErr(t, "prompt", err)
+			return true
+		default:
+		}
+		pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, nil)
+		if err != nil {
+			return false
+		}
+		for _, card := range pending {
+			if !slices.Contains(cards, card.ID) {
+				cards = append(cards, card.ID)
+				_, err := run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(run.h.OwnerCtx(t, t.Context()), run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
+				testutil.FailErr(t, "allow the edit", err)
+			}
+		}
+		return false
+	})
+	if got := run.file(t, target); got != "TOKEN="+sinkSentinel+"\n" || len(cards) != 1 {
+		run.logResults(t)
+		t.Fatalf("after %d cards the file has %d bytes: %+v", len(cards), len(got), run.outcomes(t))
+	}
+}
+
 // A value a person holds leaves only while their chat is unlocked, so a host that
 // cannot verify presence stops at the file screen with the file untouched.
 func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {
@@ -251,12 +296,13 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 	}
 }
 
-// A builtin's argv, a path operand and a document body are not declared sinks:
-// each form refuses before anything is written.
-func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
+// Every form that writes a file meets the same screen: without presence, a value
+// that a person holds is not written. A search of the text and a path stop earlier.
+func TestCommandWritesNoHeldValueWithoutPresence(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	reference := run.suppliedReference(t, sess)
 	existing := run.seed(t, "existing.env", "keep\n")
+	const screened, searched, outside = "OUTBOUND_SECRET_SCREEN_FAILED", "SECRET_VALUE_OPAQUE", "SECRET_REFERENCE_OUTSIDE_SINK"
 	commands := []string{
 		"{ printf 'TOKEN=" + reference + "\\n'; } > redirect.env",
 		"printf 'TOKEN=" + reference + "\\n' | tee piped.env",
@@ -264,6 +310,7 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		"sed s/x/y/ > herestring.env <<< 'TOKEN=" + reference + "'",
 		"sed -i s/keep/changed/ '" + reference + "'",
 	}
+	stops := []string{screened, screened, screened, searched, outside}
 	for _, command := range commands {
 		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: command})
 	}
@@ -274,8 +321,8 @@ func TestCommandSecretReferenceOutsideDeclaredSinksIsRefused(t *testing.T) {
 		t.Fatalf("outcomes = %d, want %d", len(outcomes), len(commands))
 	}
 	for i, outcome := range outcomes {
-		if outcome.stopCode != "SECRET_REFERENCE_OUTSIDE_SINK" {
-			t.Errorf("%q = %+v", commands[i], outcome)
+		if outcome.stopCode != stops[i] {
+			t.Errorf("%q = %+v, want %s", commands[i], outcome, stops[i])
 		}
 	}
 	for _, name := range []string{"redirect.env", "piped.env", "heredoc.env", "herestring.env"} {

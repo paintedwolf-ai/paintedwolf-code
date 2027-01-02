@@ -17,10 +17,8 @@ import (
 // Pending effects wait for the original result when the program ends first, and for the next
 // stored message when they could not be stored.
 type pendingProgramEffects struct {
-	mu sync.Mutex
-	// applying lets one change of a stored result end before the next reads it.
-	applying sync.Mutex
-	held     map[string]map[string]heldProgramEffects
+	mu   sync.Mutex
+	held map[string]map[string]heldProgramEffects
 }
 
 type heldProgramEffects struct {
@@ -29,10 +27,10 @@ type heldProgramEffects struct {
 	failed bool
 }
 
-// AppendProgramEffects adds a detached program's later file changes to the
+// AppendProgramEffects adds a detached program's later effects to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (!late.FilesChanged && len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || late.Empty() {
 		return
 	}
 	m.storeProgramEffects(ctx, sessionID, toolCallID, late)
@@ -112,24 +110,31 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 }
 
 func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID string, late tools.ProgramEffects) error {
-	m.programEffects.applying.Lock()
-	defer m.programEffects.applying.Unlock()
-	message, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return err
-	}
+	return m.change(ctx, sessionID, messageID, func(msg *api.Message) (bool, error) {
+		return addProgramEffects(msg, late), nil
+	}, nil)
+}
+
+func addProgramEffects(message *api.Message, late tools.ProgramEffects) bool {
 	if message.ToolResult == nil {
-		return nil
+		return false
 	}
 	result := *message.ToolResult
 	if late.FilesChanged {
 		result.FilesChanged = new(true)
 	}
+	for _, relation := range late.RecordsChanged {
+		if !slices.Contains(result.RecordsChanged, relation) {
+			result.RecordsChanged = append(slices.Clone(result.RecordsChanged), relation)
+		}
+	}
+	result.WorkerStarts = api.AddWorkerStarts(result.WorkerStarts, late.WorkerStarts...)
+	result.Notes = append(slices.Clone(result.Notes), late.Notes...)
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(
 		result.FileEdits, result.FileEditsOmitted,
-		&late.OmittedEdits, late.Omitted,
+		&late.OmittedEdits.Files, late.OmittedEdits.Count,
 	)
 	for _, edit := range late.FileEdits {
 		result.FileEdits, result.FileEditsOmitted = omitted.Record(result.FileEdits, result.FileEditsOmitted, edit)
@@ -143,6 +148,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		})
 		result.CardFacts = append(result.CardFacts, *late.Observation)
 	}
+	if late.WorkerReport != nil {
+		result.WorkerReport = late.WorkerReport
+	}
 	message.ToolResult = &result
 	if late.SourceContext != nil {
 		merged := sourceref.Merge(message.SourceContext, late.SourceContext)
@@ -151,5 +159,5 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		}
 		message.SourceContext = merged
 	}
-	return m.Update(ctx, sessionID, messageID, message)
+	return true
 }

@@ -21,13 +21,12 @@ import (
 
 // Reasons a pull has nothing it may take.
 const (
-	PullDetachedHead       = "pull_detached_head"
-	PullWithoutUpstream    = "pull_without_upstream"
-	PullUpstreamMissing    = "pull_upstream_missing"
-	PullRemoteWithoutRef   = "pull_remote_without_branch"
-	PullSeveralBranches    = "pull_several_branches"
-	PullBranchesDiverged   = "pull_branches_diverged"
-	pullFetchHeadMalformed = "pull_fetch_head_malformed"
+	PullDetachedHead     = "pull_detached_head"
+	PullWithoutUpstream  = "pull_without_upstream"
+	PullUpstreamMissing  = "pull_upstream_missing"
+	PullRemoteWithoutRef = "pull_remote_without_branch"
+	PullSeveralBranches  = "pull_several_branches"
+	PullBranchesDiverged = "pull_branches_diverged"
 )
 
 // PullRefusal is a pull that took nothing although its fetch succeeded.
@@ -164,7 +163,7 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 	for line := range strings.Lines(string(raw)) {
 		fields := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", 3)
 		if len(fields) != 3 || !validObjectID(fields[0]) {
-			return PullSource{}, operationRefusal(pullFetchHeadMalformed)
+			return PullSource{}, operationRefusal(RefusedFetchHeadMalformed)
 		}
 		if fields[1] == "" {
 			marked = append(marked, PullSource{Commit: fields[0], Label: fields[2]})

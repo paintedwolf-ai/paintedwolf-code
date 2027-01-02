@@ -18,6 +18,8 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
 
+A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. The checkpoints of a session, the folder of a worker and the results of a scan are removed only when `released_files` names them. Triggers write that row in the transaction that deletes or releases the record, cascades included, and the clean-up drops it once the files are gone.
+
 ## Driver and connection policy
 
 The repository uses one SQLite driver and one handle to the main store, so its pragmas do not vary by package. No package opens its own connection to that store: a second opener would bypass transaction composition, schema checks and maintenance coordination.
@@ -113,7 +115,7 @@ Workers follow the same rule. A small job head schedules, every claim is a fence
 
 Commands follow it too. A command's start commits before its handle is shown, and its one terminal record commits after its final output is in and before anyone is told that it ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
 
-Prompt compaction stores a view over canonical messages and never rewrites them; an edit or rewind of covered history invalidates the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
+Prompt compaction stores a view over canonical messages and never rewrites them; an edit of covered history outdates the pages that read it, and a rewind or redaction removes the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
 
 ## Lifetime, deletion and maintenance
 

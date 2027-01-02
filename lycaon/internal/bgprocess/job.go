@@ -56,6 +56,22 @@ func (r TerminationReason) IsStopped() bool {
 	}
 }
 
+// Verdict returns what an ended command proves, with the reason when it proves
+// nothing. Neither a stop nor a time limit is a failure of what was checked.
+func (r TerminationReason) Verdict(boundaryRefusal string, succeeded bool) (verdict, reason string) {
+	switch {
+	case boundaryRefusal != "":
+		return api.SourceVerdictUnverifiable, "boundary_refused"
+	case r == TerminationTimedOut:
+		return api.SourceVerdictUnverifiable, "host_deadline"
+	case r.IsStopped():
+		return api.SourceVerdictUnverifiable, "host_stopped"
+	case succeeded:
+		return api.SourceVerdictPassed, ""
+	}
+	return api.SourceVerdictFailed, ""
+}
+
 // DeliversToSession reports whether a terminal command should publish session-scoped completion state.
 func (r TerminationReason) DeliversToSession() bool {
 	switch r {
@@ -169,14 +185,13 @@ type PipelineSpec struct {
 
 // JobSnapshot is the bounded command ledger exposed to coordinator assembly.
 type JobSnapshot struct {
-	Handle      string
-	Attempt     int
-	WatchHandle string
-	Mode        JobMode
-	OriginTool  string
-	StartedAt   time.Time
-	Timeout     time.Duration
-	Stages      []hostcmd.StageResult
+	Handle     string
+	Attempt    int
+	Mode       JobMode
+	OriginTool string
+	StartedAt  time.Time
+	Timeout    time.Duration
+	Stages     []hostcmd.StageResult
 	// Exited marks a job that ended on its own.
 	Exited   bool
 	ExitCode int

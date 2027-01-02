@@ -35,7 +35,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 
 from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from bootstrap_policy import open_request  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
     create_isolated_session,
@@ -46,7 +46,7 @@ from progress import save  # noqa: E402
 from vocab_catalog import require_declared_members  # noqa: E402
 from wait_watch.barriers import TimerGuard  # noqa: E402
 from wait_watch.checker import DesktopObservers, SCHEMA_VERSION  # noqa: E402
-from wait_watch.driver import WaitWatchDriver, _git_head, _host_identity  # noqa: E402
+from wait_watch.driver import WaitWatchDriver, _git_head, _host_identity, choose_watch_model  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
     DenObserver,
@@ -97,7 +97,7 @@ class RestartableSidecar:
         )
         try:
             self.process = subprocess.Popen(
-                [str(self.engine_bin), "serve", "--db", str(self.directory / "store.db")],
+                [str(self.engine_bin), "serve", "--db", str(ledger_path(self.directory))],
                 cwd=REPO_ROOT,
                 env=env,
                 stdout=self.log,
@@ -129,7 +129,7 @@ class RestartableSidecar:
 
     def restart(self, *, timeout_s: float = 60.0) -> None:
         proc = self.stop()
-        db_path = self.directory / "store.db"
+        db_path = ledger_path(self.directory)
         if proc is not None and db_path.is_file():
             checkpoint_closed_store(db_path, proc)
         self.restart_count += 1
@@ -204,7 +204,7 @@ class RestartableSidecar:
     def dump_diagnostics(self, session_id: str | None = None, sse_path: pathlib.Path | None = None) -> dict[str, Any]:
         diag: dict[str, Any] = {"session_id": session_id or "", "restart_count": self.restart_count}
         try:
-            diag["storage"] = StorageObserver(self.directory / "store.db").snapshot(session_id)
+            diag["storage"] = StorageObserver(ledger_path(self.directory)).snapshot(session_id)
         except Exception as exc:
             diag["storage_error"] = str(exc)
         if sse_path is not None and sse_path.is_file():
@@ -299,6 +299,7 @@ def run_c23_draft_sidecar_restart(
 
     try:
         app.ready(timeout_s=timeout_s)
+        choose_watch_model(app)
         sse_path = raw_dir / "events.jsonl"
         sse = SSECollector(app.url, app.token, sse_path)
         sse.start()
@@ -317,27 +318,21 @@ def run_c23_draft_sidecar_restart(
         )
 
         # 1. Agent proposes Draft A (to dismiss) and Draft B (to Keep after restart).
-        _, _, draft_a = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["09:00"]}, "time_zone": "UTC"}],
-                "repeat": True,
-                "standing": {"name": "WW07 Draft A Dismiss", "prompt": "Check morning build."},
-            }
+        draft_a = driver.propose_standing_watch(
+            "WW07 Draft A Dismiss", "Check morning build.",
+            [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["09:00"]}, "time_zone": "UTC"}],
         )
         handle_a = str(draft_a.get("handle") or "")
         if not handle_a or not draft_a.get("standing_draft"):
-            raise RuntimeError(f"Draft A did not return standing_draft=true: {draft_a}")
+            raise RuntimeError(f"Draft A is not listed as a proposal: {draft_a}")
 
-        _, _, draft_b = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["11:00"]}, "time_zone": "UTC"}],
-                "repeat": True,
-                "standing": {"name": "WW07 Draft B Keep", "prompt": "Check midday status."},
-            }
+        draft_b = driver.propose_standing_watch(
+            "WW07 Draft B Keep", "Check midday status.",
+            [{"kind": "timer", "calendar": {"days": ["weekdays"], "times": ["11:00"]}, "time_zone": "UTC"}],
         )
         handle_b = str(draft_b.get("handle") or "")
         if not handle_b or not draft_b.get("standing_draft"):
-            raise RuntimeError(f"Draft B did not return standing_draft=true: {draft_b}")
+            raise RuntimeError(f"Draft B is not listed as a proposal: {draft_b}")
 
         # 2. Person dismisses Draft A before restart.
         dismiss_resp = app.request(f"/v1/sessions/{session_id}/watches/{handle_a}/cancel", method="POST")
@@ -376,7 +371,7 @@ def run_c23_draft_sidecar_restart(
         checks["keep_after_restart_owner"] = owner_id
 
         # 6. Verify SQLite directly.
-        db_rows = _query_standing_rows(app_dir / "store.db", watch_id)
+        db_rows = _query_standing_rows(ledger_path(app_dir), watch_id)
         checks["sqlite_owner_matches"] = (
             len(db_rows["watch_registrations"]) == 1
             and db_rows["watch_registrations"][0].get("owner_kind") == "person"
@@ -393,7 +388,7 @@ def run_c23_draft_sidecar_restart(
                 "sqlite_owner_matches",
             )
         )
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(session_id)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(session_id)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -405,7 +400,7 @@ def run_c23_draft_sidecar_restart(
             rendered_obs=rendered_obs,
         )
     except Exception as exc:
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(session_id or None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(session_id or None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -438,6 +433,7 @@ def run_c24_calendar_sidecar_restart(
 
     try:
         app.ready(timeout_s=timeout_s)
+        choose_watch_model(app)
         project_id = _attach_project(app, project_dir)
 
         created = app.request(
@@ -488,7 +484,7 @@ def run_c24_calendar_sidecar_restart(
             and next_run_after == next_run_before
             and summary_after == summary_before
         )
-        db_rows = _query_standing_rows(app_dir / "store.db", watch_id)
+        db_rows = _query_standing_rows(ledger_path(app_dir), watch_id)
         checks["sqlite_calendar_persisted"] = (
             len(db_rows["standing_watch_settings"]) == 1
             and db_rows["standing_watch_settings"][0].get("time_zone") == "America/New_York"
@@ -498,7 +494,7 @@ def run_c24_calendar_sidecar_restart(
             bool(checks[k])
             for k in ("created_calendar_watch", "calendar_survived_restart", "sqlite_calendar_persisted")
         )
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -510,7 +506,7 @@ def run_c24_calendar_sidecar_restart(
             rendered_obs=rendered_obs,
         )
     except Exception as exc:
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -547,6 +543,7 @@ def run_c25_sidecar_dispatch_restart(
 
     try:
         app.ready(timeout_s=timeout_s)
+        choose_watch_model(app)
         sse_path = raw_dir / "events.jsonl"
         sse = SSECollector(app.url, app.token, sse_path)
         sse.start()
@@ -565,12 +562,9 @@ def run_c25_sidecar_dispatch_restart(
         )
 
         # 1. Agent proposes standing draft; person Keeps it.
-        _, _, draft = driver.call_watch(
-            {
-                "conditions": [{"kind": "timer", "delay_ms": 30 * 60 * 1000}],
-                "repeat": True,
-                "standing": {"name": "WW07 Dispatch Watch", "prompt": "Report repo health."},
-            }
+        draft = driver.propose_standing_watch(
+            "WW07 Dispatch Watch", "Report repo health.",
+            [{"kind": "timer", "every_minutes": 30}],
         )
         handle = str(draft.get("handle") or "")
         keep_resp = app.request(
@@ -602,7 +596,7 @@ def run_c25_sidecar_dispatch_restart(
         checks["single_run_after_restart"] = len(runs) == 1 and runs[0].get("run_id") == run_id
         checks["single_run_chat_preserved"] = len(runs) == 1 and runs[0].get("session_id") == run_session_id
 
-        db_rows = _query_standing_rows(app_dir / "store.db", watch_id)
+        db_rows = _query_standing_rows(ledger_path(app_dir), watch_id)
         checks["sqlite_single_run_row"] = len(db_rows["watch_runs"]) == 1
 
         passed = all(
@@ -615,7 +609,7 @@ def run_c25_sidecar_dispatch_restart(
                 "sqlite_single_run_row",
             )
         )
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(session_id)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(session_id)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -627,7 +621,7 @@ def run_c25_sidecar_dispatch_restart(
             rendered_obs=rendered_obs,
         )
     except Exception as exc:
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(session_id or None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(session_id or None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -660,6 +654,7 @@ def run_c26_lifecycle_budget_sidecar_restart(
 
     try:
         app.ready(timeout_s=timeout_s)
+        choose_watch_model(app)
         project_id = _attach_project(app, project_dir)
 
         created = app.request(
@@ -727,7 +722,7 @@ def run_c26_lifecycle_budget_sidecar_restart(
                 "resume_no_catchup",
             )
         )
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",
@@ -739,7 +734,7 @@ def run_c26_lifecycle_budget_sidecar_restart(
             rendered_obs=rendered_obs,
         )
     except Exception as exc:
-        storage_snap = StorageObserver(app_dir / "store.db").snapshot(None)
+        storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(None)
         return _build_slot_bundle(
             slot_id=slot_id,
             run_id=f"ww07-{slot_id}-{uuid.uuid4().hex[:8]}",

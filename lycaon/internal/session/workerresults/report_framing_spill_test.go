@@ -155,12 +155,12 @@ func TestReportThatCannotBeKeptIsShownWholeWithANotice(t *testing.T) {
 		testutil.FailErr(t, "project report", workerresults.NewCards(store, store, nil, nil).ProjectOccurrence(
 			t.Context(), "parent-1", "job-1", "", ws, workerresults.WithReportBudget(maxChars, blocked)))
 		parts := store.messages[len(store.messages)-1].ContentParts
-		if len(parts) != 2 || !strings.Contains(parts[1].Content, "END_MARKER") {
+		if !strings.Contains(parts[len(parts)-1].Content, "END_MARKER") {
 			t.Fatalf("the report is not whole: %+v", parts)
 		}
 		return parts
 	}
-	if within, over := project(10_000), project(600); len(over[0].Content) <= len(within[0].Content) {
-		t.Fatalf("the host part says nothing of a report that was not kept: %s", over[0].Content)
+	if within, over := project(10_000), project(600); len(over) != len(within)+1 || over[1].Origin != api.MessageOriginHost || strings.TrimSpace(over[1].Content) == "" {
+		t.Fatalf("the host says nothing of a report that was not kept: %+v", over)
 	}
 }

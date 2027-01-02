@@ -55,8 +55,32 @@ func (c *Closed) Below(folder string) bool {
 	})
 }
 
-// Open returns c after the person's approval of access to path.
+// AsksWhole reports that a rule asks about the folder as a whole, because it
+// covers the folder or whatever is put in it, and that nobody has opened it.
+func (c *Closed) AsksWhole(folder string) bool {
+	if c == nil || folder == "" {
+		return false
+	}
+	places := PlacesOf(folder)
+	return slices.ContainsFunc(c.rules, func(rule closedRule) bool {
+		return rule.Asks && slices.ContainsFunc(places, func(place string) bool {
+			return rule.compiled.coversFolder(place) && !rule.compiled.OpenedBelow(place, Write)
+		})
+	})
+}
+
+// Open returns c after the person's approval of access to path, with everything
+// below it.
 func (c *Closed) Open(path string, access Access) *Closed {
+	return c.opened(path, access, Rule.Open)
+}
+
+// OpenEntry is Open for the path alone.
+func (c *Closed) OpenEntry(path string, access Access) *Closed {
+	return c.opened(path, access, Rule.OpenEntry)
+}
+
+func (c *Closed) opened(path string, access Access, open func(Rule, string, Access) Rule) *Closed {
 	if c == nil {
 		return nil
 	}
@@ -65,7 +89,7 @@ func (c *Closed) Open(path string, access Access) *Closed {
 	for i, rule := range c.rules {
 		rules[i] = rule.Rule
 		for _, place := range places {
-			rules[i] = rules[i].Open(place, access)
+			rules[i] = open(rules[i], place, access)
 		}
 	}
 	return Close(rules)

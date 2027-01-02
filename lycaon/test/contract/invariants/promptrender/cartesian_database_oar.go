@@ -94,7 +94,12 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 			}
 			if variant.kind == shell.RecordsNotAvailable && variant.refusal == nil {
-				_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
+				var unavailable error
+				if variant.withoutReader {
+					_, _, unavailable = new(recordrelations.Readers).ReadRows(ctx, recordrelations.Name(variant.relation), recordrelations.Request{})
+				} else if _, denied := workerWithoutSandbox.CanReadObject(variant.relation, false); denied != nil {
+					unavailable = denied
+				}
 				if unavailable == nil {
 					return fmt.Errorf("%s: the worker may read this relation", variant.relation)
 				}
@@ -124,6 +129,10 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			rejection.Data["database_relation"] = "hidden_table"
 			rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 			rejection.Data["database_roots_more"] = 11
+			if variant.modeDenied {
+				rejection.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+				rejection.Data[commandsurface.RejectModeDenied] = true
+			}
 			discoverable := !committed || variant.kind.IsRecoverySafe()
 			canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
 			if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired || variant.refusal != nil) {
@@ -154,19 +163,6 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 					want++
 				}
 			}
-			var follow []string
-			if discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "query") {
-				follow = variant.tools
-			}
-			for _, tool := range follow {
-				calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
-				for _, call := range calls {
-					if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
-						return fmt.Errorf("%s: the refusal does not lead to %s: %+v", label, call.Tool, obs)
-					}
-				}
-				want += len(calls)
-			}
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 				return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 			}
@@ -191,13 +187,13 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 					return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
 				}
 			}
-			if want == 2 && len(variant.tools) == 0 {
+			if want == 2 {
 				load := obs.NextCalls[0]
 				if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
 					return fmt.Errorf("%s: wrong managed loader %+v", label, load)
 				}
 			}
-			if want > 0 && len(variant.tools) == 0 {
+			if want > 0 {
 				call := obs.NextCalls[want-1]
 				if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.database(), variant.command) {
 					return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
@@ -408,15 +404,18 @@ type databaseStopCase struct {
 	relation, command string
 	revoked, partial  bool
 	saved, lostRows   bool
+	// withoutReader has the read fail because nothing answers for the relation.
+	withoutReader bool
 	// required is the value a record read lacked.
 	required string
 	// coded is what a record relation refused the read with.
 	coded   recordrelations.CodedError
 	refusal error
+	// modeDenied has the call keep the Ask mode that it started in.
+	modeDenied bool
 	// progress is how far a read came, or the limit that ended it. No recovery
 	// follows from it.
 	progress error
-	tools    []string
 	// fallback simulates a recovery projection that fell back to another root
 	// (Discovery set, Relation cleared).
 	fallback bool
@@ -451,6 +450,7 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		{kind: shell.RecordsNotAvailable, relation: "processes", command: ".tables"},
 		{kind: shell.RecordsNotAvailable, relation: "workflows", command: ".tables"},
 		{kind: shell.RecordsNotAvailable, relation: "review_subjects", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "endpoint_readiness", command: ".tables", withoutReader: true},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},
@@ -481,6 +481,7 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		databaseStopCase{kind: shell.BudgetExceeded, progress: &recordrelations.WorkLimitError{Relation: recordrelations.SourceChanges, NarrowBy: []string{"path", "version"}, Err: limit}},
 		databaseStopCase{kind: shell.Filling, progress: &relation.Filling{Read: 1, Total: 3}},
 	)
+	cases = append(cases, sqlFaultStates()...)
 	records, err := recordsStops()
 	if err != nil {
 		return nil, err
@@ -489,10 +490,49 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 	return slices.Concat(cases, records, refused), err
 }
 
+// sqlFaultStates are the states of a statement that SQLite does not compile. A
+// statement with a secret has no place, and only one that ends early or has an
+// error of use has an open bracket or a name.
+func sqlFaultStates() []databaseStopCase {
+	at, bracket := shell.Place{Line: 3, Column: 14}, &shell.Place{Line: 2, Column: 5}
+	var out []databaseStopCase
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLEnded}, {Kind: shell.SQLEnded, At: at, Before: "VALUES (1"},
+		{Kind: shell.SQLEnded, At: at, Before: "VALUES (1", Bracket: bracket},
+		{Kind: shell.SQLQuoteOpen}, {Kind: shell.SQLQuoteOpen, At: at, Text: "'it", Before: "VALUES ("},
+		{Kind: shell.SQLUnexpected}, {Kind: shell.SQLUnexpected, At: at, Text: "FORM"}, {Kind: shell.SQLUnexpected, At: at, Text: "FORM", Before: "SELECT a b"},
+	} {
+		out = append(out, databaseStopCase{kind: shell.Syntax, progress: fault})
+	}
+	for _, wrong := range []*shell.ParameterError{
+		{Parameters: 2, Values: 1}, {Parameters: 1, Values: 1, Missing: ":name"},
+		{Parameters: 1, Values: 1, Missing: "?", OtherForm: true}, {Missing: "?1", Unsupported: true},
+	} {
+		out = append(out, databaseStopCase{kind: shell.Syntax, progress: wrong})
+	}
+	for _, kind := range []shell.SQLFaultKind{shell.SQLNameUnresolved, shell.SQLFunctionRefused, shell.SQLPartRefused} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind}},
+			databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: kind, At: at, Text: "titel", Before: "SELECT"}})
+	}
+	columns := []string{"landings.landing_id", "landings.outcome"}
+	for _, fault := range []*shell.SQLFaultError{
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns},
+		{Kind: shell.SQLNameUnresolved, At: at, Text: "landed_at", Columns: columns, ColumnsMore: 3},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}},
+		{Kind: shell.SQLColumnMissing, Table: "plan", Column: "titel", Columns: []string{"plan.item_id", "plan.title"}, ColumnsMore: 3},
+		{Kind: shell.SQLTableMissing, Table: "source_files", HeldBy: recordrelations.RootDatabase},
+		{Kind: shell.SQLTableMissing, Table: "workers", HeldBy: recordrelations.RecordsDatabase},
+	} {
+		out = append(out, databaseStopCase{kind: shell.UnknownObject, progress: fault})
+	}
+	return append(out,
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
+}
+
 // relationRefusals refuses writes of a record relation for every reason that the
 // host declares, with the relation known and unknown. No recovery supplies the
-// name. A change to workers that no statement may make leads to the tools that
-// make it.
+// name.
 func relationRefusals() ([]databaseStopCase, error) {
 	reasons, err := enumvalues.Of[recordrelations.WriteRefusalReason]()
 	if err != nil {
@@ -520,10 +560,11 @@ func relationRefusals() ([]databaseStopCase, error) {
 				invalid.RowID, invalid.Accepts = "row-7", []string{"`INSERT`", "`DELETE`"}
 			}
 			refused := databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid}
-			if name == recordrelations.Workers && (fact == "change_not_permitted" || fact == "change_in_background") {
-				refused.tools = []string{"task", "worker_cancel"}
-			}
 			cases = append(cases, refused)
+			if reason == recordrelations.ReasonReadOnlyMode {
+				refused.modeDenied = true
+				cases = append(cases, refused)
+			}
 		}
 	}
 	// The plan refuses for reasons of its own.

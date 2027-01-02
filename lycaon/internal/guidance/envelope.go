@@ -73,7 +73,11 @@ func renderHintMessage(ctx context.Context, code string, entry HintEntry, data m
 // withHintNextSteps resolves the checked next-steps fact for copy that binds
 // it, without mutating the caller's data.
 func withHintNextSteps(ctx context.Context, code string, view RejectCodeView, data map[string]any, resolve NextStepsResolver) map[string]any {
-	data = withHintReachFacts(ctx, data)
+	return withNextSteps(ctx, code, view, withHintReachFacts(ctx, data), resolve)
+}
+
+// withNextSteps binds the steps that the request on ctx can reach.
+func withNextSteps(ctx context.Context, code string, view RejectCodeView, data map[string]any, resolve NextStepsResolver) map[string]any {
 	if resolve == nil || !viewBindsFact(view, nextStepsFact) {
 		return data
 	}

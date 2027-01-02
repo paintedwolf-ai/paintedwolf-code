@@ -22,6 +22,23 @@ ON CONFLICT(session_id) DO UPDATE SET
     tokens_after = excluded.tokens_after,
     created_at = excluded.created_at;
 
+-- name: AdvancePendingCompactionSource :exec
+UPDATE pending_compaction_enrichments SET source_seq = sqlc.arg(seq)
+WHERE pending_compaction_enrichments.session_id = sqlc.arg(session_id)
+  AND pending_compaction_enrichments.covered_through_ord >= sqlc.arg(ord)
+  AND pending_compaction_enrichments.source_seq >= sqlc.arg(previous_seq)
+  AND (
+    SELECT COUNT(*) FROM messages INDEXED BY idx_messages_session_seq_unique
+    WHERE messages.session_id = pending_compaction_enrichments.session_id AND messages.seq > 0
+      AND messages.seq > pending_compaction_enrichments.source_seq
+      AND messages.ord <= pending_compaction_enrichments.covered_through_ord
+  ) <= 1;
+
+-- name: InvalidateMessagePendingCompaction :execrows
+DELETE FROM pending_compaction_enrichments
+WHERE pending_compaction_enrichments.session_id = sqlc.arg(session_id)
+  AND pending_compaction_enrichments.covered_through_ord >= sqlc.arg(ord);
+
 -- name: DeletePendingCompactionEnrichment :exec
 DELETE FROM pending_compaction_enrichments WHERE session_id = ?;
 

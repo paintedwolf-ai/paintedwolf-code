@@ -3,6 +3,7 @@ package guidance
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -173,6 +174,7 @@ func resolveWorkerFindingCitations(
 	findings []WorkerFindingInput,
 	ev evidence.Ledger,
 ) (resolved []evidence.Resolution, unverifiable, surveyAdvisories, surfaceUngrounded, pageMeasure []string) {
+	roots = ev.WithOwnFolders(roots)
 	resolved = make([]evidence.Resolution, len(findings))
 	seen := map[string]struct{}{}
 	surveySeen := map[string]struct{}{}
@@ -405,6 +407,27 @@ func resolveWorkerFindingCitation(
 	finding WorkerFindingInput,
 	ev evidence.Ledger,
 ) evidence.Resolution {
+	res := resolveCitationAsNamed(roots, finding, ev)
+	if res.Verdict.Grounded() {
+		return res
+	}
+	if quoted, ok := observationOfQuotedPlace(roots, finding, ev); ok {
+		return quoted
+	}
+	if same, ok := observationOfSameContent(roots, finding, ev); ok {
+		return same
+	}
+	if written, ok := linesOfOwnWrite(roots, finding, ev); ok {
+		return written
+	}
+	return res
+}
+
+func resolveCitationAsNamed(
+	roots evidence.CitationRoots,
+	finding WorkerFindingInput,
+	ev evidence.Ledger,
+) evidence.Resolution {
 	res := resolveWorkerFindingCitationExact(roots, finding, ev)
 	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known && res.Verdict == evidence.VerdictUnverifiable {
 		res = bindLooseCitation(roots, finding, ev, res)
@@ -413,6 +436,40 @@ func resolveWorkerFindingCitation(
 		res = applyCitationRange(finding, ev, res)
 	}
 	return countedCoordinate(finding, ev, res)
+}
+
+// observationOfQuotedPlace finds the record that holds a quoted place when the
+// citation names a different one. Path, line and quotation identify the place
+// without the handle, so the record that showed exactly that text there is the
+// source. A quotation found on another line does not count, and neither does a
+// named record that showed this line itself: the quotation contradicts it.
+func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (evidence.Resolution, bool) {
+	named, known := evidence.ResolveHandle(ev, finding.Evidence)
+	if !known || finding.Line <= 0 || strings.TrimSpace(finding.Path) == "" || strings.TrimSpace(finding.Excerpt) == "" {
+		return evidence.Resolution{}, false
+	}
+	finding.Evidence = ""
+	res := resolveCitationAsNamed(roots, finding, ev)
+	rec, ok := evidence.ResolveHandle(ev, res.Handle)
+	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 || !holdsQuotation(rec, res.Path, finding) {
+		return evidence.Resolution{}, false
+	}
+	if named.PrimaryLedgerPath() == rec.PrimaryLedgerPath() && evidence.LineInRanges(finding.Line, named.LineRanges) {
+		return evidence.Resolution{}, false
+	}
+	res.Verdict = evidence.VerdictBound
+	return res, true
+}
+
+// holdsQuotation reports whether rec showed the quotation where the finding
+// places it: at its line, or beginning inside its range.
+func holdsQuotation(rec evidence.Record, path string, finding WorkerFindingInput) bool {
+	if evidence.HoldsTextAt(rec, path, finding.Line, finding.Excerpt) {
+		return true
+	}
+	return slices.ContainsFunc(evidence.ExcerptAnchors(rec, path, finding.Excerpt), func(anchor int) bool {
+		return anchor > finding.Line && anchor <= finding.EndLine
+	})
 }
 
 func resolveWorkerFindingCitationExact(
@@ -596,6 +653,7 @@ func ResolveFindingsForWire(
 	findings []WorkerFindingInput,
 	notes []string,
 ) []ResolvedFinding {
+	roots = ev.WithOwnFolders(roots)
 	var out []ResolvedFinding
 	for i, finding := range findings {
 		note := ""

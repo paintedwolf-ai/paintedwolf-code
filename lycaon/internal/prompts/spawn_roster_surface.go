@@ -12,6 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// The built-in commands whose admission decides a download and a clone.
+const (
+	downloadCommand = "curl"
+	cloneCommand    = "git clone"
+)
+
 // SpawnAgentView is one worker row exposed to the coordinator.
 type SpawnAgentView struct {
 	ID           string
@@ -25,14 +31,16 @@ type SpawnAgentView struct {
 	// RunsPrograms reports whether the agent may start installed programs, not
 	// only the built-in ones.
 	RunsPrograms bool
+	// Downloads and Clones report whether command admits a download and a clone
+	// of a repository.
+	Downloads bool
+	Clones    bool
 	// ReadsProject reports whether the agent holds any tool that reads project files.
 	ReadsProject bool
 	// Delegates reports whether the agent may dispatch work.
 	Delegates bool
 	// SurfaceVariable reports whether the active surface supplies its tools.
 	SurfaceVariable bool
-	// CheckIns are the agent's tools that reach the coordinator.
-	CheckIns []CheckIn
 }
 
 // SpawnRosterData is the coordinator's effective spawn roster.
@@ -136,6 +144,7 @@ func spawnAgentView(
 	denied := append([]string(nil), prof.DenyTools...)
 	sort.Strings(denied)
 	command := commandEffectFlags(prof.Tools["command"], prof.CommandEffects)
+	held := readerProfileHeldSet(prof, prof.Tools, prof.CommandEffects, false)
 	return SpawnAgentView{
 		ID:           agent.ID,
 		Name:         strings.TrimSpace(agent.Name),
@@ -146,8 +155,9 @@ func spawnAgentView(
 		CanEdit:      ToolProfileMutationCapable(prof),
 		CanCommand:   prof.Tools["command"],
 		RunsPrograms: command.externalExec,
-		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
-		CheckIns:     CheckIns(enabled),
+		Downloads:    toolcontract.CommandLanguageReachable(downloadCommand, held),
+		Clones:       toolcontract.CommandLanguageReachable(cloneCommand, held),
+		ReadsProject: commandReachesProject(prof) && len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
 	}, nil
 }
 
@@ -165,6 +175,7 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		enabled = append(enabled, name)
 	}
 	sort.Strings(enabled)
+	held := readerProfileHeldSet(sandbox.ToolProfile{}, set, surface.CommandEffects, false)
 	return SpawnAgentView{
 		ID:              agent.ID,
 		Name:            strings.TrimSpace(agent.Name),
@@ -174,8 +185,10 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		CanEdit:         set["restore_version"] || commandEffectFlags(set["command"] || set["python"], surface.CommandEffects).mutation,
 		CanCommand:      set["command"],
 		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
+		Downloads:       toolcontract.CommandLanguageReachable(downloadCommand, held),
+		Clones:          toolcontract.CommandLanguageReachable(cloneCommand, held),
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
-		Delegates:       set["task"] || set["instruct_worker"],
+		Delegates:       set["command"],
 		SurfaceVariable: true,
 	}
 }
@@ -247,9 +260,10 @@ func spawnAgentTemplateVars(a SpawnAgentView) map[string]any {
 		"can_edit":         a.CanEdit,
 		"can_command":      a.CanCommand,
 		"runs_programs":    a.RunsPrograms,
+		"downloads":        a.Downloads,
+		"clones":           a.Clones,
 		"reads_project":    a.ReadsProject,
 		"delegates":        a.Delegates,
 		"surface_variable": a.SurfaceVariable,
-		"check_ins":        CheckInVars(a.CheckIns),
 	}
 }

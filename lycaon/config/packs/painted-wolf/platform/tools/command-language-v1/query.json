@@ -235,9 +235,9 @@
       "activity": [
         {
           "when": "always",
-          "group": "Running SQL",
+          "group": "Using a database",
           "headline_tier": 1,
-          "label": "Run SQL",
+          "label": "Use a database",
           "phase": "execute"
         }
       ]

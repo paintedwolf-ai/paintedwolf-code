@@ -20,12 +20,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
-	valid := map[string]any{
-		"agent_type": "implementer",
-		"brief":      map[string]any{"goal": "Implement the engine", "done_when": []any{"Tests pass"}},
-		"scope":      map[string]any{"mode": "write"},
-	}
+func TestArgumentValidationPrecedesGuard(t *testing.T) {
 	cases := []struct {
 		name  string
 		call  api.ToolCall
@@ -34,25 +29,25 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 		guard bool
 		owner bool
 	}{
-		{name: "scope swallowed by string brief", call: api.ToolCall{Args: map[string]any{
-			"agent_type": "implementer",
-			"brief":      `{"goal":"Implement the engine","done_when":["Tests pass"]}, "files":["Sources"], "scope":{"mode":"write"}}`,
-		}}, code: "TOOL_ARGS_INVALID", field: "brief"},
+		{name: "fields swallowed by a string object", call: api.ToolCall{Args: map[string]any{
+			"command":          "./report",
+			"terminal_capture": `{"caption":"Report"}, "cwd":"tools", "until_complete":true}`,
+		}}, code: "TOOL_ARGS_INVALID", field: "terminal_capture"},
 		{name: "malformed transport", call: api.ToolCall{ArgsMalformed: true}, code: "TOOL_ARGS_MALFORMED"},
 		{name: "truncated transport", call: api.ToolCall{ArgsTruncated: true}, code: "TOOL_ARGS_TRUNCATED"},
-		{name: "valid shape still needs write scope", call: api.ToolCall{Args: taskCallArgs("implementer", "Implement the engine")}, code: "TASK_SCOPE_WRITE_REQUIRED", guard: true},
-		{name: "corrected dispatch", call: api.ToolCall{Args: valid}, guard: true, owner: true},
+		{name: "valid shape still meets the guard", call: api.ToolCall{Args: map[string]any{"command": "wait"}}, code: "WAIT_HIDDEN_TEXT", guard: true},
+		{name: "corrected call", call: api.ToolCall{Args: map[string]any{"command": "./report"}}, guard: true, owner: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.call.ID, tc.call.Name = "dispatch", "task"
-			settlement, guarded, ran := runTaskArgumentCall(t, tc.call)
+			tc.call.ID, tc.call.Name = "call", "command"
+			settlement, guarded, ran := runArgumentCall(t, tc.call)
 			if guarded != tc.guard || ran != tc.owner {
 				t.Fatalf("guard=%v owner=%v; want guard=%v owner=%v", guarded, ran, tc.guard, tc.owner)
 			}
 			if tc.code == "" {
 				if settlement.Status != api.InvocationStatusCompleted {
-					t.Fatalf("corrected dispatch status = %s", settlement.Status)
+					t.Fatalf("corrected call status = %s", settlement.Status)
 				}
 				return
 			}
@@ -60,10 +55,10 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 				t.Fatalf("rejection receipt = %+v; want %s before owner invocation", settlement, tc.code)
 			}
 			if tc.field != "" {
-				// The brief text closed, then carried the call's files and scope.
+				// The object's text closed, then carried the call's other fields.
 				details := settlement.Failure.Details
 				trailing, _ := details["json_trailing_members"].([]string)
-				if details["field"] != tc.field || details["json_malformed"] != true || !slices.Equal(trailing, []string{"files", "scope"}) {
+				if details["field"] != tc.field || details["json_malformed"] != true || !slices.Equal(trailing, []string{"cwd", "until_complete"}) {
 					t.Fatalf("diagnostic did not name the members after the early close: %v", details)
 				}
 			}
@@ -71,24 +66,23 @@ func TestTaskArgumentValidationPrecedesScopeGuard(t *testing.T) {
 	}
 }
 
-func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement, bool, bool) {
+func runArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement, bool, bool) {
 	t.Helper()
 	guarded, ran := false, false
 	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	testutil.FailErr(t, "load task schema", err)
-	meta, ok := cfg.ToolMeta("task")
+	testutil.FailErr(t, "load command schema", err)
+	meta, ok := cfg.ToolMeta("command")
 	if !ok {
-		t.Fatal("task schema missing")
+		t.Fatal("command schema missing")
 	}
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		ran = true
-		tc.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "engine"}
-		return "queued", nil
+		return "done", nil
 	}))
-	def, _ := reg.Definition("task")
+	def, _ := reg.Definition("command")
 	def.Meta.ArgsSchema = meta.ArgsSchema
-	testutil.FailErr(t, "publish task schema", reg.RegisterDefinition(def))
+	testutil.FailErr(t, "publish command schema", reg.RegisterDefinition(def))
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -100,12 +94,8 @@ func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement
 	deps.Model.LLM = &sequentialLLMClient{completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}}}
 	deps.Tools.BeforeToolRun = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, args map[string]any) (string, bool, error) {
 		guarded = true
-		scope, scopeErr := api.TaskScopeFromArgs(args)
-		if scopeErr != nil {
-			return "", false, scopeErr
-		}
-		if !scope.IsWrite() {
-			return "", false, guidance.NewRefusal(policycode.TaskScopeWriteRequired, "write scope required")
+		if args["command"] == "wait" {
+			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished text")
 		}
 		return "", false, nil
 	}
@@ -115,7 +105,7 @@ func runTaskArgumentCall(t *testing.T, call api.ToolCall) (invocation.Settlement
 			Identity: tools.InvocationIdentity{SessionID: sess.ID},
 		},
 	})
-	testutil.FailErr(t, "run dispatch", err)
+	testutil.FailErr(t, "run call", err)
 	_, settlement := rec.only(t)
 	return settlement, guarded, ran
 }

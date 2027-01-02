@@ -70,7 +70,10 @@ func (p *pendingEnrichment) nextRevision(ctx context.Context, st Compaction, ses
 	return rev, nil
 }
 
-func (p *pendingEnrichment) forget(sessionID string) {
+// prefixReplaced records that the rendered prefix is a new one. A cut, a repair
+// and a cold open replace it anyway and take the staged record with them, so the
+// next summary may again replace it once on its own.
+func (p *pendingEnrichment) prefixReplaced(sessionID string) {
 	if sessionID == "" {
 		return
 	}
@@ -97,11 +100,11 @@ func (p *pendingEnrichment) claimDiscretionary(sessionID, episodeID string) bool
 }
 
 // stage durably stages completed valid enrichment and promotes it
-// immediately only on cold open (no active rendered prefix) or as the single
-// discretionary adoption permitted for one valid episode without an
-// intervening required break. Otherwise the staged candidate waits durably
+// immediately when nothing rendered would be lost (no active prefix, or an
+// active record without findings) or as the single discretionary adoption
+// permitted for one valid episode without an intervening required break. Otherwise the staged candidate waits durably
 // for the next eligible boundary (necessary cut, cold open, or restart rebuild).
-func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) (bool, error) {
+func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, immediate bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) (bool, error) {
 	episodeID := compactionEpisodeID(snapshot.Generation, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	candidate := store.PendingCompactionEnrichment{
 		SourceGeneration:  snapshot.Generation,
@@ -122,10 +125,10 @@ func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen b
 	if !staged {
 		return false, synthesisStale
 	}
-	// Cold open adopts without spending the discretionary budget; an active
-	// rendered prefix allows at most one discretionary adoption until the
+	// An immediate adoption does not spend the discretionary budget; an active
+	// rendered prefix otherwise allows at most one discretionary adoption until the
 	// next required break.
-	if coldOpen || p.claimDiscretionary(info.ID, episodeID) {
+	if immediate || p.claimDiscretionary(info.ID, episodeID) {
 		return st.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 	}
 	return false, nil
@@ -139,7 +142,7 @@ func (p *pendingEnrichment) adopt(ctx context.Context, st Compaction, sess *api.
 		return nil, false, nil
 	}
 	if boundary == enrichmentBoundaryColdOpen || boundary == enrichmentBoundaryNecessaryCut {
-		p.forget(sess.ID)
+		p.prefixReplaced(sess.ID)
 	}
 	pending, ok, err := st.GetPendingCompactionEnrichment(ctx, sess.ID)
 	if err != nil || !ok || pending == nil {

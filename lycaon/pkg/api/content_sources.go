@@ -13,30 +13,34 @@ type hostContentSourceSpec struct {
 // Model projection fails closed for any non-empty host source not declared
 // visible here.
 const (
-	ContentSourceAuthorityNotice            = "content_authority_notice"
-	ContentSourcePolicyGuidance             = "policy_guidance"
-	ContentSourcePolicyFeedback             = "policy_feedback"
-	ContentSourceAttachmentSubjectBinding   = "attachment_subject_binding"
-	ContentSourceManagedSecretSelection     = "managed-secret-selection"
-	ContentSourceExecutionState             = "execution_state"
-	ContentSourceIncompleteModelOutput      = "incomplete_model_output"
-	ContentSourceOutputTruncated            = "output_truncated"
-	ContentSourceCompaction                 = "compaction"
-	ContentSourceCompactedChunk             = "compacted_chunk"
-	ContentSourceCompactionSummary          = "compaction_summary"
-	ContentSourcePerception                 = "perception"
-	ContentSourceCheckpointApproval         = "checkpoint_approval"
-	ContentSourceCheckpointDenial           = "checkpoint_denial"
-	ContentSourceCheckpointDecision         = "checkpoint_decision"
-	ContentSourceToolFeedback               = "tool_feedback"
-	ContentSourceAgentPolicyScopeLimit      = "agent_policy_scope_limit"
-	ContentSourceAgentPolicyScopeLimitFacts = "agent_policy_scope_limit_facts"
-	ContentSourceAgentPolicyStatus          = "agent_policy_status"
-	ContentSourceAgentPolicyDiagnostic      = "agent_policy_diagnostic"
+	ContentSourceAuthorityNotice          = "content_authority_notice"
+	ContentSourcePolicyGuidance           = "policy_guidance"
+	ContentSourcePolicyFeedback           = "policy_feedback"
+	ContentSourceAttachmentSubjectBinding = "attachment_subject_binding"
+	ContentSourceManagedSecretSelection   = "managed-secret-selection"
+	ContentSourceExecutionState           = "execution_state"
+	ContentSourceIncompleteModelOutput    = "incomplete_model_output"
+	ContentSourceOutputTruncated          = "output_truncated"
+	ContentSourceCompaction               = "compaction"
+	ContentSourceCompactedChunk           = "compacted_chunk"
+	ContentSourceCompactionSummary        = "compaction_summary"
+	ContentSourcePerception               = "perception"
+	ContentSourceCheckpointApproval       = "checkpoint_approval"
+	ContentSourceCheckpointDenial         = "checkpoint_denial"
+	ContentSourceCheckpointDecision       = "checkpoint_decision"
+	ContentSourceToolFeedback             = "tool_feedback"
+	ContentSourceAgentPolicyStatus        = "agent_policy_status"
+	ContentSourceAgentPolicyDiagnostic    = "agent_policy_diagnostic"
 	// ContentSourceKickInstruction marks the one-decision instruction part of a host kick.
 	ContentSourceKickInstruction = "kick_instruction"
 	// ContentSourceWorkerResultData marks attributed result data of finished work retained across turns.
 	ContentSourceWorkerResultData = "worker_result_data"
+	// ContentSourceWorkerReportNote marks the host's note on a worker report that
+	// is over its limit and that no file holds.
+	ContentSourceWorkerReportNote = "worker_report_note"
+	// ContentSourceWorkerReportShortened marks the host's note on a worker report
+	// of which the model is shown only the start.
+	ContentSourceWorkerReportShortened = "worker_report_shortened"
 	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
 	ContentSourceHistoricalWaitEvent = "historical_wait_event"
 )
@@ -58,12 +62,12 @@ var hostContentSources = []hostContentSourceSpec{
 	{source: ContentSourceCheckpointDenial, modelVisible: true},
 	{source: ContentSourceCheckpointDecision, modelVisible: true},
 	{source: ContentSourceToolFeedback, modelVisible: true},
-	{source: ContentSourceAgentPolicyScopeLimit, modelVisible: true},
-	{source: ContentSourceAgentPolicyScopeLimitFacts, modelVisible: true},
 	{source: ContentSourceAgentPolicyStatus, modelVisible: true},
 	{source: ContentSourceAgentPolicyDiagnostic, modelVisible: true},
 	{source: ContentSourceKickInstruction, modelVisible: true},
 	{source: ContentSourceWorkerResultData, modelVisible: true},
+	{source: ContentSourceWorkerReportNote, modelVisible: true},
+	{source: ContentSourceWorkerReportShortened, modelVisible: true},
 	{source: ContentSourceHistoricalWaitEvent, modelVisible: true},
 }
 

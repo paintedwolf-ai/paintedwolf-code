@@ -2,25 +2,25 @@ package tools
 
 import "github.com/lycaon/lycaon/internal/toolcontract"
 
-// Command capture modes; each runs the command alone in a host-owned session.
+// Command capture modes. A terminal capture runs the command alone in a
+// host-owned session; a snapshot capture runs it like any other command.
 const (
 	CommandTerminalCapture = "terminal_capture"
 	CommandSnapshotCapture = "snapshot_capture"
 )
 
-// captureExclusiveArgs are the command arguments a capture cannot combine
-// with: the host session owns the capture's streams and lifetime.
-var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture, "progress_update"}
+// captureExclusiveArgs are the captures, of which a call makes one.
+var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture}
 
 // CommandRunsAsWritten reports a call whose words reach the program without
-// expansion: a terminal, or a command's capture. A folder is reached there
-// through cwd, not through a variable in the command.
+// expansion: a terminal, or a command's terminal capture. A folder is reached
+// there through cwd, not through a variable in the command.
 func CommandRunsAsWritten(tool string, args map[string]any) bool {
 	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return false
 	}
 	return !toolcontract.IsClass(tool, toolcontract.ClassProgramExecution) ||
-		CommandArgSet(args, CommandTerminalCapture) || CommandArgSet(args, CommandSnapshotCapture)
+		CommandArgSet(args, CommandTerminalCapture)
 }
 
 // CommandCaptureConflict returns the first argument set beside capture that

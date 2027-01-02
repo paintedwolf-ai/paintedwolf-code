@@ -1,12 +1,14 @@
 steps:
-  - tool: "command_output"
-    args:
-      cursor: 0
+  - program: ["wait", "HANDLE"]
     complete: true
     pick:
-      handle: "paintedwolf.live_command_handles"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect progress and observe exit."
+      "1": "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} waits until the command has ended and shows how."
     otherwise: "Wait for the existing job's observed exit."
+  - record: "output"
+    pick:
+      task_id: "paintedwolf.live_command_handles"
+    say: "{% if load %}{{ load }}, then {% endif %}{{ call }} shows what it printed so far."
   - program: ["kill", "HANDLE"]
     complete: true
     pick:

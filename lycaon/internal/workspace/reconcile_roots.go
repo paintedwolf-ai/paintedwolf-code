@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -46,9 +48,9 @@ func ResolveDispatchWorkspaceSelection(
 	return narrowedGrants, narrowedRefs, nil
 }
 
-// ReconcileSandboxRoots removes unreferenced branches of detached roots.
-// Retained job trees and topology remain available after a project root moves.
-func ReconcileSandboxRoots(ctx context.Context, branchRoot string, liveProjectDirs []string, settle SandboxSettler, loadRetainedJobs func(context.Context) (map[string]struct{}, error)) (removed int, err error) {
+// ReconcileSandboxRoots removes the released worker folders of detached roots.
+// Other folders and topology remain available after a project root moves.
+func ReconcileSandboxRoots(ctx context.Context, branchRoot string, liveProjectDirs []string, settle SandboxSettler, released ReleasedFolders) (removed int, err error) {
 	live := make(map[string]struct{}, len(liveProjectDirs))
 	for _, dir := range liveProjectDirs {
 		if strings.TrimSpace(dir) != "" {
@@ -62,7 +64,7 @@ func ReconcileSandboxRoots(ctx context.Context, branchRoot string, liveProjectDi
 	}
 	defer volumes.Close()
 	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
-		branches, branchErr := reconcileBranchRoots(ctx, base, stateRoot, live, settle, loadRetainedJobs)
+		branches, branchErr := reconcileBranchRoots(ctx, base, stateRoot, live, settle, released)
 		removed += branches
 		return branchErr
 	})
@@ -113,24 +115,28 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 	return candidates, nil
 }
 
-func reconcileBranchRoots(ctx context.Context, base branchBase, stateRoot string, live map[string]struct{}, settle SandboxSettler, loadRetainedJobs func(context.Context) (map[string]struct{}, error)) (int, error) {
-	if loadRetainedJobs == nil {
+func reconcileBranchRoots(ctx context.Context, base branchBase, stateRoot string, live map[string]struct{}, settle SandboxSettler, released ReleasedFolders) (int, error) {
+	if released == nil {
 		return 0, nil
 	}
 	candidates, err := detachedBranchCandidates(ctx, base, live)
 	if err != nil || len(candidates) == 0 {
 		return 0, err
 	}
-	// Jobs exist before provisioning. Loading ownership after enumeration protects
-	// a branch published during the scan; later branches are not candidates.
-	retainedJobs, err := loadRetainedJobs(ctx)
+	// Jobs exist before provisioning. Reading what is released after enumeration
+	// protects a branch published during the scan; later branches are not candidates.
+	var names []string
+	for _, bucket := range candidates {
+		names = slices.AppendSeq(names, maps.Keys(bucket.jobs))
+	}
+	free, err := released(ctx, names)
 	if err != nil {
 		return 0, err
 	}
 	removed := 0
 	var blocked []error
 	for _, bucket := range candidates {
-		changed, err := reconcileDetachedBranchBucket(ctx, stateRoot, base, bucket, settle, retainedJobs, loadRetainedJobs)
+		changed, err := reconcileDetachedBranchBucket(ctx, stateRoot, base, bucket, settle, free, released)
 		if err != nil {
 			blocked = append(blocked, err)
 		}
@@ -147,8 +153,8 @@ func reconcileDetachedBranchBucket(
 	base branchBase,
 	bucket detachedBranchBucket,
 	settle SandboxSettler,
-	retainedJobs map[string]struct{},
-	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
+	free map[string]struct{},
+	released ReleasedFolders,
 ) (bool, error) {
 	project, err := fspath.OpenDirectory(base.root, bucket.key, nil)
 	if err != nil {
@@ -164,7 +170,7 @@ func reconcileDetachedBranchBucket(
 		if err := ctx.Err(); err != nil {
 			return changed, err
 		}
-		if _, keep := retainedJobs[jobID]; keep {
+		if _, ok := free[jobID]; !ok {
 			continue
 		}
 		root := filepath.Join(project.Name(), jobID)
@@ -172,7 +178,7 @@ func reconcileDetachedBranchBucket(
 		if base.id == "" && branchIsPlaced(stateRoot, root) {
 			continue
 		}
-		removed, blockedErr, err := removeUnownedBranch(ctx, project, stateRoot, jobID, root, settle, loadRetainedJobs)
+		removed, blockedErr, err := removeUnownedBranch(ctx, project, stateRoot, jobID, root, settle, released)
 		if err != nil {
 			return changed, errors.Join(append(blocked, err)...)
 		}
@@ -207,7 +213,7 @@ func removeUnownedBranch(
 	project *os.Root,
 	stateRoot, jobID, root string,
 	settle SandboxSettler,
-	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
+	released ReleasedFolders,
 ) (removed bool, blockedErr error, fatalErr error) {
 	releaseLifecycle, err := acquireBranchReconcile(ctx, jobID)
 	if err != nil {
@@ -225,18 +231,15 @@ func removeUnownedBranch(
 	if err := ctx.Err(); err != nil {
 		return false, nil, err
 	}
-	latestRetained, err := loadRetainedJobs(ctx)
-	if err != nil {
+	if free, err := released.has(ctx, jobID); !free {
 		return false, nil, err
 	}
-	if _, keep := latestRetained[jobID]; keep {
+	metadata, err := sweepFolder(ctx, stateRoot, locks, root, settle, func() (bool, error) {
+		return released.has(ctx, jobID)
+	})
+	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
-	metadata, err := sweepFolder(ctx, stateRoot, locks, root, settle, func() (bool, error) {
-		current, err := loadRetainedJobs(ctx)
-		_, keep := current[jobID]
-		return !keep && err == nil, err
-	})
 	if err != nil {
 		return metadata == metadataGone, err, nil
 	}
@@ -244,4 +247,30 @@ func removeUnownedBranch(
 		return metadata == metadataKept, nil, nil
 	}
 	return true, nil, nil
+}
+
+// FolderNames names every worker folder that is left, with those of disks that
+// are away.
+func FolderNames(ctx context.Context, branchRoot string) (map[string]struct{}, error) {
+	volumes, err := workerplacement.OpenVolumes(filepath.Dir(strings.TrimSpace(branchRoot)))
+	if err != nil {
+		return nil, err
+	}
+	defer volumes.Close()
+	names := make(map[string]struct{})
+	for address := range volumes.Branches {
+		if _, job, ok := strings.Cut(address, "/"); ok {
+			names[job] = struct{}{}
+		}
+	}
+	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
+		buckets, err := detachedBranchCandidates(ctx, base, nil)
+		for _, bucket := range buckets {
+			for job := range bucket.jobs {
+				names[job] = struct{}{}
+			}
+		}
+		return err
+	})
+	return names, err
 }

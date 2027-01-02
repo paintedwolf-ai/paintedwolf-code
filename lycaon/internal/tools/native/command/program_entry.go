@@ -42,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/watchcommand"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
@@ -65,6 +66,8 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
+	// RecordSources finds the source locations that delivered record rows come from.
+	RecordSources RecordSources
 	// UnreadMessages finds the worker messages a program's output may complete.
 	UnreadMessages messagereads.Unread
 	// Owners composes one program's host owner set from its root directory frame.
@@ -82,6 +85,9 @@ type ProgramRuntime struct {
 	ParkThreshold time.Duration
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// SavesDuring tells the call which files others saved after the ordinal and
+	// its programs took away. Nil tells nothing.
+	SavesDuring func(ctx context.Context, tc tools.ToolContext, ordinal int64)
 	// Effects records the file edits a program makes after its call returns.
 	Effects      tools.ProgramEffectSink
 	PostTool     func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string
@@ -92,6 +98,13 @@ type ProgramRuntime struct {
 	SourceRuns      SourceRunRecorder
 	FailureTracker  *CommandFailureTracker
 	DerivedWatches  DerivedWatchRegistrar
+	// WatchBuiltins binds the watched questions of a call for `wait` and `subscribe`.
+	WatchBuiltins func(tools.ToolContext) watchcommand.Port
+	// BeforeWait refuses a wait for something of the host that a call may not
+	// begin now.
+	BeforeWait func(ctx context.Context, sessionID, callID string) error
+	// MaxSleep returns how long a session lets a command wait; zero sets no limit.
+	MaxSleep func(ctx context.Context, sessionID string) time.Duration
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
@@ -167,8 +180,8 @@ type programRun struct {
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
 	envelope            map[string]any
+	marks               *commandprogram.SecretMarks
 	requestedWriteRoots []string
-	progressOutcome     *progress.UpdateReceipt
 	window              *programWindow
 	custody             programCustodyReader
 	provenance          programProvenanceState
@@ -178,6 +191,11 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
+	return r.run(ctx, tool, args, tc, nil)
+}
+
+// run is Run with variables that the host adds to the program's environment.
+func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, environment []string) (string, error) {
 	source, tc, err := validateProgramCall(tool, args, tc)
 	if err != nil {
 		return "", err
@@ -233,12 +251,14 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	tc.Execution.VerificationCheck = tc.Execution.VerificationCheck || checks.runs()
 	pendingBinding := checks.objectiveBinding(ctx, tool, tc)
-	ctx, args, tc, requestedWriteRoots, progressUpdate, err := admitProgramCall(ctx, r, tool, pendingBinding, args, tc)
+	ctx, args, tc, requestedWriteRoots, err := admitProgramCall(ctx, r, tool, pendingBinding, args, tc)
 	if err != nil {
 		return "", err
 	}
 	tc.Host.OutputReleased = r.sessionResources(tc.Identity.SessionID).outputReleased
-	run := &programRun{tool: tool, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	marks := commandprogram.NewSecretMarks()
+	tc.Effects.DerivedTexts = marks.Derived
+	run := &programRun{tool: tool, marks: marks, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -246,13 +266,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	assignObjectiveProgramID(pendingBinding, run.root.Identity.ProgramID)
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
-	preparedProgress, progressStore, progressReconciler, err := prepareProgramProgress(ctx, r, run, parsed, progressUpdate)
-	if err != nil {
-		return "", err
-	}
-	if preparedProgress != nil {
-		defer preparedProgress.Close()
-	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
@@ -265,19 +278,20 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	// A join belongs to the program's result, which may come after its call's.
-	programOut, joinTC := &tools.ToolInvocationOut{}, tc
-	joinTC.Effects.Out = programOut
+	// What a wait shows belongs to the program's result, which may come after its
+	// call's.
+	programOut, resultTC := &tools.ToolInvocationOut{}, tc
+	resultTC.Effects.Out = programOut
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
-		ToolContext: joinTC, reviewPathRefusals: r.PathRefusals,
+		ToolContext: resultTC, reviewPathRefusals: r.PathRefusals,
 		late: func(ctx context.Context) []api.ToolFeedback { return lateJobFeedback(ctx, r.Effects, run) },
 	})
 	if err != nil {
 		return "", err
 	}
 	call.ctx = ctx
-	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
+	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths, resultTC)
 	if err != nil {
 		return "", err
 	}
@@ -288,9 +302,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 
 	if err := beginProgramWithObjective(ctx, r, run, outputs, snapshot.Plan, scope, screening, pendingBinding); err != nil {
 		return "", err
-	}
-	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", endUnstartedProgram(ctx, r, run, err, true)
 	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
@@ -303,15 +314,16 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 		releaseOutputs()
 	}
-	run.launch.environment, err = programEnvironment(tc)
+	run.launch.environment, err = programEnvironment(tc, environment...)
 	if err != nil {
-		return "", endUnstartedProgram(ctx, r, run, err, false)
+		return "", endUnstartedProgram(ctx, r, run, err)
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
 	ports.Cwd, _ = args["cwd"].(string)
 	callTC := tc
 	run.isolateEvaluationEffects(programOut)
+	run.tc.Effects.LeftOut = &tools.LeftOutRecord{}
 	park := call.park
 	ports.Waits = park
 	sources := checks.readSources(tc)
@@ -361,19 +373,17 @@ func buildProgramEvaluationPorts(
 	tc tools.ToolContext,
 	stdout, stderr io.Writer,
 ) commandprogram.EvaluationPorts {
+	comparison := run.executor.CompareSecrets(tc, run.source)
+	run.marks.CompareWith(comparison)
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{},
-		DocumentUnresolvable: func(body string) bool {
-			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
-		},
-		SecretReferences: secretmatch.ReferenceIDs,
-		Executions:       dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
+		SecretMarks: run.marks, SecretComparison: comparison,
+		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
-		ShellVariables:      paths.FolderVariables(),
 		SecretBindings:      secretBindings,
 		SecretBindingLoader: secretBindingLoader,
 		CredentialEnvKey:    defaultCredentialEnvKey,
@@ -448,7 +458,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: uuid.NewString(), NodeID: "program", ExecutionID: uuid.NewString()},
 		ActorID: session.OwnerPersonID, SessionID: tc.Identity.SessionID,
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
-		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
+		SourceUnitID: commandprogram.SubmittedSourceUnit, Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
 	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
@@ -475,7 +485,7 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		return err
 	}
 	scope := captureprojection.Scope{ProjectID: tc.Identity.ProjectID, RootSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID}
-	screening := captureprojection.StreamOptions{WorkingMemory: memory, Bounds: secretmatch.StreamBounds{InputBytes: invocation.MaximumProgramInputBytes, OutputBytes: invocation.MaximumProgramInputBytes, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork}}
+	screening := captureprojection.StreamOptions{WorkingMemory: memory, Policy: secretmatch.StreamPolicy{Cut: false}, Bounds: secretmatch.StreamBounds{InputBytes: invocation.MaximumProgramInputBytes, OutputBytes: invocation.MaximumProgramInputBytes, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork}}
 	var retainSerial sync.Mutex
 	run.retainOutput = func(ctx context.Context, executionID, stream string, data []byte, complete bool) error {
 		if err := run.custodyError(); err != nil {
@@ -487,7 +497,7 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		retainSerial.Lock()
 		defer retainSerial.Unlock()
 		outputScreening := screening
-		outputScreening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+		outputScreening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true, Cut: !complete}
 		spill, redacted, err := r.retainScreened(ctx, memory, executionID+":"+stream, data, true, scope, outputScreening)
 		if err != nil {
 			return err
@@ -523,7 +533,9 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 
 // bindProgramSurface composes the reached owners and freezes their operation
 // surface before the program receipt begins. Its utility lease follows the run.
-func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths) (*ProgramDispatcher, func(), error) {
+// bindProgramSurface binds the commands of a program. resultTC holds the result
+// that shows what its waits print.
+func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths, resultTC tools.ToolContext) (*ProgramDispatcher, func(), error) {
 	tc, memory := run.tc, run.memory
 	external, err := run.externalDefinition()
 	if err != nil {
@@ -537,14 +549,29 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports}
+	ports := sessionPorts{
+		jobs: jobs, clock: r.clock(),
+		listeners: listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports},
+		watches:   watchcommand.Builtins{Databases: watchcommand.ProgramDatabases(paths), Untrusted: MarkUntrustedOutput},
+	}
+	if r.WatchBuiltins != nil {
+		ports.watches.Port = r.WatchBuiltins(resultTC)
+	}
+	if r.BeforeWait != nil {
+		ports.watches.Before = func(ctx context.Context) error {
+			return r.BeforeWait(ctx, tc.Identity.SessionID, tc.Identity.ToolCallID)
+		}
+	}
+	if r.MaxSleep != nil {
+		ports.maxSleep = func(ctx context.Context) time.Duration { return r.MaxSleep(ctx, tc.Identity.SessionID) }
+	}
 	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins)+32)
 	for name, bind := range sessionBuiltins {
-		builtins[name] = bind(jobs, run.commands[name], r.clock())
+		builtins[name] = bind(ports, run.commands[name])
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		native := bind(run, listeners, run.commands[name])
+		native := bind(run, ports, run.commands[name])
 		// Bind catalog operations under the same identity as preflight so
 		// the reached stage keeps both the decision and its reviewed inputs.
 		tool, err := commandprogram.StageTool(name)
@@ -577,9 +604,33 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			builtins[name] = builtin
 		}
 	}
+	active, err := offeredOperations(r.Registry, run, external, builtins, natives)
+	if err != nil {
+		return nil, nil, err
+	}
+	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
+		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RootDatabases: tc.Host.Databases.RootOperands(), RecordTopology: recordaccess.Topology(tc), RecordWriteMode: recordrelations.WriteModeFor(tc.Source.AskMode),
+	}, active)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	run.surface = surface
+	if tc.Source.AskMode {
+		run.surface = surface.ReadOnly()
+	}
+	complete = true
+	return dispatcher, releaseSurface, nil
+}
+
+// offeredOperations lists what the program may run, each once: its own shell and
+// file publication, the tools behind its commands and the catalog's commands. It
+// also records in run which command names are there and which tools are taken.
+func offeredOperations(registry *tools.DefaultRegistry, run *programRun, external toolcontract.OperationDefinition, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation) ([]toolcontract.OperationDefinition, error) {
 	active := make([]toolcontract.OperationDefinition, 0, len(natives)+len(run.catalog.Commands)+2)
 	active = append(active, external)
-	if write, ok := r.Registry.Operation(programPublicationTool); ok {
+	if write, ok := registry.Operation(programPublicationTool); ok {
 		active = append(active, offeredProgramDefinition(programPublicationTool, write.Operation, nil))
 	}
 	seen := make(map[string]bool, len(natives)+4)
@@ -590,7 +641,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			return nil
 		}
 		seen[tool] = true
-		if definition, ok := r.Registry.Operation(tool); ok {
+		if definition, ok := registry.Operation(tool); ok {
 			active = append(active, offeredProgramDefinition(tool, definition.Operation, secretSlots))
 		} else if spec, ok := run.catalogCommand(tool); ok {
 			definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
@@ -603,11 +654,11 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	for _, operation := range natives {
 		if err := addActiveTool(operation.Tool, operation.SecretSlots); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, tool := range operation.Tools {
 			if err := addActiveTool(tool, operation.SecretSlots); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
@@ -626,7 +677,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	run.control.taken = seen
 	definitions, err := run.controlDefinitions()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, spec := range run.catalog.Commands {
 		if spec.PathFrame != toolcontract.PathFrameReviewed {
@@ -634,7 +685,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 		definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		definitions[spec.Name] = definition
 	}
@@ -646,20 +697,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for _, name := range hostCommands {
 		active = append(active, definitions[name])
 	}
-	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
-		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc), RecordWriteMode: recordrelations.WriteModeFor(tc.Source.AskMode),
-	}, active)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	run.surface = surface
-	if tc.Source.AskMode {
-		run.surface = surface.ReadOnly()
-	}
-	complete = true
-	return dispatcher, releaseSurface, nil
+	return active, nil
 }
 
 // parseProgram validates the entire unit; an excluded construct anywhere
@@ -687,17 +725,13 @@ func admitProgramCall(
 	binding *invocation.ProgramObjectiveBinding,
 	args map[string]any,
 	tc tools.ToolContext,
-) (context.Context, map[string]any, tools.ToolContext, []string, *toolexecution.ProgramProgressUpdate, error) {
+) (context.Context, map[string]any, tools.ToolContext, []string, error) {
 	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
 		settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-		return ctx, args, tc, nil, nil, settler.RecordToolReject(ctx, binding, tc, err)
+		return ctx, args, tc, nil, settler.RecordToolReject(ctx, binding, tc, err)
 	}
-	progressUpdate, err := extractProgramProgressUpdate(tool, args)
-	if err != nil {
-		return ctx, args, tc, nil, nil, err
-	}
-	return ctx, args, tc, requestedWriteRoots, progressUpdate, nil
+	return ctx, args, tc, requestedWriteRoots, nil
 }
 
 func assignObjectiveProgramID(binding *invocation.ProgramObjectiveBinding, programID string) {
@@ -720,17 +754,17 @@ func beginProgramWithObjective(
 		return err
 	}
 	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }
 
-// endUnstartedProgram settles an already-recorded program row and abandons its
+// endUnstartedProgram settles a recorded program row and abandons its
 // publication when startup fails before evaluation begins.
-func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error, programAlreadySettled bool) error {
+func endUnstartedProgram(ctx context.Context, r *ProgramRuntime, run *programRun, cause error) error {
 	cleanCtx := context.WithoutCancel(ctx)
 	var interruptErr error
-	if !programAlreadySettled && r != nil && r.Recorder != nil && run != nil {
+	if r != nil && r.Recorder != nil && run != nil {
 		detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 		interruptErr = r.Recorder.InterruptProgram(cleanCtx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, detailRef)
 	}
@@ -748,23 +782,23 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	sourceRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 	var nodes []toolcontract.ProgramNode
 	for _, location := range commandsurface.ExecutionLocations(plan.Statements) {
-		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: "submitted", Span: location.Span})
+		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: commandprogram.SubmittedSourceUnit, Span: location.Span})
 	}
 	spill, redacted, err := r.retainScreened(ctx, run.memory, run.root.Identity.ProgramID, []byte(run.source), false, scope, screening)
 	if err != nil {
 		return err
 	}
 	start := toolcontract.ProgramStart{
-		Version:       toolcontract.ProgramVersion{ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt, RootExecutionID: run.root.Identity.ExecutionID, LanguageVersion: plan.Version, CatalogDigest: plan.CatalogDigest, SourceUnitID: "submitted", SourceDigest: plan.SourceDigest, SourceReference: sourceRef},
+		Version:       toolcontract.ProgramVersion{ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt, RootExecutionID: run.root.Identity.ExecutionID, LanguageVersion: plan.Version, CatalogDigest: plan.CatalogDigest, SourceUnitID: commandprogram.SubmittedSourceUnit, SourceDigest: plan.SourceDigest, SourceReference: sourceRef},
 		PlanReference: sourceRef, SourceExact: !redacted, SyntaxValidated: true,
-		Sources: []toolcontract.ProgramSource{{UnitID: "submitted", Pin: toolcontract.SourcePin{SourceID: "submitted", Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
+		Sources: []toolcontract.ProgramSource{{UnitID: commandprogram.SubmittedSourceUnit, Pin: toolcontract.SourcePin{SourceID: commandprogram.SubmittedSourceUnit, Revision: plan.SourceDigest, Representation: toolcontract.UTF8SourceBytes, SHA256: plan.SourceDigest, EndByte: int64(len(run.source))}, DetailReference: sourceRef}},
 		Nodes:   nodes,
 	}
 	if err := errors.Join(outputs.BeginProgram(ctx, start, spill, redacted), spill.Close()); err != nil {
 		return err
 	}
 	if err := r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID); err != nil {
-		return endUnstartedProgram(ctx, r, run, err, false)
+		return endUnstartedProgram(ctx, r, run, err)
 	}
 	return nil
 }
@@ -971,7 +1005,7 @@ func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.
 }
 
 func (r *programRun) sourceText(unitID string) string {
-	if unitID == "" || unitID == "submitted" {
+	if unitID == "" || unitID == commandprogram.SubmittedSourceUnit {
 		return r.source
 	}
 	r.sourcesMu.RLock()

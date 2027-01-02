@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack, closing, contextmanager
 import io
-import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -33,6 +32,7 @@ def sidecar_fixture():
             suite_ww08, "create_isolated_session", return_value=("session", "project-a", "root", ""),
         ))
         patches.enter_context(patch.object(suite_ww08, "WaitWatchDriver", return_value=driver))
+        patches.enter_context(patch.object(suite_ww08, "choose_watch_model"))
         yield root, app, driver
 
 
@@ -65,17 +65,17 @@ class WW08ReceiptTests(unittest.TestCase):
                 client.start(timeout_s=1)
             client.close()
 
-    def test_replayed_cursors_must_have_the_same_payload_and_canceled_watch(self):
+    def test_replayed_cursors_must_have_the_same_payload_and_dismissed_watch(self):
         for defect in ("", "same-cursor-wrong-payload", "foreign-durable-cancel"):
             with self.subTest(defect=defect), sidecar_fixture() as fixture:
                 root, _, driver = fixture
-                driver.call_watch.return_value = "call", {}, {"watch_id": "agent", "handle": "watch-1"}
+                driver.propose_standing_watch.return_value = {"watch_id": "agent", "handle": "watch-1"}
                 create = envelope("create", "standing")
                 agent = envelope("agent", "agent")
                 mutations = [
                     envelope("rev", "standing", revision=2),
-                    envelope("delivery", "agent", revision=2),
-                    envelope("cancel", "agent", revision=3),
+                    envelope("delivery", "standing", revision=3),
+                    envelope("cancel", "agent", revision=2),
                 ]
                 replay = list(mutations)
                 if defect == "same-cursor-wrong-payload":
@@ -90,7 +90,7 @@ class WW08ReceiptTests(unittest.TestCase):
                     (409, {"code": "watch_revision_conflict"}),
                     (404, {"code": "watch_not_found"}),
                     (200, {"revision": 2}),
-                    (200, {"delivery": "wake"}),
+                    (200, {"revision": 3}),
                     (200, {"watch": {"state": "terminal"}, "receipt": {"handle": "watch-1"}}),
                     (200, {"watches": [{"watch_id": "agent"}]}),
                     (200, {"watches": [{"watch_id": "standing"}, {"watch_id": "agent"}]}),
@@ -106,7 +106,7 @@ class WW08ReceiptTests(unittest.TestCase):
                             db.execute("CREATE TABLE watch_registrations (watch_id TEXT, handle TEXT, state TEXT, terminal_outcome TEXT)")
                             db.executemany("INSERT INTO watch_registrations VALUES (?, ?, ?, ?)", [
                                 ("standing", "standing", "enabled", ""),
-                                ("other" if defect == "foreign-durable-cancel" else "agent", "watch-1", "terminal", "canceled"),
+                                ("other" if defect == "foreign-durable-cancel" else "agent", "watch-1", "terminal", "dismissed"),
                             ])
                             db.commit()
                     return code, value
@@ -124,83 +124,30 @@ class WW08ReceiptTests(unittest.TestCase):
                 resumed.close.assert_called_once()
                 second.close.assert_called_once()
 
-    def test_prompt_budget_rejects_an_incomplete_burst_and_archived_read_witness(self):
-        for defect in ("", "missing-registration", "read-refused", "missing-observation"):
+    def test_request_size_needs_eight_subscriptions_and_both_fires_told(self):
+        for defect in ("", "missing-registration", "read-refused", "missing-notice"):
             with self.subTest(defect=defect), sidecar_fixture() as fixture:
-                root, app, driver = fixture
-                registered = []
-
-                def request(path, body=None):
-                    if path == "/harness/llm/respond":
-                        registered.extend(body["tool_calls"])
-                    return {}
-
-                def pending(phase):
-                    tools = ["watch"]
-                    if registered:
-                        tools.append("watch_control")
-                    registrations = registered[:-1] if defect == "missing-registration" and len(registered) == 8 else registered
-                    messages = [
-                        {"role": "tool", "tool_result": {
-                            "outcome": "completed", "tool_call_id": call["id"],
-                            "content": {"watch_id": f"watch-id-{i}", "handle": f"watch-{i}"},
-                        }}
-                        for i, call in enumerate(registrations, 1)
-                    ]
-                    if phase == "c31:eight_watches_burst_pending":
-                        messages.append({"role": "system", "content":
-                            "Watch observations (receipt aa):\n- watch-7 [timer/satisfied]\n"
-                            + ("" if defect == "missing-observation" else "- watch-8 [timer/satisfied]")})
-                    return {
-                        "id": phase, "tools": tools, "messages": messages,
-                        "tool_schemas": [{"name": name, "schema": {}} for name in tools],
-                    }
-
-                app.request.side_effect = request
-                driver.await_pending.side_effect = pending
+                root, _, driver = fixture
+                handles = [f"watch-{number}" for number in range(1, 9)]
+                printed = handles[:-1] + ([""] if defect == "missing-registration" else handles[-1:])
+                driver.call_subscribe.side_effect = [("call", {"outcome": "completed"}, handle) for handle in printed]
+                told = handles[6:7] if defect == "missing-notice" else handles[6:]
+                driver.await_pending.side_effect = lambda phase: {"id": phase, "tools": ["command"], "messages": [
+                    {"role": "user", "content": f"Subscription {handle} has 1 new result."}
+                    for handle in told if phase == "c31:eight_watches_burst_pending"
+                ], "tool_schemas": [{"name": "command", "schema": {}}]}
                 driver.call_command.return_value = "read-call", {
                     "outcome": "rejected" if defect == "read-refused" else "completed",
                     "content": {"stdout": "# WW08 C31 ceilings fixture\n"},
                 }, ""
                 with patch.object(suite_ww08, "StorageObserver") as storage:
                     storage.return_value.snapshot.return_value = {"tables": {
-                        "watch_matches": [{"watch_id": "watch-id-7"}, {"watch_id": "watch-id-8"}],
+                        "watch_query_deliveries": [{"handle": handle, "offered_at": "now"} for handle in handles[6:]],
                     }}
                     result = suite_ww08.run_slot_c31_ceilings(root, engine_bin=None, timeout_s=1)
                 self.assertTrue(result["checks"]["one_watch_registered"])
                 self.assertEqual(result["checks"]["eight_distinct_watches_registered"], defect != "missing-registration")
                 if defect != "missing-registration":
-                    driver.call_command.assert_called_once_with("cat README.md", progress_label="Read the C31 fixture")
                     self.assertEqual(result["checks"]["fixture_read_completed"], defect != "read-refused")
-                    self.assertEqual(result["checks"]["both_timer_observations_rendered"], defect != "missing-observation")
-                    delays = {call["args"]["conditions"][0]["delay_ms"] for call in registered}
-                    self.assertEqual(len(delays), 8)
-                self.assertEqual(result["status"], "failed" if defect else "passed")
-
-    def test_guidance_parity_preserves_the_actual_watch_floor_and_reports_missing_conditions(self):
-        with sidecar_fixture() as fixture:
-            root, _, driver = fixture
-            for condition_kinds in (
-                ["process_done", "timer", "file_change", "git_ref", "http_ready", "port_ready"],
-                ["process_done", "timer"],
-            ):
-                with self.subTest(kinds=condition_kinds):
-                    watch = {"name": "watch", "schema": {"properties": {
-                        "standing": {}, "delivery": {"enum": ["collect", "wake"]},
-                        "conditions": {"items": {"properties": {"kind": {"enum": condition_kinds}}}},
-                    }}}
-                    control = {"name": "watch_control", "schema": {"properties": {
-                        "handle": {}, "operation": {"enum": ["inspect", "set_delivery", "cancel"]},
-                    }}}
-                    driver.await_pending.side_effect = (
-                        {"id": "idle", "tools": ["watch"], "tool_schemas": [watch]},
-                        {"tools": ["watch", "watch_control", "wait"], "tool_schemas": [watch, control],
-                         "messages": [{"role": "tool", "content": json.dumps({
-                             "state": "pending", "wait_condition": {"kind": "watch_match", "handles": ["watch-1"]},
-                         })}]},
-                    )
-                    destination = root / str(len(condition_kinds))
-                    result = suite_ww08.run_slot_c31_guidance_parity(destination, engine_bin=None, timeout_s=1)
-                    self.assertTrue(result["checks"]["guidance_permitted_next_calls_parity"])
-                    self.assertEqual(result["checks"]["live_watch_conditions_parity"], len(condition_kinds) == 6)
-                    self.assertEqual(result["status"], "passed" if len(condition_kinds) == 6 else "failed")
+                    self.assertEqual(result["checks"]["both_fires_told"], defect != "missing-notice")
+                self.assertEqual(result["status"], "failed" if defect else "passed", result)

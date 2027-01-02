@@ -130,6 +130,9 @@ type Request struct {
 	ReadRoots        []string
 	// ReadDenyPaths are host-resolved per-action exclusions.
 	ReadDenyPaths []string
+	// PersonalPlaces follow the person's settings and answers as they are at
+	// launch, so an answer given since the review does not change what was reviewed.
+	PersonalPlaces PersonalPlaces `json:"-"`
 	// PathRules are the person's path rules, with what was approved in them.
 	PathRules []pathrule.Rule `json:",omitempty"`
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
@@ -236,11 +239,11 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		return preparedRequest{}, err
 	}
 	grantedWriteRoots := normalizePathList(req.GrantedWriteRoots)
-	if err := ValidateGrantedWriteRoots(grantedWriteRoots); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteRoots, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedWriteFiles := normalizePathList(req.GrantedWriteFiles)
-	if err := ValidateGrantedWriteRoots(grantedWriteFiles); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteFiles, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedReadRoots := normalizePathList(req.GrantedReadRoots)

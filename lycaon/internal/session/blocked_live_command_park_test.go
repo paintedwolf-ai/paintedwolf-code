@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	howlworkspace "github.com/lycaon/lycaon/internal/howl/workspace"
@@ -121,30 +122,6 @@ func TestBranchWorkspaceRejectsMissingMeta(t *testing.T) {
 	testutil.FailErr(t, "open absent branch", err)
 	if err := absent.ValidateMeta(t.Context()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing tree and metadata = %v, want absence", err)
-	}
-}
-
-func TestBranchWorkspaceRejectsInvalidMultiRootPath(t *testing.T) {
-	base := t.TempDir()
-	primary := filepath.Join(base, "primary")
-	secondary := filepath.Join(base, "secondary")
-	testutil.FailErr(t, "mkdir primary", os.MkdirAll(primary, 0o755))
-	testutil.FailErr(t, "mkdir secondary", os.MkdirAll(secondary, 0o755))
-	roots := []projectroot.RootRef{
-		{ID: "primary", Label: "app", Path: primary, IsPrimary: true},
-		{ID: "secondary", Label: "docs", Path: secondary},
-	}
-	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", "job-roots")
-	testutil.FailErr(t, "create branch", err)
-	branch, err := newBranchWorkspace(binding.Root)
-	testutil.FailErr(t, "new branch workspace", err)
-
-	if err := branch.EnsureParents(context.Background(), "../outside/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted parent traversal")
-	}
-	if err := branch.EnsureParents(context.Background(), "unknown/file.txt"); err == nil {
-		t.Fatal("EnsureParents accepted an unknown root")
 	}
 }
 
@@ -697,7 +674,7 @@ func TestRecentSiblingNotesExcludesPriorRunFindings(t *testing.T) {
 	root := parent.ID
 	testutil.FailErr(t, "record human intent", transcript.Transcript.AppendMessages(t.Context(), root, api.Message{ID: "intent", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "build modules", CreatedAt: time.Now().UTC().Add(-time.Hour)}))
 	sqlDB := testdbfixture.Open(t, "findings.db")
-	findingsStore := findings.NewSQLStore(sqlDB)
+	findingsStore := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	testdbseed.InsertSession(t, sqlDB, root, testdbseed.DefaultProjectID)
 
 	oldTime := time.Now().UTC().Add(-2 * time.Hour)

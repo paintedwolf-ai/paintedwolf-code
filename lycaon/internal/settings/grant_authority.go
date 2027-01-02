@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,17 +14,39 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
-	return g.offersForCard(action, result, true)
+	return g.offersNamingRules(action, result, true)
 }
 
 // AbsorbedGrantOffers omits the time rung supplied by the capability card.
 func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
-	return g.offersForCard(action, result, false)
+	return g.offersNamingRules(action, result, false)
+}
+
+// offersNamingRules names the path rules of the card in each offered approval of
+// a path, which answers those rules later and no others.
+func (g *RuleApprovalGate) offersNamingRules(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
+	offers, err := g.offersForCard(action, result, ownsCard)
+	if err != nil || len(offers) == 0 {
+		return offers, err
+	}
+	rules := hitl.PathRuleKeys(result.MatchedRules)
+	for i := range offers {
+		if len(rules) == 0 || offers[i].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+			continue
+		}
+		grant := canonicalizePathGrant(offers[i].Grant)
+		if grant.Predicate.Path != nil {
+			grant.Predicate.Path.Rules = rules
+			offers[i].Grant = grant
+		}
+	}
+	return offers, nil
 }
 
 func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
@@ -44,6 +67,12 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	if !ownsCard {
 		group = hitl.GroupAlsoAllow
 	}
+	ruled := slices.ContainsFunc(result.MatchedRules, func(rule hitl.ApprovalRuleMatch) bool {
+		return rule.Category == string(ApprovalCategoryPath)
+	})
+	if ruled {
+		action = withRuledFiles(g.policyFor(context.Background(), action).layers, action)
+	}
 	if executionCapabilityDecision(result) {
 		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
 	}
@@ -52,6 +81,9 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
+	if row := action.Invocation.Row; row != nil {
+		predicate.Pattern = rowAnswerSubject(action.Invocation, result.MatchedRules)
+	}
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
 		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
@@ -94,8 +126,10 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	if hostResourcePrimary {
 		predicate = hostResourceGrantPredicate(action)
 	}
-	if ownsCard && (predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "") {
-		offers := withinReuse(exactActionGrantOffers(action, reuse, true, ""), reuse)
+	// Approving a tool or a command as such would not answer a path rule.
+	exact := predicate.Category == ApprovalCategoryCommand || predicate.Pattern == ""
+	if ownsCard && exact || ruled && !exact && predicate.Category != ApprovalCategoryPath {
+		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
 	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
@@ -208,6 +242,9 @@ func groupOffers(offers []hitl.ApprovalGrantOffer, group string) []hitl.Approval
 func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule ApprovalRule, scope hitl.ApprovalGrantScope, witness hitl.ApprovalGrantWitness, group string) hitl.ApprovalGrantOffer {
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
+	if rule.Category == ApprovalCategoryTool && action.Invocation.Row.StandsFor(rule.Pattern) {
+		coverage = "“" + strings.Join(recordrelations.ActsOf(rule.Pattern), "”, “") + "”"
+	}
 	idChat, idProject, idWitness, reaskWhen := bindPredicateOfferIdentity(action, rule, scope, witness)
 	predicate := hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(rule.Category), Pattern: rule.Pattern}
 	if rule.Category == ApprovalCategoryHost {
@@ -233,7 +270,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		// Single-use permits are minted per call, never offered as a lease.
 	case hitl.ApprovalGrantScopeChat:
 		rung = hitl.ApprovalRungChat
-		grant.Title = hitl.TitleAllowForThisChat
+		grant.Title = predicate.ChatTitle()
 		grant.ExpiresWhen = hitl.ExpiresWhenChatDeleted
 	case hitl.ApprovalGrantScopeProject:
 		rung = hitl.ApprovalRungProject
@@ -399,6 +436,9 @@ func coverageForRule(rule ApprovalRule) string {
 	case ApprovalCategoryHostResource:
 		return "use of host resources `" + strings.ReplaceAll(rule.Pattern, ",", "`, `") + "`"
 	case ApprovalCategoryTool:
+		if approval, ok := recordrelations.ApprovalOf(rule.Pattern); ok {
+			return "“" + approval.Title + "”"
+		}
 		return "the `" + rule.Pattern + "` tool"
 	case ApprovalCategoryCommand, ApprovalCategorySocketPath,
 		ApprovalCategorySecret, ApprovalCategorySecretRedact, ApprovalCategoryActionSet,
@@ -605,7 +645,7 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 // approvalScopeRef resolves the settings layer an action is evaluated against.
 // An action carrying either project identity reads the project layer.
 func approvalScopeRef(action hitl.ProposedAction) (llm.SettingsScope, ProjectRef) {
-	return ScopeForProjectRef(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return ScopeForProjectRef(projectRef(action.Scope))
 }
 
 // effectiveConfig is the merged device-and-project approval policy for one action.
@@ -613,7 +653,7 @@ func (g *RuleApprovalGate) effectiveConfig(action hitl.ProposedAction) ApprovalC
 	if g == nil || g.store == nil {
 		return ApprovalConfig{}
 	}
-	return g.store.EffectiveConfig(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return g.store.EffectiveConfig(projectRef(action.Scope))
 }
 
 func (g *RuleApprovalGate) GrantCovers(action hitl.ProposedAction) bool {

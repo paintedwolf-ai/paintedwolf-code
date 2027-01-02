@@ -204,7 +204,7 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	}
 	kept := make(map[string]Load, len(s.standing))
 	for name, load := range s.standing {
-		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(load, s.identities[name])) {
+		if s.surfaceKnown && !s.presents(name, load) {
 			continue
 		}
 		if !load.Source.OptionalForBudget() && load.Source != SourceCompanion {
@@ -217,7 +217,7 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	}
 	out := make(map[string]bool, len(kept))
 	for name := range kept {
-		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(kept[name], s.identities[name])) {
+		if s.surfaceKnown && !s.presents(name, kept[name]) {
 			continue
 		}
 		out[name] = true
@@ -225,11 +225,12 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	return out
 }
 
-// Activate records tools request_tools loaded for need; they stand while
-// authorized with matching catalog identity.
-func (l *Ledger) Activate(sessionID string, names []string, need string) {
+// Activate records tools request_tools loaded for need and returns those the
+// current surface accepts; they stand while authorized with matching catalog
+// identity.
+func (l *Ledger) Activate(sessionID string, names []string, need string) (stand []string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" || len(names) == 0 {
-		return
+		return nil
 	}
 	need = strings.TrimSpace(need)
 	l.mu.Lock()
@@ -238,9 +239,10 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	joining := s.nextJoining(true)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
-			if s.surfaceKnown && !s.loadable[name] {
+			if s.surfaceKnown && !s.accepts(name) {
 				continue
 			}
+			stand = append(stand, name)
 			s.requested[name] = need
 			id := strings.TrimSpace(s.identities[name])
 			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested || cur.Identity != id {
@@ -252,6 +254,7 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 			}
 		}
 	}
+	return stand
 }
 
 // StandingActivations groups the standing tools by the event that loaded them,
@@ -642,6 +645,13 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.used = used
 }
 
+// ToolNotLoaded is a named tool that stays unavailable, with the code of the
+// refusal that says why.
+type ToolNotLoaded struct {
+	Tool string `json:"tool"`
+	Code string `json:"code"`
+}
+
 // RequestToolsResult is the request_tools payload the ledger replays.
 type RequestToolsResult struct {
 	FullCatalog   bool       `json:"full_catalog,omitempty"`
@@ -652,7 +662,9 @@ type RequestToolsResult struct {
 	// Nearest names the loaded tools that were the closest matches rather
 	// than confident ones; their descriptions decide whether they fit.
 	Nearest []string `json:"nearest,omitempty"`
-	Note    string   `json:"note,omitempty"`
+	// NotLoaded lists the tools the request named that the next request cannot offer.
+	NotLoaded []ToolNotLoaded `json:"not_loaded,omitempty"`
+	Note      string          `json:"note,omitempty"`
 }
 
 func replayLoads(history []api.Message) (requested map[string]string, used map[string]bool) {
@@ -680,7 +692,7 @@ func replayLoads(history []api.Message) (requested map[string]string, used map[s
 			continue
 		}
 		receipt := result.Invocation
-		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.Invoked {
+		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.WasInvoked() {
 			continue
 		}
 		var payload RequestToolsResult

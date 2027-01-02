@@ -33,6 +33,15 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:  "source-comparisons-ask-what-was-left-out",
+		Claim: "Whoever compares two source generations asks whether a missing path was looked for, so an unreadable file never counts as deleted.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(sourceSnapshotDir, "Comparison"),
+			invariants.Decl(sourceSnapshotDir, "Gaps"),
+		},
+		Check: sourceComparisonsAskWhatWasLeftOut,
+	},
+	{
 		Name:  "installed-commands-have-one-reading",
 		Claim: "A rule about a program or its subcommand holds however the installed program is called.",
 		Anchors: []invariants.Anchor{
@@ -66,9 +75,34 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/sandbox/config.go:LoadConfig:SandboxProfile", Reason: "attached root surveys do not contribute policy"},
 			{Call: "check", Finding: "violation", Key: "internal/scan/catalog/scanner_catalog.go:LoadScannerCatalog:ScannerCatalog", Reason: "device settings select installed scanners and trusted projects may only enable them"},
 			{Call: "check", Finding: "violation", Key: "internal/sensitivepath/sensitivepath.go:Bundled:AskTriggerPathsDir", Reason: "the constructor stores a path for Load to merge by catalog ID"},
-			{Call: "check", Finding: "violation", Key: "internal/settings/approvals.go:bundledApprovalConfig:SecurityApprovals", Reason: "device and project approval preferences override the shipped defaults"},
+			{Call: "check", Finding: "violation", Key: "internal/settings/approvals_validate.go:bundledApprovalConfig:SecurityApprovals", Reason: "device and project approval preferences override the shipped defaults"},
 		},
 		Check: securityOverlaysOnlyTighten,
+	},
+	{
+		Name:    "approval-cards-deliver-their-answer",
+		Claim:   "Every production function that opens an approval card waits for its answer via WaitForCheckpoint.",
+		Anchors: []invariants.Anchor{invariants.Func("internal/hitl", "WaitForCheckpoint")},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/api/harness_approval.go:handleHarnessToolApprovalCheckpoint", Reason: "the test harness opens a card with no agent call behind it"},
+			{Call: "check", Finding: "violation", Key: "internal/api/contractfixture/approval_checkpoints_fixtures.go:RequestExplicitAPIApprovalCheckpoint", Reason: "the fixture hands its open card to the contract test that answers it"},
+		},
+		Check: approvalCardsDeliverTheirAnswer,
+	},
+	{
+		Name:    "credential-places-have-one-list",
+		Claim:   "Go code takes the folders that hold credentials from the catalog, so no executor refuses them by a list of its own.",
+		Anchors: []invariants.Anchor{invariants.File(credentialFiles), invariants.Func("internal/protectedpath", "IsCredentialFile")},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/portablepython/service.go:<package>", Reason: "names what a program is stopped at when no card would ask; a use that asks is never stopped by it"},
+		},
+		Check: credentialPlacesHaveOneList,
+	},
+	{
+		Name:    "checkpoint-registrations-end-from-stored-state",
+		Claim:   "Every production function clearing a pending checkpoint registration reads stored state via PollCheckpoint first.",
+		Anchors: []invariants.Anchor{invariants.Decl("internal/session/approvalstate", "AskGate.FinishCheckpoint")},
+		Check:   checkpointRegistrationsEndFromStoredState,
 	},
 	{
 		Name:    "stored-row-readers-keep-decode-errors",
@@ -82,11 +116,7 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/authzcontext/store.go:scanEventRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/project/worktrees/inventory.go:checkoutFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/project/worktrees/usage.go:SummarizeChatRepoUsages", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/finding_history.go:FixedFindingsSince", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/metadata.go:scanMetadata", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/store_rows.go:codeScanFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_compaction.go:readCompactionView", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_transcript_write.go:updateMessageSQL", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 		},
 		Check: storedRowReadersKeepDecodeErrors,
 	}, {
@@ -94,5 +124,16 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Claim:   "A search result derives whether it is incomplete from its coverage gaps, so a partial result always names what was not covered.",
 		Anchors: []invariants.Anchor{invariants.Decl(symbolSearchDir, "Result.Incomplete")},
 		Check:   symbolsearchIncompleteFollowsGaps,
+	}, {
+		Name:  "stream-screening-says-whether-it-was-cut",
+		Claim: "Every screening of captured output says whether its input was cut, so the start of a secret at the cut is held back.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(secretMatchDir, "StreamPolicy"),
+			invariants.Decl(captureProjectionDir, "StreamOptions"),
+		},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/bgprocess/output_command.go:(*Output).screenWindow", Reason: "the end of a running program's output is open, not cut: a prompt that waits for input has to stay readable, and only the output rows hold back a managed value that may have begun"},
+		},
+		Check: streamScreeningSaysWhetherItWasCut,
 	},
 }}

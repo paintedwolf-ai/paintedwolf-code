@@ -17,6 +17,10 @@ func (c *closerList) Track(_ string, _ int, fn func(context.Context) error) {
 	c.closers = append(c.closers, fn)
 }
 
+func (c *closerList) TrackInput(name string, order int, release func(context.Context) error) {
+	c.Track(name, order, release)
+}
+
 func (c *closerList) close(t *testing.T) {
 	t.Helper()
 	for _, fn := range slices.Backward(c.closers) {

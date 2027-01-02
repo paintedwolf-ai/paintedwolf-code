@@ -53,6 +53,8 @@ A [protected folder](projects.md#protected-paths-in-attached-folders) has no dat
 
 A saved file belongs to one view of a folder: the chat or worker attempt, its worktree, its tool profile and its read scope. A different view opens a different database, so changing permissions never exposes rows gathered under wider ones. Each saved table also records the folders it was read from, and is readable only while the caller can still read all of them.
 
+A watch follows the same database, view definition, table keys and columns it reads, so rebuilding a table in the same form or adding an unused column leaves it running.
+
 A writable command can create, change and remove saved rows. SQLite commits a standalone statement as one transaction. If input ends with unsaved changes, the command reports a stop and rolls them back. Earlier commits stand. Each commit stores its receipt in the same transaction, so replay of the same operation cannot repeat the write.
 
 ## What a Python program saves

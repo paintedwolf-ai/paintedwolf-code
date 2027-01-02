@@ -83,13 +83,19 @@ func (st *compileState) storeWhere(builder *storeQueryBuilder, expression string
 	if expression != "1" {
 		where = append(where, expression)
 	}
-	if !st.includeFindings {
+	if st.includeFindings {
+		where = append(where, ReportedRowPredicate)
+	} else {
 		where = append(where, "e.hit_kind != ?")
 		builder.whereArgs = append(builder.whereArgs, HitKindFinding)
 	}
 	if !st.includeDrafts {
 		where = append(where, "COALESCE(e.role, '') != ?")
 		builder.whereArgs = append(builder.whereArgs, "draft")
+	}
+	if kind := st.ctx.WithoutKind; kind != "" {
+		where = append(where, "NOT EXISTS (SELECT 1 FROM messages omitted WHERE omitted.id = e.message_id AND omitted.kind = ?)")
+		builder.whereArgs = append(builder.whereArgs, string(kind))
 	}
 	if !st.ctx.IncludeTombstoned {
 		where = append(where, "e.tombstoned = 0")

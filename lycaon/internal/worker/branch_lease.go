@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -383,48 +385,61 @@ func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus,
 
 // RecoverOrphanedMergeApplies repairs expired promotion leases. It lists again
 // at once after a pass that repaired one and waits a lease interval only when
-// the remaining leases are still live.
+// the remaining leases are still live. A merge that cannot be repaired is reported
+// once and waits for the next start.
 func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 	if s == nil || s.Store == nil || s.Queue == nil {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
-	deferred := map[string]struct{}{}
+	merges := bootrecovery.Items{Kind: "merge"}
+	failed := map[string]bool{}
 	for {
 		ids, err := s.Store.ListMergeApplying(ctx)
 		if err != nil {
-			return err
+			return errors.Join(merges.Err(), err)
 		}
+		ids = slices.DeleteFunc(ids, func(id string) bool { return failed[id] })
 		if len(ids) == 0 {
-			return nil
+			return merges.Err()
 		}
-		repaired := false
+		progressed := false
 		for _, id := range ids {
-			task, err := s.Store.ReadableJob(ctx, id)
-			if err != nil || task.MergeStatus != api.WorkerMergeStatusApplying {
-				continue
+			if err := merges.Settle(ctx, id, func(ctx context.Context) error {
+				repaired, err := s.repairOrphanedApply(ctx, id)
+				failed[id] = err != nil
+				progressed = progressed || repaired || err != nil
+				return err
+			}); err != nil {
+				return errors.Join(merges.Err(), err)
 			}
-			lock, lockErr := s.lockPromotion(ctx, task)
-			if lockErr != nil {
-				return lockErr
-			}
-			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
-			if _, told := deferred[id]; err != nil && !told {
-				deferred[id] = struct{}{}
-				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
-			}
-			repaired = repaired || (reclaimed && err == nil)
-			lock.release()
 		}
-		if repaired {
+		if progressed {
 			continue
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(merges.Err(), ctx.Err())
 		case <-time.After(mergeApplyLease / 3):
 		}
 	}
+}
+
+// repairOrphanedApply repairs one merge whose lease expired and reports whether it did.
+func (s *MergeService) repairOrphanedApply(ctx context.Context, id string) (bool, error) {
+	task, err := s.Store.ReadableJob(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("read the job of an unfinished merge: %w", err)
+	}
+	if task.MergeStatus != api.WorkerMergeStatusApplying {
+		return false, nil
+	}
+	lock, err := s.lockPromotion(ctx, task)
+	if err != nil {
+		return false, err
+	}
+	defer lock.release()
+	return s.reclaimOrphanedApply(ctx, task, id)
 }
 
 // mergeApplyClaim holds one promotion lease.

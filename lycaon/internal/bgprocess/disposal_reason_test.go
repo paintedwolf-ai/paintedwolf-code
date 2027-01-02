@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -99,5 +100,29 @@ func TestFailedAdmissionPreservesCauseAndSettlesEveryTeardown(t *testing.T) {
 				testutil.FailErr(t, "join failed launch", registry.Lifecycle.Close(t.Context()))
 			}
 		})
+	}
+}
+
+// Every declared way a command ends is its own exit, its time limit or a stop
+// that was asked for, and only its own exit says anything about what it checked.
+func TestOnlyACommandsOwnExitIsAVerdict(t *testing.T) {
+	reasons, err := enumvalues.Of[TerminationReason]()
+	testutil.FailErr(t, "list the reasons a command ends", err)
+	for _, reason := range reasons {
+		if stopped := reason != TerminationExited && reason != TerminationTimedOut; reason.IsStopped() != stopped {
+			t.Errorf("%s: stopped = %t", reason, reason.IsStopped())
+		}
+		for _, succeeded := range []bool{true, false} {
+			want := api.SourceVerdictUnverifiable
+			if reason == TerminationExited {
+				want = api.SourceVerdictFailed
+				if succeeded {
+					want = api.SourceVerdictPassed
+				}
+			}
+			if verdict, why := reason.Verdict("", succeeded); verdict != want || (why == "") != (reason == TerminationExited) {
+				t.Errorf("%s, succeeded %t: verdict %q because %q, want %q", reason, succeeded, verdict, why, want)
+			}
+		}
 	}
 }

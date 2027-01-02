@@ -4,20 +4,19 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
-	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 )
 
 // toolSurfaceWireView is the serialized provider tool shape.
@@ -80,7 +79,6 @@ type toolSurfaceMeasurements struct {
 func measureToolSurfaces(t *testing.T) toolSurfaceMeasurements {
 	t.Helper()
 	reg := toolfixture.ContractServeBootRegistry(t)
-	registerContractWorkerSurfaceTools(t, reg)
 
 	sandboxCfg, err := sandbox.LoadConfig()
 	contractcheck.FailErr(t, "sandbox.LoadConfig", err)
@@ -113,12 +111,9 @@ func measureToolSurfaces(t *testing.T) toolSurfaceMeasurements {
 
 // measureCoordinatorSurfaces sizes each coordinator surface the way the
 // prompt loop offers it: the plan's immediate tools upfront, its deferred
-// tools on request, all trimmed for the coordinator. A review phase offers
-// its own submit_verdict call, so each surface carries the largest one any
-// shipped phase composes.
+// tools on request, all trimmed for the coordinator.
 func measureCoordinatorSurfaces(t *testing.T, metas []tools.ToolMeta) map[string]toolSchemas {
 	t.Helper()
-	metas = withLargestPhaseVerdictCall(t, metas)
 	plans, err := surface.CompileToolPlans(1)
 	contractcheck.FailErr(t, "surface.CompileToolPlans", err)
 	out := make(map[string]toolSchemas, len(plans))
@@ -170,36 +165,4 @@ func marshalToolSurface(t *testing.T, label string, metas []tools.ToolMeta, coor
 	raw, err := json.Marshal(views)
 	contractcheck.FailErr(t, "marshal tool surface "+label, err)
 	return len(raw)
-}
-
-// withLargestPhaseVerdictCall replaces submit_verdict with the largest call
-// schema a shipped review phase composes.
-func withLargestPhaseVerdictCall(t *testing.T, metas []tools.ToolMeta) []tools.ToolMeta {
-	t.Helper()
-	manifests, err := workflowfixture.LoadMergedWorkflowCatalog(t)
-	contractcheck.FailErr(t, "load workflow catalog", err)
-	catalog := catalogVerdictCall(t)
-	var largest map[string]any
-	largestBytes := 0
-	for _, manifest := range manifests {
-		for _, phase := range manifest.PhaseDefs {
-			if phase.ReviewLoop == nil {
-				continue
-			}
-			schema, err := verdictcall.Compose(catalog, *phase.ReviewLoop, manifest.ReportBrief())
-			contractcheck.FailErr(t, "compose "+manifest.ID+" "+phase.ID+" verdict schema", err)
-			raw, err := json.Marshal(tools.ProjectProviderToolMeta(tools.ToolMeta{ArgsSchema: schema}).ArgsSchema)
-			contractcheck.FailErr(t, "marshal "+manifest.ID+" "+phase.ID+" verdict schema", err)
-			if len(raw) > largestBytes {
-				largest, largestBytes = schema, len(raw)
-			}
-		}
-	}
-	out := slices.Clone(metas)
-	for i := range out {
-		if out[i].Name == "submit_verdict" && largest != nil {
-			out[i].ArgsSchema = largest
-		}
-	}
-	return out
 }

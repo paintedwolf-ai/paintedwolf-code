@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
@@ -64,11 +65,32 @@ func InsertProjectRootWithID(t *testing.T, sqlDB store, projectID, rootID, path 
 	}
 	now := formatTime(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `
-		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, rootID, projectID, path, rootID, isPrimary, now)
+		INSERT INTO project_roots (id, project_id, path, label, variable, is_primary, added_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, rootID, projectID, path, rootID, rootVariable(rootID), isPrimary, now)
 	testutil.FailErr(t, "insert project root", err)
 	return rootID
+}
+
+// rootVariable names a folder for programs. Every attached folder has such a
+// name, and a chat reaches none without it.
+func rootVariable(rootID string) string {
+	return "root_" + strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, strings.ToLower(rootID))
+}
+
+// InsertScan records a scan in one state.
+func InsertScan(t testing.TB, sqlDB store, scanID string, status api.CodeScanStatus) {
+	t.Helper()
+	_, err := sqlDB.ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/scanned', '[]', ?, ?, ?)
+	`, scanID, status, formatTime(time.Now().UTC()), scanID)
+	testutil.FailErr(t, "insert scan", err)
 }
 
 // InsertDraftScratchRoot attaches the primary draft root.

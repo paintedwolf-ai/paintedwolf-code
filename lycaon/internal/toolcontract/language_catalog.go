@@ -39,10 +39,19 @@ type LanguageSpecification struct {
 	Platforms         map[string]string          `json:"platforms"`
 	OptionGrammar     map[string]string          `json:"option_grammar"`
 	Retention         string                     `json:"retention"`
-	SettlementReserve map[string]int64           `json:"settlement_reserve"`
+	SettlementReserve SettlementReserve          `json:"settlement_reserve"`
 	SchemaCopy        string                     `json:"schema_copy"`
 	// ValueRoles declares the host treatment of option value roles that have one.
 	ValueRoles map[string]ValueRole `json:"value_roles"`
+}
+
+// SettlementReserve is the trace capacity that a program keeps free, so that
+// each started execution and the program itself can record how they ended.
+type SettlementReserve struct {
+	ChildEvents  int64 `json:"per_live_child_events"`
+	ChildBytes   int64 `json:"per_live_child_bytes"`
+	ParentEvents int64 `json:"parent_events"`
+	ParentBytes  int64 `json:"parent_bytes"`
 }
 
 // LanguageDiagnostic identifies the typed refusal and its location/help contract.
@@ -167,6 +176,9 @@ type EffectRequirement struct {
 	// When selects this mode; the one mode without conditions is the default.
 	When        []ModeCondition    `json:"when,omitempty"`
 	Alternative *EffectAlternative `json:"alternative,omitempty"`
+	// ReviewsEachFile marks a mode that works out which files it changes and
+	// asks about each of them before it changes the first.
+	ReviewsEachFile bool `json:"reviews_each_file,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.
@@ -455,13 +467,6 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 	c.Language.Platforms = cloneStringMap(c.Language.Platforms)
 	c.Language.OptionGrammar = cloneStringMap(c.Language.OptionGrammar)
 	c.Language.ValueRoles = maps.Clone(c.Language.ValueRoles)
-	if c.Language.SettlementReserve != nil {
-		reserve := make(map[string]int64, len(c.Language.SettlementReserve))
-		for k, v := range c.Language.SettlementReserve {
-			reserve[k] = v
-		}
-		c.Language.SettlementReserve = reserve
-	}
 	if c.Commands != nil {
 		commands := make([]CommandSpecification, len(c.Commands))
 		for i, cmd := range c.Commands {

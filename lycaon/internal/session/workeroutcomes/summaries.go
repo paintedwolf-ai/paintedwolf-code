@@ -32,6 +32,9 @@ type workerSummaryDraft struct {
 	status        string
 	body          string
 	maxChars      int
+	// notice is the host's account of a check the report failed.
+	notice   string
+	rejected *workercompletion.RejectedReferences
 }
 
 // Append adds a terminal worker row to the parent transcript.
@@ -114,23 +117,18 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		}
 		summary = eval.Summary
 	}
-	body := ""
-	if feedback != nil {
-		rendered, err := guidance.RenderPolicyCopy(ctx, feedback.Code, feedback.Effect, feedback.Copy, feedback.Details)
-		if err != nil {
-			return "", fmt.Errorf("render frozen worker policy feedback: %w", err)
-		}
-		summary = strings.TrimSpace(rendered)
-	} else if summary == "" && hintCode != "" && m.workflowHints != nil {
-		formatted, err := guidance.FormatWorkerSummaryFeedback(m.workflowHints, hintCode, nil)
+	notice := ""
+	var check reportCheck
+	if feedback != nil || summary == "" && hintCode != "" {
+		check = reportCheckFor(ctx, m.workflowHints, hintCode, feedback)
+		notice, err = check.notice(ctx, strings.TrimSpace(report.Brief) != "")
 		if err != nil {
 			return "", err
 		}
-		body = strings.TrimSpace(formatted)
 	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
 		input: in, parent: parent, task: task, childMessages: childMessages, report: report, proof: proof,
-		summary: summary, hintCode: hintCode, status: status, body: body, maxChars: maxChars,
+		summary: summary, hintCode: hintCode, status: status, maxChars: maxChars, notice: notice, rejected: check.rejected,
 	})
 }
 
@@ -179,8 +177,11 @@ func (m *Summaries) completeWorkerSummary(
 			return "", fmt.Errorf("suspended worker decision missing")
 		}
 		draft.status = string(api.WorkerSummaryStatusNeedsDecision)
-		draft.hintCode = ""
-		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
+		draft.hintCode, draft.notice, draft.rejected = "", "", nil
+		var err error
+		if draft.summary, draft.body, err = FormatWorkerDecision(ctx, draft.input.AgentType, *decisionReq); err != nil {
+			return "", err
+		}
 	}
 	proof := draft.proof
 	// The round's programs end before its record is written, which names what is left.
@@ -223,8 +224,10 @@ func (m *Summaries) completeWorkerSummary(
 		HintCode:        draft.hintCode,
 		NextRound:       nextRound,
 		NextRefused:     string(nextRefused),
+		PolicyNotice:    draft.notice,
 		Summary:         draft.summary,
 		Body:            draft.body,
+		Rejected:        draft.rejected,
 		Proof:           proof,
 		Report:          draft.report,
 		DecisionRequest: decisionReq,

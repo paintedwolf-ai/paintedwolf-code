@@ -20,11 +20,11 @@ func (p *operationPlan) runStash(effect gitstate.Effect, dir string) ([]byte, in
 	if err != nil {
 		return nil, -1, err
 	}
-	scratch, err := gitexec.MakeScratch(effect, "git-stash-index-*")
+	scratch, remove, err := gitexec.MakeScratch(effect, "git-stash-index-*")
 	if err != nil {
 		return nil, -1, err
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer remove()
 	opts := p.opts
 	opts.IndexFile = filepath.Join(scratch, "index")
 	if _, err := changeGit(effect, dir, opts, "read-tree", "HEAD"); err != nil {

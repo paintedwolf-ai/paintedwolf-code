@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -37,6 +38,13 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 			slog.WarnContext(ctx, "worker briefing: path reservations unread", "session_id", sess.ID, "error", err)
 		}
 		legCtx.ReservedPaths, legCtx.ReservedPathsUnread = holds, err != nil
+		legCtx.OtherWorkers, err = deps.PeerReservations.OtherWorkers(ctx, sess.ID)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "worker briefing: other workers unread", "session_id", sess.ID, "error", err)
+		}
 	}
 	if deps.Injects == nil {
 		return nil, fmt.Errorf("worker-leg inject: inject renderer not configured")
@@ -48,10 +56,7 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg inject reader: %w", err)
 	}
-	var guidance []api.Message
-	if strings.TrimSpace(legCtx.AgentsMDMessage.Content) != "" {
-		guidance = append(guidance, legCtx.AgentsMDMessage)
-	}
+	guidance := slices.Clone(legCtx.AgentsMDMessages)
 	block, err := inject.RenderWorkerLegInject(ctx, deps.Injects, reader, sess.ID, legCtx)
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg inject: %w", err)

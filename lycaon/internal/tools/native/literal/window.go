@@ -6,6 +6,8 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
 )
 
 // window is a head/tail selection: a count of lines or bytes, or for tail
@@ -101,7 +103,7 @@ func runHead(inv *invocation) error {
 	operands := inv.operandsOrStdin()
 	labels := newHeaders(inv, len(operands))
 	for _, operand := range operands {
-		in, err := inv.openField(operand, false)
+		in, err := inv.openHead(operand, w)
 		if err != nil {
 			return err
 		}
@@ -119,6 +121,28 @@ func runHead(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+// openHead opens one input. A count of bytes reads no more than that of a
+// device, which need not end.
+func (inv *invocation) openHead(operand commandprogram.Field, w window) (*input, error) {
+	if !w.bytes || operand.Value == "-" || operand.ProcessSubstitution() != nil {
+		return inv.openField(operand, false)
+	}
+	bound, err := inv.paths.Bind(inv.ctx, operand.Value, false)
+	if err != nil || bound.Null {
+		return inv.openField(operand, false)
+	}
+	inv.closeCurrentStream()
+	device, ok, err := inv.owners.Revisions.OpenNamedDevice(inv.ctx, inv.tc, bound.Resolved.Abs)
+	if err != nil {
+		return inv.ordinaryInput(operand.Value, err)
+	}
+	if !ok {
+		return inv.openField(operand, false)
+	}
+	inv.currentStream = device
+	return &input{label: operand.Value, stream: device, bound: bound}, nil
 }
 
 var errWindowDone = errors.New("window complete")

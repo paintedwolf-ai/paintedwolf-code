@@ -23,7 +23,7 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 			return err
 		}
 	}
-	before, err := s.Registry.Get(ctx, id)
+	before, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
 		return err
 	}

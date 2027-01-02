@@ -128,7 +128,7 @@ func stubbedContractExecutor(t *testing.T) (*toolexecution.Executor, []tools.Def
 		defs = append(defs, stub)
 	}
 	sort.Slice(defs, func(i, j int) bool { return defs[i].Meta.Name < defs[j].Meta.Name })
-	if len(defs) < 50 {
+	if len(defs) < 20 {
 		t.Fatalf("the boot registry registered %d tools; the fixture no longer mirrors serve boot", len(defs))
 	}
 	return rt.Executor, defs

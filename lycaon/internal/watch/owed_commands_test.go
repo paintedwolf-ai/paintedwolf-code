@@ -76,7 +76,7 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 						t.Fatalf("the watch showed a known end again: %d", shown)
 					}
 				case "wait":
-					selected, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{registered.Handle}})
+					selected, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{registered.Handle}})
 					testutil.FailErr(t, "wait on the watch", err)
 					commands := WinnerCommands(selected.Winner.Report)
 					if !slices.Equal(commands, []string{handle}) {
@@ -92,9 +92,26 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 	}
 }
 
-// The message that shows a command's end settles the watch the command was
-// handed off with, but not while a later end of the same command is still owed.
-func TestAShownEndSettlesTheHandedOffWatch(t *testing.T) {
+// Every way that closes a command's end settles the watch the command was handed
+// off with, but not while a later end of the same command is still owed.
+func TestAClosedEndSettlesTheHandedOffWatch(t *testing.T) {
+	for name, closeEnd := range map[string]func(context.Context, *db.Store, string, owedresults.Occurrence) error{
+		"a message shows it": func(ctx context.Context, database *db.Store, sessionID string, end owedresults.Occurrence) error {
+			return db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+				_, err := owedresults.CloseTx(ctx, tx, sessionID, "message", []owedresults.Occurrence{end})
+				return err
+			})
+		},
+		"its source is gone": func(ctx context.Context, database *db.Store, sessionID string, end owedresults.Occurrence) error {
+			return owedresults.CloseGone(ctx, database, sessionID, end)
+		},
+	} {
+		t.Run(name, func(t *testing.T) { closedEndSettlesTheWatch(t, closeEnd) })
+	}
+}
+
+func closedEndSettlesTheWatch(t *testing.T, closeEnd func(context.Context, *db.Store, string, owedresults.Occurrence) error) {
+	t.Helper()
 	const handle = "cmd-1"
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "handed-off-commands.db")
@@ -107,7 +124,7 @@ func TestAShownEndSettlesTheHandedOffWatch(t *testing.T) {
 		t.Helper()
 		testutil.FailErr(t, "change owed results", db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error { return run(tx) }))
 	}
-	handoff, err := store.HandoffDerivedCommand(ctx, owner, Authority{}, handle, 0)
+	handoff, err := store.WatchDerivedCommand(ctx, owner, Authority{}, handle)
 	testutil.FailErr(t, "hand off command", err)
 	for attempt := range int64(2) {
 		inTx(func(tx *sql.Tx) error {
@@ -117,15 +134,11 @@ func TestAShownEndSettlesTheHandedOffWatch(t *testing.T) {
 	_, err = store.RecordProcessDone(ctx, owner.SessionID, ProcessCompletionFact{Handle: handle, OccurrenceID: "end", Outcome: awaitstore.OutcomeSatisfied})
 	testutil.FailErr(t, "record end", err)
 	for attempt, pending := range []int{1, 0} {
-		inTx(func(tx *sql.Tx) error {
-			_, err := owedresults.CloseTx(ctx, tx, owner.SessionID, "message",
-				[]owedresults.Occurrence{{Kind: owedresults.KindProcess, SourceID: handle, Attempt: int64(attempt) + 1}})
-			return err
-		})
-		view, err := store.Inspect(ctx, owner, handoff.WatchHandle)
+		testutil.FailErr(t, "close the end", closeEnd(ctx, database, owner.SessionID, owedresults.Occurrence{Kind: owedresults.KindProcess, SourceID: handle, Attempt: int64(attempt) + 1}))
+		view, err := store.Inspect(ctx, owner, handoff.Handle)
 		testutil.FailErr(t, "inspect watch", err)
 		if view.PendingMatches != pending {
-			t.Fatalf("after attempt %d was shown the watch has %d ends to tell, want %d", attempt+1, view.PendingMatches, pending)
+			t.Fatalf("after attempt %d was closed the watch has %d ends to tell, want %d", attempt+1, view.PendingMatches, pending)
 		}
 	}
 }

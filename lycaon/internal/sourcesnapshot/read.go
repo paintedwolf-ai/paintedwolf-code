@@ -86,15 +86,11 @@ func readSnapshotMetadata(ctx context.Context, q *db.Queries, id string) (Snapsh
 		out.Roots = append(out.Roots, Root{Path: root.RootPath})
 		manifests = append(manifests, root.ManifestID)
 	}
-	boundaries, err := q.ListSourceSnapshotBoundaries(ctx, row.ID)
-	if err != nil {
+	if out.Boundaries, err = readBoundaries(ctx, q, row.ID); err != nil {
 		return Snapshot{}, nil, err
 	}
-	for _, b := range boundaries {
-		out.Boundaries = append(out.Boundaries, Boundary{
-			RootPath: b.RootPath, Path: b.Path, Reason: sandbox.BoundaryReason(b.Reason), Detail: b.Detail, Entries: int(b.Entries),
-		})
-		if sandbox.BoundaryReason(b.Reason).Budgeted() {
+	for _, b := range out.Boundaries {
+		if b.Budgeted() {
 			out.AdmissionMode = AdmissionScopeBounded
 		}
 	}
@@ -102,6 +98,20 @@ func readSnapshotMetadata(ctx context.Context, q *db.Queries, id string) (Snapsh
 		out.AdmissionMode = AdmissionScope
 	}
 	return out, manifests, nil
+}
+
+func readBoundaries(ctx context.Context, q *db.Queries, snapshotID string) ([]Boundary, error) {
+	rows, err := q.ListSourceSnapshotBoundaries(ctx, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Boundary
+	for _, b := range rows {
+		out = append(out, Boundary{
+			RootPath: b.RootPath, Path: b.Path, Reason: sandbox.BoundaryReason(b.Reason), Detail: b.Detail, Entries: int(b.Entries),
+		})
+	}
+	return out, nil
 }
 
 // Get loads snapshot metadata; entries are read separately.
@@ -200,14 +210,21 @@ func (s *Store) manifestEntriesUnder(ctx context.Context, manifest, rootPath, di
 	return nil
 }
 
+// HashedEntry is a file whose bytes no repository holds.
+type HashedEntry struct {
+	Entry
+	// Stored says that the content store has the bytes.
+	Stored bool
+}
+
 // HashedEntries lists files whose bytes need explicit retention, bounded by size and count.
-func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, limit int) ([]Entry, error) {
+func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, limit int) ([]HashedEntry, error) {
 	view, err := s.open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	defer view.release()
-	var out []Entry
+	var out []HashedEntry
 	for _, root := range view.Roots {
 		if len(out) >= limit {
 			break
@@ -223,7 +240,7 @@ func (s *Store) HashedEntries(ctx context.Context, id string, maxSize int64, lim
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, entry)
+			out = append(out, HashedEntry{Entry: entry, Stored: row.InStore != 0})
 		}
 	}
 	return out, nil

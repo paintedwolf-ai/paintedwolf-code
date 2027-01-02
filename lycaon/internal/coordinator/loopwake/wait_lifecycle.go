@@ -97,8 +97,8 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
 	if deliver {
 		l.Deliveries.stopWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
-	} else {
-		l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason)
+	} else if winner := l.Deliveries.closeWinner(ctx, strings.TrimSpace(sessionID), wakeReason); winner != nil {
+		l.Deliveries.WaitTold(winner.LeaseID)
 	}
 	l.BreakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
@@ -230,17 +230,6 @@ func (l *Waits) IsSleeping(sessionID string) bool {
 	return sleepArmedLocked(st, l.nowUTC())
 }
 
-// HasInterruptedWait reports whether sessionID has an unconsumed interrupted
-// wait deadline that wait(resume=true) can legitimately resume.
-func (l *Waits) HasInterruptedWait(sessionID string) bool {
-	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return !st.interruptedUntil.IsZero() && st.interruptedUntil.After(time.Now().UTC())
-}
 func (l *Waits) clearCompletedWorkflowWait(ctx context.Context, sessionID string) {
 	l.BreakSleep(ctx, sessionID, "workflow_complete", false)
 	st := l.sleep.state(sessionID)
@@ -290,39 +279,6 @@ func (l *Waits) maybeDisarmTimerOnBatchTerminal(ctx context.Context, sessionID s
 func (l *Waits) disarmTimerOnClosedBatch(ctx context.Context, sessionID string, live batch.State) {
 	l.DisarmTimerBackstop(ctx, sessionID)
 	l.Policy.dropClosedBatchPendingKicks(ctx, sessionID, live)
-}
-func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, bool) {
-	value, found := l.sleep.Load(sessionID)
-	if !found {
-		return waitSubscription{}, false
-	}
-	state := value.(*sessionSleep)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if len(state.watchHandles) > 0 {
-		return waitSubscription{}, false
-	}
-	if len(state.waitTriggers) == 0 {
-		return waitSubscription{}, false
-	}
-	for _, trigger := range state.waitTriggers {
-		// Readiness parameters are retained only in the durable lease.
-		if trigger == WaitTriggerHTTPReady || trigger == WaitTriggerPortReady {
-			return waitSubscription{}, false
-		}
-	}
-	subscription := waitSubscription{
-		UntilComplete:  state.untilComplete,
-		Triggers:       append([]WaitTrigger(nil), state.waitTriggers...),
-		ProcessHandles: append([]string(nil), state.processHandles...),
-		WorkerHandles:  append([]string(nil), state.workerHandles...),
-	}
-	if len(state.conditions) > 0 {
-		subscription.Conditions = cloneConditions(state.conditions)
-	} else {
-		subscription.Conditions = conditionsFromTriggers(subscription.Triggers, subscription.ProcessHandles, subscription.WorkerHandles)
-	}
-	return subscription, true
 }
 func (l *Waits) SessionSleepingOnProcess(sessionID, handle string) bool {
 	if l == nil || !l.IsSleeping(sessionID) {

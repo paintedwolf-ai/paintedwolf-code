@@ -20,6 +20,9 @@ func (d Deps) readCosts(ctx context.Context, req recordrelations.Request) ([]rec
 		breakdownCostRow("workers", summary.Workers, true),
 		breakdownCostRow("summarizer", summary.Summarizer, true),
 	}
+	if summary.CacheRefresh != nil {
+		rows = append(rows, breakdownCostRow("cache_refresh", *summary.CacheRefresh, true))
+	}
 	if filterPart == "" {
 		return rows, nil, nil
 	}

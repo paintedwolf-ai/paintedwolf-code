@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -128,9 +129,6 @@ type MergeService struct {
 	SourceHistory sourceledger.JobHistory
 	Documents     OverlayDocumentSynchronizer
 	DataDir       string
-	// Accounted hears of the result a rejection accounted for, so the
-	// checklist latch can release it.
-	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
 	Lanes        *WorkerLanes
@@ -155,7 +153,7 @@ func translateCheckpointError(ctx context.Context, s *MergeService, overlayID st
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return checkpointerrors.Translate(err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
+	return checkpointerrors.Translate(ctx, err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
 }
 
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.
@@ -287,11 +285,15 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 	if err == nil {
 		runs, err = s.Evidence.SourceRuns(ctx, task.ChildSessionID)
 	}
+	var delivery *workerdeliveries.Delivery
+	if err == nil {
+		delivery, err = s.Evidence.delivery(ctx, task)
+	}
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
 		return
 	}
-	proof, err := session.OverlaySourceProofForEntries(ctx, s.Evidence.Workspaces, task, entries, messages, runs, s.Evidence.command(ctx, task), checkpointID)
+	proof, err := session.OverlaySourceProofForEntries(ctx, s.Evidence.Workspaces, task, entries, messages, delivery, runs, s.Evidence.command(ctx, task), checkpointID)
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
 		return
@@ -329,7 +331,7 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
+	return toolrejection.FormatDecisionReject(ctx, code, withResultRef(ctx, refs, data), formatter)
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

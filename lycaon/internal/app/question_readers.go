@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -26,10 +24,9 @@ import (
 // Bind the questions to the same reach and statement snapshot as other records.
 // contentFor reads what a check is about as an invocation finds it now.
 func newQuestionReadersBinder(database db.Handle, contentFor func(tools.ToolContext) progress.ContentNow) func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers) {
-	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
-		WorkerCycleIsIdle: func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-			return workerCycleIsIdle(ctx, db.HandleOnTx(database, tx), sessionID)
+		WorkerCycle: func(ctx context.Context, tx *sql.Tx, sessionID string) (questionrelations.WorkerCycle, error) {
+			return workerCycle(ctx, db.HandleOnTx(database, tx), sessionID)
 		},
 		ResultCarriesOn:     resultCarriesOn,
 		HasPendingUserInput: pendingUserInput,
@@ -39,24 +36,24 @@ func newQuestionReadersBinder(database db.Handle, contentFor func(tools.ToolCont
 		questionrelations.BindReaders(readers, func(ctx context.Context, read func(questionrelations.ReaderContext) error) error {
 			return db.InReadSnapshot(ctx, database, func(tx *sql.Tx) error {
 				return read(questionrelations.ReaderContext{
-					Tx:          tx,
-					Reach:       *reach,
-					Guards:      guards,
-					Content:     content,
-					Now:         func() time.Time { return recordrelations.StatementTime(ctx) },
-					DefaultZone: zone,
+					Tx:      tx,
+					Reach:   *reach,
+					Guards:  guards,
+					Content: content,
+					Clock:   questionrelations.ClockFrom(ctx),
 				})
 			})
 		})
 	}
 }
 
-// workerCycleIsIdle applies the rule that wakes the coordinator to the records
+// workerCycle applies the rule that wakes the coordinator to the records
 // that snapshot holds.
-func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string) (bool, error) {
+func workerCycle(ctx context.Context, snapshot db.Handle, sessionID string) (questionrelations.WorkerCycle, error) {
+	var cycle questionrelations.WorkerCycle
 	sess, err := db.New(snapshot).GetSession(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("read session %s: %w", sessionID, err)
+		return cycle, fmt.Errorf("read session %s: %w", sessionID, err)
 	}
 	tasks := worker.NewTaskReads(snapshot)
 	reader := workerops.NewReader(workerrecords.New(snapshot), tasks, decisions.NewSQL(snapshot), nil, nil)
@@ -73,12 +70,17 @@ func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string
 		},
 	})
 	if unknown, ok := workeroutcomes.IsReadUnknown(err); ok && unknown.Kind == workeroutcomes.ReadUnknownRecoveryRequired {
-		return false, fmt.Errorf("%w: %w", questionrelations.ErrGuardUndecided, err)
+		return cycle, fmt.Errorf("%w: %w", questionrelations.ErrGuardUndecided, err)
 	}
 	if err != nil {
-		return false, err
+		return cycle, err
 	}
-	return reading.WholeSetWait("").Satisfied, nil
+	whole := reading.WholeSetWait("")
+	cycle.Idle = whole.Satisfied
+	if whole.InterruptReason.Interrupts() {
+		cycle.Blocked = string(whole.InterruptReason)
+	}
+	return cycle, nil
 }
 
 // resultCarriesOn reports of each finished job whether its worker works on by
@@ -108,4 +110,17 @@ func pendingUserInput(ctx context.Context, tx *sql.Tx, sessionID string) (bool, 
 		return store.EffectiveModeInTx(ctx, tx, id)
 	})
 	return run != nil && scaffoldvars.HasPendingUserInput(vars), err
+}
+
+// userAnswered reports whether the user answered this question of the chat.
+func (b *serveBuilder) userAnswered(ctx context.Context, sessionID, questionID string) (bool, error) {
+	var rows []recordrelations.UserQuestionsRow
+	err := db.InReadSnapshot(ctx, b.storage.Database, func(tx *sql.Tx) error {
+		var err error
+		rows, err = questionrelations.ReadUserQuestions(ctx, questionrelations.ReaderContext{
+			Tx: tx, Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: sessionID}},
+		}, recordrelations.Request{Equal: map[string]any{"question_id": questionID}})
+		return err
+	})
+	return err == nil && len(rows) == 1 && rows[0].AnsweredAt != nil, err
 }

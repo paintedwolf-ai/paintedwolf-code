@@ -9,9 +9,10 @@ import (
 	"os"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"golang.org/x/sys/unix"
 )
 
 const (

@@ -10,7 +10,7 @@ Workers run in separate sessions and private workspaces. Each round settles one 
 
 ## Why workers are isolated
 
-Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
+Each worker has its own child session and, for write work, a private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority because the coordinator has it; scratch files it names at a start are copied, and what it needs comes back in the result or a message.
 
 Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
 
@@ -66,13 +66,13 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 ## Worker model and rounds
 
-`task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result. A row in `workers` does [the same](host-records.md#workers-and-messages).
+Only the coordinator starts, instructs and stops workers: no tool profile or workflow opens that to a worker, which finishes its own work and tells the coordinator what should be split off. A row in [`workers`](host-records.md#workers-and-messages) starts one with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
 Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy, and an attempt that ended in a wait or in a question to the coordinator does not count; other failures settle the round at once. A report the host accepted ends the model's work: whatever stops the job after that, later attempts only settle it. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
-**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. Directing a working worker stays inside what its start was allowed; an instruction that begins a round is judged by the rules for starting a worker, with the agent that the round has. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
-Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
+A note is a row in `notes`, a question one in `decision_requests`. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
 
@@ -122,7 +122,9 @@ The root checklist is the single human-visible account. Until the coordinator ac
 
 ## Decisions and human checkpoints
 
-The coordinator reaches the person through a tool checkpoint, `ask_user` or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
+A worker asks its coordinator with a row of `decision_requests`. The row ends the round's turn and holds the round until an answer comes. The coordinator answers with a row of `decision_answers` that names the request by its id. Only an open request takes an answer, and only the first one: applying it removes the request and resumes the round in one transaction. An answer may name the person's answer that it passes on; the host then records the person as its source, and only after that question was answered.
+
+The coordinator reaches the person through a tool checkpoint, a question (a row of `user_questions`) or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
 
 ## Awaiting a person vs. host-managed continuation
 
@@ -130,7 +132,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 
 | State | Owner | What holds the session |
 |---|---|---|
-| **Awaiting a person (pending decision)** | Person | An explicit `ask_user` prompt, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
+| **Awaiting a person (pending decision)** | Person | An explicit question, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
 | **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
 | **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
@@ -138,7 +140,7 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 - **An unread instruction ends a parked worker's wait:** whether the instruction or the parked state is stored first, the worker resumes and reads it. A parked command stops first, and the worker resumes with the output it had produced.
 - **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
-- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
+- **Genuine holds stay protected:** a worker finish never replaces an open question, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 

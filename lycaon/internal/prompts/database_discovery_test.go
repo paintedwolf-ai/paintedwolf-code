@@ -28,7 +28,7 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 			effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 		}
 		profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: mode}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, FolderDatabase: true, SessionMode: mode}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
 		testutil.FailErr(t, "reader", err)
 		for _, label := range []string{"src", "long-folder-with-spaces-and-99", strings.Repeat("%25", 4) + "!?", strings.Repeat("%25", 11), strings.Repeat("%25", 71) + "~0123456789abcdef01234567"} {
 			refs := []projectroot.RootRef{{ID: "src", Label: label, Variable: "src", Path: "/src", IsPrimary: true}}
@@ -47,7 +47,7 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 					t.Fatal("template variables leaked or mutated the cached root identity")
 				}
 				claim, visible := row["database"].(prompts.DatabaseClaim)
-				if visible != bound || bound && claim != (prompts.DatabaseClaim{Operand: operand, Index: true, Writable: mode == "agent"}) {
+				if visible != bound || bound && claim != (prompts.DatabaseClaim{Operand: operand, Index: true, Writable: mode == "agent", Code: true, TextSearch: reader.CanReachProgram("rg")}) {
 					t.Fatal("incorrect database claim", row)
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
@@ -90,9 +90,11 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 					return n
 				}
 				row, notice := count(bound)-count(plain), count(boundNotice)-count(plainNotice)
-				t.Logf("mode=%s codec=%s label_bytes=%d row=%d bytes=%d notice=%d", mode, codec, len(label), row, len(bound)-len(plain), notice)
-				if row <= 0 || row > 192 || notice <= 0 || notice > 192 {
-					t.Fatalf("database row has %d tokens and notice %d", row, notice)
+				// The folder's own name is as long as the person made it.
+				name := count(operand)
+				t.Logf("mode=%s codec=%s label_bytes=%d row=%d bytes=%d notice=%d name=%d", mode, codec, len(label), row, len(bound)-len(plain), notice, name)
+				if row <= name || row > name+96 || notice <= name || notice > name+96 {
+					t.Fatalf("database row has %d tokens and notice %d for a name of %d", row, notice, name)
 				}
 			}
 		}

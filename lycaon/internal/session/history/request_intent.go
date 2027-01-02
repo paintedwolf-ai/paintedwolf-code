@@ -103,10 +103,10 @@ func restoreRequestOmissions(ctx context.Context, omission requestOmission, sour
 		return kept, nil
 	}
 	if omission.source.spans == nil {
-		omission.source = newHistorySource(source, nil, source)
+		omission.source = newHistorySource(source, store.EarlierMessages{}, source)
 	}
 	intervals := omission.source.omitted(modelcall.MergeOmissionIntervals(cuts))
-	notices, err := renderOmissionNoticesForIntervals(ctx, intervals, fallback != nil)
+	notices, err := renderOmissionNoticesForIntervals(ctx, intervals, omission.source.reports, fallback != nil)
 	if err != nil {
 		return nil, err
 	}

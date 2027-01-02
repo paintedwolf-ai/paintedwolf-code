@@ -321,17 +321,6 @@ func closeOverlay(s *MergeService, ctx context.Context, task *api.WorkerTask, re
 		}
 	}
 	sort.Strings(out.Orphaned)
-	if s.Accounted != nil {
-		var accounted []string
-		for _, update := range updates {
-			if update.Status == api.WorkerMergeStatusRejected {
-				accounted = append(accounted, update.JobID)
-			}
-		}
-		if len(accounted) > 0 {
-			s.Accounted(sessionID, accounted)
-		}
-	}
 	return out, nil
 }
 

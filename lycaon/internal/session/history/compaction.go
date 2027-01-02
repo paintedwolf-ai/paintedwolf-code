@@ -72,6 +72,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	if err != nil {
 		return false, false, nil
 	}
+	m.viewRepair(sc.WithConfig(cfg)).run(ctx, sess)
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := reader.loadPage(ctx, sess, cfg, false)
 	if err != nil {
 		return false, false, nil
@@ -283,19 +284,9 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 			view.Continuation = prior.Continuation
 			if pending != nil {
 				if candidate, replaced := replaceCarriedCompactionSummary(view.Messages, prior.Messages, pending.Messages); replaced {
-					info, err := m.sessionInfo(ctx, sess, originals)
-					if err != nil {
-						return err
-					}
-					fits, fitErr := compaction.ProjectionDoesNotGrow(info, view.Messages, candidate)
-					if fitErr != nil {
-						return fitErr
-					}
-					if fits {
-						view.Messages = candidate
-						view.Continuation = pending.Continuation
-						view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(candidate))
-					}
+					view.Messages = candidate
+					view.Continuation = pending.Continuation
+					view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(candidate))
 				}
 			}
 		}
@@ -304,6 +295,7 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	if err := m.compactionStore.PutCompactionView(ctx, sess.ID, view); err != nil {
 		return err
 	}
+	m.enrichment.prefixReplaced(sess.ID)
 	slog.DebugContext(ctx, "compaction generation applied", "session_id", sess.ID, "generation", generation,
 		"chunks_compacted", report.ChunksCompacted, "session_compacted", report.SessionCompacted,
 		"tokens_before", report.TokensBefore, "tokens_after", report.TokensAfter)
@@ -365,28 +357,7 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		return row, err == nil, err
 	}
 	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
-		if limit <= 0 {
-			limit = UncompactedLimit
-		}
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
-			After:    true,
-			AfterOrd: afterOrd,
-			Limit:    limit + 1,
-		})
-		if err != nil {
-			return nil, 0, err
-		}
-		var out []api.Message
-		for _, msg := range page {
-			if msg.Ord > throughOrd {
-				break
-			}
-			if len(out) >= limit {
-				return out, msg.Ord, nil
-			}
-			out = append(out, msg)
-		}
-		return out, 0, nil
+		return readCoveredRows(ctx, m.transcriptStore, sess.ID, afterOrd, throughOrd, limit)
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
@@ -469,6 +440,7 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (comp
 		if m.Compactor != nil {
 			cfg = m.Compactor.Config()
 		}
+		cfg = m.refused(ctx, sess).within(cfg)
 		if sess != nil && sess.IsWorkerChild() {
 			cfg = compaction.WorkerChildCompactionConfig(cfg)
 		}
@@ -484,6 +456,7 @@ func (m *Service) compactionConfig(ctx context.Context, sess *api.Session) (comp
 	if err != nil {
 		return compaction.CompactionConfig{}, err
 	}
+	cfg = m.refused(ctx, sess).within(cfg)
 	if sess.IsWorkerChild() {
 		cfg = compaction.WorkerChildCompactionConfig(cfg)
 	}

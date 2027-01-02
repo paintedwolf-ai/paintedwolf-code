@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -22,11 +23,10 @@ import (
 
 // WorkerMessageTooLarge builds the typed rejection for a worker message whose
 // framed UTF-8 byte length exceeds limit.
-func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
+func WorkerMessageTooLarge(field string, bytes, limit int) *ToolReject {
 	return &ToolReject{
 		Code: policycode.WorkerMessageTooLarge,
 		Data: map[string]any{
-			"tool":            tool,
 			"rejection_field": field,
 			"bytes":           bytes,
 			"cap":             limit,
@@ -45,11 +45,16 @@ type ToolReject struct {
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
 	DatabaseRecovery      DatabaseRecoveryResolver             `json:"-"`
+	// History names the file whose recorded changes help to go on.
+	History *RecordedFile `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback bool `json:"-"`
+	// Shown is the part of a file that the refusal shows. Once the refusal is
+	// delivered, its reader has read those lines.
+	Shown *ShownSource `json:"-"`
 	// MCPServerID identifies the MCP server that produced or handled this call.
 	MCPServerID string `json:"-"`
 	// MCPServerCode is the namespaced code an MCP server declared for its
@@ -63,6 +68,10 @@ type ToolReject struct {
 	OwnerRef      string
 	cause         error
 }
+
+// RecordedFile is a file in the record of a folder. Without a path it is the
+// whole folder.
+type RecordedFile struct{ RootID, Path string }
 
 // DatabaseRecoveryResolver projects live database recovery for a recipient's
 // session and profile. It returns ok=false when the recipient is not the
@@ -242,6 +251,17 @@ func HostRefusal(err error) error {
 	return nil
 }
 
+// WithCause attaches the underlying typed error to a copy of ToolReject for
+// errors.Is/As inspection without exposing it as rendered model prose.
+func (e *ToolReject) WithCause(err error) *ToolReject {
+	if e == nil {
+		return nil
+	}
+	copied := e.Clone()
+	copied.cause = err
+	return copied
+}
+
 func (e *ToolReject) Unwrap() error {
 	if e == nil {
 		return nil
@@ -250,13 +270,13 @@ func (e *ToolReject) Unwrap() error {
 }
 
 // FormatDecisionReject formats an OAR Decision code with template data.
-func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
-	return FormatDecisionRejectWithCause(code, data, nil, formatter)
+func FormatDecisionReject(ctx context.Context, code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
+	return FormatDecisionRejectWithCause(ctx, code, data, nil, formatter)
 }
 
 // FormatDecisionRejectWithCause formats an OAR Decision code while preserving
 // the underlying typed cause for errors.Is / errors.As callers.
-func FormatDecisionRejectWithCause(code policycode.Code, data map[string]any, cause error, formatter *guidance.StaticRejectFormatter) error {
+func FormatDecisionRejectWithCause(ctx context.Context, code policycode.Code, data map[string]any, cause error, formatter *guidance.StaticRejectFormatter) error {
 	if code.IsZero() {
 		return fmt.Errorf("tool rejected")
 	}
@@ -264,11 +284,11 @@ func FormatDecisionRejectWithCause(code policycode.Code, data map[string]any, ca
 		data = map[string]any{}
 	}
 	// Preserve structured failure facts through rendering.
-	return RenderRejectBlock(code, data, &ToolReject{Code: code, Data: data, cause: cause}, formatter)
+	return RenderRejectBlock(ctx, code, data, &ToolReject{Code: code, Data: data, cause: cause}, formatter)
 }
 
 // RenderReject formats a ToolReject and preserves it as the cause.
-func RenderReject(rej *ToolReject, formatter *guidance.StaticRejectFormatter) error {
+func RenderReject(ctx context.Context, rej *ToolReject, formatter *guidance.StaticRejectFormatter) error {
 	if rej == nil {
 		return nil
 	}
@@ -276,11 +296,12 @@ func RenderReject(rej *ToolReject, formatter *guidance.StaticRejectFormatter) er
 	if code.IsZero() {
 		return rej
 	}
-	return RenderRejectBlock(code, rej.Data, rej, formatter)
+	return RenderRejectBlock(ctx, code, rej.Data, rej, formatter)
 }
 
 // RenderRejectBlock falls back to the code and subsystem owner's reason.
 func RenderRejectBlock(
+	ctx context.Context,
 	code policycode.Code,
 	data map[string]any,
 	cause *ToolReject,
@@ -295,7 +316,7 @@ func RenderRejectBlock(
 			}
 			renderData[oarcopy.CapabilitySnapshotKey] = *cause.CapabilityContract
 		}
-		if formatted, err := formatter.Format(code.String(), renderData); err == nil {
+		if formatted, err := formatter.Format(ctx, code.String(), renderData); err == nil {
 			return guidance.NewRefusal(code, formatted).WithDetails(data, nil).WithCause(cause)
 		}
 	}
@@ -319,6 +340,12 @@ func (e *ToolReject) Clone() *ToolReject {
 	clone.ProtectedRedirect = cloned(e.ProtectedRedirect)
 	clone.CapabilityContract = cloned(e.CapabilityContract)
 	clone.ReviewDetails = cloned(e.ReviewDetails)
+	clone.History = cloned(e.History)
+	if e.Shown != nil {
+		shown := *e.Shown
+		shown.Captured = slices.Clone(shown.Captured)
+		clone.Shown = &shown
+	}
 	return &clone
 }
 

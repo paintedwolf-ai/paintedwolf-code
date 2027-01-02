@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -213,13 +214,13 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 
 const standingDraftCursorKey = "_standing_draft"
 
-// DismissedStandingDraftHandle returns the handle of a dismissed standing-watch draft
+// DismissedStandingDraft returns the watch ID of a dismissed standing-watch draft
 // in sessionID with identical normalized conditions, or "" when none matches.
-func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID string, conditions []awaitstore.Condition) (string, error) {
+func (s *Store) DismissedStandingDraft(ctx context.Context, sessionID string, conditions []awaitstore.Condition) (string, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || len(conditions) == 0 {
 		return "", nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT handle, conditions_json FROM watch_registrations
+	rows, err := s.db.QueryContext(ctx, `SELECT watch_id, conditions_json FROM watch_registrations
 		WHERE session_id = ? AND terminal_outcome = 'dismissed'
 		  AND (standing_draft IS NOT NULL OR json_extract(cursors_json, '$._standing_draft') IS NOT NULL)
 		ORDER BY seq DESC`,
@@ -229,13 +230,13 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var handle, condJSON string
-		if err := rows.Scan(&handle, &condJSON); err != nil {
+		var watchID, condJSON string
+		if err := rows.Scan(&watchID, &condJSON); err != nil {
 			return "", err
 		}
 		var stored []awaitstore.Condition
 		if json.Unmarshal([]byte(condJSON), &stored) == nil && StandingConditionsEqual(stored, conditions) {
-			return handle, nil
+			return watchID, nil
 		}
 	}
 	return "", rows.Err()
@@ -421,7 +422,6 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		Delivery:       reg.Lifecycle.Delivery,
 		Destination:    reg.Owner.Destination(),
 		ExpiresAt:      reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		WaitCondition:  watchMatchCondition(reg.Handle),
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
@@ -497,15 +497,16 @@ func watchHandle(seq int) string {
 	return fmt.Sprintf("watch-%d", seq)
 }
 
-// watchMatchCondition is the wait condition a registration receipt offers.
-func watchMatchCondition(handle string) awaitstore.Condition {
-	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
+// ensureSessionStateTx gives the session its row before something is recorded in
+// it. A session without one was never stopped and has no wakes counted.
+func ensureSessionStateTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`, sessionID)
+	return err
 }
 
 func allocateWatchSeqTx(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO watch_session_state (session_id, next_seq) VALUES (?, 1) ON CONFLICT(session_id) DO NOTHING`,
-		sessionID); err != nil {
+	if err := ensureSessionStateTx(ctx, tx, sessionID); err != nil {
 		return 0, err
 	}
 	var seq int

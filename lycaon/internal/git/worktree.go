@@ -84,7 +84,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	if err != nil {
 		return fseffect.WithOutcome(fseffect.PerhapsMade, err)
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -144,7 +144,7 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 	if code != 0 {
 		return fmt.Errorf("git worktree remove failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -167,6 +167,16 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 
 // ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
 var ErrWorktreeMismatch = errors.New("worktree registration mismatch")
+
+// WorktreeBranchError is a mismatch by branch alone: the checkout is intact and
+// has another branch checked out. Current is empty when HEAD is detached.
+type WorktreeBranchError struct{ Current, Want string }
+
+func (e *WorktreeBranchError) Error() string {
+	return fmt.Sprintf("worktree branch is %q, want %q", e.Current, e.Want)
+}
+
+func (e *WorktreeBranchError) Unwrap() error { return ErrWorktreeMismatch }
 
 // ValidateWorktree confirms a registered branch checkout.
 func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch string) error {
@@ -223,14 +233,14 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, entry.Branch, branch)
+			return &WorktreeBranchError{Current: entry.Branch, Want: branch}
 		}
 		current, branchErr := m.Branch(ctx, path)
 		if branchErr != nil {
 			return branchErr
 		}
 		if strings.TrimSpace(branch) != "" && current != branch {
-			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
+			return &WorktreeBranchError{Current: current, Want: branch}
 		}
 		return nil
 	}
@@ -318,7 +328,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 			return fmt.Errorf("remove stale worktree registration: %w", err)
 		}
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -354,7 +364,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 	if code != 0 {
 		return fmt.Errorf("git worktree prune failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 

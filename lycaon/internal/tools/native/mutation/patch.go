@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
@@ -105,13 +107,13 @@ func runPatch(inv *invocation) error {
 		inv.computePatchSection(section, patchapply.Options{Fuzz: fuzz})
 		failures = append(failures, section.text.Failures(section.display)...)
 	}
+	if len(failures) > 0 {
+		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
+	}
 	if !inv.flag("--dry-run") {
 		if err := inv.reviewPatch(sections); err != nil {
 			return err
 		}
-	}
-	if len(failures) > 0 {
-		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
 	inv.searchUnmatched(sections)
 	for _, section := range sections {
@@ -121,20 +123,6 @@ func runPatch(inv *invocation) error {
 	}
 	inv.reportUnmatched(sections)
 	return nil
-}
-
-func (inv *invocation) reviewPatch(sections []*patchSection) error {
-	steps := make([]PatchStep, 0, len(sections))
-	for _, section := range sections {
-		step := PatchStep{Target: section.target, Change: section.change}
-		for first := section; first != nil; first = first.from {
-			step.Target.Before = first.target.Before
-		}
-		steps = append(steps, step)
-	}
-	tc, err := inv.owners.ReviewPatch(inv.ctx, inv.tc, steps)
-	inv.tc = tc
-	return err
 }
 
 // searchUnmatched keeps what is known of each existing file in which a hunk
@@ -187,6 +175,14 @@ func (inv *invocation) capturePatch(sections []*patchSection) error {
 					saved[abs] = true
 				}
 			}
+		}
+	} else {
+		targets := make([]PatchTarget, 0, len(sections))
+		for _, section := range sections {
+			targets = append(targets, section.target)
+		}
+		if err := AdmitPatchTrial(inv.tc, targets); err != nil {
+			return err
 		}
 	}
 	produced := map[string]*patchSection{}
@@ -315,6 +311,47 @@ func ignoredHunks(file patchapply.File) patchapply.Text {
 		text.Hunks = append(text.Hunks, patchapply.Hunk{Number: i + 1, Header: frag.Header(), Line: int(frag.OldPosition), Reason: "ignored"})
 	}
 	return text
+}
+
+// reviewPatch asks once for everything the patch changes, before its first file.
+// A file that it only reads, or leaves as it is, is on that card where a path
+// rule covers it.
+func (inv *invocation) reviewPatch(sections []*patchSection) error {
+	type step struct {
+		target PatchTarget
+		change PatchResult
+		reads  []PatchStep
+	}
+	var reads []PatchStep
+	var steps []step
+	for _, section := range sections {
+		if !section.change.Write && !section.change.RemoveOld || section.file.IsCopy {
+			reads = append(reads, PatchStep{Target: section.target})
+		}
+		if section.change.Write {
+			steps = append(steps, step{target: section.target, change: PatchResult{Write: true, After: section.change.After}})
+		}
+		if section.change.RemoveOld {
+			steps = append(steps, step{target: section.target, change: PatchResult{RemoveOld: true}})
+		}
+	}
+	if len(reads) > 0 {
+		steps = append([]step{{reads: reads}}, steps...)
+	}
+	ctx, err := native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+		if next.reads != nil {
+			_, err := inv.owners.ReviewPatch(inv.ctx, tc, next.reads)
+			return err
+		}
+		_, err := inv.owners.PublishPatchTarget(inv.ctx, tc, next.target, next.change)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	inv.ctx = ctx
+	inv.tc, err = inv.owners.ReviewPatch(inv.ctx, inv.tc, reads)
+	return err
 }
 
 // publishPatchSection reports one section in GNU's wording and, outside

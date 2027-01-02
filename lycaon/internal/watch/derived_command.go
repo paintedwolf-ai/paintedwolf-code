@@ -3,31 +3,16 @@ package watch
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-// DerivedCommandHandoff carries the quiet derived watch handoff for an unjoined command job or promoted program.
-type DerivedCommandHandoff struct {
-	Handle        string               `json:"handle"`
-	WatchHandle   string               `json:"watch_handle"`
-	WaitCondition awaitstore.Condition `json:"wait_condition"`
-	OutputCursor  int64                `json:"output_cursor"`
-}
-
-// HandoffDerivedCommand registers or replays a quiet one-shot completion watch for commandHandle
+// WatchDerivedCommand registers or replays a quiet one-shot completion watch for commandHandle
 // without consuming explicit watch quota.
-func (s *Store) HandoffDerivedCommand(
-	ctx context.Context,
-	owner Owner,
-	authority Authority,
-	commandHandle string,
-	outputCursor int64,
-) (DerivedCommandHandoff, error) {
+func (s *Store) WatchDerivedCommand(ctx context.Context, owner Owner, authority Authority, commandHandle string) (RegisterReceipt, error) {
 	commandHandle = strings.TrimSpace(commandHandle)
-	receipt, err := s.Register(ctx, RegisterRequest{
+	return s.Register(ctx, RegisterRequest{
 		Owner:                owner,
 		DerivedCommandHandle: commandHandle,
 		Authority:            authority,
@@ -37,28 +22,6 @@ func (s *Store) HandoffDerivedCommand(
 			Handles: []string{commandHandle},
 		}},
 	})
-	if err != nil {
-		return DerivedCommandHandoff{}, err
-	}
-	return DerivedCommandHandoff{
-		Handle:        commandHandle,
-		WatchHandle:   receipt.Handle,
-		WaitCondition: receipt.WaitCondition,
-		OutputCursor:  max(0, outputCursor),
-	}, nil
-}
-
-// DerivedCommandHandoffBound is the widest handoff HandoffDerivedCommand can
-// return for commandHandle, so a result can reserve its room before the watch
-// is registered.
-func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff {
-	handle := watchHandle(math.MaxInt)
-	return DerivedCommandHandoff{
-		Handle:        strings.TrimSpace(commandHandle),
-		WatchHandle:   handle,
-		WaitCondition: watchMatchCondition(handle),
-		OutputCursor:  max(0, outputCursor),
-	}
 }
 
 // WatchedCommandHandles returns a map from command handle to watch handle for active or undrained

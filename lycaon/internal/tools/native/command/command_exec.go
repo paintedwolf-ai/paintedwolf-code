@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,14 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/osprocess"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -61,8 +56,7 @@ type RunOutcome struct {
 	// finished, and what a running result shows otherwise.
 	Refusals confine.SandboxRefusals
 	// IndexWatch is the Git index captured at spawn; the result's facts own it.
-	IndexWatch      indexwatch.Snapshot
-	SnapshotCapture *SnapshotCaptureResult
+	IndexWatch indexwatch.Snapshot
 	// SourceWindow is the window ConfinedForeground observed this dispatch with.
 	SourceWindow *hostcmd.SourceWindow
 	// Drafts names the person's drafts the launch could not save.
@@ -130,8 +124,6 @@ func runCommandForeground(
 	tctx tools.ToolContext,
 	budget time.Duration,
 	confineJob bool,
-	extraWriteRoots []string,
-	hostEnv map[string]string,
 	toolName string,
 ) (RunOutcome, error) {
 	if runner == nil {
@@ -142,7 +134,7 @@ func runCommandForeground(
 		return RunOutcome{}, err
 	}
 	stages := plan.Stages
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, hostEnv, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -153,9 +145,6 @@ func runCommandForeground(
 	}
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
-	}
-	if tr := rejectPwdEnvMismatch(tctx, hostEnv, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); tr != nil {
-		return RunOutcome{}, tr
 	}
 	cmdKey := CanonicalCommandKey(tctx, args)
 	approach := commandFailureApproachKey(CanonicalToolArgs(tctx, args))
@@ -169,7 +158,7 @@ func runCommandForeground(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, cmdKey, toolName, confineJob)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, cmdKey, toolName, confineJob)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -180,7 +169,7 @@ func runCommandForeground(
 		return RunOutcome{}, fmt.Errorf("background registry not configured")
 	}
 	req := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
+		Launch:     projectpaths.WithFolderVariables(tctx, agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey)),
 		ProjectDir: cwd,
 		RootID:     tctx.FolderID(cwd),
 		ProfileID:  profile,
@@ -362,7 +351,7 @@ func (b commandForegroundConfine) close(ctx context.Context) []confine.EgressHos
 // program itself, so they need no user capability. release closes its action
 // lease.
 func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, commandLine string, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, services, commandLine, subject, true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, services, commandLine, subject, true)
 	if err != nil {
 		return exec.LaunchPlan{}, nil, err
 	}
@@ -473,7 +462,6 @@ func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound comma
 func bindCommandForegroundConfine(
 	ctx context.Context,
 	tctx tools.ToolContext,
-	extraWriteRoots []string,
 	services []confine.HostService,
 	cmdKey string,
 	toolName string,
@@ -482,7 +470,7 @@ func bindCommandForegroundConfine(
 	bound := commandForegroundConfine{}
 	if confineJob {
 		// One confinement result feeds execution and approval facts.
-		confReq, tr := tools.ConfineRequestForSpawn(ctx, tctx, extraWriteRoots)
+		confReq, tr := tools.ConfineRequestForSpawn(ctx, tctx, nil)
 		if tr != nil {
 			return commandForegroundConfine{}, tr
 		}
@@ -511,77 +499,7 @@ func bindCommandForegroundConfine(
 	return bound, nil
 }
 
-// rejectPwdEnvMismatch rejects conflicting working-directory inputs.
-func rejectPwdEnvMismatch(tctx tools.ToolContext, env map[string]string, canonicalCommand, cwd, cwdDisplay string) *toolrejection.ToolReject {
-	pwd := env["PWD"]
-	if pwd == "" {
-		return nil
-	}
-	if !filepath.IsAbs(pwd) {
-		pwd = filepath.Join(cwd, pwd)
-	}
-	pwd = filepath.Clean(pwd)
-	if pwd == filepath.Clean(cwd) {
-		return nil
-	}
-	return &toolrejection.ToolReject{
-		Code: policycode.CommandPwdNotCwd,
-		Data: map[string]any{
-			"command": canonicalCommand,
-			"cwd":     commandDirDisplay(tctx, cwdDisplay),
-			"pwd":     pwd,
-		},
-	}
-}
-
 // commandFolder places a command for the removal of attached folders.
 func commandFolder(tctx tools.ToolContext, dir string) bgprocess.Folder {
 	return bgprocess.Folder{RootID: tctx.FolderID(dir), Dir: dir}
-}
-
-// commandDirDisplay renders a process directory in command display form:
-// worker-branch copies stay relative, session areas use $scratch/$output
-// variables, attached-root paths qualify by @label off the session folder, and
-// a path no folder answers for stays as spelled. A display that is already
-// relative passes through unchanged.
-func commandDirDisplay(tctx tools.ToolContext, dir string) string {
-	if dir == "" || !filepath.IsAbs(dir) {
-		return dir
-	}
-	if rel := enginepaths.RewriteWorkerBranchPaths(dir); rel != "" && !filepath.IsAbs(rel) {
-		return rel
-	}
-	if display := sessionAreaDisplay(tctx, dir); display != "" {
-		return display
-	}
-	if root, _, ok := projectroot.MatchRoot(tctx.Source.Roots, dir); ok {
-		return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, dir)
-	}
-	return dir
-}
-
-// sessionAreaDisplay renders an absolute path under the session's scratch or
-// output folder as $scratch/... or $output/..., or "" when it belongs to none.
-func sessionAreaDisplay(tctx tools.ToolContext, dir string) string {
-	canonical := fspath.CanonicalPath(dir)
-	if canonical == "" {
-		return ""
-	}
-	display, _ := canonicalSessionAreas(tctx).DisplayAbs(canonical, "$")
-	return display
-}
-
-func canonicalSessionAreas(tctx tools.ToolContext) projectroot.SessionAreas {
-	return projectroot.SessionAreas{
-		Scratch: canonicalSessionDir(tctx.Host.SessionScratchDir),
-		Output:  canonicalSessionDir(tctx.Host.SessionOutputDir),
-	}
-}
-
-func canonicalSessionDir(dir string) string {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return ""
-	}
-	return fspath.CanonicalPath(trimmed)
 }

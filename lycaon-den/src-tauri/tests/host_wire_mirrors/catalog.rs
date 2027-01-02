@@ -288,6 +288,7 @@ pub(super) const MIRRORS: &[Entry] = &[
             ignored: &[
                 ("peer", "only the engine's peer inspection asks for attribution; the desktop's launches never do"),
                 ("git_helper", "only the engine's Git helper verification queries the broker for git_helper; the desktop's launches never do"),
+                ("executable", "only the engine's executable check asks the broker for it; the desktop's launches never do"),
             ],
             forward: None,
         },

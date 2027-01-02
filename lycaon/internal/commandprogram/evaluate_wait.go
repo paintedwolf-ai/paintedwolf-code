@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -124,6 +125,24 @@ func (a *ExecutionWait) Deadline(until func() time.Time, statement string) func(
 	}
 }
 
+// Expire returns a context that ends at until, and a function that releases the
+// timer and reports whether it ended the context.
+func (a *ExecutionWait) Expire(ctx context.Context, until time.Time, statement string) (context.Context, func() bool) {
+	limited, cancel := context.WithCancel(ctx)
+	var expired atomic.Bool
+	restore := a.Deadline(func() time.Time { return until }, statement)
+	stop := a.clock().AfterFunc(until.Sub(a.Now()), func() {
+		expired.Store(true)
+		cancel()
+	})
+	return limited, sync.OnceValue(func() bool {
+		stop()
+		restore()
+		cancel()
+		return expired.Load()
+	})
+}
+
 // Block records one actual blocking interval and restores running state once.
 // The token check prevents an old unblock from clearing a later wait.
 func (a *ExecutionWait) Block(ctx context.Context, state WaitState) (func(), error) {
@@ -210,10 +229,13 @@ func (w *executionWaits) publish(ctx context.Context) error {
 			if !fact.Until.IsZero() && (state.Until.IsZero() || fact.Until.Before(state.Until) || fact.Until.Equal(state.Until) && fact.Statement < state.Statement) {
 				state.Until, state.Statement = fact.Until, fact.Statement
 			}
-			if activity == w.foreground && len(fact.Jobs) > 0 {
+			state.Records = state.Records || fact.Records
+			state.Workers = state.Workers || fact.Workers
+			events := len(fact.Jobs) > 0 || fact.Records
+			if activity == w.foreground && events {
 				foregroundReason = fact.Statement
 			}
-			if state.Statement == "" && len(fact.Jobs) > 0 {
+			if state.Statement == "" && events {
 				state.Statement = fact.Statement
 			}
 			for _, job := range fact.Jobs {
@@ -224,7 +246,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 	if foregroundReason != "" {
 		state.Statement = foregroundReason
 	}
-	if state.Until.IsZero() && len(jobs) == 0 {
+	if state.Until.IsZero() && len(jobs) == 0 && !state.Records {
 		return nil
 	}
 	for job := range jobs {
@@ -317,6 +339,17 @@ func (a *ExecutionWait) Job(handle string) {
 	a.set.mu.Lock()
 	a.job = handle
 	a.set.mu.Unlock()
+}
+
+// JobHandle names the & job that the activity runs in, or "" for the program
+// itself.
+func (a *ExecutionWait) JobHandle() string {
+	if a == nil {
+		return ""
+	}
+	a.set.mu.Lock()
+	defer a.set.mu.Unlock()
+	return a.job
 }
 
 // Process observes supervised completion without guessing whether the child runs.

@@ -6,4 +6,4 @@ SELECT count(*) FILTER (WHERE effect_certainty='completed'),count(*) FILTER (WHE
   -- codegen:InvocationExecutionState.active:start
   'prepared', 'waiting', 'running'
   -- codegen:InvocationExecutionState.active:end
-)),count(*) FILTER (WHERE native_gap_json != ''),count(*) FILTER (WHERE status_code <> 0),COALESCE(MAX(
+)),count(*) FILTER (WHERE native_gap_json != ''),COALESCE(MAX(

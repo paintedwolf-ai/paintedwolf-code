@@ -1,13 +1,13 @@
 # Verification failure triage
 
-Maintained sources of truth: the project's documented command wrapper and handoff policy. Host verification receipts and required gates remain authoritative.
+The project's documented commands and its rules for handing work over decide which checks count.
 
 ## Diagnose before editing
 
 1. Read the complete digest and identify the earliest root failure, not the largest downstream count.
 2. Classify it as an assertion or behavior failure, compile or type failure, lint or contract failure, missing dependency or environment, timeout or flake, or an unrelated pre-existing failure.
 3. Name the changed path or behavior that could plausibly connect the failure to the edit. If no connection is evident, inspect working-tree state and relevant source before changing anything.
-4. {% if profile_has_command %}Use bounded `command` (`sed -n`, `grep -n`) to trace the failing symbol and its callers.{% else %}Trace the failing symbol and its callers from the supplied digest and the sources you can read.{% endif %} Do not edit a test until the intended behavior and production path are understood.
+4. {% if command_runs_programs %}Use bounded `command` (`sed -n`, `grep -n`) to trace the failing symbol and its callers.{% else %}Trace the failing symbol and its callers from the supplied digest and the sources you can read.{% endif %} Do not edit a test until the intended behavior and production path are understood.
 
 ## Iterate proportionally
 
@@ -17,4 +17,4 @@ Maintained sources of truth: the project's documented command wrapper and handof
 - Treat a formatter, generator, or dependency command as part of the fix only when the repository declares it.
 - After a scoped check passes, run the repository's required handoff gate once.
 
-If a failure is environmental, distinguish hermetic flaws (unmocked dials) from test suites requiring live network or host access (`direct_ip` or `host_execution`). If it is unrelated foreign work, leave those files untouched and report the failure precisely.
+If a failure is environmental, distinguish hermetic flaws (unmocked dials) from test suites requiring live network or host access. If it is unrelated foreign work, leave those files untouched and report the failure precisely.

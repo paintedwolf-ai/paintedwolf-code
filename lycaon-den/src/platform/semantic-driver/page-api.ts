@@ -174,6 +174,7 @@ function readCompactState(): Json {
     title: document.title.slice(0, MAX_TITLE_LENGTH),
     busy: pending > 0,
     pending_requests: pending,
+    document_loading: document.readyState !== "complete" || undefined,
     interactive: interactive.items,
     interactive_truncated: interactive.truncated || undefined,
   };
@@ -678,7 +679,7 @@ export function installLycaonDriver(): LycaonDriverApi {
       return waitUntil(
         () => {
           const pending = window.__lycaonPending ?? 0;
-          if (pending > 0) return false;
+          if (pending > 0 || document.readyState !== "complete") return false;
           const mut = window.__lycaonMutations ?? 0;
           if (mut !== lastMut) {
             lastMut = mut;

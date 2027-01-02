@@ -30,7 +30,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 	live := false
 	procedureProfile := ""
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_output", Deferred: true}}},
+		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "web_search", Deferred: true}}},
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: live}
 		},
@@ -55,7 +55,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 			t.Fatal("preparation omitted the callable tools' standing procedures")
 		}
 		actual, _ := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		if !reflect.DeepEqual(projected, actual) || !containsMeta(projected, "command_output") {
+		if !reflect.DeepEqual(projected, actual) || !containsMeta(projected, "command") {
 			t.Fatalf("projected schemas differ from live plan: projected=%v actual=%v active=%v", namesOf(projected), namesOf(actual), active)
 		}
 	}
@@ -270,9 +270,7 @@ func i7PolicyToolMetas() []tools.ToolMeta {
 		{Name: "python", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "read", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "restore_version", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "task", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "wait", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "update_progress", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "skills_read", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "request_tools", ArgsSchema: map[string]any{"type": "object"}},
 	}
 }

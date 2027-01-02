@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
+import record_rows
 from capture_storage import ledger_path
 from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
@@ -168,13 +170,13 @@ class TestTB06SidecarAttribution(unittest.TestCase):
 
                 def send(_app, sid, name, args, **_):
                     self.assertEqual(sid, "session")
-                    if name == "update_progress":
-                        self.assertEqual(args["replace"][0]["label"], f"Execute {slot.slot_id}" if "Execute" in args["replace"][0]["label"]
-                                         else "Update target.txt via shell command")
-                    elif name == "promote_overlay":
-                        self.assertEqual(args["overlay_id"], "result")
+                    if plan_rows.changes_plan(args):
+                        label = "Update target.txt via shell command"
+                        self.assertIn(args, (plan_rows.add(f"Execute {slot.slot_id}"), plan_rows.add(label), plan_rows.finish(label)))
+                    elif record_rows.writes(args, "landings"):
+                        self.assertEqual(args, record_rows.land("result"))
                         primary(worker_target.read_bytes(), origin="agent", job="job", cause="overlay_promote")
-                    elif name == "preview_overlay":
+                    elif args == record_rows.changes("result"):
                         return "tool", {"outcome": "completed", "content": "target.txt"}, {}
                     elif name == "command":
                         primary(b"line1-base\nline2-command\n", origin="external", cause="command_window", window_id="window")
@@ -198,7 +200,8 @@ class TestTB06SidecarAttribution(unittest.TestCase):
 
                 with patch.object(tb06, "_open_session", side_effect=open_session), \
                         patch.object(tb06, "_http_call", side_effect=http), patch.object(tb06, "_send_tool_call", side_effect=send), \
-                        patch.object(tb06, "_run_write_worker_edit", side_effect=worker), \
+                        patch.object(tb06, "call_tool", side_effect=lambda *a: (*send(*a)[:2], "")), \
+                        patch.object(tb06, "run_write_worker", side_effect=worker), \
                         patch.object(tb06, "_run_agent_edit_turn", side_effect=agent), patch.object(tb06, "_finish_session"), \
                         patch.object(tb06, "_complete_progress"), patch.object(tb06, "_finish_turn_text"), \
                         patch.object(tb06, "observe_attribution_state", return_value={}):

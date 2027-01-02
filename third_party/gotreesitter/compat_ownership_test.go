@@ -188,6 +188,9 @@ func TestResultCompatibilityOwnershipRegistry(t *testing.T) {
 		}
 		if entry.Status != "retired" {
 			for _, path := range append(append([]string{}, entry.Files...), entry.Witnesses...) {
+				if ownershipEvidenceElsewhere(path) {
+					continue
+				}
 				if _, err := os.Stat(filepath.Clean(path)); err != nil {
 					t.Errorf("%s references missing path %q: %v", entry.ID, path, err)
 				}
@@ -281,6 +284,9 @@ func assertOwnershipEvidencePaths(t *testing.T, label string, paths []string) {
 			t.Errorf("%s contains unsafe path %q", label, path)
 			continue
 		}
+		if ownershipEvidenceElsewhere(clean) {
+			continue
+		}
 		info, err := os.Stat(clean)
 		if err != nil {
 			t.Errorf("%s references missing path %q: %v", label, path, err)
@@ -290,6 +296,12 @@ func assertOwnershipEvidencePaths(t *testing.T, label string, paths []string) {
 			t.Errorf("%s path %q is a directory", label, path)
 		}
 	}
+}
+
+// ownershipEvidenceElsewhere reports evidence in the C comparison harness, a
+// module of its own that this copy does not contain.
+func ownershipEvidenceElsewhere(path string) bool {
+	return strings.HasPrefix(filepath.ToSlash(path), "cgo_harness/")
 }
 
 func assertLiveOwnershipEvidenceBaseline(t *testing.T, baseline resultCompatLiveEvidenceBaseline) {
@@ -396,6 +408,9 @@ func assertRegistrySubpasses(
 			t.Errorf("%s functions must be a duplicate-free set: %v", subpass.ID, subpass.Functions)
 		}
 		for _, path := range append(append([]string{}, subpass.Files...), subpass.Witnesses...) {
+			if ownershipEvidenceElsewhere(path) {
+				continue
+			}
 			if _, err := os.Stat(filepath.Clean(path)); err != nil {
 				t.Errorf("%s references missing path %q: %v", subpass.ID, path, err)
 			}

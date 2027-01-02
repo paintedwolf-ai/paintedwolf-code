@@ -10,13 +10,17 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -318,11 +322,10 @@ func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) (*
 	}
 	facts, err := q.GetScanRunFacts(ctx, scan.ID)
 	if err != nil {
+		if db.IsNoRows(err) {
+			return nil, damaged(scan.ID, "record", err)
+		}
 		return nil, fmt.Errorf("scan %s authority facts: %w", scan.ID, err)
-	}
-	worker, err := parseWorkerSourceJSON(scan.ID, facts.WorkerSourceJson)
-	if err != nil {
-		return nil, err
 	}
 	scan.AssessmentID = facts.AssessmentID
 	scan.ExecutionFingerprint = facts.ExecutionFingerprint
@@ -333,21 +336,36 @@ func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) (*
 	scan.FindingSetID = facts.FindingSetID
 	scan.TargetKind = api.ScanTargetKind(facts.TargetKind)
 	scan.CoverageStatus = api.ScanCoverageStatus(facts.CoverageStatus)
-	if err := json.Unmarshal([]byte(facts.TargetPathsJson), &scan.TargetPaths); err != nil {
+	var worker *WorkerSource
+	unread := decodeParts(scan.ID, factParts(&facts, scan, &worker))
+	if scan.ExecutionManifest == nil {
+		scan.ExecutionManifest = &api.ScanExecutionManifest{}
+	}
+	return worker, unread
+}
+
+func storedScanFromRow(ctx context.Context, q *db.Queries, row db.CodeScans, includeFindings bool) (*api.CodeScan, error) {
+	scan, err := listedScanFromRow(ctx, q, row, includeFindings)
+	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal([]byte(facts.DeletedPathsJson), &scan.DeletedPaths); err != nil {
+	return scan, nil
+}
+
+// listedScanFromRow returns a scan whose result and facts are sound also beside
+// the error that names what is damaged in its state.
+func listedScanFromRow(ctx context.Context, q *db.Queries, row db.CodeScans, includeFindings bool) (*api.CodeScan, error) {
+	scan, unread := scanStateFromRow(row)
+	if scan.Status == api.CodeScanStatusComplete {
+		if err := decodeScanResult(row, scan); err != nil {
+			return nil, err
+		}
+	}
+	scan, err := hydrateStoredScan(ctx, q, scan, includeFindings)
+	if err != nil {
 		return nil, err
 	}
-	var manifest api.ScanExecutionManifest
-	if err := json.Unmarshal([]byte(facts.ExecutionManifestJson), &manifest); err != nil {
-		return nil, err
-	}
-	scan.ExecutionManifest = &manifest
-	if scan.Warnings == nil {
-		scan.Warnings = WarningsFromResult(scan.Result)
-	}
-	return worker, nil
+	return scan, unread
 }
 
 // hydrateStoredScan is the single place that populates a stored scan's current
@@ -424,13 +442,15 @@ func EstablishesAuthority(scan api.CodeScan) bool {
 	return scan.Status == api.CodeScanStatusComplete && scan.CoverageStatus.IsEstablishesAbsence()
 }
 
-// FinalizeCompleteJSON atomically commits completion and its finding set.
+// FinalizeCompleteJSON atomically commits completion and its finding set, and
+// leaves in claimed what was committed.
 func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeScan, resultJSON []byte, findings []api.SecurityFinding, warnings []api.ScanWarning, coverage api.ScanCoverageStatus) (bool, error) {
 	if claimed == nil || claimed.ID == "" || claimed.ClaimToken == "" {
 		return false, fmt.Errorf("scan claim token required")
 	}
-	if !json.Valid(resultJSON) {
-		return false, fmt.Errorf("scan result must be valid JSON")
+	var result scanoutput.Result
+	if err := json.Unmarshal(resultJSON, &result); err != nil {
+		return false, fmt.Errorf("decode scan result: %w", err)
 	}
 	var (
 		setID         string
@@ -438,10 +458,11 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 		finalCoverage api.ScanCoverageStatus
 	)
 	won := false
+	completedAt := time.Now().UTC()
 	err := s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
 		changed, err := qtx.MarkScanComplete(ctx, db.MarkScanCompleteParams{
 			ResultJson:  db.NullString(string(resultJSON)),
-			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+			CompletedAt: db.NullString(timelayout.Format(completedAt)),
 			ID:          claimed.ID, ClaimToken: db.NullString(claimed.ClaimToken),
 		})
 		if err != nil {
@@ -454,25 +475,42 @@ func (s *RunStore) FinalizeCompleteJSON(ctx context.Context, claimed *api.CodeSc
 		if err != nil {
 			return err
 		}
+		worker, err := workerSourceTx(ctx, qtx, claimed.ID)
+		if err != nil {
+			return err
+		}
+		if worker == nil {
+			if err := search.ProjectCompletedScanTx(ctx, tx, claimed, findings, completedAt); err != nil {
+				return err
+			}
+		}
 		won = true
 		return s.tx.settleScanTx(ctx, tx, claimed.ID)
 	})
 	if err != nil || !won {
 		return false, err
 	}
+	claimed.Status = api.CodeScanStatusComplete
+	claimed.CompletedAt = &completedAt
 	claimed.FindingSetID = setID
 	claimed.Findings = reduced
 	claimed.FindingsStored = new(len(reduced))
+	claimed.FindingsCount = result.FindingsCount
+	claimed.Warnings = warnings
 	claimed.CoverageStatus = finalCoverage
 	return true, nil
 }
 
 // recordNoResult is the one way to record that a scan ended without a result. It
-// takes the reason, so that every such end also stands in the log.
+// takes the reason, so that every such end also stands in the log, and drops the
+// state that nobody can read, so that everybody can read how the scan ended.
 func recordNoResult(ctx context.Context, q *db.Queries, scanID string, status api.CodeScanStatus, code, reason string) error {
 	level := slog.LevelInfo
 	if status == api.CodeScanStatusFailed || status == api.CodeScanStatusTimedOut {
 		level = slog.LevelWarn
+	}
+	if err := dropDamagedState(ctx, q, scanID); err != nil {
+		return err
 	}
 	err := q.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
 		CoverageStatus: string(api.ScanCoverageUnavailable), FailureCode: code, ScanID: scanID,
@@ -527,6 +565,10 @@ type PendingFailureCommit struct {
 
 // FinalizePendingFailure records a typed failure before a job is claimed.
 func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message string) (PendingFailureCommit, error) {
+	return s.endPending(ctx, id, api.CodeScanStatusFailed, code, message)
+}
+
+func (s *RunStore) endPending(ctx context.Context, id string, status api.CodeScanStatus, code, message string) (PendingFailureCommit, error) {
 	id = strings.TrimSpace(id)
 	code = strings.TrimSpace(code)
 	if id == "" || code == "" {
@@ -540,19 +582,19 @@ func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message
 		if parsed, parseErr := time.Parse(timelayout.Layout, formatted); parseErr == nil {
 			completedAt = parsed
 		}
-		changed, err := qtx.MarkPendingScanFailed(ctx, db.MarkPendingScanFailedParams{
-			Error:       db.NullString(trimmedMessage),
+		changed, err := qtx.EndPendingScan(ctx, db.EndPendingScanParams{
+			Status: string(status), Error: db.NullString(trimmedMessage),
 			CompletedAt: db.NullString(formatted), ID: id,
 		})
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusFailed, code, trimmedMessage); err != nil {
+		if err := recordNoResult(ctx, qtx, id, status, code, trimmedMessage); err != nil {
 			return err
 		}
 		committed = PendingFailureCommit{
 			Won:            true,
-			Status:         api.CodeScanStatusFailed,
+			Status:         status,
 			FailureCode:    code,
 			Error:          trimmedMessage,
 			CoverageStatus: api.ScanCoverageUnavailable,
@@ -596,6 +638,11 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 			baseID = ""
 			coverage = api.ScanCoveragePartial
 		default:
+			return "", nil, coverage, err
+		}
+	}
+	if worker == nil {
+		if findings, err = withUnread(ctx, qtx, scan, findings); err != nil {
 			return "", nil, coverage, err
 		}
 	}
@@ -646,26 +693,47 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 func reduceIncrementalFindings(base, changed []api.SecurityFinding, targetPaths, deletedPaths []string) []api.SecurityFinding {
 	replaced := append(NormalizeScanPaths(targetPaths), NormalizeScanPaths(deletedPaths)...)
 	out := make([]api.SecurityFinding, 0, len(base)+len(changed))
+	var shared []api.SecurityFinding
 	for _, finding := range base {
-		if FindingTouchesPaths(finding, replaced) {
-			continue
+		switch {
+		case !FindingTouchesPaths(finding, replaced):
+			out = append(out, finding)
+		case slices.ContainsFunc(FindingFiles(finding), func(file string) bool { return !pathWithin(file, replaced) }):
+			// It may live on in a file that this scan did not look at.
+			shared = append(shared, finding)
 		}
-		out = append(out, finding)
+	}
+	if len(shared) > 0 {
+		changed = scanfindings.MergeByAdvisory(append(shared, changed...))
 	}
 	return append(out, changed...)
 }
 
+// FindingFiles names every file the finding's locations point at.
+func FindingFiles(finding api.SecurityFinding) []string {
+	var files []string
+	scanfindings.VisitFindingLocations(&finding, func(location *api.SecurityFindingLocation) {
+		files = append(files, strings.Trim(filepath.ToSlash(location.URI), "/"))
+	})
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
 func FindingTouchesPaths(finding api.SecurityFinding, paths []string) bool {
 	for _, location := range finding.Locations {
-		uri := strings.Trim(filepath.ToSlash(location.URI), "/")
-		for _, raw := range paths {
-			path := strings.Trim(filepath.ToSlash(raw), "/")
-			if uri == path || strings.HasPrefix(uri, path+"/") {
-				return true
-			}
+		if pathWithin(strings.Trim(filepath.ToSlash(location.URI), "/"), paths) {
+			return true
 		}
 	}
 	return false
+}
+
+// pathWithin reports whether the file is one of the paths or lies below one.
+func pathWithin(file string, paths []string) bool {
+	return slices.ContainsFunc(paths, func(raw string) bool {
+		path := strings.Trim(filepath.ToSlash(raw), "/")
+		return file == path || strings.HasPrefix(file, path+"/")
+	})
 }
 
 func findingSetForScan(ctx context.Context, q *db.Queries, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {

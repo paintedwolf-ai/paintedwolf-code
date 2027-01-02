@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -193,92 +194,91 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 	return qtx.TouchSessionUpdatedAt(ctx, db.TouchSessionUpdatedAtParams{UpdatedAt: at, ID: id})
 }
 
-// UpdateMessage replaces one message.
-func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{})
+// ChangeMessage changes one stored message and reports whether it was written.
+func (s *sqlTranscript) ChangeMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{})
 }
 
 // StoreAnswer publishes the answer that ends the session's running turn and, in
 // the same transaction, marks the turn as finished but for its closeout. With a
 // guard it returns ErrStalePromotionVersion and writes nothing once the worker
 // generation or the progress document has moved on.
-func (s *sqlTranscript) StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *PromotionVersionGuard) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{guard: guard, answer: true})
+func (s *sqlTranscript) StoreAnswer(ctx context.Context, sessionID, messageID string, change MessageChange, guard *PromotionVersionGuard) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{guard: guard, answer: true})
 }
 
-// ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
-func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{rescreen: true})
+// RescreenMessage changes a message as ChangeMessage does and supersedes its
+// undelivered projections before publishing the patch.
+func (s *sqlTranscript) RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error) {
+	return changeMessageSQL(ctx, s.core, sessionID, messageID, change, messageWrite{rescreen: true})
 }
 
-// ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
-// A zero message means a newer mutation won.
-func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, messageUpdate{rescreen: true, expectedSeq: &msg.Seq})
-}
-
-// messageUpdate says what one replacement of a message does besides the write.
-type messageUpdate struct {
-	rescreen    bool
-	expectedSeq *int64
-	guard       *PromotionVersionGuard
+// messageWrite says what one change of a message does besides the write.
+type messageWrite struct {
+	rescreen bool
+	guard    *PromotionVersionGuard
 	// answer ends the running turn with this message.
 	answer bool
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, update messageUpdate) (api.Message, error) {
+func changeMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, change MessageChange, write messageWrite) (api.Message, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	unlock := s.lockMutation(sessionID)
 	defer unlock()
-	msg = api.NormalizeMessageProvenance(msg)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	if update.guard != nil {
-		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *update.guard); err != nil {
-			return api.Message{}, err
+	if write.guard != nil {
+		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *write.guard); err != nil {
+			return api.Message{}, false, err
 		}
 	}
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	// Creation metadata is immutable.
-	existing, err := qtx.GetMessageOrdAndTS(ctx, db.GetMessageOrdAndTSParams{
-		SessionID: sessionID,
-		ID:        messageID,
-	})
-	if update.expectedSeq != nil && errors.Is(err, sql.ErrNoRows) {
-		return api.Message{}, nil
-	}
+	// The whole row is written back, and other transactions write single columns
+	// of it, so the read must hold the write lock.
+	row, err := readMessageRowTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if update.expectedSeq != nil && existing.Seq != *update.expectedSeq {
-		return api.Message{}, nil
+	stored, err := messageFromRow(row)
+	if err != nil {
+		return api.Message{}, false, err
 	}
-	msg.Ord = existing.Ord
-	msg.WorkerID = db.StringFromNull(existing.WorkerJobID)
-	msg.AuthorPersonID = db.StringFromNull(existing.AuthorPersonID)
-	if preserved, parseErr := db.ParseTime(existing.Ts); parseErr == nil {
-		msg.CreatedAt = preserved
+	msg := stored
+	changed, err := change(&msg)
+	if err != nil {
+		return api.Message{}, false, err
 	}
-	if err := carryCheckpointDecisions(&msg, db.StringFromNull(existing.ToolResultJson)); err != nil {
-		return api.Message{}, err
+	if !changed && !write.answer {
+		return stored, false, nil
 	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
+	msg = api.NormalizeMessageProvenance(msg)
+	// Creation metadata is immutable.
+	msg.Ord = stored.Ord
+	msg.WorkerID = stored.WorkerID
+	msg.AuthorPersonID = stored.AuthorPersonID
+	msg.CreatedAt = stored.CreatedAt
+	carryCheckpointDecisions(&msg, stored)
+	screenCtx := messageScreenContext(ctx, projectID, sessionID)
+	msg = screenMessageForStore(screenCtx, msg)
 	encoded, err := encodeMessageJSONFields(msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
+	}
+	if err := keepUnreadableColumns(row, &encoded, write.rescreen, textRedactorForStore(screenCtx)); err != nil {
+		return api.Message{}, false, fmt.Errorf("change message %s: %w", messageID, err)
 	}
 	seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
@@ -299,71 +299,74 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		ID:                   messageID,
 	})
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if n == 0 {
-		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+		return api.Message{}, false, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
 	}
 	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := visual.ClearMessageRefsTx(ctx, qtx, messageID); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
 	if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, sessionID, msg)); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
-		SessionID: sessionID, MessageID: messageID,
-	}); err != nil {
-		return api.Message{}, err
+	// The change may have edited parts of stored in place.
+	before, err := messageFromRow(row)
+	if err != nil {
+		return api.Message{}, false, err
+	}
+	if err := settleCompactionSource(ctx, qtx, before, sessionID, seq, write.rescreen); err != nil {
+		return api.Message{}, false, err
 	}
 	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)
 	if err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if update.rescreen {
+	if write.rescreen {
 		// Preserve append/patch delivery order for clients still catching up.
 		// Keep the sequence of each pending event and replace its rendered row.
 		projected, err := json.Marshal(observerMessage)
 		if err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 		if err := qtx.RescreenPendingMessageEvents(ctx, db.RescreenPendingMessageEventsParams{
 			MessageData: string(projected), Topic: string(api.EventTopicMessage), TargetSessionID: sessionID, MessageID: messageID,
 		}); err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 	}
 	if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: sessionID}, api.MessageEvent{
 		SessionID: sessionID, Op: api.MessageChangePatch, Seq: observerMessage.Seq, Message: observerMessage,
 	}); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if update.answer {
+	if write.answer {
 		if err := endTurnWithAnswerTx(ctx, qtx, sessionID, messageID); err != nil {
-			return api.Message{}, err
+			return api.Message{}, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return api.Message{}, err
+		return api.Message{}, false, err
 	}
-	if update.rescreen {
+	if write.rescreen {
 		if database, ok := s.db.(*db.Store); ok {
 			database.RequestWALTruncation()
 		}
 	}
 	reclaimUnreferencedSpills(ctx, s, oldSpillRefs)
 	s.outbox.Notify()
-	return msg, nil
+	return msg, true, nil
 }
 
 // observedRowWithOrigin is the row as observers read it back: the transcript

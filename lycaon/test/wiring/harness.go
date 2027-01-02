@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	bundleddriver "github.com/lycaon/lycaon/internal/scan/drivers/bundled"
@@ -137,14 +138,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		lim := settings.DefaultSessionLimits()
 		loop := false
 		lim.CoordinatorLoop = &loop
-		cfg.TestSessionLimits = &lim
-	}
-	if o.maxToolResultBytes > 0 {
-		lim := settings.DefaultSessionLimits()
-		if cfg.TestSessionLimits != nil {
-			lim = *cfg.TestSessionLimits
-		}
-		lim.MaxToolResultBytes = o.maxToolResultBytes
 		cfg.TestSessionLimits = &lim
 	}
 	switch {
@@ -353,72 +346,82 @@ func (h *Harness) SeedProgress(t *testing.T, ctx context.Context, sessionID stri
 	}
 	_, err := h.Workflows.Manager.Ambient.EnsureSessionWorkflow(ctx, sessionID)
 	testutil.FailErr(t, "bind session workflow", err)
-	args := map[string]any{
-		"replace": []any{map[string]any{"label": "wiring test plan", "state": "pending"}},
-	}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sessionID}}
-	if _, err := h.ToolRegistry.Run(ctx, "update_progress", args, tc); err != nil {
-		t.Fatalf("SeedProgress: %v", err)
-	}
+	h.WritePlan(t, ctx, sessionID, "- [ ] wiring test plan")
 }
 
-// ProgressUpdateArgs builds row-DML update_progress arguments from checklist lines,
-// updating existing row IDs in place and appending or removing rows as needed.
-func (h *Harness) ProgressUpdateArgs(t *testing.T, ctx context.Context, sessionID, content string) map[string]any {
+// WritePlan gives the session the plan that checklist lines state. It changes
+// the items there in place and adds or removes the rest.
+func (h *Harness) WritePlan(t *testing.T, ctx context.Context, sessionID, content string) {
+	t.Helper()
+	plans := progresstest.Over(h.DB, progress.NewSQLStore(h.DB, store.NewSQL(h.DB)))
+	current, err := plans.Snapshot(ctx, sessionID)
+	testutil.FailErr(t, "read plan", err)
+	desired := parseHarnessProgressLines(content)
+	shared := min(len(current.Rows), len(desired))
+	edit := progresstest.Edit{Add: desired[shared:]}
+	for i, item := range desired[:shared] {
+		edit.Update = append(edit.Update, progresstest.Change{ID: current.Rows[i].ID, Label: &item.Label, State: &item.State})
+	}
+	for _, row := range current.Rows[shared:] {
+		edit.Remove = append(edit.Remove, row.ID)
+	}
+	_, err = plans.Apply(ctx, sessionID, edit, progresstest.Turn{})
+	testutil.FailErr(t, "write plan", err)
+}
+
+// PlanCommand is the command that writes the plan which checklist lines state
+// and acknowledges the results.
+func (h *Harness) PlanCommand(t *testing.T, ctx context.Context, sessionID, content string, results ...string) map[string]any {
 	t.Helper()
 	current, err := progress.NewSQLStore(h.DB, store.NewSQL(h.DB)).Snapshot(ctx, sessionID)
-	testutil.FailErr(t, "read progress snapshot", err)
+	testutil.FailErr(t, "read plan", err)
 	desired := parseHarnessProgressLines(content)
-	if len(current.Rows) == 0 {
-		rows := make([]any, len(desired))
-		for i, r := range desired {
-			rows[i] = map[string]any{"label": r.Label, "state": r.State}
-		}
-		return map[string]any{"replace": rows}
-	}
-	args := map[string]any{}
 	shared := min(len(current.Rows), len(desired))
-	if shared > 0 {
-		updates := make([]any, 0, shared)
-		for i := range shared {
-			updates = append(updates, map[string]any{
-				"id":    current.Rows[i].ID,
-				"state": desired[i].State,
-				"label": desired[i].Label,
-			})
-		}
-		args["update"] = updates
+	quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
+	statements := []string{"BEGIN"}
+	for i, item := range desired[:shared] {
+		statements = append(statements, "UPDATE plan SET label = "+quote(item.Label)+", state = "+quote(item.State)+" WHERE id = "+current.Rows[i].ID[1:])
 	}
-	if len(desired) > len(current.Rows) {
-		adds := make([]any, 0, len(desired)-len(current.Rows))
-		for _, r := range desired[len(current.Rows):] {
-			adds = append(adds, map[string]any{"label": r.Label, "state": r.State})
-		}
-		args["add"] = adds
+	for _, row := range current.Rows[shared:] {
+		statements = append(statements, "DELETE FROM plan WHERE id = "+row.ID[1:])
 	}
-	if len(current.Rows) > len(desired) {
-		removes := make([]any, 0, len(current.Rows)-len(desired))
-		for _, r := range current.Rows[len(desired):] {
-			removes = append(removes, r.ID)
-		}
-		args["remove"] = removes
+	for _, item := range desired[shared:] {
+		statements = append(statements, "INSERT INTO plan(label, state) VALUES ("+quote(item.Label)+", "+quote(item.State)+")")
 	}
-	return args
+	for _, result := range results {
+		statements = append(statements, "INSERT INTO result_acknowledgements(result_ref) VALUES ("+quote(result)+")")
+	}
+	return RowsCommand(strings.Join(append(statements, "COMMIT"), "; "))
 }
 
-func parseHarnessProgressLines(content string) []progress.RowSpec {
-	var out []progress.RowSpec
+// PlanItemDone is the statement that finishes plan item 1.
+const PlanItemDone = "UPDATE plan SET state = 'done' WHERE id = 1"
+
+// RowsCommand is the command that runs sql on the session's records. The SQL
+// may hold no double quote.
+func RowsCommand(sql string) map[string]any {
+	return map[string]any{"command": `sqlite3 "$db/records.db" "` + sql + `"`}
+}
+
+// WaitForWorkers is the command that waits until none of the session's workers
+// has work left.
+func WaitForWorkers() map[string]any {
+	return map[string]any{"command": `wait "$db/records.db" "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE state IN ('planned', 'waiting', 'working', 'asking'))"`}
+}
+
+func parseHarnessProgressLines(content string) []progresstest.Item {
+	var out []progresstest.Item
 	for _, raw := range strings.Split(content, "\n") {
 		line := strings.TrimSpace(raw)
 		switch {
 		case strings.HasPrefix(line, "- [ ] "):
-			out = append(out, progress.RowSpec{State: "pending", Label: strings.TrimSpace(line[6:])})
+			out = append(out, progresstest.Item{State: "pending", Label: strings.TrimSpace(line[6:])})
 		case strings.HasPrefix(line, "- [x] "), strings.HasPrefix(line, "- [X] "):
-			out = append(out, progress.RowSpec{State: "done", Label: strings.TrimSpace(line[6:])})
+			out = append(out, progresstest.Item{State: "done", Label: strings.TrimSpace(line[6:])})
 		case strings.HasPrefix(line, "- [~] "):
-			out = append(out, progress.RowSpec{State: "na", Label: strings.TrimSpace(line[6:])})
+			out = append(out, progresstest.Item{State: "na", Label: strings.TrimSpace(line[6:])})
 		case strings.HasPrefix(line, "- [>] "):
-			out = append(out, progress.RowSpec{State: "optional", Label: strings.TrimSpace(line[6:])})
+			out = append(out, progresstest.Item{State: "optional", Label: strings.TrimSpace(line[6:])})
 		}
 	}
 	return out

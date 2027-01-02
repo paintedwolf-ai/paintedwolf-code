@@ -23,7 +23,7 @@ func newPaths(inv *invocation) (*projectpaths.ProgramPaths, error) {
 // execution's next position and later publishes exact bytes at that pin. A
 // destination that moved since capture is COMMAND_REVISION_CONFLICT; nothing
 // reruns.
-func (inv *invocation) openDestination(operand commandprogram.Field) (commandprogram.StagedOutput, error) {
+func (inv *invocation) openDestination(operand commandprogram.Field, edits bool) (commandprogram.StagedOutput, error) {
 	if writer, ok := operand.ProcessSubstitution().OpenWriter(); ok {
 		return commandprogram.NewProcessSubstitutionStagedOutput(writer), nil
 	}
@@ -34,6 +34,8 @@ func (inv *invocation) openDestination(operand commandprogram.Field) (commandpro
 		Invocation: inv.request.Invocation,
 		Redirect:   commandsurface.ProgramRedirect{SyntaxLocation: commandsurface.SyntaxLocation{Span: operand.Span}, Operator: ">", Descriptor: -1},
 		Target:     operand,
+		Edits:      edits,
+		Marks:      inv.request.Marks,
 	})
 	if err != nil {
 		return nil, pathRejection(err, operand)
@@ -72,7 +74,7 @@ func captureExisting(inv *invocation, paths *projectpaths.ProgramPaths, operand 
 
 // uniqOutput stages OUTPUT after INPUT is pinned and publishes uniq's output.
 func uniqOutput(inv *invocation, operands commandprogram.Fields, run func(*nativeutility.Output) error) error {
-	stage, err := inv.openDestination(operands[1])
+	stage, err := inv.openDestination(operands[1], false)
 	if err != nil {
 		return err
 	}

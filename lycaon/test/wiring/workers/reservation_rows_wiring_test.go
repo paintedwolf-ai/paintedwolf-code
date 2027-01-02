@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -60,6 +61,7 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		commandCall(uuid.NewString(), deleteSQL("src/a.go")),
 		delivers("complete", "Checked reservations"),
 	)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Check reservations")
 	f.drain()
 
@@ -132,6 +134,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		changesFile("src/b.go"),
 		delivers("complete", "Round 1 done"),
 	)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Reserve paths")
 	f.drain()
 
@@ -183,7 +186,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		changesFile("src/d.go"),
 		delivers("complete", "Reserved src/d.go"),
 	)
-	f.run("instruct_worker", map[string]any{"worker": "worker-a", "instructions": "Reserve src/d.go"})
+	f.instruct("worker-a", "Reserve src/d.go")
 	f.drain()
 
 	heldBeforeStale, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
@@ -204,7 +207,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		staleInsertCall,
 		delivers("complete", "Round 2 done"),
 	)
-	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve src/d.go"})
+	f.instruct("worker-b", "Reserve src/d.go")
 	f.drain()
 
 	staleOut, staleRaw := commandResult(taskB.ChildSessionID, staleInsertCall.ID)
@@ -381,6 +384,7 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 	}
 	calls = append(calls, delivers("complete", "Tested sqlite3 -json, pipe, and python"))
 	f.scripts.Push("implementer", calls...)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Exercise all entry points")
 	f.drain()
 
@@ -499,6 +503,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	// (free while A still holds ' keep.go').
 	reserveB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), ('keep.go')"`)
 	f.scripts.Push("implementer", reserveB, changesFile(" foo.go"), delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Reserve released ' foo.go' and neighbor keep.go")
 	f.drain()
 

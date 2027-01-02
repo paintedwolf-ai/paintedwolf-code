@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/timelayout"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,7 +42,7 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 // leftoverDraftForProject reads the project's leftover-draft notice before a
 // write transaction begins so disk lookups never block an open transaction.
 func (r *SQLRegistry) leftoverDraftForProject(ctx context.Context, id string) (string, error) {
-	p, err := r.loadProject(ctx, r.queries, id)
+	p, err := r.loadProjectForRemoval(ctx, r.queries, id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return "", nil
@@ -183,7 +185,8 @@ func (r *SQLRegistry) create(
 }
 
 // GetForRemoval loads a project for lifecycle removal/recovery even when an
-// interrupted deletion already removed child rows (such as the outside root).
+// interrupted deletion already removed child rows (such as the outside root), or
+// when it cannot be opened: Fault then says why.
 func GetForRemoval(ctx context.Context, reg interface {
 	Get(context.Context, string) (*Project, error)
 }, id string) (*Project, error) {
@@ -272,10 +275,11 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		outside[row.ProjectID] = row.ID
 	}
 	promotions := make(map[string]*Promotion, len(promotionRows))
+	unreadPromotions := map[string]error{}
 	for _, row := range promotionRows {
 		promotion, parseErr := promotionFromRow(row)
 		if parseErr != nil {
-			return nil, parseErr
+			unreadPromotions[row.ProjectID] = parseErr
 		}
 		promotion.Outcome = r.outcomes.of(promotion)
 		promotions[promotion.ProjectID] = promotion
@@ -288,17 +292,14 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		if strings.TrimSpace(outside[row.ID]) == "" {
 			continue
 		}
-		p, err := projectFromListRow(row, rootsByProject[row.ID])
-		if err != nil {
-			return nil, err
-		}
+		p, unread := projectFromListRow(row, rootsByProject[row.ID])
 		p.Promotion = promotions[p.ID]
 		if p.LeftoverDraft, err = r.inspectLeftoverDraft(ctx, p); err != nil {
 			return nil, err
 		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
-		if err := ValidateLifecycle(p); err != nil {
-			return nil, err
+		if err := errors.Join(unread, unreadPromotions[p.ID], ValidateLifecycle(p)); err != nil {
+			p.Fault = err.Error()
 		}
 		out = append(out, *p)
 	}

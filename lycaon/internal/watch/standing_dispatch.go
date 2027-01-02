@@ -13,6 +13,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/hostzone"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -696,7 +697,7 @@ func lookupProjectDefaults(ctx context.Context, e *StandingEngine, roots []strin
 	if fn := e.callbacks().ProjectDefaults; fn != nil {
 		return fn(ctx, roots)
 	}
-	return "", "", "UTC"
+	return "", "", hostzone.Resolve("")
 }
 
 func emitStandingNotice(ctx context.Context, e *StandingEngine, projectID, watchID, watchName, code, reason string, clear bool) {

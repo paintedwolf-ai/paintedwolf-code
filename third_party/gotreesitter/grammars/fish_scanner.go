@@ -42,6 +42,7 @@ func (FishExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (FishExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	// BEGIN_BRACE: { followed by whitespace or ;
 	if fishValid(validSymbols, fishTokBeginBrace) {
+		lexer.SkipBlanks(true)
 		for unicode.IsSpace(lexer.Lookahead()) {
 			lexer.Advance(true)
 		}

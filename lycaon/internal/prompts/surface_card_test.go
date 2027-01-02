@@ -11,20 +11,18 @@ import (
 func TestSurfaceCardTracksRoster(t *testing.T) {
 	card := prompts.SurfaceCard{Label: "investigate", Rule: "rule", PublishesText: true}
 	for _, tc := range []struct {
-		offered  []string
-		reach    prompts.SurfaceReach
-		writes   prompts.StepWrites
-		dispatch bool
+		reach  prompts.SurfaceReach
+		writes prompts.StepWrites
 	}{
-		{[]string{"recall"}, prompts.SurfaceReach{EveryPath: true}, prompts.StepWritesNone, false},
-		{[]string{"command"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, prompts.StepWritesProject, false},
-		{[]string{"restore_version"}, prompts.SurfaceReach{ChangesFiles: true}, prompts.StepWritesNamed, false},
-		{[]string{"task"}, prompts.SurfaceReach{}, prompts.StepWritesNone, true},
-		{[]string{"restore_version", "task"}, prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, prompts.StepWritesProject, true},
+		{prompts.SurfaceReach{EveryPath: true}, prompts.StepWritesNone},
+		{prompts.SurfaceReach{ChangesFiles: true, EveryPath: true}, prompts.StepWritesProject},
+		{prompts.SurfaceReach{ChangesFiles: true}, prompts.StepWritesNamed},
+		{prompts.SurfaceReach{Dispatches: true}, prompts.StepWritesNone},
+		{prompts.SurfaceReach{ChangesFiles: true, EveryPath: true, Dispatches: true}, prompts.StepWritesProject},
 	} {
-		want := prompts.SurfaceCardVars{Label: card.Label, Rule: card.Rule, PublishesText: true, Writes: tc.writes, MayDispatch: tc.dispatch}
-		if got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.reach); got != want {
-			t.Errorf("roster %+v produced %+v, want %+v", tc, got, want)
+		want := prompts.SurfaceCardVars{Label: card.Label, Rule: card.Rule, PublishesText: true, Writes: tc.writes, MayDispatch: tc.reach.Dispatches}
+		if got := prompts.CoordinatorSurfaceCardVars(card, tc.reach); got != want {
+			t.Errorf("reach %+v produced %+v, want %+v", tc, got, want)
 		}
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BuildBoardSummary renders a one-line coordination headline for pack_board output.
+// BuildBoardSummary renders a one-line headline of the board.
 func BuildBoardSummary(snap api.BoardSnapshot) string {
 	tasks := packboard.WorkerTasksFromSnapshot(snap)
 

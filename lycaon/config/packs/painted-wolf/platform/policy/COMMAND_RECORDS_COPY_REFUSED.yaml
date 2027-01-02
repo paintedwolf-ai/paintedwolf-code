@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_text, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.records_values_unseen, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_COPY_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,13 +15,23 @@ message: Records cannot be copied to persistent storage
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} tried to save into {% if paintedwolf.records_save_target %}{{ paintedwolf.records_save_target }}{% else %}persistent storage{% endif %}{% if paintedwolf.records_read %} after reading {{ paintedwolf.records_read }}{% endif %} and was refused.
 cause: >-
-  These host records may not be copied into persistent tables, saved investigations, or shared findings.
+  These host records may not be copied into a saved table.{% if paintedwolf.records_values_unseen %} The host cannot see whether the values of this statement come from them.{% endif %}
 why: >-
   This statement and all uncommitted changes in this invocation were discarded.{% if paintedwolf.database_commits %} {{ paintedwolf.database_commits }} confirmed database commit(s) before the refusal remain.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Earlier completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Use TEMP tables or views for working state inside this invocation, which does not persist.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
+  {% if paintedwolf.records_values_unseen %}To save text of your own, end this program first. Then write the text with a new tool call that does not read these records. {% endif %}Use TEMP tables or views for working state inside this invocation, which does not persist.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {% if paintedwolf.database_resume %}{{ paintedwolf.database_resume }} {% endif %}{{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
+  - id: values-the-host-cannot-see
+    vars:
+      tool: python
+      database_line: 1
+      records_read: ['messages']
+      records_save_target: saved
+      records_values_unseen: true
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: single-relation-first-statement
     vars:
       tool: command

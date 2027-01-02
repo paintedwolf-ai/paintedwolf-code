@@ -283,7 +283,7 @@ func TestUpdateMessagePatchPersistsMessageKind(t *testing.T) {
 		testutil.FailErr(t, "append message failed", err)
 	}
 
-	if _, err := store.Transcript.UpdateMessage(ctx, sess.ID, msgID, wire.Message{
+	if _, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, msgID, wire.Message{
 		ID:         msgID,
 		Role:       wire.MessageRoleAssistant,
 		Content:    "The scan completed and the build baseline was collected.",
@@ -346,7 +346,7 @@ func TestTranscriptUpdateStoresReasoningAndRecoveryRestoresIt(t *testing.T) {
 	if got.ModelReasoning == nil || got.ModelReasoning.Text != trace.Text || len(got.ToolCalls) != 1 {
 		t.Fatal("recovery lost reasoning or tool association")
 	}
-	pending, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pending, err := st.Turns.ListPendingModelOutputProjectionsForSession(ctx, sess.ID)
 	testutil.FailErr(t, "read projection acknowledgement", err)
 	if len(pending) != 0 {
 		t.Fatal("repaired output remained pending")

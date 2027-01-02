@@ -24,27 +24,26 @@ const (
 	OutcomeCanceled         Outcome = "canceled"
 	OutcomeKept             Outcome = "kept"
 	OutcomeDismissed        Outcome = "dismissed"
+	OutcomeStopped          Outcome = "stopped"
 	OutcomeRejected         Outcome = "rejected"
 	OutcomeFailed           Outcome = "failed"
 	OutcomeError            Outcome = "error"
 	OutcomeSourceLost       Outcome = "source_lost"
 )
 
-// outcomeFailed declares, for every Outcome, whether it reports a failure.
-var outcomeFailed = map[Outcome]bool{
-	OutcomeSatisfied: false, OutcomeMatched: false, OutcomeNotice: false, OutcomeMessage: false,
-	OutcomeRunning: false, OutcomeCompleted: false, OutcomeNeedsDecision: false,
-	OutcomeCoverageExceeded: false, OutcomeResync: false, OutcomeRedacted: false,
-	OutcomeRevoked: false, OutcomeUnavailable: false, OutcomeUnpublished: false,
-	OutcomeDenied: false, OutcomeTimedOut: false, OutcomeInterrupted: false,
-	OutcomeExpired: false, OutcomeCanceled: false, OutcomeKept: false, OutcomeDismissed: false,
-	OutcomeRejected: true, OutcomeFailed: true, OutcomeError: true,
-	OutcomeSourceLost: true,
-}
-
 // Failed reports an outcome that ended in failure. An undeclared outcome is
 // reported as a failure.
 func (o Outcome) Failed() bool {
-	failed, declared := outcomeFailed[o]
-	return failed || !declared
+	switch o {
+	case OutcomeSatisfied, OutcomeMatched, OutcomeNotice, OutcomeMessage,
+		OutcomeRunning, OutcomeCompleted, OutcomeNeedsDecision,
+		OutcomeCoverageExceeded, OutcomeResync, OutcomeRedacted,
+		OutcomeRevoked, OutcomeUnavailable, OutcomeUnpublished,
+		OutcomeDenied, OutcomeTimedOut, OutcomeInterrupted,
+		OutcomeExpired, OutcomeCanceled, OutcomeKept, OutcomeDismissed, OutcomeStopped:
+		return false
+	case OutcomeRejected, OutcomeFailed, OutcomeError, OutcomeSourceLost:
+		return true
+	}
+	return true
 }

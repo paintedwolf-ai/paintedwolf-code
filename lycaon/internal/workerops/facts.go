@@ -261,10 +261,10 @@ func (s Snapshot) roundJob(ctx context.Context, jobs readableJobs, jobID string)
 	return *job, nil
 }
 
-// LatestResultJob names the job of the named worker's latest result. ok is
-// false for a name with no worker or a worker with no result yet.
-func (r Reader) LatestResultJob(ctx context.Context, actor workerrecords.Actor, name string) (string, bool, error) {
-	w, err := r.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+// LatestResultJob names the job of the latest result of a worker given by its
+// id or name. ok is false when there is no such worker or no result yet.
+func (r Reader) LatestResultJob(ctx context.Context, actor workerrecords.Actor, ref string) (string, bool, error) {
+	w, err := ResolveWorker(ctx, r.Records, actor, ref)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		return "", false, nil
 	}
@@ -357,6 +357,11 @@ func (r Reader) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecor
 		return w.Name, false, nil
 	}
 	need, err := r.need(ctx, snap, latest)
+	if db.IsDamaged(err) {
+		// No later read says more, and what the worker left says nothing on
+		// whether its result can be accounted for.
+		return w.Name, false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}
@@ -479,7 +484,7 @@ func (r Reader) resultFactsForRound(
 			if err != nil {
 				return workerstate.ResultFacts{}, err
 			}
-			if ok && (earlierJob.MergeStatus == api.WorkerMergeStatusApplying || earlierJob.MergeStatus == api.WorkerMergeStatusRebasing) {
+			if ok && earlierJob.MergeStatus == api.WorkerMergeStatusApplying {
 				inFlight = true
 			}
 		}

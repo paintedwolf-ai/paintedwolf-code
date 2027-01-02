@@ -15,6 +15,8 @@ const (
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
 	ReachCommandTokenPrefix          = "command_token:"
+	ReachCommandFormsOnly            = "command_forms_only"
+	ReachCommandFormPrefix           = "command_form:"
 )
 
 // ReachCommandMarks returns every synthetic command effect-axis and token mark.
@@ -46,6 +48,29 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 		out[ReachCommandTokenPrefix+string(token)] = true
 	}
 	return out
+}
+
+// NarrowedCommandMarks returns the marks of a command that runs only the forms
+// that admits names.
+func NarrowedCommandMarks(holdsCommand bool, admits func(form string) bool) map[string]bool {
+	out := make(map[string]bool)
+	lang, err := loadCommandReachTables()
+	if !holdsCommand || err != nil {
+		return out
+	}
+	out[ReachCommandFormsOnly] = true
+	for name := range lang.commands {
+		if admits(name) {
+			out[ReachCommandFormPrefix+name] = true
+		}
+	}
+	return out
+}
+
+// HoldsTool reports whether held has the tool with its full use. A command
+// narrowed to a few forms does not count as the command tool.
+func HoldsTool(name string, held map[string]bool) bool {
+	return held[name] && (name != "command" || !held[ReachCommandFormsOnly])
 }
 
 // DeniedCommandMarks returns synthetic exclusion marks for native command forms
@@ -234,7 +259,7 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		if form == t.ProgramSelector() && !held[ReachCommandExternalExecSelector] {
 			continue
 		}
-		if t.formDenied(form, held) {
+		if t.formDenied(form, held) || held[ReachCommandFormsOnly] && !held[ReachCommandFormPrefix+form] {
 			continue
 		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {

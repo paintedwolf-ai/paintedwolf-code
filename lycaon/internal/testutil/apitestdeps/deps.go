@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -62,6 +63,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -81,6 +83,7 @@ type Deps struct {
 	}
 	ApprovalGate      hitl.ApprovalGate
 	Database          db.Handle
+	UserNotices       *usernotice.Catalog
 	Store             *sessionstore.Repositories
 	Projects          project.Registry
 	Sessions          *session.Host
@@ -116,6 +119,7 @@ type Deps struct {
 	EventPublisher *events.Publisher
 	HostIdentity   hostidentity.Identity
 	Checkpoints    hitl.CheckpointManager
+	ReviewSkips    *hitl.ContentReviewSkips
 	ProgressStore  progress.Store
 	VisualStore    visual.Store
 	HistoryStorage *historyretention.Service
@@ -137,6 +141,11 @@ type Deps struct {
 // kept; the ones it builds share one disposable database.
 func Fill(t *testing.T, d *Deps) {
 	t.Helper()
+	if d.UserNotices == nil {
+		notices, err := usernotice.StockCatalog()
+		testutil.FailErr(t, "load user notices", err)
+		d.UserNotices = notices
+	}
 	if d.Database == nil && d.Store != nil {
 		d.Database = d.Store.DB()
 	}
@@ -272,6 +281,9 @@ func fillHost(t *testing.T, d *Deps) {
 	}
 	if d.Checkpoints == nil {
 		d.Checkpoints = hitl.NewCheckpoints(hitl.NewSQLStore(d.Database), d.EventPublisher, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(d.Database)}})
+	}
+	if d.ReviewSkips == nil {
+		d.ReviewSkips = hitl.NewContentReviewSkips(d.Database)
 	}
 	if d.ProgressStore == nil {
 		database, ok := d.Database.(db.ReadHandle)

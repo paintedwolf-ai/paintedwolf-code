@@ -4,6 +4,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type {
   ProjectRoot,
   RestoreWorkerWorkspaceResponse,
+  SourceChatLocation,
   SourceTreeFrame,
   SourceTreeIntent,
   SourceTreeRow,
@@ -55,6 +56,7 @@ function createWorkerTreeFixture(args: {
   rows: SourceTreeRow[];
   sections: SourceTreeSection[];
   worker_workspaces: WorkerWorkspaceDescriptor[];
+  outside_locations?: SourceChatLocation[];
 }) {
   const createdIntents: SourceTreeIntent[] = [];
   let viewState: SourceTreeView = {
@@ -62,7 +64,7 @@ function createWorkerTreeFixture(args: {
     id: "view-1",
     workspace_id: "w1",
     roots: args.roots,
-    outside_locations: [],
+    outside_locations: args.outside_locations ?? [],
     worker_workspaces: args.worker_workspaces,
     intent: { include_workers: true },
     state: "ready",
@@ -210,6 +212,25 @@ describe("buildPagedTreeModel with Workers section", () => {
     expect(chain.map((a) => a.entry.name)).toEqual(["Audit imports", "src"]);
     expect(model.chainAt(3)).toEqual([]); // workers-section heading has empty chain
   });
+
+  it("keeps each worker's scratch below that worker", () => {
+    const worker = (key: string): SourceTreeRow => ({ address: { workspace_key: key, root_id: key, path: "." }, name: key, kind: "workspace",
+      depth: 0, expanded: true, workspace_key: key, workspace_state: "none" });
+    const folder = (root: string): SourceTreeRow => ({ address: { root_id: root, path: "." }, name: "@scratch", kind: "directory", depth: 1, expanded: true });
+    const file = (root: string): SourceTreeRow => ({ address: { root_id: root, path: "report.md" }, name: "report.md", kind: "file", depth: 2, expanded: false });
+    const rows = [worker("first"), folder("s1"), file("s1"), worker("second"), folder("s2"), file("s2")];
+    const model = buildPagedTreeModel(
+      [{ id: "s1", label: "@scratch (first)", workspace_key: "first" }, { id: "s2", label: "@scratch (second)", workspace_key: "second" }],
+      rows.length,
+      [{ kind: "tree", view_id: "v1", intent_revision: "ir1", projection_revision: "pr1", sections: [{ kind: "workers", start: 0 }],
+        extent: { rows: rows.length, complete: true }, span: { start: 0, end: rows.length }, anchor: rows[0]!.address, ancestors: [], rows }],
+      [],
+    );
+    for (const [root, name] of [["s1", "first"], ["s2", "second"]] as const) {
+      const at = model.indexOfEntry(root, "report.md", false);
+      expect(model.chainAt(at).map(({ entry }) => entry.name)).toEqual([name, "@scratch"]);
+    }
+  });
 });
 
 describe("FilesTree Workers section UI", () => {
@@ -273,6 +294,40 @@ describe("FilesTree Workers section UI", () => {
       await waitFor(() => expect(screen.queryByTestId("files-tree-file")).toBeNull());
       expect(byPath().workerChangeKnown).toBeUndefined();
     }
+  });
+
+  it.each(["none", "cleared", "ready"] as const)("opens the scratch in a worker's row when its project copy is %s", async (state) => {
+    const worker = workerDescriptor({ workspace_key: "ws-scratch", state });
+    const scratch: SourceChatLocation = {
+      id: "loc-scratch", session_id: "chat-1", root_id: "outside", anchor: "data/scratch/w", path: "/data/scratch/w", kind: "folder",
+      label: "@scratch (Audit imports)", hidden: false, available: true, workspace_key: worker.workspace_key,
+    };
+    const row: SourceTreeRow = { address: { workspace_key: worker.workspace_key, root_id: worker.workspace_key, path: "." }, name: worker.label,
+      kind: "workspace", depth: 0, expanded: false, workspace_key: worker.workspace_key, workspace_state: state, incarnation: worker.incarnation };
+    const project: SourceTreeRow = { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true };
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS, rows: [project, row], sections: [{ kind: "project", start: 0 }, { kind: "workers", start: 1 }],
+      worker_workspaces: [worker], outside_locations: [scratch],
+    });
+    const restore = vi.fn(async () => { throw new Error("offline"); });
+    const client = Object.assign(fixture.client, { restoreWorkerWorkspace: restore });
+    render(() => (
+      <FilesTree projectId="p1" workspaceId="w1" roots={ROOTS} client={client} chatId="chat-1"
+        activeFile={null} selectedEntry={null} onSelectEntry={vi.fn()} onOpenFile={vi.fn()} createEntry={vi.fn(async () => "x")} />
+    ));
+    const label = await screen.findByTestId("files-tree-workspace-label");
+    expect(label.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("files-tree-workspace-state")).toBeNull();
+    expect(screen.queryByTestId("files-tree-workspace-restore") !== null).toBe(state === "cleared");
+
+    fireEvent.click(label);
+    await waitFor(() => expect(client.applySourceViewIntent).toHaveBeenCalledWith("p1", "view-1", expect.objectContaining({
+      command: { kind: "disclose", disclosures: [expect.objectContaining({ address: row.address, open: true })] },
+    })));
+    expect(restore).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(label, { key: "Enter" });
+    expect(restore).toHaveBeenCalledTimes(state === "cleared" ? 1 : 0);
   });
 
   it("renders Workers section, lifecycle states, change marks, and runs Restore flow", async () => {
@@ -386,7 +441,7 @@ describe("FilesTree Workers section UI", () => {
 
     const client = Object.assign(fixture.client, { restoreWorkerWorkspace: restoreSpy });
     const onOpenFile = vi.fn();
-    const onOpenWorkerDetail = vi.fn();
+    const onOpenFromTree = vi.fn();
 
     render(() => (
       <FilesTree
@@ -399,7 +454,7 @@ describe("FilesTree Workers section UI", () => {
         selectedEntry={null}
         onSelectEntry={vi.fn()}
         onOpenFile={onOpenFile}
-        onOpenWorkerDetail={onOpenWorkerDetail}
+        onOpenWorker={onOpenFromTree}
         createEntry={vi.fn(async () => "x")}
       />
     ));
@@ -765,6 +820,7 @@ describe("FilesTree Workers section UI", () => {
         workspace_key: "ws-nav",
         workspace_state: "ready",
         incarnation: "inc-1",
+        change_summary: { changed: 0, deleted: 2 },
       },
       {
         address: { workspace_key: "ws-nav", root_id: "r1", path: "src/imports.ts" },
@@ -812,6 +868,7 @@ describe("FilesTree Workers section UI", () => {
     });
     const onOpenFile = vi.fn();
     const onRowMenu = vi.fn();
+    const onOpenWorker = vi.fn();
 
     render(() => (
       <FilesNavigationPane
@@ -840,6 +897,7 @@ describe("FilesTree Workers section UI", () => {
         onOpenFile={onOpenFile}
         onRevertFile={vi.fn()}
         onRowMenu={onRowMenu}
+        onOpenWorker={onOpenWorker}
         createEntry={vi.fn(async () => "x")}
       />
     ));
@@ -850,6 +908,9 @@ describe("FilesTree Workers section UI", () => {
       expect.objectContaining({ rootId: "r1", path: "src/imports.ts", workspaceKey: "ws-nav" }),
       "permanent",
     );
+
+    fireEvent.click(screen.getByTestId("files-tree-workspace-deleted-count"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-nav");
 
     fireEvent.mouseOver(fileBtn);
     const moreBtn = await screen.findByTestId("files-tree-more-actions");
@@ -922,7 +983,7 @@ describe("FilesTree Workers section UI", () => {
     const buf = projectFilesState("p1").byKey[bufKey];
     if (!buf) throw new Error("missing worker buffer");
 
-    const onOpenWorkerDetail = vi.fn();
+    const onOpenFromTree = vi.fn();
     const onOpenWorker = vi.fn();
     const onReload = vi.fn();
 
@@ -938,7 +999,7 @@ describe("FilesTree Workers section UI", () => {
           selectedEntry={null}
           onSelectEntry={vi.fn()}
           onOpenFile={vi.fn()}
-          onOpenWorkerDetail={onOpenWorkerDetail}
+          onOpenWorker={onOpenFromTree}
           createEntry={vi.fn(async () => "x")}
         />
         <WorkerDocumentBanner
@@ -953,7 +1014,7 @@ describe("FilesTree Workers section UI", () => {
       </div>
     ));
 
-    return { client, bufKey, onOpenWorker, onOpenWorkerDetail, onReload };
+    return { client, bufKey, onOpenWorker, onOpenFromTree, onReload };
   }
 
   function pendingRestore() {
@@ -1065,7 +1126,7 @@ describe("FilesTree Workers section UI", () => {
     const clearedWs = { ...cleared, binding_job_id: "previous-job" };
     const { promise, resolve: resolveRestore } = pendingRestore();
     const restoreSpy = vi.fn(() => promise);
-    const { client, onOpenWorker, onOpenWorkerDetail } = renderRestoreReaders(clearedWs, restoreSpy);
+    const { client, onOpenWorker, onOpenFromTree } = renderRestoreReaders(clearedWs, restoreSpy);
     const treeRestoreBtn = await screen.findByTestId("files-tree-workspace-restore");
     const bannerRestoreBtn = screen.getByTestId("files-editor-worker-restore");
 
@@ -1100,7 +1161,7 @@ describe("FilesTree Workers section UI", () => {
     expect(treeUnavail.getAttribute("data-tip")).toBe("1 file couldn't be restored");
     expect(screen.queryByTestId("files-tree-workspace-restore-substituted")).toBeNull();
     fireEvent.click(treeUnavail);
-    expect(onOpenWorkerDetail).toHaveBeenCalledWith("job-sf", "restore-report");
+    expect(onOpenFromTree).toHaveBeenCalledWith("job-sf");
 
     // Document banner shows full copy for both restore counts and links to worker detail.
     const bannerUnavail = await screen.findByTestId("files-editor-worker-restore-unavailable");
@@ -1111,6 +1172,17 @@ describe("FilesTree Workers section UI", () => {
     fireEvent.click(bannerSub);
     expect(onOpenWorker).toHaveBeenNthCalledWith(1, "job-sf");
     expect(onOpenWorker).toHaveBeenNthCalledWith(2, "job-sf");
+  });
+
+  it("opens the worker from the count of files that use the project's copy", async () => {
+    const clearedWs = { ...cleared, binding_job_id: "job-sf" };
+    const { onOpenFromTree } = renderRestoreReaders(clearedWs, async () => ({
+      descriptor: { ...clearedWs, state: "ready", incarnation: "inc-2" },
+      restored: true, incarnation: "inc-2", unavailable_files: [], substituted_files: ["data/base.bin"],
+    }));
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-restore"));
+    fireEvent.click(await screen.findByTestId("files-tree-workspace-restore-substituted"));
+    expect(onOpenFromTree).toHaveBeenCalledWith("job-sf");
   });
 
   it("Show in Files waits for Files to list a worker's workspace before revealing it", () => {

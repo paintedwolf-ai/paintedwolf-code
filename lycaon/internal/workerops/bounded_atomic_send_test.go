@@ -108,27 +108,22 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 		t.Fatalf("brief = %q, want %q", w.Charter.Goal, "Fix the decoder")
 	}
 
-	// Even after round 1 settles and round 2 starts, replaying op("instruct-atomic")
-	// returns the first outcome including round 1 and sequence 1.
+	// Even after round 1 settles and round 2 starts, carrying out "instruct-atomic"
+	// again returns the first outcome including round 1 and sequence 1.
 	f.settle(t, "job-1", "complete", "")
 	_, err = f.instruct(t, "start-round-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "start round two",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "start round 2", err)
 
-	replay, err := f.instruct(t, "instruct-atomic", workerops.Instruction{
-		Worker: "surveyor", Instructions: "pivot to the decoder", Goal: "Fix the decoder",
-	}, f.enqueue("unused"))
+	replay, err := f.again(t, "instruct-atomic")
 	testutil.FailErr(t, "replay after round 2", err)
 	if replay != first {
 		t.Fatalf("replay = %+v, want %+v", replay, first)
 	}
 
 	// Reusing either operation ID against a different worker is refused.
-	_, err = f.records.CreateWorker(t.Context(), f.coord, op("create-other"), workerrecords.WorkerSpec{
-		Name: "other", AgentType: "repo-researcher", ScopeMode: "read",
-	})
-	testutil.FailErr(t, "create other worker", err)
+	addWorker(t, f, "other", "other-child")
 	for _, reusedOp := range []string{"instruct-atomic", "start-round-2"} {
 		_, err = f.instruct(t, reusedOp, workerops.Instruction{
 			Worker: "other", Instructions: "cross-worker reuse",

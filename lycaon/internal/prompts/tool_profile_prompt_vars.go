@@ -145,7 +145,6 @@ func resolveProjectedToolSchemas(
 	offered []string,
 	schemas *toolschema.Config,
 	commandExternalExec bool,
-	askMode bool,
 ) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(offered))
 	// An explicitly supplied projection map freezes tool schemas; missing entries
@@ -158,7 +157,7 @@ func resolveProjectedToolSchemas(
 		}
 		return out
 	}
-	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)[toolcontract.ToolWait], profile.WaitConditions)
+	canPark := toolschema.CanParkCommand(profile.CommandEffects)
 	for _, name := range offered {
 		if schemas == nil {
 			continue
@@ -168,11 +167,7 @@ func resolveProjectedToolSchemas(
 			continue
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
-			PruneWaitConditions: name == toolcontract.ToolWait,
-			WaitConditions:      profile.WaitConditions,
-			AskMode:             askMode,
+			CommandReadOnly: name == toolcontract.ToolCommand && !commandExternalExec,
 		})
 		if name == toolcontract.ToolCommand && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])
@@ -368,7 +363,7 @@ func ToolProfileMutationCapable(profile sandbox.ToolProfile) bool {
 // ProfileSurveysProjectTree reports whether a surface can survey the tree.
 func ProfileSurveysProjectTree(data AgentToolSurfaceData) bool {
 	enabled := toolNameSet(append(toolViewNames(data.Tools), requestableToolNames(data.Requestable)...))
-	return len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
+	return data.CommandReachesProject && len(orderedEnabledTools(surveyToolDisplayOrder, enabled)) > 0
 }
 
 // AgentSurveysProjectTree resolves an agent's tree-survey capability.
@@ -387,16 +382,6 @@ func AgentRunsWithoutWorkspace(agentType string) bool {
 func KeepSpawnAgentOnEmptyRepo(agentType string) bool {
 	entry := cachedAgentSurfaceChecks(agentType)
 	return !entry.ok || entry.mutationCapable || !entry.surveysProjectTree
-}
-
-func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
-	var out []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
-		if enabled[name] {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // offeredRetrievalTools returns the sorted offered tools that can import content.

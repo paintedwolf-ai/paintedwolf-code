@@ -10,14 +10,17 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -30,8 +33,12 @@ import (
 // about a start; Start records what was prepared in one transaction, so a
 // refused start leaves no worker, no job and no taken name.
 type WorkerStarts struct {
-	deps     TaskToolDeps
+	deps     StartDeps
 	identity workeradmission.TaskIdentityResolver
+	// scratch copies what a start names in the coordinator's scratch, and
+	// reviewers names the workers that get nothing from there.
+	scratch   ScratchHandover
+	reviewers LoopReviewers
 }
 
 // StartRequest is one coordinator's request for a worker.
@@ -39,13 +46,14 @@ type StartRequest struct {
 	args   map[string]any
 	tctx   tools.ToolContext
 	digest string
-	// row is the request's place in its call when the call is a command, which
-	// can start several workers.
+	// row is the request's place in its command, which can start several workers.
 	row string
 	// workerID names the worker to create, and resultsAhead how many unhandled
 	// results it may deliver. Empty and nil leave both to the records.
 	workerID     string
 	resultsAhead *int64
+	// earlier are the starts that the same commit makes before this one.
+	earlier earlierStarts
 }
 
 func newStartRequest(args map[string]any, tctx tools.ToolContext) (StartRequest, error) {
@@ -64,6 +72,8 @@ type PreparedStart struct {
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
+	// Handover lists what the worker gets copies of from the coordinator's scratch.
+	Handover []scratch.HandoverEntry
 	// Copied says that the assignment holds text the coordinator copied.
 	Copied bool
 
@@ -76,6 +86,36 @@ type PreparedStart struct {
 // actor is the coordinator that starts the worker.
 func (p PreparedStart) actor() workerrecords.Actor {
 	return sessionCoordinator(p.Task.ParentSessionID)
+}
+
+// worker is the name that the started worker has, empty where the records give
+// it one.
+func (p PreparedStart) worker() string {
+	if p.Planned != nil {
+		return p.Planned.Name
+	}
+	return p.New.Name
+}
+
+// earlierStarts are the starts that one commit makes before another.
+type earlierStarts []PreparedStart
+
+// job returns the job of the worker that one of the starts gives this name.
+func (e earlierStarts) job(name string) (string, bool) {
+	for i := range e {
+		if e[i].worker() == name {
+			return e[i].Task.ID, true
+		}
+	}
+	return "", false
+}
+
+func (e earlierStarts) tasks() []api.WorkerTask {
+	tasks := make([]api.WorkerTask, len(e))
+	for i := range e {
+		tasks[i] = e[i].Task
+	}
+	return tasks
 }
 
 // PlannedWorker is a planned worker and what its start changes about it.
@@ -91,51 +131,6 @@ func (p PreparedStart) op(part string) workerrecords.Op {
 	return workerrecords.Op{ID: p.opID + ":" + part}
 }
 
-// StartedWorker is a worker with its first round on its job.
-type StartedWorker struct {
-	Task   api.WorkerTask
-	Worker string
-	// Reviewed is the state of the worker whose result is reviewed.
-	Reviewed api.ResultWorkerState
-}
-
-// Replay returns the worker an earlier delivery of this request started.
-func (s *WorkerStarts) Replay(ctx context.Context, req StartRequest) (StartedWorker, bool, error) {
-	call := strings.TrimSpace(req.tctx.Identity.ToolCallID)
-	if s.deps.TaskReceipt == nil || call == "" {
-		return StartedWorker{}, false, nil
-	}
-	prior, err := s.deps.TaskReceipt(ctx, req.tctx.Identity.SessionID, call)
-	if err != nil || prior == nil {
-		return StartedWorker{}, false, err
-	}
-	if err := compareTaskReceipt(prior, api.WorkerTask{SourceCall: api.WorkerSourceCall{ID: call, ArgsDigest: req.digest}}); err != nil {
-		return StartedWorker{}, false, err
-	}
-	started, err := s.alreadyStarted(ctx, coordinatorActor(req.tctx), *prior)
-	return started, err == nil, err
-}
-
-func (s *WorkerStarts) alreadyStarted(ctx context.Context, actor workerrecords.Actor, task api.WorkerTask) (StartedWorker, error) {
-	round, ok, err := s.deps.WorkerRecords.RoundByJob(ctx, task.ID)
-	if err != nil {
-		return StartedWorker{}, err
-	}
-	if !ok {
-		return StartedWorker{}, fmt.Errorf("job %s has no worker round", task.ID)
-	}
-	subject, reviewer, err := round.Subject()
-	if err != nil {
-		return StartedWorker{}, err
-	}
-	if reviewer && s.deps.Reviews != nil {
-		// The result may have been accounted for before this process started.
-		s.deps.Reviews.NoteReviewAccounted(actor.SessionID, subject.JobID)
-	}
-	w, err := s.deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
-	return StartedWorker{Task: task, Worker: w.Name}, err
-}
-
 // Prepare checks a request and completes it, prompt included. It starts
 // nothing.
 func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedStart, error) {
@@ -144,7 +139,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	brief, after, files, name := identity.Charter, identity.AfterWorkers, identity.Files, identity.Name
+	after, files, name := identity.AfterWorkers, identity.Files, identity.Name
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	scope, reject := identity.JobScope(tctx.Identity.SessionID)
 	if reject != nil {
@@ -158,10 +153,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
+	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after, req.earlier); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := s.checkWorkspace(identity.AgentType, home); err != nil {
+	if err := s.checkWorkspace(ctx, identity.AgentType, home); err != nil {
 		return PreparedStart{}, err
 	}
 	if err := checkTaskBaseFolders(ctx, s.deps, tctx, scope); err != nil {
@@ -177,7 +172,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			AfterWorkers:    after,
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       identity.AgentType,
-			Brief:           brief.Goal,
+			Brief:           identity.Charter.Goal,
 			Scope:           &scope,
 			Files:           files,
 			ProjectID:       home.ProjectID,
@@ -189,15 +184,12 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			SourceCall:      api.WorkerSourceCall{ID: call, ArgsDigest: req.digest},
 		},
 		Subject: subject,
-		opID:    "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call,
+		opID:    "workers:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call + ":" + req.row,
 	}
-	if req.row != "" {
-		p.opID += ":" + req.row
-	}
-	if err := s.completeTask(ctx, tctx, identity, home, &p); err != nil {
+	if err := s.completeTask(ctx, req, &identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
+	if err := s.completeWorker(ctx, req, name, identity.Charter, planned, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	return p, nil
@@ -211,24 +203,24 @@ func (s *WorkerStarts) identify(ctx context.Context, req StartRequest) (workerad
 		return identity, err
 	}
 	if req.tctx.Source.AskMode {
-		if err := workeradmission.RequireAskReadScope("task", identity.MutationCapable, true, identity.Scope); err != nil {
+		if err := workeradmission.RequireAskReadScope(identity.MutationCapable, true, identity.Scope); err != nil {
 			return identity, err
 		}
 	}
 	if _, err := s.deps.Agents.Get(identity.AgentType); err != nil {
 		return identity, &toolrejection.ToolReject{
 			Code: policycode.WorkerTypeUnavailable,
-			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type"},
+			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type", "workflow_allowed_agents": toolpolicy.StartableAgents(ctx)},
 		}
 	}
-	return identity, nil
+	return identity, s.deps.Coordination.Check(ctx, req.tctx.Identity.SessionID, req.tctx.ProfileID(), identity.AgentType)
 }
 
-func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScope) error {
+func (s *WorkerStarts) checkWorkspace(ctx context.Context, agentType string, home project.ProjectScope) error {
 	if !home.HasRoots && !prompts.AgentRunsWithoutWorkspace(agentType) {
 		return &toolrejection.ToolReject{
 			Code: policycode.WorkerWorkspaceRequired,
-			Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required"},
+			Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required", "workflow_allowed_agents": toolpolicy.StartableAgents(ctx)},
 		}
 	}
 	if agentdef.DeclaresAny(agentType, agentdef.CapabilityExternal) && s.deps.WebSearchEnabled != nil && !s.deps.WebSearchEnabled() {
@@ -242,8 +234,8 @@ func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScop
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
-	task := &p.Task
+func (s *WorkerStarts) completeTask(ctx context.Context, req StartRequest, identity *workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
+	tctx, task := req.tctx, &p.Task
 	var review *reviewcoverage.Binding
 	if s.deps.Workflow != nil {
 		if p.Review, err = s.deps.Workflow.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, task); err != nil {
@@ -253,6 +245,9 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 			review = &p.Review.Binding
 		}
 	}
+	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
+		return err
+	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
 		return err
@@ -261,7 +256,7 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 	if err := ApplyEnqueueDefaults(task, home, s.deps.Workers); err != nil {
 		return err
 	}
-	return runstate.RefuseToolCall(toolcontract.ToolTask, s.deps.Queue.PrepareEnqueue(ctx, "", task))
+	return runstate.RefuseToolCall(toolcontract.ToolCommand, s.deps.Queue.PrepareEnqueue(ctx, "", task, req.earlier.tasks()...))
 }
 
 // nameTaken refuses a start under the name of an existing worker and states
@@ -273,7 +268,7 @@ func nameTaken(name string, taken *workerstate.View) *toolrejection.ToolReject {
 		view = *taken
 	}
 	return &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{
-		"tool": toolcontract.ToolTask, "worker": name, "state": string(view.State),
+		"worker": name, "state": string(view.State),
 		"worker_takes_instructions": view.Admits(workerstate.OpInstruct),
 	}}
 }
@@ -320,33 +315,6 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 		p.New.BaseSHA = strings.TrimSpace(sha)
 	}
 	return nil
-}
-
-// Start records a prepared start and lets an executor claim it.
-func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorker, error) {
-	started := StartedWorker{Task: p.Task}
-	err := s.deps.Queue.CommitStart(ctx, p.Task, func(tx *sql.Tx) error {
-		round, err := s.StartTx(ctx, tx, p)
-		started.Worker = round.Worker
-		started.Task.WorkerRecordID, started.Task.WorkerName = round.WorkerID, round.Worker
-		return err
-	})
-	var prior *AlreadyStartedError
-	if errors.As(err, &prior) {
-		return s.alreadyStarted(ctx, p.actor(), prior.Task)
-	}
-	if err != nil {
-		return StartedWorker{}, runstate.RefuseToolCall(toolcontract.ToolTask, err)
-	}
-	if p.Subject != nil {
-		started.Task.ReviewOf = p.Subject.ResultID
-	}
-	started.Task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &started.Task}).Kind
-	if p.Subject != nil {
-		s.deps.Reviews.NoteReviewAccounted(p.actor().SessionID, p.Subject.JobID)
-		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor(), p.Subject.ResultID)
-	}
-	return started, nil
 }
 
 // StartedRound is the round a start added.
@@ -402,8 +370,8 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 		var active *ReviewAssignmentActiveError
 		if errors.As(err, &active) {
 			return StartedRound{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
-				"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active",
-				"action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": p.Task.WorkflowWorkID,
+				"field": "workflow_work_id", "reason": "review_assignment_already_active",
+				"job_ids": []string{active.JobID}, "workflow_work_id": p.Task.WorkflowWorkID,
 			}}
 		}
 		return StartedRound{}, err
@@ -411,9 +379,7 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 	return StartedRound{WorkerID: start.Worker.WorkerID, Worker: start.Worker.Name, Round: start.Round.Ordinal}, nil
 }
 
-// StartOutcome is what a start did, as typed facts. The task tool and an
-// inserted workers row both answer with it, and the text about a started worker
-// is rendered from it.
+// StartOutcome is what a start did, as the row's commit keeps it.
 type StartOutcome struct {
 	WorkerID  string `json:"worker_id"`
 	Worker    string `json:"worker"`
@@ -422,6 +388,8 @@ type StartOutcome struct {
 	// Outcome is workerStarted, or workerQueued while it waits for the workers
 	// it follows.
 	Outcome string `json:"outcome"`
+	// Waiting means the round begins only after the workers it follows.
+	Waiting bool   `json:"waiting,omitempty"`
 	Round   int64  `json:"round"`
 	JobID   string `json:"job_id"`
 }
@@ -433,6 +401,6 @@ func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
 	}
 	return StartOutcome{
 		WorkerID: round.WorkerID, Worker: round.Worker, AgentType: start.Task.AgentType,
-		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID,
+		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID, Waiting: outcome == workerQueued,
 	}
 }

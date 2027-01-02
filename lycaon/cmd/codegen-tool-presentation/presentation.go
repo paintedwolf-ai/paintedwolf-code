@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,24 +76,6 @@ var validProgramActivity = map[ProgramActivity]bool{
 // ProgramActivityValues lists every program activity class, sorted.
 func ProgramActivityValues() []ProgramActivity { return sortedMapKeys(validProgramActivity) }
 
-// WatchRole classifies watch-related tools for Den watch controls.
-type WatchRole string
-
-const (
-	WatchRoleCreate  WatchRole = "create"
-	WatchRoleControl WatchRole = "control"
-	WatchRoleSource  WatchRole = "source"
-)
-
-var validWatchRole = map[WatchRole]bool{
-	WatchRoleCreate:  true,
-	WatchRoleControl: true,
-	WatchRoleSource:  true,
-}
-
-// WatchRoleValues lists every watch role, sorted.
-func WatchRoleValues() []WatchRole { return sortedMapKeys(validWatchRole) }
-
 // TitleFormat selects a specialized argument-title formatter.
 type TitleFormat string
 
@@ -114,31 +97,6 @@ var validTitleFormat = map[TitleFormat]bool{
 
 // TitleFormatValues lists every specialized title format, sorted.
 func TitleFormatValues() []TitleFormat { return sortedMapKeys(validTitleFormat) }
-
-// ChatItem is how a coordination tool's call reads in the chat: a note keeps
-// the sender working, a question stops it until it is answered. An entry's
-// chat_item is the only definition of which tools reach the coordinator.
-type ChatItem string
-
-const (
-	ChatItemNote     ChatItem = "note"
-	ChatItemQuestion ChatItem = "question"
-)
-
-var validChatItem = map[ChatItem]bool{
-	ChatItemNote:     true,
-	ChatItemQuestion: true,
-}
-
-// ChatItemValues lists every chat item, sorted.
-func ChatItemValues() []ChatItem {
-	out := make([]ChatItem, 0, len(validChatItem))
-	for item := range validChatItem {
-		out = append(out, item)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
 
 // ActivitySalience weights a tool's headline vote.
 type ActivitySalience string
@@ -225,12 +183,10 @@ type Entry struct {
 	RunningLabel          string                  `yaml:"running_label"`
 	Visibility            Visibility              `yaml:"visibility"`
 	PathEntry             api.NavigationEntryKind `yaml:"path_entry"`
-	ChatItem              ChatItem                `yaml:"chat_item"`
 	ProgramActivity       ProgramActivity         `yaml:"program_activity"`
 	Discovery             bool                    `yaml:"discovery"`
 	OutputRead            bool                    `yaml:"output_read"`
 	WaitTool              bool                    `yaml:"wait_tool"`
-	WatchRole             WatchRole               `yaml:"watch_role"`
 	StatusFromAction      bool                    `yaml:"status_from_action"`
 	TitleFormat           TitleFormat             `yaml:"title_format"`
 	Noun                  string                  `yaml:"noun"`
@@ -242,34 +198,25 @@ type Entry struct {
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
 	WaitConditions    []waitCondition  `yaml:"wait_conditions"`
+	ProgramWaits      programWaits     `yaml:"program_waits"`
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
 	Tools             map[string]Entry `yaml:"tools"`
 }
 
-// ValidateWorkerDispatchTools validates and sorts active task_dispatch members
-// from native-tools.yaml before projecting WORKER_DISPATCH_TOOLS.
-func (c Config) ValidateWorkerDispatchTools(raw []string) ([]string, error) {
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("tool_classes.task_dispatch must not be empty")
-	}
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, name := range raw {
-		trimmed := strings.TrimSpace(name)
-		if trimmed == "" || trimmed != name {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: invalid tool name %q", name)
+// WorkerDispatchTools are the tools whose stored calls stand for a worker that
+// they started. No live tool starts one.
+func (c Config) WorkerDispatchTools(retired map[string][]string) ([]string, error) {
+	var out []string
+	for _, name := range sortedKeys(retired) {
+		if !slices.Contains(retired[name], "task_dispatch") {
+			continue
 		}
-		if _, dup := seen[name]; dup {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: duplicate tool name %q", name)
+		if _, ok := c.RetiredTools[name]; !ok {
+			return nil, fmt.Errorf("retired_tool_classes: %q needs a retired_tools entry to be shown", name)
 		}
-		if _, ok := c.Tools[name]; !ok {
-			return nil, fmt.Errorf("tool_classes.task_dispatch: unknown live tool %q", name)
-		}
-		seen[name] = struct{}{}
 		out = append(out, name)
 	}
-	slices.Sort(out)
 	return out, nil
 }
 
@@ -295,7 +242,9 @@ func Load(path string) (Config, error) {
 func (c Config) Validate(schemas *toolschema.Config, retirements map[string]toolRetirement) error {
 	var problems []string
 
-	if err := validateWaitConditions(c.WaitConditions, toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)); err != nil {
+	if kinds, err := toolschema.LoadConditionKinds(); err != nil {
+		problems = append(problems, err.Error())
+	} else if err := errors.Join(validateWaitConditions(c.WaitConditions, releasedWaitKinds(kinds)), c.ProgramWaits.validate()); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if len(c.FallbackTitleKeys) == 0 {
@@ -310,7 +259,7 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 	}
 
 	for _, name := range sortedKeys(schemas.Tools) {
-		if _, ok := c.Tools[name]; !ok {
+		if _, ok := c.Tools[name]; !ok && !schemas.Tools[name].ColumnsOnly {
 			problems = append(problems, fmt.Sprintf(
 				"tool %q has tools/schemas/%s.yaml but no tool-presentation.yaml entry", name, name))
 		}
@@ -333,9 +282,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 			problems = append(problems, fmt.Sprintf("tool %q: unknown visibility %q", name, vis))
 		}
 		problems = append(problems, validateBaseEntry(fmt.Sprintf("tool %q", name), entry)...)
-		if entry.WatchRole != "" && !validWatchRole[entry.WatchRole] {
-			problems = append(problems, fmt.Sprintf("tool %q: unknown watch_role %q", name, entry.WatchRole))
-		}
 		if entry.Noun != "" && entry.Noun != strings.TrimSpace(entry.Noun) {
 			problems = append(problems, fmt.Sprintf("tool %q: noun %q has surrounding whitespace", name, entry.Noun))
 		}
@@ -347,15 +293,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 				problems = append(problems, fmt.Sprintf("tool %q: unknown title_format %q", name, entry.TitleFormat))
 			} else if entry.TitleFormat == TitleFormatPair && len(entry.TitleKeys) < 2 {
 				problems = append(problems, fmt.Sprintf("tool %q: title_format %q requires at least 2 title_keys", name, entry.TitleFormat))
-			}
-		}
-
-		if entry.ChatItem != "" {
-			if !validChatItem[entry.ChatItem] {
-				problems = append(problems, fmt.Sprintf("tool %q: unknown chat_item %q", name, entry.ChatItem))
-			} else if entry.Activity.Role != RoleCoordination {
-				problems = append(problems, fmt.Sprintf(
-					"tool %q: chat_item is declared but activity.role is %q, not coordination", name, entry.Activity.Role))
 			}
 		}
 
@@ -406,12 +343,11 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 	return nil
 }
 
-// allEntries returns live tool entries merged with declared retired_tools entries.
+// allEntries returns live tool entries merged with declared retired_tools
+// entries.
 func (c Config) allEntries() map[string]Entry {
 	out := make(map[string]Entry, len(c.Tools)+len(c.RetiredTools))
-	for name, entry := range c.RetiredTools {
-		out[name] = entry
-	}
+	maps.Copy(out, c.RetiredTools)
 	for name, entry := range c.Tools {
 		out[name] = entry
 	}
@@ -518,10 +454,10 @@ func article(t string) string {
 	return " "
 }
 
-// ToolsWithVisibility lists tools in the given class, sorted.
+// ToolsWithVisibility lists live and retired tools in the given class, sorted.
 func (c Config) ToolsWithVisibility(want Visibility) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		vis := entry.Visibility
 		if vis == "" {
 			vis = VisibilityDefault
@@ -537,7 +473,7 @@ func (c Config) ToolsWithVisibility(want Visibility) []string {
 // ToolsWithKind lists tools in the given rendering family, sorted.
 func (c Config) ToolsWithKind(want Kind) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		kind := entry.Kind
 		if kind == "" {
 			kind = KindGeneric
@@ -587,17 +523,6 @@ func (c Config) PathEntries() map[string]api.NavigationEntryKind {
 	return out
 }
 
-// ChatItems is tool → chat item for coordination tools that declare one.
-func (c Config) ChatItems() map[string]ChatItem {
-	out := map[string]ChatItem{}
-	for name, entry := range c.Tools {
-		if entry.ChatItem != "" {
-			out[name] = entry.ChatItem
-		}
-	}
-	return out
-}
-
 // ProgramActivities is tool → program activity class for tools that declare one.
 func (c Config) ProgramActivities() map[string]ProgramActivity {
 	out := map[string]ProgramActivity{}
@@ -609,21 +534,10 @@ func (c Config) ProgramActivities() map[string]ProgramActivity {
 	return out
 }
 
-// WatchRoles is tool → watch role for tools that declare one.
-func (c Config) WatchRoles() map[string]WatchRole {
-	out := map[string]WatchRole{}
-	for name, entry := range c.Tools {
-		if entry.WatchRole != "" {
-			out[name] = entry.WatchRole
-		}
-	}
-	return out
-}
-
 // TitleFormats is tool → specialized title format for tools that declare one.
 func (c Config) TitleFormats() map[string]TitleFormat {
 	out := map[string]TitleFormat{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.TitleFormat != "" {
 			out[name] = entry.TitleFormat
 		}
@@ -631,10 +545,10 @@ func (c Config) TitleFormats() map[string]TitleFormat {
 	return out
 }
 
-// ToolsMatching lists live tools satisfying predicate, sorted.
+// ToolsMatching lists live and retired tools satisfying predicate, sorted.
 func (c Config) ToolsMatching(predicate func(Entry) bool) []string {
 	var out []string
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if predicate(entry) {
 			out = append(out, name)
 		}

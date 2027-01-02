@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRegistryPublishesOneDefinitionSnapshot(t *testing.T) {
@@ -164,23 +165,23 @@ func TestRegistryReplacesDynamicDefinitionsAtomically(t *testing.T) {
 
 func TestCatalogRegistryPublishesDeclaredMetadata(t *testing.T) {
 	catalog := &toolschema.Config{Tools: map[string]toolschema.Entry{
-		"recall": {Description: "Read", Schema: map[string]any{"type": "object"}},
+		"skills_read": {Description: "Read", Schema: map[string]any{"type": "object"}},
 	}}
 	reg, err := NewCatalogRegistry(catalog)
 	testutil.FailErr(t, "create registry", err)
-	catalog.Tools["recall"] = toolschema.Entry{Description: "Changed", Schema: map[string]any{"type": "string"}}
+	catalog.Tools["skills_read"] = toolschema.Entry{Description: "Changed", Schema: map[string]any{"type": "string"}}
 	handler := func(context.Context, map[string]any, ToolContext) (string, error) { return "ok", nil }
-	testutil.FailErr(t, "register recall", reg.Register("recall", handler))
-	read, _ := reg.Definition("recall")
+	testutil.FailErr(t, "register skills_read", reg.Register("skills_read", handler))
+	read, _ := reg.Definition("skills_read")
 	if read.Meta.Description != "Read" {
 		t.Fatalf("description = %q", read.Meta.Description)
 	}
 	read.Meta.ArgsSchema["type"] = "string"
-	read, _ = reg.Definition("recall")
+	read, _ = reg.Definition("skills_read")
 	if read.Meta.ArgsSchema["type"] != "object" {
 		t.Fatalf("schema changed through snapshot: %+v", read.Meta.ArgsSchema)
 	}
-	if err := reg.RegisterDerived(ToolMeta{Name: "recall", Description: "inline"}, handler); err == nil {
+	if err := reg.RegisterDerived(ToolMeta{Name: "skills_read", Description: "inline"}, handler); err == nil {
 		t.Fatal("catalog metadata was overridden")
 	}
 
@@ -219,5 +220,71 @@ func TestRegistryDetachesContractSecretSlots(t *testing.T) {
 	second, _ := registry.Definition("write")
 	if second.Contract.SecretReferenceArgs[0] != "content" || second.Operation.Facts().Contract.SecretReferenceArgs[0] != "content" {
 		t.Fatal("lookup aliased contract")
+	}
+}
+
+type recordingStartMarker struct {
+	started []string
+	err     error
+}
+
+func (m *recordingStartMarker) MarkStarted(_ context.Context, id string) error {
+	m.started = append(m.started, id)
+	return m.err
+}
+
+func TestRecordedInvocationMarksStartAndRegistryRefusesUnmarked(t *testing.T) {
+	registry := NewDefaultRegistry()
+	contract, _ := toolcontract.Lookup("write")
+	handlerRan := 0
+	testutil.FailErr(t, "register write", registry.RegisterDefinition(Definition{
+		Meta:     ToolMeta{Name: "write", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract,
+		Handler: func(context.Context, map[string]any, ToolContext) (string, error) {
+			handlerRan++
+			return "ok", nil
+		},
+	}))
+
+	// A recorded invocation without RecordedInvocation's start mark is refused before the handler.
+	out := &ToolInvocationOut{}
+	if _, err := registry.Run(t.Context(), "write", nil, ToolContext{
+		Invocation: Invocation{ID: "rcpt-unmarked", Contract: contract},
+		Effects:    InvocationEffects{Out: out},
+	}); err == nil {
+		t.Fatal("Run accepted recorded invocation without start mark")
+	}
+	if handlerRan != 0 || out.OwnerInvoked {
+		t.Fatalf("unmarked invocation ran handler: ran=%d ownerInvoked=%v", handlerRan, out.OwnerInvoked)
+	}
+
+	// RecordedInvocation attaches the start mark and runs it before entering the handler.
+	marker := &recordingStartMarker{}
+	out = &ToolInvocationOut{}
+	inv := RecordedInvocation(&api.InvocationReceipt{ID: "rcpt-1"}, marker, "p1", "s1", "m1", "tc1", "write", "ad", contract)
+	if _, err := registry.Run(t.Context(), "write", nil, ToolContext{
+		Invocation: inv,
+		Effects:    InvocationEffects{Out: out},
+	}); err != nil {
+		t.Fatalf("Run with RecordedInvocation failed: %v", err)
+	}
+	if len(marker.started) != 1 || marker.started[0] != "rcpt-1" || handlerRan != 1 || !out.OwnerInvoked {
+		t.Fatalf("started=%v handlerRan=%d ownerInvoked=%v", marker.started, handlerRan, out.OwnerInvoked)
+	}
+
+	// Canceled context before start mark stops before calling MarkStarted or the handler.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	marker = &recordingStartMarker{}
+	out = &ToolInvocationOut{}
+	inv = RecordedInvocation(&api.InvocationReceipt{ID: "rcpt-2"}, marker, "p1", "s1", "m1", "tc2", "write", "ad", contract)
+	if _, err := registry.Run(ctx, "write", nil, ToolContext{
+		Invocation: inv,
+		Effects:    InvocationEffects{Out: out},
+	}); err == nil {
+		t.Fatal("Run succeeded on canceled context")
+	}
+	if len(marker.started) != 0 || handlerRan != 1 || out.OwnerInvoked {
+		t.Fatalf("canceled invocation ran start mark or handler: started=%v handlerRan=%d ownerInvoked=%v", marker.started, handlerRan, out.OwnerInvoked)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,11 +40,14 @@ type ProgramReceipt struct {
 // ProgramPark is one waiting program to park.
 type ProgramPark struct {
 	ProgramID string
-	// Reason is the waiting statement, e.g. `sleep 30` or `wait %1`.
+	// Reason says for the person what the program waits for.
 	Reason string
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
+	// OnWorkers reports whether the program waits now for records about the
+	// session's workers, whose questions then end the wait.
+	OnWorkers func() bool
 	// Resume is the program owner's own record, after Claim, of how to continue
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.
@@ -60,6 +62,9 @@ type ParkedProgram interface {
 	LeaseID() string
 	// KeepResume replaces the lease's record of how to continue the program.
 	KeepResume(ctx context.Context, resume json.RawMessage) error
+	// HoldUntilTold runs release once the session has the message with the
+	// program's result, or never will.
+	HoldUntilTold(release func())
 	// Settle delivers the program's end: its result and the finished work whose
 	// end that shows, or the host error that kept one from being produced.
 	Settle(ctx context.Context, result string, shown []api.ShownEnd, err error)
@@ -75,13 +80,27 @@ type PromotedProgram struct {
 	Delivery func(bool)
 }
 
+// ProgramEffects is what a program did after its call returned.
 type ProgramEffects struct {
-	FilesChanged  bool
+	FilesChanged bool
+	// RecordsChanged names the relations in which the program changed a record.
+	RecordsChanged []string
+	// WorkerStarts are the workers that those records gave a round.
+	WorkerStarts []api.WorkerDispatch
+	// Notes are what those records told the coordinator.
+	Notes         []api.CoordinatorNote
 	FileEdits     []api.FileEditSnapshot
-	Omitted       int
-	OmittedEdits  fileedit.Omitted
+	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
+	// WorkerReport is the result that the program delivered when it ended.
+	WorkerReport *api.WorkerReportAcceptance
+}
+
+// Empty reports whether nothing happened.
+func (e ProgramEffects) Empty() bool {
+	return !e.FilesChanged && len(e.RecordsChanged) == 0 && len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
+		e.Observation == nil && e.SourceContext == nil && e.WorkerReport == nil
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

@@ -4,65 +4,19 @@ import (
 	"slices"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
-	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// objectiveSchemaEnums reads the artifact and predicate kinds update_progress
-// offers the model.
-func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
-	t.Helper()
-	raw, err := config.Read(config.ToolSchemasDir.Join("update_progress.yaml"))
-	testutil.FailErr(t, "read update_progress schema", err)
-	type subject struct {
-		Properties struct {
-			Kind struct {
-				Enum []string `yaml:"enum"`
-			} `yaml:"kind"`
-		} `yaml:"properties"`
+// Every kind of check that a plan row can name is one the host can decide.
+func TestEveryCheckKindIsDecided(t *testing.T) {
+	kinds := AllVerificationPredicateKindValues()
+	if len(kinds) != len(verificationPredicates) {
+		t.Errorf("rows name %v, the host decides %d kinds", kinds, len(verificationPredicates))
 	}
-	var doc struct {
-		Schema struct {
-			Properties struct {
-				Objective struct {
-					Properties struct {
-						Artifact  subject `yaml:"artifact"`
-						Predicate subject `yaml:"predicate"`
-					} `yaml:"properties"`
-				} `yaml:"objective"`
-			} `yaml:"properties"`
-		} `yaml:"schema"`
-	}
-	testutil.FailErr(t, "decode update_progress schema", yaml.Unmarshal(raw, &doc))
-	o := doc.Schema.Properties.Objective.Properties
-	return o.Artifact.Properties.Kind.Enum, o.Predicate.Properties.Kind.Enum
-}
-
-// The tool offers exactly the kinds the host declares how to decide.
-func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
-	artifacts, predicates := objectiveSchemaEnums(t)
-	if len(artifacts) == 0 || len(predicates) == 0 || len(AllVerificationArtifactKindValues()) == 0 || len(verificationPredicates) == 0 {
-		t.Fatal("schema and host must offer artifact and predicate kinds")
-	}
-	var declaredArtifacts, declaredPredicates []string
-	for _, kind := range AllVerificationArtifactKindValues() {
-		declaredArtifacts = append(declaredArtifacts, string(kind))
-	}
-	for kind := range verificationPredicates {
-		declaredPredicates = append(declaredPredicates, string(kind))
-	}
-	slices.Sort(artifacts)
-	slices.Sort(predicates)
-	slices.Sort(declaredArtifacts)
-	slices.Sort(declaredPredicates)
-	if !slices.Equal(artifacts, declaredArtifacts) {
-		t.Errorf("schema artifact kinds %v, declared %v", artifacts, declaredArtifacts)
-	}
-	if !slices.Equal(predicates, declaredPredicates) {
-		t.Errorf("schema predicate kinds %v, declared %v", predicates, declaredPredicates)
+	for _, kind := range kinds {
+		if _, decided := verificationPredicates[kind]; !decided {
+			t.Errorf("nothing decides %s", kind)
+		}
 	}
 }
 

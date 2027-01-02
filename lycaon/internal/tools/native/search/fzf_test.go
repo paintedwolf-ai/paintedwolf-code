@@ -267,7 +267,6 @@ func fzfFilterParityFieldCases() []fzfFilterParityCase {
 }
 
 func TestFzfFilterParity(t *testing.T) {
-	t.Parallel()
 	cases := fzfFilterParityCases()
 
 	h := newHarness(t, nil)
@@ -299,7 +298,6 @@ func TestFzfFilterParity(t *testing.T) {
 }
 
 func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
-	t.Parallel()
 	h := newHarness(t, nil)
 
 	h.exec("", "fzf", "--not-a-real-fzf-flag").refused(t, "unknown option", "COMMAND_OPTION_UNSUPPORTED")
@@ -346,6 +344,7 @@ func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
 		{"over_64k_unterminated", []string{"-f", "a"}, payloadOverCap, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			h := newHarness(t, nil)
 			h.owners.overrides = map[string]int64{"record_bytes": cap64K}
 			mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 4 << 20, State: 4 << 20})
@@ -370,6 +369,7 @@ func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
 
 	// Memory limit failure must refuse before allocation and release all held memory.
 	t.Run("memory_limit_refusal_and_cleanup", func(t *testing.T) {
+		t.Parallel()
 		h := newHarness(t, nil)
 		// Too small for slab + 64 KiB reader buffer.
 		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 32 << 10, State: 32 << 10})
@@ -386,6 +386,7 @@ func TestFzfRecordCapBoundariesAndMemoryMetering(t *testing.T) {
 
 	// Tail ring memory refusal must also release cleanly.
 	t.Run("tail_memory_refusal_and_cleanup", func(t *testing.T) {
+		t.Parallel()
 		h := newHarness(t, nil)
 		// Enough for slab + 64 KiB reader buffer, too small for 1 MiB tail records.
 		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 512 << 10, State: 512 << 10})
@@ -669,6 +670,7 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		"default_cmd":    {argv: []string{"fzf"}, env: map[string]string{"FZF_DEFAULT_COMMAND": "rg --files"}, want: "FZF_DEFAULT_COMMAND"},
 	} {
 		t.Run("effect_"+name, func(t *testing.T) {
+			t.Parallel()
 			got, err := commandmode.ClassifyFzfInvocation(tc.argv, tc.env, nil, true)
 			testutil.FailErr(t, "classify "+name, err)
 			if !got.Known || got.Mode != commandmode.FzfModeEffect {

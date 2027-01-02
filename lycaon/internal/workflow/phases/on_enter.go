@@ -3,8 +3,9 @@ package phases
 import (
 	"context"
 	"fmt"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"strings"
+
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -67,7 +68,7 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 		conditions.DeleteDotPath(vars, "child_run")
 	}
 	vars = stampTerminalOrchestrationComplete(def, vars)
-	return runstate.ApplyPhaseContentReviewVars(vars, def), nil
+	return vars, nil
 }
 
 func applyIntakeOnEnter(def workflowdef.PhaseDef, enter workflowdef.PhaseOnEnter, phaseID string, vars map[string]any) (workflowdef.PhaseOnEnter, map[string]any, error) {

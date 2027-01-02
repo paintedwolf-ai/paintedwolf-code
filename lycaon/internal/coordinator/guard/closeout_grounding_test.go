@@ -329,7 +329,7 @@ func TestCitationsRequiredRendersObservedHandlesWhenPathsAreEmpty(t *testing.T) 
 		if code == policycode.SynthCitationsRequired.String() {
 			surface = "implement_synthesis"
 		}
-		out, err := rejectFmt.Format(code, map[string]any{
+		out, err := rejectFmt.Format(t.Context(), code, map[string]any{
 			"surface":                 surface,
 			"reject_observation":      "citations_required",
 			"observed_handles_sample": "command#1, terminal_session#2",

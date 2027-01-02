@@ -12,7 +12,7 @@ const (
 	reviewDetailsPkg    = "github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 	reviewPkg           = "github.com/lycaon/lycaon/internal/workflow/review"
 	reviewMintDoor      = "internal/workflow/review/facts.generated.go:projectReviewDetails"
-	reviewProjectorDoor = "internal/workflow/review/submit_verdict_tool.go:rejectSubmitVerdict"
+	reviewProjectorDoor = "internal/workflow/review/coordinator_verdict.go:refuseVerdict"
 )
 
 var reviewFacts = []invariants.Invariant{{
@@ -22,7 +22,7 @@ var reviewFacts = []invariants.Invariant{{
 		invariants.Func("internal/workflow/review/internal/reviewmint", "IssuePermit"),
 		invariants.Func("internal/workflow/review/reviewdetails", "Mint"),
 		invariants.Func("internal/workflow/review", "projectReviewDetails"),
-		invariants.Func("internal/workflow/review", "rejectSubmitVerdict"),
+		invariants.Func("internal/workflow/review", "refuseVerdict"),
 	},
 	Check: func(r *invariants.Run) {
 		var permitRefs, mintRefs, projectorRefs int
@@ -70,7 +70,7 @@ var reviewFacts = []invariants.Invariant{{
 			r.ReportAt(r.FuncDecl("internal/workflow/review", "projectReviewDetails").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "Mint"}, "expected positive production reference to reviewdetails.Mint in %s", reviewMintDoor)
 		}
 		if projectorRefs == 0 {
-			r.ReportAt(r.FuncDecl("internal/workflow/review", "rejectSubmitVerdict").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "projectReviewDetails"}, "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
+			r.ReportAt(r.FuncDecl("internal/workflow/review", "refuseVerdict").Pos(), invariants.ID{Call: "check", Finding: "violation", Key: "projectReviewDetails"}, "expected positive production reference to projectReviewDetails in %s", reviewProjectorDoor)
 		}
 	},
 }}

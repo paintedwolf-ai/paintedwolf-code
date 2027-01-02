@@ -41,7 +41,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 	}
 	askChild := state.ParentSessionMode == api.SessionModeAsk
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
+		store, overlay, state.Posture, state.RootCount > 0, askChild, state.WebSearch, state.CommandExternalHidden, mcpState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -53,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t", state.PythonHost, state.EditorTurn)
+	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t|review=%t|no-folder-database=%t", state.PythonHost, state.EditorTurn, state.HoldsReview, state.FolderDatabaseUnlisted)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -93,7 +93,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
 		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
-			RecordTopology:  recordrelations.Topology{IsWorker: true},
+			RecordTopology:  recordrelations.Topology{IsWorker: true, ReviewAssignments: heldReviews(state)},
 			RecordWriteMode: recordrelations.WriteModeFor(state.ParentSessionMode == api.SessionModeAsk)}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -154,6 +154,14 @@ const (
 	workerFixtureBranch    = "/tmp/fixture-worker-branch"
 )
 
+// heldReviews are the reviews of a worker that holds one.
+func heldReviews(state WorkerState) map[string]bool {
+	if !state.HoldsReview {
+		return nil
+	}
+	return map[string]bool{"review-fixture": true}
+}
+
 func workerFixtureSession(state WorkerState) *api.Session {
 	sess := &api.Session{
 		ID:              "worker-fixture",
@@ -190,7 +198,8 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		Session:               workerFixtureSession(state),
 		RecordsDatabase:       recordsOperand,
 		RecordServices:        boundRecordServices(),
-		FolderDatabase:        state.RootCount > 0,
+		FolderDatabase:        state.RootCount > 0 && !state.FolderDatabaseUnlisted,
+		ReviewAssignments:     heldReviews(state),
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -199,6 +208,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
 
 		SessionScratchDir: state.SessionScratchDir,
 		IsRepo:            func(path string) bool { return repos[path] },

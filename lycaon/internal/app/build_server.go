@@ -2,9 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/api"
@@ -72,7 +72,7 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 	b.sessions.Manager.SetEventPublisher(b.events.Publisher)
 	b.workerRuntime.Queue.SetEventPublisher(b.events.Publisher)
 	releaseObservers := observations.Bind(b.events.Publisher, b.boards.RepoProvider, b.providers.Service)
-	b.startup.resources.Track("runtime-observers", 22, releaseObservers)
+	b.startup.resources.TrackInput("runtime-observers", 22, releaseObservers)
 	return nil
 }
 
@@ -90,7 +90,7 @@ func (b *serveBuilder) wireServer() error {
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
-		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
+		Checkpoints: b.sessions.Checkpoints, ReviewSkips: b.sessions.ReviewSkips, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
@@ -134,7 +134,7 @@ func (b *serveBuilder) wireServer() error {
 			},
 		},
 	})
-	b.startup.resources.Track("project-liveness", 85, func(context.Context) error {
+	b.startup.resources.TrackInput("project-liveness", 85, func(context.Context) error {
 		b.server.ProjectLiveness.Close()
 		return nil
 	})
@@ -207,7 +207,7 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackInput("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
 	return registerServerHooks(b, extensionJournal, readinessProbes)
 }
 
@@ -251,6 +251,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		}); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "scratch-handovers", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			After: []string{"held-worker-jobs"}, Run: func(ctx context.Context) error {
+				return b.sessions.Scratch.SweepHandovers(ctx, b.workerRuntime.Tasks.HandoverLeft)
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{
@@ -258,6 +266,12 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		// A next turn would take the place of one that still lacks its closeout.
 		After: []string{"answered-turns"},
 		Run:   b.server.Server.Admin.Prompt.Execution.RecoverPromptSubmissions,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "scan-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
+		Run: b.scanning.Requests.Recover,
 	}); err != nil {
 		return err
 	}
@@ -318,10 +332,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
-				return err
-			}
-			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)
+			return errors.Join(extpacks.RecoverMetaPackTransactions(ctx), extensionJournal.Recover(ctx, owner.Publisher, owner.Events))
 		},
 	}); err != nil {
 		return err
@@ -449,7 +460,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	if err := b.sessions.Manager.Workers.Results.ValidateWorkflow(); err != nil {
 		return err
 	}
-	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Results: b.sessions.Manager.Workers.Results, Closure: b.sessions.Manager.Coordinator.ProgressClosure}
+	workerOutcomes := &worker.SessionOutcomeBridge{Workers: b.sessions.Manager.Coordinator.Workers, Results: b.sessions.Manager.Workers.Results}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor
 	if configdir.IsHarnessChannel() {
@@ -463,56 +474,9 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.worker.poller = worker.NewLocalWorkerPoller(b.workerRuntime.Queue, b.workerRuntime.Tasks, executor, b.worker.cfg, workerOutcomes)
 	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
-	b.worker.poller.Quiet = b.quietRounds()
-	b.worker.poller.Blocked = b.blockedPrerequisites()
+	b.worker.poller.Quiet = newQuietRounds(b.storage.Database, b.workerRuntime.Tasks, b.sessions, b.worker.cfg)
+	b.worker.poller.Blocked = newBlockedPrerequisites(b.storage.Database, b.sessions)
 	return nil
-}
-
-// blockedPrerequisites lists waiting jobs whose prerequisite can no longer be
-// met, for their coordinators' attention.
-func (b *serveBuilder) blockedPrerequisites() *worker.BlockedPrerequisites {
-	queries := db.New(b.storage.Database)
-	return &worker.BlockedPrerequisites{
-		List:   queries.WorkerPrerequisiteStates,
-		Notify: b.sessions.Manager.Coordinator.Workers.PrerequisiteBlocked,
-	}
-}
-
-// quietRounds measures working rounds against their turns' durable progress.
-func (b *serveBuilder) quietRounds() *worker.QuietRounds {
-	queries := db.New(b.storage.Database)
-	quiet := &worker.QuietRounds{
-		Jobs: func(ctx context.Context) ([]wire.WorkerTask, error) {
-			return b.workerRuntime.Tasks.List(ctx, "", wire.WorkerStatusPending, wire.WorkerStatusRunning)
-		},
-		Progress: func(ctx context.Context, childSessionID string) (time.Time, error) {
-			raw, err := queries.GetLatestTurnProgressForSession(ctx, childSessionID)
-			if err != nil || raw == "" {
-				return time.Time{}, err
-			}
-			return db.ParseTime(raw)
-		},
-		PauseEnded: func(ctx context.Context, runID string) time.Time {
-			raw, err := queries.GetLatestWorkflowResumeAt(ctx, runID)
-			if err != nil || raw == "" {
-				return time.Time{}
-			}
-			at, err := db.ParseTime(raw)
-			if err != nil {
-				return time.Time{}
-			}
-			return at
-		},
-		Notify: b.sessions.Manager.Coordinator.Workers.RoundNotice,
-		After:  b.worker.cfg.RoundPolicy().QuietNoticeAfter,
-	}
-	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {
-		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {
-			pending, err := checkpoints.ListPending(ctx, childSessionID, nil)
-			return err == nil && len(pending) > 0
-		}
-	}
-	return quiet
 }
 
 func (b *serveBuilder) serveApp() *ServeApp {

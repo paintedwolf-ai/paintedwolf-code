@@ -14,6 +14,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// readAll is the absence of a scan that read everything.
+func readAll() scanbase.Absence {
+	return scanbase.AbsenceOf(&api.CodeScan{TargetKind: api.ScanTargetFull}, api.ScanCoverageComplete, nil)
+}
+
 func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 	keep := findingstest.Finding("rule-keep", api.FindingLevelHigh, "keep", "a.go", 3)
 	movedBefore := findingstest.Finding("rule-moved", api.FindingLevelHigh, "moved", "a.go", 10)
@@ -25,6 +30,7 @@ func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 	delta := diffFindings(
 		[]api.SecurityFinding{keep, movedBefore, gone},
 		[]api.SecurityFinding{keep, movedAfter, fresh},
+		readAll(),
 	)
 	if delta.Persisted != 2 {
 		t.Fatalf("persisted = %d, want the kept finding and the moved one", delta.Persisted)
@@ -39,7 +45,7 @@ func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 
 func TestDiffFindingsTreatsAnAbsentBaseAsAllIntroduced(t *testing.T) {
 	fresh := findingstest.Finding("rule-fresh", api.FindingLevelCritical, "fresh", "a.go", 1)
-	delta := diffFindings(nil, []api.SecurityFinding{fresh})
+	delta := diffFindings(nil, []api.SecurityFinding{fresh}, readAll())
 	if len(delta.Introduced) != 1 || len(delta.Fixed) != 0 || delta.Persisted != 0 {
 		t.Fatalf("delta = %+v", delta)
 	}
@@ -92,7 +98,6 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 		runs:     store.Runs,
 		findings: store.Findings,
 		ignores:  store.Ignores,
-		database: store.DB(),
 		OnDelta: func(context.Context, api.CodeScan, DeltaAttribution) {
 			deltaCalls++
 		},
@@ -103,8 +108,8 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 	scanoutput.NormalizeResultPaths(result, root)
 	job := ledgerScan(t, store, "fail-history-write", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, result.Findings...)
 
-	// Force RecordFindingEvents to fail at the SQLite write boundary while
-	// findingHistoryDelta's read path still computes a non-empty delta.
+	// Force RecordFindingHistory to fail at the SQLite write boundary while
+	// findingHistory's read path still computes a non-empty delta.
 	_, err := store.DB().ExecContext(t.Context(), `
 		CREATE TRIGGER block_finding_event_insert
 		BEFORE INSERT ON scan_finding_events
@@ -114,16 +119,16 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 	`)
 	testutil.FailErr(t, "create trigger", err)
 
-	runner.recordFindingHistoryWithBase(t.Context(), &job, nil, nil)
+	runner.recordFindingHistoryWithBase(t.Context(), &job, result, nil, nil)
 	if deltaCalls != 0 {
-		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents failed, want 0", deltaCalls)
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingHistory failed, want 0", deltaCalls)
 	}
 
 	// Control: once event persistence succeeds, OnDelta fires once.
 	_, err = store.DB().ExecContext(t.Context(), `DROP TRIGGER block_finding_event_insert`)
 	testutil.FailErr(t, "drop trigger", err)
-	runner.recordFindingHistoryWithBase(t.Context(), &job, nil, nil)
+	runner.recordFindingHistoryWithBase(t.Context(), &job, result, nil, nil)
 	if deltaCalls != 1 {
-		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents succeeded, want 1", deltaCalls)
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingHistory succeeded, want 1", deltaCalls)
 	}
 }

@@ -1,7 +1,7 @@
-# Tools and command operations that require a non-empty progress checklist on the coordinator root session.
+# Tools, command operations and record writes that require a non-empty progress
+# checklist on the coordinator root session.
 tools:
   - restore_version
-  - task
-  - instruct_worker
-  - plan_from_blueprint
+  - workers.insert
+  - instructions.insert
   - write

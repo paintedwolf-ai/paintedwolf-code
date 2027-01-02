@@ -37,7 +37,7 @@ type contractCase struct {
 	MutatesManagedSecrets bool
 }
 
-var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts)
+var contractCases = slices.Concat(baseContractCases, textFormContracts, pathFormContracts, metadataFormContracts, shellFormContracts, archiveFormContracts, gitReadFormContracts, gitMutationFormContracts, httpFormContracts, verifyFormContracts, watchFormContracts)
 
 var baseContractCases = []contractCase{
 	{
@@ -54,7 +54,7 @@ var baseContractCases = []contractCase{
 			ID:          "run3-paths-and-scratch",
 			Description: "PWD and the scratch variables are usable absolute paths.",
 			Commands:    []string{"test", "printf", "pwd"},
-			Program:     `test "$PWD" = "$(pwd)" && test -d "$TMPDIR" && test -d "$SCRATCH_DIR" && printf 'paths-ok\n'`,
+			Program:     `test "$PWD" = "$(pwd)" && test -d "$TMPDIR" && test -d "$scratch" && printf 'paths-ok\n'`,
 		},
 		Stdout: "paths-ok\n",
 	},

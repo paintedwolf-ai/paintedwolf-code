@@ -16,7 +16,7 @@ BENCH_DIR = pathlib.Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
-import ledger
+import episode_evidence
 import provider_checks
 import provider_preflight
 import verification_evidence
@@ -34,7 +34,7 @@ class CapabilityLocalPortRetryTests(unittest.TestCase):
 
     def _build_capture(self, directory: pathlib.Path, *, cards: list[dict], results: list[dict]) -> pathlib.Path:
         db = {
-            "version": 1,
+            "version": episode_evidence.VERSION,
             "root_session_id": self.SESSION_ID,
             "sessions": [{
                 "id": self.SESSION_ID,
@@ -402,7 +402,7 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
                 res = super().request(path, body=body, missing=missing, method=method)
                 if path == "/harness/llm/respond" and isinstance(body, dict):
                     calls = body.get("tool_calls") or []
-                    if calls and calls[0].get("name") == "wait" and self._pending and self._exit_code is not None:
+                    if calls and "timeout" in calls[0]["args"]["command"] and self._pending and self._exit_code is not None:
                         self._pending["messages"] = [{"role": "tool", "content": "placeholder without report"}]
                 return res
 
@@ -422,15 +422,6 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
 
 
 class WaitWatchSuiteTests(unittest.TestCase):
-    def test_ww03_state_running_alone_is_not_treated_as_refusal(self):
-        pending = {
-            "messages": [
-                {"role": "user", "content": "background job cmd-1 state=running heartbeat"},
-            ]
-        }
-        text, _ = suite_ww03._extract_refusal_from_pending(pending, "cmd-1")
-        self.assertEqual(text, "")
-
     def test_ww03_c06_git_ssh_reads_go_json_receipt_and_requires_both_tests(self):
         package = "github.com/lycaon/lycaon/test/wiring/commands"
         t1 = "TestGitSSHTransportDeliveryParityAndReceiptReopen"
@@ -461,94 +452,12 @@ class WaitWatchSuiteTests(unittest.TestCase):
                 self.assertEqual(res["status"], expected_status)
                 self.assertEqual(res["assertions"]["task_test_digest_passed"], expected_status == "passed")
 
-    def test_ww03_c03_slot_fails_when_surviving_lease_is_not_armed_after_restart(self):
-        from unittest.mock import Mock
-        from wait_watch.test_ww03_receipts import barrier, command, sidecar_fixture
-
-        with sidecar_fixture() as fixture:
-            root, app, driver, _ = fixture
-            app.process = Mock(pid=10)
-            driver.call_command.return_value = command("program")
-            driver.call_watch.return_value = "watch", {"outcome": "completed"}, {
-                "handle": "watch-1",
-                "watch_id": "observed-watch",
-                "wait_condition": {"kind": "watch_match", "handles": ["watch-1"]},
-            }
-            before = {"tables": {
-                "wait_leases": [{"id": "selected", "status": "armed"}],
-                "watch_wait_selections": [{"lease_id": "selected", "watch_id": "observed-watch", "handle": "watch-1"}],
-            }}
-            after = {"tables": {
-                "wait_leases": [{"id": "selected", "status": "failed"}],
-                "watch_registrations": [{"watch_id": "observed-watch", "handle": "watch-1"}],
-            }}
-
-            def finished_restart(*_args):
-                app.process = Mock(pid=20)
-
-            with patch.object(suite_ww03, "ProcessBarrier", return_value=barrier(root, "watch")), \
-                    patch.object(suite_ww03, "StorageObserver") as storage, \
-                    patch.object(suite_ww03, "checkpoint_closed_store"), \
-                    patch.object(suite_ww03, "cold_restart_sidecar", side_effect=finished_restart):
-                storage.return_value.snapshot.side_effect = (before, after, after)
-                result = suite_ww03.run_slot_c03(root, engine_bin=None, seed=1, timeout_s=1)
-            self.assertEqual(result["status"], "failed")
-            self.assertFalse(result["assertions"]["watch_and_lease_survived_restart"])
-
-    def test_ww04_c07_slot_rejects_generic_invalid_arg_rejection(self):
-        from wait_watch.test_ww04_receipts import sidecar_fixture, watch_reply
-
-        with sidecar_fixture() as fixture:
-            root, _, driver, _, _ = fixture
-            reply = watch_reply("watch-17", "id-17")
-            driver.call_command.return_value = ("command", {"outcome": "running"}, "program-9")
-            driver.call_watch.side_effect = (reply, ("invalid", {"outcome": "rejected", "codes": ["OTHER_ERROR"]}, {}))
-            driver.call_wait.return_value = ("wait-1", {"outcome": "completed"}, {"status": "parked"})
-            driver.await_pending.return_value = {
-                "messages": [{"role": "user", "content": "Wait ended: watch_match (satisfied)\n\nwatch-17 exited"}]
-            }
-            with patch.object(suite_ww04, "ProcessBarrier"):
-                bundle = suite_ww04.run_slot_c07(root, engine_bin=None, seed=5, timeout_s=1)
-            self.assertFalse(bundle["checks"]["actionable_recovery_on_invalid_arg"])
-            self.assertEqual(bundle["verdict"], "fail")
-
-    def test_ww04_c07_slot_requires_successful_post_release_watch_match_message(self):
-        from wait_watch.test_ww04_receipts import sidecar_fixture, watch_reply
-
-        pre_release = [
-            {"role": "assistant", "tool_calls": [{"id": "wait-1", "name": "wait", "args": {"conditions": [{"kind": "watch_match", "handles": ["watch-17"]}]}}]},
-            {"role": "tool", "tool_call_id": "wait-1", "content": '{"status":"parked","handles":["watch-17"]}'},
-        ]
-        cases = [
-            ("unsettled_only", "still waiting on watch-17", False),
-            ("interrupted", "Wait ended: watch_match (interrupted). Code: TOOL_OWNER_INTERRUPTED\n\nwatch-17", False),
-            ("timed_out", "Wait ended: watch_match (timed_out)\n\nwatch-17", False),
-            ("negated_completed", "not completed, watch-17 still open", False),
-            ("satisfied", "[watch_match#1]\nWait ended: watch_match (satisfied)\n\nwatch-17 exited", True),
-        ]
-        for label, post_content, expected_settled in cases:
-            with self.subTest(label=label), sidecar_fixture() as fixture:
-                root, _, driver, _, _ = fixture
-                reply = watch_reply("watch-17", "id-17")
-                driver.call_command.return_value = ("command", {"outcome": "running"}, "program-9")
-                driver.call_watch.side_effect = (
-                    reply,
-                    ("invalid", {"outcome": "rejected", "codes": ["WATCH_CONDITION_INVALID"]}, {}),
-                )
-                driver.call_wait.return_value = ("wait-1", {"outcome": "completed"}, {"status": "parked"})
-                driver.await_pending.return_value = {
-                    "messages": [*pre_release, {"role": "user", "content": post_content}]
-                }
-                with patch.object(suite_ww04, "ProcessBarrier"):
-                    bundle = suite_ww04.run_slot_c07(root, engine_bin=None, seed=5, timeout_s=1)
-                self.assertEqual(bundle["checks"]["watch_settled_cleanly"], expected_settled)
-                self.assertEqual(bundle["verdict"], "pass" if expected_settled else "fail")
 
     def test_ww04_c12_slot_rejects_duplicate_background_job_handles(self):
         from wait_watch.test_ww04_receipts import sidecar_fixture
 
         with sidecar_fixture() as fixture:
-            root, _, driver, _, _ = fixture
+            root, _, driver, _ = fixture
             driver.call_command.side_effect = [
                 ("c1", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "quoted & literal\n", "background_jobs": []})}, ""),
                 ("c2", {"outcome": "completed", "content": json.dumps({"status": 0, "stdout": "pid=1\n", "background_jobs": [{"handle": "fast-1"}]})}, "fast-1"),

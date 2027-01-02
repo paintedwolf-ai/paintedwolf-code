@@ -42,9 +42,8 @@ var reducedEnvKeys = map[string]struct{}{
 
 // launcherDefaultEnvKeys are explicitly set by the launcher itself.
 var launcherDefaultEnvKeys = map[string]struct{}{
-	"TERM":        {},
-	"PAGER":       {},
-	ScratchDirEnv: {},
+	"TERM":  {},
+	"PAGER": {},
 }
 
 // IsLauncherOwnedEnvKey reports whether name collides (case-insensitively, as

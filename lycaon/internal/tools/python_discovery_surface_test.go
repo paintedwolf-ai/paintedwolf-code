@@ -133,13 +133,14 @@ type staticActivation struct {
 	loaded map[string]bool
 }
 
-func (a *staticActivation) Activate(_ string, names []string, _ string) {
+func (a *staticActivation) Activate(_ string, names []string, _ string) []string {
 	if a.loaded == nil {
 		a.loaded = map[string]bool{}
 	}
 	for _, n := range names {
 		a.loaded[n] = true
 	}
+	return names
 }
 
 func (a *staticActivation) Active(_ string) map[string]bool {

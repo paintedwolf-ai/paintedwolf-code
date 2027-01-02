@@ -16,7 +16,6 @@ import (
 
 	_ "golang.org/x/image/webp"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -52,7 +51,7 @@ func WorkspaceImageReaderForBoundary(boundary *sandbox.Boundary, tctx tools.Tool
 		if err != nil {
 			return WorkspaceImage{}, err
 		}
-		f, err := fseffect.OpenRead(resolved.EffectLocation())
+		f, err := resolved.OpenRead(ctx, tctx, nil)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return WorkspaceImage{}, askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": ref, "reason": "not_found"})

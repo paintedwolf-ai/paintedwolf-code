@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,6 +19,22 @@ import (
 type scanSource struct {
 	ProjectDir string
 	Paths      []string
+	// Unread names what the capture could not read, so no engine got it.
+	Unread []api.ScanWarning
+}
+
+// unreadSource names the files and folders of root that the snapshot had to
+// leave out because reading them failed.
+func unreadSource(snapshot sourcesnapshot.Snapshot, root string) []api.ScanWarning {
+	var gaps []api.ScanWarning
+	for _, boundary := range snapshot.Boundaries {
+		if boundary.RootPath == root && boundary.Reason == sandbox.BoundaryUnreadable {
+			gaps = append(gaps, api.ScanWarning{
+				Kind: api.ScanWarningTargetUnscanned, File: boundary.Path, Message: "the project files could not be read here: " + boundary.Detail,
+			})
+		}
+	}
+	return gaps
 }
 
 func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, paths []string) (scanSource, bool) {
@@ -39,6 +55,12 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 	}
 	root := snapshotRoot(snapshot, job.CanonicalPath)
 	if job.TargetKind == api.ScanTargetPaths {
+		returned, err := r.settleDeletions(ctx, job, snapshot, root)
+		if err != nil {
+			r.failTerminal(ctx, job, fmt.Errorf("check deleted scan targets: %w", err))
+			return scanSource{}, false
+		}
+		paths = append(paths, returned...)
 		targets, err := scanbase.ValidateSnapshotTargets(ctx, r.Snapshots, snapshot, paths)
 		if err != nil {
 			r.failWithCode(ctx, job, "SCAN_TARGET_SNAPSHOT_MISMATCH", err)
@@ -49,10 +71,10 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 			r.failTerminal(ctx, job, fmt.Errorf("list source snapshot targets: %w", err))
 			return scanSource{}, false
 		}
-		return r.materializedScanSource(ctx, job, root, files, true)
+		return r.materializedScanSource(ctx, job, snapshot, root, files, true)
 	}
 	if !explicitTargets(contract) {
-		return r.materializedScanSource(ctx, job, root, nil, false)
+		return r.materializedScanSource(ctx, job, snapshot, root, nil, false)
 	}
 	files := make([]string, 0, snapshot.FileCount)
 	if err := r.Snapshots.ForEachEntry(ctx, snapshot.ID, func(entry sourcesnapshot.Entry) error {
@@ -64,7 +86,29 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 		r.failTerminal(ctx, job, fmt.Errorf("list source snapshot files: %w", err))
 		return scanSource{}, false
 	}
-	return r.materializedScanSource(ctx, job, root, files, true)
+	return r.materializedScanSource(ctx, job, snapshot, root, files, true)
+}
+
+// settleDeletions checks the job's deletions against its own snapshot, because a
+// landed change lists them before that snapshot exists. A file that is back is
+// returned as a target. One that could not be read is neither deleted nor scanned.
+func (r *Runner) settleDeletions(ctx context.Context, job *api.CodeScan, snapshot sourcesnapshot.Snapshot, root string) ([]string, error) {
+	gaps := snapshot.Gaps()
+	var gone, returned []string
+	for _, path := range job.DeletedPaths {
+		held, err := r.Snapshots.HasPath(ctx, snapshot.ID, root, path)
+		switch {
+		case err != nil:
+			return nil, err
+		case held:
+			returned = append(returned, path)
+		case !gaps.Unread(root, path):
+			gone = append(gone, path)
+		}
+	}
+	job.DeletedPaths = gone
+	job.TargetPaths = append(job.TargetPaths, returned...)
+	return returned, nil
 }
 
 func snapshotRoot(snapshot sourcesnapshot.Snapshot, canonicalPath string) string {
@@ -106,13 +150,13 @@ func absoluteScanPaths(root string, rels []string) []string {
 	return out
 }
 
-func (r *Runner) materializedScanSource(ctx context.Context, job *api.CodeScan, root string, files []string, explicit bool) (scanSource, bool) {
-	dir, err := r.Snapshots.Materialize(ctx, job.SourceSnapshotID, root, files)
+func (r *Runner) materializedScanSource(ctx context.Context, job *api.CodeScan, snapshot sourcesnapshot.Snapshot, root string, files []string, explicit bool) (scanSource, bool) {
+	dir, err := r.Snapshots.Materialize(ctx, snapshot.ID, root, files)
 	if err != nil {
 		r.failTerminal(ctx, job, err)
 		return scanSource{}, false
 	}
-	source := scanSource{ProjectDir: dir}
+	source := scanSource{ProjectDir: dir, Unread: unreadSource(snapshot, root)}
 	if explicit {
 		source.Paths = absoluteScanPaths(dir, files)
 	}
@@ -134,19 +178,19 @@ func (r *Runner) runScanner(ctx context.Context, job *api.CodeScan, req scanbase
 	return scanner.Run(ctx, req)
 }
 
-func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, result *scanoutput.Result, contract scancatalog.ScannerContract) bool {
+func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, result *scanoutput.Result, contract scancatalog.ScannerContract) ([]api.SecurityFinding, bool) {
 	if err := r.ignores.SaveSecretIdentities(ctx, job.ID, result); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if r.Ingester == nil {
-		return true
+		return result.Findings, true
 	}
 	var touchedPaths []string
 	landed, err := r.runs.LandedChangeForScan(ctx, job.ID)
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if landed != nil {
 		touchedPaths = landed.ChangedPaths
@@ -174,18 +218,16 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker
 	})
 	if err != nil {
 		r.fail(ctx, job, err)
-		return false
+		return nil, false
+	}
+	findings, err := scanbase.IngestedFindings(rec)
+	if err != nil {
+		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
+		return nil, false
 	}
 	if err := r.findings.SaveIngest(ctx, job.ID, rec); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
-	if worker != nil {
-		return true
-	}
-	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
-	}
-	return true
+	return findings, true
 }

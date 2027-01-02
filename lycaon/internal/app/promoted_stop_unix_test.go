@@ -19,6 +19,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -80,15 +81,13 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	testutil.FailErr(t, "promote program", resultMsg.err)
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "read handoff", json.Unmarshal([]byte(resultMsg.body), &running))
-	if running.WaitCondition == nil {
-		t.Fatalf("missing watch handoff: %s", resultMsg.body)
-	}
 	owner := watch.Owner{Kind: watch.OwnerSession, SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID}
-	park, err := watches.SelectOrPark(ctx, watch.SelectRequest{Owner: owner, Handles: []string{running.WatchHandle}, AllowPark: true, ParkLease: awaitstore.Lease{SessionID: f.Session, ProjectID: owner.ProjectID, RootSessionID: f.Session, ToolCallID: "wait-1", Deadline: time.Now().Add(time.Hour), UntilComplete: true, Conditions: []awaitstore.Condition{*running.WaitCondition}}})
-	testutil.FailErr(t, "park wait", err)
-	if !park.Parked {
-		t.Fatal("wait did not park")
-	}
+	watchHandle := watches.WatchedCommandHandles(ctx, f.Session)[running.Handle]
+	lease := awaittest.ArmOnWatches(t, &awaitstore.Store{DB: f.Database}, awaitstore.Lease{
+		SessionID: f.Session, ProjectID: owner.ProjectID, RootSessionID: f.Session, ToolCallID: "wait-1",
+		Deadline: time.Now().Add(time.Hour), UntilComplete: true,
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{watchHandle}}},
+	}, watchHandle)
 	for range 2 {
 		response := contractfixture.PostWorktreeJSON(t, srv, "/v1/sessions/"+f.Session+"/abort", map[string]string{"reason": "user stopped"})
 		if response.Code != http.StatusOK {
@@ -109,10 +108,10 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	var filename string
 	testutil.FailErr(t, "locate disposable database", f.Database.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&filename))
 	reopened := testdbfixture.OpenPath(t, filename)
-	view, err := watch.NewStore(reopened, nil, watch.ProjectRootAuthority(reopened)).Inspect(ctx, owner, running.WatchHandle)
+	view, err := watch.NewStore(reopened, nil, watch.ProjectRootAuthority(reopened)).Inspect(ctx, owner, watchHandle)
 	testutil.FailErr(t, "reopened watch", err)
 	var state, leaseStatus string
-	testutil.FailErr(t, "reopened canceled wait", reopened.QueryRowContext(ctx, "SELECT status FROM wait_leases WHERE id=?", park.Lease.ID).Scan(&leaseStatus))
+	testutil.FailErr(t, "reopened canceled wait", reopened.QueryRowContext(ctx, "SELECT status FROM wait_leases WHERE id=?", lease.ID).Scan(&leaseStatus))
 	testutil.FailErr(t, "read terminal program", reopened.QueryRowContext(ctx, "SELECT state FROM invocation_programs WHERE id=?", running.ProgramID).Scan(&state))
 	if state != "interrupted" || view.Outcome != watch.OutcomeCanceled || leaseStatus != "canceled" {
 		t.Fatalf("program=%s watch=%s wait=%s", state, view.Outcome, leaseStatus)

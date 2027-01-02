@@ -18,7 +18,7 @@ tags:
 level: high
 detection:
   selection_target:
-    TargetFile|contains:
+    WrittenFile|contains:
       - '~/.ssh/'
       - '~/.gnupg/'
   filter_rehearsal:

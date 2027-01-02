@@ -79,8 +79,11 @@ func scanOmittedSources(ctx context.Context, info SessionInfo, removed []Context
 	prior := info.PriorContinuation
 	afterOrd := min(prior.SummaryThroughOrd, prior.UnsummarizedGapOrd-1)
 	cursor := afterOrd
+	accepted := priorSummary(prior)
+	listed := make(map[string]bool, len(prior.Sources))
 	summarized := make(map[string]bool, len(prior.Sources))
 	for _, source := range prior.Sources {
+		listed[source.MessageID] = true
 		if !source.IsPendingReference() {
 			summarized[source.MessageID] = true
 		}
@@ -105,21 +108,27 @@ func scanOmittedSources(ctx context.Context, info SessionInfo, removed []Context
 		}
 		filtered := api.FilterSummaryHistory(page)
 		for _, row := range filtered {
-			if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
+			// A source the list no longer names is still read when its page survives.
+			read := summarized[row.ID] || !listed[row.ID] && ordCoveredBySummary(row.Ord, accepted)
+			if offered[row.ID] || read || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
 				continue
 			}
 			eligibleIDs[row.ID] = true
 			rows = append(rows, row)
 		}
-		if len(rows) > 0 {
+		if len(rows) >= scanLimit && nextUnread > 0 {
 			break
 		}
 		if len(page) > 0 {
-			scannedThrough = max(scannedThrough, page[len(page)-1].Ord)
 			cursor = page[len(page)-1].Ord
+			if len(rows) == 0 {
+				scannedThrough = max(scannedThrough, cursor)
+			}
 		}
 		if nextUnread == 0 {
-			scannedThrough = max(scannedThrough, prior.ThroughOrd)
+			if len(rows) == 0 {
+				scannedThrough = max(scannedThrough, prior.ThroughOrd)
+			}
 			break
 		}
 		if len(page) == 0 {
@@ -143,6 +152,7 @@ func scanOmittedSources(ctx context.Context, info SessionInfo, removed []Context
 	prefix := removed
 	if len(rows) > 0 {
 		prefix = append(ContextMessagesFromAPI(rows), removed...)
+		sort.SliceStable(prefix, func(i, j int) bool { return prefix[i].Ord < prefix[j].Ord })
 	}
 	return prefixScanResult{
 		prefix:   prefix,

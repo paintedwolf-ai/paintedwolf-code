@@ -37,7 +37,7 @@ function projectChat(messages: readonly Message[]) {
 }
 
 describe("ordinary worker rows projection", () => {
-  it("projects read, task, instruct_worker, and command into one Activities section with four entries", () => {
+  it("projects read, task, and command into one Activities section", () => {
     const messages: Message[] = [
       { ...USER_BASE, id: "u1", ord: 1, content: "Audit and fix", created_at: "2026-01-01T00:00:01Z" },
       {
@@ -93,34 +93,6 @@ describe("ordinary worker rows projection", () => {
       },
       {
         ...ASST_BASE,
-        id: "a3",
-        ord: 6,
-        content: "",
-        tool_calls: [
-          {
-            id: "tc-instruct",
-            name: "instruct_worker",
-            args: { worker: "auditor", instructions: "Also check tests" },
-          },
-        ],
-        created_at: "2026-01-01T00:00:06Z",
-      },
-      {
-        ...TOOL_BASE,
-        id: "r3",
-        ord: 7,
-        content: '{"status":"queued"}',
-        tool_result: {
-          content: '{"status":"queued"}',
-          tool: "instruct_worker",
-          tool_call_id: "tc-instruct",
-          assistant_message_id: "a3",
-          outcome: "completed",
-        },
-        created_at: "2026-01-01T00:00:07Z",
-      },
-      {
-        ...ASST_BASE,
         id: "a4",
         ord: 8,
         content: "",
@@ -148,7 +120,7 @@ describe("ordinary worker rows projection", () => {
     expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "user"]);
     const group = items[1] as ActivityGroupItem;
     expect(group.sectionOrder).toEqual(["activities"]);
-    expect(toolIds(group.entries)).toEqual(["tc-read", "tc-task", "tc-instruct", "tc-cmd"]);
+    expect(toolIds(group.entries)).toEqual(["tc-read", "tc-task", "tc-cmd"]);
   });
 
   it("shows a pending task call in normal chat before its receipt arrives", () => {

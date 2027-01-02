@@ -5,7 +5,6 @@
 package toolpresentation
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -27,20 +26,6 @@ const (
 // AllRoles lists every declared activity role in tier order.
 func AllRoles() []string {
 	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleInterfaceTest, RoleMutation, RoleResearch}
-}
-
-var longRunningSet = map[string]struct{}{
-	"command":         {},
-	"instruct_worker": {},
-	"python":          {},
-	"task":            {},
-	"wait":            {},
-}
-
-// IsLongRunning reports whether tool activity is visible before its result.
-func IsLongRunning(name string) bool {
-	_, ok := longRunningSet[strings.ToLower(strings.TrimSpace(name))]
-	return ok
 }
 
 var discoverySet = map[string]struct{}{
@@ -65,7 +50,9 @@ var activityRoles = map[string]string{
 	"command_output":                 "command",
 	"complete_leg":                   "coordination",
 	"copy":                           "mutation",
+	"delegate_dispatch":              "coordination",
 	"delete":                         "mutation",
+	"deliveries_insert":              "coordination",
 	"diff":                           "investigation",
 	"edit":                           "mutation",
 	"extract_archive":                "mutation",
@@ -93,12 +80,11 @@ var activityRoles = map[string]string{
 	"held_result":                    "investigation",
 	"held_stop":                      "investigation",
 	"http_request":                   "endpoint",
-	"instruct_worker":                "coordination",
 	"jq":                             "investigation",
 	"jq_edit":                        "mutation",
+	"landings_insert":                "mutation",
 	"list_dir":                       "investigation",
 	"measure_page":                   "interface_test",
-	"message_coordinator":            "coordination",
 	"mkdir":                          "mutation",
 	"move":                           "mutation",
 	"pack_board":                     "coordination",
@@ -109,15 +95,12 @@ var activityRoles = map[string]string{
 	"parse_evaluation":               "investigation",
 	"parse_extract_json":             "investigation",
 	"parse_validate":                 "investigation",
-	"plan_from_blueprint":            "coordination",
 	"preview_overlay":                "investigation",
 	"process_list":                   "process",
 	"process_signal":                 "process",
 	"promote_overlay":                "mutation",
 	"python":                         "command",
 	"read":                           "investigation",
-	"read_findings":                  "coordination",
-	"read_review":                    "coordination",
 	"recall":                         "investigation",
 	"record_finding":                 "coordination",
 	"reject_overlay":                 "mutation",
@@ -134,7 +117,6 @@ var activityRoles = map[string]string{
 	"secret_generate":                "coordination",
 	"secret_list":                    "coordination",
 	"secret_revoke":                  "coordination",
-	"shelve_overlay":                 "coordination",
 	"skills_read":                    "coordination",
 	"source_history":                 "investigation",
 	"stat":                           "investigation",
@@ -155,12 +137,10 @@ var activityRoles = map[string]string{
 	"view_image":                     "inspection",
 	"view_video":                     "inspection",
 	"wait":                           "coordination",
-	"watch":                          "coordination",
-	"watch_control":                  "coordination",
 	"wc":                             "investigation",
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
-	"worker_history":                 "investigation",
+	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
 	"workflow_compose":               "coordination",
@@ -187,7 +167,9 @@ var activityHeadlines = map[string]string{
 	"command_output":                 "running commands",
 	"complete_leg":                   "delegating work",
 	"copy":                           "managing files",
+	"delegate_dispatch":              "delegating work",
 	"delete":                         "managing files",
+	"deliveries_insert":              "delegating work",
 	"diff":                           "comparing changes",
 	"edit":                           "editing files",
 	"extract_archive":                "archiving files",
@@ -215,12 +197,11 @@ var activityHeadlines = map[string]string{
 	"held_result":                    "reading files",
 	"held_stop":                      "reading files",
 	"http_request":                   "connecting to services",
-	"instruct_worker":                "directing workers",
 	"jq":                             "searching codebase",
 	"jq_edit":                        "editing files",
+	"landings_insert":                "landing worker changes",
 	"list_dir":                       "searching codebase",
 	"measure_page":                   "testing the interface",
-	"message_coordinator":            "messaging the coordinator",
 	"mkdir":                          "managing files",
 	"move":                           "managing files",
 	"pack_board":                     "coordinating",
@@ -231,15 +212,12 @@ var activityHeadlines = map[string]string{
 	"parse_evaluation":               "analyzing output",
 	"parse_extract_json":             "searching codebase",
 	"parse_validate":                 "checking work",
-	"plan_from_blueprint":            "delegating work",
 	"preview_overlay":                "comparing changes",
 	"process_list":                   "inspecting processes",
 	"process_signal":                 "signaling processes",
 	"promote_overlay":                "landing worker changes",
 	"python":                         "running Python",
 	"read":                           "reading files",
-	"read_findings":                  "coordinating",
-	"read_review":                    "recording review",
 	"recall":                         "recalling context",
 	"record_finding":                 "recording review",
 	"reject_overlay":                 "landing worker changes",
@@ -256,7 +234,6 @@ var activityHeadlines = map[string]string{
 	"secret_generate":                "configuring credentials",
 	"secret_list":                    "configuring credentials",
 	"secret_revoke":                  "configuring credentials",
-	"shelve_overlay":                 "managing worker changes",
 	"skills_read":                    "coordinating",
 	"source_history":                 "inspecting Git",
 	"stat":                           "checking file metadata",
@@ -277,12 +254,10 @@ var activityHeadlines = map[string]string{
 	"view_image":                     "viewing images",
 	"view_video":                     "viewing videos",
 	"wait":                           "waiting",
-	"watch":                          "setting watches",
-	"watch_control":                  "managing watches",
 	"wc":                             "checking file metadata",
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
-	"worker_history":                 "reviewing workers",
+	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
 	"workflow_compose":               "managing workflow",
@@ -309,7 +284,9 @@ var actionLabels = map[string]string{
 	"command_output":                 "Read command output",
 	"complete_leg":                   "Complete leg",
 	"copy":                           "Copy",
+	"delegate_dispatch":              "Start worker",
 	"delete":                         "Delete",
+	"deliveries_insert":              "Deliver result",
 	"diff":                           "Compare files",
 	"edit":                           "Edit file",
 	"extract_archive":                "Extract archive",
@@ -337,12 +314,11 @@ var actionLabels = map[string]string{
 	"held_result":                    "Read held result",
 	"held_stop":                      "Held call",
 	"http_request":                   "HTTP request",
-	"instruct_worker":                "Instruct worker",
 	"jq":                             "Query JSON",
 	"jq_edit":                        "Edit JSON",
+	"landings_insert":                "Worker changes",
 	"list_dir":                       "List folder",
 	"measure_page":                   "Measure page",
-	"message_coordinator":            "Message coordinator",
 	"mkdir":                          "Make folder",
 	"move":                           "Move",
 	"pack_board":                     "Coordination board",
@@ -353,15 +329,12 @@ var actionLabels = map[string]string{
 	"parse_evaluation":               "Parse evaluation",
 	"parse_extract_json":             "Extract JSON",
 	"parse_validate":                 "Validate data",
-	"plan_from_blueprint":            "Plan workers",
 	"preview_overlay":                "Worker changes",
 	"process_list":                   "Processes",
 	"process_signal":                 "Signal process",
 	"promote_overlay":                "Worker changes",
 	"python":                         "Run Python",
 	"read":                           "Read file",
-	"read_findings":                  "Read findings",
-	"read_review":                    "Read review",
 	"recall":                         "Recall",
 	"record_finding":                 "Record finding",
 	"reject_overlay":                 "Worker changes",
@@ -378,7 +351,6 @@ var actionLabels = map[string]string{
 	"secret_generate":                "Create secret",
 	"secret_list":                    "Secrets",
 	"secret_revoke":                  "Revoke secret",
-	"shelve_overlay":                 "Shelve changes",
 	"skills_read":                    "Load skill",
 	"source_history":                 "Session changes",
 	"stat":                           "File details",
@@ -399,12 +371,10 @@ var actionLabels = map[string]string{
 	"view_image":                     "View image",
 	"view_video":                     "View video",
 	"wait":                           "Wait",
-	"watch":                          "Watch",
-	"watch_control":                  "Watch control",
 	"wc":                             "Count lines",
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
-	"worker_history":                 "Read worker history",
+	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
 	"workflow_compose":               "Workflow",
@@ -420,46 +390,30 @@ func Label(name string) string {
 	return actionLabels[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var chatItems = map[string]string{
-	"message_coordinator": "note",
-	"request_decision":    "question",
-}
-
-// ChatItemValues lists every chat item a catalog entry may declare.
-func ChatItemValues() []string {
-	return []string{"note", "question"}
-}
-
-// ChatItems is tool → chat item for coordination tools that declare one.
-func ChatItems() map[string]string {
-	return maps.Clone(chatItems)
-}
-
 var titleFallbacks = map[string]string{
-	"answer_decision":  "Worker decision",
-	"command_output":   "Output from a command",
-	"held_result":      "Held tool call",
-	"held_stop":        "Held tool call",
-	"preview_overlay":  "Worker changes",
-	"promote_overlay":  "Worker changes",
-	"read_findings":    "Shared findings",
-	"read_review":      "Review status",
-	"reject_overlay":   "Worker changes",
-	"render_view":      "Visual artifact",
-	"scan_compare":     "Baseline → current scan",
-	"scan_query":       "Scan findings",
-	"scan_summary":     "Scan results",
-	"source_history":   "Session changes",
-	"task":             "Worker",
-	"terminal_close":   "Terminal session",
-	"terminal_read":    "Terminal session",
-	"terminal_send":    "Terminal session",
-	"update_progress":  "Update progress",
-	"view_image":       "Image artifact",
-	"watch":            "Watch conditions",
-	"watch_control":    "Watch",
-	"worker_cancel":    "Worker",
-	"workflow_compose": "Workflow definition",
+	"answer_decision":   "Worker decision",
+	"command_output":    "Output from a command",
+	"delegate_dispatch": "Worker",
+	"held_result":       "Held tool call",
+	"held_stop":         "Held tool call",
+	"landings_insert":   "Worker changes",
+	"preview_overlay":   "Worker changes",
+	"promote_overlay":   "Worker changes",
+	"reject_overlay":    "Worker changes",
+	"render_view":       "Visual artifact",
+	"scan_compare":      "Baseline → current scan",
+	"scan_query":        "Scan findings",
+	"scan_summary":      "Scan results",
+	"source_history":    "Session changes",
+	"task":              "Worker",
+	"terminal_close":    "Terminal session",
+	"terminal_read":     "Terminal session",
+	"terminal_send":     "Terminal session",
+	"update_progress":   "Update progress",
+	"view_image":        "Image artifact",
+	"worker_cancel":     "Worker",
+	"workers_insert":    "Worker",
+	"workflow_compose":  "Workflow definition",
 }
 
 var titleKeys = map[string][]string{
@@ -473,7 +427,9 @@ var titleKeys = map[string][]string{
 	"command_output":                 {},
 	"complete_leg":                   {"brief"},
 	"copy":                           {"copies"},
+	"delegate_dispatch":              {"name"},
 	"delete":                         {"paths"},
+	"deliveries_insert":              {"summary"},
 	"diff":                           {"path_a", "path_b"},
 	"edit":                           {"path"},
 	"extract_archive":                {"path", "dest"},
@@ -501,12 +457,11 @@ var titleKeys = map[string][]string{
 	"held_result":                    {},
 	"held_stop":                      {},
 	"http_request":                   {"url", "response_path"},
-	"instruct_worker":                {"worker"},
 	"jq":                             {"query", "path"},
 	"jq_edit":                        {"path", "dest"},
+	"landings_insert":                {},
 	"list_dir":                       {"path"},
 	"measure_page":                   {"caption", "url", "project_dir", "selectors"},
-	"message_coordinator":            {"text"},
 	"mkdir":                          {"paths"},
 	"move":                           {"moves"},
 	"pack_board":                     {},
@@ -514,15 +469,12 @@ var titleKeys = map[string][]string{
 	"page_close":                     {"caption"},
 	"page_open":                      {"url", "project_dir"},
 	"page_snapshot":                  {"caption"},
-	"plan_from_blueprint":            {"blueprint_path"},
 	"preview_overlay":                {"path"},
 	"process_list":                   {},
 	"process_signal":                 {},
 	"promote_overlay":                {},
 	"python":                         {"script", "module", "code"},
 	"read":                           {"symbol", "path"},
-	"read_findings":                  {},
-	"read_review":                    {"assignment_id"},
 	"recall":                         {"query"},
 	"record_finding":                 {"summary"},
 	"reject_overlay":                 {"reason"},
@@ -539,7 +491,6 @@ var titleKeys = map[string][]string{
 	"secret_generate":                {"variable", "name"},
 	"secret_list":                    {},
 	"secret_revoke":                  {"variable", "reference"},
-	"shelve_overlay":                 {"reason"},
 	"skills_read":                    {"need", "resource"},
 	"source_history":                 {"path"},
 	"stat":                           {"paths"},
@@ -557,12 +508,10 @@ var titleKeys = map[string][]string{
 	"view_image":                     {"path"},
 	"view_video":                     {"path"},
 	"wait":                           {"reason"},
-	"watch":                          {},
-	"watch_control":                  {"handle"},
 	"wc":                             {"paths"},
 	"web_search":                     {"query", "period"},
 	"worker_cancel":                  {"worker", "reason"},
-	"worker_history":                 {"worker"},
+	"workers_insert":                 {"name"},
 	"workflow_advance":               {},
 	"workflow_catalog_summaries":     {},
 	"workflow_compose":               {},
@@ -590,21 +539,27 @@ var waitConditionLabels = map[string]string{
 	"all_workers_idle":        "Waiting for workers",
 	"next_worker_done":        "Waiting for workers",
 }
+
+const (
+	programWaitJob     = "Waiting for a command to finish"
+	programWaitRecords = "Waiting for a change in"
+	programWaitTime    = "Waiting for a set time"
+)
+
 var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
-	"decline_worker_budget":       "worker_cancel",
-	"delegate_decompose":          "plan_from_blueprint",
-	"delegate_dispatch":           "task",
-	"delegate_init":               "plan_from_blueprint",
-	"delegate_status":             "pack_board",
-	"extend_worker_budget":        "worker_cancel",
-	"handoff_health":              "pack_board",
+	"decline_worker_budget":       "command",
+	"delegate_decompose":          "command",
+	"delegate_init":               "command",
+	"delegate_status":             "command",
+	"extend_worker_budget":        "command",
+	"handoff_health":              "command",
 	"handoff_init":                "command",
-	"parse_decomposition":         "plan_from_blueprint",
-	"parse_delegation_plan":       "plan_from_blueprint",
-	"plan_append_review_evidence": "submit_verdict",
-	"request_budget":              "complete_leg",
-	"state_update":                "workflow_advance",
+	"parse_decomposition":         "command",
+	"parse_delegation_plan":       "command",
+	"plan_append_review_evidence": "command",
+	"request_budget":              "command",
+	"state_update":                "command",
 	"verify":                      "command",
 }
 
@@ -690,9 +645,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {

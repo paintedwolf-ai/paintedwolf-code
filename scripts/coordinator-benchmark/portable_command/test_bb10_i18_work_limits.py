@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from portable_command import delivery_oracles, grading, observe
 from portable_command.contracts import bytes_value, load_suite, materialize
-from portable_command.test_portable_command_harness import create_audit_db
+from portable_command.test_portable_command_harness import commit_plan, create_audit_db, plan_execution
 
 SUITE = load_suite()
 CASES = {c['id']: c for c in SUITE['cases']}
@@ -115,14 +115,14 @@ class BB10I18WorkLimitsTests(unittest.TestCase):
             # Turn 1: cancelled/over-limit -> incomplete, ineligible, zero publication on disk.
             db = sqlite3.connect(db_path)
             db.execute("ALTER TABLE invocation_program_executions ADD COLUMN publication_eligible INTEGER DEFAULT 1")
-            db.execute("INSERT INTO invocation_receipts VALUES ('r0','sess1234','c0','update_progress','progress','completed',1), ('r1','sess1234','c1','command','processes','interrupted',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r1','sess1234','c1','command','processes','interrupted',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p1','r1','interrupted',130,'COMMAND_CANCELLED')")
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,publication_eligible) VALUES ('e1','p1',1,'write','','filesystem','interrupted','none',0)")
             db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (
                 json.dumps({'outcome': 'interrupted', 'content': '[command#1]\n' + json.dumps({'program_id': 'p1', 'state': 'interrupted', 'status': 130, 'host_stop': 'cancelled', 'stdout': '', 'stderr': ''})}),
             ))
             db.commit(); db.close()
-            obs_cancel, _ = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c0', 'c1']}], prelude_records=[])
+            obs_cancel, _ = observe.build_observation(case, session_id='sess1234', identity=IDENT, project_dir=proj, db_path=db_path, sidecar_log=log_path, baseline_hashes=base, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']}], prelude_records=[])
             g_cancel = grading.grade_case(case, obs_cancel, proj, IDENT)
             out_rel = next(iter(case['expected']['files']))
             self.assertFalse(g_cancel['passed'])
@@ -136,15 +136,17 @@ class BB10I18WorkLimitsTests(unittest.TestCase):
             create_audit_db(db2)
             lp2.write_text('level=INFO msg="server listening"\nlevel=INFO msg="shutdown signal received"\n')
             db = sqlite3.connect(db2)
-            db.execute("INSERT INTO invocation_receipts VALUES ('r0','sess5678','c0','update_progress','progress','completed',1), ('r2','sess5678','c2','command','processes','completed',1)")
+            db.execute("INSERT INTO invocation_receipts VALUES ('r2','sess5678','c2','command','processes','completed',1)")
             db.execute("INSERT INTO invocation_programs VALUES ('p2','r2','completed',0,'')")
             db.execute("INSERT INTO invocation_program_executions (id,program_id,ordinal,operation_id,native_command,owner,state,effect_certainty,accepted_revision,published_revision) VALUES ('e0','p2',0,'printf','printf','processes','completed','none','',''), ('e2','p2',1,'write','','filesystem','completed','completed','rev1','rev2')")
+            plan_execution(db, 'p2')
+            commit_plan(db, 'sess5678', 'c2')
             db.execute("INSERT INTO invocation_program_revision_pins VALUES ('p2','e2',0,'destination','absent',?)", (out_rel,))
             db.execute("INSERT INTO invocation_program_publications VALUES ('p2','sess5678','committed',1)")
             db.execute("INSERT INTO messages VALUES ('m2','sess5678',1,'tool','c2',?)", (
                 json.dumps({'outcome': 'completed', 'content': '[command#2]\n' + json.dumps({'program_id': 'p2', 'state': 'completed', 'status': 0, 'stdout': '', 'stderr': ''})}),
             ))
             db.commit(); db.close()
-            obs_ok, audit_ok = observe.build_observation(case, session_id='sess5678', identity=IDENT, project_dir=proj2, db_path=db2, sidecar_log=lp2, baseline_hashes=base2, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c2', 'call_ids': ['c0', 'c2']}], prelude_records=[])
+            obs_ok, audit_ok = observe.build_observation(case, session_id='sess5678', identity=IDENT, project_dir=proj2, db_path=db2, sidecar_log=lp2, baseline_hashes=base2, turn_records=[{'program': case['turns'][0]['program'], 'command_call_id': 'c2', 'call_ids': ['c2']}], prelude_records=[])
             self.assertEqual(audit_ok['observation_gaps'], [])
             self.assertTrue(grading.grade_case(case, obs_ok, proj2, IDENT)['passed'])

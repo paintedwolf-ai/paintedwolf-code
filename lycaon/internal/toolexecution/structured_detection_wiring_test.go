@@ -139,14 +139,14 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 	writeRoots := []string{apiDir, scratchDir}
 
 	// Pre-run readers see the words that run: a program expands folder
-	// variables, a terminal and a capture run them as written. The executable
+	// variables, a terminal and a terminal capture run them as written. The executable
 	// command source stays as it is.
 	const written = `rm -rf "$api/build"`
 	resolved := `rm -rf "` + apiDir + `/build"`
 	for _, call := range []struct{ tool, capture, want string }{
 		{"command", "", resolved},
 		{"command", tools.CommandTerminalCapture, written},
-		{"command", tools.CommandSnapshotCapture, written},
+		{"command", tools.CommandSnapshotCapture, resolved},
 		{"terminal_open", "", written},
 	} {
 		toolName, wantCmd := call.tool, call.want

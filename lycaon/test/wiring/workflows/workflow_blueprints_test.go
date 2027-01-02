@@ -10,16 +10,21 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -72,24 +77,23 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	testutil.FailErr(t, "mkdir draft bp", os.MkdirAll(filepath.Dir(absBP), 0o755))
 	testutil.FailErr(t, "write draft bp", os.WriteFile(absBP, []byte(bpV1), 0o600))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	plan := func() (workerplan.SeedResult, error) {
+		return plantest.Seed(t, h.DB, h.Workers.Plan, uuid.NewString(), workerplan.SeedRequest{Actor: actor, ProjectID: sess.ProjectID, WorkspacePath: dir, BlueprintPath: bpPath})
+	}
+	_, err = plan()
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "plan_not_approved" {
 		t.Fatalf("expected plan_not_approved on draft blueprint, got %v", err)
 	}
 
 	approveBlueprintOnDisk(t, h, ctx, sess, dir, bpPath, bpV1)
-	call.Identity.ToolCallID = uuid.NewString()
-	seedRaw, err := h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	seeded, err := plan()
 	testutil.FailErr(t, "seed v1", err)
-	var seeded workerplan.SeedResult
-	testutil.FailErr(t, "decode seed v1", json.Unmarshal([]byte(seedRaw), &seeded))
 	if len(seeded.Legs) != 2 || len(seeded.Legs[0].Criteria) != 4 || seeded.Legs[1].AfterWorkers[0] != "leg-core" {
 		t.Fatalf("seeded v1 = %+v", seeded)
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{"workflow_work_id": "leg-ext"}, call)
+	_, err = h.StartWorker(t, call, map[string]any{"workflow_work_id": "leg-ext"})
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "prerequisite_worker_not_started" {
 		t.Fatalf("expected prerequisite_worker_not_started, got %v", err)
 	}
@@ -97,18 +101,18 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	// Round 1 stops blocked without modifying app.go or running echo blueprint-ok.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r1-read", Name: "command", Args: map[string]any{"command": "cat app.go"}},
-		api.ToolCall{ID: "r1-done", Name: "complete_leg", Args: map[string]any{
+		wiring.Delivery("r1-done", map[string]any{
 			"leg_status":     "blocked",
-			"brief":          "Inspected app.go without editing.",
+			"summary":        "Inspected app.go without editing.",
 			"objectives_met": []any{"Inspected file"},
-		}},
+		}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{"workflow_work_id": "leg-core"}, call)
+	_, err = h.StartWorker(t, call, map[string]any{"workflow_work_id": "leg-core"})
 	testutil.FailErr(t, "start leg-core", err)
 	testutil.FailErr(t, "drain round 1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	verdictR1, err := h.Workers.Plan.CheckSessionCloseout(ctx, sess.ID, dir)
+	verdictR1, err := h.Workers.Plan.CheckSessionCloseout(ctx, sess.ID)
 	testutil.FailErr(t, "closeout after R1", err)
 	if verdictR1.OK || verdictR1.Code != "COORDINATOR_CRITERIA_UNMET" {
 		t.Fatalf("expected unmet criteria after R1, got %+v", verdictR1)
@@ -128,18 +132,18 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r2-write", Name: "command", Args: map[string]any{"command": "printf 'package app\\nvar Ready = true\\n' > app.go"}},
 		api.ToolCall{ID: "r2-test", Name: "command", Args: map[string]any{"command": "echo blueprint-ok | verify"}},
-		api.ToolCall{ID: "r2-done", Name: "complete_leg", Args: map[string]any{
+		wiring.Delivery("r2-done", map[string]any{
 			"leg_status":     "complete",
-			"brief":          "Updated app.go and verified.",
+			"summary":        "Updated app.go and verified.",
 			"objectives_met": []any{"Modified app.go and verified"},
-		}},
+		}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
 	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
-		"worker":       "leg-core",
-		"instructions": "Update app.go and run verification.",
-	}, call)
+	_, err = h.InstructWorker(t, call, map[string]any{
+		"worker_id": "leg-core",
+		"text":      "Update app.go and run verification.",
+	})
 	testutil.FailErr(t, "instruct leg-core R2", err)
 	testutil.FailErr(t, "drain round 2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -154,7 +158,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		t.Fatalf("expected 2 settled rounds, got %+v", rounds)
 	}
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": rounds[1].ResultID}, call)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": rounds[1].ResultID})
 	testutil.FailErr(t, "promote R2", err)
 
 	// Mid-run Blueprint edit reconciles unstarted work without disturbing completed leg-core.
@@ -164,11 +168,8 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		`  {"id":"leg-docs","title":"Docs","files":["README.md"]}` + "\n" +
 		"] -->\n"
 	approveBlueprintOnDisk(t, h, ctx, sess, dir, bpPath, bpV2)
-	call.Identity.ToolCallID = uuid.NewString()
-	seedV2Raw, err := h.ToolRegistry.Run(ctx, "plan_from_blueprint", map[string]any{"blueprint_path": bpPath}, call)
+	seededV2, err := plan()
 	testutil.FailErr(t, "seed v2", err)
-	var seededV2 workerplan.SeedResult
-	testutil.FailErr(t, "decode seed v2", json.Unmarshal([]byte(seedV2Raw), &seededV2))
 	if len(seededV2.Legs) != 3 || seededV2.Legs[0].State != "completed" || seededV2.Legs[0].Files[0] != "app.go" || seededV2.Legs[1].Files[0] != "ext2.go" {
 		t.Fatalf("reconciled v2 = %+v", seededV2)
 	}
@@ -179,17 +180,10 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	testutil.FailErr(t, "create unrelated worker", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
-	boardRaw, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"plan": bpPath}, call)
-	testutil.FailErr(t, "pack_board plan filter", err)
-	var view api.BoardView
-	testutil.FailErr(t, "decode board view", json.Unmarshal([]byte(boardRaw), &view))
-	if len(view.Workers) != 3 {
-		t.Fatalf("filtered board workers = %d, want 3 (%+v)", len(view.Workers), view.Workers)
-	}
-	for _, entry := range view.Workers {
-		if entry.Name == "side-note" {
-			t.Fatalf("unrelated worker side-note leaked into plan-filtered board: %+v", view.Workers)
-		}
+	out, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT count(*), sum(name = 'side-note') FROM workers WHERE blueprint_path = '"+bpPath+"'"), call)
+	testutil.FailErr(t, "workers of one blueprint", err)
+	if !strings.Contains(out, "3|0") {
+		t.Fatalf("workers of the blueprint = %s, want its three", out)
 	}
 }
 
@@ -255,10 +249,10 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 
 		scripts.Push("implementer",
 			api.ToolCall{ID: "a-w1", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 1 }\\n' > svc.go"}},
-			api.ToolCall{ID: "a-d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Draft V()", "objectives_met": []any{"Drafted V"}}},
+			wiring.Delivery("a-d1", map[string]any{"leg_status": "complete", "summary": "Draft V()", "objectives_met": []any{"Drafted V"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
+		_, err = h.StartWorker(t, call, wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"))
 		testutil.FailErr(t, "dispatch ambient implementer", err)
 		testutil.FailErr(t, "drain R1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -271,32 +265,32 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 
 		scripts.Push("code-reviewer",
 			api.ToolCall{ID: "rev-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-			api.ToolCall{ID: "rev-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Return 2 instead of 1.", "objectives_met": []any{"Reviewed R1"}}},
+			wiring.Delivery("rev-done", map[string]any{"leg_status": "complete", "summary": "Return 2 instead of 1.", "objectives_met": []any{"Reviewed R1"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+		_, err = h.StartWorker(t, call, map[string]any{
 			"agent_type": "code-reviewer",
 			"review_of":  r1ID,
 			"scope":      map[string]any{"mode": "read"},
 			"brief":      map[string]any{"goal": "Review R1", "done_when": []any{"Review svc.go"}},
-		}, call)
+		})
 		testutil.FailErr(t, "dispatch reviewer", err)
 		testutil.FailErr(t, "drain reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 		scripts.Push("implementer",
 			api.ToolCall{ID: "a-w2", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 2 }\\n' > svc.go"}},
-			api.ToolCall{ID: "a-d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Updated V() to return 2.", "objectives_met": []any{"Updated V"}}},
+			wiring.Delivery("a-d2", map[string]any{"leg_status": "complete", "summary": "Updated V() to return 2.", "objectives_met": []any{"Updated V"}}),
 		)
 		call.Identity.ToolCallID = uuid.NewString()
 		call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
-		_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": implW.Name, "instructions": "Update V() to return 2."}, call)
+		_, err = h.InstructWorker(t, call, map[string]any{"worker_id": implW.Name, "text": "Update V() to return 2."})
 		testutil.FailErr(t, "instruct R2", err)
 		testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 		rounds, err = h.Workers.Records.Rounds(ctx, actor, implW.ID)
 		testutil.FailErr(t, "rounds R2", err)
 		call.Identity.ToolCallID = uuid.NewString()
-		_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": rounds[1].ResultID}, call)
+		_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": rounds[1].ResultID})
 		testutil.FailErr(t, "promote ambient R2", err)
 		data, err := os.ReadFile(filepath.Join(dir, "svc.go"))
 		testutil.FailErr(t, "read landed svc.go", err)
@@ -337,10 +331,10 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	// Same worker/job/result exchange on the gated workflow.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "g-w1", Name: "command", Args: map[string]any{"command": "printf 'package svc\\nfunc V() int { return 2 }\\n' > svc.go"}},
-		api.ToolCall{ID: "g-d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Wrote V().", "objectives_met": []any{"Wrote V"}}},
+		wiring.Delivery("g-d1", map[string]any{"leg_status": "complete", "summary": "Wrote V().", "objectives_met": []any{"Wrote V"}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"), call)
+	_, err = h.StartWorker(t, call, wiring.TaskToolArgs("implementer", "Write V() in svc.go.", "svc.go"))
 	testutil.FailErr(t, "dispatch implementer", err)
 	testutil.FailErr(t, "drain implementer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
@@ -352,36 +346,34 @@ func runGatedWorkflowSubtest(t *testing.T) {
 
 	// Unbound required reviewer is refused; undeclared reviews cannot satisfy workflow gates.
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"agent_type": "code-reviewer",
 		"review_of":  r1ID,
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      map[string]any{"goal": "Unbound required reviewer", "done_when": []any{"Check svc.go"}},
-	}, call)
+	})
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Data["reason"] != "review_work_id_required" {
 		t.Fatalf("expected review_work_id_required on unbound code-reviewer, got %v", err)
 	}
 
 	scripts.Push("skeptic",
 		api.ToolCall{ID: "u-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-		api.ToolCall{ID: "u-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Unbound persona review.", "objectives_met": []any{"Checked"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}},
+		wiring.Delivery("u-done", map[string]any{"leg_status": "complete", "summary": "Unbound persona review.", "objectives_met": []any{"Checked"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"agent_type": "skeptic",
 		"review_of":  r1ID,
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      map[string]any{"goal": "Unbound persona review", "done_when": []any{"Check svc.go"}},
-	}, call)
+	})
 	testutil.FailErr(t, "dispatch unbound reviewer", err)
 	testutil.FailErr(t, "drain unbound reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "promote_overlay", map[string]any{"overlay_id": r1ID}, call)
+	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": r1ID})
 	testutil.FailErr(t, "promote R1", err)
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "update_progress", h.ProgressUpdateArgs(t, ctx, sess.ID, "## Progress\n- [x] implemented\n"), call)
-	testutil.FailErr(t, "update_progress", err)
+	h.WritePlan(t, ctx, sess.ID, "## Progress\n- [x] implemented\n")
 
 	coverageArg := func(cite api.CitationGroundingCitedEvidence) map[string]any {
 		cur, gErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -402,23 +394,21 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
-	summaryRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "summary"}, call)
-	testutil.FailErr(t, "read_review summary", err)
+	summaryRaw, err := h.ToolRegistry.Run(ctx, "command", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT work_ids FROM review_runs"`}, call)
+	testutil.FailErr(t, "read the review", err)
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
-		t.Fatalf("read_review summary missing review/code-reviewer: %s", summaryRaw)
+		t.Fatalf("the review misses review/code-reviewer: %s", summaryRaw)
 	}
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	verdicts := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Attempt before assigned review",
 			"coverage": coverageArg(api.CitationGroundingCitedEvidence{Path: "svc.go", Line: 1, Excerpt: "package svc"}),
 		},
 		"cited_evidence": []any{map[string]any{"path": "svc.go", "line": float64(1), "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.SubmitVerdictReviewerMissing {
-		t.Fatalf("expected SUBMIT_VERDICT_REVIEWER_MISSING after unbound persona, got %v", err)
-	}
+	})
+	workflowrowstest.RequireRefusal(t, err, policycode.SubmitVerdictReviewerMissing)
 
 	blockedResp, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Close out now.")
 	testutil.FailErr(t, "prompt blocked closeout", err)
@@ -426,32 +416,26 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("expected closeout_blocked while gates remain open, got %+v", blockedResp)
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "subject", "assignment_id": "any"}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
-		t.Fatalf("expected READ_REVIEW_INVALID on coordinator subject read, got %v", err)
-	}
-
 	// Dispatch the workflow-assigned reviewer worker and satisfy review + verify + human decision.
 	scripts.Push("code-reviewer",
 		api.ToolCall{ID: "asgn-read", Name: "command", Args: map[string]any{"command": "cat svc.go"}},
-		api.ToolCall{ID: "asgn-done", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Assigned review passed.", "objectives_met": []any{"Verified"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}},
+		wiring.Delivery("asgn-done", map[string]any{"leg_status": "complete", "summary": "Assigned review passed.", "objectives_met": []any{"Verified"}, "findings": []any{map[string]any{"path": "svc.go", "line": 1, "excerpt": "package svc"}}}),
 	)
 	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "task", map[string]any{
+	_, err = h.StartWorker(t, call, map[string]any{
 		"workflow_work_id": "review/code-reviewer",
 		"agent_type":       "code-reviewer",
 		"scope":            map[string]any{"mode": "read"},
 		"brief":            map[string]any{"goal": "Assigned workflow review", "done_when": []any{"Review svc.go"}},
-	}, call)
+	})
 	testutil.FailErr(t, "dispatch assigned reviewer", err)
 	testutil.FailErr(t, "drain assigned reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	call.Identity.ToolCallID = uuid.NewString()
-	assignRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "assignments"}, call)
-	testutil.FailErr(t, "read_review assignments", err)
+	assignRaw, err := h.ToolRegistry.Run(ctx, "command", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT agent FROM review_assignments"`}, call)
+	testutil.FailErr(t, "read the review assignments", err)
 	if !strings.Contains(assignRaw, "code-reviewer") {
-		t.Fatalf("read_review assignments = %s", assignRaw)
+		t.Fatalf("review assignments = %s", assignRaw)
 	}
 
 	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
@@ -474,19 +458,18 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "get current run", err)
 	testutil.FailErr(t, "update verify gate", h.Workflows.Manager.Store.State.UpdateVars(ctx, curRun, dir, vars))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
+	_, err = verdicts.Insert(ctx, sess.ID, runrows.GiveVerdict, map[string]any{
 		"verdict": map[string]any{
 			"verdict":  "APPROVED",
 			"notes":    "Independent review and verification complete.",
 			"coverage": coverageArg(revCite),
 		},
 		"cited_evidence": []any{map[string]any{"handle": revCite.Handle, "path": "svc.go", "excerpt": "package svc"}},
-	}, call)
-	if rej := toolrejection.AsToolReject(err); rej != nil {
-		t.Fatalf("submit_verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
+	})
+	if rej := workflowrowstest.Refusal(err); rej != nil {
+		t.Fatalf("verdict after assigned review rejected: %s data=%+v tasks=%+v", rej.Code, rej.Data, runTasks)
 	}
-	testutil.FailErr(t, "submit_verdict after assigned review", err)
+	testutil.FailErr(t, "verdict after assigned review", err)
 	_, _ = h.Workflows.Manager.Phases.TryAutoAdvance(ctx, run.ID)
 
 	wiring.WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "signoff")

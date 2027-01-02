@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -103,7 +104,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 			"paths": []any{"internal/auth/x.go"},
 		},
 	}
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
 	if len(gc.Invocation.ArgValidationErrors) > 0 || gc.Workers.WorkerSpawnBlocked || len(gc.RejectData) > 0 {
 		t.Fatalf("expected overlapping write scope allowed: argErrors=%v blocked=%v rejectData=%v",
@@ -123,7 +124,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	testutil.FailErr(t, "enqueue second overlapping write worker", err)
 
 	// Control: once active write workers reach the cap, a third overlapping dispatch is blocked.
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe third write at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
 	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.ActiveWorkerCount != 2 || gc.Workers.MaxWorkers != 2 {
 		t.Fatalf("expected block at worker cap; blocked=%v active=%d max=%d",
@@ -158,15 +159,15 @@ func TestWorkerScopeFactsAcrossAssignmentAndPreamble(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := api.TaskScope{Mode: tc.mode, Paths: tc.paths}
 			preamble := taskbrief.BuildPreambleData(root, []string{"src/**", "new/**"}, &scope)
-			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope, HasGit: true})
+			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope})
 			if !slices.Equal(preamble.TouchPaths, []string{"src/**"}) || preamble.ScopeAbsent != tc.absent {
 				t.Fatalf("touch paths=%v absent=%v, want only existing touch paths and absent=%v", preamble.TouchPaths, preamble.ScopeAbsent, tc.absent)
 			}
 			if preamble.ScopeMode != string(tc.mode) || assignment.ScopeMode != string(tc.mode) || !slices.Equal(preamble.ScopePaths, tc.paths) || !slices.Equal(assignment.ScopePaths, tc.paths) {
 				t.Fatalf("scope %v became preamble %s %v and assignment %s %v", scope, preamble.ScopeMode, preamble.ScopePaths, assignment.ScopeMode, assignment.ScopePaths)
 			}
-			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked || assignment.HasGit != (tc.mode == api.TaskScopeModeRead) {
-				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v; git access=%v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked, assignment.HasGit)
+			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked {
+				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked)
 			}
 		})
 	}
@@ -198,21 +199,14 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			call.Source.Roots[0].ID = call.Source.ActiveRootID
 			sess.WorkspaceRootID = call.Source.ActiveRootID
 			wiring.AttachDefaultAmbient(t, h, ctx, sess.ID)
-			_, err = h.ToolRegistry.Run(ctx, "update_progress", map[string]any{
-				"replace": []any{map[string]any{"label": "Complete assigned work", "state": "pending"}},
-			}, call)
-			testutil.FailErr(t, "record progress", err)
+			h.WritePlan(t, ctx, sess.ID, "- [ ] Complete assigned work")
 			scope := api.TaskScope{Mode: api.TaskScopeMode(tc.mode), Paths: []string{"src/**"}}
 			args := map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "paths": []any{"src/**"}}, "brief": map[string]any{"goal": "Continue assigned work", "done_when": []any{"Return grounded results"}}}
 			before, err := json.Marshal(args)
 			testutil.FailErr(t, "capture original arguments", err)
-			_, blocked, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", args)
-			testutil.FailErr(t, "admit effective identity", err)
-			if blocked {
-				t.Fatal("task admission blocked")
-			}
+			testutil.FailErr(t, "admit effective identity", h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, args, nil))
 			call.Identity.ToolCallID = uuid.NewString()
-			_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+			_, err = h.StartWorker(t, call, args)
 			testutil.FailErr(t, "execute admitted task", err)
 			task, err := h.Workers.Tasks.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
 			testutil.FailErr(t, "read task receipt", err)
@@ -241,7 +235,7 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 		{"missing identity", map[string]any{}, "TOOL_ARGS_INVALID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "task", tc.args)
+			err := h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(t.Context(), sess.ID, tc.args, nil)
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)

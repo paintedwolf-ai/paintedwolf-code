@@ -15,7 +15,7 @@ import (
 
 func TestSecureAskOrdinaryAnswer(t *testing.T) {
 	const answer = "Please create a new disposable password."
-	for _, path := range []string{"replay", "reload", "cancel"} {
+	for _, path := range []string{"announced", "reload", "cancel"} {
 		t.Run(path, func(t *testing.T) {
 			mgr, store, _, _ := testManagerWithRegistry(t)
 			mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"ask-user-host@1.0.0": askUserTestManifest()})
@@ -42,23 +42,17 @@ func TestSecureAskOrdinaryAnswer(t *testing.T) {
 				return
 			}
 			// Reload also repairs a question whose announcement never reached the transcript.
-			if path == "replay" {
+			if path == "announced" {
 				mgr.Asks.AnnouncePendingAsk(ctx, run.SessionID)
 			}
 			pending, err := json.Marshal(workflowinputs.AskUserAnswerBody{Status: "pending", PhaseID: handle.PhaseID})
 			testutil.FailErr(t, "encode pending result", err)
 			toolRow := api.Message{ID: "ask-result", Role: api.MessageRoleTool, Content: string(pending),
-				ToolResult: &api.ToolResult{Tool: "ask_user", ToolCallID: request.ToolCallID, Content: string(pending)}}
+				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: request.ToolCallID, Content: string(pending)}}
 			testutil.FailErr(t, "append pending tool result", store.Transcript.AppendMessages(ctx, run.SessionID, toolRow))
 			current, err := mgr.Feedback.ResolveUserFeedback(runstate.WithExpectedRevision(ctx, handle.IssuedRevision), run.SessionID, run.ID, handle.PhaseID, answer)
 			testutil.FailErr(t, "answer through ordinary feedback", err)
-			if path == "replay" {
-				replayed, err := mgr.Asks.RequestUserInput(ctx, run.SessionID, request)
-				testutil.FailErr(t, "replay original tool call", err)
-				if replayed.PhaseID != handle.PhaseID || replayed.ResponseType != api.FeedbackResponseSecret || replayed.Secret == nil {
-					t.Fatal("replay lost the secure question")
-				}
-			} else {
+			if path == "reload" {
 				ui, err := mgr.Presentation.ComputeRunUI(ctx, current)
 				testutil.FailErr(t, "reload workflow presentation", err)
 				if ui.PendingFeedback != nil {

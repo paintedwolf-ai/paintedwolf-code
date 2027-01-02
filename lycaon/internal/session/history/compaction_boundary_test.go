@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -545,7 +546,7 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	}
 	edited := canonical[3]
 	edited.Content += " edited"
-	edited, err = sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
+	edited, err = storetest.ReplaceMessage(t.Context(), sqlStore.Transcript, sess.ID, edited.ID, edited)
 	testutil.FailErr(t, "edit summarized row before checkpoint", err)
 	view := store.CompactionView{
 		Generation: 1, CoveredThroughOrd: coveredRow.Ord, CoveredThroughID: coveredRow.ID, SourceSeq: edited.Seq,
@@ -717,7 +718,7 @@ func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 				}
 				preHistory = append(preHistory, canonical[i])
 			}
-			notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99)
+			notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99, nil)
 			testutil.FailErr(t, "render pre-adoption notice", err)
 			preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
 
@@ -754,7 +755,7 @@ func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T)
 	canonical := seedTurn(t, sqlStore, sess.ID, 60, "body") // ord 1..122
 
 	// Pre-adoption history has straddling notice [1..99] and tail 100+.
-	notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99)
+	notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99, nil)
 	testutil.FailErr(t, "render pre-adoption notice", err)
 	preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 	preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
@@ -911,7 +912,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 		}},
 	}))
 
-	earlierNotice, err := omissionNotice(t.Context(), historyCoverageNoticeID+":61:79", 61, 79)
+	earlierNotice, err := omissionNotice(t.Context(), historyCoverageNoticeID+":61:79", 61, 79, nil)
 	testutil.FailErr(t, "render earlier bounded notice", err)
 	unboundedNotice := api.Message{
 		ID:            historyCoverageNoticeID,

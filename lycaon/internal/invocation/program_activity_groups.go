@@ -39,7 +39,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, declare
 		if err != nil {
 			return nil, err
 		}
-		if err := presentRecordRead(ctx, tx, program, receipts[0], g); err != nil {
+		if err := presentDatabaseStep(ctx, tx, program, receipts[0], g); err != nil {
 			return nil, err
 		}
 		g.key = activityKey{node: receipts[0].NodeID, operation: g.input.operation, scope: g.input.scope}
@@ -298,7 +298,7 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 // Membership is fixed at recording time: same phase, no launches, no external processes.
 func activityFolds(active, g activityGroup) bool {
 	ar, gr := active.rule, g.rule
-	if ar.group != gr.group || ar.reader != gr.reader || ar.process || gr.process {
+	if ar.group != gr.group || ar.process || gr.process || (ar.database || gr.database) && ar.label != gr.label {
 		return false
 	}
 	return active.input.operation != backgroundOperation && g.input.operation != backgroundOperation &&

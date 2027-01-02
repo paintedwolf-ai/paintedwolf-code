@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -130,7 +130,9 @@ func (m *Manager) openLayeredServices() (*layeredServices, error) {
 
 // branchLayeredView is the live state a mounted branch holds besides its claim.
 type branchLayeredView struct {
-	engine    *consumer.Engine
+	engine *consumer.Engine
+	// core has the files of a mounted view. It is nil for a copied folder.
+	core      *layeredfs.Core
 	publisher *checkpoint.Publisher
 	services  *layeredServices
 	workerID  string
@@ -167,6 +169,11 @@ func (v *branchLayeredView) release(ctx context.Context) (adapter.ReleaseReceipt
 type branchViewReleaser struct{ branchRoot string }
 
 func (r branchViewReleaser) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	leave, err := holdFolder(context.WithoutCancel(ctx), r.branchRoot, soleUse)
+	if err != nil {
+		return adapter.ReleaseReceipt{}, err
+	}
+	defer leave()
 	branchClaimsMu.RLock()
 	view := branchClaimStates[filepath.Clean(r.branchRoot)].layered
 	branchClaimsMu.RUnlock()
@@ -211,7 +218,7 @@ func bindViewConsumer(
 		consumer.UnregisterEngine(engine)
 		return nil, err
 	}
-	return &branchLayeredView{engine: engine, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
+	return &branchLayeredView{engine: engine, core: prepared.Core, publisher: publisher, services: services, workerID: cv.Identity.WorkerID, viewID: prepared.ViewID}, nil
 }
 
 // adoptClaimedView gives recovery the view's journal and identity before any process can enter it, so
@@ -282,10 +289,11 @@ func BranchProcessRecorder(branchRoot string) func(osprocess.Incarnation) error 
 // worker completion. An empty ID without an error selects baseline capture for an earlier format.
 // When settled is non-nil, the publication chains onto the branch's last settled checkpoint (if any).
 func PublishBranchCheckpoint(ctx context.Context, stateRoot, branchRoot string, settled ...SettledCheckpoint) (string, error) {
-	view, handled, err := branchCaptureView(ctx, stateRoot, branchRoot)
+	view, handled, leave, err := branchCaptureView(ctx, stateRoot, branchRoot)
 	if err != nil || !handled {
 		return "", err
 	}
+	defer leave()
 	var parents []string
 	if len(settled) > 0 && settled[0] != nil {
 		if prev, err := lastHeldCheckpoint(branchRoot, settled[0]); err != nil {
@@ -311,31 +319,26 @@ func PublishServedMount(ctx context.Context, stateRoot, branchRoot string) error
 }
 
 // branchCaptureView finds the view a branch's checkpoint is captured through, reopening one that an
-// earlier process left. handled is false for a branch of an earlier format.
-func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view *branchLayeredView, handled bool, err error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
-	if ok && rec.layered == nil && rec.reopen != nil {
-		layered, err := rec.reopen(ctx)
-		if err != nil {
-			return nil, true, err
-		}
-		rec.layered = layered
-		ok = true
+// earlier process left. The caller holds the folder until leave. handled is false for a branch of an
+// earlier format.
+func branchCaptureView(ctx context.Context, stateRoot, branchRoot string) (view *branchLayeredView, handled bool, leave func(), err error) {
+	rec, leave, err := enterFolder(ctx, branchRoot, sharedUse)
+	if err != nil {
+		return nil, true, nil, err
 	}
-	if ok && rec.layered != nil {
-		return rec.layered, true, nil
+	if rec.layered != nil {
+		return rec.layered, true, leave, nil
 	}
+	defer leave()
 	checkpoints, err := BranchUsesCheckpoints(branchRoot)
 	if err != nil {
-		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, err)
+		return nil, true, nil, branchUnreadable(ctx, stateRoot, branchRoot, err)
 	}
 	if checkpoints {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return nil, true, branchUnreadable(ctx, stateRoot, branchRoot, errors.New("no view to capture through"))
+		return nil, true, nil, branchUnreadable(ctx, stateRoot, branchRoot, errors.New("no view to capture through"))
 	}
-	return nil, false, nil
+	return nil, false, nil, nil
 }
 
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two
@@ -396,42 +399,9 @@ func publishWithPrivateGit(ctx context.Context, view *branchLayeredView, checkpo
 	req := checkpoint.PublishRequest{
 		CheckpointID: checkpointID, ContentDigest: contentDigest, Trigger: checkpoint.TriggerWorkerCompletion, ParentCheckpoints: parents,
 	}
-	git := &gitHold{
+	req.Git = &gitHold{
 		mgr: view.services.privateGit, viewID: view.viewID, checkpointID: checkpointID, storeDir: view.services.recovery.CheckpointStore().RootDir(),
-	}
-	// Publication outlives a caller that gives up, so once it has begun it closes the hold itself.
-	var begun atomic.Bool
-	defer func() {
-		if begun.CompareAndSwap(false, true) {
-			git.close()
-		}
-	}()
-	source := func([]layeredfs.ChangeEntry) privategit.MadeSource {
-		return privategit.MadeSource{Copied: adapter.CapturedRepositories(view.viewID)}
-	}
-	if view.engine != nil {
-		source = func(left []layeredfs.ChangeEntry) privategit.MadeSource { return privategit.MadeSource{Held: left} }
-	} else if err := git.readProjects(ctx); err != nil {
-		// Nothing holds a copied folder. With the project's repositories read before the files, a program
-		// that still runs can leave files newer than its last commit, but no commit without its files.
-		return checkpoint.PublishResult{}, err
-	}
-	req.HoldGit = func(ctx context.Context, left []layeredfs.ChangeEntry) (func(context.Context, bool) (checkpoint.PrivateGitSnapshot, error), error) {
-		if !begun.CompareAndSwap(false, true) {
-			return nil, context.Canceled
-		}
-		var err error
-		if view.engine != nil {
-			err = git.readProjects(ctx)
-		}
-		if err == nil {
-			err = git.readMade(ctx, source(left))
-		}
-		if err != nil {
-			git.close()
-			return nil, err
-		}
-		return git.finish, nil
+		core: view.core,
 	}
 	if len(parents) > 0 {
 		req.CommitRetention = func(cCtx context.Context, cpID string, blobs, gitObjects []string) error {

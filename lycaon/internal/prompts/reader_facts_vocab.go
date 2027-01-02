@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -101,6 +102,8 @@ type ReaderFactVocabulary struct {
 	Skills         map[string]bool
 	SkillKeys      []string
 	StockSkillKeys map[string]string
+	// DeliveryForms maps each column of a delivery to the form of its value.
+	DeliveryForms map[string]string
 }
 
 var cachedNativeManifest = sync.OnceValues(nativemanifest.Load)
@@ -198,6 +201,10 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		skillKeys = append(skillKeys, k)
 	}
 	sort.Strings(skillKeys)
+	forms, err := deliveryForms(eff)
+	if err != nil {
+		return ReaderFactVocabulary{}, err
+	}
 	return ReaderFactVocabulary{
 		Scalars:        DeclaredReaderFactScalars(),
 		Families:       ReaderFactFamilies(),
@@ -207,6 +214,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		Skills:         skillSet,
 		SkillKeys:      skillKeys,
 		StockSkillKeys: stockSkillKeys,
+		DeliveryForms:  forms,
 	}, nil
 }
 
@@ -250,9 +258,48 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return toolcontract.IsDeclaredCommandProgram(member)
 	case "database_tables":
 		return recordrelations.IsQueryTable(member)
+	case "record_operations":
+		return slices.Contains(RecordOperationFacts(), member)
+	case "delivery_columns":
+		_, ok := v.DeliveryForms[member]
+		return ok
 	default:
 		return false
 	}
+}
+
+// deliveriesInsert is the record operation that ends a worker's round.
+const deliveriesInsert = "deliveries.insert"
+
+// deliveryForms is the form of each column of a delivery, read from the schema
+// that the host checks a new row by.
+func deliveryForms(eff *extpacks.EffectiveCatalog) (map[string]string, error) {
+	operations, err := extpacks.LoadEffectiveOperationSchemas(eff)
+	if err != nil {
+		return nil, fmt.Errorf("load the forms of a delivery: %w", err)
+	}
+	shape, ok := operations.ToolMeta(recordOperationFact(deliveriesInsert))
+	if !ok {
+		return nil, fmt.Errorf("no schema states the columns of %s", deliveriesInsert)
+	}
+	out := map[string]string{}
+	for _, column := range argdiag.FormOf(shape.ArgsSchema).Members {
+		out[column.Name] = column.Form.String()
+	}
+	return out, nil
+}
+
+// recordOperationFact is the can_write member of a record operation. A template
+// reads a dot as a step into a map.
+func recordOperationFact(id string) string { return strings.ReplaceAll(id, ".", "_") }
+
+// RecordOperationFacts lists the members of can_write.
+func RecordOperationFacts() []string {
+	ids := recordrelations.WriteOperations()
+	for i, id := range ids {
+		ids[i] = recordOperationFact(id)
+	}
+	return ids
 }
 
 // CheckTemplateVocabulary validates reserved-prefix variable references and

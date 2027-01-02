@@ -2,8 +2,10 @@ package portablepython
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +26,7 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	ref := f.Put(t, "projection", label, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	var echo secretcap.EchoScreen
 	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
-	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
+	scr := runEvidenceScreen{echoScreener{&echo}, pythonevidence.TestSecretScreener{}}
 	s := Service{}
 	resp := ToolResponse{Stdout: label + " " + ref}
 	s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
@@ -33,14 +35,70 @@ func TestPythonEchoProjectionCountsNewlyScreenedReferences(t *testing.T) {
 	}
 }
 
-// The inline part of a long output ends at a whole character.
-func TestInlinePythonOutputEndsAtACharacter(t *testing.T) {
-	const budget = 8
+// Output can be cut anywhere, and a run has several screens. What is shown of a cut
+// output begins the whole output as all of them show it, or a piece of a hidden
+// text is left at its end.
+func TestPythonOutputCutAnywhereSuitsEveryScreen(t *testing.T) {
+	const filler = "plain words\nplain words\nplain words\nplain words\nplain words\n"
+	const token = "ghp_" + "x7Kq2mB9vT4nW8sD1fG6hJ3kL5pZ0rY2cQ8e"
+	// Each text holds something that one screen hides, apart from and across what
+	// another one hides.
+	managed := []string{"orchard gate seven east", "orchard gate " + token[:14], token[30:] + " orchard gate"}
+	texts := []string{
+		managed[0] + " and " + token,
+		managed[1] + token[14:],
+		token[:30] + managed[2],
+		"https://reader:" + "orchard7731@files.example.test/a",
+	}
+	f := testsecret.New(t, "project", "session", "session")
+	echo := &secretcap.EchoScreen{}
+	for i, value := range managed {
+		ref := f.Put(t, fmt.Sprintf("cut-%d", i), value, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+		echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
+	}
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build matcher", err)
+	host, err := pythonevidence.NewHostSecretScreener(matcher)
+	testutil.FailErr(t, "build the stored-record screen", err)
+	s := &Service{screener: host}
+	all, ok := s.executionScreener(t.Context(), echo).(runEvidenceScreen)
+	if !ok || len(all) < 2 {
+		t.Fatalf("a run has %d screens, want several", len(all))
+	}
+	for i, screen := range all {
+		if !slices.ContainsFunc(texts, func(text string) bool { _, hidden := screen.ScreenText(text); return hidden > 0 }) {
+			t.Fatalf("screen %d (%T) hides nothing in these texts; add one that it hides", i, screen)
+		}
+	}
+	for i, text := range texts {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			raw := "first line\n" + text + " more\n" + filler
+			whole, _ := all.ScreenText(raw)
+			for cut := range len(raw) + 1 {
+				resp := ToolResponse{Stdout: raw[:cut], StdoutCut: true, Stderr: raw[:cut], StderrCut: true}
+				s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", all, nil)
+				if !strings.HasPrefix(whole, resp.Stdout) || resp.Stderr != resp.Stdout {
+					t.Fatalf("cut at %d: shown %q and %q, want a beginning of %q", cut, resp.Stdout, resp.Stderr, whole)
+				}
+				if cut == len(raw) && len(resp.Stdout) < len(whole)-len(filler) {
+					t.Fatalf("a cut far past the hidden text shows only %q", resp.Stdout)
+				}
+			}
+		})
+	}
+}
+
+// The inline part of a long output is its start and its end, cut at whole
+// characters.
+func TestInlinePythonOutputKeepsStartAndEnd(t *testing.T) {
+	const budget = 15
 	s := Service{inlineBudget: budget}
 	for _, c := range []struct{ text, want string }{
-		{"1234567界 and more", "1234567"},
-		{"12345界 and more", "12345界"},
-		{"12345678", "12345678"},
+		{"first1 and more, last1", "first1… last1"},
+		{"first界 and more 界last", "first…last"},
+		{"fir界 and more 界las", "fir界…界las"},
+		{"123456789012345", "123456789012345"},
 	} {
 		resp := ToolResponse{Stdout: c.text, Stderr: c.text}
 		s.screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", pythonevidence.TestSecretScreener{}, nil)

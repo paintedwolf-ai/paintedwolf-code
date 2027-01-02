@@ -19,7 +19,7 @@ func (s *ReadStore) readOne(ctx context.Context, fetch func(*db.Queries) (db.Cod
 		if err != nil {
 			return err
 		}
-		out, err = hydrateStoredScan(ctx, qtx, codeScanFromRow(row), true)
+		out, err = storedScanFromRow(ctx, qtx, row, true)
 		return err
 	})
 	return out, err
@@ -32,11 +32,13 @@ func (s *ReadStore) readMany(ctx context.Context, fetch func(*db.Queries) ([]db.
 		if err != nil {
 			return err
 		}
-		scans := codeScansFromRows(rows)
-		for index := range scans {
-			if _, err := hydrateStoredScan(ctx, qtx, &scans[index], true); err != nil {
+		scans := make([]api.CodeScan, 0, len(rows))
+		for _, row := range rows {
+			scan, err := storedScanFromRow(ctx, qtx, row, true)
+			if err != nil {
 				return err
 			}
+			scans = append(scans, *scan)
 		}
 		out = scans
 		return nil
@@ -49,6 +51,30 @@ func (s *ReadStore) Get(ctx context.Context, id string) (*api.CodeScan, error) {
 	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
 		return q.GetCodeScan(ctx, id)
 	})
+}
+
+// State returns a scan without its result, or (nil, nil) when no row exists.
+func (s *ReadStore) State(ctx context.Context, id string) (*api.CodeScan, error) {
+	var out *api.CodeScan
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		row, err := qtx.GetCodeScan(ctx, id)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		scan, err := scanStateFromRow(row)
+		if err != nil {
+			return err
+		}
+		if _, err := hydrateScanFacts(ctx, qtx, scan); err != nil {
+			return err
+		}
+		out = scan
+		return nil
+	})
+	return out, err
 }
 
 // Folder returns the canonical folder a scan read, or "" when no row exists.
@@ -68,7 +94,7 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 	if canonicalPath == "" || scannerID == "" {
 		return nil, nil
 	}
-	return s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
+	scan, err := s.readOne(ctx, func(q *db.Queries) (db.CodeScans, error) {
 		return q.FindReusableScanByPathScanner(ctx, db.FindReusableScanByPathScannerParams{
 			CanonicalPath:    canonicalPath,
 			ScannerID:        db.NullString(scannerID),
@@ -76,6 +102,10 @@ func (s *ReadStore) FindReusableByPathScanner(ctx context.Context, canonicalPath
 			ReuseKey:         strings.TrimSpace(reuseKey),
 		})
 	})
+	if err != nil || !AnswersRequest(scan) {
+		return nil, err
+	}
+	return scan, nil
 }
 
 // OpenScansForPath returns pending or running scans for a path across all triggers.
@@ -85,11 +115,9 @@ func (s *ReadStore) OpenScansForPath(ctx context.Context, canonicalPath string) 
 	})
 }
 
-// ListOpen returns every pending or running scan.
-func (s *ReadStore) ListOpen(ctx context.Context) ([]api.CodeScan, error) {
-	return s.readMany(ctx, func(q *db.Queries) ([]db.CodeScans, error) {
-		return q.ListOpenScans(ctx)
-	})
+// ListOpenIDs names every pending or running scan.
+func (s *ReadStore) ListOpenIDs(ctx context.Context) ([]string, error) {
+	return s.tx.queries.ListOpenScanIDs(ctx)
 }
 
 // ListByCanonicalPath returns scans for one canonical path.
@@ -127,6 +155,11 @@ func (s *ReadStore) ListBySessionID(ctx context.Context, sessionID string) ([]ap
 		scans[i].SessionID = sessionID
 	}
 	return scans, err
+}
+
+// SessionScanStates returns the state of each scan the session asked for.
+func (s *ReadStore) SessionScanStates(ctx context.Context, sessionID string) ([]db.ListSessionScanStatesRow, error) {
+	return s.tx.queries.ListSessionScanStates(ctx, strings.TrimSpace(sessionID))
 }
 
 // LatestCompleteForSessionSnapshot returns the newest complete scan bound to sessionID for a snapshot.

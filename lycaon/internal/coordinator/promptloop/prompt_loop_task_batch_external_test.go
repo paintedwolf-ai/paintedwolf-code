@@ -29,15 +29,15 @@ func TestLoopContinuesAfterTaskEnqueue(t *testing.T) {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
 	reg := toolstest.NewRegistry()
-	reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "job-1"}
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		startsWorker(tctx)
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	})
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
 			Pattern: ".*", FollowUpText: "continued",
 			ToolCalls: []llm.MockToolCall{{
-				ID: "tc1", Name: "task", Args: taskCallArgs("implementer", "work"),
+				ID: "tc1", Name: "command", Args: startWorkerArgs("implementer", "work"),
 			}},
 		},
 	}})
@@ -47,7 +47,7 @@ func TestLoopContinuesAfterTaskEnqueue(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
@@ -62,7 +62,7 @@ func TestLoopContinuesAfterTaskEnqueue(t *testing.T) {
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
 	if result.LastAssistantContent != "continued" || result.TasksDispatchedCount != 1 {
-		t.Fatal("loop did not continue after task() enqueue")
+		t.Fatal("loop did not continue after a worker start")
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
@@ -85,20 +85,18 @@ func TestLoopBatchThreeTaskOneTurn(t *testing.T) {
 
 	reg := toolstest.NewRegistry()
 	var taskCalls int
-	reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		taskCalls++
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: fmt.Sprintf("job-%d", taskCalls)}
-		}
+		startsWorker(tctx)
 		return fmt.Sprintf(`{"job_id":"job-%d","status":"enqueued"}`, taskCalls), nil
-	})
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
 			Pattern: ".*", FollowUpText: "continued",
 			ToolCalls: []llm.MockToolCall{
-				{ID: "tc1", Name: "task", Args: taskCallArgs("repo-researcher", "a")},
-				{ID: "tc2", Name: "task", Args: taskCallArgs("path-explorer", "b")},
-				{ID: "tc3", Name: "task", Args: taskCallArgs("implementer", "c")},
+				{ID: "tc1", Name: "command", Args: startWorkerArgs("repo-researcher", "a")},
+				{ID: "tc2", Name: "command", Args: startWorkerArgs("path-explorer", "b")},
+				{ID: "tc3", Name: "command", Args: startWorkerArgs("implementer", "c")},
 			},
 		},
 	}})
@@ -109,7 +107,7 @@ func TestLoopBatchThreeTaskOneTurn(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 
@@ -125,7 +123,7 @@ func TestLoopBatchThreeTaskOneTurn(t *testing.T) {
 	})
 	testutil.FailErr(t, "loop.Run failed", err)
 	if result.LastAssistantContent != "continued" {
-		t.Fatal("loop did not continue after batch task() enqueue")
+		t.Fatal("loop did not continue after three worker starts")
 	}
 	if taskCalls != 3 {
 		t.Fatalf("taskCalls = %d want 3", taskCalls)
@@ -149,18 +147,18 @@ func TestLoopBatchTaskAndReadSameTurn(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 
 	reg := toolstest.NewRegistry()
-	reg.Register("task", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "job-1"}
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		if args["command"] == "cat README.md" {
+			return "file-body", nil
+		}
+		startsWorker(tctx)
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	})
-	reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return "file-body", nil
-	})
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
 		{
 			Pattern: ".*", FollowUpText: "continued",
 			ToolCalls: []llm.MockToolCall{
-				{ID: "tc1", Name: "task", Args: taskCallArgs("implementer", "work")},
+				{ID: "tc1", Name: "command", Args: startWorkerArgs("implementer", "work")},
 				{ID: "tc2", Name: "command", Args: map[string]any{"command": "cat README.md"}},
 			},
 		},
@@ -171,7 +169,7 @@ func TestLoopBatchTaskAndReadSameTurn(t *testing.T) {
 	deps.Context.Tools = reg
 	deps.Context.CoordinatorFrame = investigateCoordinatorContext()
 	deps.Projection.UpdateMessage = func(_ context.Context, _, messageID string, msg api.Message) error {
-		_, err := store.Transcript.UpdateMessage(ctx, sess.ID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, messageID, msg)
 		return err
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)

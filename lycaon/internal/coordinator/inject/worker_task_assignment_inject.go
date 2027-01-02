@@ -40,11 +40,13 @@ type WorkerTaskAssignmentInput struct {
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
 	Scope              api.TaskScope
 	Attachments        []promptattach.ForwardedAttachment
+	// HandedOver names what the host copied from the coordinator's scratch into
+	// the worker's.
+	HandedOver []string
 	// RecordedVerdicts are the run's stamped verdicts in phase order.
 	RecordedVerdicts []RecordedVerdict
 }
@@ -57,7 +59,6 @@ type WorkerTaskAssignmentData struct {
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
 	ScopeMode          string
@@ -65,6 +66,7 @@ type WorkerTaskAssignmentData struct {
 	LinkedCheckout     bool
 	FileOrientations   []ScopeFileOrientation
 	Attachments        []promptattach.ForwardedAttachment
+	HandedOver         []string
 	RecordedVerdicts   []RecordedVerdict
 	// Elisions names every list this assignment shortened.
 	Elisions []CutList
@@ -93,12 +95,10 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		}
 		verdicts[i].Fields = fields
 	}
-	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || gitrepo.MayHold(in.ProjectDir))
 	data := WorkerTaskAssignmentData{
 		WorkerName:        strings.TrimSpace(in.WorkerName),
 		RoundInstructions: strings.TrimSpace(in.RoundInstructions),
 		ViewKind:          strings.TrimSpace(in.ViewKind),
-		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
 		ScopeMode:         string(norm.Mode),
@@ -106,6 +106,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
 		Attachments:       attachments,
 
+		HandedOver:       in.HandedOver,
 		RecordedVerdicts: verdicts,
 		ScanInventory:    in.ScanInventory,
 	}
@@ -194,7 +195,6 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"worker_name":         data.WorkerName,
 		"round_instructions":  data.RoundInstructions,
 		"view_kind":           data.ViewKind,
-		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
 		"scope_mode":          data.ScopeMode,
@@ -202,6 +202,7 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"linked_checkout":     data.LinkedCheckout,
 		"file_orientations":   orientations,
 		"attachments":         attachments,
+		"handed_over":         data.HandedOver,
 		"recorded_verdicts":   recorded,
 		"elisions":            cutListRows(data.Elisions),
 	}

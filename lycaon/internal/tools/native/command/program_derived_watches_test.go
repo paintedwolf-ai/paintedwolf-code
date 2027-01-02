@@ -82,23 +82,17 @@ type testDerivedAdapter struct {
 	store *watch.Store
 }
 
-func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (command.DerivedCommandHandoff, bool, error) {
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	h, err := a.store.HandoffDerivedCommand(ctx, owner, watch.Authority{}, commandHandle, outputCursor)
-	if err != nil {
-		return command.DerivedCommandHandoff{}, false, err
-	}
-	return command.DerivedCommandHandoff{
-		Handle:        h.Handle,
-		WatchHandle:   h.WatchHandle,
-		WaitCondition: h.WaitCondition,
-		OutputCursor:  h.OutputCursor,
-	}, true, nil
+func (a testDerivedAdapter) WatchCommand(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
+	_, err := a.store.WatchDerivedCommand(ctx, watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID), watch.Authority{}, commandHandle)
+	return err
 }
 
-func (testDerivedAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
-	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
-	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
+// derivedWatch is the handle of the watch for a job's end.
+func derivedWatch(t *testing.T, f *programtest.Fixture, job string) string {
+	t.Helper()
+	var handle string
+	testutil.FailErr(t, "find the watch of "+job, f.Database.QueryRowContext(t.Context(), `SELECT handle FROM watch_registrations WHERE session_id = ? AND derived_command_handle = ?`, f.Session, job).Scan(&handle))
+	return handle
 }
 
 func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.Store, *processcontrol.Service, *derivedWatchTestEnv, *testutil.FakeClock) {
@@ -159,15 +153,13 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 		t.Fatalf("expected 1 background_job handoff, got %+v", fastOutcome.BackgroundJobs)
 	}
 	bj := fastOutcome.BackgroundJobs[0]
-	if bj.Handle == "" || bj.WatchHandle != "watch-1" || bj.WaitCondition == nil ||
-		bj.WaitCondition.Kind != "watch_match" || len(bj.WaitCondition.Handles) != 1 || bj.WaitCondition.Handles[0] != "watch-1" ||
-		bj.OutputCursor != 0 {
+	if bj.Handle == "" || bj.OutputCursor != 0 {
 		t.Fatalf("unexpected background_job handoff: %+v", bj)
 	}
 	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, bj.Handle)
 	testutil.FailErr(t, "await fast job", err)
 	testutil.WaitFor(t, "fast job match recorded", func() bool {
-		v, vErr := watchStore.Inspect(t.Context(), owner, bj.WatchHandle)
+		v, vErr := watchStore.Inspect(t.Context(), owner, derivedWatch(t, f, bj.Handle))
 		return vErr == nil && v.PendingMatches == 1
 	})
 	if kicks := env.activeKicks(); len(kicks) != 0 {
@@ -180,7 +172,8 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	}
 	testutil.FailErr(t, "commit fast batch", watch.CommitCollectBatch(t.Context(), watchStore, f.Session, batch.DeliveryID))
 
-	// 3. A later wait keeps the exit code; storing its result settles the watch.
+	// 3. A later call's wait on a handed-off job keeps the exit status, and
+	// storing its result settles the watch.
 	rawUnjoined, err := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `{ sleep 0.05; false; } &`,
 	})
@@ -248,7 +241,7 @@ func TestABackgroundWaitLeavesTheEndToTheWatches(t *testing.T) {
 
 	batch, _, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after"})
 	testutil.FailErr(t, "collect", err)
-	for _, want := range []string{job.WatchHandle, asked.Handle} {
+	for _, want := range []string{derivedWatch(t, f, job.Handle), asked.Handle} {
 		if !slices.ContainsFunc(batch.Matches, func(m watch.RecordedMatch) bool { return m.Handle == want }) {
 			t.Fatalf("watch %s lost the end nobody was shown: %+v", want, batch.Matches)
 		}
@@ -280,11 +273,11 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 	testutil.FailErr(t, "run & with full explicit watch quota", err)
 	var quotaOut command.ProgramOutcome
 	testutil.FailErr(t, "decode quota outcome", json.Unmarshal([]byte(rawUnderFullQuota), &quotaOut))
-	if len(quotaOut.BackgroundJobs) != 1 || quotaOut.BackgroundJobs[0].WatchHandle == "" {
+	if len(quotaOut.BackgroundJobs) != 1 {
 		t.Fatalf("derived watch blocked by explicit quota: %+v", quotaOut.BackgroundJobs)
 	}
 	liveCmdHandle := quotaOut.BackgroundJobs[0].Handle
-	liveWatchHandle := quotaOut.BackgroundJobs[0].WatchHandle
+	liveWatchHandle := derivedWatch(t, f, liveCmdHandle)
 
 	// Canceling the derived watch stops observation while leaving the command running.
 	cancelRcpt, err := watchStore.Cancel(t.Context(), owner, liveWatchHandle)
@@ -328,7 +321,7 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 	workerOwner := watch.JobOwner(f.Session, workerJobID)
 	workerOwner.ProjectID = testdbseed.DefaultProjectID
 	testutil.WaitFor(t, "worker job match recorded", func() bool {
-		v, vErr := watchStore.Inspect(t.Context(), workerOwner, workerOut.BackgroundJobs[0].WatchHandle)
+		v, vErr := watchStore.Inspect(t.Context(), workerOwner, derivedWatch(t, f, workerJobHandle))
 		return vErr == nil && v.PendingMatches == 1 && v.Destination == "job"
 	})
 	wBatch, hasW, err := watch.ReserveCollectBatch(t.Context(), watchStore, workerOwner, inject.WatchDestination{Key: "req:worker:1"})
@@ -341,7 +334,7 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 	}
 	env.setWorkerChild(false)
 
-	// Promoted foreground program exposes watch_handle, watch_match, and output_cursor=0 while staying outside Bash jobs.
+	// Promoted foreground program is watched and starts at output_cursor=0 while staying outside Bash jobs.
 	pClock := programtest.NewManualClock()
 	f.Runtime.Clock = pClock
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -369,8 +362,7 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 
 	var promotedRes command.RunningProgramResult
 	testutil.FailErr(t, "decode promoted RunningProgramResult", json.Unmarshal([]byte(rawPromoted), &promotedRes))
-	if promotedRes.State != "running" || promotedRes.Handle == "" || promotedRes.WatchHandle == "" ||
-		promotedRes.WaitCondition == nil || promotedRes.WaitCondition.Kind != "watch_match" || promotedRes.OutputCursor != 0 {
+	if promotedRes.State != "running" || promotedRes.Handle == "" || derivedWatch(t, f, promotedRes.Handle) == "" || promotedRes.OutputCursor != 0 {
 		t.Fatalf("promoted foreground program missing derived watch handoff: %+v", promotedRes)
 	}
 	if !strings.Contains(rawPromoted, `"output_cursor":0`) {

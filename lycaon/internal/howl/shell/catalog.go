@@ -109,6 +109,10 @@ func omitted(err error) bool {
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
+	if s.holdsSecret(line) {
+		s.statements++
+		return s.misplacedSecret()
+	}
 	act, present, parseErr := parseDot(s.store.c, line)
 	if !present {
 		return parseErr
@@ -134,6 +138,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 		}
 		return nil
 	case ".tables", ".indexes", ".schema":
+		s.result.didOther = true
 		return s.list(ctx, act.cmd, act.pattern)
 	case ".mode":
 		return s.opts.setMode(act.mode)

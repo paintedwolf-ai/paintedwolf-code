@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -74,6 +75,7 @@ type Observation struct {
 	PythonServices        toolcontract.PythonServices
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
+	ClosedPersonalPlaces  []string
 	RecordsUnreadable     bool
 	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
@@ -118,6 +120,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
+		ClosedPersonalPlaces:  obs.ClosedPersonalPlaces,
 		RecordsUnreadable:     obs.RecordsUnreadable,
 		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
@@ -177,6 +180,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: workspace roots: %w", err)
 	}
+	task, err := src.Workspaces.PromptJob(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
+	}
 	// Databases that cannot be read stop no turn: their folder rows say so, and
 	// a query of them reports it.
 	databases, frameErr := src.Workspace.DatabaseFrame(ctx, sess, profileID)
@@ -184,9 +191,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 	if unreadable {
 		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", frameErr)
 	}
-	task, err := src.Workspaces.PromptJob(ctx, sess)
-	if err != nil {
-		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
+	recordsDatabase, folderDatabase := databases.RecordsOperand(), databases.ListsFolder()
+	if databases == nil && !unreadable && sess.IsWorkerChild() {
+		// A round's instructions are written before it opens its databases.
+		recordsDatabase, folderDatabase = upcomingDatabases(roots)
 	}
 	branchRoot, source := workerworkspace.PromptSource(sess, task)
 	topology, err := src.Workspaces.RecordTopology(ctx, sess)
@@ -205,10 +213,11 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
+		ClosedPersonalPlaces:  src.Profiles.ClosedPersonalPlaces(ctx, sess),
 		RecordsUnreadable:     unreadable,
 		ReviewAssignments:     topology.ReviewAssignments,
-		RecordsDatabase:       databases.RecordsOperand(),
-		FolderDatabase:        databases.ListsFolder(),
+		RecordsDatabase:       recordsDatabase,
+		FolderDatabase:        folderDatabase,
 		IsRepo:                gitrepo.MayHold,
 	}
 	if r.PythonServices != nil {
@@ -227,6 +236,15 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		}
 	}
 	return obs, nil
+}
+
+// upcomingDatabases names the databases that a round over roots will open.
+func upcomingDatabases(roots []projectroot.RootRef) (records string, folder bool) {
+	var inventory workspace.Inventory
+	for _, root := range roots {
+		inventory.Roots = append(inventory.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
+	}
+	return recordrelations.QuotedOperand(inventory.AvailableNamespace(), recordrelations.RecordsName), len(roots) > 0
 }
 
 func (r *Resolver) allowedAgents(ctx context.Context, sess *api.Session) ([]string, error) {

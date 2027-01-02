@@ -18,11 +18,14 @@ type ReadScope struct {
 	txs    map[Handle]*sql.Tx
 }
 
-// WithReadScope attaches a fresh ReadScope to ctx. The caller must call Close
-// on the returned scope when the statement ends.
+// WithReadScope shares the enclosing read when a watch asks several statements
+// about one snapshot. Only the outer caller owns the scope. Close accepts nil.
 func WithReadScope(ctx context.Context) (context.Context, *ReadScope) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if readScopeFrom(ctx) != nil {
+		return ctx, nil
 	}
 	scope := &ReadScope{}
 	return context.WithValue(ctx, readScopeKeyType{}, scope), scope

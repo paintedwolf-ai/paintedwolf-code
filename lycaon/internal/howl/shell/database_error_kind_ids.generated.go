@@ -14,6 +14,9 @@ const (
 	// UnknownObject is SQL that does not compile. SQLite reports a missing name
 	// and most invalid SQL alike.
 	UnknownObject ErrorKind = "unknown_object"
+	// ValueCount is an INSERT whose row has more or fewer values than the columns
+	// it names.
+	ValueCount ErrorKind = "value_count"
 	// UnknownName is an operand that names no database in the caller's view.
 	UnknownName   ErrorKind = "unknown_name"
 	AttachRefused ErrorKind = "attach_refused"
@@ -44,8 +47,8 @@ const (
 	// RecordsFilterRequired is a record read without a value its relation
 	// requires.
 	RecordsFilterRequired ErrorKind = "records_filter_required"
-	// RecordsNotAvailable is a read of a withheld relation or a refused scope
-	// widening.
+	// RecordsNotAvailable is a read of a withheld relation or one without a
+	// reader, or a refused scope widening.
 	RecordsNotAvailable ErrorKind = "records_not_available"
 	RecordsCopyRefused  ErrorKind = "records_copy_refused"
 	// RecordsCoded is a refusal that a record reader raises with a code of its
@@ -59,6 +62,9 @@ const (
 	// RecordsHeld is a write that stopped while waiting for an earlier commit to
 	// settle.
 	RecordsHeld ErrorKind = "records_held"
+	// RecordsFailed is a record change that an unexpected error in the host
+	// stopped.
+	RecordsFailed ErrorKind = "records_failed"
 )
 
 var allErrorKindValues = []ErrorKind{
@@ -66,6 +72,7 @@ var allErrorKindValues = []ErrorKind{
 	Unsupported,
 	Syntax,
 	UnknownObject,
+	ValueCount,
 	UnknownName,
 	AttachRefused,
 	Recovery,
@@ -89,6 +96,7 @@ var allErrorKindValues = []ErrorKind{
 	DatabaseHostOwned,
 	PlanInvalid,
 	RecordsHeld,
+	RecordsFailed,
 }
 
 // AllErrorKindValues returns every ErrorKind in vocab order.
@@ -116,7 +124,7 @@ func ErrorKindRecoverySafeValues() []ErrorKind {
 // about the request or the caller, not about the state of the saved data.
 func (v ErrorKind) IsRequest() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Stale, Admission, UncommittedTransaction:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, ValueCount, UnknownName, AttachRefused, Stale, Admission, UncommittedTransaction:
 		return true
 	}
 	return false
@@ -124,7 +132,7 @@ func (v ErrorKind) IsRequest() bool {
 
 // ErrorKindRequestValues returns the request group in vocab order.
 func ErrorKindRequestValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Stale, Admission, UncommittedTransaction}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, ValueCount, UnknownName, AttachRefused, Stale, Admission, UncommittedTransaction}
 }
 
 // IsStateUnverified reports whether the value is in the state_unverified
@@ -148,7 +156,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, ValueCount, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld, RecordsFailed:
 		return true
 	}
 	return false
@@ -156,7 +164,7 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, ValueCount, AttachRefused, Admission, Execution, UncommittedTransaction, Busy, SourceChanged, Interrupted, BudgetExceeded, Filling, RecordsHeld, RecordsFailed}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host

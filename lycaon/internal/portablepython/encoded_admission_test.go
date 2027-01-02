@@ -28,7 +28,7 @@ func TestEncodedPathInStoredAdmission(t *testing.T) {
 	dir := t.TempDir()
 	store, err := NewFileReceiptStore(dir)
 	testutil.FailErr(t, "create durable store", err)
-	ledger, err := pythonevidence.NewProductionExecutionLedger(t.Context(), pythonevidence.ExecutionRecord{ExecutionID: "run", SessionID: "session", Actor: "implement", View: "workspace"}, runEvidenceScreen{echo, host}, store, time.Now)
+	ledger, err := pythonevidence.NewProductionExecutionLedger(t.Context(), pythonevidence.ExecutionRecord{ExecutionID: "run", SessionID: "session", Actor: "implement", View: "workspace"}, runEvidenceScreen{echoScreener{echo}, host}, store, time.Now)
 	testutil.FailErr(t, "create execution ledger", err)
 	target := pythonruntime.CanonicalTarget{Namespace: "http", RootID: "receiver.invalid", RelPath: "/landed/%73ynthetic-%70ath-marker"}
 	ledger.RecordAdmission(pythonadmission.AdmissionRecord{ExecutionID: "run", OperationID: "encoded", Family: pythonruntime.EffectHTTP, Target: target, AuthoritativeTarget: target}, "parent", nil)
