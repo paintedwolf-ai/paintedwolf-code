@@ -277,7 +277,7 @@ func (p *pathHost) LoadPath(ctx context.Context, tables []string, path string) (
 }
 func TestProvenPathDemandIsolation(t *testing.T) {
 	h := &pathHost{testHost: graphHost(t)}
-	h.facts["files"] = [][]any{{"a", "go", "1"}, {"A", "go", "2"}}
+	h.facts["files"] = [][]any{{"a", "go", "1", nil}, {"A", "go", "2", nil}}
 	h.facts["coverage"] = [][]any{{"a", "files", int64(1), int64(1), int64(0)}, {"A", "files", int64(1), int64(1), int64(0)}}
 	r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 	testutil.FailErr(t, "open reader", err)

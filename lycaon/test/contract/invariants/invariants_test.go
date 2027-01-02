@@ -5,12 +5,15 @@ import (
 	"os"
 	"testing"
 
+	"github.com/paintedwolf-ai/snib/snibtest"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
-	"github.com/paintedwolf-ai/snib/snibtest"
+	"github.com/lycaon/lycaon/test/contract/invariants/refusalwrites"
+	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 )
 
 var suiteEvidence *invariants.EvidenceRecorder
@@ -45,37 +48,65 @@ func TestMain(m *testing.M) {
 }
 
 // TestInvariants evaluates every rule of every family against the repository,
-// one after another to avoid a 450-way goroutine fanout under -race. The typed
-// program is most of this binary's memory and only this test reads it, so it
-// ends with the test instead of staying while the examples run.
+// one after another to avoid a 450-way goroutine fanout under -race. Non-Go
+// families run first in their own corpus so their cached trees are released
+// before the typed Go program loads; SSA families share one SSA program built
+// once and released immediately afterward; family-local indexes end with each
+// family.
 func TestInvariants(t *testing.T) {
+	runFamily := func(corpus *invariants.Corpus, family invariants.Family) {
+		invariants.WithFamilyScope(func() {
+			t.Run(family.Name, func(t *testing.T) {
+				if len(family.Invariants) == 0 {
+					t.Fatal("family has no rules")
+				}
+				seen := map[string]bool{}
+				for _, rule := range family.Invariants {
+					if seen[rule.Name] {
+						t.Errorf("rule %s is declared twice", rule.Name)
+						continue
+					}
+					seen[rule.Name] = true
+					t.Run(rule.Name, func(t *testing.T) {
+						res := invariants.Evaluate(corpus, snibtest.Rule(t, family, rule.Name))
+						suiteEvidence.RecordResult(family.Name, rule.Name, res)
+						if res.Failed() {
+							t.Error(res.String())
+						}
+					})
+				}
+			})
+		})
+	}
+
+	nonGoCorpus, err := invariants.Open()
+	contractcheck.FailErr(t, "open the repository for non-Go families", err)
+	for _, family := range nonGoFamilies {
+		runFamily(nonGoCorpus, family)
+	}
+	if stats := nonGoCorpus.Stats(); stats.GoParses > 0 || stats.TypeChecks > 0 {
+		t.Errorf("a non-Go family loaded the Go tree: %d parses, %d type-checks", stats.GoParses, stats.TypeChecks)
+	}
+	contractcheck.FailErr(t, "close the non-Go corpus", nonGoCorpus.Close())
+	nonGoCorpus = nil
+
 	corpus, err := invariants.Open()
 	contractcheck.FailErr(t, "open the repository", err)
 	t.Cleanup(func() { contractcheck.FailErr(t, "close the repository", corpus.Close()) })
-	runFamily := func(family invariants.Family) {
-		t.Run(family.Name, func(t *testing.T) {
-			if len(family.Invariants) == 0 {
-				t.Fatal("family has no rules")
-			}
-			seen := map[string]bool{}
-			for _, rule := range family.Invariants {
-				if seen[rule.Name] {
-					t.Errorf("rule %s is declared twice", rule.Name)
-					continue
-				}
-				seen[rule.Name] = true
-				t.Run(rule.Name, func(t *testing.T) {
-					res := invariants.Evaluate(corpus, snibtest.Rule(t, family, rule.Name))
-					suiteEvidence.RecordResult(family.Name, rule.Name, res)
-					if res.Failed() {
-						t.Error(res.String())
-					}
-				})
-			}
-		})
-	}
-	for _, family := range families {
-		runFamily(family)
+
+	invariants.WithSharedSSA(func(typed *invariants.Program) func(*invariants.TypedPackage) bool {
+		rw := refusalwrites.NeedsSSA(typed)
+		ss := specsync.NeedsSSA(typed)
+		return func(pkg *invariants.TypedPackage) bool {
+			return rw(pkg) || ss(pkg)
+		}
+	}, func() {
+		for _, family := range ssaFamilies {
+			runFamily(corpus, family)
+		}
+	})
+	for _, family := range goFamilies {
+		runFamily(corpus, family)
 	}
 	if stats := corpus.Stats(); stats.GoParses > 1 || stats.TypeChecks > 1 {
 		t.Errorf("the Go tree loaded more than once: %d parses, %d type-checks", stats.GoParses, stats.TypeChecks)

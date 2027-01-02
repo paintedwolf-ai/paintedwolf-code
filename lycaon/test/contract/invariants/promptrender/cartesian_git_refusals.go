@@ -35,6 +35,9 @@ type gitRefusal struct {
 	refused git.OperationError
 	// names are the facts that the text must show.
 	names []string
+	// userTerminal is true when the reason's fix describes a command for the
+	// user's own terminal outside the app rather than an agent call.
+	userTerminal bool
 }
 
 // gitRefusals crosses every reason of the vocabulary with the facts its words
@@ -58,9 +61,10 @@ func gitRefusals(ctx context.Context) ([]gitRefusal, error) {
 			out = append(out, realRefusals...)
 			continue
 		}
-		one := oarcopy.ReasonTable{Fact: table.Fact, Words: map[string]oarcopy.ReasonWords{string(reason): table.Words[string(reason)]}}
+		words := table.Words[string(reason)]
+		one := oarcopy.ReasonTable{Fact: table.Fact, Words: map[string]oarcopy.ReasonWords{string(reason): words}}
 		reads := one.References()
-		base := gitRefusal{refused: git.OperationError{Reason: reason}}
+		base := gitRefusal{refused: git.OperationError{Reason: reason}, userTerminal: words.UserTerminal}
 		if slices.Contains(reads, oar.KeyGitRef.Name) {
 			base.refused.Ref = "feature/login"
 			base.names = append(base.names, base.refused.Ref)
@@ -247,7 +251,13 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 			bodies[obs.Body] = distinctKey
 			delivered[i] = delivered[i] || operates
-			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+			checkObs := obs
+			if refusal.userTerminal {
+				// The fix describes a command for the user's own terminal outside
+				// the app, not a call for the agent; keep remedyMissing on Body.
+				checkObs.HostActions = ""
+			}
+			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, checkObs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}
 		return nil
 	})

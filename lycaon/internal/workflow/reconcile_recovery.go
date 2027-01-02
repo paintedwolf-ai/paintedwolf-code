@@ -107,7 +107,7 @@ func (m *Children) tryReloadAndReconcileChild(ctx context.Context, parent *api.W
 				seen[childID] = struct{}{}
 				seen[parent.ID] = struct{}{}
 			}
-			m.holdUnrecoverableRun(ctx, parent, initialErr)
+			m.HoldForRecovery(ctx, parent, initialErr)
 			return true
 		}
 		return false
@@ -132,7 +132,7 @@ func (m *Children) tryReloadAndReconcileChild(ctx context.Context, parent *api.W
 					seen[retryFailID] = struct{}{}
 					seen[parent.ID] = struct{}{}
 				}
-				m.holdUnrecoverableRun(ctx, parent, retryErr)
+				m.HoldForRecovery(ctx, parent, retryErr)
 				return true
 			}
 			return false
@@ -145,7 +145,7 @@ func (m *Children) tryReloadAndReconcileChild(ctx context.Context, parent *api.W
 		seen[childID] = struct{}{}
 		seen[target.ID] = struct{}{}
 	}
-	m.holdUnrecoverableRun(ctx, target, retryErr)
+	m.HoldForRecovery(ctx, target, retryErr)
 	return true
 }
 
@@ -220,7 +220,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 			}
 			failID := failingRunID(runs[i].ID, err)
 			if failID == runs[i].ID {
-				m.holdUnrecoverableRun(ctx, &runs[i], err)
+				m.HoldForRecovery(ctx, &runs[i], err)
 				continue
 			}
 			if isPermanentRunReadError(err) {
@@ -236,7 +236,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				}
 				seen[failID] = struct{}{}
 				seen[target.ID] = struct{}{}
-				m.holdUnrecoverableRun(ctx, target, err)
+				m.HoldForRecovery(ctx, target, err)
 				continue
 			}
 			settled := false
@@ -297,13 +297,10 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 	return unread
 }
 
-// HoldForRecovery places a recoverable pause hold on run when a required
-// post-commit step (such as topology launch) fails, returning the updated run.
+// HoldForRecovery places a recoverable pause hold on run when recovery or a
+// required post-commit step (such as topology launch) fails, returning the
+// updated run.
 func (m *Children) HoldForRecovery(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
-	return m.holdUnrecoverableRun(ctx, run, cause)
-}
-
-func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
 	if m == nil || run == nil || cause == nil {
 		return nil
 	}

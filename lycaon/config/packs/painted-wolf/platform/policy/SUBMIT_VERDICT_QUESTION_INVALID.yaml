@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_QUESTION_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.offenders_sample, paintedwolf.open_verdict, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.verdict_kept_open]
+requires_facts: [paintedwolf.offenders_sample, paintedwolf.open_verdict, paintedwolf.reason_cause, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_QUESTION_INVALID"
 effect: block
 x-paintedwolf-category: recoverable

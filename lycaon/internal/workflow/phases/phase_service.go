@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -34,7 +35,7 @@ type AdvanceOptions struct {
 }
 
 type PhaseSettlement interface {
-	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
+	ReconcileRunWithEntry(context.Context, string) (*api.WorkflowRun, int64, error)
 	ReconcileInitial(context.Context, string, func()) (*api.WorkflowRun, int64, error)
 	WakePhase(context.Context, *api.WorkflowRun, int64) error
 }

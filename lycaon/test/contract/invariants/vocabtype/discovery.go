@@ -67,7 +67,7 @@ func (reg *Registry) Lookup(t types.Type) (*VocabType, bool) {
 // Discover resolves every generated closed string-enum vocabulary type in the
 // typed program once per corpus and caches the result across rules.
 func Discover(r *invariants.Run) *Registry {
-	reg := invariants.Part(r.Corpus, "vocab-type registry", func() (*Registry, error) {
+	reg := invariants.FamilyPart(r.Corpus, "vocab-type registry", func() (*Registry, error) {
 		return buildRegistry(r.Types()), nil
 	})
 	r.Expect(len(reg.Types), "discovered generated vocabulary types")

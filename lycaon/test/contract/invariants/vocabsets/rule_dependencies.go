@@ -5,13 +5,14 @@ import (
 	"path"
 	"slices"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
-	"gopkg.in/yaml.v3"
 )
 
 // Policy dependencies are a projection only when the production compiler
@@ -24,7 +25,7 @@ type policyDependencies struct {
 }
 
 func dependencyReads(r *invariants.Run) policyDependencies {
-	return invariants.Part(r.Corpus, "vocab-sets compiled policy dependencies", func() (policyDependencies, error) {
+	return invariants.FamilyPart(r.Corpus, "vocab-sets compiled policy dependencies", func() (policyDependencies, error) {
 		result := policyDependencies{proved: map[string]bool{}}
 		profile, err := oar.ParseEngineDeclarationShape(r.Bytes("lycaon/config/" + string(config.OARProfile)))
 		if err != nil {

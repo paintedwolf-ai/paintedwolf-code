@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,6 +42,10 @@ func newService(t *testing.T) *service {
 // newProber returns a prober whose every change arrives on the channel.
 func newProber(t *testing.T, config Config) (*Prober, <-chan struct{}) {
 	t.Helper()
+	confine.SetEgressResolver(func(context.Context, confine.EgressCommand, egressproxy.Endpoint, *confine.EgressDetectionCitation) bool {
+		return true
+	})
+	t.Cleanup(func() { confine.SetEgressResolver(nil) })
 	changes := make(chan struct{}, 64)
 	if config.Screen == nil {
 		config.Screen = func(_ context.Context, text string) (string, error) { return text, nil }

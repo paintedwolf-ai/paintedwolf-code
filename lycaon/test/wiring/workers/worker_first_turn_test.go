@@ -111,6 +111,8 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 			if writes, _ := prompts.AgentMutationCapable(agent); writes {
 				mode = "write"
 			}
+			canOpen, known := prompts.AgentCanOpenFiles(agent)
+			passesFiles := !known || canOpen
 			encoded := func(value any) string {
 				raw, err := json.Marshal(value)
 				testutil.FailErr(t, "encode", err)
@@ -120,15 +122,28 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 			const most = 12 // entries of one list
 			files := slices.Collect(slices.Chunk(slices.Concat(handed, named), most))
 			scopes := slices.Collect(slices.Chunk(slices.Concat(named, produced), most))
+			count := len(scopes)
+			if passesFiles {
+				count = max(len(files), len(scopes))
+			}
 			var rows, names []string
-			for i := range max(len(files), len(scopes)) {
+			for i := range count {
 				name := fmt.Sprintf("%s-%d", agent, i)
 				names = append(names, name)
-				rows = append(rows, fmt.Sprintf("('%s', '%s', '%s', '%s', '%s')", name, agent, brief,
-					encoded(map[string]any{"mode": mode, "paths": scopes[i%len(scopes)]}), encoded(files[i%len(files)])))
+				if passesFiles {
+					rows = append(rows, fmt.Sprintf("('%s', '%s', '%s', '%s', '%s')", name, agent, brief,
+						encoded(map[string]any{"mode": mode, "paths": scopes[i%len(scopes)]}), encoded(files[i%len(files)])))
+				} else {
+					rows = append(rows, fmt.Sprintf("('%s', '%s', '%s', '%s')", name, agent, brief,
+						encoded(map[string]any{"mode": mode, "paths": scopes[i%len(scopes)]})))
+				}
+			}
+			columns := "name, agent_type, brief, scope"
+			if passesFiles {
+				columns += ", files"
 			}
 			result := f.coordinatorCalls(commandCall(uuid.NewString(), "sqlite3 \"$db/records.db\" <<'SQL'\n"+
-				"INSERT INTO workers(name, agent_type, brief, scope, files) VALUES "+strings.Join(rows, ", ")+";\nSQL"))
+				"INSERT INTO workers("+columns+") VALUES "+strings.Join(rows, ", ")+";\nSQL"))
 			jobs := make([]string, len(names))
 			for i, name := range names {
 				testutil.FailErr(t, "the start was refused: "+result, h.DB.QueryRowContext(f.ctx,
@@ -155,9 +170,11 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 					t.Errorf("no request of %s reached the model: %+v", names[i], task.Failure)
 				}
 			}
-			for _, rule := range []string{"Rule of the nested folder", "Rule named by a full path", "Rule of the second folder", "Rule named by a variable"} {
-				if !strings.Contains(text.String(), rule) {
-					t.Errorf("the requests lack %q", rule)
+			if passesFiles {
+				for _, rule := range []string{"Rule of the nested folder", "Rule named by a full path", "Rule of the second folder", "Rule named by a variable"} {
+					if !strings.Contains(text.String(), rule) {
+						t.Errorf("the requests lack %q", rule)
+					}
 				}
 			}
 		})

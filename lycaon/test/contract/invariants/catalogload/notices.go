@@ -35,7 +35,7 @@ func PreflightProbeCodes() []string {
 }
 
 func notices(r *invariants.Run) *usernotice.Config {
-	return invariants.Part(r.Corpus, "user notices", func() (*usernotice.Config, error) {
+	return invariants.FamilyPart(r.Corpus, "user notices", func() (*usernotice.Config, error) {
 		return usernotice.LoadNoticeDir(r.Path(noticesDir))
 	})
 }
@@ -43,7 +43,7 @@ func notices(r *invariants.Run) *usernotice.Config {
 // NoticeSite returns the declared unit, or the absent file when a producer
 // has no matching notice. Both YAML extensions are supported by the loader.
 func NoticeSite(r *invariants.Run, code string) snib.InputSite {
-	files := invariants.Part(r.Corpus, "notice paths", func() (map[string]string, error) {
+	files := invariants.FamilyPart(r.Corpus, "notice paths", func() (map[string]string, error) {
 		paths := map[string]string{}
 		for _, f := range r.Tree(noticesDir, ".yaml", ".yml") {
 			if !strings.Contains(f.Rel, "/") {

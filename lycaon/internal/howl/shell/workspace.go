@@ -200,6 +200,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		Reach:           main.Reach,
 		WritableRecords: writableRecords,
 		RecordsSchemas:  recordsSchemas,
+		SavedOverrides:  map[admit.Object]bool{},
 	}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err

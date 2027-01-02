@@ -39,7 +39,9 @@ type programWindow struct {
 	window commandWindow
 
 	mu                  sync.Mutex
+	settled             bool
 	missed              bool
+	lateMissed          bool
 	launched            bool
 	gitRoots            []gitrepo.AttachedRoot
 	launchedOutside     []string
@@ -148,6 +150,9 @@ func (w *programWindow) unobserved(ctx context.Context) (func(), error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.missed = true
+	if w.settled {
+		w.lateMissed = true
+	}
 	return func() {}, nil
 }
 
@@ -176,6 +181,7 @@ func (w *programWindow) settle(ctx context.Context) {
 	}
 	<-w.ready
 	w.mu.Lock()
+	w.settled = true
 	missed := w.missed
 	outside := append([]string(nil), w.launchedOutside...)
 	w.mu.Unlock()
@@ -225,4 +231,19 @@ func (w *programWindow) fact() *hostcmd.SourceWindow {
 	}
 	w.window.open.NoteMissedLaunch()
 	return w.window.fact()
+}
+
+// lateFact returns the window observation fact when an external process
+// launched in a detached job after evaluation settled the window.
+func (w *programWindow) lateFact() *hostcmd.SourceWindow {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	late := w.lateMissed
+	w.mu.Unlock()
+	if !late {
+		return nil
+	}
+	return w.fact()
 }

@@ -24,6 +24,9 @@ type Runtime struct {
 	Records      *workerrecords.Store
 	Queue        worker.WorkerQueue
 	Tasks        worker.WorkerTasks
+	Decisions    interface {
+		Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
+	}
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch

@@ -16,8 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const (
@@ -53,7 +54,7 @@ type thirdPartyCopy struct {
 func (c thirdPartyCopy) dir() string { return thirdPartyDir + "/" + c.ID }
 
 func thirdPartyCopies(r *invariants.Run) []thirdPartyCopy {
-	return invariants.Part(r.Corpus, thirdPartyLedger, func() ([]thirdPartyCopy, error) {
+	return invariants.FamilyPart(r.Corpus, thirdPartyLedger, func() ([]thirdPartyCopy, error) {
 		var ledger struct {
 			Vendors []thirdPartyCopy `yaml:"vendors"`
 		}

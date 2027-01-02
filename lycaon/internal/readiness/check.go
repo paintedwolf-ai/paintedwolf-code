@@ -103,9 +103,6 @@ func HTTP(ctx context.Context, access Access, method, address string) Result {
 			return address.IsLoopback() && access.Loopback(port)
 		},
 		BeforeHop: func(ctx context.Context, hop *url.URL) error {
-			if egress.SyntacticLoopback(hop.Hostname()) {
-				return nil
-			}
 			return egressgate.AwaitHTTPRequest(ctx, hop, method)
 		},
 	})
