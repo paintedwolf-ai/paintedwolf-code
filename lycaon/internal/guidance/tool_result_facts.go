@@ -74,6 +74,9 @@ type ToolResultFacts struct {
 	// RowSecrets are the columns of rows that this call wrote in which the host
 	// replaced a secret value.
 	RowSecrets rowsecrets.Found
+	// ResultWorkers are the workers whose results these rows were about, where
+	// one has stopped with work left or could not be read.
+	ResultWorkers []api.ResultWorkerState
 }
 
 // WithRowSecrets adds the columns in which the host replaced a secret value.
@@ -408,6 +411,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
 	next = next.WithRowSecrets(other.RowSecrets)
 	next = next.WithRowWrites(other.RowWrites...)
+	next = next.WithResultWorkers(other.ResultWorkers...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

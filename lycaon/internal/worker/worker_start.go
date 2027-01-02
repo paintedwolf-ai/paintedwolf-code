@@ -67,6 +67,8 @@ type PreparedStart struct {
 	New     workerrecords.WorkerSpec
 	// Subject is the sealed result a reviewer reads.
 	Subject *workerrecords.ReviewSubject
+	// Reviewed is the state of the worker whose result that is.
+	Reviewed api.ResultWorkerState
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
 	// Handover lists what the worker gets copies of from the coordinator's scratch.
@@ -120,6 +122,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
+	var reviewed api.ResultWorkerState
+	if subject != nil {
+		reviewed = resultWorkerState(ctx, s.deps.Reviews, sessionCoordinator(tctx.Identity.SessionID), subject.ResultID)
+	}
 	if after, err = resolveTaskPrerequisites(ctx, s.deps, tctx, after); err != nil {
 		return PreparedStart{}, err
 	}
@@ -150,8 +156,8 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			ExecutionTarget: DefaultExecutionTarget(s.deps.Workers),
 			SourceCall:      api.WorkerSourceCall{ID: call, ArgsDigest: req.digest},
 		},
-		Subject: subject,
-		opID:    "workers:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call + ":" + req.row,
+		Subject: subject, Reviewed: reviewed,
+		opID: "workers:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call + ":" + req.row,
 	}
 	if err := s.completeTask(ctx, tctx, &identity, home, &p); err != nil {
 		return PreparedStart{}, err

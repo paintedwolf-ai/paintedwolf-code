@@ -193,7 +193,7 @@ func workerRowText(r recordrelations.WriteRequest, column string) (string, error
 	return text, nil
 }
 
-// startArgs turns a row into the arguments of the task tool. A column left out
+// startArgs turns a row into the arguments of a start. A column left out
 // or NULL is an argument left out.
 func startArgs(r recordrelations.WriteRequest) (map[string]any, error) {
 	row := r.Values
@@ -445,7 +445,7 @@ func (w *WorkerRows) start(ctx context.Context, tx *sql.Tx, r recordrelations.Wr
 	if err != nil {
 		return recordcommits.RowResult{}, fmt.Errorf("encode worker start outcome: %w", err)
 	}
-	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts}, nil
+	return recordcommits.RowResult{RowID: out.WorkerID, Changed: true, Outcome: out.Outcome, Round: out.Round, JobID: out.JobID, Facts: facts, ResultWorker: start.Reviewed}, nil
 }
 
 // update carries out the one operation that the statement was authorized for.
