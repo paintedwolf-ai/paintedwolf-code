@@ -32,6 +32,8 @@ const (
 // runs. It never stops the tools: only a storage failure on a note it means to
 // publish ends the batch, because claiming publication would be false. starting holds
 // the calls about to run: none in a batch that cannot start, where no wait goes ahead.
+// The returned function is due after the calls: whether a wait among them was
+// refused decides if the model still has to be told that the text cites nothing.
 func (l *toolBatch) publishMidTurnText(
 	ctx context.Context,
 	sess *api.Session,
@@ -41,10 +43,10 @@ func (l *toolBatch) publishMidTurnText(
 	starting []api.ToolCall,
 	lastToolTS *time.Time,
 	st *promptLoopTurnState,
-) ([]api.Message, error) {
+) ([]api.Message, func(after []api.Message), error) {
 	carrierID = strings.TrimSpace(carrierID)
 	if sess == nil || sess.IsWorkerChild() || carrierID == "" || !surface.PublishesMidTurnText(surfaceID) {
-		return history, nil
+		return history, nil, nil
 	}
 	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID, st != nil && st.carrierRepairs)
 	if audit.Outcome == guidance.MidTurnPublish {
@@ -56,15 +58,17 @@ func (l *toolBatch) publishMidTurnText(
 		}
 		var err error
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {
-			return history, err
+			return history, nil, err
 		}
 	}
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
 	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return guard.MayParkOnHostCondition(ctx, call.Name, call.Args) })
-	if hasWait && guard.DeriveWaitVisibility(ctx, history).NeedsFallback() {
-		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
+	visibility := guard.DeriveWaitVisibility(ctx, history)
+	if hasWait && visibility.NeedsFallback() {
+		settled, err := l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
+		return settled, nil, err
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
 		if audit.Code == policycode.MidTurnNoteHandleUnground.String() {
@@ -76,9 +80,24 @@ func (l *toolBatch) publishMidTurnText(
 			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
 		}
 		audit.UncitedTold = guidance.UncitedTextTold(history)
+		if hasWait && audit.Code == policycode.MidTurnNoteUngrounded.String() && !visibility.CitationAttempted {
+			return history, func(after []api.Message) {
+				if !waitRefusedOver(after, starting) {
+					l.notifyMidTurnWithheld(context.WithoutCancel(ctx), sess, sessionID, surfaceID, audit)
+				}
+			}, nil
+		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
-	return history, nil
+	return history, nil, nil
+}
+
+// waitRefusedOver reports that the result of one of calls refused a wait over the
+// text beside it, and so told the model about that text.
+func waitRefusedOver(history []api.Message, calls []api.ToolCall) bool {
+	return slices.ContainsFunc(history, func(msg api.Message) bool {
+		return guard.RefusedForVisibility(msg) && slices.ContainsFunc(calls, func(call api.ToolCall) bool { return call.ID == msg.ToolResult.ToolCallID })
+	})
 }
 
 func modelSourceContext(st *promptLoopTurnState) *api.SourceContext {

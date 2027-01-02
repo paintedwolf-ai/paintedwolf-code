@@ -1,6 +1,6 @@
 # Policy rule contract
 
-Maintained sources of truth: the Open Agent Rules specification and schema referenced by `docs/open-agent-rules.md`, plus the host engine declaration and anchor catalogue documented there. `docs/extend.md` defines extension pack placement and validation.
+The form is the Open Agent Rules format; `pw rules test` checks a document against its schema and against the anchors and facts of this host.
 
 ## Stable authoring shape
 

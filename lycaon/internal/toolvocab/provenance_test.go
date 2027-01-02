@@ -15,8 +15,8 @@ import (
 // profile that does not.
 func readOnlyProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "restore_version": true}},
-		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"command": true, "restore_version": true}},
+		{ID: "acme_narrow", Tools: map[string]bool{"command": true}},
 	}
 }
 
@@ -25,7 +25,7 @@ func readRuleNamingGrep(t *testing.T) *oar.RuleSet {
 	return oar.NewRuleSet([]*oar.Rule{{
 		ID:        "READ_TOO_BIG",
 		Anchor:    oar.AnchorToolHandler,
-		Selector:  oar.Selector{"tools": {"recall"}},
+		Selector:  oar.Selector{"tools": {"command"}},
 		Copy:      oar.Copy{Fix: "Use `restore_version` to find the region first."},
 		NextSteps: &oar.NextSteps{Mentions: []string{"restore_version"}},
 	}})

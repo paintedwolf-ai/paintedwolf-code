@@ -27,8 +27,12 @@ func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpi
 	}
 	tool = strings.TrimSpace(strings.ToLower(tool))
 	reason := EmitReasonOpaqueOverflow
+	var missing []string
 	if IsStructuredToolJSON(content) {
-		reason = EmitReasonUnpaginatedSurvey
+		reason = EmitReasonStructuredSpillCap
+		if missing = unpaginatedMissingArgs(tool, args); len(missing) > 0 {
+			reason = EmitReasonUnpaginatedSurvey
+		}
 	}
 	data = map[string]any{
 		"bytes":              n,
@@ -38,10 +42,8 @@ func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpi
 		"opaque_overflow":    reason == EmitReasonOpaqueOverflow,
 		"tool":               tool,
 	}
-	if reason == EmitReasonUnpaginatedSurvey {
-		if missing := unpaginatedMissingArgs(tool, args); len(missing) > 0 {
-			data["missing_args"] = strings.Join(missing, ", ")
-		}
+	if len(missing) > 0 {
+		data["missing_args"] = strings.Join(missing, ", ")
 	}
 	return policycode.ToolResultTooLarge, data
 }
