@@ -16,7 +16,12 @@ func TestOfferedStatementsAreHeldToTheirReader(t *testing.T) {
 	testutil.FailErr(t, "plan service", err)
 	reader := func(services ...string) prompts.Reader {
 		r, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:        []sandbox.ToolProfile{{ID: "lead", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()}},
+			Profiles: []sandbox.ToolProfile{{
+				ID:                    "lead",
+				Tools:                 map[string]bool{"command": true},
+				CommandEffects:        toolcontract.AllCommandEffects(),
+				RecordWriteOperations: []string{"plan.insert", "plan.update"},
+			}},
 			RootCount:       1,
 			RecordsDatabase: `"$db/records.db"`,
 			RecordServices:  services,

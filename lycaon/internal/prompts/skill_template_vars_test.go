@@ -27,6 +27,9 @@ func skillTestReader(t *testing.T, host HostFacts, turn TurnProjection) Reader {
 		turn.Declared = true
 	}
 	host.WebSearch = true
+	if host.RecordsDatabase == "" {
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	}
 	for _, relation := range recordrelations.All() {
 		if relation.Write == nil {
 			continue
