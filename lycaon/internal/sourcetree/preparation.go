@@ -239,12 +239,16 @@ func (v *View) Prepare() <-chan struct{} {
 	}
 	ctx, cancel := context.WithCancel(v.ctx)
 	v.prepareCancel = cancel
+	cover := v.prepareCoverage
+	if cover == nil {
+		cover = v.completeCoverage
+	}
 	v.workers.Add(1)
 	go func() {
 		defer v.workers.Done()
 		defer close(done)
 		defer cancel()
-		err := v.completeCoverage(ctx)
+		err := cover(ctx)
 		v.mu.Lock()
 		current := v.prepareDone == done
 		if current {
