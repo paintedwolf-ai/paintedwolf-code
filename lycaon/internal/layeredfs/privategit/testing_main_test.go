@@ -239,6 +239,8 @@ func workerFile(t *testing.T, mgr *Manager, viewID, name string) string {
 func runWorkerGit(t *testing.T, mgr *Manager, viewID, repoRel string, args ...string) string {
 	t.Helper()
 	ctx := t.Context()
+	_, err := mgr.InitRepo(ctx, viewID, repoRel)
+	testutil.FailErr(t, "InitRepo", err)
 	privGitDir, err := readyPrivateGitDir(ctx, mgr, viewID, repoRel)
 	testutil.FailErr(t, "readyPrivateGitDir", err)
 	view, err := getManagedView(mgr, viewID)

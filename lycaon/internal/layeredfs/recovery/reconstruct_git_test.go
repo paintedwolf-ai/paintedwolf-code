@@ -202,7 +202,9 @@ func commitOnBranch(t *testing.T, mgr *privategit.Manager, view *adapter.Prepare
 	}
 	_, err := mgr.InitRepo(ctx, viewID, ".")
 	testutil.FailErr(t, "InitRepo "+viewID, err)
-	privGitDir := filepath.Join(mgr.RepositoriesDir(viewID), "root", ".git")
+	outcome, err := mgr.InterceptGitAccess(view.ViewID, layeredfs.QualifiedPath{RootID: rootID, Rel: ".git"}, false)
+	testutil.FailErr(t, "InterceptGitAccess "+viewID, err)
+	privGitDir := outcome.HostPath
 	raw, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: rootID, Rel: file})
 	testutil.FailErr(t, "read "+file, err)
 	writeFile(t, filepath.Join(workDir, filepath.FromSlash(file)), string(raw))
@@ -270,7 +272,10 @@ func TestApplyCheckpointToViewReportsGitHeadRestoreFailure(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "prepare mounted view", err)
-	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+	defer func() {
+		_ = fx.gitMgr.ReleaseView(view.ViewID)
+		_, _ = fx.mountedAdp.Release(context.Background(), view.ViewID)
+	}()
 
 	// An invalid symbolic HeadRef causes git symbolic-ref HEAD to fail.
 	manifest := checkpoint.Manifest{
@@ -752,7 +757,10 @@ func TestApplyCheckpointToViewReplacesTrunkSymlinksWithoutMutatingTargets(t *tes
 		},
 	})
 	testutil.FailErr(t, "prepare mounted view", err)
-	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) }()
+	defer func() {
+		_ = fx.gitMgr.ReleaseView(view.ViewID)
+		_, _ = fx.mountedAdp.Release(context.Background(), view.ViewID)
+	}()
 
 	manifest := checkpoint.Manifest{
 		WorkerID: "worker-replace-trunk-links",

@@ -300,7 +300,7 @@ func TestGitExecutorRestoreRefsAtomicBatch(t *testing.T) {
 	// 1. Atomic failure: an invalid OID in the batch must leave none of the new refs created.
 	badRefs := map[string]string{
 		"refs/heads/batch-ok":  h.head,
-		"refs/heads/batch-bad": strings.Repeat("0", 40),
+		"refs/heads/batch-bad": strings.Repeat("f", 40),
 	}
 	if err := exec.RestoreRefs(t.Context(), ".", "refs/heads/batch-ok", h.head, badRefs); err == nil {
 		t.Fatalf("expected RestoreRefs to fail on invalid OID")
