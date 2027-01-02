@@ -178,10 +178,14 @@ func TestUnrecoverableRepositoryRemovalAsksOnce(t *testing.T) {
 			seedRepository(t, dir)
 			away := filepath.Join(c.scratch, "away")
 			// Grant the outside folder once so the removal itself is what asks.
+			ready := filepath.Join(outside, "ready")
 			c.run(t, "grant", "command", map[string]any{
-				"command":            `mkdir -p '` + filepath.Join(outside, "ready") + `'`,
-				"capability_request": map[string]any{"write_root": []string{outside}},
+				"command":            `mkdir -p '` + ready + `'`,
+				"capability_request": map[string]any{"write_root": outside},
 			})
+			if !present(ready) {
+				t.Fatalf("outside folder %s was not granted", outside)
+			}
 			tool, args := removalWays[way](dir, away)
 			cards := c.run(t, "remove", tool, args)
 			if present(dir) {
