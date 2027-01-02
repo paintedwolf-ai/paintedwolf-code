@@ -52,10 +52,13 @@ func (tc ToolContext) CheckPolicyTargets(ctx context.Context, targets []agentpol
 			if !policyPathWithinRoot(root.Path, target.Path) {
 				return fmt.Errorf("policy root %q: %w", target.RootID, projectroot.ErrPathEscape)
 			}
+			if root.External {
+				continue
+			}
 		} else {
 			var rootPath string
 			for _, root := range tc.Source.Roots {
-				if policyPathWithinRoot(root.Path, target.Path) && len(root.Path) > len(rootPath) {
+				if !root.External && policyPathWithinRoot(root.Path, target.Path) && len(root.Path) > len(rootPath) {
 					target.RootID, rootPath = root.ID, root.Path
 				}
 			}
