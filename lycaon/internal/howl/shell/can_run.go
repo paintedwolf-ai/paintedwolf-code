@@ -25,37 +25,20 @@ type TurnWrites struct {
 	Serves func(service string) bool
 }
 
-// canRunAnswers holds CanRun's answers by everything they depend on. Their
+type checkCanRunResult struct {
+	err error
+}
+
+// canRunAnswers holds CheckCanRun's answers by everything they depend on. Their
 // keys are digests, because the words can be an agent's whole script.
-var canRunAnswers = scopedstore.New[bool](4096)
+var canRunAnswers = scopedstore.New[checkCanRunResult](4096)
 
 // CanRun reports whether sqlite3 words prepare on an empty copy of the schema
 // their database serves, under reach and writes. It opens no session database
 // and calls no reader. A statement over tables an agent saved does not prepare
 // here.
 func CanRun(ctx context.Context, words []string, reach recordrelations.Reach, writes TurnWrites) bool {
-	if len(words) == 0 {
-		return false
-	}
-	opts, err := Parse(words[1:])
-	if err != nil {
-		return false
-	}
-	main := path.Base(strings.Trim(opts.Operand, `"`))
-	reach = reach.ForPreparing()
-	var writable map[string]recordrelations.Relation
-	if main == recordrelations.RecordsName && !opts.ReadOnly {
-		writable = writableRecords(reach, writes)
-	}
-	key := canRunKey(words[1:], reach, writes.Mode, writable)
-	if answer, known := canRunAnswers.Load(key); known {
-		return answer
-	}
-	answer := checkCanRunParsed(ctx, main, opts.Statements, reach, writes, writable) == nil
-	if ctx.Err() == nil {
-		canRunAnswers.Store(key, answer)
-	}
-	return answer
+	return CheckCanRun(ctx, words, reach, writes) == nil
 }
 
 // CheckCanRun runs the same preparation and admission check as CanRun and
@@ -74,7 +57,15 @@ func CheckCanRun(ctx context.Context, words []string, reach recordrelations.Reac
 	if main == recordrelations.RecordsName && !opts.ReadOnly {
 		writable = writableRecords(reach, writes)
 	}
-	return checkCanRunParsed(ctx, main, opts.Statements, reach, writes, writable)
+	key := canRunKey(words[1:], reach, writes.Mode, writable)
+	if cached, known := canRunAnswers.Load(key); known {
+		return cached.err
+	}
+	err = checkCanRunParsed(ctx, main, opts.Statements, reach, writes, writable)
+	if ctx.Err() == nil {
+		canRunAnswers.Store(key, checkCanRunResult{err: err})
+	}
+	return err
 }
 
 func checkCanRunParsed(ctx context.Context, main string, statements []string, reach recordrelations.Reach, writes TurnWrites, writable map[string]recordrelations.Relation) error {
