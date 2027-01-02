@@ -82,6 +82,14 @@ func TestWorkerFinishedNoticeCountsOnlyActiveSiblingRounds(t *testing.T) {
 				ModuleRoot: testpath.ModuleRoot(),
 			}))
 			mgr.SetWorkerQueue(qReads, q, q.Branches)
+			mgr.SetWorkerResultNotices(func(_ context.Context, jobID string) (*anchor.FinishedWorker, int, error) {
+				return &anchor.FinishedWorker{
+					Worker:       "implementer-" + jobID,
+					ResultHandle: "res-" + jobID,
+					LegStatus:    string(api.CompletionLegStatusComplete),
+					Disposition:  "none",
+				}, 1, nil
+			})
 
 			enqueue := func(brief string) string {
 				t.Helper()
@@ -152,6 +160,7 @@ func TestWorkerFinishedNoticeCountsOnlyActiveSiblingRounds(t *testing.T) {
 				}
 				complete("finished-delivered-sibling", sibClaim)
 				testutil.FailErr(t, "mark sibling delivered", q.MarkOutcomeDelivered(ctx, sibID))
+				testutil.FailErr(t, "deliver sibling notice", mgr.Coordinator.Guidance.DeliverPending(ctx, parent.ID, nil))
 			}
 
 			complete("finishing", finishingClaim)
@@ -161,25 +170,37 @@ func TestWorkerFinishedNoticeCountsOnlyActiveSiblingRounds(t *testing.T) {
 			msgs, err := sessionStore.Transcript.GetMessages(ctx, parent.ID)
 			testutil.FailErr(t, "get transcript", err)
 
-			var notice *api.Message
+			var notices []api.Message
+			var finishingNotice *api.Message
 			for i := range msgs {
-				if msgs[i].HostSignalID == anchor.WorkerTaskFinished.String() && msgs[i].WorkerID == finishingID {
-					notice = &msgs[i]
-					break
+				if msgs[i].HostSignalID != anchor.WorkerTaskFinished.String() {
+					continue
+				}
+				notices = append(notices, msgs[i])
+				if msgs[i].WorkerID == finishingID {
+					finishingNotice = &msgs[i]
 				}
 			}
-			if notice == nil {
+			if finishingNotice == nil {
 				t.Fatalf("missing %s notice for job %s; transcript=%+v", anchor.WorkerTaskFinished, finishingID, msgs)
 			}
 
 			if tc.wantActiveText == "" {
-				if strings.Contains(notice.Content, "still active") {
-					t.Fatalf("notice falsely claimed an active worker round:\n%s", notice.Content)
+				if tc.sibling == siblingFinishedPendingDelivery {
+					for _, m := range notices {
+						if strings.Contains(m.Content, "still active") {
+							t.Fatalf("notice for job %s falsely claimed an active worker round:\n%s", m.WorkerID, m.Content)
+						}
+					}
+					return
+				}
+				if strings.Contains(finishingNotice.Content, "still active") {
+					t.Fatalf("notice falsely claimed an active worker round:\n%s", finishingNotice.Content)
 				}
 				return
 			}
-			if !strings.Contains(notice.Content, tc.wantActiveText) {
-				t.Fatalf("notice missing %q:\n%s", tc.wantActiveText, notice.Content)
+			if !strings.Contains(finishingNotice.Content, tc.wantActiveText) {
+				t.Fatalf("notice missing %q:\n%s", tc.wantActiveText, finishingNotice.Content)
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -212,7 +213,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 		if len(readable) == 0 {
 			return false, unread, nil
 		}
-		live, ok, err := m.renderContext(ctx, sessionID)
+		live, parent, ok, err := m.renderContext(ctx, sessionID)
 		if err != nil {
 			return false, nil, fmt.Errorf("build owed result render context: %w", err)
 		}
@@ -221,7 +222,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 		}
 		// A closed row is no longer listed, so each pass has fewer rows left than
 		// the one before.
-		told, more, err := m.appendOwed(ctx, sessionID, owedEntries(readable), live)
+		told, more, err := m.appendOwed(ctx, sessionID, owedEntries(readable), live, parent)
 		if !errors.Is(err, errRowsChanged) {
 			return told, errors.Join(unread, more), err
 		}
@@ -230,7 +231,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 
 // appendOwed records the messages of the entries. A result that could not be
 // read stays owed and is returned as unread.
-func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) (told bool, unread, err error) {
+func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext, parent workeroutcomes.ParentReading) (told bool, unread, err error) {
 	limit := 0
 	if m.messageLimit != nil {
 		if limit, err = m.messageLimit(ctx, sessionID); err != nil {
@@ -267,6 +268,9 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		}
 		view := live
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
+		if jobID := finishingWorkerJobID(entry, notice); jobID != "" {
+			view.WorkersInFlight = parent.ActiveRoundsExcluding(jobID)
+		}
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
 		msg, shows, err := m.owedMessage(ctx, sessionID, notice, view, limit)
@@ -339,6 +343,16 @@ func (m *Service) owedMessage(ctx context.Context, sessionID string, notice Owed
 		}
 	}
 	return msg, shows, nil
+}
+
+func finishingWorkerJobID(entry OwedEntry, notice OwedNotice) string {
+	if id := strings.TrimSpace(notice.WorkerJob); id != "" {
+		return id
+	}
+	if entry.Kind == owedresults.KindWorkerResult || entry.Kind == owedresults.KindWorkerQuestion {
+		return strings.TrimSpace(entry.SourceID)
+	}
+	return ""
 }
 
 func withoutSources(rows []OwedRow, sources map[owedresults.Kind][]string) []OwedRow {

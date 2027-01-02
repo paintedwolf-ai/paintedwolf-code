@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
@@ -33,7 +32,7 @@ type Transcript interface {
 	AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error
 }
 type CycleState interface {
-	ForSession(context.Context, *api.Session) surface.ImplementSessionState
+	ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading
 }
 type RoundNotices interface {
 	RoundRunning(context.Context, string) (bool, error)

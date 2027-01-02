@@ -9,9 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,8 +41,8 @@ func (s stubTranscriptStore) GetMessages(context.Context, string) ([]api.Message
 
 type stubCycleState struct{}
 
-func (stubCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
-	return surface.ImplementSessionState{}
+func (stubCycleState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	return workeroutcomes.SessionReading{}
 }
 
 type stubFrameSource struct {

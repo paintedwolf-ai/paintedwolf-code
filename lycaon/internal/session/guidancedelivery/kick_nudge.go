@@ -143,7 +143,7 @@ func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bo
 	kicks := m.kicks
 	type notice struct{ id, subject string }
 	unreadable := map[notice]bool{}
-	renderCtx, ok, err := m.renderContext(ctx, sessionID)
+	renderCtx, _, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
 		return kicked, nil, fmt.Errorf("build coordinator kick render context: %w", err)
 	}
@@ -229,7 +229,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !kicks.HasLatest(sessionID, key) {
 		return nil, nil
 	}
-	renderCtx, ok, err := m.renderContext(ctx, sessionID)
+	renderCtx, _, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("build phase guidance render context: %w", err)
 	}
@@ -251,37 +251,40 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	return []api.Message{msg}, nil
 }
 
-func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.CoordinatorKickRenderContext, bool, error) {
+func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.CoordinatorKickRenderContext, workeroutcomes.ParentReading, bool, error) {
 	var rc kick.CoordinatorKickRenderContext
+	var parent workeroutcomes.ParentReading
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil) {
-		return rc, true, nil
+		return rc, parent, true, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return rc, true, nil
+		return rc, parent, true, nil
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
 	if err != nil {
 		if errors.Is(err, store.ErrSessionNotFound) {
-			return rc, false, nil
+			return rc, parent, false, nil
 		}
-		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session: %w", err)
+		return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, fmt.Errorf("load session: %w", err)
 	}
 	if sess == nil {
-		return rc, false, nil
+		return rc, parent, false, nil
 	}
 	if m.state != nil {
-		state := m.state.ForSession(ctx, sess)
+		reading := m.state.ForSessionWithReading(ctx, sess)
+		state := reading.State
+		parent = reading.Parent
 		rc.BatchPhase = state.BatchPhase
 		rc.BatchSeq = state.BatchSeq
-		rc.WorkersInFlight = state.WorkersInFlight
+		rc.WorkersInFlight = parent.ActiveRoundsExcluding("")
 		rc.PendingOverlays = len(state.PendingOverlayIDs)
 		rc.PartialWorkers = len(state.WorkersNeedingCoordinatorNames)
 		rc.PartialWorkerNames = state.WorkersNeedingCoordinatorNames
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
-		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
+		return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
 	if !sess.IsWorkerChild() {
 		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
@@ -294,9 +297,9 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		built, err := m.frame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 		if err != nil {
 			if _, notRunnable := runstate.IsNotRunnable(err); notRunnable {
-				return rc, false, nil
+				return rc, parent, false, nil
 			}
-			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("build coordinator turn frame: %w", err)
+			return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, fmt.Errorf("build coordinator turn frame: %w", err)
 		}
 		frame = built
 		rc.WorkflowID = strings.TrimSpace(frame.RunContext.WorkflowID)
@@ -309,20 +312,20 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	} else {
 		reader, err := m.requestReader(ctx, sess, msgs)
 		if err != nil {
-			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("build kick request reader: %w", err)
+			return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, fmt.Errorf("build kick request reader: %w", err)
 		}
 		rc.Reader = reader
 	}
 	obs, err := m.GateObligations(ctx, sessionID, frame, rc.Reader)
 	if err != nil {
-		return kick.CoordinatorKickRenderContext{}, false, err
+		return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, err
 	}
 	rc.GateObligations = obs
 	rc.ProgressOpenItems, rc.ProgressClosureArmed, err = m.closureState(ctx, sessionID)
 	if err != nil {
-		return kick.CoordinatorKickRenderContext{}, false, err
+		return kick.CoordinatorKickRenderContext{}, workeroutcomes.ParentReading{}, false, err
 	}
-	return rc, true, nil
+	return rc, parent, true, nil
 }
 
 // closureState reports whether the checklist waits for worker results and, if

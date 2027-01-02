@@ -183,6 +183,25 @@ func (r ParentReading) Work() WorkProjection {
 	return p
 }
 
+// ActiveRoundsExcluding counts active worker rounds (running, queued, parked,
+// or waiting on approval) other than excludingJobID. Finished workers — even
+// when their outcome delivery or coordinator review is still pending — are not
+// active rounds.
+func (r ParentReading) ActiveRoundsExcluding(excludingJobID string) int {
+	excludingJobID = strings.TrimSpace(excludingJobID)
+	count := 0
+	for _, w := range r.Workers {
+		if w.State != api.WorkerStateWorking {
+			continue
+		}
+		if excludingJobID != "" && strings.TrimSpace(w.Key.JobID) == excludingJobID {
+			continue
+		}
+		count++
+	}
+	return count
+}
+
 // Capacity derives model execution slot occupancy from r.
 // Parked watches/processes/timers, asking workers, and prerequisite-held
 // workers release slot capacity and occupy 0 slots.
