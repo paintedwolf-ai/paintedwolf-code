@@ -1175,6 +1175,12 @@
       "emit": "guard:command_git_remote",
       "summary": "The Git remote's host was not authorized."
     },
+    "GIT_REPOSITORY_IN_USE": {
+      "branch_instruction": "If it has to go, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that {{ paintedwolf.repository_user }} depends on it.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{{ paintedwolf.path }} was not removed."
+    },
     "GIT_REPO_CONFIG_UNSAFE": {
       "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
       "category": "recoverable",

@@ -1,0 +1,1 @@
+{% if moved %}Move{% else %}Delete{% endif %} {{ path }}, which holds {% if repositories > 1 %}{{ repositories }} Git repositories with their history{% else %}a Git repository with its history{% endif %}.{% if moved %} The host cannot keep a copy there for undo.{% else %} The host cannot keep it whole for undo, so the history cannot be brought back.{% endif %}

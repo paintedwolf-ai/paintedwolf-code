@@ -872,6 +872,8 @@ var (
 	KeyRepeatedRejectionCode                    = NewFactKey[string]("paintedwolf.repeated_rejection_code", oarcore.TypeString)
 	KeyReplacementArgsJson                      = NewFactKey[string]("paintedwolf.replacement_args_json", oarcore.TypeString)
 	KeyRepoKnownEmpty                           = NewFactKey[bool]("paintedwolf.repo_known_empty", oarcore.TypeBool)
+	KeyRepositoryUser                           = NewFactKey[string]("paintedwolf.repository_user", oarcore.TypeString)
+	KeyRepositoryUserAttached                   = NewFactKey[bool]("paintedwolf.repository_user_attached", oarcore.TypeBool)
 	KeyReproducedSourceEndLine                  = NewFactKey[int64]("paintedwolf.reproduced_source_end_line", oarcore.TypeInt)
 	KeyReproducedSourceFileLines                = NewFactKey[int64]("paintedwolf.reproduced_source_file_lines", oarcore.TypeInt)
 	KeyReproducedSourceLines                    = NewFactKey[int64]("paintedwolf.reproduced_source_lines", oarcore.TypeInt)

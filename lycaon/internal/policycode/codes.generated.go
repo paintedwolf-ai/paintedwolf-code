@@ -216,6 +216,7 @@ var (
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRepoConfigUnsafe                         = Code{"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign}
+	GitRepositoryInUse                          = Code{"GIT_REPOSITORY_IN_USE", api.ToolResultUiVisibilityBenign}
 	GitRestoreBulkDenied                        = Code{"GIT_RESTORE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRestorePathDenied                        = Code{"GIT_RESTORE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	GitSigningUnsupported                       = Code{"GIT_SIGNING_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
