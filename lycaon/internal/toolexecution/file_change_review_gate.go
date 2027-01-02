@@ -3,11 +3,12 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -99,10 +100,13 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
 		}
-		final, err := e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
-		if err == nil && (final.Result == nil || len(final.Result.GrantIDs) == 0) {
+		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+		if err == nil {
+			live := tc.LivePathGrants()
 			for _, access := range result.FileAccess {
-				if access.Access.Permits(pathgrant.AccessWrite) {
+				if access.Access.Permits(pathgrant.AccessWrite) && !slices.ContainsFunc(live, func(g pathgrant.Path) bool {
+					return pathgrant.CoversCanonicalTarget(g, access.Path, pathgrant.AccessWrite)
+				}) {
 					tc.Files.WrittenReads.OpenWritten(access.Path)
 				}
 			}
