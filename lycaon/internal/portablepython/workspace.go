@@ -11,21 +11,32 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// DatabaseRefusal is one refused statement or commit during a Python run.
+// DatabaseRefusal is one distinct refused statement or commit during a Python
+// run, with how many times that refusal occurred.
 type DatabaseRefusal struct {
 	Code      string                    `json:"code,omitempty"`
 	Text      string                    `json:"text"`
+	Count     int                       `json:"count,omitempty"`
 	Reject    *toolrejection.ToolReject `json:"-"`
 	Uncertain bool                      `json:"-"`
+}
+
+// DatabaseRefusals holds distinct database refusals observed during a Python
+// run in first-seen order, bounded by the inline output budget.
+type DatabaseRefusals struct {
+	Entries []DatabaseRefusal `json:"entries,omitempty"`
+	Omitted int               `json:"omitted,omitempty"`
 }
 
 // DatabaseEffects holds host-observed statement commits, refusals, and any
 // latched copy refusal during a Python run, independent of whether Python
 // caught its exceptions.
 type DatabaseEffects struct {
-	Refusals    []DatabaseRefusal
-	Confirmed   int
-	CopyRefused *shell.CopyRefusedError
+	Refusals          []DatabaseRefusal
+	OmittedRefusals   int
+	UncertainRefusals int
+	Confirmed         int
+	CopyRefused       *shell.CopyRefusedError
 }
 
 // Databases is an invocation-frozen view. Order contains authorized database
@@ -66,6 +77,9 @@ type Databases struct {
 	// them read-only.
 	RecordRequests *shell.RecordRequestHost
 	ToolCallID     string
+	// RefusalBudgetBytes bounds the total rendered refusal text retained in
+	// memory during a run (defaults to DefaultInlineBudgetBytes).
+	RefusalBudgetBytes int
 }
 
 // writesRecords reports whether this run may change record relations through
