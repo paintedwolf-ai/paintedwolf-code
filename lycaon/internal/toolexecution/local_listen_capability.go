@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -58,17 +59,30 @@ func (e *Capabilities) noteLocalListenConflicts(
 	if len(conflicts) == 0 {
 		return
 	}
-	items := make([]map[string]any, 0, len(conflicts))
+	var foreignPorts, otherSessionPorts, unreadablePorts []string
 	for _, c := range conflicts {
-		items = append(items, map[string]any{
-			"port":        strconv.Itoa(int(c.Port)),
-			"holder_kind": string(c.HolderKind),
-		})
+		p := strconv.Itoa(int(c.Port))
+		switch c.HolderKind {
+		case hostprocess.HolderForeignProcess:
+			foreignPorts = append(foreignPorts, p)
+		case hostprocess.HolderOtherSessionProcess:
+			otherSessionPorts = append(otherSessionPorts, p)
+		case hostprocess.HolderUnreadableProcess:
+			unreadablePorts = append(unreadablePorts, p)
+		}
+	}
+	details := map[string]any{}
+	if len(foreignPorts) > 0 {
+		details["foreign_ports"] = strings.Join(foreignPorts, ", ")
+	}
+	if len(otherSessionPorts) > 0 {
+		details["other_session_ports"] = strings.Join(otherSessionPorts, ", ")
+	}
+	if len(unreadablePorts) > 0 {
+		details["unreadable_ports"] = strings.Join(unreadablePorts, ", ")
 	}
 	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-		out.Facts = out.Facts.WithFeedback(policycode.LocalListenPortConflict, map[string]any{
-			"conflicts": items,
-		}, nil)
+		out.Facts = out.Facts.WithFeedback(policycode.LocalListenPortConflict, details, nil)
 	})
 }
 

@@ -7,7 +7,7 @@ message: >-
 what: >-
   The host could not read all listening sockets{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %} to confirm that {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}the named process{% endif %} owns the listener that answered.
 cause: >-
-  {% if paintedwolf.reason == "table_incomplete" %}The host withheld some listening sockets from this view.{% elif paintedwolf.reason == "holder_unreadable" %}A listening socket on this port had an unreadable holder.{% else %}The host listener table could not be read.{% endif %}
+  {% if paintedwolf.table_incomplete %}The host withheld some listening sockets from this view.{% else %}{% if paintedwolf.holder_unreadable %}A listening socket on this port had an unreadable holder.{% else %}The host listener table could not be read.{% endif %}{% endif %}
 why: >-
   The call proceeded without refusing because listener ownership could not be read on this host.
 fix: >-
@@ -20,16 +20,15 @@ scenarios:
       tool: capture_page
       handle: proc-1
       port: "8090"
-      reason: table_incomplete
+      table_incomplete: true
   - id: holder_unreadable
     vars:
       tool: page_open
       handle: proc-1
       port: "8090"
-      reason: holder_unreadable
+      holder_unreadable: true
   - id: observer_failed
     vars:
       tool: measure_page
       handle: proc-1
       port: "8090"
-      reason: observer_failed

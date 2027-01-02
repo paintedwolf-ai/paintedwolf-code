@@ -69,7 +69,7 @@ func TestRequireCaptureProcess_missingHandle(t *testing.T) {
 
 func TestPageToolsVerifyLineageListeners(t *testing.T) {
 	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	t.Cleanup(func() { reg.Close(t.Context()) })
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(t.Context()) })
 	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
 	t.Cleanup(func() { pages.Close(t.Context()) })
 	handle := startStubRunningProgram(t, reg, "sess", "lin-ours")

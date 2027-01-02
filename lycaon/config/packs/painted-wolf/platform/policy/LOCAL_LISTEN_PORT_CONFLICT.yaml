@@ -3,9 +3,9 @@ emit: banner
 category: informational
 severity: info
 message: >-
-  Port already held before launch{% if paintedwolf.conflicts %}: {% for c in paintedwolf.conflicts %}port {{ c.port }} ({% if c.holder_kind == "other_session_process" %}another process in this session{% elif c.holder_kind == "unreadable_process" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %}{% endif %}.
+  Port already held before launch{% if paintedwolf.foreign_ports %}: port {{ paintedwolf.foreign_ports }} (another program outside this session){% endif %}{% if paintedwolf.other_session_ports %}{% if paintedwolf.foreign_ports %};{% else %}:{% endif %} port {{ paintedwolf.other_session_ports }} (another process in this session){% endif %}{% if paintedwolf.unreadable_ports %}{% if paintedwolf.foreign_ports %};{% else %}{% if paintedwolf.other_session_ports %};{% else %}:{% endif %}{% endif %} port {{ paintedwolf.unreadable_ports }} (another process whose holder could not be read){% endif %}.
 what: >-
-  Before this command started, another listener already held {% if paintedwolf.conflicts %}{% for c in paintedwolf.conflicts %}port {{ c.port }} ({% if c.holder_kind == "other_session_process" %}another process in this session{% elif c.holder_kind == "unreadable_process" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %}{% else %}a requested local_listen port{% endif %}.
+  Before this command started, another listener already held{% if paintedwolf.foreign_ports %} port {{ paintedwolf.foreign_ports }} (another program outside this session){% endif %}{% if paintedwolf.other_session_ports %}{% if paintedwolf.foreign_ports %};{% endif %} port {{ paintedwolf.other_session_ports }} (another process in this session){% endif %}{% if paintedwolf.unreadable_ports %}{% if paintedwolf.foreign_ports %};{% else %}{% if paintedwolf.other_session_ports %};{% endif %}{% endif %} port {{ paintedwolf.unreadable_ports }} (another process whose holder could not be read){% endif %}.
 cause: >-
   A process is already listening on one or more ports requested in capability_request.local_listen.
 why: >-
@@ -18,16 +18,10 @@ scenarios:
   - id: single_foreign
     vars:
       tool: command
-      conflicts:
-        - port: "8090"
-          holder_kind: foreign_process
+      foreign_ports: "8090"
   - id: multiple_conflicts
     vars:
       tool: terminal_open
-      conflicts:
-        - port: "8090"
-          holder_kind: foreign_process
-        - port: "8091"
-          holder_kind: other_session_process
-        - port: "8092"
-          holder_kind: unreadable_process
+      foreign_ports: "8090"
+      other_session_ports: "8091"
+      unreadable_ports: "8092"

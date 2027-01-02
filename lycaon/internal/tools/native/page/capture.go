@@ -358,9 +358,11 @@ func noteListenerUnreadable(tctx tools.ToolContext, handle string, port uint16, 
 	}
 	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 		out.Facts = out.Facts.WithFeedback(policycode.CaptureListenerUnreadable, map[string]any{
-			"handle": handle,
-			"port":   strconv.Itoa(int(port)),
-			"reason": reason,
+			"handle":            handle,
+			"port":              strconv.Itoa(int(port)),
+			"reason":            reason,
+			"table_incomplete":  reason == "table_incomplete",
+			"holder_unreadable": reason == "holder_unreadable",
 		}, nil)
 	})
 }
