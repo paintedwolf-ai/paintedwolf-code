@@ -32,8 +32,7 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 	exec := NewGitExecutor(mgr, "view-prune")
 
 	// Initialize worker and switch worker onto ephemeral-branch.
-	_, err := exec.Run(t.Context(), ".", "checkout", "ephemeral-branch")
-	testutil.FailErr(t, "worker checkout ephemeral-branch", err)
+	runWorkerGit(t, mgr, "view-prune", ".", "checkout", "ephemeral-branch")
 	waitForKeepers(t, mgr, "view-prune")
 
 	// Force-delete ephemeral-branch in trunk and prune all unreachable objects immediately!
