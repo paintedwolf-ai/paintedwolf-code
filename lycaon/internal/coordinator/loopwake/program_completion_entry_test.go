@@ -171,7 +171,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 		t.Fatalf("until_complete call returned before entering program: %s", res.content)
 	}
 
-	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
+	f.loop.Waits.StopSleep(t.Context(), f.Session)
 	ended := takeEndedWaits(t, f.loop, f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)

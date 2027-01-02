@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "DECISION_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: No question waits for an answer under this request_id.
 what: '{% if paintedwolf.worker %}The question of worker {{ paintedwolf.worker }} does not wait for an answer any more.{% else %}No worker of this chat has asked a question with this `request_id`.{% endif %}'
 cause: '{% if paintedwolf.worker %}It was answered already, or withdrawn when the worker was stopped.{% else %}The `request_id` is not one of your workers'' questions.{% endif %}'

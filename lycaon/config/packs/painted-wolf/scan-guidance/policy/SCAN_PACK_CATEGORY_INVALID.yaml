@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SCAN_PACK_CATEGORY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_pack
+x-paintedwolf-decided-by: host
 message: Scan category not recognized
 what: 'The scan request names an invalid category: {{ paintedwolf.detail }}.'
 cause: 'Valid host categories: {{ paintedwolf.valid_categories }} (or "all"). Categories are defined by registered scanners.'

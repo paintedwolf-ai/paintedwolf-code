@@ -31,6 +31,89 @@ func (r *programRun) lookupCustody(ctx context.Context, files []evidence.OriginF
 	return r.provenance.origins.ofAll(files, stored), nil
 }
 
+// externalReadableOrigins returns the external origins of held files an
+// external process launched in cwd can read. The host does not observe
+// individual file opens inside an external process or its children, so these
+// origins travel with what it prints, pipes on, or redirects into $scratch or
+// $output (but not files written into the project).
+func (r *programRun) externalReadableOrigins(ctx context.Context, cwd string) evidence.ExternalContent {
+	if r == nil {
+		return evidence.ExternalContent{}
+	}
+	stored, _, storedRev, err := r.storedCustodyWithRev(ctx)
+	if err != nil {
+		return unreadOrigin
+	}
+	rev := [2]uint64{storedRev, r.provenance.origins.revision()}
+	r.provenance.readableCacheMu.Lock()
+	if r.provenance.readableCacheRev == rev {
+		if cached, ok := r.provenance.readableCache[cwd]; ok {
+			r.provenance.readableCacheMu.Unlock()
+			return cached.Clone()
+		}
+	}
+	r.provenance.readableCacheMu.Unlock()
+
+	var folders []evidence.OriginFile
+	addFolder := func(f evidence.OriginFile) {
+		if !f.Named() {
+			return
+		}
+		for _, existing := range folders {
+			if f == existing {
+				return
+			}
+			if _, inside := f.PathIn(existing); inside {
+				return
+			}
+		}
+		folders = append(folders, f)
+	}
+	for _, root := range r.tc.Source.Roots {
+		if root.ID != "" {
+			addFolder(evidence.FileInRoot(root.ID, "."))
+		}
+	}
+	if r.tc.Host.SessionScratchDir != "" {
+		addFolder(r.sessionFile("@scratch"))
+	}
+	if r.tc.Host.SessionOutputDir != "" {
+		addFolder(r.sessionFile("@output"))
+	}
+	if cwd != "" {
+		addFolder(r.originFile(cwd))
+	}
+	var held bool
+	var urls []string
+	seenURLs := map[string]struct{}{}
+	addContent := func(c evidence.ExternalContent) {
+		if !c.Held {
+			return
+		}
+		held = true
+		for _, u := range c.URLs {
+			if _, seen := seenURLs[u]; !seen {
+				seenURLs[u] = struct{}{}
+				urls = append(urls, u)
+			}
+		}
+	}
+	for _, folder := range folders {
+		addContent(r.provenance.origins.of(folder, stored))
+		r.provenance.origins.forEachExternalWithin(folder, stored, addContent)
+	}
+	content := evidence.ExternalContent{Held: held, URLs: urls}
+
+	r.provenance.readableCacheMu.Lock()
+	if r.provenance.readableCacheRev != rev || r.provenance.readableCache == nil {
+		r.provenance.readableCache = map[string]evidence.ExternalContent{}
+		r.provenance.readableCacheRev = rev
+	}
+	r.provenance.readableCache[cwd] = content.Clone()
+	r.provenance.readableCacheMu.Unlock()
+	return content
+}
+
 // loadedCustody is the record as it was last read, without asking for newer ones.
 func (r *programRun) loadedCustody(ctx context.Context) (evidence.RecordedOrigins, error) {
 	r.provenance.storedMu.Lock()
@@ -47,25 +130,31 @@ func (r *programRun) loadedCustody(ctx context.Context) (evidence.RecordedOrigin
 // After the initial pre-effect read, it checks each session's latest ledger
 // version and reloads the full custody map only when new records were written.
 func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigins, map[string]int, error) {
+	stored, seqs, _, err := r.storedCustodyWithRev(ctx)
+	return stored, seqs, err
+}
+
+func (r *programRun) storedCustodyWithRev(ctx context.Context) (evidence.RecordedOrigins, map[string]int, uint64, error) {
 	r.provenance.storedMu.Lock()
 	defer r.provenance.storedMu.Unlock()
 	if r.provenance.stored != nil && r.custody != nil {
 		unchanged, err := r.custodyVersionsMatchLocked(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		if unchanged {
-			return r.provenance.stored, maps.Clone(r.provenance.storedSeqs), nil
+			return r.provenance.stored, maps.Clone(r.provenance.storedSeqs), r.provenance.storedRev, nil
 		}
 	}
 	stored, versions, seqs, err := r.readStoredCustody(ctx, r.custody)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	r.provenance.stored = stored
 	r.provenance.storedVersions = versions
 	r.provenance.storedSeqs = seqs
-	return stored, maps.Clone(seqs), nil
+	r.provenance.storedRev++
+	return stored, maps.Clone(seqs), r.provenance.storedRev, nil
 }
 
 func (r *programRun) custodySessionIDs() []string {
@@ -300,6 +389,13 @@ func (r *programRun) originsOfContent(change evidence.FileChange, tracker *opPro
 type fileOrigins struct {
 	mu      sync.Mutex
 	entries originEntries
+	rev     uint64
+}
+
+func (o *fileOrigins) revision() uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.rev
 }
 
 // originEntry holds for one file, or for a folder and everything in it that
@@ -355,6 +451,39 @@ func (e originEntries) of(file evidence.OriginFile, stored evidence.RecordedOrig
 	content := stored.Of(file, entry.observedSeqs).Clone()
 	content.Add(entry.content)
 	return content
+}
+
+// forEachExternalWithin calls visit with the external content of every recorded
+// file or folder inside folder, without sorting or duplicating lookups when the
+// program has not modified origins itself.
+func (o *fileOrigins) forEachExternalWithin(folder evidence.OriginFile, stored evidence.RecordedOrigins, visit func(evidence.ExternalContent)) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.entries) == 0 {
+		for _, origin := range stored.Within(folder) {
+			if origin.IsExternal() {
+				visit(origin.Content())
+			}
+		}
+		return
+	}
+	seen := map[evidence.OriginFile]struct{}{}
+	for _, origin := range stored.Within(folder) {
+		if _, ok := seen[origin.File]; ok {
+			continue
+		}
+		seen[origin.File] = struct{}{}
+		visit(o.entries.of(origin.File, stored))
+	}
+	for file := range o.entries {
+		if _, ok := seen[file]; ok {
+			continue
+		}
+		if _, ok := file.PathIn(folder); ok {
+			seen[file] = struct{}{}
+			visit(o.entries.of(file, stored))
+		}
+	}
 }
 
 // within lists what is recorded by itself inside a folder, each folder before
@@ -450,6 +579,7 @@ func (o *fileOrigins) setLocked(file evidence.OriginFile, entry originEntry) {
 		o.entries = originEntries{}
 	}
 	o.entries[file] = entry
+	o.rev++
 }
 
 // changes lists the origins to record. A local replacement (not from outside)

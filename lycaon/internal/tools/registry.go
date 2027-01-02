@@ -172,6 +172,11 @@ type ToolInvocationOut struct {
 	Retrieval Retrieval
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// pendingLanding is true once this call has queued a landings row that will
+	// run after the command ends. readsAfterPendingLanding records relative
+	// project paths read by later stages of the same command.
+	pendingLanding           bool
+	readsAfterPendingLanding []string
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
@@ -671,6 +676,9 @@ type InvocationLocal struct {
 type InvocationEffects struct {
 	// ReportTerminalStop delivers a host stop alongside the owner's settled result.
 	ReportTerminalStop func(*toolrejection.ToolReject)
+	// RenderRefusal renders a structured refusal through the invocation's own
+	// policy plane and reject formatter, without inventing a second renderer.
+	RenderRefusal func(context.Context, *toolrejection.ToolReject) error
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install it; ReviewFileChanges calls it.
 	CheckMutationProgress func(context.Context, string, string) error

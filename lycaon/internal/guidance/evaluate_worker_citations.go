@@ -25,6 +25,9 @@ type WorkerFindingInput struct {
 type WorkerCitationEval struct {
 	Code                 string
 	Offenders            []string
+	SurfaceUngrounded    []string
+	PageMeasure          []string
+	Unverifiable         []string
 	UnobservedURLs       []string
 	Resolutions          []evidence.Resolution
 	ProseDuplicateTokens []string
@@ -47,59 +50,42 @@ func EvaluateWorkerCitations(
 ) WorkerCitationEval {
 	unobservedURLs := citedURLHandleOffenders(citedURLs, ev)
 	resolved, unverifiable, survey, surfaceUngrounded, pageMeasure := resolveWorkerFindingCitations(roots, findings, ev)
-	if len(surfaceUngrounded) > 0 {
-		return WorkerCitationEval{
-			Code:                 policycode.SurfaceClaimUngrounded.String(),
-			Offenders:            surfaceUngrounded,
-			UnobservedURLs:       unobservedURLs,
-			Resolutions:          resolved,
-			SurveyAdvisoryTokens: survey,
-			SurveyAdvisoryCount:  len(survey),
-		}
+	eval := WorkerCitationEval{
+		SurfaceUngrounded:    surfaceUngrounded,
+		PageMeasure:          pageMeasure,
+		Unverifiable:         unverifiable,
+		UnobservedURLs:       unobservedURLs,
+		Resolutions:          resolved,
+		SurveyAdvisoryTokens: survey,
+		SurveyAdvisoryCount:  len(survey),
 	}
-	if len(pageMeasure) > 0 {
-		return WorkerCitationEval{
-			Code:                 policycode.PageMeasureUngrounded.String(),
-			Offenders:            pageMeasure,
-			UnobservedURLs:       unobservedURLs,
-			Resolutions:          resolved,
-			SurveyAdvisoryTokens: survey,
-			SurveyAdvisoryCount:  len(survey),
-		}
+	switch {
+	case len(surfaceUngrounded) > 0:
+		eval.Code = policycode.SurfaceClaimUngrounded.String()
+		eval.Offenders = surfaceUngrounded
+	case len(pageMeasure) > 0:
+		eval.Code = policycode.PageMeasureUngrounded.String()
+		eval.Offenders = pageMeasure
+	case len(unverifiable) > 0:
+		eval.Code = policycode.WorkerEvidenceHandleUnknown.String()
+		eval.Offenders = unverifiable
+	case len(unobservedURLs) > 0:
+		eval.Code = policycode.WorkerUrlNotObserved.String()
+		eval.Offenders = unobservedURLs
 	}
-	if len(unverifiable) > 0 {
-		return WorkerCitationEval{
-			Code:                 policycode.WorkerEvidenceHandleUnknown.String(),
-			Offenders:            unverifiable,
-			UnobservedURLs:       unobservedURLs,
-			Resolutions:          resolved,
-			SurveyAdvisoryTokens: survey,
-			SurveyAdvisoryCount:  len(survey),
-		}
-	}
-	if len(unobservedURLs) > 0 {
-		return WorkerCitationEval{
-			Code:           policycode.WorkerUrlNotObserved.String(),
-			Offenders:      unobservedURLs,
-			UnobservedURLs: unobservedURLs,
-			Resolutions:    resolved,
-		}
+	if eval.Code != "" {
+		return eval
 	}
 	typed := BuildWorkerTypedChannel(roots, ev, findings, citedURLs)
 	proseEval := EvaluateWorkerProseLeaks(narrative, ev, typed)
 	bound := BindAdvisoryTokens(resolved)
-	return WorkerCitationEval{
-		Resolutions:          resolved,
-		UnobservedURLs:       unobservedURLs,
-		ProseDuplicateTokens: proseEval.DuplicateTokens,
-		ProseDuplicateCount:  len(proseEval.DuplicateTokens),
-		ProseAdvisoryTokens:  proseEval.AdvisoryLeakTokens,
-		ProseAdvisoryCount:   len(proseEval.AdvisoryLeakTokens),
-		BindAdvisoryTokens:   bound,
-		BindAdvisoryCount:    len(bound),
-		SurveyAdvisoryTokens: survey,
-		SurveyAdvisoryCount:  len(survey),
-	}
+	eval.ProseDuplicateTokens = proseEval.DuplicateTokens
+	eval.ProseDuplicateCount = len(proseEval.DuplicateTokens)
+	eval.ProseAdvisoryTokens = proseEval.AdvisoryLeakTokens
+	eval.ProseAdvisoryCount = len(proseEval.AdvisoryLeakTokens)
+	eval.BindAdvisoryTokens = bound
+	eval.BindAdvisoryCount = len(bound)
+	return eval
 }
 
 // CitedLineUnobserved reports a finding whose source was observed but whose line was
@@ -451,6 +437,9 @@ func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindin
 	finding.Evidence = ""
 	res := resolveCitationAsNamed(roots, finding, ev)
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
+	if res.Excerpt != "" {
+		finding.Excerpt = res.Excerpt
+	}
 	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 || !holdsQuotation(rec, res.Path, finding) {
 		return evidence.Resolution{}, false
 	}

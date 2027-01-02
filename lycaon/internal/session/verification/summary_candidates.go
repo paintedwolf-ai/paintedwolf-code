@@ -70,11 +70,18 @@ func refuseCandidate(key string, field string, value any) {
 	slog.Warn("verification summary refused a value outside its vocabulary", "candidate", key, "field", field, "value", value)
 }
 
+func (c *candidateCollector) sourceMatch(recordedRevision, recordedRoot string) api.VerificationSourceMatch {
+	if c.in.SourceUnread {
+		return ""
+	}
+	return sourceMatch(recordedRevision, recordedRoot, c.in.CurrentRevision, c.in.CurrentRootDigest)
+}
+
 func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificationAttempt, checkID string) {
 	if c.in.Freshness == nil || checkID == "" {
 		return
 	}
-	if att.SourceMatch != api.VerificationSourceMatchCurrent && (!c.in.SourceUnread || att.SourceMatch != api.VerificationSourceMatchUnknown) {
+	if att.SourceMatch != api.VerificationSourceMatchCurrent && (!c.in.SourceUnread || att.SourceMatch != "") {
 		return
 	}
 	if stale, reason := c.in.Freshness(checkID); stale {
@@ -186,7 +193,7 @@ func (c *candidateCollector) addSettlements() {
 			ObservedVerdict:    observedVerdict,
 			ExitCode:           exitCode,
 			AssertionSatisfied: assertionSatisfied,
-			SourceMatch:        sourceMatch(s.SourceRevision, s.SourceRootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
+			SourceMatch:        c.sourceMatch(s.SourceRevision, s.SourceRootDigest),
 			Coverage:           coverageForDisposition(disp),
 			PriorUserIntent:    prior,
 			DetailRef:          screenedDetailRef(s.DetailRef, c.screen),
@@ -240,9 +247,12 @@ func (c *candidateCollector) addRunningBindings() {
 		if c.replaced(b.Objective.ItemID, b.CheckID) {
 			disp = relatedToReplacement(disp)
 		}
-		match := api.VerificationSourceMatchUnknown
-		if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
-			match = sourceMatch(a.Version, a.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
+		var match api.VerificationSourceMatch
+		if !c.in.SourceUnread {
+			match = api.VerificationSourceMatchUnknown
+			if a := b.Objective.Artifact; a.Kind == progress.VerificationArtifactSourceTree {
+				match = c.sourceMatch(a.Version, a.Identity)
+			}
 		}
 		c.candidates = append(c.candidates, summaryCandidate{
 			key:       key,
@@ -316,7 +326,7 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			}
 			var match api.VerificationSourceMatch
 			if v.Objective.Artifact.Kind == progress.VerificationArtifactSourceTree {
-				match = sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
+				match = c.sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity)
 			} else if h.Decision.Reason != "unavailable_or_stale_subject" {
 				match = api.VerificationSourceMatchCurrent
 			} else {
@@ -421,7 +431,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 			ExecutionState:  api.VerificationExecutionStateExecuted,
 			ObservedVerdict: verdict,
 			ExitCode:        exitCode,
-			SourceMatch:     sourceMatch(rev, rootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest),
+			SourceMatch:     c.sourceMatch(rev, rootDigest),
 			Coverage:        coverageForDisposition(disp),
 			PriorUserIntent: prior,
 		}

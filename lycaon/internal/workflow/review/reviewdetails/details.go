@@ -1,9 +1,13 @@
 package reviewdetails
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/workflow/review/internal/reviewmint"
 )
 
@@ -86,6 +90,94 @@ func (d *Details) CloneValues() map[string]any {
 		return nil
 	}
 	return deepCopyReviewMap(d.values)
+}
+
+// MarshalJSON encodes authenticated review details for durable host storage.
+func (d *Details) MarshalJSON() ([]byte, error) {
+	if !d.Authenticated() {
+		return nil, fmt.Errorf("reviewdetails: cannot marshal unauthenticated details")
+	}
+	if d.values == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(d.values)
+}
+
+// UnmarshalJSON restores stored review details, validating every fact against
+// the declared review detail catalog and its Go type.
+func (d *Details) UnmarshalJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		*d = Details{}
+		return nil
+	}
+	var decoded map[string]any
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&decoded); err != nil {
+		return fmt.Errorf("reviewdetails: decode stored details: %w", err)
+	}
+	if decoded == nil {
+		*d = Details{authenticated: true}
+		return nil
+	}
+	validated := make(map[string]any, len(decoded))
+	names := make([]string, 0, len(decoded))
+	for k := range decoded {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		wantType, ok := declaredFactTypes[k]
+		if !ok {
+			return fmt.Errorf("reviewdetails: fact %q is not a declared review detail", k)
+		}
+		v, err := coerceDeclaredValue(k, decoded[k], wantType)
+		if err != nil {
+			return err
+		}
+		if !wantType.AcceptsGoValue(v) {
+			return fmt.Errorf("reviewdetails: fact %q has type %T, want %s", k, v, wantType)
+		}
+		validated[k] = deepCopyReviewValue(v)
+	}
+	d.values = validated
+	d.authenticated = true
+	return nil
+}
+
+func coerceDeclaredValue(name string, raw any, wantType oarcore.FactType) (any, error) {
+	switch wantType {
+	case oarcore.TypeInt:
+		n, ok := raw.(json.Number)
+		if !ok {
+			return nil, fmt.Errorf("reviewdetails: fact %q has type %T, want %s", name, raw, wantType)
+		}
+		i64, err := n.Int64()
+		if err != nil || i64 < math.MinInt || i64 > math.MaxInt {
+			return nil, fmt.Errorf("reviewdetails: fact %q integer %q out of range", name, n)
+		}
+		return int(i64), nil
+	case oarcore.TypeListString:
+		if raw == nil {
+			return []string(nil), nil
+		}
+		items, ok := raw.([]any)
+		if !ok {
+			return nil, fmt.Errorf("reviewdetails: fact %q has type %T, want %s", name, raw, wantType)
+		}
+		out := make([]string, len(items))
+		for i, item := range items {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("reviewdetails: fact %q[%d] has type %T, want string", name, i, item)
+			}
+			out[i] = s
+		}
+		return out, nil
+	default:
+		return raw, nil
+	}
 }
 
 func deepCopyReviewMap(src map[string]any) map[string]any {

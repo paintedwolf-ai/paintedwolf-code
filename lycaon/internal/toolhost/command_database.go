@@ -154,6 +154,9 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	}
 	_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
 	if err != nil {
+		if errors.Is(err, shell.ErrUnknownName) {
+			return "query", true
+		}
 		return "", false
 	}
 	tc := root.ToolContext()
@@ -218,6 +221,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
 			if kind == shell.UnknownName {
 				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
+				if opts.ReadOnly && !projectpaths.DatabaseAddress(paths, opts.Operand) {
+					stop.Data["database_file_not_found"] = true
+					stop.Data["path"] = opts.Operand
+				}
 			}
 			return command.NativePrepared{}, stop
 		}
@@ -322,16 +329,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						outcome.Status = 1
 						return outcome, witness
 					}
-					cause := projectpaths.DatabaseStop(reason, err, result)
-					// Recovery is attached only where it cannot replay or extend an
-					// earlier committed write: either the stop kind's recovery is safe
-					// after commits, or the invocation is standalone, complete, and has
-					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
-						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
-							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
-						}
-					}
+					cause := databaseStopForError(tc, boundary, frame, &entry, reason, err, result, scope.Standalone)
 					outcome.Terminal = toolcontract.ProducerRefused
 					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
 						outcome.Terminal = toolcontract.ProducerFailed
@@ -352,6 +350,38 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// databaseStopForError builds the single structured refusal for a database
+// error and attaches live recovery when safe, shared by sqlite3 and Python.
+func databaseStopForError(
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	frame *workspace.Frame,
+	opened *workspace.Entry,
+	reason shell.ErrorKind,
+	err error,
+	result shell.Result,
+	standalone bool,
+) *toolrejection.ToolReject {
+	cause := projectpaths.DatabaseStop(reason, err, result)
+	if reason == shell.UnknownName {
+		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		return cause
+	}
+	// Recovery is attached only where it cannot replay or extend an
+	// earlier committed write: either the stop kind's recovery is safe
+	// after commits, or the invocation is standalone, complete, and has
+	// no commits.
+	fault, hasFault := shell.SQLFault(err)
+	if hasFault && fault.HeldBy == recordrelations.RootDatabase {
+		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+	} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (hasFault && fault.HeldBy == recordrelations.RecordsDatabase) || (standalone && !result.Partial() && result.Confirmed() == 0)) {
+		if targetEntry, known := recoveryEntryForError(frame, opened, err); known {
+			cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
+		}
+	}
+	return cause
 }
 
 // recoveryEntryForError resolves the database entry that actually failed. When

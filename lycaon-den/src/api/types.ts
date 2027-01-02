@@ -13029,7 +13029,7 @@ export interface components {
             observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
             exit_code?: number;
             assertion_satisfied?: boolean;
-            source_match: components["schemas"]["VerificationSourceMatch"];
+            source_match?: components["schemas"]["VerificationSourceMatch"];
             coverage: components["schemas"]["VerificationCoverage"];
             prior_user_intent?: boolean;
             detail_ref?: string;
@@ -14812,6 +14812,11 @@ export interface components {
             locked: number;
         };
         ProjectPromotion: {
+            /**
+             * Format: uuid
+             * @description Identifier of this save attempt; send back when retrying a stopped save.
+             */
+            promotion_id: string;
             destination_path: string;
             init_git: boolean;
             /** @enum {string} */
@@ -15148,6 +15153,11 @@ export interface components {
             root_path: string;
             /** @description Initialise a git repository in the staged workspace before installation. */
             init_git?: boolean;
+            /**
+             * Format: uuid
+             * @description Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
+             */
+            promotion_id?: string;
         };
         UpdateProjectRootRequest: {
             is_primary?: boolean;

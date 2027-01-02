@@ -93,9 +93,10 @@ func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 			t.Fatalf("required profile %q missing from catalog", id)
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    profiles,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: profile.ID,
 			Declared:  true,

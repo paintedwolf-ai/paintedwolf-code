@@ -80,6 +80,9 @@ type ToolResultFacts struct {
 	// ScratchWorkers are workers that this call started to write only in their
 	// own scratch, which their coordinator cannot open.
 	ScratchWorkers []string
+	// ReadBeforeLanding names project paths that a later part of this command
+	// read before a landing queued in the same command ran at command end.
+	ReadBeforeLanding []string
 }
 
 // WithRowSecrets adds the columns in which the host replaced a secret value.
@@ -380,6 +383,20 @@ func (f ToolResultFacts) WithOutcome(outcome api.ToolResultOutcome) ToolResultFa
 	return next
 }
 
+// WithWorkflowAdvanced records workflow advancement without letting a neutral
+// observation overwrite an already-recorded advancement.
+func (f ToolResultFacts) WithWorkflowAdvanced(advanced *bool) ToolResultFacts {
+	if advanced == nil {
+		return f
+	}
+	if f.WorkflowAdvanced != nil && *f.WorkflowAdvanced && !*advanced {
+		return f
+	}
+	v := *advanced
+	f.WorkflowAdvanced = &v
+	return f
+}
+
 // Merge combines outcome and feedback.
 func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next := f.WithOutcome(other.Outcome)
@@ -391,10 +408,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.QueryYear = other.QueryYear
 	}
 	next.ContentReplaced = f.ContentReplaced || other.ContentReplaced
-	if other.WorkflowAdvanced != nil {
-		advanced := *other.WorkflowAdvanced
-		next.WorkflowAdvanced = &advanced
-	}
+	next = next.WithWorkflowAdvanced(other.WorkflowAdvanced)
 	if other.ProviderErrorCode != "" {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
@@ -416,6 +430,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithResultWorkers(other.ResultWorkers...)
 	next = next.WithScratchWorkers(other.ScratchWorkers...)
+	next = next.WithReadBeforeLanding(other.ReadBeforeLanding...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

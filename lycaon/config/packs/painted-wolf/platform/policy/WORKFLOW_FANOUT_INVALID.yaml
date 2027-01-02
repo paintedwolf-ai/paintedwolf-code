@@ -6,16 +6,17 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.agent_type, paintedwolf.count, paintedwolf.leg, paintedwolf.limit, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.workflow_allowed_agents]
+requires_facts: [paintedwolf.agent_type, paintedwolf.count, paintedwolf.leg, paintedwolf.limit, paintedwolf.plan_faults, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.workflow_allowed_agents]
 when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
-message: '{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.'
-what: '{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.'
-cause: '{{ paintedwolf.reason_cause }}'
+x-paintedwolf-decided-by: host
+message: '{% if paintedwolf.plan_faults %}The plan was refused with multiple faults.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}'
+what: '{% if paintedwolf.plan_faults %}The plan was refused with multiple faults: {{ paintedwolf.plan_faults }}.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}'
+cause: '{% if paintedwolf.plan_faults %}The plan failed validation on the fields listed above.{% else %}{{ paintedwolf.reason_cause }}{% endif %}'
 why: 'The plan is stored whole or not at all.'
-fix: '{{ paintedwolf.reason_fix }}'
+fix: '{% if paintedwolf.plan_faults %}Fix every listed fault{% if paintedwolf.workflow_allowed_agents %} (allowed agents: {{ paintedwolf.workflow_allowed_agents }}){% endif %} and write all rows again.{% else %}{{ paintedwolf.reason_fix }}{% endif %}'
 instead: 'Keep the rows that were right.'
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
@@ -66,3 +67,14 @@ x-paintedwolf-scenarios:
     vars: {leg: 1, field: agent_type, reason: not_allowed, agent_type: implementer}
   - id: differs
     vars: {leg: 2, field: rationale, reason: differs}
+  - id: multiple-faults
+    vars:
+      leg: 1
+      field: agent_type
+      reason: not_allowed
+      agent_type: implementer
+      workflow_allowed_agents: [security-reviewer]
+      plan_faults:
+        - "plan `threat_model`: required"
+        - "row 1 `agent_type`: `implementer` is not allowed in this phase"
+        - "row 1 `done_when`: required"

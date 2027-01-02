@@ -54,12 +54,14 @@ type ProgramOutcome struct {
 	Outputs                  []api.CommandProgramOutputWindow `json:"outputs,omitempty"`
 	Truncated                bool                             `json:"truncated,omitempty"`
 	ExecutedChildren         int                              `json:"executed_children"`
-	CompletedEffects         int                              `json:"completed_effects"`
-	UncertainEffects         int                              `json:"uncertain_effects"`
-	ChangedFiles             []string                         `json:"changed_files,omitempty"`
-	OmittedChangedFiles      int                              `json:"omitted_changed_files,omitempty"`
-	ChangedFilesPath         string                           `json:"changed_files_path,omitempty"`
-	ChangedFilesTruncated    bool                             `json:"changed_files_truncated,omitempty"`
+	// CompletedEffects counts child commands in this program that completed with
+	// effects (e.g. one sqlite3 invocation storing multiple rows counts as 1).
+	CompletedEffects      int      `json:"completed_effects"`
+	UncertainEffects      int      `json:"uncertain_effects"`
+	ChangedFiles          []string `json:"changed_files,omitempty"`
+	OmittedChangedFiles   int      `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath      string   `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated bool     `json:"changed_files_truncated,omitempty"`
 	// UnlistedEffects names the kinds of file change the program may have made
 	// that changed_files does not list.
 	UnlistedEffects []string `json:"unlisted_effects,omitempty"`
@@ -83,6 +85,14 @@ type ProgramOutcome struct {
 	WaitedJobs
 	UnstartedPrograms
 	SignaledPrograms
+}
+
+// programOutcomeFacts carries host-only settlement facts alongside a
+// ProgramOutcome without expanding its JSON contract.
+type programOutcomeFacts struct {
+	hasAdmittedActivity bool
+	hasLostFailure      bool
+	verdictUnreadable   bool
 }
 
 // WaitedJobs reports the jobs whose end a program waited for and how many did

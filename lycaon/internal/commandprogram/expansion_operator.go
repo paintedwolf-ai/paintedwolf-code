@@ -6,9 +6,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"mvdan.cc/sh/v3/expand"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"mvdan.cc/sh/v3/expand"
 )
 
 // operated expands ${name OP word}. Only = and := assign, in the frame the
@@ -107,13 +108,13 @@ func (r *expansionRun) parameterState(part commandsurface.ParameterPart) (string
 	}
 	if part.Subscript == "@" || part.Subscript == "*" {
 		elems, set := scopeArrayElements(r.scope, part.Name)
-		joined, err := r.joinParameterElements(elems)
+		joined, err := r.joinParameterElements(elems, part.Subscript)
 		return joined, set && len(elems) > 0, err
 	}
 	switch name := part.Name; {
 	case name == "@" || name == "*":
 		positional := r.scope.Positional()
-		joined, err := r.joinParameterElements(positional)
+		joined, err := r.joinParameterElements(positional, name)
 		return joined, len(positional) > 0, err
 	case positionalName(name):
 		positional := r.scope.Positional()
@@ -191,13 +192,14 @@ func convertCase(value, operator string) string {
 	return string(first) + value[width:]
 }
 
-func (r *expansionRun) joinParameterElements(values []string) (string, error) {
+func (r *expansionRun) joinParameterElements(values []string, subscript string) (string, error) {
+	sep := r.elementJoiner(subscript)
 	var size int64
 	for _, value := range values {
 		size += int64(len(value))
 	}
-	if len(values) > 0 {
-		size += int64(len(values) - 1)
+	if len(values) > 1 {
+		size += int64(len(values)-1) * int64(len(sep))
 	}
 	if size > r.expander.limits.valueBytes {
 		return "", r.expander.limits.exceeded("variable_value_bytes", size, r.span)
@@ -205,7 +207,7 @@ func (r *expansionRun) joinParameterElements(values []string) (string, error) {
 	if err := r.charge(r.ctx, size); err != nil {
 		return "", err
 	}
-	return strings.Join(values, " "), nil
+	return strings.Join(values, sep), nil
 }
 
 func caseSize(value, operator string) int64 {

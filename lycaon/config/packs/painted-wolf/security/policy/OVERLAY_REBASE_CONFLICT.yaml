@@ -1,5 +1,6 @@
 id: OVERLAY_REBASE_CONFLICT
 emit: banner
+decided_by: host
 severity: warning
 what: 'Overlay {{ paintedwolf.overlay_id }} (stacked on {{ paintedwolf.base_overlay_id }}) has {{ paintedwolf.conflict_count }} path(s) in conflict after rebasing onto the just-promoted parent{% if paintedwolf.conflict_paths %}: {{ paintedwolf.conflict_paths }}{% endif %}'
 cause: The parent's promoted content overlaps with regions the child also modified — the 3-way merge could not auto-reconcile

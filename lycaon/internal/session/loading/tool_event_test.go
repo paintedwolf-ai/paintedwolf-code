@@ -31,8 +31,8 @@ func TestReadSkillForToolGatesStockSkillsByOfferedToolsAndCopiesResources(t *tes
 	m := &Service{
 		Ledger:  ledger,
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -109,8 +109,8 @@ func TestReadSkillForToolDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 			m := &Service{
 				Ledger:  ledger,
 				decider: &decidetest.Fake{Scores: []float64{3.8}},
-				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-					return roster, nil
+				skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+					return roster, nil, nil
 				},
 			}
 			m.SetSkillBodyRenderer(func(_ context.Context, _ tools.ToolContext, sk skills.Skill) (string, error) {
@@ -156,15 +156,13 @@ func TestReadSkillForToolReadsTheCarryingRequest(t *testing.T) {
 	m := &Service{
 		Ledger:  turnload.NewLedger(),
 		decider: &decidetest.Fake{Scores: []float64{3.8}},
-		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic) {
-			return roster, nil
+		skills: func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error) {
+			return roster, nil, nil
 		},
 	}
 	readTool := &skilltools.SkillsReadTool{
-		TemplateVars: func(_ context.Context, tctx tools.ToolContext) map[string]any {
-			vars, err := prompts.SkillVars(tctx.Turn.Reader)
-			testutil.FailErr(t, "SkillVars", err)
-			return vars
+		TemplateVars: func(_ context.Context, tctx tools.ToolContext) (map[string]any, error) {
+			return prompts.SkillVars(tctx.Turn.Reader)
 		},
 	}
 	m.SetSkillBodyRenderer(readTool.RenderBody)
@@ -199,7 +197,7 @@ func requestTurn(t *testing.T, plan toolsurface.Plan, schemas map[string]map[str
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             plan,
 		Offered:          plan.ImmediateNames(),

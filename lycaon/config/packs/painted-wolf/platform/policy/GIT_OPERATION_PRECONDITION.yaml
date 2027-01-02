@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
+x-paintedwolf-decided-by: outside
 message: Git operation precondition failed
 what: This Git operation was refused.
 cause: '{{ paintedwolf.reason_cause }}'

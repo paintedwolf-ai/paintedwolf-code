@@ -1,0 +1,32 @@
+spec_version: "1.0"
+id: SANDBOX_ONE_USE_TEMP_PATH_REFUSED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+requires_facts: [paintedwolf.confine_applied, paintedwolf.refused_one_use_temp_paths, paintedwolf.sandbox_advice_applies, paintedwolf.scratch_available]
+when: >-
+  paintedwolf.confine_applied && size(paintedwolf.refused_one_use_temp_paths) > 0 && paintedwolf.sandbox_advice_applies
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
+x-paintedwolf-families: [isolation]
+message: the sandbox refused a one-use temporary path
+what: 'In `{{ tool }}`, the sandbox refused access to one-use temporary paths {{ paintedwolf.refused_one_use_temp_paths }}.'
+cause: These names are made anew for each run, so approving those exact paths would not let the next run through.
+why: ''
+fix: '{% if paintedwolf.scratch_available %}Direct the program to stage its temporary files in `$scratch` (for example with `TMPDIR="$scratch"`) or an attached writable folder instead of requesting a grant for the generated path.{% else %}Direct the program to stage its temporary files in an attached writable folder instead of requesting a grant for the generated path.{% endif %}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: with_scratch
+    vars:
+      tool: command
+      refused_one_use_temp_paths: [/private/var/folders/aa/bb/T/TemporaryItems/NSIRD_foo_123/out.tmp]
+      scratch_available: true
+  - id: without_scratch
+    vars:
+      tool: command
+      refused_one_use_temp_paths: [/tmp/stage.tmp (deleted)]
+      scratch_available: false

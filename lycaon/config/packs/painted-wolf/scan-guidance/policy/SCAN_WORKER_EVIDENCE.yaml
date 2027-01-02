@@ -4,7 +4,7 @@ category: informational
 severity: info
 message: |-
   ## Scan evidence
-  Read the findings of these scans by `scan_id` from `scan_findings` in the folder's database.
+  Read the findings of these scans by `scan_id` from `scan_findings` in `"$db/<folder>.db"`.
 scenarios:
   - id: available
     vars: {}

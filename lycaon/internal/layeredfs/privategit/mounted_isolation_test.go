@@ -72,11 +72,8 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 
 	err = os.WriteFile(workerFile(t, mgr, "view-mounted", "worker_edit.txt"), []byte("worker-new\n"), 0o644)
 	testutil.FailErr(t, "write worker_edit.txt", err)
-	exec := NewGitExecutor(mgr, "view-mounted")
-	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
-	testutil.FailErr(t, "git add", err)
-	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker mounted commit")
-	testutil.FailErr(t, "git commit", err)
+	runWorkerGit(t, mgr, "view-mounted", ".", "add", "worker_edit.txt")
+	runWorkerGit(t, mgr, "view-mounted", ".", "commit", "-m", "worker mounted commit")
 
 	trunkAfter := snapshotDirectoryTreeDigests(t, trunk)
 	assertDigestMapsEqual(t, "canonical trunk bytes and modes after copied-double in-place mutations", trunkBefore, trunkAfter)

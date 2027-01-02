@@ -145,7 +145,9 @@ the text. A scanner of a stopped parse sees the end of the text.
 
 The `parser` CI lane runs the tests of the root package. Tests that need
 upstream's repository are not in the copy: the inventory and lifecycle of its
-route campaign, and the witnesses kept in its C comparison harness.
+route campaign, and the witnesses kept in its C comparison harness (upstream's
+`.github` workflow files still name the deleted campaign test, though nothing
+runs them).
 `compat_ownership_test.go` leaves out evidence that names files of that harness.
 
 `ImportRef` names its kind with a type, and the generated language data also holds

@@ -21,10 +21,11 @@ func boardTestCoordReader(t *testing.T) prompts.Reader {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	r, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
@@ -60,9 +61,10 @@ func TestRenderBoardOrientationInject_WorkerSnapshotOmitsScanLegend(t *testing.T
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: "implement",
 		Declared:  true,
@@ -110,7 +112,7 @@ func TestBoardSendsToTheWorkersItLeavesOut(t *testing.T) {
 	}
 	snap := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"workers": named}}
 	for _, roots := range []int{0, 1} {
-		host := prompts.HostFacts{Profiles: profiles, RootCount: roots}
+		host := prompts.HostFacts{Profiles: profiles, RootCount: roots, SessionMode: "agent"}
 		unreadable := host
 		unreadable.RecordsUnreadable = true
 		for readable, facts := range map[bool]prompts.HostFacts{true: promptstest.WithRecords(host), false: unreadable} {

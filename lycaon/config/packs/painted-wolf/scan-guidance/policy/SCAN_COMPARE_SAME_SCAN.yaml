@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_SAME_SCAN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-decided-by: host
 message: old_scan_id and new_scan_id must differ
 what: 'scan_comparison() received the same id for baseline and new scan.'
 cause: A verify-fix loop needs a pre-fix baseline and a distinct post-fix scan.

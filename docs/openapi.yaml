@@ -34042,7 +34042,6 @@ components:
         - display_name
         - run_disposition
         - execution_state
-        - source_match
         - coverage
       description: One host-observed verification attempt or check observation.
       properties:
@@ -38068,12 +38067,17 @@ components:
       x-go-generate: true
       type: object
       required:
+        - promotion_id
         - destination_path
         - init_git
         - phase
         - updated_at
       additionalProperties: false
       properties:
+        promotion_id:
+          type: string
+          format: uuid
+          description: Identifier of this save attempt; send back when retrying a stopped save.
         destination_path:
           type: string
         init_git:
@@ -38874,6 +38878,10 @@ components:
         init_git:
           type: boolean
           description: Initialise a git repository in the staged workspace before installation.
+        promotion_id:
+          type: string
+          format: uuid
+          description: Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
     UpdateProjectRootRequest:
       x-go-generate: true
       x-export-bounds: true

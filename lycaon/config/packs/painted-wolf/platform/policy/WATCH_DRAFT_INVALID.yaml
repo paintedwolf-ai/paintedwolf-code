@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "WATCH_DRAFT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: The proposed watch is invalid
 what: 'The `standing_watches` row was refused at {{ paintedwolf.watch_invalid_fields }}: {{ paintedwolf.rejection_reason }}. Nothing in this transaction was saved.'
 cause: A watch that the person keeps runs without a chat. It can wait for a time, a Git ref or changed files of this project, and for nothing that belongs to one chat.

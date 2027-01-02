@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "CWD_NOT_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: outside
 message: '`{{ tool }}` cwd is not a directory'
 what: The requested cwd {{ paintedwolf.cwd }} could not be resolved to an existing directory for {{ tool }}.
 cause: The working directory must resolve to an existing directory within the permitted scope.

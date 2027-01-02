@@ -8,6 +8,7 @@ when: paintedwolf.operation == "grep" && paintedwolf.rejection_code == "GREP_MAT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep
+x-paintedwolf-decided-by: outside
 message: grep pattern exceeds safe search budget
 what: '{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} > {{ paintedwolf.maximum }}).{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}'
 cause: '{% if paintedwolf.grep_stop_memory %}The record is too long for the matching memory this pattern needs.{% else %}{% if paintedwolf.grep_input_path %}Matching this pattern against the record needs more work than the {{ paintedwolf.grep_stop_resource }} budget allows.{% else %}The pattern or matching operation exceeded an admitted search limit.{% endif %}{% endif %}'

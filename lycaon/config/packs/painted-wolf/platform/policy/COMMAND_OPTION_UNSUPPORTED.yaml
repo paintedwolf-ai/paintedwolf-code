@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_OPTION_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: native command option is unsupported
 what: '{% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}This command{% endif %} cannot use {% if paintedwolf.word %}{{ paintedwolf.word }}{% else %}the supplied option{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}.'
 cause: '{% if paintedwolf.expected_form %}Supported form: {{ paintedwolf.expected_form }}.{% endif %}'

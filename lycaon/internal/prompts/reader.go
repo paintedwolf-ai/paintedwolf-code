@@ -57,6 +57,9 @@ type HostFacts struct {
 	// FolderDatabase reports that a folder's database can be listed. A folder
 	// that is missing or needs approval has none.
 	FolderDatabase bool
+	// FolderDatabases are the quoted command words for each attached folder's
+	// database (e.g. `"$db/<folder>.db"`).
+	FolderDatabases []string
 	// RecordServices names the bound services that apply record writes. A
 	// relation whose service is not among them is read-only.
 	RecordServices []string
@@ -428,13 +431,12 @@ func projectReach(plan toolsurface.Plan, names []string, host HostFacts, profile
 	return offered, requestable
 }
 
-// readerSessionMode resolves the session mode a reader renders under. Unset is
-// agent, the mode a session has until it declares the ask ceiling; a value
-// outside the session-mode vocabulary is refused.
+// readerSessionMode resolves the session mode a reader renders under. Missing
+// or unknown values are refused at the source rather than defaulted.
 func readerSessionMode(raw string) (api.SessionMode, error) {
 	mode := api.SessionMode(strings.TrimSpace(raw))
 	if mode == "" {
-		return api.SessionModeAgent, nil
+		return "", fmt.Errorf("reader: session mode required")
 	}
 	if !slices.Contains(api.AllSessionModeValues(), mode) {
 		return "", fmt.Errorf("reader: unknown session mode %q", raw)
@@ -598,6 +600,15 @@ func (r Reader) CanChangeRecord(id string) bool {
 	return slices.Contains(r.view.RecordOperations, id)
 }
 
+// RecordAdmission returns the record reach and turn write policy that this
+// reader's statements meet.
+func (r Reader) RecordAdmission() (recordrelations.Reach, recordrelations.WriteMode, func(string) bool) {
+	services := r.view.RecordServices
+	return r.view.RecordReach, recordWriteMode(r.origin.host), func(service string) bool {
+		return slices.Contains(services, service)
+	}
+}
+
 func recordWriteMode(host HostFacts) recordrelations.WriteMode {
 	return recordrelations.WriteModeFor(host.SessionMode == string(api.SessionModeAsk))
 }
@@ -622,6 +633,13 @@ func (r Reader) Selection() promptunit.Selection {
 
 // Facts returns a copy of the template variable map describing this reader.
 func (r Reader) Facts() map[string]any { return maps.Clone(r.view.Facts) }
+
+// Fact returns the reader fact named by key without copying the whole fact map.
+// Callers must not mutate returned reference values.
+func (r Reader) Fact(key string) (any, bool) {
+	v, ok := r.view.Facts[key]
+	return v, ok
+}
 
 // FactToolDependencies returns a copy of the typed fact-to-offered-tool
 // dependencies recorded by the reader's fact producers.

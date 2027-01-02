@@ -34,7 +34,7 @@ type PythonMutationDoor struct {
 	roots map[pythonRootKey]pythondocuments.HostRootConfig
 	ops   pythondocuments.OperationLedger
 	// taken holds what the reviewed changes take away until they are published.
-	taken sourceview.PendingReports
+	taken sourceview.Pending
 }
 
 type pythonRootKey struct {
@@ -44,7 +44,20 @@ type pythonRootKey struct {
 
 // Taken holds what the changes of the program take away from files that the
 // session has not read as they are.
-func (d *PythonMutationDoor) Taken() *sourceview.PendingReports { return &d.taken }
+func (d *PythonMutationDoor) Taken() *sourceview.Pending { return &d.taken }
+
+// check returns the check of the content at target from the review of the
+// program, or makes it where no review came to this file.
+func (d *PythonMutationDoor) check(ctx context.Context, take taking, target mutationTarget) (sourceview.Checked, error) {
+	if checked, held := d.taken.At(target.Abs); held {
+		return checked, nil
+	}
+	checked, err := checkTaken(ctx, d.tctx, nil, take, target)
+	if err == nil {
+		d.taken.Hold(target.Abs, checked)
+	}
+	return checked, err
+}
 
 var _ pythondocuments.MutationDoor = (*PythonMutationDoor)(nil)
 
@@ -142,13 +155,17 @@ func (d *PythonMutationDoor) applyFile(ctx context.Context, req pythondocuments.
 	}
 	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.writeLanded(ctx, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
+		checked := sourceview.NewEntry(target.Abs)
+		if !req.Create {
+			if checked, err = d.check(ctx, taking{}, target); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+		}
 		var conflict *pythonruntime.RevisionConflict
-		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), agentStreamRequest{
-			Mode:        newEntryMode(req.Mode),
-			Target:      target,
-			Source:      bytes.NewReader(req.Bytes),
-			KnownAbsent: req.Create,
-			Replaces:    true,
+		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), checked, agentStreamRequest{
+			Mode:   newEntryMode(req.Mode),
+			Target: target,
+			Source: bytes.NewReader(req.Bytes),
 			BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 				if c := checkHeldTargetRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
 					conflict = c
@@ -213,11 +230,17 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		if c := checkLocationRevision(ctx, root.Dir, req.Target, req.BaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
+		target := d.mutationTargetFor(root, req.Target.RelPath)
+		checked := sourceview.EmptyFolder(target.Abs)
+		if !req.IsDir {
+			if checked, err = d.check(ctx, taking{removes: true}, target); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+		}
 		recordOrigin, err := evidence.BeginFileChanges(ctx)
 		if err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
-		target := d.mutationTargetFor(root, req.Target.RelPath)
 		target.Begin = markEffectStarted
 		kind := fseffect.RemoveFile
 		if req.IsDir {
@@ -225,7 +248,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		} else if info, statErr := os.Lstat(target.Abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 			kind = fseffect.RemoveLink
 		}
-		err = removeAgentPath(ctx, d.decided(req.Unrecoverable), target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
+		err = removeAgentPath(ctx, d.decided(req.Unrecoverable), checked, target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
 			d.recordDeleteEdit(req.Target, target, before)
 		})
 		if fseffect.OutcomeOf(err) == fseffect.Made {
@@ -325,7 +348,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
-			if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
+			if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), sourceview.Renamed(to.Abs), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 				return pythondocuments.PublishResult{}, err
 			}
 			return d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
@@ -420,8 +443,15 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 			}
 		}
+		checked := sourceview.Renamed(to.Abs)
+		if !sameFile {
+			var err error
+			if checked, err = d.check(ctx, taking{}, to); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+		}
 		to.Begin = markEffectStarted
-		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
+		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), checked, from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 		d.taken.Report(ctx, d.tctx, to.Abs)

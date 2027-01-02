@@ -1,8 +1,11 @@
 package privategit
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -11,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
 // A project can have more objects than could be copied or listed while a worker waits. So a mounted view's
@@ -26,9 +31,10 @@ func inProjectObjects(subRel string) bool {
 	return subRel == projectObjectsName || strings.HasPrefix(subRel, projectObjectsName+"/")
 }
 
-// requireWholeHistory refuses a shallow or partial clone before the worker commits anything: no checkpoint
-// could hold commits whose history is not there.
-func requireWholeHistory(project []authorizedObjectDir) error {
+// requireWholeHistory refuses a shallow clone, and a partial clone with missing objects, before the worker
+// commits anything: no checkpoint could hold commits whose history is not there.
+func requireWholeHistory(ctx context.Context, storeObjectsDir string, project []authorizedObjectDir, start repoStartState) error {
+	var promisorDir string
 	for _, dir := range project {
 		_, err := os.Lstat(filepath.Join(filepath.Dir(dir.path), "shallow"))
 		if err == nil {
@@ -41,9 +47,53 @@ func requireWholeHistory(project []authorizedObjectDir) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasSuffix(pack.Name(), ".promisor") }) {
-			return fmt.Errorf("%w: %s is a partial clone", ErrCorruptObjectStore, filepath.Dir(dir.path))
+		if promisorDir == "" && slices.ContainsFunc(packs, func(pack fs.DirEntry) bool { return strings.HasSuffix(pack.Name(), ".promisor") }) {
+			promisorDir = filepath.Dir(dir.path)
 		}
+	}
+	if promisorDir == "" {
+		return nil
+	}
+	var projectDirs []string
+	for _, dir := range project {
+		root, err := openAuthorizedObjectRoot(dir)
+		if err != nil {
+			return err
+		}
+		_ = root.Close()
+		projectDirs = append(projectDirs, dir.path)
+	}
+	var stdinBuf bytes.Buffer
+	seen := make(map[string]struct{}, len(start.tips)+len(start.refs))
+	addTip := func(raw string) {
+		oid := strings.ToLower(strings.TrimSpace(raw))
+		if len(oid) == 40 && isHexString(oid) {
+			if _, ok := seen[oid]; !ok {
+				seen[oid] = struct{}{}
+				stdinBuf.WriteString(oid)
+				stdinBuf.WriteByte('\n')
+			}
+		}
+	}
+	for _, tip := range start.tips {
+		addTip(tip)
+	}
+	for _, oid := range start.refs {
+		addTip(oid)
+	}
+	if stdinBuf.Len() == 0 {
+		return nil
+	}
+	check, err := newCheckRepoIn(filepath.Dir(storeObjectsDir), projectDirs...)
+	if err != nil {
+		return err
+	}
+	defer check.close()
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--no-object-names", "--missing=error", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, io.Discard); err != nil {
+		if causeOf(err) == CauseCheckFailed {
+			return fmt.Errorf("%w: %s is a partial clone with missing objects: %w", ErrCorruptObjectStore, promisorDir, err)
+		}
+		return err
 	}
 	return nil
 }

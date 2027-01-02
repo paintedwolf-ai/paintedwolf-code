@@ -354,7 +354,7 @@ func TestPrepareStackedWorkerViewReleasesOnlyOwnGitLeaseWhenAcquireClaimFails(t 
 
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // parent-git\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
-	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-parent", "app.go")
+	commitOnBranch(t, fx.gitMgr, view, "primary", "feat-parent", "app.go")
 	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-parent-lease")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
 
@@ -425,7 +425,7 @@ func publishParentWithBrokenHead(t *testing.T, fx *recoveryFixture, checkpointID
 	t.Cleanup(func() { _, _ = fx.mountedAdp.Release(context.Background(), view.ViewID) })
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // parent\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
-	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-parent", "app.go")
+	commitOnBranch(t, fx.gitMgr, view, "primary", "feat-parent", "app.go")
 	state, err := fx.gitMgr.CaptureCheckpointGitState(t.Context(), view.ViewID, checkpointID)
 	testutil.FailErr(t, "capture parent Git", err)
 	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{

@@ -688,7 +688,7 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 		return PublishResult{}, pythonruntime.ErrnoEROFS
 	}
 	if root.AdmitPath != nil {
-		if err := root.AdmitPath(ctx, req.Target.RelPath, PathWrite, false); err != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, PathRemove, false); err != nil {
 			return PublishResult{}, err
 		}
 	}

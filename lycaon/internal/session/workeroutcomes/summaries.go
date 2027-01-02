@@ -101,7 +101,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if report.Brief == "" {
 			report.Brief = summary
 		}
-		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
+		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), SessionLedger: m.evidenceStore, Pipeline: m.oarPipeline})
 		if err != nil {
 			return "", err
 		}

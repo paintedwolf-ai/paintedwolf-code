@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // NativeOperation binds one catalog command to its existing typed owner under
@@ -304,6 +304,16 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
+	if d.run.programOut != nil && d.run.programOut.HasPendingLanding() && spec.Name != "sqlite3" {
+		rootAbs := d.run.tc.ActiveRootPath()
+		if rootAbs == "" && len(d.run.tc.Source.Roots) > 0 {
+			rootAbs = d.run.tc.Source.Roots[0].Path
+		}
+		if rootAbs == "" {
+			rootAbs = d.paths.Cwd().Abs
+		}
+		recordPendingLandingReads(d.run.programOut, rootAbs, d.paths.Cwd().Abs, nil, request.Argv.Values()[1:])
+	}
 	switch {
 	case launches:
 		result, err = d.invokeExternal(ctx, request, streams)
@@ -391,17 +401,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		reject := tools.AskModeReject("command")
 		reject.Data["command"] = command
 		reject.Data["reason"] = "external_exec"
-		if d.run.sessions != nil {
-			sessionID := d.run.tc.ChatSessionID()
-			if sessionID == "" {
-				sessionID = d.run.tc.Identity.SessionID
-			}
-			if sess, err := d.run.sessions.Get(ctx, sessionID); err == nil && sess != nil && sess.Mode != "" {
-				reject.Data[commandsurface.RejectSessionMode] = string(sess.Mode)
-				if sess.Mode == api.SessionModeAgent {
-					reject.Data[commandsurface.RejectModeDenied] = true
-				}
-			}
+		if cause, err := tools.AskModeRefusalCause(ctx, d.run.tc, d.run.sessions); err == nil {
+			reject.Data[commandsurface.RejectRefusalCause] = string(cause)
 		}
 		if request.Gap != nil {
 			if forms := d.nativeForms(ctx, request.Gap); forms != "" {
@@ -493,6 +494,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
+					opTrackerFromContext(ctx).addReadableOrigins(d.run.externalReadableOrigins(ctx, cwd.Abs))
 					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
 				})
 			}}, nil
@@ -766,11 +768,12 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 }
 
 type programChild struct {
-	id        string
-	reference string
-	bound     toolcontract.BoundOperation
-	review    toolcontract.ReviewedOperationInputs
-	release   func()
+	id             string
+	reference      string
+	bound          toolcontract.BoundOperation
+	review         toolcontract.ReviewedOperationInputs
+	release        func()
+	failureHandled bool
 }
 
 func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, command string, request commandprogram.OperationRequest, cause error) (toolcontract.ProducerResult, error) {
@@ -837,7 +840,9 @@ func (d *ProgramDispatcher) prepareDefinition(ctx context.Context, definition to
 	if err != nil {
 		return programChild{}, err
 	}
-	return d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child, err := d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child.failureHandled = request.FailureHandled
+	return child, err
 }
 
 func (d *ProgramDispatcher) prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error) {
@@ -895,6 +900,7 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	if settlement.Result.Evidence.Kind == toolcontract.AcceptedUnpublishedWrite {
 		settlement.AcceptedRevision = settlement.Result.Evidence.EvidenceRef
 	}
+	settlement.FailureHandled = settlement.FailureHandled || child.failureHandled
 	settlement.DetailReference = child.reference
 	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
 		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
@@ -972,4 +978,55 @@ func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogra
 		}
 	}
 	return projectpaths.DatabaseMentioned(paths, argv)
+}
+
+func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs, cwdAbs string, targets []commandprogram.PathTarget, args []string) {
+	if out == nil {
+		return
+	}
+	cleanRoot := ""
+	if rootAbs != "" {
+		cleanRoot = filepath.Clean(rootAbs)
+	}
+	addPath := func(raw string, rels *[]string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || strings.HasPrefix(p, "-") {
+			return
+		}
+		if !filepath.IsAbs(p) && cwdAbs != "" {
+			p = filepath.Join(cwdAbs, p)
+		}
+		p = filepath.Clean(p)
+		if !filepath.IsAbs(p) {
+			if p == "." || filepath.IsLocal(p) {
+				*rels = append(*rels, filepath.ToSlash(p))
+			}
+			return
+		}
+		if cleanRoot == "" {
+			return
+		}
+		rel, err := filepath.Rel(cleanRoot, p)
+		if err != nil {
+			if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+				if evalTarget, err2 := filepath.EvalSymlinks(filepath.Dir(p)); err2 == nil {
+					rel, err = filepath.Rel(evalRoot, filepath.Join(evalTarget, filepath.Base(p)))
+				}
+			}
+		}
+		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			*rels = append(*rels, filepath.ToSlash(rel))
+		}
+	}
+	var rels []string
+	for _, target := range targets {
+		if target.Write {
+			continue
+		}
+		addPath(target.Path, &rels)
+	}
+	for _, arg := range args {
+		addPath(arg, &rels)
+	}
+	out.RecordReadAfterPendingLanding(rels...)
 }

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "IMAGE_FORMAT_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_image
+x-paintedwolf-decided-by: outside
 message: view_image format unsupported
 what: '{{ tool }} does not support the image format of {{ paintedwolf.path }}.'
 cause: 'The file extension {{ paintedwolf.extension }} is not among supported visual formats ({{ paintedwolf.supported_formats }}).'

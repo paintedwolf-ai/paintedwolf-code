@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_R
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: host
 message: chown:chown cannot chown to root uid
 what: The requested root ownership target {{ paintedwolf.ownership_target }} is unavailable for chown.
 cause: The requested root identity differs from this host’s user identity.

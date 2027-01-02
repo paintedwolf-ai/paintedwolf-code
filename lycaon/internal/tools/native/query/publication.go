@@ -93,7 +93,7 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	if err := work.resize(int64(len(text))); err != nil {
 		return err
 	}
-	input := native.WriteInput{Path: source.abs, Content: text, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
+	input := native.WriteInput{Path: source.abs, Content: text, Edits: true, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
 	sourceBytes, err := textfile.EncodedSize(source.text, source.encoding)
 	if err != nil {
 		return err

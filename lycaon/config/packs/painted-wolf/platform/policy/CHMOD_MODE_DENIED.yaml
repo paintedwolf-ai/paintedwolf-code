@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_M
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chmod
+x-paintedwolf-decided-by: host
 message: chmod mode is not in the allowlist
 what: chmod mode {{ paintedwolf.mode }} is not in the bundled allowlist.
 cause: The requested permission mode or its symbolic result is not permitted.

@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_id, paintedwolf.status]
 when: paintedwolf.rejection_code == "SCAN_NOT_COMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_drilldown
+x-paintedwolf-decided-by: outside
 message: 'Scan not complete — results not ready yet'
 what: 'Scan {{ paintedwolf.scan_id }} exists with status {{ paintedwolf.status }}; its findings can be read only once it has completed successfully.'
 cause: Host SAST/SCA/secrets is still pending or running, or the scan failed before ingest.

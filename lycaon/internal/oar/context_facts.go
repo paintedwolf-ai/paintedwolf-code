@@ -131,6 +131,7 @@ type WorkersFacts struct {
 	WorkerAttemptedMutation bool
 	ScopeMode               string
 	ProfileMutationCapable  bool
+	RosterHasFileReader     bool
 	BaseOverlayID           string
 	BaseOverlayResolves     bool
 	BaseOverlayChecked      bool
@@ -141,7 +142,6 @@ type WorkersFacts struct {
 	MaxReadWorkers          int64
 	MaxWriteWorkers         int64
 	AgentIsScout            bool
-	AgentIsImplementer      bool
 }
 
 type GroundingFacts struct {
@@ -151,8 +151,6 @@ type GroundingFacts struct {
 	ClaimsCompletion           bool
 	HasMatchingLedgerJob       bool
 	WorkerSummaryPresent       bool
-	WorkerArtifactPresent      bool
-	WorkerArtifactMeasured     bool
 	CitationUnverifiable       bool
 	ScoutSurveyEvidencePresent bool
 	SurfaceClaimUngrounded     bool
@@ -221,6 +219,9 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	// RefusedOneUseTempPaths are per-run generated temporary paths or unlinked
+	// kernel paths whose exact name cannot admit the next run.
+	RefusedOneUseTempPaths []string
 	// RefusedRecoveryPaths are writes to what the host keeps to restore a project.
 	RefusedRecoveryPaths []string
 	// RefusedRulePaths are paths a path rule denies, and RefusedPathRules the

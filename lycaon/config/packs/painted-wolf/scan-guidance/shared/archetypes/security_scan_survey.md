@@ -6,7 +6,7 @@
 
 **Scanner triage:** follow this procedure before native discovery:
 {% if can_read.scan_findings %}
-1. If the host supplies workflow **`scan_ids`**, read exactly those; never substitute another scan. Otherwise take the full id from `scan_runs` on the folder's database: {% include "partials/read-scan-state.md" %}. A board assessment token is not a scan id. If a bound id is unavailable, report it.
+1. If the host supplies workflow **`scan_ids`**, read exactly those; never substitute another scan. Otherwise take the full id from `scan_runs` on {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %}: {% include "partials/read-scan-state.md" %}. A board assessment token is not a scan id. If a bound id is unavailable, report it.
 2. **`scan_runs`** for the state, then **`scan_findings`**: `SELECT severity, rule_id, path, line, summary FROM scan_findings WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY severity_rank, path LIMIT 50`. Inspect source at the returned paths to adjudicate warnings.
 3. After a fix, **`scan_comparison('<new_scan_id>', '<old_scan_id>')`** with the assigned scans; without the second id it takes the previous comparable one. Board regression tails are orientation, not change evidence.
 
@@ -20,7 +20,7 @@
 
 {% endif %}- `failed`, `stale`, or no scan at all: report unavailable evidence, not a clean result. Stop asking for it.
 
-Without usable findings, answer any assigned concrete source questions. If unavailable scans prevent the assigned triage, finish `partial` with that limitation. A completed empty scan can complete a scan-only leg; it does not prove the absence of vulnerabilities or complete a threat-model survey.
+Without usable findings, answer any assigned concrete source questions. If unavailable scans prevent the assigned triage, finish `blocked` with that limitation. A completed empty scan can complete a scan-only leg; it does not prove the absence of vulnerabilities or complete a threat-model survey.
 
 ## Scanner-triage scope and ceiling
 

@@ -1,6 +1,6 @@
 # Compare change history with today's code
 
-{% if can_git_read %}The folder's database under Workspace folders holds its commits and the definitions and calls of its current files. Run each query with `sqlite3 -readonly` on that database.
+{% if can_git_read %}{% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %} holds its commits and the definitions and calls of its current files. Run each query with `sqlite3 -readonly` on that database.
 
 ## Often changed and often called
 

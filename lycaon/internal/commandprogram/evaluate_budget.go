@@ -69,6 +69,9 @@ type evaluation struct {
 	procSubstFDs map[int]bool
 	// cpuUnmeasured is set when a time report counted native operations.
 	cpuUnmeasured atomic.Bool
+	// unrecordedLostFailure is set when an unrecorded local-state builtin
+	// ends nonzero outside a handled context.
+	unrecordedLostFailure atomic.Bool
 	// pristine is the root frame as the program found it, which a check's own
 	// command text starts from.
 	pristineMu sync.Mutex
@@ -154,7 +157,7 @@ func (f *frame) begin(loc commandsurface.SyntaxLocation, command string) (*child
 	e.live++
 	e.mu.Unlock()
 	inv := NextExecution(f.parent, string(loc.ID), loc.Span)
-	return &childRun{frame: f, inv: inv, producer: true, record: ChildRecord{Identity: inv.Identity, SourceUnitID: inv.SourceUnitID, Span: loc.Span, Command: command}}, nil
+	return &childRun{frame: f, inv: inv, producer: true, record: ChildRecord{Identity: inv.Identity, SourceUnitID: inv.SourceUnitID, Span: loc.Span, Command: command, FailureHandled: f.failureHandled || f.errexitIgnored}}, nil
 }
 
 func (c *childRun) settle(ctx context.Context, result toolcontract.ProducerResult, diagnostic error) {
@@ -206,8 +209,9 @@ func (e *evaluation) outcome(root *frame) ProgramOutcome {
 	defer e.mu.Unlock()
 	out := ProgramOutcome{Status: root.state.control.Status(), Comparison: root.state.control.comparison, Exited: root.state.control.Exited(),
 		Children: append([]ChildRecord(nil), e.children...), Sources: append([]SourceRecord(nil), e.sources...), Jobs: append([]string(nil), e.jobs...),
-		Starts:            root.starts,
-		CPUTimeUnmeasured: e.cpuUnmeasured.Load()}
+		Starts:                root.starts,
+		CPUTimeUnmeasured:     e.cpuUnmeasured.Load(),
+		unrecordedLostFailure: &e.unrecordedLostFailure}
 	if stop, ok := root.state.latch.Stop(); ok {
 		out.Stop = &stop
 	}

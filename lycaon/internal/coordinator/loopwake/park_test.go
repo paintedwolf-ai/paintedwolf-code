@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -646,7 +647,9 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 		t.Fatal("outdated PhaseAdvanced unexpectedly interrupted parked program")
 	}
 
-	// 3. Current PhaseAdvanced: interrupts parked program and allows wake to proceed.
+	// 3. Current PhaseAdvanced: ends parked program whose condition was not met
+	// as phase_advanced (not satisfied and not TOOL_OWNER_INTERRUPTED) and allows
+	// the wake to proceed.
 	outdated = false
 	handled, preserve = f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
 		wake:   anchor.PhaseAdvanced,
@@ -656,7 +659,77 @@ func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
 		t.Fatalf("current PhaseAdvanced settleDurableWaitWake = (%v, %v), want (false, false)", handled, preserve)
 	}
 	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
-		t.Fatal("current PhaseAdvanced did not interrupt parked program")
+		t.Fatal("current PhaseAdvanced did not end parked program")
+	}
+	ended := takeEndedWaits(t, f.loop, parkSession)
+	if len(ended) != 1 || ended[0].Outcome != awaitstore.OutcomePhaseAdvanced || ended[0].Code != "" {
+		t.Fatalf("PhaseAdvanced ended waits = %+v, want single phase_advanced wait with empty code", ended)
+	}
+	header, _, _ := strings.Cut(WaitEndedText(ended[0]), "\n")
+	if header != "Wait ended before program_done (phase_advanced)" {
+		t.Fatalf("PhaseAdvanced WaitEndedText header = %q, want %q", header, "Wait ended before program_done (phase_advanced)")
+	}
+	if again := takeEndedWaits(t, f.loop, parkSession); len(again) != 0 {
+		t.Fatalf("PhaseAdvanced wait delivered more than once: %+v", again)
+	}
+}
+
+func TestParkedPhaseAdvancedReportsConditionMetAndNewStepAsThemselves(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		state       api.CommandProgramState
+		result      string
+		wantOutcome awaitstore.Outcome
+		wantHeader  string
+	}{
+		{
+			name:        "condition met before advance",
+			state:       api.CommandProgramStateCompleted,
+			result:      `{"program_id":"phase-cond","state":"completed","status":0}`,
+			wantOutcome: awaitstore.OutcomeCompleted,
+			wantHeader:  "Wait ended: program_done (completed)",
+		},
+		{
+			name:        "new step ended unmet wait",
+			state:       api.CommandProgramStateInterrupted,
+			result:      `{"program_id":"phase-step","state":"interrupted","status":130}`,
+			wantOutcome: awaitstore.OutcomePhaseAdvanced,
+			wantHeader:  "Wait ended before program_done (phase_advanced)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newParkFixture(t)
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-" + tc.name, Agent: orchestration.ProfileCoordinator},
+				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			}
+			_, err := ProgramParking{Subscriptions: f.loop.Subscriptions}.ParkProgram(t.Context(), tctx, tools.ProgramPark{
+				ProgramID: "prog-" + tc.name, Reason: "wait on records", Claim: func() bool { return true },
+				Interrupt: func(context.Context) tools.ProgramReceipt {
+					return tools.ProgramReceipt{State: tc.state, Result: tc.result}
+				},
+			})
+			testutil.FailErr(t, "park program", err)
+
+			handled, preserve := f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
+				wake:   anchor.PhaseAdvanced,
+				inform: anchor.PhaseAdvanced,
+			})
+			if handled || preserve {
+				t.Fatalf("settleDurableWaitWake = (%v, %v), want (false, false)", handled, preserve)
+			}
+			ended := takeEndedWaits(t, f.loop, parkSession)
+			if len(ended) != 1 || ended[0].Outcome != tc.wantOutcome || ended[0].Code != "" {
+				t.Fatalf("ended waits = %+v, want single %q with empty code", ended, tc.wantOutcome)
+			}
+			header, _, _ := strings.Cut(WaitEndedText(ended[0]), "\n")
+			if header != tc.wantHeader {
+				t.Fatalf("WaitEndedText header = %q, want %q", header, tc.wantHeader)
+			}
+			if again := takeEndedWaits(t, f.loop, parkSession); len(again) != 0 {
+				t.Fatalf("wait delivered more than once: %+v", again)
+			}
+		})
 	}
 }
 

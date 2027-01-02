@@ -1,4 +1,4 @@
 steps:
   - record: "deliveries"
     set: {leg_status: "complete", summary: "WHAT YOU FOUND"}
-    say: "Then deliver with {% if load %}{{ load }}, then {% endif %}{{ call }} and `findings` grounded in its result. If the scope cannot be observed, deliver `partial` with the limitation in `remaining_risk`."
+    say: "Then deliver with {% if load %}{{ load }}, then {% endif %}{{ call }} and `findings` grounded in its result. If the scope cannot be observed, deliver `blocked` with the limitation in `remaining_risk`."

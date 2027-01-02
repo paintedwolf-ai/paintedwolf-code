@@ -28,6 +28,7 @@ Confinement checks whether an effect stayed within permitted capability, not cor
 Each quiet is a decision with an accepted cost; changing one means revisiting its reason.
 
 - **Recoverable work is quiet.** Source history tracks agent edits in attached folders, so mistakes are undone.
+- **A repository goes as a whole or not at all.** Removing a folder together with the Git repository in it is an ordinary removal: quiet in the chat's own scratch and wherever the host keeps it whole for undo, and asking once only where the host cannot keep it whole. A change inside `.git` alone stays refused, as does removing a repository that an attached folder or another worktree still uses. The built-in commands and the `python` tool judge this by what the removal covers on disk; a started program, a shell's `python3` included, writes within its sandbox and is not judged file by file.
 - **Observed work is quiet.** A recorded destination can be audited afterwards, so a new host does not ask alone. After reading untrusted content, the chat's next send to a host asks once.
 - **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
 - **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
@@ -175,7 +176,7 @@ Inside every path grant, including `/`, the control-plane, protected and agent-p
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
-A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An origin that cannot be read counts as outside.
+A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An installed program's printed, piped, scratch, and output writes carry the origins of held files it could read, while files it writes into the project keep an origin only where the host knows the content came from a held source. An origin that cannot be read counts as outside.
 
 ### Rule of two
 

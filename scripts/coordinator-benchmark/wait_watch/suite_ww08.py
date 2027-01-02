@@ -327,6 +327,7 @@ def run_slot_c28(
                 "prompt": "Check build status.",
                 "daily_run_cap": 4,
                 "time_zone": "UTC",
+                "allow_unpriced": True,
                 "conditions": [{"kind": "timer", "every_minutes": 60}],
             },
         )

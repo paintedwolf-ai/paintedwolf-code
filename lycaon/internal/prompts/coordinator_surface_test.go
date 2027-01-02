@@ -20,10 +20,11 @@ func coordinatorSurfaceInput(t *testing.T, surfaceID string) (prompts.HostFacts,
 	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
 	testutil.FailErr(t, "CompileSurfacePlan", err)
 	return prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

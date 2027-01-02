@@ -65,11 +65,9 @@ func TestACheckpointListsOnlyWhatIsNew(t *testing.T) {
 	trunk := projectWithHistory(t, history)
 	mgr := newTestManager(t, t.TempDir())
 	newMountedViewWithManager(t, mgr, "w", trunk)
-	git := NewGitExecutor(mgr, "w")
 	checkpoint := func(name string) *CheckpointGitState {
 		t.Helper()
-		_, err := git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", name)
-		testutil.FailErr(t, "commit", err)
+		runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", name)
 		state, err := mgr.CaptureCheckpointGitState(t.Context(), "w", name)
 		testutil.FailErr(t, "checkpoint", err)
 		testutil.FailErr(t, "export", mgr.ExportCheckpointObjects(t.Context(), "w", state, filepath.Join(t.TempDir(), "out")))
@@ -108,9 +106,8 @@ func TestAProjectMayDropWhatAWorkerStartedFrom(t *testing.T) {
 	gittest.Run(t, trunk, "reflog", "expire", "--expire=now", "--all")
 	gittest.Run(t, trunk, "gc", "--prune=now")
 
+	runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", "on top")
 	git := NewGitExecutor(mgr, "w")
-	_, err = git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "on top")
-	testutil.FailErr(t, "commit", err)
 	log, err := git.Run(t.Context(), ".", "rev-list", "HEAD")
 	testutil.FailErr(t, "read history", err)
 	if !strings.Contains(log, started) {
@@ -129,14 +126,12 @@ func TestAnEarlierRepositoryBorrowsFromTheProject(t *testing.T) {
 	backing := t.TempDir()
 	mgr := newTestManager(t, backing)
 	newMountedViewWithManager(t, mgr, "w", trunk)
-	git := NewGitExecutor(mgr, "w")
-	_, err := git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "before")
-	testutil.FailErr(t, "commit", err)
+	runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", "before")
 	waitForKeepers(t, mgr, "w")
 
 	later := newTestManager(t, backing)
 	core := newMountedViewWithManager(t, later, "w", trunk)
-	git = NewGitExecutor(later, "w")
+	git := NewGitExecutor(later, "w")
 	for ref, want := range map[string]string{"HEAD": "before\n", "topic": "topic\n"} {
 		got, err := git.Run(t.Context(), ".", "log", "-1", "--format=%s", ref)
 		testutil.FailErr(t, "read "+ref, err)
@@ -163,6 +158,95 @@ func TestAProjectWithoutItsWholeHistoryIsRefused(t *testing.T) {
 			t.Errorf("a %s clone: %v", name, err)
 		}
 	}
+}
+
+// A partial clone with a promisor pack is accepted when every reachable object is present locally,
+// and still refused when another branch is missing objects.
+func TestACompletePartialCloneIsAccepted(t *testing.T) {
+	t.Parallel()
+	requirePromisor := func(t *testing.T, repoDir string) {
+		t.Helper()
+		matches, err := filepath.Glob(filepath.Join(repoDir, ".git", "objects", "pack", "*.promisor"))
+		testutil.FailErr(t, "glob promisor", err)
+		if len(matches) == 0 {
+			t.Fatalf("expected *.promisor in %s", repoDir)
+		}
+	}
+
+	t.Run("one_commit_partial_clone", func(t *testing.T) {
+		t.Parallel()
+		source := projectWithHistory(t, 1)
+		gittest.Run(t, source, "config", "uploadpack.allowFilter", "true")
+		clone := filepath.Join(t.TempDir(), "clone")
+		gittest.Run(t, source, "-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", "file://"+source, clone)
+		requirePromisor(t, clone)
+
+		mgr := newTestManager(t, t.TempDir())
+		newMountedViewWithManager(t, mgr, "w", clone)
+		_, err := mgr.InitRepo(t.Context(), "w", ".")
+		testutil.FailErr(t, "init complete partial clone", err)
+		git := NewGitExecutor(mgr, "w")
+		gotHead, err := git.Run(t.Context(), ".", "rev-parse", "HEAD")
+		testutil.FailErr(t, "rev-parse HEAD", err)
+		wantHead := gittest.Run(t, clone, "rev-parse", "HEAD")
+		if strings.TrimSpace(gotHead) != strings.TrimSpace(wantHead) {
+			t.Fatalf("HEAD = %q, want %q", strings.TrimSpace(gotHead), strings.TrimSpace(wantHead))
+		}
+		if _, err := git.Run(t.Context(), ".", "status", "--porcelain"); err != nil {
+			t.Fatalf("git status: %v", err)
+		}
+		state, err := mgr.CaptureCheckpointGitState(t.Context(), "w", "checkpoint")
+		testutil.FailErr(t, "checkpoint", err)
+		testutil.FailErr(t, "verify checkpoint", mgr.VerifyCheckpointHistory(t.Context(), state))
+	})
+
+	t.Run("fetched_complete_partial_clone", func(t *testing.T) {
+		t.Parallel()
+		source := projectWithHistory(t, 3)
+		gittest.Run(t, source, "config", "uploadpack.allowFilter", "true")
+		clone := filepath.Join(t.TempDir(), "clone")
+		gittest.Run(t, source, "-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", "file://"+source, clone)
+		requirePromisor(t, clone)
+		// Walking all objects in the partial clone lazily fetches every missing blob from source.
+		gittest.Run(t, clone, "-c", "protocol.file.allow=always", "rev-list", "--objects", "--all")
+		requirePromisor(t, clone)
+
+		mgr := newTestManager(t, t.TempDir())
+		newMountedViewWithManager(t, mgr, "w", clone)
+		_, err := mgr.InitRepo(t.Context(), "w", ".")
+		testutil.FailErr(t, "init fetched partial clone", err)
+		git := NewGitExecutor(mgr, "w")
+		gotHead, err := git.Run(t.Context(), ".", "rev-parse", "HEAD")
+		testutil.FailErr(t, "rev-parse HEAD", err)
+		wantHead := gittest.Run(t, clone, "rev-parse", "HEAD")
+		if strings.TrimSpace(gotHead) != strings.TrimSpace(wantHead) {
+			t.Fatalf("HEAD = %q, want %q", strings.TrimSpace(gotHead), strings.TrimSpace(wantHead))
+		}
+		if _, err := git.Run(t.Context(), ".", "status", "--porcelain"); err != nil {
+			t.Fatalf("git status: %v", err)
+		}
+	})
+
+	t.Run("missing_object_on_other_branch_still_refused", func(t *testing.T) {
+		t.Parallel()
+		source := projectWithHistory(t, 1)
+		gittest.Run(t, source, "checkout", "-qb", "other")
+		testutil.FailErr(t, "write other", os.WriteFile(filepath.Join(source, "other.txt"), []byte("only on other\n"), 0o644))
+		gittest.Run(t, source, "add", "other.txt")
+		gittest.Run(t, source, "commit", "-qm", "other")
+		gittest.Run(t, source, "checkout", "-q", "-")
+		gittest.Run(t, source, "config", "uploadpack.allowFilter", "true")
+
+		clone := filepath.Join(t.TempDir(), "clone")
+		gittest.Run(t, source, "-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", "file://"+source, clone)
+		requirePromisor(t, clone)
+
+		mgr := newTestManager(t, t.TempDir())
+		newMountedViewWithManager(t, mgr, "w", clone)
+		if _, err := mgr.InitRepo(t.Context(), "w", "."); !errors.Is(err, ErrCorruptObjectStore) {
+			t.Fatalf("partial clone with missing object on other branch: got %v, want %v", err, ErrCorruptObjectStore)
+		}
+	})
 }
 
 // An entry that only announces a file names an object that Git does not write.

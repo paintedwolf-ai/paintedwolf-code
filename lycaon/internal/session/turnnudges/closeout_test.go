@@ -82,7 +82,7 @@ func profileReader(t *testing.T, profileID string) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: profileID, Declared: true})
 	testutil.FailErr(t, "profile reader", err)
 	return reader

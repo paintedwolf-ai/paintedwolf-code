@@ -234,7 +234,7 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if err := p.prepareWorktree(ctx); err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
-		removeErr := p.owners.Git.RemoveWorktree(ctx, repo.Root, bound.Resolved.Abs)
+		removeErr := p.mutations().RemoveWorktree(ctx, tc, p.owners.Git, repo.Root, bound.Resolved)
 		failed = removeErr != nil
 		if removeErr != nil {
 			return settleGitError(removeErr, stderr, toolcontract.EffectNone)

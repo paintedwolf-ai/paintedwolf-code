@@ -2790,7 +2790,7 @@ type CompletionReportVerificationAttempt struct {
 	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
 	ExitCode           *int                        `json:"exit_code,omitempty"`
 	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
-	SourceMatch        VerificationSourceMatch     `json:"source_match"`
+	SourceMatch        VerificationSourceMatch     `json:"source_match,omitempty"`
 	Coverage           VerificationCoverage        `json:"coverage"`
 	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
 	DetailRef          string                      `json:"detail_ref,omitempty"`
@@ -7549,6 +7549,8 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 
 // ProjectPromotion
 type ProjectPromotion struct {
+	// Identifier of this save attempt; send back when retrying a stopped save.
+	PromotionID     string `json:"promotion_id"`
 	DestinationPath string `json:"destination_path"`
 	InitGit         bool   `json:"init_git"`
 	Phase           string `json:"phase"`
@@ -7911,6 +7913,8 @@ type PromoteProjectRequest struct {
 	RootPath string `json:"root_path"`
 	// Initialise a git repository in the staged workspace before installation.
 	InitGit bool `json:"init_git,omitempty"`
+	// Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
+	PromotionID string `json:"promotion_id,omitempty"`
 }
 
 // PromptAcceptedResponse

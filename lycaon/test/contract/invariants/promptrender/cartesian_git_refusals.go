@@ -207,7 +207,12 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	faults := make([]error, len(cells))
 	delivered := make([]bool, len(cells))
 	err = runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
-		if cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.ProgramInvocation(ctx, "git", "status") {
+		if cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.Program("git") {
+			return nil
+		}
+		// The steps name `git status`, so whoever can meet a refusal must have it.
+		if !cell.Reach.ProgramInvocation(ctx, "git", "status") {
+			faults[i] = fmt.Errorf("%s: may run Git without git status", cell.Label)
 			return nil
 		}
 		mutates := cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]

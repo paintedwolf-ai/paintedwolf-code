@@ -218,14 +218,18 @@ func AboutWorkers(name string, kinds []string) bool {
 	})
 }
 
+var compiledByName = sync.OnceValue(func() map[string]Relation {
+	m := make(map[string]Relation, len(compiled))
+	for _, r := range compiled {
+		m[string(r.Name)] = r
+	}
+	return m
+})
+
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
-	for _, r := range compiled {
-		if string(r.Name) == name {
-			return r, true
-		}
-	}
-	return Relation{}, false
+	r, ok := compiledByName()[name]
+	return r, ok
 }
 
 // WriteService names the one service that applies every write of a relation.

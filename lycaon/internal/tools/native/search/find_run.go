@@ -3,11 +3,13 @@ package search
 import (
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -37,7 +39,14 @@ type findRun struct {
 	multiOperand bool
 	batches      []*execBatch
 	children     int64
-	deletes      *[]native.RuledChange
+	deletes      *foundDeletes
+}
+
+// foundDeletes is what -delete would take. entries holds every path; changes
+// those that it may take one by one.
+type foundDeletes struct {
+	entries []string
+	changes []native.RuledChange
 }
 
 // execBatch accumulates one -exec ... {} + primary's paths.
@@ -63,28 +72,56 @@ func runFind(inv *invocation) error {
 }
 
 // reviewDeletes settles the path rules for what -delete takes before it takes
-// the first. With -exec in the expression what is found depends on the programs
+// the first, and finds the repositories that go as a whole. Each of those is one
+// removal; an entry of any other repository's .git stays refused. With -exec in the expression what is found depends on the programs
 // it runs, and a folder that -empty finds only once its files are gone is not
 // known either; such entries are settled in their own step.
 func reviewDeletes(inv *invocation) error {
-	if len(inv.tc.Files.PathRules) == 0 || !inv.flag("-delete") || inv.flag("-exec") {
+	if !inv.flag("-delete") || inv.flag("-exec") {
 		return nil
 	}
 	quiet := *inv
 	quiet.stderr, quiet.out = io.Discard, newOutput(inv.ctx, io.Discard, inv.owners.streamBytes())
-	found := []native.RuledChange{}
+	found := foundDeletes{}
 	err := quiet.find(&found)
 	inv.releases, inv.pins, inv.pinReleases = quiet.releases, quiet.pins, quiet.pinReleases
 	if err != nil {
 		return inv.ctx.Err() // The run itself meets the same failure and reports it.
 	}
-	inv.tc, err = native.ReviewRuledChanges(inv.ctx, inv.tc, inv.owners.Revisions.Memory, found)
+	if inv.repositories, err = native.WholeRepositories(inv.ctx, found.entries); err != nil {
+		return err
+	}
+	if err = native.CheckRepositoriesUnused(inv.ctx, inv.tc, inv.repositories); err != nil {
+		return err
+	}
+	if inv.ctx, err = native.ReviewBatch(inv.ctx, inv.tc, inv.repositories, func(tc tools.ToolContext, folder string) error {
+		return inv.owners.Remover.RemoveTree(inv.ctx, tc, folder)
+	}); err != nil {
+		return err
+	}
+	if len(inv.tc.Files.PathRules) == 0 {
+		return nil
+	}
+	found.changes = slices.DeleteFunc(found.changes, func(change native.RuledChange) bool {
+		return inv.repositoryOver(change.From.Abs) != ""
+	})
+	inv.tc, err = native.ReviewRuledChanges(inv.ctx, inv.tc, inv.owners.Revisions.Memory, found.changes)
 	return err
+}
+
+// repositoryOver is the repository folder removed as a whole that holds path.
+func (inv *invocation) repositoryOver(path string) string {
+	for _, folder := range inv.repositories {
+		if confine.PathAtOrUnder(path, folder) {
+			return folder
+		}
+	}
+	return ""
 }
 
 // find runs the expression. With deletes set, -delete adds to it and removes
 // nothing.
-func (inv *invocation) find(deletes *[]native.RuledChange) error {
+func (inv *invocation) find(deletes *foundDeletes) error {
 	inv.failure = 1
 	r := &findRun{inv: inv, walker: newWalker(inv), maxDepth: -1, now: time.Now(), deletes: deletes}
 	defer r.walker.close()
@@ -405,18 +442,28 @@ func (r *findRun) remove(e entry) (bool, error) {
 	if e.display == "." || e.display == "./" {
 		return true, nil
 	}
+	path := e.bound.Resolved.Abs
+	folder := inv.repositoryOver(path)
+	if folder != "" && folder != path {
+		// It goes with the folder, which find reaches last.
+		return true, nil
+	}
 	target, err := inv.paths.Bind(inv.ctx, e.display, true)
 	if r.deletes != nil {
+		r.deletes.entries = append(r.deletes.entries, path)
 		if err == nil {
-			*r.deletes = append(*r.deletes, native.RuledChange{Op: api.SourceChangeOpDelete, From: target.Resolved})
+			r.deletes.changes = append(r.deletes.changes, native.RuledChange{Op: api.SourceChangeOpDelete, From: target.Resolved})
 		}
 		return true, nil
 	}
-	if err == nil {
-		err = inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target.Resolved.Abs, true)
-	}
-	if err == nil {
-		err = inv.owners.Remover.RemoveRecoverable(inv.ctx, inv.tc, target)
+	switch {
+	case err != nil:
+	case folder != "":
+		err = inv.owners.Remover.RemoveTree(inv.ctx, inv.tc, folder)
+	default:
+		if err = inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, target.Resolved.Abs, true); err == nil {
+			err = inv.owners.Remover.RemoveRecoverable(inv.ctx, inv.tc, target)
+		}
 	}
 	if err == nil {
 		inv.effects = toolcontract.EffectCompleted

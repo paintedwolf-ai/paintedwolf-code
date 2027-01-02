@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_BRANCH_CLAIM_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_branch_claim
+x-paintedwolf-decided-by: outside
 message: worker branch claim failed — private overlay unavailable
 what: Isolating tool **{{ tool }}** could not claim the worker's private view.
 cause: The host failed to prepare or attach the worker's view (`{{ paintedwolf.rejection_reason }}`).

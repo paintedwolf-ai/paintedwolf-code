@@ -449,9 +449,7 @@ func repoRecordUnknownStaleLeasesAndMissingNonHeadDependenciesFailClosed(t *test
 		srcDir, backingRoot, mgr1, _ := setupEstablishedRepo(t, "view-"+depSpec.name)
 		git := func(args ...string) string {
 			t.Helper()
-			out, err := NewGitExecutor(mgr1, "view-"+depSpec.name).Run(t.Context(), ".", args...)
-			testutil.FailErr(t, "the worker's git", err)
-			return strings.TrimSpace(out)
+			return strings.TrimSpace(runWorkerGit(t, mgr1, "view-"+depSpec.name, ".", args...))
 		}
 		testutil.FailErr(t, "write work.txt", os.WriteFile(workerFile(t, mgr1, "view-"+depSpec.name, "work.txt"), []byte("work\n"), 0o644))
 		git("add", "work.txt")

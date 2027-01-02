@@ -107,6 +107,17 @@ func (p *GuardPipeline) AnchorEnforced(anchor string) bool {
 // EvaluateBlock runs OAR rules bound to a catalog Anchor and is authoritative
 // when EnableAnchor was called for that id.
 func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *GuardContext) (*PipelineResult, error) {
+	return p.evaluateBlockMode(ctx, anchor, gc, false)
+}
+
+// EvaluateBlockAll runs every matching OAR rule on anchor and collects all
+// blocking decisions into res.Decisions so a single refusal can report every
+// fault on a row at once.
+func (p *GuardPipeline) EvaluateBlockAll(ctx context.Context, anchor string, gc *GuardContext) (*PipelineResult, error) {
+	return p.evaluateBlockMode(ctx, anchor, gc, true)
+}
+
+func (p *GuardPipeline) evaluateBlockMode(ctx context.Context, anchor string, gc *GuardContext, collectAllBlocks bool) (*PipelineResult, error) {
 	res := &PipelineResult{}
 	if p == nil {
 		return res, nil
@@ -137,7 +148,7 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	p.counters.applyRunCounts(gc, anchor)
 
 	matched, selectionErrors := p.selectRulesForAnchor(holder, rules, anchor, gc)
-	if err := p.evaluateMatched(ctx, holder, gc, matched, selectionErrors, StageFromAnchor(anchor), res); err != nil {
+	if err := p.evaluateMatchedMode(ctx, holder, gc, matched, selectionErrors, StageFromAnchor(anchor), res, collectAllBlocks); err != nil {
 		return res, err
 	}
 	p.counters.recordOccurrence(gc, anchor, res.Decision)

@@ -64,7 +64,23 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if !in.Moves {
 		leave = leftOutOfCopy(sandbox.LeftOutFilesFrom(ctx), source.Abs)
 	}
+	// A moved repository arrives as it was. Nothing in its .git is written on its own.
+	carried := func(rel string, info os.FileInfo) bool {
+		return in.Moves && !destExisted && InRepositoryMetadata(rel) && (info.IsDir() || info.Mode().IsRegular())
+	}
 	inspect := func(rel string, info os.FileInfo) error {
+		if carried(rel, info) {
+			// The worker's own folders still bound where it may write.
+			if err := assertResolvedProfileWriteScope(ctx, t.Boundary, tc, projectpaths.ChildResolved(tc, destination, rel), filepath.Join(pair.To, rel), "copy"); err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
+			files++
+			bytes += info.Size()
+			return copyTreeWithinCaps(files, bytes, caps, filepath.ToSlash(pair.From))
+		}
 		if info.IsDir() {
 			toResolved, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID())
 			if err != nil {
@@ -143,6 +159,9 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	copyEntry := func(rel string, info os.FileInfo) error {
 		to := filepath.Join(pair.To, rel)
 		if info.IsDir() {
+			if carried(rel, info) {
+				return makeFolder(rel, projectpaths.ChildResolved(tc, destination, rel))
+			}
 			if fastResolve {
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
@@ -165,6 +184,9 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 			remaining = min(remaining, in.MaxFileBytes)
 		}
 		filePair := FilePair{From: filepath.Join(pair.From, rel), To: to}
+		if carried(rel, info) {
+			return page.AddResolved(filePair, projectpaths.ChildResolved(tc, source, rel), projectpaths.ChildResolved(tc, destination, rel), remaining, true)
+		}
 		if fastResolve && info.Mode().IsRegular() {
 			fromChild := projectpaths.ChildResolved(tc, source, rel)
 			toChild := projectpaths.ChildResolved(tc, destination, rel)

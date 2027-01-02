@@ -26,7 +26,7 @@ func TestWorkerSummaryFeedbackSelectsFactsByHint(t *testing.T) {
 		want      []string
 		unrelated []string
 	}{
-		{policycode.WorkerSummaryNoArtifact, []string{recovery}, []string{handle}},
+		{policycode.WorkerScoutNoSurveyEvidence, []string{recovery}, []string{handle}},
 		{policycode.WorkerEvidenceHandleUnknown, []string{handle, recovery}, nil},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestWorkerSummaryFeedbackSelectsFactsByHint(t *testing.T) {
 // [OAR-COPY-1] Completion feedback retains the evaluated branch and literal values.
 func TestWorkerSummaryFeedbackPreservesFrozenCopy(t *testing.T) {
 	for _, effect := range []oarcore.Effect{oarcore.EffectBlock, oarcore.EffectNudge} {
-		result := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.WorkerSummaryNoArtifact, HintEffect: effect, HintData: map[string]any{"count": 99}, HintCopy: map[string]string{"what": "Measured 3 changes", "fix": "Retain {{ count }} literally"}}
+		result := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.WorkerScoutNoSurveyEvidence, HintEffect: effect, HintData: map[string]any{"count": 99}, HintCopy: map[string]string{"what": "Measured 3 changes", "fix": "Retain {{ count }} literally"}}
 		text, err := result.FormatFeedback(t.Context(), nil)
 		testutil.FailErr(t, "format frozen completion feedback", err)
 		if !strings.Contains(text, "Measured 3 changes") || !strings.Contains(text, "{{ count }}") {

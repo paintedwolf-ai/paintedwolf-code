@@ -130,8 +130,7 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 			rejection.Data["database_roots_more"] = 11
 			if variant.modeDenied {
-				rejection.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-				rejection.Data[commandsurface.RejectModeDenied] = true
+				rejection.Data[commandsurface.RejectRefusalCause] = string(toolrejection.RefusalCauseStartedInAskMode)
 			}
 			discoverable := !committed || variant.kind.IsRecoverySafe()
 			canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
@@ -205,6 +204,41 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 				}
 			}
 			sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+
+			if cell.Reach.Status("command") == toolreach.Callable && cell.Reach.Status("python") == toolreach.Callable {
+				withEffects := func(base *toolrejection.ToolReject, tool string) *toolrejection.ToolReject {
+					cp := base.Clone()
+					cp.Data["tool"] = tool
+					cp.Data["command_execution"] = string(toolcontract.CommandExecutionObserved)
+					cp.Data["program_executed_children"] = int64(1)
+					if committed {
+						cp.Data["program_completed_effects"] = int64(1)
+					} else {
+						cp.Data["program_completed_effects"] = int64(0)
+					}
+					if variant.kind == shell.Uncertain {
+						cp.Data["program_uncertain_effects"] = int64(1)
+					} else {
+						cp.Data["program_uncertain_effects"] = int64(0)
+					}
+					return cp
+				}
+				cmdID := fmt.Sprintf("database-parity-cmd/%d/%t/%t", stopIndex, committed, canSave)
+				cmdObs := h.ObserveRejectedToolOnce(ctx, cell, recipient, cmdID, "command", args, withEffects(rejection, "command"))
+				pyID := fmt.Sprintf("database-parity-py/%d/%t/%t", stopIndex, committed, canSave)
+				pyArgs := map[string]any{"code": `import sqlite3; sqlite3.connect("$db/hidden-label.db").execute("select secret_row from hidden_table")`}
+				pyObs := h.ObserveRejectedToolOnce(ctx, cell, recipient, pyID, "python", pyArgs, withEffects(rejection, "python"))
+				pyLabel := fmt.Sprintf("database/python/%+v/%v/%s", variant, committed, cell.Label)
+				wantBody := cmdObs.Body
+				if cmdObs.Code == policycode.SessionAskModeActive.String() {
+					wantBody = strings.ReplaceAll(wantBody, "Agent-mode command call", "Agent-mode python call")
+				}
+				if pyObs.Kind != cmdObs.Kind || pyObs.Code != cmdObs.Code || pyObs.Body != wantBody {
+					return fmt.Errorf("%s: python refusal differs from command:\n--- command (%v %s) ---\n%s\n--- python (%v %s) ---\n%s",
+						pyLabel, cmdObs.Kind, cmdObs.Code, cmdObs.Body, pyObs.Kind, pyObs.Code, pyObs.Body)
+				}
+				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, pyLabel, pyObs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+			}
 		}
 	}
 	return nil
@@ -527,7 +561,8 @@ func sqlFaultStates() []databaseStopCase {
 	}
 	return append(out,
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
-		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}},
+		databaseStopCase{kind: shell.Admission, progress: shell.CheckCanRun(context.Background(), []string{"sqlite3", "-readonly", recordrelations.RecordsName, "SELECT load_extension('x') FROM plan"}, recordrelations.Reach{}, shell.TurnWrites{})})
 }
 
 // relationRefusals refuses writes of a record relation for every reason that the

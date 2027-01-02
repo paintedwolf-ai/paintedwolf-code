@@ -129,6 +129,7 @@ type parkedProgram struct {
 	programID   string
 	toolCallID  string
 	reason      string
+	detach      func(context.Context) (tools.PromotedProgram, error)
 	interrupt   func(context.Context) tools.ProgramReceipt
 	onWorkers   func() bool
 	// armed holds until the lease exists, so an early interruption settles it.
@@ -153,7 +154,7 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 	}
 	parked := &parkedProgram{
 		loop: l, sessionID: sessionID, agentID: parkAgentID(tctx), workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
-		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, interrupt: park.Interrupt, onWorkers: park.OnWorkers,
+		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, detach: park.Detach, interrupt: park.Interrupt, onWorkers: park.OnWorkers,
 	}
 	parked.armed.Lock()
 	defer parked.armed.Unlock()
@@ -244,7 +245,11 @@ const (
 type parkedEvent struct {
 	winner    awaitstore.Condition
 	interrupt bool
+	detach    bool
 	deliver   bool
+	// endReason carries why the host ended a parked wait (such as phase_advanced)
+	// so both the program receipt and the wait ending are written from one fact.
+	endReason tools.ProgramEndReason
 	// resume stops the program for the agent it belongs to, which goes on with
 	// the program's partial result.
 	resume bool
@@ -288,6 +293,12 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 	p.armed.Unlock()
 
 	if pending != nil {
+		if err == nil && pending.detach {
+			winner := programWinner(p.programID, awaitstore.OutcomeRunning, promoted.Result)
+			winner.Handle = promoted.Handle
+			delivered = p.finish(context.WithoutCancel(ctx), parkedEvent{winner: winner, interrupt: true, deliver: pending.deliver})
+			return nil
+		}
 		p.finish(context.WithoutCancel(ctx), *pending)
 		return err
 	}
@@ -343,8 +354,20 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 		}
 	}
 	ending := &waitEnding{lease: lease, status: "resolved", winner: event.winner}
-	if event.resume || event.interrupt {
-		ending.winner = receiptWinner(ctx, p.programID, p.interrupt(ctx))
+	var detachDelivery func(bool)
+	switch {
+	case event.detach && p.detach != nil:
+		promoted, err := p.detach(ctx)
+		if err == nil {
+			winner := programWinner(p.programID, awaitstore.OutcomeRunning, promoted.Result)
+			winner.Handle = promoted.Handle
+			ending.winner = winner
+			detachDelivery = promoted.Delivery
+		} else {
+			ending.winner = p.interruptWinner(ctx, event.endReason)
+		}
+	case event.resume || (event.interrupt && ending.winner.Kind == ""):
+		ending.winner = p.interruptWinner(ctx, event.endReason)
 	}
 	if event.interrupt {
 		ending.status = "interrupted"
@@ -360,6 +383,9 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 	}
 	answer, held := p.loop.end(context.WithoutCancel(ctx), ending)
 	taken := answer.won || held
+	if detachDelivery != nil {
+		detachDelivery(taken && event.deliver)
+	}
 	if event.interrupt {
 		if taken && event.deliver {
 			p.loop.Deliveries.rememberEndedWait(p.sessionID, EndedWait{MessageID: lease.ID, Condition: ending.winner})
@@ -442,6 +468,14 @@ func programWinner(programID string, outcome awaitstore.Outcome, report string) 
 	return awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: programID, Outcome: outcome, Report: report}
 }
 
+func (p *parkedProgram) interruptWinner(ctx context.Context, reason tools.ProgramEndReason) awaitstore.Condition {
+	receipt := p.interrupt(tools.WithProgramEndReason(ctx, reason))
+	if receipt.State == api.CommandProgramStateInterrupted && receipt.EndReason == "" {
+		receipt.EndReason = reason
+	}
+	return receiptWinner(ctx, p.programID, receipt)
+}
+
 // receiptWinner is the winner of a program that its receipt tells of. Only the
 // receipt says that it completed or was interrupted. A receipt without a state is
 // of a program whose end is not known.
@@ -451,13 +485,17 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 	case api.CommandProgramStateCompleted, api.CommandProgramStateFailed, api.CommandProgramStateRejected:
 		winner.Outcome = awaitstore.OutcomeCompleted
 	case api.CommandProgramStateInterrupted:
-		winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
+		if receipt.EndReason == tools.ProgramEndPhaseAdvanced {
+			winner.Outcome = awaitstore.OutcomePhaseAdvanced
+		} else {
+			winner.Outcome, winner.Code = awaitstore.OutcomeInterrupted, policycode.ToolOwnerInterrupted.String()
+		}
 	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
 		// The host lost the program while it ran or waited for a process it had
 		// started, and no end was recorded. It may have finished since.
 		winner.Outcome = awaitstore.OutcomeUnavailable
 	}
-	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
+	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomePhaseAdvanced || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
 		winner.Shown = receipt.Shown
 		return winner
 	}
@@ -467,6 +505,21 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 	}
 	winner.Report = report
 	return winner
+}
+
+// detachParkedProgram continues the session's parked program as a running job
+// and settles its wait lease so the chat can go on with its handle and output
+// so far. When the program cannot detach (or already ended), it falls back to
+// interrupting it.
+func (l *WaitSubscriptions) detachParkedProgram(ctx context.Context, sessionID string, deliver bool) parkAnswer {
+	if l == nil {
+		return parkIgnored
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return parkIgnored
+	}
+	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, detach: true, deliver: deliver})
 }
 
 // interruptParkedProgram ends the session's parked program at its waiting
@@ -493,8 +546,26 @@ func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, 
 	return l.interruptParked(ctx, value.(*parkedProgram), true)
 }
 
+// endParkedProgramForAdvance ends the session's parked program because the
+// workflow advanced to the next phase. A program whose condition was met keeps
+// its completed outcome; one still waiting is reported as phase_advanced.
+func (l *WaitSubscriptions) endParkedProgramForAdvance(ctx context.Context, sessionID string) parkAnswer {
+	if l == nil {
+		return parkIgnored
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return parkIgnored
+	}
+	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, deliver: true, endReason: tools.ProgramEndPhaseAdvanced})
+}
+
 func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedProgram, deliver bool) parkAnswer {
-	if answer := parked.acceptEvent(context.WithoutCancel(ctx), parkedEvent{interrupt: true, deliver: deliver}); answer != parkIgnored {
+	return l.endParked(ctx, parked, parkedEvent{interrupt: true, deliver: deliver})
+}
+
+func (l *WaitSubscriptions) endParked(ctx context.Context, parked *parkedProgram, event parkedEvent) parkAnswer {
+	if answer := parked.acceptEvent(context.WithoutCancel(ctx), event); answer != parkIgnored {
 		return answer
 	}
 	leaseID := parked.LeaseID()
@@ -502,7 +573,7 @@ func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedP
 	if !held {
 		return parkIgnored
 	}
-	if deliver {
+	if event.deliver {
 		l.Deliveries.rememberEndedWait(parked.sessionID, EndedWait{MessageID: leaseID, Condition: winner})
 	} else {
 		l.Deliveries.WaitTold(leaseID)

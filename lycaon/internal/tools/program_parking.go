@@ -27,10 +27,43 @@ var ErrWaitEnded = errors.New("program wait ended before it parked")
 // gives the same answer.
 var ErrProgramUnreported = errors.New("program has no receipts")
 
+// ProgramEndReason says why the host ended a parked program's wait.
+// The zero value means the wait was interrupted by its owner.
+type ProgramEndReason string
+
+const (
+	// ProgramEndPhaseAdvanced ends a parked wait because the workflow advanced
+	// to the next step before the wait's condition was met.
+	ProgramEndPhaseAdvanced ProgramEndReason = "phase_advanced"
+)
+
+type programEndReasonKey struct{}
+
+// WithProgramEndReason carries the host's ending reason into ProgramPark.Interrupt.
+func WithProgramEndReason(ctx context.Context, reason ProgramEndReason) context.Context {
+	if reason == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, programEndReasonKey{}, reason)
+}
+
+// ProgramEndReasonFromContext returns the host's ending reason for an interrupt,
+// or empty when interrupted by the tool owner.
+func ProgramEndReasonFromContext(ctx context.Context) ProgramEndReason {
+	if ctx == nil {
+		return ""
+	}
+	reason, _ := ctx.Value(programEndReasonKey{}).(ProgramEndReason)
+	return reason
+}
+
 // ProgramReceipt is how a program's foreground ended; Result names the jobs it
 // did not wait for. An active state or none says that its end is not known.
 type ProgramReceipt struct {
 	State api.CommandProgramState
+	// EndReason is why the host ended the wait when State is interrupted;
+	// empty means interrupted by the tool owner.
+	EndReason ProgramEndReason
 	// Result is empty while a completed program's output is not published, and when no end is recorded.
 	Result string
 	// Shown names the finished work whose end Result shows.
@@ -52,6 +85,9 @@ type ProgramPark struct {
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.
 	Resume func() json.RawMessage
+	// Detach continues the program as a background job and returns its handle
+	// and output so far, letting the chat go on while the program keeps running.
+	Detach func(context.Context) (PromotedProgram, error)
 	// Interrupt stops the program at its waiting statement and returns how it
 	// ended: interrupted or, when it ended first, complete.
 	Interrupt func(context.Context) ProgramReceipt

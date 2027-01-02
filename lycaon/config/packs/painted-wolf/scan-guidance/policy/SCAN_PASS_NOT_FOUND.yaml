@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.database_discovery, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_PASS_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_drilldown
+x-paintedwolf-decided-by: outside
 message: Full pass id not found
 what: 'pass_id does not match a scan pass recorded in this root database.'
 cause: 'The supplied id is missing, truncated, or was not recorded in scan_passes for this root.'

@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: Coordinator progress must not use a file-board path
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} targets a parallel progress board.

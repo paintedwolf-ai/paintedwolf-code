@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_DOWNLOAD_DIR_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: capture_page download_dir is not a folder the user chose
 what: The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments.
 cause: download_dir must be an existing folder in an attached project or an approved write root.

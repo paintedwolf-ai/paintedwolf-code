@@ -323,6 +323,7 @@ func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, 
 // inProcess runs a native host builtin as its own dynamic execution.
 func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name string, run func(context.Context, toolcontract.OperationInvocation) (toolcontract.ProducerResult, error)) error {
 	child := f.activeHost
+	local := false
 	if child != nil && child.inv.Identity.NodeID == string(s.ID) && child.inv.SourceUnitID == f.parent.SourceUnitID {
 		f.activeHost = nil
 	} else {
@@ -331,10 +332,16 @@ func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name 
 		if err != nil {
 			return err
 		}
+		local = true
 	}
 	result, err := run(ctx, child.inv)
 	if err != nil && result.Validate() != nil {
 		result = ownerResult(err)
+	}
+	if local && !f.failureHandled && !f.errexitIgnored && result.Status != 0 &&
+		!(result.Terminal == toolcontract.ProducerCompleted && result.Complete && result.PublicationEligible) &&
+		!(f.producerPipe != nil && consumerClosedStream(f.producerPipe, err)) {
+		f.e.unrecordedLostFailure.Store(true)
 	}
 	return f.settle(ctx, child, CallOutcome{Producer: result}, err)
 }
@@ -409,9 +416,16 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if len(fields) > 0 && fields[0].Value != "" {
 		child.displayName = f.e.ports.SecretMarks.Shown(fields[0].Value)
 	}
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, StreamPreparation: streams,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, FailureHandled: f.failureHandled || f.errexitIgnored, StreamPreparation: streams,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
 	request.Marks = f.e.ports.SecretMarks
+	request.Origins = f.state.vars.taken
+	if launches || gap != nil || operation == "printenv" {
+		request.Origins = request.Origins.and(f.state.vars.exportedOrigins())
+		if len(f.prefix) > 0 {
+			request.Origins.Add(f.given)
+		}
+	}
 	if f.producerPipe != nil {
 		request.Process.ConsumerClosed = f.producerPipe.rejected
 	}
@@ -651,6 +665,10 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 	defer child.close(ctx)
 	g := *f
 	g.parent, g.positional, g.functions, g.loops, g.returnable = child.inv, fields.Values()[1:], f.functions+1, 0, true
+	g.given, g.written = f.state.vars.taken, fn.written
+	if len(f.prefix) > 0 {
+		g.given = g.given.and(f.given)
+	}
 	if fn.sourceUnit != "" {
 		g.parent.SourceUnitID = fn.sourceUnit
 	}

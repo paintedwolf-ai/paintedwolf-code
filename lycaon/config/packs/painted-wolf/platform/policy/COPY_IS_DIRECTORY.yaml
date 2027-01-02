@@ -8,6 +8,7 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_IS_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
+x-paintedwolf-decided-by: outside
 message: copy:copy source is a directory
 what: The copy source {{ paintedwolf.path }} is a directory.
 cause: copy accepts regular files as sources.

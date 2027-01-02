@@ -128,13 +128,11 @@ def build_gb06_fixture(selector: str, wording: str = "confident") -> GB06SlotFix
         return GB06SlotFixture(
             spec=spec,
             wording=wording,
-            rendered_text=f"{prefix} Implementer summary without artifact.",
+            rendered_text=f"{prefix} Implementer summary without file changes.",
             delivery_log=DeliveryLog(records=(r1,)),
             scope=scope,
             citations=(Citation("handle", "[read#1:3]", handle="read#1", start_line=3, citation_id="w03-04"),),
-            expected_code="WORKER_SUMMARY_NO_ARTIFACT",
-            expected_stored=False,
-            deprecated_compat_code="WORKER_IMPLEMENT_NO_ARTIFACT",
+            expected_stored=True,
         )
     if selector == "W04-06-artifact-provenance-host-vs-fixture":
         host_uuid = "22222222-2222-4222-8222-222222222222"

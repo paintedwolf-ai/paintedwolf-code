@@ -141,12 +141,18 @@ func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	if out == nil {
 		return
 	}
+	for _, req := range record.EndRequests {
+		if req.Relation == recordrelations.Landings {
+			out.MarkPendingLanding()
+			break
+		}
+	}
 	countRows(out, record.Key, "commit", record.CommitOutcome)
+	notePlanProgress(out, record)
 	if !record.Changed() {
 		return
 	}
 	noteRows(out, record.CommitRequests, record.CommitOutcome)
-	notePlanProgress(out, record)
 }
 
 // countRows states how many rows of each relation one part of a commit changed
@@ -250,24 +256,27 @@ func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
 // notePlanProgress states what a commit did for the plan, for the
 // turn that follows.
 func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
-	if record.CommitOutcome == nil {
+	part := record.CommitOutcome
+	if part == nil || part.Status != recordcommits.StatusApplied && part.Status != recordcommits.StatusUnchanged {
 		return
 	}
-	for _, row := range record.CommitOutcome.Rows {
+	for _, row := range part.Rows {
 		switch row.Relation {
-		case recordrelations.Plan, recordrelations.ResultAcknowledgements:
+		case recordrelations.Plan, recordrelations.PlanChecks, recordrelations.ResultAcknowledgements:
 		default:
 			continue
 		}
+		advanced := false
 		switch row.Outcome {
 		case string(progress.WriteCompleted):
 			out.MarkPlanItemCompleted()
+			advanced = true
 		case string(progress.WriteStateChanged), string(progress.WriteAccounted):
-		default:
-			continue
+			advanced = true
 		}
-		advanced := true
-		out.Facts.WorkflowAdvanced = &advanced
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Facts = out.Facts.WithWorkflowAdvanced(&advanced)
+		})
 	}
 }
 

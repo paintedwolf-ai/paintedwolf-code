@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,19 @@ func (f ToolResultFacts) WithScratchWorkers(names ...string) ToolResultFacts {
 	return f
 }
 
+// WithReadBeforeLanding records project paths that this command read after
+// queuing a landing and before that landing ran at command end.
+func (f ToolResultFacts) WithReadBeforeLanding(paths ...string) ToolResultFacts {
+	out := slices.Clone(f.ReadBeforeLanding)
+	for _, p := range paths {
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	f.ReadBeforeLanding = out
+	return f
+}
+
 // RenderRowFacts says what the rows of a call did, what became of them and how
 // the workers stand whose results they were about.
 func RenderRowFacts(f ToolResultFacts) []string {
@@ -77,6 +91,18 @@ func RenderRowFacts(f ToolResultFacts) []string {
 	for _, name := range f.ScratchWorkers {
 		lines = append(lines, strings.ReplaceAll(recordrelations.ResultWorker.Scratch, "{worker}", name))
 	}
+	if len(f.ReadBeforeLanding) > 0 && recordrelations.AfterCommand.ReadBeforeLanding != "" {
+		shown, more := ShownNames(f.ReadBeforeLanding)
+		quoted := make([]string, len(shown))
+		for i, p := range shown {
+			quoted[i] = "`" + p + "`"
+		}
+		paths := strings.Join(quoted, ", ")
+		if more > 0 {
+			paths += fmt.Sprintf(" and %d more", more)
+		}
+		lines = append(lines, strings.ReplaceAll(recordrelations.AfterCommand.ReadBeforeLanding, "{paths}", paths))
+	}
 	return lines
 }
 
@@ -85,11 +111,11 @@ func (f *ToolResultFacts) TakeRowFacts() ToolResultFacts {
 	taken := ToolResultFacts{
 		HostNote: f.HostNote, WorkflowAdvanced: f.WorkflowAdvanced, RowWrites: f.RowWrites, RowSecrets: f.RowSecrets,
 		RecordOutcomeNotices: f.RecordOutcomeNotices, RecordOutcomesUnknown: f.RecordOutcomesUnknown, RecordOutcomeUnknownRelations: f.RecordOutcomeUnknownRelations,
-		ResultWorkers: f.ResultWorkers, ScratchWorkers: f.ScratchWorkers,
+		ResultWorkers: f.ResultWorkers, ScratchWorkers: f.ScratchWorkers, ReadBeforeLanding: f.ReadBeforeLanding,
 	}
 	f.HostNote, f.WorkflowAdvanced, f.RowWrites, f.RowSecrets = "", nil, nil, rowsecrets.Found{}
 	f.RecordOutcomeNotices, f.RecordOutcomesUnknown, f.RecordOutcomeUnknownRelations = nil, false, nil
-	f.ResultWorkers, f.ScratchWorkers = nil, nil
+	f.ResultWorkers, f.ScratchWorkers, f.ReadBeforeLanding = nil, nil, nil
 	return taken
 }
 

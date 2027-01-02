@@ -378,13 +378,11 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	if !managed {
 		t.Fatal("secondary root is not a managed view")
 	}
-	testutil.FailErr(t, "finish prepare", finish())
 	testutil.FailErr(t, "write in secondary", os.WriteFile(filepath.Join(worktree, "added.txt"), []byte("added\n"), 0o644))
+	gittest.Run(t, worktree, "add", "added.txt")
+	gittest.Run(t, worktree, "commit", "-m", "worker commit")
+	testutil.FailErr(t, "finish prepare", finish())
 	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(binding.ID, "s"))
-	_, err = gitExec.Run(t.Context(), ".", "add", "added.txt")
-	testutil.FailErr(t, "add", err)
-	_, err = gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit")
-	testutil.FailErr(t, "commit", err)
 	out, err := gitExec.Run(t.Context(), ".", "rev-parse", "HEAD")
 	testutil.FailErr(t, "rev-parse", err)
 	commit := strings.TrimSpace(out)

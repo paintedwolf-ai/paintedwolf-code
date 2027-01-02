@@ -81,6 +81,9 @@ func (b Builtins) Wait(ctx context.Context, parsed queryengine.ParsedBuiltin, wa
 	if b.Port == nil {
 		return 0, unavailable("wait")
 	}
+	if b.Before != nil && !parsed.Preview {
+		ctx = withBeforeBlock(ctx, b.Before)
+	}
 	if parsed.Kind == queryengine.BuiltinHandleWait {
 		res, err := b.Port.WaitHandle(ctx, parsed.Handle, wait, limit, tellUnknown(streams))
 		return b.tell(ctx, res, err, wait, limit, streams)

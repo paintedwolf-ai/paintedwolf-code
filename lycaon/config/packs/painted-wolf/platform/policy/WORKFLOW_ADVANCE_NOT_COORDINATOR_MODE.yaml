@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE"
 effect: block
 x-paintedwolf-category: expected_behavior
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'Phase `{{ paintedwolf.phase }}` has no next step for you to take.'
 what: 'Phase `{{ paintedwolf.phase }}` has no next step for you to take.'
 cause: 'The host leaves this phase by itself when its gates pass.'

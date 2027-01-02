@@ -17,9 +17,10 @@ func retrievalVar(t *testing.T, visible ...string) bool {
 		tools[name] = true
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{{ID: "worker", Tools: tools}},
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    []sandbox.ToolProfile{{ID: "worker", Tools: tools}},
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile(visible, nil),

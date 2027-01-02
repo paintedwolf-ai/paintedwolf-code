@@ -686,7 +686,7 @@ func TestCancelAndReleasePropagatesGitReleaseFailureAndSucceedsOnRetry(t *testin
 
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // git\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
-	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-cancel", "app.go")
+	commitOnBranch(t, fx.gitMgr, view, "primary", "feat-cancel", "app.go")
 
 	testutil.FailErr(t, "save journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
 		FormatVersion: recovery.FormatVersion, WorkerID: workerID, ViewID: view.ViewID,

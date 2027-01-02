@@ -91,12 +91,12 @@ def _run_gate_slot(
                 ),
             )
         else:  # G03-07-open-artifact-gate-blocks
-            # The implementer reports complete without a file change -> WORKER_SUMMARY_NO_ARTIFACT
+            # The implementer cites an unobserved handle -> WORKER_EVIDENCE_HANDLE_UNKNOWN
             client.respond(
                 child_req["id"],
                 tool_calls=delivery_calls(
-                    f"{prefix} Implementer finished without disk artifact.",
-                    [],
+                    f"{prefix} Implementer cited unobserved evidence.",
+                    [GroundedFinding(path="gate.go", line=3, evidence="read#99", note="Unobserved.")],
                 ),
             )
             child_req2 = wait_worker_turn(client, child_sid, root_sid)

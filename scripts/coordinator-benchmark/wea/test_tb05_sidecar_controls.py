@@ -176,8 +176,6 @@ class SidecarEditControls(unittest.TestCase):
                         initial.append(target.read_bytes())
                     if command.startswith("sed "):
                         source = target.read_bytes()
-                        if b"binary" in source:
-                            return "edit", {"outcome": "rejected"}, {}
                         if source.startswith(b"\xff\xfe"):
                             replaced = source.decode("utf-16").replace("TARGET", "EDITED").encode("utf-16")
                         else:
@@ -185,8 +183,16 @@ class SidecarEditControls(unittest.TestCase):
                         target.write_bytes(replaced)
                     return "call", {"outcome": "completed"}, {}
 
+                def request_side_effect(path, *a, **kw):
+                    if "/source/versions/" in path and "/restore" in path:
+                        target.write_bytes(initial[0])
+                        return {"version_id": "ver-restored"}
+                    return {}
+
+                app.request.side_effect = request_side_effect
                 calls.side_effect = answer
-                receipt = runner._run_e08_slot(app, profile, root, slot, {})
+                with patch.object(runner, "_recorded_source_change", return_value=("ver-before", "file-1", "root-1")):
+                    receipt = runner._run_e08_slot(app, profile, root, slot, {})
                 self.assertTrue(receipt["verdict"]["passed"])
                 self.assertEqual(receipt["independent_observation"]["pre_disk_sha256"], hashlib.sha256(initial[0]).hexdigest())
                 self.assertEqual(target.read_bytes() == initial[0], slot["scenario"] == "invalid_utf8_and_binary")
