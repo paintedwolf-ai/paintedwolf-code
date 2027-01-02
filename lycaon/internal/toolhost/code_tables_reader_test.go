@@ -93,16 +93,16 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 	deniedTC.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
 		Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
 	}})
-	deniedOpen := databaseOpenText(revisions, deniedTC)
 	for _, explicit := range []bool{false, true} {
-		before := len(deniedTC.Effects.Out.Facts.LeftOut)
+		deniedTC.Effects.Out = &tools.ToolInvocationOut{}
+		deniedOpen := databaseOpenText(revisions, deniedTC)
 		_, ok, omitted, err := deniedOpen(t.Context(), secretPath, "guarded.txt", explicit)
 		testutil.FailErr(t, "closed path openText", err)
 		if ok || !omitted {
 			t.Fatalf("explicit=%v: closed path ok=%v omitted=%v, want ok=false omitted=true", explicit, ok, omitted)
 		}
-		if len(deniedTC.Effects.Out.Facts.LeftOut) <= before {
-			t.Fatalf("explicit=%v: expected LeftOut to record guarded.txt", explicit)
+		if len(deniedTC.Effects.Out.Facts.LeftOut) != 1 {
+			t.Fatalf("explicit=%v: expected LeftOut to record guarded.txt, got %+v", explicit, deniedTC.Effects.Out.Facts.LeftOut)
 		}
 	}
 
