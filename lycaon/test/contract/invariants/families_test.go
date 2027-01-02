@@ -25,12 +25,11 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabtype"
 )
 
-// nonGoFamilies inspect non-Go repository trees (Den, vendor pins, error
-// templates, publication metadata). Running them in their own corpus keeps
-// their cached file trees from coexisting with the typed Go program.
+// nonGoFamilies inspect non-Go repository trees (Den, vendor pins,
+// publication metadata). Running them in their own corpus keeps their cached
+// file trees from coexisting with the typed Go program.
 var nonGoFamilies = []invariants.Family{
 	densource.Family,
-	errortext.Family,
 	vendorpin.Family,
 	publicationFamily,
 }
@@ -56,6 +55,7 @@ var goFamilies = []invariants.Family{
 	failclosed.Family,
 	untypedboundary.Family,
 	vocabsets.Family,
+	errortext.Family,
 	messageclassifier.Family,
 	providerboundary.Family,
 	renderedsurface.Family,

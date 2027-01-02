@@ -59,7 +59,7 @@ func vendorSites(r *invariants.Run, file string, ledger any) []*yaml.Node {
 }
 
 func vendors(r *invariants.Run) []vendor {
-	return invariants.Part(r.Corpus, rulesLedger, func() ([]vendor, error) {
+	return invariants.FamilyPart(r.Corpus, rulesLedger, func() ([]vendor, error) {
 		var ledger scantest.RulesProvenanceConfig
 		rows := vendorSites(r, rulesLedger, &ledger)
 		var out []vendor
