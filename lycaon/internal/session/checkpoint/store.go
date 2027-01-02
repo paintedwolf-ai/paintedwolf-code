@@ -71,7 +71,7 @@ func entryKey(rootID, rel string) string {
 
 func parseEntryKey(key, entryRoot, entryPath string) (rootID, rel string) {
 	rootID = strings.TrimSpace(entryRoot)
-	rel = strings.TrimSpace(entryPath)
+	rel = entryPath
 	if idx := strings.IndexByte(key, 0); idx >= 0 {
 		if rootID == "" {
 			rootID = strings.TrimSpace(key[:idx])
