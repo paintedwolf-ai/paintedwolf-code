@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func commitSourceRead(t *testing.T, sessions *sessionstore.SQLStore, sessionID, path, tag string) {
+func commitSourceRead(t *testing.T, sessions *sessionstore.Repositories, sessionID, path, tag string) {
 	t.Helper()
 	body := []byte("content of " + path + " (" + tag + ")\n")
 	sum := sha256.Sum256(body)

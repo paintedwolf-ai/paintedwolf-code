@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,7 +69,7 @@ func newTestAgents(t *testing.T, profiles ...string) AgentRegistry {
 	t.Helper()
 	reg := NewMemoryAgentRegistry()
 	for _, p := range profiles {
-		if err := reg.Register(AgentProfile{ID: p, Name: p, Role: p}); err != nil {
+		if err := reg.Register(agentdef.Profile{ID: p}); err != nil {
 			t.Fatalf("register %s: %v", p, err)
 		}
 	}

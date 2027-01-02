@@ -183,7 +183,7 @@ func (f *unitStateFixture) actor() workerrecords.Actor {
 	}
 }
 
-func (f *unitStateFixture) claimAndComplete(t *testing.T, res api.WorkerResult) api.WorkerTask {
+func (f *unitStateFixture) claimAndComplete(t *testing.T, res api.WorkerResult) *api.WorkerTask {
 	t.Helper()
 	claimed, err := f.queue.ClaimNext(t.Context(), worker.ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
