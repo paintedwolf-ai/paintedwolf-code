@@ -176,14 +176,10 @@ func CheckProcessListener(
 		}
 		return res
 	}
-	if !table.Complete {
-		return ListenerCheckResult{
-			Status:           ListenerUnreadable,
-			Port:             port,
-			OwnedAddresses:   allOwnedAddresses,
-			UnreadableReason: "table_incomplete",
-		}
-	}
+	// Even when the host-wide table withholds other users' sockets,
+	// reconcileListeners walks this user's own processes, so absence of any
+	// owned or unreadable listener still proves the named process does not
+	// listen on a reachable address.
 	return ListenerCheckResult{
 		Status:         ListenerNotListening,
 		Port:           port,

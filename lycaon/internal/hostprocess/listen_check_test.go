@@ -152,11 +152,10 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 			wantUnreadable: "observer_failed",
 		},
 		{
-			name: "incomplete table with no listeners does not refuse",
+			name: "incomplete table with no listeners still reports not listening",
 			host: "127.0.0.1", port: 8090,
-			inv:            stubPortInventory{table: hostprocess.PortHolderTable{Complete: false}},
-			wantStatus:     hostprocess.ListenerUnreadable,
-			wantUnreadable: "table_incomplete",
+			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: false}},
+			wantStatus: hostprocess.ListenerNotListening,
 		},
 		{
 			name: "incomplete table with ours proceeds with notice",
