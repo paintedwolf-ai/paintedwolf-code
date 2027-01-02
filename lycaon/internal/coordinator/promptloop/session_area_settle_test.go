@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -79,7 +81,7 @@ func TestSettleAssistantStreamTurnRetainsSessionAreaAddressesAndDropsToolOnlyMen
 			loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{
 				SettleModelOutput: repos.Turns.SettleModelOutput,
 				UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-					_, err := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+					_, err := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 					return err
 				},
 			}})

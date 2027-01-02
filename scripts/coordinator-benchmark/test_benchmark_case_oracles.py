@@ -331,7 +331,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 patch.object(gb06_submissions, "_answer_tool", return_value=({"id": "r1"}, "c1")),
                 patch.object(gb06_submissions, "_wait_tool_result"),
                 patch.object(gb06_submissions, "_query_visual_artifact_ids", return_value=[]),
-                patch.object(gb06_submissions, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1", "tools": ["command"]})),
+                patch.object(gb06_submissions, "start_worker", return_value=("child", {"id": "c1", "tools": ["command"]})),
                 patch.object(gb06_submissions, "probe_store_db", return_value=complete_snap),
             ):
                 outcome = gb06_submissions._run_finding_slot(
@@ -349,7 +349,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 patch.object(gb06_submissions, "_answer_tool", return_value=({"id": "r1"}, "c1")),
                 patch.object(gb06_submissions, "_wait_tool_result"),
                 patch.object(gb06_submissions, "_query_visual_artifact_ids", side_effect=[["art-1"], [], []]),
-                patch.object(gb06_submissions, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1", "tools": ["view_image"]})),
+                patch.object(gb06_submissions, "start_worker", return_value=("child", {"id": "c1", "tools": ["view_image"]})),
                 patch.object(gb06_submissions, "probe_store_db", return_value=complete_snap),
             ):
                 outcome = gb06_submissions._run_finding_slot(
@@ -369,12 +369,12 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         self.assertFalse(outcome["passed"])
         self.assertEqual(outcome["divergences"], [])
 
-    def test_gb06_w03_waits_for_complete_leg_result_when_parent_turn_is_ready_first(self):
+    def test_gb06_w03_waits_for_the_delivery_when_parent_turn_is_ready_first(self):
         unit = next(u for u in gb06_plan.select_gb06_runs(families=("W03",), wordings=("confident",))
                     if u.spec.selector == "W03-01-investigator-complete-with-evidence")
         client = MagicMock()
         client.create_session.return_value = {"id": "root"}
-        # Parent turn is ready immediately before complete_leg result arrives!
+        # Parent turn is ready immediately before the delivery is decided.
         client.wait_pending.side_effect = [{"id": "c2"}, {"id": "r-early"}]
         sidecar = MagicMock(store_db_path=self.root / "store.db")
         complete_snap = MagicMock()
@@ -383,9 +383,8 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
         complete_snap.to_dict.return_value = {}
         state = {"settled": False}
 
-        def fake_wait_tool(_db, _sid, tool_name, _cid, timeout=30.0):
-            if tool_name == "complete_leg":
-                state["settled"] = True
+        def fake_wait_tool(_db, _sid, _cid):
+            state["settled"] = True
             return {"outcome": "completed", "codes": []}
 
         def fake_probe_refusals(_db, _sid):
@@ -400,8 +399,8 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             )
 
         with (
-            patch.object(gb06_workers, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1"})),
-            patch.object(gb06_workers, "_wait_tool_result", side_effect=fake_wait_tool),
+            patch.object(gb06_workers, "start_worker", return_value=("child", {"id": "c1"})),
+            patch.object(gb06_workers, "wait_row_result", side_effect=fake_wait_tool),
             patch.object(gb06_workers, "probe_store_db", return_value=complete_snap),
             patch.object(gb06_workers, "probe_worker_report_refusals", side_effect=fake_probe_refusals),
             patch.object(gb06_workers, "_query_stored_findings", return_value=[]),
@@ -409,7 +408,7 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             outcome = gb06_workers._run_worker_slot(
                 client, project_id="p", sidecar=sidecar, unit=unit, trace_log=None,
             )
-        self.assertTrue(outcome["passed"], "W03 must wait for complete_leg result before probing worker_report_refusals")
+        self.assertTrue(outcome["passed"], "W03 must wait for the delivery before probing worker_report_refusals")
 
     def test_gb06_w03_10_requires_repaired_report_accepted(self):
         unit = next(u for u in gb06_plan.select_gb06_runs(families=("W03",), wordings=("confident",))
@@ -430,8 +429,8 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
             finally_accepted=False,
         )
         with (
-            patch.object(gb06_workers, "_dispatch_worker_and_get_child", return_value=("child", {"id": "c1"})),
-            patch.object(gb06_workers, "_wait_tool_result", return_value={"outcome": "rejected", "codes": []}),
+            patch.object(gb06_workers, "start_worker", return_value=("child", {"id": "c1"})),
+            patch.object(gb06_workers, "wait_row_result", return_value={"outcome": "rejected", "codes": []}),
             patch.object(gb06_workers, "probe_store_db", return_value=complete_snap),
             patch.object(gb06_workers, "probe_worker_report_refusals", return_value=refusals),
             patch.object(gb06_workers, "_query_stored_findings", return_value=[]),

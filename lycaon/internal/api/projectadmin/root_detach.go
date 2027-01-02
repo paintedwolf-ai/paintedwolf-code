@@ -17,7 +17,7 @@ import (
 // removeRoot detaches a folder from its project. The files in it stay.
 func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal) error {
 	id, rootID := removal.ProjectID, removal.RootID
-	before, err := s.Registry.Get(ctx, id)
+	before, err := project.GetForRemoval(ctx, s.Registry, id)
 	if err != nil {
 		return err
 	}

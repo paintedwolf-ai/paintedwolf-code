@@ -65,7 +65,9 @@ func renameNoReplace(from int, name string, to int, dest string) error {
 	return nil
 }
 
-func renameExchange(from int, name string, to int, dest string) error {
+// renameExchange is the kernel call; a test stands in a filesystem without
+// atomic exchange.
+var renameExchange = func(from int, name string, to int, dest string) error {
 	return unix.Renameat2(from, name, to, dest, unix.RENAME_EXCHANGE)
 }
 

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitargv"
@@ -68,7 +70,7 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		s.responses.Fail(w, wire.ApiErrorCodeGitRepoNotFound, GitRepoNotFoundMsg)
+		s.responses.Refuse(w, refusal.GitRepoNotFound{})
 		return
 	}
 
@@ -85,7 +87,7 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := gitargv.ValidateRefArg(branch); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "branch"}, "invalid branch name")
+		s.responses.InvalidField(w, "branch", "is not a valid branch name")
 		return
 	}
 	exists, err := mgr.LocalBranchExists(r.Context(), repo.Toplevel, branch)

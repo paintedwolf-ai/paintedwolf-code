@@ -235,15 +235,20 @@ func kindNamesNoFile(kind string) bool {
 // coordinate a path citation: it holds for an observed ledger path key, or for final
 // path segments that match one.
 func KnownLedgerPath(roots evidence.CitationRoots, ev evidence.Ledger) func(string) bool {
+	roots = ev.WithOwnFolders(roots)
 	return func(name string) bool {
 		return evidence.LedgerPathKey(roots, name, ev.ByPath) != "" || len(evidence.PathsEndingIn(ev, name)) > 0
 	}
 }
 
-// resolveWrittenPath spells a written path as the ledger does. An exact path stays,
+// resolveWrittenPath spells a written path as the ledger does. A file in the session's
+// own folders gets its address. An exact path stays,
 // and final segments matching one active record bind to it. Two or more matches bind
 // to nothing: the candidates come back, and the path as written.
 func resolveWrittenPath(roots evidence.CitationRoots, ev evidence.Ledger, path string) (string, []string) {
+	if address, ok := ev.OwnAddress(path); ok {
+		return address, nil
+	}
 	if evidence.LedgerPathKey(roots, path, ev.ByPath) != "" {
 		return path, nil
 	}

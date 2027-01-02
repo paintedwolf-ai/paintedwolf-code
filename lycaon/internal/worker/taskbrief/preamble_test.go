@@ -21,4 +21,14 @@ func TestScopeAbsentOnDiskOnlyAcceptsNotExist(t *testing.T) {
 	if scopeAbsentOnDisk(root, []string{"blocked/child.go"}) {
 		t.Fatal("non-ENOENT stat error was treated as absent on disk")
 	}
+
+	// Only the project folder was looked at.
+	for _, path := range []string{"$scratch/new.md", "@library/new.go", "$library/new.go", "../new.go", filepath.Join(t.TempDir(), "new.go"), "**/*.go"} {
+		if scopeAbsentOnDisk(root, []string{"missing/file.go", path}) {
+			t.Errorf("%s was reported absent", path)
+		}
+	}
+	if !scopeAbsentOnDisk(root, []string{filepath.Join(root, "missing", "*.go")}) {
+		t.Error("a missing path of the folder should report absent by its full name too")
+	}
 }

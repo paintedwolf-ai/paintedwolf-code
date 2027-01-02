@@ -274,9 +274,9 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	source, _ := optionValue(p.Argv, "-s")
 	staged := has(p.Argv, "-S")
 	worktree := has(p.Argv, "-W")
-	paths, err := expandRestorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values(), source)
+	paths, err := expandRestorePaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values(), restoreDiffs(source, staged, worktree))
 	if err != nil {
-		return settleMutationError(err, toolcontract.EffectNone)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	if len(paths) == 0 {
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil

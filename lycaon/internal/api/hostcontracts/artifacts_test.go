@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/apitest"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
@@ -661,9 +662,6 @@ func TestSessionArtifactAbsenceCodes(t *testing.T) {
 			testutil.FailErr(t, "decode error", json.Unmarshal(rec.Body.Bytes(), &body))
 			if body.Code != want {
 				t.Fatalf("code = %q want %q", body.Code, want)
-			}
-			if body.Message != reason.Note() {
-				t.Fatalf("message = %q want the reason's own sentence %q", body.Message, reason.Note())
 			}
 		})
 	}

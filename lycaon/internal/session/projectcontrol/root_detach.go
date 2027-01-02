@@ -268,7 +268,16 @@ func (m *Service) stopTurns(ctx context.Context, sessions []RootDependentSession
 			errs = append(errs, fmt.Errorf("stop chat %s: %w", sess.SessionID, err))
 			continue
 		}
-		m.status.PublishIdle(ctx, sess.SessionID, api.SessionIdleDispositionTurnError)
+		// The person did not stop this turn; it lost its folder.
+		if err := m.sessionStore.UpdateSession(ctx, sess.SessionID, func(stopped *api.Session) {
+			if stopped.Status == api.SessionStatusIdle {
+				stopped.IdleDisposition = api.SessionIdleDispositionTurnError
+			}
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("record how chat %s ended: %w", sess.SessionID, err))
+			continue
+		}
+		m.status.PublishIdle(ctx, sess.SessionID)
 	}
 	return errors.Join(errs...)
 }

@@ -236,6 +236,52 @@ func TestTerminalSendResetsRepeatedReadDoomLoopWithoutFileChange(t *testing.T) {
 	})
 }
 
+// A success between two identical refused calls that changed nothing is no answer to
+// the refusal, so the run of them still ends.
+func TestReadsBetweenIdenticalRefusalsDoNotKeepTheLoopAlive(t *testing.T) {
+	ctx := t.Context()
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	refused, reads, stopped := 0, 0, 0
+	reg := toolstest.NewRegistry()
+	testutil.FailErr(t, "register the refusing tool", reg.Register("command", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+		if args["command"] == "ls" {
+			reads++
+			return "a.go", nil
+		}
+		refused++
+		return "", guidance.NewRefusal(policycode.SandboxTryWriteRoot, "outside the folder").WithCause(&toolrejection.ToolReject{Code: policycode.SandboxTryWriteRoot, FailureClass: api.FailureClassPolicyRejection})
+	}))
+	testutil.FailErr(t, "register the reading tool", reg.Register("terminal_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		reads++
+		return "prompt> ", nil
+	}))
+	var turns [][]api.ToolCall
+	for i := range loopguard.DoomLoopMaxSameCodeRejects + 1 {
+		turns = append(turns,
+			[]api.ToolCall{{ID: fmt.Sprintf("refused-%d", i), Name: "command", Args: map[string]any{"command": "touch /x"}}},
+			[]api.ToolCall{{ID: fmt.Sprintf("read-%d", i), Name: "terminal_read", Args: map[string]any{"session_id": "term-1"}}})
+	}
+	deps := promptloop.StoreDeps(messages)
+	deps.Model.LLM = &scriptedToolSequenceClient{turns: turns}
+	deps.Context.Tools, deps.Nudges.DoomLoop = reg, loopguard.NewMemoryDoomLoopGuard()
+	deps.Context.Policy = &fixedToolPolicy{metas: []tools.ToolMeta{
+		{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "terminal_read", ArgsSchema: map[string]any{"type": "object"}},
+	}}
+	deps.Context.LoadedTools = func(string) map[string]bool { return map[string]bool{"terminal_read": true} }
+	deps.Nudges.FormatDoomLoopReject = func(context.Context, string, string, map[string]any, int, string) (*guidance.Refusal, error) {
+		stopped++
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, "repeated"), nil
+	}
+	_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("write it"), ProfileID: "coordinator", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}})
+	testutil.FailErr(t, "run the loop", err)
+	if refused != loopguard.DoomLoopMaxSameCodeRejects || stopped != 1 || reads != len(turns)/2 {
+		t.Fatalf("refused=%d reads=%d stopped=%d, want the identical call stopped after %d refusals", refused, reads, stopped, loopguard.DoomLoopMaxSameCodeRejects)
+	}
+}
+
 type retryReadDocuments struct {
 	tools.EditorDocuments
 	reads map[string]int64

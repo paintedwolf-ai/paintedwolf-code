@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -18,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func (s *Mutations) extensionsModuleRoot() (string, error) {
@@ -262,7 +263,7 @@ func (s *Mutations) HandleDeleteExtensionPack(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := extpacks.ValidatePackID(packID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "pack_id"}, "invalid pack_id")
+		s.responses.InvalidField(w, "pack_id", "is not a pack id")
 		return
 	}
 	expectedRevision := strings.TrimSpace(r.URL.Query().Get("expected_revision"))
@@ -299,7 +300,7 @@ func (s *Mutations) HandleUpdateExtensionPack(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := extpacks.ValidatePackID(packID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "pack_id"}, "invalid pack_id")
+		s.responses.InvalidField(w, "pack_id", "is not a pack id")
 		return
 	}
 	var req wire.UpdateExtensionPackRequest
@@ -388,8 +389,7 @@ func (s *Mutations) checkUnitOwnChoice(w http.ResponseWriter, r *http.Request, s
 		return false
 	}
 	if extpacks.ProviderScoped(extpacks.KindRootForUnitID(unitID)) {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "own_pack_id"},
-			"this unit belongs to the pack that declares it; disable it instead")
+		s.responses.InvalidField(w, "own_pack_id", "cannot take a unit that belongs to the pack declaring it")
 		return false
 	}
 	for _, c := range contributions {
@@ -397,8 +397,7 @@ func (s *Mutations) checkUnitOwnChoice(w http.ResponseWriter, r *http.Request, s
 			return true
 		}
 	}
-	s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "own_pack_id"},
-		"that pack does not provide this unit")
+	s.responses.InvalidField(w, "own_pack_id", "names a pack that does not provide this unit")
 	return false
 }
 

@@ -1,0 +1,22 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  required:
+    - path
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+  client:
+    - blocker
+    - repo_id
+    - worktree_id
+    - root_id
+title: A save needs your decision
+message: >-
+  {{ path }} changed on disk before your edits in this worktree were saved.
+suggested_action: Open the file in Files and resolve the conflict, then try again.
+scenarios:
+  - id: default
+    vars:
+      path: src/app.ts

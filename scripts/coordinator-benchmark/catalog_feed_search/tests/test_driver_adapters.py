@@ -236,7 +236,7 @@ class D1WireContractAdapterTests(unittest.TestCase):
         self.assertEqual(check_replace(ref, rep).verdict, Verdict.PASS)
 
         obs = map_agent_tool_result(
-            "survey_repo",
+            "command",
             {"ok": False, "rejection_code": "SURVEY_GLOB_INVALID", "fresh": False, "generation_id": "g-4"},
         )
         self.assertFalse(obs.ok)

@@ -32,6 +32,9 @@ type Rule struct {
 	// Asks reports that the person can open places in the rule. Otherwise it
 	// stays closed.
 	Asks bool `json:"asks,omitempty"`
+	// ShowsAttributes leaves the size and dates of a file visible on macOS, as
+	// they are on Linux. What the file holds stays closed.
+	ShowsAttributes bool `json:"shows_attributes,omitempty"`
 	// Reads and Writes are approved places, with everything below them. An
 	// approved write also reads.
 	Reads  []string `json:"reads,omitempty"`

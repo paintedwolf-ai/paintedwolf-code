@@ -79,7 +79,7 @@ func (s *Activity) parseCostSummaryQuery(w http.ResponseWriter, r *http.Request)
 		}
 		return wire.CostScopeProject, "", resolvedID, true
 	default:
-		s.responses.InvalidQueryParam(w, "session_id", "session_id or project_id is required")
+		s.responses.InvalidQueryParam(w, "session_id", "is required unless project_id is given")
 		return "", "", "", false
 	}
 }

@@ -74,7 +74,11 @@ func (r *FilesystemRules) closePathRules() {
 		expression := rule.compiled.Expression()
 		reads := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Read), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Read), layer: rule.layer(AccessRead)}}
 		writes := []fsMatch{{regex: expression, except: rule.compiled.Approved(pathrule.Write), exceptEntries: rule.compiled.ApprovedEntries(pathrule.Write), exceptRegex: rule.compiled.OpenExpression(), layer: rule.layer(AccessWrite)}}
-		r.add(fsRule{op: opRead, matches: reads})
+		read := opRead
+		if rule.ShowsAttributes {
+			read = opReadData
+		}
+		r.add(fsRule{op: read, matches: reads})
 		r.add(fsRule{op: opStart, matches: reads})
 		for _, op := range []fsOperation{opWrite, opWriteData, opUnlink} {
 			r.add(fsRule{op: op, matches: writes})
