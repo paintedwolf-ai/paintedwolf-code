@@ -43,12 +43,12 @@ func TestSkillFirstPageInsertsWork(t *testing.T) {
 	}
 	var readers []readerCase
 	for _, c := range coordinators {
-		if c.st.Overlay.ID == "stock" &&
+		if c.state.Overlay.ID == "stock" &&
 			c.auth.Reader.CanChangeRecord("user_questions.insert") &&
 			c.auth.Reader.CanChangeRecord("user_questions.insert_secret") &&
 			c.auth.Reader.CanChangeRecord("workers.insert") &&
 			c.auth.Reader.CanChangeRecord("plan.insert") {
-			readers = append(readers, readerCase{label: "coordinator:" + c.st.ID, reader: c.auth.Reader})
+			readers = append(readers, readerCase{label: "coordinator:" + c.state.ID, reader: c.auth.Reader})
 			break
 		}
 	}
@@ -81,8 +81,15 @@ func TestSkillFirstPageInsertsWork(t *testing.T) {
 			if sk.Project || !toolvocab.SkillToolsOfferedForReader(sk, rc.reader) {
 				continue
 			}
-			body, err := RenderSkill(t.Context(), sk, vars)
+			rendered, err := RenderSkill(t.Context(), sk, vars)
 			requireRender(t, err)
+			var body string
+			for _, part := range rendered {
+				if !part.Resource {
+					body = part.Text
+					break
+				}
+			}
 
 			if viols := offeredStatementViolations(body, rc.reader); len(viols) > 0 {
 				t.Errorf("%s/%s: offered statement violations: %+v", rc.label, sk.Name, viols)
@@ -90,7 +97,7 @@ func TestSkillFirstPageInsertsWork(t *testing.T) {
 
 			inserts := extractSkillInserts(body)
 			gatedOnInsert := false
-			for _, op := range sk.AnyOfOperations {
+			for _, op := range sk.AnyOfOperations() {
 				if strings.HasSuffix(op, ".insert") {
 					gatedOnInsert = true
 					break

@@ -43,10 +43,10 @@
       "summary": "Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf.ask_artifact_mime }}."
     },
     "ASK_USER_COMPARE_ARITY": {
-      "branch_instruction": "Adjust the artifact count to between 2 and the comparison limit",
+      "branch_instruction": "Adjust purpose or the attached artifacts",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}."
+      "summary": "The question attaches {{ paintedwolf.ask_artifact_count }} distinct artifacts."
     },
     "ASK_USER_COMPARE_OPTIONS": {
       "branch_instruction": "Omit options and pass artifacts only",
