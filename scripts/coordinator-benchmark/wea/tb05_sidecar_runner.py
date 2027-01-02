@@ -893,7 +893,7 @@ def _run_e08_slot(
             )
             if before_version_id and file_id and root_id:
                 restore_res = app.request(
-                    f"/v1/projects/{project_id}/source/versions/{before_version_id}/restore",
+                    f"/v1/projects/{project_id}/source/versions/{before_version_id}/restore?checkout_target=project",
                     {
                         "operation_id": str(uuid.uuid4()),
                         "file_id": file_id,

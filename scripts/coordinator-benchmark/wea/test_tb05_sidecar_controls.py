@@ -184,7 +184,7 @@ class SidecarEditControls(unittest.TestCase):
                     return "call", {"outcome": "completed"}, {}
 
                 def request_side_effect(path, *a, **kw):
-                    if "/source/versions/" in path and path.endswith("/restore"):
+                    if "/source/versions/" in path and "/restore" in path:
                         target.write_bytes(initial[0])
                         return {"version_id": "ver-restored"}
                     return {}
