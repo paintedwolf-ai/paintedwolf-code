@@ -15,7 +15,8 @@ func TestMergeChildComposesFileEdits(t *testing.T) {
 	text := func(value string) *string { return &value }
 	parent := &tools.ToolInvocationOut{}
 	parent.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: "a.go", Before: text("2"), After: "3"})
-	child := &tools.ToolInvocationOut{OmittedEdits: tools.OmittedFileEdits{Count: 2}}
+	child := &tools.ToolInvocationOut{}
+	child.OmittedEdits.Count = 2
 	child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: "a.go", Before: text("1"), After: "2"})
 	for i := range api.MaxFileEdits {
 		child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: fmt.Sprintf("%d.go", i), After: "x"})

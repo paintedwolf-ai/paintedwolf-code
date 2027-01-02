@@ -95,6 +95,33 @@ type Retrieval struct {
 	MCP    *evidence.MCPContent
 }
 
+// rowEffects is what the rows that a call wrote did.
+type rowEffects struct {
+	// changedDatabases and recordsWritten name the databases the call changed and
+	// the relations it wrote records in.
+	changedDatabases []string
+	recordsWritten   []string
+	// operations are the row operations the call carried out.
+	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
+	// notes are what those rows told the coordinator.
+	notes []api.CoordinatorNote
+	// TurnEffect is what an applied record did to the turn of the call.
+	TurnEffect *TurnEffect
+}
+
+// writtenTexts is what a call changed in text files.
+type writtenTexts struct {
+	// FileEdits holds the call's text changes, one per file.
+	FileEdits    []api.FileEditSnapshot
+	OmittedEdits OmittedFileEdits
+	// written follows the call's text files for the syntax check.
+	written syntaxhealth.Written
+	// writtenSecrets are the values that those texts were written with.
+	writtenSecrets []*secretcap.Resolution
+}
+
 // ToolInvocationOut collects host-side invocation outputs.
 type ToolInvocationOut struct {
 	// DisplaySubject names the resolved target before durable secret screening.
@@ -110,18 +137,7 @@ type ToolInvocationOut struct {
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
 	filesChanged bool
-	// changedDatabases and recordsWritten name the databases the call changed and
-	// the relations it wrote records in.
-	changedDatabases []string
-	recordsWritten   []string
-	// operations are the row operations the call carried out.
-	operations []string
-	// workerStarts are the workers that those rows gave a round.
-	workerStarts []api.WorkerDispatch
-	// notes are what those rows told the coordinator.
-	notes []api.CoordinatorNote
-	// TurnEffect is what an applied record did to the turn of the call.
-	TurnEffect *TurnEffect
+	rowEffects
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -132,14 +148,8 @@ type ToolInvocationOut struct {
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
-	// FileEdits holds the call's text changes, one per file.
-	FileEdits    []api.FileEditSnapshot
-	OmittedEdits OmittedFileEdits
-	// written follows the call's text files for the syntax check.
-	written syntaxhealth.Written
-	// writtenSecrets are the values that those texts were written with.
-	writtenSecrets []*secretcap.Resolution
-	Visual         *VisualCapture
+	writtenTexts
+	Visual *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.

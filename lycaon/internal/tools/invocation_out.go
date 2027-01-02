@@ -147,15 +147,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
-	for _, name := range child.changedDatabases {
-		o.changedDatabases = appendNew(o.changedDatabases, name)
-	}
-	for _, name := range child.recordsWritten {
-		o.recordsWritten = appendNew(o.recordsWritten, name)
-	}
-	o.operations = append(o.operations, child.operations...)
-	o.workerStarts = api.AddWorkerStarts(o.workerStarts, child.workerStarts...)
-	o.notes = append(o.notes, child.notes...)
+	o.rowEffects.merge(&child.rowEffects)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -175,9 +167,6 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 	if child.ExternalAccess != nil {
 		o.ExternalAccess = child.ExternalAccess
-	}
-	if o.TurnEffect == nil {
-		o.TurnEffect = child.TurnEffect
 	}
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
@@ -231,18 +220,13 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
-	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
-	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
-	taken.operations, o.operations = o.operations, nil
-	taken.workerStarts, o.workerStarts = o.workerStarts, nil
-	taken.notes, o.notes = o.notes, nil
+	taken.rowEffects, o.rowEffects = o.rowEffects, rowEffects{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
 	taken.WorkerReport, o.WorkerReport = o.WorkerReport, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
-	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}
@@ -566,6 +550,21 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	}
 	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
+	}
+}
+
+func (r *rowEffects) merge(child *rowEffects) {
+	for _, name := range child.changedDatabases {
+		r.changedDatabases = appendNew(r.changedDatabases, name)
+	}
+	for _, name := range child.recordsWritten {
+		r.recordsWritten = appendNew(r.recordsWritten, name)
+	}
+	r.operations = append(r.operations, child.operations...)
+	r.workerStarts = api.AddWorkerStarts(r.workerStarts, child.workerStarts...)
+	r.notes = append(r.notes, child.notes...)
+	if r.TurnEffect == nil {
+		r.TurnEffect = child.TurnEffect
 	}
 }
 
