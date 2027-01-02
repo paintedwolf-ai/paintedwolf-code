@@ -96,7 +96,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		return err
 	}
 	return s.transact(ctx, func(bool) error {
-		deps, err := s.listObjects(ctx, db)
+		deps, err := s.store.listObjects(ctx, db)
 		if err != nil {
 			return err
 		}
@@ -107,16 +107,16 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 
 // listObjects fills temp.howl_metadata with the objects of db that the caller
 // may see, and returns what the list depends on.
-func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
+func (s *workspaceStore) listObjects(ctx context.Context, db string) (proof, error) {
 	deps := proof{}
-	if lease := s.store.leases[db]; lease != nil {
+	if lease := s.leases[db]; lease != nil {
 		deps.add(Source{Root: lease.RootID, Relation: "workspace"})
 	}
-	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM temp.howl_metadata"); err != nil {
+	if _, err := s.c.ExecContext(ctx, "DELETE FROM temp.howl_metadata"); err != nil {
 		return nil, err
 	}
 	// #nosec G202 -- Only the quoted schema alias varies.
-	rows, err := s.store.c.QueryContext(ctx, "SELECT type,name,tbl_name,rootpage,sql FROM "+quote(db)+".sqlite_schema ORDER BY rowid")
+	rows, err := s.c.QueryContext(ctx, "SELECT type,name,tbl_name,rootpage,sql FROM "+quote(db)+".sqlite_schema ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -131,10 +131,10 @@ func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 		if strings.HasPrefix(schema.Fold(table), "howl_") || strings.HasPrefix(schema.Fold(table), "sqlite_") {
 			continue
 		}
-		if allowed, _ := s.store.policy.MayRead(db, table); !allowed {
+		if allowed, _ := s.policy.MayRead(db, table); !allowed {
 			continue
 		}
-		visible, shown, err := s.store.listed(ctx, db, kind, table, nil)
+		visible, shown, err := s.listed(ctx, db, kind, table, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +144,7 @@ func (s *session) listObjects(ctx context.Context, db string) (proof, error) {
 		for _, src := range visible {
 			deps.add(Source{Root: src.Root, Relation: "workspace"})
 		}
-		if _, err = s.store.c.ExecContext(ctx, "INSERT INTO temp.howl_metadata VALUES(?,?,?,?,?)", kind, name, table, rootpage, ddl); err != nil {
+		if _, err = s.c.ExecContext(ctx, "INSERT INTO temp.howl_metadata VALUES(?,?,?,?,?)", kind, name, table, rootpage, ddl); err != nil {
 			return nil, err
 		}
 	}

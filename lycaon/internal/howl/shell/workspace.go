@@ -36,8 +36,7 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
-	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
-	tempGrowth []func()
+	temp        tempRoom
 	// staged records a staged lease's changes until flushed or closed.
 	staged          *sqlite.Session
 	stagedSchema    [32]byte
@@ -57,14 +56,13 @@ type session struct {
 	// origin is where the text of the current statement begins in its input.
 	origin     Place
 	connected  connected
-	pending    []pendingOutput
 	reader     *Cursor
 	params     Parameters
 	arguments  []any
 	opts       Options
 	bindings   map[string]any
 	statements int
-	output     outputUsage
+	output     outputQueue
 	retired    map[string]bool
 	result     Result
 	module     *graphsql.Module
@@ -247,6 +245,7 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 		}
 		return err
 	}
+	s.temp = tempRoom{conn: s.c, budget: s.in.Budget, root: main.RootID}
 	if err := s.initialize(ctx, bootstrap); err != nil {
 		return err
 	}
@@ -266,7 +265,7 @@ func validLease(ctx context.Context, l *Lease) error {
 	return l.Validate(ctx)
 }
 func (s *session) closeConnection(ctx context.Context) error {
-	s.discard(0)
+	s.output.discard(0)
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
@@ -281,7 +280,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 		s.module.Close()
 	}
 
-	s.store.releaseTemp(0)
+	s.store.temp.release(0)
 	if s.release != nil {
 		s.release()
 	}

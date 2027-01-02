@@ -88,7 +88,7 @@ func (s *session) forget() {
 	if s.records != nil {
 		s.records.DiscardStaged()
 	}
-	s.discard(0)
+	s.output.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
 }
@@ -296,13 +296,13 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.output.pending)})
 		if s.records != nil {
 			s.records.PushSavepoint(p.Savepoint)
 		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
-		s.discard(m.output)
+		s.output.discard(m.output)
 		tx.dirty = m.dirty
 		tx.tempFilled = m.tempFilled
 		tx.deps = proof{}

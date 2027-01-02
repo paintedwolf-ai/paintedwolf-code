@@ -133,7 +133,7 @@ func TestScriptBoundaries(t *testing.T) {
 	if err := s.script(t.Context(), strings.NewReader(text)); err != nil {
 		t.Fatalf("adversarial input: %v", err)
 	}
-	if s.statements != 1 || s.output != (outputUsage{delivered: outputSize{bytes: 40001, rows: 1}}) {
+	if s.statements != 1 || s.output.delivered != (outputSize{bytes: 40001, rows: 1}) || s.output.held != (outputSize{}) {
 		t.Fatalf("statements=%d output=%+v", s.statements, s.output)
 	}
 	invoke(t, h, "comments", 0, "a\r\nb\n", mainPath, "SELECT 'a\r\nb';")

@@ -69,7 +69,7 @@ type progress struct {
 
 // begin records the statement the script reached, before anything can fail.
 func (s *session) begin(ctx context.Context, line int, text string) {
-	text = s.shown(text)
+	text = s.secrets().shown(text)
 	p := &s.progress
 	if p.line != line || p.seen == nil {
 		p.line, p.seen = line, map[string]int{}

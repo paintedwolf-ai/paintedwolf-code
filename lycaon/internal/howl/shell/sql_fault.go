@@ -86,7 +86,7 @@ func (s *session) compileError(ctx context.Context, text string, tokens []string
 		return classified
 	}
 	// A place next to a secret would tell about its text or length.
-	secret := s.holdsSecret(text)
+	secret := s.secrets().holds(text)
 	found, findErr := sqlconn.FindFault(s.store.c, text)
 	if findErr != nil {
 		return classified

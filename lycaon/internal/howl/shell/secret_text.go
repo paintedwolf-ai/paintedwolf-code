@@ -36,10 +36,21 @@ func (e *SecretPlaceError) RejectData() map[string]any {
 	return map[string]any{"secret_in_sql": true, "secret_row_tables": e.Tables}
 }
 
-func (s *session) misplacedSecret() error {
+// statementSecrets judges where the secrets of a statement stand. A nil text
+// means that the call has none.
+type statementSecrets struct {
+	text     SecretText
+	writable map[string]recordrelations.Relation
+}
+
+func (s *session) secrets() statementSecrets {
+	return statementSecrets{text: s.store.in.Secrets, writable: s.store.policy.WritableRecords}
+}
+
+func (t statementSecrets) misplaced() error {
 	e := &SecretPlaceError{}
-	for _, name := range slices.Sorted(maps.Keys(s.store.policy.WritableRecords)) {
-		for _, column := range s.store.policy.WritableRecords[name].Write.Columns {
+	for _, name := range slices.Sorted(maps.Keys(t.writable)) {
+		for _, column := range t.writable[name].Write.Columns {
 			if column.Authority == recordrelations.ColumnAgent && column.KeepsText() {
 				e.Tables = append(e.Tables, name)
 				break
@@ -49,42 +60,42 @@ func (s *session) misplacedSecret() error {
 	return e
 }
 
-func (s *session) holdsSecret(text string) bool {
-	return s.store.in.Secrets != nil && s.store.in.Secrets.Holds(text)
+func (t statementSecrets) holds(text string) bool {
+	return t.text != nil && t.text.Holds(text)
 }
 
-func (s *session) shown(text string) string {
-	if s.store.in.Secrets == nil {
+func (t statementSecrets) shown(text string) string {
+	if t.text == nil {
 		return text
 	}
-	return s.store.in.Secrets.Shown(text)
+	return t.text.Shown(text)
 }
 
 // storedText gives a statement with secrets the text that its rows keep. It
 // reports whether the statement has any, which then must write such a row.
-func (s *session) storedText(text string, tokens []string) (string, []string, bool, error) {
-	if !s.holdsSecret(text) {
+func (t statementSecrets) storedText(text string, tokens []string) (string, []string, bool, error) {
+	if !t.holds(text) {
 		return text, tokens, false, nil
 	}
-	held := slices.ContainsFunc(tokens, s.holdsSecret)
+	held := slices.ContainsFunc(tokens, t.holds)
 	if !held {
 		// It stands in a comment.
-		return s.shown(text), tokens, false, nil
+		return t.shown(text), tokens, false, nil
 	}
-	if !admit.PlacesInRows(tokens, s.holdsSecret) {
-		return "", nil, true, s.misplacedSecret()
+	if !admit.PlacesInRows(tokens, t.holds) {
+		return "", nil, true, t.misplaced()
 	}
 	out := make([]string, len(tokens))
 	for i, token := range tokens {
-		stored, whole := s.store.in.Secrets.Stored(token)
+		stored, whole := t.text.Stored(token)
 		if !whole {
-			return "", nil, true, s.misplacedSecret()
+			return "", nil, true, t.misplaced()
 		}
 		out[i] = stored
 	}
-	stored, whole := s.store.in.Secrets.Stored(text)
+	stored, whole := t.text.Stored(text)
 	if !whole {
-		stored = s.shown(text)
+		stored = t.shown(text)
 	}
 	return stored, out, true, nil
 }

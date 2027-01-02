@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -19,23 +20,27 @@ type pendingOutput struct {
 	rows    int
 }
 
-// Both limits cover what the caller received and what waits for commit.
-// Only delivered bytes advance the source mapping offset.
-type outputUsage struct{ delivered, held outputSize }
+// outputQueue holds what waits for commit and counts it with what the caller
+// received, because both limits cover the two together. Only delivered bytes
+// advance the source mapping offset.
+type outputQueue struct {
+	pending         []pendingOutput
+	delivered, held outputSize
+}
 type outputSize struct{ bytes, rows int }
 
-func (o outputUsage) room() int { return maxOutput - o.delivered.bytes - o.held.bytes }
+func (o *outputQueue) room() int { return maxOutput - o.delivered.bytes - o.held.bytes }
 
-func (o outputUsage) rowsLeft() int { return maxRows - o.delivered.rows - o.held.rows }
+func (o *outputQueue) rowsLeft() int { return maxRows - o.delivered.rows - o.held.rows }
 
 // Packets may span rows or split a single row. Savepoints are between
 // statements, so the last packet can carry the whole statement's row count.
-func (s *session) countRows(rows int) {
-	if n := len(s.pending); n > 0 {
-		s.pending[n-1].rows += rows
-		s.output.held.rows += rows
+func (o *outputQueue) countRows(rows int) {
+	if n := len(o.pending); n > 0 {
+		o.pending[n-1].rows += rows
+		o.held.rows += rows
 	} else {
-		s.output.delivered.rows += rows
+		o.delivered.rows += rows
 	}
 }
 
@@ -46,44 +51,44 @@ type rowSources struct {
 	mappings []toolcontract.StreamSourceMapping
 }
 
-func (s *session) hold(ctx context.Context, deps proof, b []byte, sources rowSources) error {
+func (o *outputQueue) hold(ctx context.Context, budget relation.Budget, root string, deps proof, b []byte, sources rowSources) error {
 	// Account for the slice, reservation and frame alongside the bytes.
-	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
+	release, err := budget.Reserve(ctx, root, int64(len(b)+192))
 	if err != nil {
 		return err
 	}
 	sources.mappings = slices.Clone(sources.mappings)
-	s.pending = append(s.pending, pendingOutput{
+	o.pending = append(o.pending, pendingOutput{
 		data:    bytes.Clone(b),
 		sources: sources,
 		deps:    deps,
 		release: release,
 	})
-	s.output.held.bytes += len(b)
+	o.held.bytes += len(b)
 	return nil
 }
 
-func (s *session) unhold(i int) pendingOutput {
-	packet := s.pending[i]
-	s.output.held.bytes -= len(packet.data)
-	s.output.held.rows -= packet.rows
-	s.pending[i].data = nil
-	s.pending[i].rows = 0
+func (o *outputQueue) unhold(i int) pendingOutput {
+	packet := o.pending[i]
+	o.held.bytes -= len(packet.data)
+	o.held.rows -= packet.rows
+	o.pending[i].data = nil
+	o.pending[i].rows = 0
 	return packet
 }
 
-func (s *session) discard(start int) {
-	for i := start; i < len(s.pending); i++ {
-		s.unhold(i).release()
-		s.pending[i] = pendingOutput{}
+func (o *outputQueue) discard(start int) {
+	for i := start; i < len(o.pending); i++ {
+		o.unhold(i).release()
+		o.pending[i] = pendingOutput{}
 	}
-	s.pending = s.pending[:start]
+	o.pending = o.pending[:start]
 }
 
 func (s *session) flush(ctx context.Context) error {
-	defer s.discard(0)
-	for i := range s.pending {
-		packet := s.unhold(i)
+	defer s.output.discard(0)
+	for i := range s.output.pending {
+		packet := s.output.unhold(i)
 		if err := s.emit(ctx, packet.deps, packet.data, packet.sources); err != nil {
 			return err
 		}

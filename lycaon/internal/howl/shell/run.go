@@ -122,7 +122,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	given := text
-	text, toks, secret, err := s.storedText(text, toks)
+	text, toks, secret, err := s.secrets().storedText(text, toks)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return err
 		}
 		if query != "" {
-			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
+			return s.store.temp.withAll(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		p, err := s.store.compile(ctx, text, toks)
 		if err != nil {
@@ -152,7 +152,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.compileError(ctx, given, toks, err)
 		}
 		if secret && !p.HasRequestWrites() {
-			return s.misplacedSecret()
+			return s.secrets().misplaced()
 		}
 		return s.executePlan(ctx, p)
 	})
@@ -222,7 +222,7 @@ func (s *session) executeBound(ctx context.Context, p *admit.Plan, read *api.Com
 	// Any write may add temp pages: its own, or the evidence the
 	// host records for it.
 	clear(s.store.evaluated)
-	err = s.withTemp(ctx, func() error {
+	err = s.store.temp.withAll(ctx, func() error {
 		deps, left, err = s.evaluate(ctx, p, read)
 		return err
 	})
@@ -503,7 +503,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 		s.noteUncredited(credit.uncredited)
 		return returnsRows, streamErr
 	}
-	s.countRows(out.rows)
+	s.output.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
 	s.noteShownEnds(plans, out.rows)
 	if read != nil {
@@ -571,7 +571,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSou
 		return reached(hardening.BoundOutput, maxOutput)
 	}
 	if s.store.tx.dirty {
-		return s.hold(ctx, deps, b, sources)
+		return s.output.hold(ctx, s.store.in.Budget, s.store.leases["main"].RootID, deps, b, sources)
 	}
 	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
 		return err
