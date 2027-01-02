@@ -29,6 +29,9 @@ type RuledChange struct {
 	// Before and After are the contents, where the command has them before its
 	// first change.
 	Before, After []byte
+	// Found reports that neither the command nor a person chose the name, which
+	// for one comes from an archive.
+	Found bool
 }
 
 // ReviewsTogether reports whether a change of this kind can hold a file that
@@ -54,7 +57,7 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 	defer r.release()
 	copies := false
 	for _, change := range changes {
-		r.op, r.before, r.after = change.Op, change.Before, change.After
+		r.op, r.before, r.after, r.found = change.Op, change.Before, change.After, change.Found
 		if change.Op == api.SourceChangeOpCreate && !copies {
 			// The files that a copy names were asked about before it started,
 			// and what it reads from them stays as the call has it.
@@ -161,6 +164,7 @@ type ruledReview struct {
 	memory           *toolcontract.ProgramMemory
 	op               api.SourceChangeOp
 	before, after    []byte
+	found            bool
 	sources, targets *pathrule.Closed
 	// steersAgents classifies a place, and steers reports that a walk found one.
 	steersAgents func(string) (hitl.AgentPolicyTarget, bool)
@@ -343,7 +347,7 @@ func (r *ruledReview) open() tools.ToolContext {
 }
 
 func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange {
-	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete, Announced: true}
+	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete, Announced: true, FoundName: r.found}
 	if to == "" {
 		change.Path, change.FromPath = from, ""
 	}
