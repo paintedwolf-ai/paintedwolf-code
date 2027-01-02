@@ -6,10 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -72,15 +70,9 @@ func startSurveyRepairRun(t *testing.T, s *commandProgramSession) *wire.Workflow
 
 func runCoordinatorSQL(t *testing.T, s *commandProgramSession, model *switchingModel, callID, sqlText string) string {
 	t.Helper()
-	model.LLMClient = llm.NewMockProvider(&llm.MockConfig{
-		Responses: []llm.MockResponseEntry{{
-			Pattern:      ".*",
-			ToolCalls:    []llm.MockToolCall{{ID: callID, Name: toolcontract.ToolCommand, Args: map[string]any{"command": recordsScript(sqlText)}}},
-			FollowUpText: "Done.",
-		}},
-	})
+	model.LLMClient = programModelCall(callID, map[string]any{"command": recordsScript(sqlText)})
 	testutil.FailErr(t, "prompt "+callID, s.prompt(t.Context()))
-	return s.toolText(t)
+	return s.toolTextOf(t, callID)
 }
 
 // A survey-like run whose first verdict has one wrong status and one set-aside
