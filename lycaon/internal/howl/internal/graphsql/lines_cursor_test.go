@@ -602,8 +602,9 @@ func TestLinesMultiIndexOrAndRepeatedFilterRowids(t *testing.T) {
 		t.Fatalf("MULTI-INDEX OR rows = %v, want %v", got, want)
 	}
 
-	// Cell 2: both sides matching the same lines must emit each line once.
-	overlapQuery := "SELECT path, line FROM lines WHERE (path = 'a.txt' AND line <= 5) OR (path = 'a.txt' AND line >= 3)"
+	// Cell 2: overlapping MULTI-INDEX OR branches matching the same lines must
+	// emit each line once (the b.txt arm prevents SQLite from factoring path='a.txt').
+	overlapQuery := "SELECT path, line FROM lines WHERE (path = 'a.txt' AND line <= 5) OR (path = 'a.txt' AND line >= 3 AND line <= 7) OR (path = 'b.txt' AND line = 1)"
 	if plan := explain(overlapQuery); !strings.Contains(plan, "MULTI-INDEX OR") {
 		t.Fatalf("expected MULTI-INDEX OR plan for %q, got:\n%s", overlapQuery, plan)
 	}
@@ -615,21 +616,21 @@ func TestLinesMultiIndexOrAndRepeatedFilterRowids(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query overlapping OR: %v", err)
 	}
-	var overlapLines []int64
+	var overlapRows []string
 	for rows.Next() {
 		var p string
 		var ln int64
 		if err := rows.Scan(&p, &ln); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
-		overlapLines = append(overlapLines, ln)
+		overlapRows = append(overlapRows, fmt.Sprintf("%s:%d", p, ln))
 	}
 	_ = rows.Close()
 	m.End()
-	slices.Sort(overlapLines)
-	wantOverlap := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
-	if !slices.Equal(overlapLines, wantOverlap) {
-		t.Fatalf("overlapping MULTI-INDEX OR lines = %v, want %v", overlapLines, wantOverlap)
+	slices.Sort(overlapRows)
+	wantOverlap := []string{"a.txt:1", "a.txt:2", "a.txt:3", "a.txt:4", "a.txt:5", "a.txt:6", "a.txt:7", "b.txt:1"}
+	if !slices.Equal(overlapRows, wantOverlap) {
+		t.Fatalf("overlapping MULTI-INDEX OR rows = %v, want %v", overlapRows, wantOverlap)
 	}
 
 	// Cell 3: join that runs the inner side many times gives distinct stable rowids
