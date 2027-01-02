@@ -241,7 +241,7 @@ func (m *unofferedToolModel) Stream(ctx context.Context, req modelcall.Completio
 		return nil, err
 	}
 	ch := make(chan modelcall.StreamChunk, 1)
-	ch <- modelcall.StreamChunk{Done: true, Completion: comp}
+	ch <- modelcall.StreamChunk{Content: comp.Content, ToolCalls: comp.ToolCalls, Done: true}
 	close(ch)
 	return ch, nil
 }
