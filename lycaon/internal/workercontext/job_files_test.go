@@ -69,9 +69,9 @@ func TestJobFilesSelectPolicyAcrossRestart(t *testing.T) {
 					paths := []string{"not called"}
 					builder := workercontext.CompositeWorkerContext{
 						Records: records, PromptJob: workspace.PromptJob,
-						AgentsMDChain: func(_ context.Context, _, _ string, selected []string) (api.Message, error) {
+						AgentsMDChain: func(_ context.Context, _, _ string, selected []string) ([]api.Message, error) {
 							paths = slices.Clone(selected)
-							return api.Message{}, nil
+							return nil, nil
 						},
 					}
 					child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: agent}

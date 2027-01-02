@@ -75,7 +75,7 @@ func (p *Provider) runGaps(ctx context.Context, view PassReadSession, scope Root
 	if err != nil {
 		return nil, err
 	}
-	for _, gap := range append(slices.Clone(run.listed.gaps), folder...) {
+	for _, gap := range append(slices.Clone(run.listed.incomplete()), folder...) {
 		if !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == gap.Reason }) {
 			gaps = append(gaps, gap)
 		}

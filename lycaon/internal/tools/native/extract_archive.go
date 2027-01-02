@@ -244,7 +244,7 @@ func reviewEntries(sink *extractSink, spec archiveFormatEntry, archive projectpa
 			return err
 		}
 		if sink.folder.missing {
-			survey.add(sink.dest)
+			survey.add(sink.dest, false)
 		}
 		sink.survey = survey
 		err = spec.extract(*sink, archive.EffectLocation(), budget, protectedEntryGuard)

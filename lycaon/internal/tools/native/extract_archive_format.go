@@ -516,10 +516,11 @@ type extractSurvey struct {
 	changes []RuledChange
 }
 
-func (v *extractSurvey) add(target mutationTarget) {
+// add takes a place once. found says that the archive gave its name.
+func (v *extractSurvey) add(target mutationTarget, found bool) {
 	if !v.seen[target.Abs] {
 		v.seen[target.Abs] = true
-		v.changes = append(v.changes, RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: target.Abs}})
+		v.changes = append(v.changes, RuledChange{Op: api.SourceChangeOpWrite, From: projectpaths.Resolved{Abs: target.Abs}, Found: found})
 	}
 }
 
@@ -530,7 +531,7 @@ func (v *extractSurvey) addFolders(s extractSink, rel string) {
 		if _, err := os.Lstat(target.Abs); err == nil {
 			return
 		}
-		v.add(target)
+		v.add(target, true)
 	}
 }
 
@@ -629,7 +630,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if s.survey != nil {
 		s.survey.addFolders(s, parentRel)
-		s.survey.add(target)
+		s.survey.add(target, true)
 		return budget.countEntry(open)
 	}
 	if err := s.folder.ensure(); err != nil {

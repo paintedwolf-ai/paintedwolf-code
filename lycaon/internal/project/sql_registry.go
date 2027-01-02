@@ -42,7 +42,7 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 // leftoverDraftForProject reads the project's leftover-draft notice before a
 // write transaction begins so disk lookups never block an open transaction.
 func (r *SQLRegistry) leftoverDraftForProject(ctx context.Context, id string) (string, error) {
-	p, err := r.loadProject(ctx, r.queries, id)
+	p, err := r.loadProjectForRemoval(ctx, r.queries, id)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return "", nil

@@ -497,6 +497,7 @@ var (
 	KeyHandle                                   = NewFactKey[string]("paintedwolf.handle", oarcore.TypeString)
 	KeyHandlesText                              = NewFactKey[string]("paintedwolf.handles_text", oarcore.TypeString)
 	KeyHandoverClashesWith                      = NewFactKey[string]("paintedwolf.handover_clashes_with", oarcore.TypeString)
+	KeyHandoverLink                             = NewFactKey[string]("paintedwolf.handover_link", oarcore.TypeString)
 	KeyHandoverMissing                          = NewFactKey[bool]("paintedwolf.handover_missing", oarcore.TypeBool)
 	KeyHandoverNoSpace                          = NewFactKey[bool]("paintedwolf.handover_no_space", oarcore.TypeBool)
 	KeyHandoverNotCopyable                      = NewFactKey[bool]("paintedwolf.handover_not_copyable", oarcore.TypeBool)
