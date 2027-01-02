@@ -29,6 +29,12 @@ func (ev Ledger) WithOwnFolders(roots CitationRoots) CitationRoots {
 	return roots
 }
 
+// OwnAddress is the @scratch or @output address of a file in the session's own
+// folders that is written by its absolute path.
+func (ev Ledger) OwnAddress(path string) (string, bool) {
+	return ev.ownAreas.DisplayAbs(NormalizeLedgerPath(path), "@")
+}
+
 // OwnWrite is the key and the stored digests of a file the session itself wrote.
 // A path may be written by its final segments when one such file ends that way.
 func OwnWrite(roots CitationRoots, ev Ledger, token string) (key string, digests []string, ok bool) {

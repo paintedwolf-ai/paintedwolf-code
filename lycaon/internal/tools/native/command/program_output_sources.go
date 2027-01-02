@@ -57,12 +57,16 @@ func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder
 		if out.Closed() {
 			break
 		}
+		// Saved output stands for the sources it repeats. Where none is known, its
+		// lines are its own.
+		repeats := false
 		if prevProg, prevStream, ok := parseOutputSource(m.Source.SourceID, outputDir); ok && recorder != nil {
 			prevRef := invocation.ProgramOutputReference(prevProg, prevStream)
 			previous, err := recorder.ReadProgramOutputMappings(ctx, run.tc.Identity.SessionID, prevProg, prevRef, run.memory)
 			if err == nil && len(previous.Mappings) > 0 && m.Source.EndByte == previous.Blob.Size && previous.Blob.MatchesContentDigest(m.Source.SHA256) {
 				proj, projErr := commandprogram.ProjectStreamMappings(ctx, run.memory, previous.Mappings, m.SourceStartByte, m.SourceEndByte-m.SourceStartByte, commandprogram.MappingExactSlice)
 				if projErr == nil && proj != nil {
+					repeats = len(proj.Mappings) > 0
 					for _, pm := range proj.Mappings {
 						pm.OutputStartByte += m.OutputStartByte
 						pm.OutputEndByte += m.OutputStartByte
@@ -77,9 +81,10 @@ func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder
 			if previous != nil {
 				previous.Close()
 			}
-			continue
 		}
-		appendCoalesced(m)
+		if !repeats {
+			appendCoalesced(m)
+		}
 	}
 	return out
 }
