@@ -124,7 +124,7 @@ func TestUserTurnOpensWithTheDetachedParkedProgram(t *testing.T) {
 	ended, user, delivered := -1, -1, 0
 	for i, msg := range msgs {
 		switch {
-		case msg.Kind == api.MessageKindHostLoopWake && msg.Content == "Wait ended: program_done (running)\n\n"+running:
+		case msg.Kind == api.MessageKindHostLoopWake && msg.Content == "Wait ended before program_done (running)\n\n"+running:
 			ended, delivered = i, delivered+1
 		case msg.Origin == api.MessageOriginUser && msg.Content == "continue while it runs":
 			user = i
