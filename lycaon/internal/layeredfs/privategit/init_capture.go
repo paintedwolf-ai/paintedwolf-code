@@ -24,6 +24,9 @@ const (
 	allowIncomplete
 )
 
+// metadataCopies is how many small files are copied at once.
+const metadataCopies = 16
+
 func tryCaptureSourceMetadataOnce(ctx context.Context, layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
 	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, config, requirement)
 	reject := func(err error) (bool, error) {
@@ -370,22 +373,47 @@ func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root,
 			return err
 		}
 	}
-	return requirement.walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
+	// A project has a reflog for each branch it ever had.
+	var copies sync.WaitGroup
+	free := make(chan struct{}, metadataCopies)
+	errs := make(chan error, 1)
+	walkErr := requirement.walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
 		if d.IsDir() {
 			return dstRoot.MkdirAll(rel, 0o755)
 		}
 		if strings.HasSuffix(d.Name(), ".lock") {
 			return nil
 		}
-		if requirement == allowIncomplete {
-			return copyOptionalStageFileFromRoot(srcRoot, dstRoot, rel, maxGitMetadataBytes)
-		}
-		raw, _, readErr := readBoundedRegularFromRoot(srcRoot, rel, maxGitMetadataBytes)
-		if readErr != nil {
-			return readErr
-		}
-		return dstRoot.WriteFile(rel, raw, 0o644)
+		free <- struct{}{}
+		copies.Go(func() {
+			defer func() { <-free }()
+			if err := copyMetadataFile(srcRoot, dstRoot, rel, requirement); err != nil {
+				select {
+				case errs <- err:
+				default:
+				}
+			}
+		})
+		return nil
 	})
+	copies.Wait()
+	select {
+	case err := <-errs:
+		return err
+	default:
+		return walkErr
+	}
+}
+
+func copyMetadataFile(srcRoot, dstRoot *os.Root, rel string, requirement metadataRequirement) error {
+	if requirement == allowIncomplete {
+		return copyOptionalStageFileFromRoot(srcRoot, dstRoot, rel, maxGitMetadataBytes)
+	}
+	raw, _, err := readBoundedRegularFromRoot(srcRoot, rel, maxGitMetadataBytes)
+	if err != nil {
+		return err
+	}
+	return dstRoot.WriteFile(rel, raw, 0o644)
 }
 
 func setupPrivateLinkedWorktreeMetadata(privateGitDir, worktreeDir, wtName string) error {
