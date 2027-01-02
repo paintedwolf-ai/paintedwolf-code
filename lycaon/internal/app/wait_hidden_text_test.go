@@ -58,22 +58,23 @@ func TestAWaitWhoseConditionIsAlreadyMetIsNotRefusedForHiddenText(t *testing.T) 
 	a := newWatchApp(t)
 	a.Sessions.Manager.Coordinator.Guards.SetSurface(publishingSurface{})
 
-	// a.says records an assistant message, so waiting for an assistant message is already met.
-	const metWait = `wait "SELECT role FROM messages WHERE role = 'assistant'"`
-	a.says(t, "Checking whether the message is already recorded.", metWait)
+	a.run(t, `sqlite3 "$db/watched.db" "CREATE TABLE items(id INTEGER PRIMARY KEY, done INTEGER NOT NULL); INSERT INTO items VALUES(1, 1)"`)
+
+	const metWait = `wait --on "$db/watched.db" "SELECT id FROM items WHERE done = 1"`
+	a.says(t, "Checking whether the item is already done.", metWait)
 	history, err := sessionstore.NewSQL(a.DB).Transcript.GetMessages(t.Context(), a.session.ID)
 	testutil.FailErr(t, "load history", err)
 	if _, _, err := a.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), a.session, history, "command", map[string]any{"command": metWait}); err != nil {
 		t.Fatalf("BeforeTool wrongly refused already-met wait: %v", err)
 	}
 	status, out, raw := a.execute(t, metWait)
-	if status != 0 || !strings.Contains(out, "assistant") || strings.Contains(raw, policycode.WaitHiddenText.String()) {
+	if status != 0 || !strings.Contains(out, "1") || strings.Contains(raw, policycode.WaitHiddenText.String()) {
 		t.Fatalf("already-met wait was refused or failed: status=%d out=%q raw=%s", status, out, raw)
 	}
 
 	// Contrast: an unmet wait with the same unpublished text is still refused.
-	const unmetWait = `wait "SELECT 1 FROM tasks WHERE kind = 'scan'"`
-	a.says(t, "Still waiting on scan.", unmetWait)
+	const unmetWait = `wait --on "$db/watched.db" "SELECT id FROM items WHERE done = 0"`
+	a.says(t, "Still waiting on unfinished item.", unmetWait)
 	status, _, raw = a.execute(t, unmetWait)
 	if status == 0 || !strings.Contains(raw, policycode.WaitHiddenText.String()) {
 		t.Fatalf("unmet wait should be refused with WAIT_HIDDEN_TEXT: status=%d raw=%s", status, raw)

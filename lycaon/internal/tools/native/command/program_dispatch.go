@@ -718,8 +718,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
-				if d.run.tc.Effects.Out != nil && d.run.tc.Effects.Out.HasPendingLanding() {
-					recordPendingLandingReads(d.run.tc.Effects.Out, tc.ActiveRootPath(), actual.Review.PathTargets)
+				if d.run.tc.Effects.Out != nil && d.run.tc.Effects.Out.HasPendingLanding() && spec.Name != "sqlite3" {
+					recordPendingLandingReads(d.run.tc.Effects.Out, tc.ActiveRootPath(), frame.Cwd().Abs, actual.Review.PathTargets, request.Argv.Values()[1:])
 				}
 				return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())
@@ -975,28 +975,31 @@ func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogra
 	return projectpaths.DatabaseMentioned(paths, argv)
 }
 
-func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs string, targets []commandprogram.PathTarget) {
-	if out == nil || len(targets) == 0 {
+func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs, cwdAbs string, targets []commandprogram.PathTarget, args []string) {
+	if out == nil {
 		return
 	}
 	cleanRoot := ""
 	if rootAbs != "" {
 		cleanRoot = filepath.Clean(rootAbs)
 	}
-	var rels []string
-	for _, target := range targets {
-		if target.Write || strings.TrimSpace(target.Path) == "" {
-			continue
+	addPath := func(raw string, rels *[]string) {
+		p := strings.TrimSpace(raw)
+		if p == "" || strings.HasPrefix(p, "-") {
+			return
 		}
-		p := filepath.Clean(strings.TrimSpace(target.Path))
+		if !filepath.IsAbs(p) && cwdAbs != "" {
+			p = filepath.Join(cwdAbs, p)
+		}
+		p = filepath.Clean(p)
 		if !filepath.IsAbs(p) {
 			if p == "." || filepath.IsLocal(p) {
-				rels = append(rels, filepath.ToSlash(p))
+				*rels = append(*rels, filepath.ToSlash(p))
 			}
-			continue
+			return
 		}
 		if cleanRoot == "" {
-			continue
+			return
 		}
 		rel, err := filepath.Rel(cleanRoot, p)
 		if err != nil {
@@ -1007,8 +1010,18 @@ func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs string, tar
 			}
 		}
 		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-			rels = append(rels, filepath.ToSlash(rel))
+			*rels = append(*rels, filepath.ToSlash(rel))
 		}
+	}
+	var rels []string
+	for _, target := range targets {
+		if target.Write {
+			continue
+		}
+		addPath(target.Path, &rels)
+	}
+	for _, arg := range args {
+		addPath(arg, &rels)
 	}
 	out.RecordReadAfterPendingLanding(rels...)
 }
