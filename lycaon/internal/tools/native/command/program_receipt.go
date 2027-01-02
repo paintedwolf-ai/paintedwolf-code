@@ -83,9 +83,14 @@ type ProgramOutcome struct {
 	WaitedJobs
 	UnstartedPrograms
 	SignaledPrograms
-	// Host-only verdict facts settled from execution receipts; omitted from JSON.
-	hasLostFailure    bool
-	verdictUnreadable bool
+}
+
+// programOutcomeFacts carries host-only settlement facts alongside a
+// ProgramOutcome without expanding its JSON contract.
+type programOutcomeFacts struct {
+	hasAdmittedActivity bool
+	hasLostFailure      bool
+	verdictUnreadable   bool
 }
 
 // WaitedJobs reports the jobs whose end a program waited for and how many did

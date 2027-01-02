@@ -59,19 +59,19 @@ func splitStreamBudgets(totalBudget, stdoutBytes, stderrBytes int) (stdoutBudget
 	return stdoutBudget, stderrBudget
 }
 
-func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, bool, error) {
+func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, result toolcontract.ProducerResult, stdout, stderr *programStream, scope captureprojection.Scope, facts receiptFacts) (ProgramOutcome, programOutcomeFacts, error) {
 	programID := run.root.Identity.ProgramID
 	files, err := r.retainChangedFiles(ctx, run, outputs, scope)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	staged, err := r.screenProgramOutputs(ctx, run, stdout, stderr, scope, files)
 	if err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	defer staged.close()
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID()}
 	for i := range staged {
@@ -139,12 +139,16 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads
 		}()
 	}
+	outcomeFacts := programOutcomeFacts{
+		hasAdmittedActivity: projection.HasAdmittedActivity,
+		hasLostFailure:      projection.LostFailures > 0,
+	}
 	facts.apply(&out)
 	populateOutcomeStreams(&out, staged)
 	settledStdoutRecords := false
 	for _, stream := range staged {
 		if err := r.recordProgramStreamDelivery(ctx, run, stream); err != nil {
-			return out, projection.HasAdmittedActivity, err
+			return out, outcomeFacts, err
 		}
 		settledStdoutRecords = settledStdoutRecords || stream.name == "stdout"
 	}
@@ -153,10 +157,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	}
 	out = applyChangedFiles(out, fitted)
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, false, err
+		return ProgramOutcome{}, programOutcomeFacts{}, err
 	}
 	run.statePrintedPages()
-	return out, projection.HasAdmittedActivity, nil
+	return out, outcomeFacts, nil
 }
 
 func buildProgramOutcome(programID string, projection invocation.ProgramProjection, result toolcontract.ProducerResult, run *programRun) (ProgramOutcome, error) {
@@ -187,7 +191,6 @@ func projectProgramOutcome(programID string, projection invocation.ProgramProjec
 		UncertainEffects:         projection.UncertainEffects,
 		NativeGaps:               projection.NativeGaps,
 		OmittedNonzeroExecutions: projection.OmittedNonzero,
-		hasLostFailure:           projection.LostFailures > 0,
 	}
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)

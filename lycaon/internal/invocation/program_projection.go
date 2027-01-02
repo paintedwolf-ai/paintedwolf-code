@@ -257,7 +257,7 @@ func (r *SQLRecorder) StartedProgramExecutions(ctx context.Context, programID st
 
 // CountProgramLostFailures counts unhandled failures in the program that were
 // neither closed early by a reader nor complete catalog comparison exits.
-func (r *SQLRecorder) CountProgramLostFailures(ctx context.Context, programID string) (int, error) {
+func CountProgramLostFailures(ctx context.Context, r *SQLRecorder, programID string) (int, error) {
 	if r == nil || r.database == nil {
 		return 0, fmt.Errorf("invocation recorder is not configured")
 	}
