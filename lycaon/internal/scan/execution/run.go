@@ -135,11 +135,10 @@ func (r *Runner) execute(ctx context.Context, job *api.CodeScan) {
 	if engineRan && worker == nil {
 		r.cacheCurrentFindings(scanCtx, job, contract, result)
 	}
-	// The comparison looks only at what the engine read, so a file that the
-	// capture could not read costs it nothing.
-	baseDelta := r.compareWithBase(scanCtx, job, contract, result)
+	// What the capture could not read is a gap of the scan like any other.
 	result.Warnings = append(result.Warnings, source.Unread...)
 	coverage := scanoutput.CoverageForResult(result, job.SourceCaptureQuality, job.SourceAdmissionMode)
+	baseDelta := r.compareWithBase(scanCtx, job, contract, result, scanbase.AbsenceOf(job, coverage, filesReadInFull(job, result)))
 	findings, ok := r.ingestScanResult(ctx, job, worker, result, contract)
 	if !ok {
 		return

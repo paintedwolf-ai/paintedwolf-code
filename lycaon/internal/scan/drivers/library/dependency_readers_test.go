@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/osv-scalibr/extractor/filesystem"
 	fslist "github.com/google/osv-scalibr/extractor/filesystem/list"
+	"github.com/google/osv-scalibr/extractor/filesystem/simplefileapi"
 	pluginconfig "github.com/google/osv-scalibr/plugin/config"
 	"github.com/google/osv-scalibr/plugin/list"
 
@@ -153,6 +154,33 @@ func TestEveryLockFileIsCheckedOrNamed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A reader that leaves the scan leaves its files behind as gaps, so their
+// findings never count as fixed.
+func TestAReaderThatIsGoneLeavesNamedGaps(t *testing.T) {
+	t.Parallel()
+	files, err := newDependencyFiles(nil, &pluginconfig.PluginConfig{ClientFactories: advisoryClients()})
+	testutil.FailErr(t, "list files", err)
+	var want []string
+	for reader, sample := range lockSamples {
+		path := filepath.Join(t.TempDir(), sample.file)
+		testutil.FailErr(t, "write "+sample.file, os.WriteFile(path, []byte(sample.body), 0o600))
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "look at "+sample.file, err)
+		name := reader + "/" + sample.file
+		files.observe(simplefileapi.New(name, info))
+		want = append(want, name)
+	}
+	var got []string
+	for _, gap := range files.gaps(nil) {
+		got = append(got, gap.File)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("gaps = %v, want %v", got, want)
 	}
 }
 

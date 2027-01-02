@@ -14,6 +14,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// readAll is the absence of a scan that read everything.
+func readAll() scanbase.Absence {
+	return scanbase.AbsenceOf(&api.CodeScan{TargetKind: api.ScanTargetFull}, api.ScanCoverageComplete, nil)
+}
+
 func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 	keep := findingstest.Finding("rule-keep", api.FindingLevelHigh, "keep", "a.go", 3)
 	movedBefore := findingstest.Finding("rule-moved", api.FindingLevelHigh, "moved", "a.go", 10)
@@ -25,6 +30,7 @@ func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 	delta := diffFindings(
 		[]api.SecurityFinding{keep, movedBefore, gone},
 		[]api.SecurityFinding{keep, movedAfter, fresh},
+		readAll(),
 	)
 	if delta.Persisted != 2 {
 		t.Fatalf("persisted = %d, want the kept finding and the moved one", delta.Persisted)
@@ -39,7 +45,7 @@ func TestDiffFindingsMatchesByIdentityThenByShape(t *testing.T) {
 
 func TestDiffFindingsTreatsAnAbsentBaseAsAllIntroduced(t *testing.T) {
 	fresh := findingstest.Finding("rule-fresh", api.FindingLevelCritical, "fresh", "a.go", 1)
-	delta := diffFindings(nil, []api.SecurityFinding{fresh})
+	delta := diffFindings(nil, []api.SecurityFinding{fresh}, readAll())
 	if len(delta.Introduced) != 1 || len(delta.Fixed) != 0 || delta.Persisted != 0 {
 		t.Fatalf("delta = %+v", delta)
 	}

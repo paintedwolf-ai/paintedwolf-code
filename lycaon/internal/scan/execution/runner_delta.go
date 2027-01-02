@@ -21,10 +21,14 @@ type findingDelta struct {
 	Introduced     []api.SecurityFinding
 	Fixed          []api.SecurityFinding
 	Persisted      int
+	// Unread are the files for which the scan leaves open whether a base
+	// finding is still there. Such a finding is in none of the above.
+	Unread []string
 }
 
-// compareWithBase keeps historical availability separate from current coverage.
-func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result) *findingDelta {
+// compareWithBase counts a base finding as fixed only where the scan proves it
+// gone, as the ledger does.
+func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, result *scanoutput.Result, absence scanbase.Absence) *findingDelta {
 	if job == nil || result == nil || job.TargetKind != api.ScanTargetPaths || r.Snapshots == nil || !explicitTargets(contract) {
 		return nil
 	}
@@ -32,7 +36,7 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 	if err != nil || baseID == "" {
 		return nil
 	}
-	if len(result.Warnings) > 0 {
+	if absence.Empty() {
 		r.recordUnavailableDelta(ctx, job, baseID, "current_scan_incomplete", nil)
 		return nil
 	}
@@ -59,11 +63,12 @@ func (r *Runner) compareWithBase(ctx context.Context, job *api.CodeScan, contrac
 		}
 		return nil
 	}
-	delta := diffFindings(baseFindings, result.Findings)
+	delta := diffFindings(baseFindings, result.Findings, absence)
 	delta.BaseSnapshotID = baseID
 	r.recordDelta(ctx, job, api.ScanDelta{
 		BaseSnapshotID: baseID, Status: "complete",
-		Counts: &api.ScanDeltaCounts{Introduced: len(delta.Introduced), Fixed: len(delta.Fixed), Persisted: delta.Persisted},
+		Counts:           &api.ScanDeltaCounts{Introduced: len(delta.Introduced), Fixed: len(delta.Fixed), Persisted: delta.Persisted},
+		UnavailablePaths: delta.Unread,
 	})
 	return delta
 }
@@ -233,7 +238,7 @@ func singleFile(finding api.SecurityFinding) (string, bool) {
 }
 
 // diffFindings matches identity first, then rule, file, and message to absorb line movement.
-func diffFindings(base, current []api.SecurityFinding) *findingDelta {
+func diffFindings(base, current []api.SecurityFinding, absence scanbase.Absence) *findingDelta {
 	out := &findingDelta{}
 	baseByID := make(map[string]int, len(base))
 	for i, finding := range base {
@@ -267,10 +272,15 @@ func diffFindings(base, current []api.SecurityFinding) *findingDelta {
 		out.Introduced = append(out.Introduced, finding)
 	}
 	for i, finding := range base {
-		if !matchedBase[i] {
+		switch {
+		case matchedBase[i]:
+		case absence.Proves(finding):
 			out.Fixed = append(out.Fixed, finding)
+		default:
+			out.Unread = append(out.Unread, absence.Unread(finding)...)
 		}
 	}
+	out.Unread = scanbase.UniqueSortedStrings(out.Unread)
 	return out
 }
 
@@ -289,7 +299,7 @@ func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.Code
 	if err := r.ignores.InvalidateIgnoreDigest(ctx, job.CanonicalPath); err != nil {
 		slog.WarnContext(ctx, "invalidate scan decisions", "scan_id", job.ID, "error", err)
 	}
-	history, err := r.findingHistory(ctx, job, scanbase.AbsenceOf(job, filesReadInFull(job, result)))
+	history, err := r.findingHistory(ctx, job, scanbase.AbsenceOf(job, job.CoverageStatus, filesReadInFull(job, result)))
 	if err != nil {
 		slog.WarnContext(ctx, "compare finding history", "scan_id", job.ID, "error", err)
 		return

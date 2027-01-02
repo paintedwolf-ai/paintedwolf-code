@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -692,26 +693,47 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 func reduceIncrementalFindings(base, changed []api.SecurityFinding, targetPaths, deletedPaths []string) []api.SecurityFinding {
 	replaced := append(NormalizeScanPaths(targetPaths), NormalizeScanPaths(deletedPaths)...)
 	out := make([]api.SecurityFinding, 0, len(base)+len(changed))
+	var shared []api.SecurityFinding
 	for _, finding := range base {
-		if FindingTouchesPaths(finding, replaced) {
-			continue
+		switch {
+		case !FindingTouchesPaths(finding, replaced):
+			out = append(out, finding)
+		case slices.ContainsFunc(FindingFiles(finding), func(file string) bool { return !pathWithin(file, replaced) }):
+			// It may live on in a file that this scan did not look at.
+			shared = append(shared, finding)
 		}
-		out = append(out, finding)
+	}
+	if len(shared) > 0 {
+		changed = scanfindings.MergeByAdvisory(append(shared, changed...))
 	}
 	return append(out, changed...)
 }
 
+// FindingFiles names every file the finding's locations point at.
+func FindingFiles(finding api.SecurityFinding) []string {
+	var files []string
+	scanfindings.VisitFindingLocations(&finding, func(location *api.SecurityFindingLocation) {
+		files = append(files, strings.Trim(filepath.ToSlash(location.URI), "/"))
+	})
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
 func FindingTouchesPaths(finding api.SecurityFinding, paths []string) bool {
 	for _, location := range finding.Locations {
-		uri := strings.Trim(filepath.ToSlash(location.URI), "/")
-		for _, raw := range paths {
-			path := strings.Trim(filepath.ToSlash(raw), "/")
-			if uri == path || strings.HasPrefix(uri, path+"/") {
-				return true
-			}
+		if pathWithin(strings.Trim(filepath.ToSlash(location.URI), "/"), paths) {
+			return true
 		}
 	}
 	return false
+}
+
+// pathWithin reports whether the file is one of the paths or lies below one.
+func pathWithin(file string, paths []string) bool {
+	return slices.ContainsFunc(paths, func(raw string) bool {
+		path := strings.Trim(filepath.ToSlash(raw), "/")
+		return file == path || strings.HasPrefix(file, path+"/")
+	})
 }
 
 func findingSetForScan(ctx context.Context, q *db.Queries, scanID string) ([]api.SecurityFinding, api.ScanCoverageStatus, error) {
