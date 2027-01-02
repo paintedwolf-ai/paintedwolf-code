@@ -81,6 +81,9 @@ type ProgramPark struct {
 	// OnWorkers reports whether the program waits now for records about the
 	// session's workers, whose questions then end the wait.
 	OnWorkers func() bool
+	// AtHostWait reports whether the program stands now at a host wait
+	// (on records or on a job), whose own condition ends it.
+	AtHostWait func() bool
 	// Resume is the program owner's own record, after Claim, of how to continue
 	// the program if the host loses it. The lease keeps it for that owner, and
 	// ParkedProgram.KeepResume replaces it as the program goes on.

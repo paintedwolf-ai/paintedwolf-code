@@ -387,7 +387,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: waitsFor.Label(),
-		Claim: claim, OnWorkers: e.park.onWorkers,
+		Claim: claim, OnWorkers: e.park.onWorkers, AtHostWait: e.park.atHostWait,
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored

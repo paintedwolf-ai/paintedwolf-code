@@ -9,12 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -417,7 +419,57 @@ func renderStructuralGuidanceVariants(
 			sum.Violations = append(sum.Violations, viols...)
 		}
 	}
+	parkedWakeSeen := map[string]string{}
+	for _, state := range parkedProgramWorkerWakeStates() {
+		out, err := gr.Render(ctx, "utility/parked-program-worker-wake", state.data)
+		if err != nil {
+			return err
+		}
+		trimmed := strings.TrimSpace(out)
+		if trimmed == "" {
+			return fmt.Errorf("utility/parked-program-worker-wake[%s] rendered empty", state.label)
+		}
+		if prev, dup := parkedWakeSeen[trimmed]; dup {
+			return fmt.Errorf("utility/parked-program-worker-wake[%s] rendered the same text as [%s]: %q", state.label, prev, trimmed)
+		}
+		parkedWakeSeen[trimmed] = state.label
+		sum.InjectAndGuidanceCount++
+		viols := checkClaimsOnce(s, fmt.Sprintf("structural-guidance/utility/parked-program-worker-wake[%s]", state.label), out, zeroAuth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+		sum.Violations = append(sum.Violations, viols...)
+	}
 	return nil
+}
+
+type parkedWakeState struct {
+	label string
+	data  map[string]any
+}
+
+func parkedProgramWorkerWakeStates() []parkedWakeState {
+	states := []parkedWakeState{
+		{label: "all_idle/with_handle", data: loopwake.ParkedProgramWorkerWakeFacts(workeroutcomes.WaitInterruptNone, nil, "cmd-1")},
+		{label: "all_idle/no_handle", data: loopwake.ParkedProgramWorkerWakeFacts(workeroutcomes.WaitInterruptNone, nil, "")},
+	}
+	for _, reason := range []workeroutcomes.WaitInterruptReason{
+		workeroutcomes.WaitInterruptDecision,
+		workeroutcomes.WaitInterruptPrerequisiteAction,
+		workeroutcomes.WaitInterruptInstructions,
+	} {
+		for _, tc := range []struct {
+			name    string
+			workers []string
+		}{
+			{name: "none", workers: nil},
+			{name: "one", workers: []string{"alpha"}},
+			{name: "many", workers: []string{"alpha", "beta"}},
+		} {
+			states = append(states, parkedWakeState{
+				label: fmt.Sprintf("%s/%s", reason, tc.name),
+				data:  loopwake.ParkedProgramWorkerWakeFacts(reason, tc.workers, "cmd-1"),
+			})
+		}
+	}
+	return states
 }
 
 // missingResultStates are the completed calls of the coordinator and of a worker

@@ -204,6 +204,12 @@ func (p *programPark) onWorkers() bool {
 	return p.blocked != nil && p.blocked.state.Workers
 }
 
+func (p *programPark) atHostWait() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked != nil && p.blocked.state.HostWait()
+}
+
 func (p *programPark) currentResume() json.RawMessage {
 	p.mu.Lock()
 	defer p.mu.Unlock()

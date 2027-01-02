@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -132,6 +133,7 @@ type parkedProgram struct {
 	detach      func(context.Context) (tools.PromotedProgram, error)
 	interrupt   func(context.Context) tools.ProgramReceipt
 	onWorkers   func() bool
+	atHostWait  func() bool
 	// armed holds until the lease exists, so an early interruption settles it.
 	armed     sync.Mutex
 	leaseID   string
@@ -154,7 +156,7 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 	}
 	parked := &parkedProgram{
 		loop: l, sessionID: sessionID, agentID: parkAgentID(tctx), workerJobID: strings.TrimSpace(tctx.Identity.WorkerJobID),
-		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, detach: park.Detach, interrupt: park.Interrupt, onWorkers: park.OnWorkers,
+		programID: park.ProgramID, toolCallID: tctx.Identity.ToolCallID, reason: park.Reason, detach: park.Detach, interrupt: park.Interrupt, onWorkers: park.OnWorkers, atHostWait: park.AtHostWait,
 	}
 	parked.armed.Lock()
 	defer parked.armed.Unlock()
@@ -228,6 +230,85 @@ func (l *WaitSubscriptions) parkedOnWorkers(sessionID string) bool {
 	return onWorkers != nil && onWorkers()
 }
 
+// parkedAtHostWait reports whether the session's parked program stands at a
+// host wait (on records or on a job), whose own condition ends it.
+func (l *WaitSubscriptions) parkedAtHostWait(sessionID string) bool {
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	parked := value.(*parkedProgram)
+	return (parked.atHostWait != nil && parked.atHostWait()) || (parked.onWorkers != nil && parked.onWorkers())
+}
+
+// parkedOwnProgram reports whether the session is a coordinator parked on its
+// own program (not standing at a host wait on records or on a job).
+func (l *WaitSubscriptions) parkedOwnProgram(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	parked := value.(*parkedProgram)
+	if strings.TrimSpace(parked.workerJobID) != "" {
+		return false
+	}
+	if (parked.atHostWait != nil && parked.atHostWait()) || (parked.onWorkers != nil && parked.onWorkers()) {
+		return false
+	}
+	return true
+}
+
+// parkedWorkerWake carries the workers_idle state that detached a
+// coordinator's parked program so the wake notice states it truthfully.
+type parkedWorkerWake struct {
+	reason  workeroutcomes.WaitInterruptReason
+	workers []string
+}
+
+func parkedWorkerWakeFromProjection(proj workeroutcomes.WholeSetProjection) parkedWorkerWake {
+	return parkedWorkerWake{
+		reason:  proj.InterruptReason,
+		workers: proj.InterruptHandles(),
+	}
+}
+
+// ParkedProgramWorkerWakeFacts builds the template variables for the notice
+// shown when workers_idle detaches a coordinator's parked program.
+func ParkedProgramWorkerWakeFacts(reason workeroutcomes.WaitInterruptReason, workers []string, handle string) map[string]any {
+	clean := make([]string, 0, len(workers))
+	for _, w := range workers {
+		if trimmed := strings.TrimSpace(w); trimmed != "" {
+			clean = append(clean, trimmed)
+		}
+	}
+	return map[string]any{
+		"reason":       string(reason),
+		"worker_count": len(clean),
+		"worker_list":  strings.Join(clean, ", "),
+		"handle":       strings.TrimSpace(handle),
+	}
+}
+
+func parkedProgramWorkerWakeReport(ctx context.Context, wake parkedWorkerWake, handle, result string) string {
+	notice, err := guidance.RenderGuidance(ctx, "utility/parked-program-worker-wake", ParkedProgramWorkerWakeFacts(wake.reason, wake.workers, handle))
+	if err != nil {
+		slog.ErrorContext(ctx, "the notice on a detached parked program does not render", "reason", wake.reason, "handle", handle, "error", err)
+	}
+	notice = strings.TrimSpace(notice)
+	result = strings.TrimSpace(result)
+	switch {
+	case notice == "":
+		return result
+	case result == "":
+		return notice
+	default:
+		return notice + "\n\n" + result
+	}
+}
+
 // parkAnswer is what an event did to a parked program's wait.
 type parkAnswer uint8
 
@@ -253,6 +334,9 @@ type parkedEvent struct {
 	// resume stops the program for the agent it belongs to, which goes on with
 	// the program's partial result.
 	resume bool
+	// workerWake carries the workers_idle state when finished or blocked
+	// workers detach a coordinator's own parked program.
+	workerWake *parkedWorkerWake
 	// ticket is the wake that the resumed turn answers.
 	ticket *actionoutcome.Ticket
 }
@@ -294,9 +378,18 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 
 	if pending != nil {
 		if err == nil && pending.detach {
-			winner := programWinner(p.programID, awaitstore.OutcomeRunning, promoted.Result)
+			report := promoted.Result
+			if pending.workerWake != nil {
+				report = parkedProgramWorkerWakeReport(ctx, *pending.workerWake, promoted.Handle, promoted.Result)
+			}
+			winner := programWinner(p.programID, awaitstore.OutcomeRunning, report)
 			winner.Handle = promoted.Handle
-			delivered = p.finish(context.WithoutCancel(ctx), parkedEvent{winner: winner, interrupt: true, deliver: pending.deliver})
+			delivered = p.finish(context.WithoutCancel(ctx), parkedEvent{
+				winner:    winner,
+				interrupt: pending.interrupt,
+				deliver:   pending.deliver,
+				ticket:    pending.ticket,
+			})
 			return nil
 		}
 		p.finish(context.WithoutCancel(ctx), *pending)
@@ -359,23 +452,28 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 	case event.detach && p.detach != nil:
 		promoted, err := p.detach(ctx)
 		if err == nil {
-			winner := programWinner(p.programID, awaitstore.OutcomeRunning, promoted.Result)
+			report := promoted.Result
+			if event.workerWake != nil {
+				report = parkedProgramWorkerWakeReport(ctx, *event.workerWake, promoted.Handle, promoted.Result)
+			}
+			winner := programWinner(p.programID, awaitstore.OutcomeRunning, report)
 			winner.Handle = promoted.Handle
 			ending.winner = winner
 			detachDelivery = promoted.Delivery
 		} else {
 			ending.winner = p.interruptWinner(ctx, event.endReason)
 		}
-	case event.resume || (event.interrupt && ending.winner.Kind == ""):
+	case event.resume || event.detach || (event.interrupt && ending.winner.Kind == ""):
 		ending.winner = p.interruptWinner(ctx, event.endReason)
 	}
 	if event.interrupt {
 		ending.status = "interrupted"
 	}
+	programRefusal := !event.detach && event.workerWake == nil && ending.winner.Kind == string(WaitTriggerProgramDone) && ending.winner.Outcome == awaitstore.OutcomeRunning
 	ending.settled = func(ctx context.Context, answer waitAnswer) {
 		p.loop.parkedPrograms.CompareAndDelete(p.sessionID, p)
 		if answer.won && ending.status == "resolved" {
-			p.loop.resumeResolvedLease(ctx, answer.lease, ending.winner, event.ticket)
+			p.loop.resumeResolvedProgramLease(ctx, answer.lease, ending.winner, event.ticket, programRefusal)
 		}
 		if !answer.won && ending.status == "resolved" {
 			p.loop.Deliveries.WaitTold(lease.ID)
@@ -522,6 +620,38 @@ func (l *WaitSubscriptions) detachParkedProgram(ctx context.Context, sessionID s
 	return l.endParked(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, detach: true, deliver: deliver})
 }
 
+// detachParkedProgramForWorkers continues a coordinator's own parked program
+// as a running job when workers_idle is met or blocked, opening a resume turn
+// with a notice naming what ended the wait, the job handle, and output so far.
+// Programs standing at a host wait (on records or a job) are left alone.
+func (l *WaitSubscriptions) detachParkedProgramForWorkers(
+	ctx context.Context,
+	sessionID string,
+	proj workeroutcomes.WholeSetProjection,
+	ticket *actionoutcome.Ticket,
+) parkAnswer {
+	if l == nil {
+		return parkIgnored
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return parkIgnored
+	}
+	parked := value.(*parkedProgram)
+	if strings.TrimSpace(parked.workerJobID) != "" ||
+		(parked.atHostWait != nil && parked.atHostWait()) ||
+		(parked.onWorkers != nil && parked.onWorkers()) {
+		return parkIgnored
+	}
+	wake := parkedWorkerWakeFromProjection(proj)
+	return parked.acceptEvent(context.WithoutCancel(ctx), parkedEvent{
+		detach:     true,
+		deliver:    true,
+		workerWake: &wake,
+		ticket:     ticket,
+	})
+}
+
 // interruptParkedProgram ends the session's parked program at its waiting
 // statement and settles its lease as interrupted with the program's result.
 // With deliver set, the session's next turn opens with that result.
@@ -594,6 +724,10 @@ func (l *WaitSubscriptions) resumeParkedProgram(ctx context.Context, sessionID s
 
 // resumeResolvedLease starts delivery once the store has recorded the winner.
 func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition, ticket *actionoutcome.Ticket) {
+	l.resumeResolvedProgramLease(ctx, lease, winner, ticket, false)
+}
+
+func (l *WaitSubscriptions) resumeResolvedProgramLease(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition, ticket *actionoutcome.Ticket, programRefusal bool) {
 	l.settleRefreshLease(lease)
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
@@ -602,7 +736,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 		if delivery != nil {
 			ticket.Routed(lease.ID, &delivery.handoff)
 		}
-		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == awaitstore.OutcomeRunning && delivery != nil {
+		if programRefusal && delivery != nil {
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}

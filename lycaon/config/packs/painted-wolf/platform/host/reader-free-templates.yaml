@@ -39,6 +39,7 @@ templates:
   utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance
+  utility/parked-program-worker-wake: structural_guidance
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   utility/source-remove-repository: structural_guidance

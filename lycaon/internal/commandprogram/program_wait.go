@@ -27,6 +27,12 @@ type WaitState struct {
 	Resume func() ResumePlan
 }
 
+// HostWait reports whether the wait ends by a host-owned condition (records or
+// a job) rather than the program's own work or sleep.
+func (s WaitState) HostWait() bool {
+	return s.Records || len(s.Jobs) > 0
+}
+
 // ProgramWaits receives a program's wait states. Block records that the
 // program is blocked until the returned unblock runs. It refuses, before the
 // program blocks, a wait that cannot complete within the program's bound.
