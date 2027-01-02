@@ -60,7 +60,7 @@ func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.S
 	original := fixture.Runtime
 	testutil.FailErr(t, "compose production program services", runtime.Commands.SetProgramServices(ProgramServices{Recorder: fixture.Recorder, Blobs: original.Blobs, Projector: original.Projector, Progress: original.Progress, Sessions: original.Sessions, Provenance: original.Provenance, SourceObserver: original.SourceObserver}))
 	runtime.Commands.SetBackgroundRegistry(fixture.Background)
-	fixture.Runtime = runtime.Commands.programs()
+	fixture.Runtime, fixture.Boundary = runtime.Commands.programs(), runtime.Boundary
 	ledger := sourceledger.New(fixture.Database, t.TempDir(), sourceledger.Timing{})
 	service := projectsource.NewSourceMutationService(fixture.Database, ledger)
 	t.Cleanup(func() { testutil.FailErr(t, "close source mutation service", service.Close()) })
@@ -560,7 +560,6 @@ func newUnreadChange(t *testing.T) *unreadChange {
 	fixture.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		u.out = &tools.ToolInvocationOut{}
-		tc.Identity.Agent = "fixture"
 		tc.Effects.Out, tc.Source.History.Reads, tc.Source.History.Windows = u.out, u, u.windows
 		tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { u.stop = stop }
 		if u.docs != nil {
