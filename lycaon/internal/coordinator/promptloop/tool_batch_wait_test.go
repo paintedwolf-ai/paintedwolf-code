@@ -1040,7 +1040,7 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 				}
 				want := []string{}
 				refused := slices.ContainsFunc(batch.history, func(m api.Message) bool {
-					return m.ToolResult != nil && m.ToolResult.ToolCallID == "c1-a" && m.ToolResult.Outcome == api.ToolResultOutcomeRejected
+					return guard.RefusedForVisibility(m) && m.ToolResult.ToolCallID == "c1-a"
 				})
 				if tc.code != "" && !(refused && tc.code == policycode.MidTurnNoteUngrounded.String()) {
 					want = append(want, guidance.MidTurnObservation(cmp.Or(in.code, tc.code)))
