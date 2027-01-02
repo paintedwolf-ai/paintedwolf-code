@@ -8,7 +8,7 @@
      'coordinator'
      -- codegen:LLMCaller=coordinator:end
    ) AND session_id = root_id) OR
-   (caller = 'worker' AND parent_session_id = root_id) OR caller IN (
+   (caller = 'worker' AND session_id <> root_id AND parent_session_id <> '') OR caller IN (
      -- codegen:LLMCaller.auxiliary:start
      'summarizer', 'cache_refresh'
      -- codegen:LLMCaller.auxiliary:end
