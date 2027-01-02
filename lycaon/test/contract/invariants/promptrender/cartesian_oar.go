@@ -374,10 +374,11 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	cmdOnly.PostLoadSchemas = nil
 	cmdOnly.Reach = toolreach.Freeze(cmdOnly.Offered, cmdOnly.Plan).WithProgramTable(base.ProgramTable).WithSchemas(cmdOnly.Schemas)
 	if r, rErr := prompts.NewReader(prompts.HostFacts{
-		Profiles:  s.Profiles,
-		Schemas:   s.Schemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    s.Profiles,
+		Schemas:     s.Schemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             cmdOnly.Plan,
@@ -419,10 +420,11 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	mpOnly.PostLoadSchemas = nil
 	mpOnly.Reach = toolreach.Freeze(mpOnly.Offered, mpOnly.Plan).WithSchemas(mpOnly.Schemas)
 	if r, rErr := prompts.NewReader(prompts.HostFacts{
-		Profiles:  s.Profiles,
-		Schemas:   s.Schemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    s.Profiles,
+		Schemas:     s.Schemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             mpOnly.Plan,
@@ -451,10 +453,11 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	defAskAuth.Reach = defAskLive
 	defAskAuth.Digest = "oar-def-ask-no-schema"
 	if r, rErr := prompts.NewReader(prompts.HostFacts{
-		Profiles:  s.Profiles,
-		Schemas:   s.Schemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    s.Profiles,
+		Schemas:     s.Schemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             defAskPlan,

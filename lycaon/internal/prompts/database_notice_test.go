@@ -119,7 +119,7 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 				schemas[tool] = map[string]any{"type": "object", "properties": map[string]any{field: map[string]any{"type": "string"}}}
 			}
 		}
-		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 2, Profiles: []sandbox.ToolProfile{profile}, PythonServices: toolcontract.PythonServices{Runtime: audience != "no-runtime"}}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: offered, ProjectedSchemas: schemas})
+		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 2, Profiles: []sandbox.ToolProfile{profile}, PythonServices: toolcontract.PythonServices{Runtime: audience != "no-runtime"}, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: offered, ProjectedSchemas: schemas})
 		testutil.FailErr(t, "recipient", err)
 		for _, kick := range []bool{false, true} {
 			for _, mutation := range []string{"", "profile", "id", "label", "variable", "location", "restricted", "all"} {

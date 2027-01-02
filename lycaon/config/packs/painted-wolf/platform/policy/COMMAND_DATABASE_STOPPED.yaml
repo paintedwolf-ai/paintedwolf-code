@@ -309,9 +309,12 @@ x-paintedwolf-scenarios:
       database_line: 1
       database_missing_table: '`source_files`'
       database_table_in_folder: true
+      database_visible: ['"$db/coropa.db"']
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
+    expect_contains:
+      - '"$db/coropa.db"'
   - id: table-of-the-records
     vars:
       tool: command

@@ -18,9 +18,10 @@ func readerForPlan(t *testing.T, offered, deferred []string) prompts.Reader {
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	plan := toolsurface.Compile(offered, deferred)
 	r, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Plan:      plan,

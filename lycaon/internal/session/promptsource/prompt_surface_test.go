@@ -57,7 +57,7 @@ func coordinatorRequestReader(t *testing.T, offered []string, schemas map[string
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		Plan:             toolsurface.Compile(offered, nil),
 		Offered:          offered,

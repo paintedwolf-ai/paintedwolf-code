@@ -168,6 +168,7 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 		FolderDatabase: true,
 		HasGit:         true,
 		WebSearch:      true,
+		SessionMode:    "agent",
 	}, prompts.TurnProjection{ProfileID: prof.ID, Offered: visible, Declared: true})
 }
 

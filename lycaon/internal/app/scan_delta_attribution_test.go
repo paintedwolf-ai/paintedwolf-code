@@ -172,6 +172,7 @@ func runScanDeltaNoticeScenario(
 			ID:    prompts.CoordinatorProfileID,
 			Tools: map[string]bool{"command": true},
 		}},
+		SessionMode: "agent",
 	}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "build prompt reader", err)
 	if kickID := rt.Anchors().Kicks().TakePendingKickIDUnless("sess-1", nil); kickID == "" {

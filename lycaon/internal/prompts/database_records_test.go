@@ -33,6 +33,7 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 					FolderDatabase: openable,
 
 					RecordsDatabase: records,
+					SessionMode:     "agent",
 				}, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
 				testutil.FailErr(t, "build "+profile.ID, err)
 				rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}, "src")
@@ -101,6 +102,7 @@ func TestReviewAssignmentNamesReviewRecords(t *testing.T) {
 	subjects := func(profileID string, assignments map[string]bool) []string {
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: profiles, RootCount: 1, ReviewAssignments: assignments,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
 		testutil.FailErr(t, "build "+profileID, err)
 		vars, err := prompts.Vars(reader, nil)

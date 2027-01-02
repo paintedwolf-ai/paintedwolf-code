@@ -130,8 +130,7 @@ func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness
 			rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
 			rejection.Data["database_roots_more"] = 11
 			if variant.modeDenied {
-				rejection.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-				rejection.Data[commandsurface.RejectModeDenied] = true
+				rejection.Data[commandsurface.RejectRefusalCause] = string(toolrejection.RefusalCauseStartedInAskMode)
 			}
 			discoverable := !committed || variant.kind.IsRecoverySafe()
 			canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]

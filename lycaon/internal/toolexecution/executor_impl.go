@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -248,17 +247,14 @@ func (e *Executor) validateInvocation(
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
 }
 
-// withAskModeState adds the mode the chat has now, when it left ask mode since.
+// withAskModeState records whether the call started in Ask mode and is now in Agent mode.
 func withAskModeState(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
 	if tc.Turn.Closing {
 		return &toolrejection.ToolReject{Code: policycode.ToolInvokeProseTurn, Data: map[string]any{"tool": reject.Data["tool"]}}
 	}
 	reject = reject.Clone()
-	chatMode, chatOK := hostctx.RoundMode(ctx, tc.ChatSessionID())
-	sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
-	if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data[commandsurface.RejectModeDenied] = true
+	if cause, err := tools.AskModeRefusalCause(ctx, tc, nil); err == nil {
+		reject.Data[commandsurface.RejectRefusalCause] = string(cause)
 	}
 	return reject
 }

@@ -23,9 +23,10 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
@@ -34,9 +35,10 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader implement_investigate", err)
 	withoutProgress, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"read_file"}, map[string]bool{"read_file": true}),
@@ -107,9 +109,10 @@ func TestTurnStateCarriesCurrentProgressSnapshot(t *testing.T) {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 	withProgress, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
@@ -145,9 +148,10 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 	}
 	withRecords := coordinatorTurnReader(t)
 	withoutRecords, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   []string{"skills_read"},
@@ -191,9 +195,10 @@ func coordinatorTurnReader(t *testing.T) prompts.Reader {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,

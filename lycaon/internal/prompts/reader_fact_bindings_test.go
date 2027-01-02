@@ -472,12 +472,13 @@ func TestReaderWithVisionAndReloadSkillSnapshotIsolation(t *testing.T) {
 	schemas, _ := loadToolSchemaCached(eff)
 
 	baseReader, err := NewReader(HostFacts{
-		Catalog:   eff,
-		Profiles:  profiles,
-		Schemas:   schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Catalog:     eff,
+		Profiles:    profiles,
+		Schemas:     schemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
 	if err != nil {
 		t.Fatalf("NewReader(base): %v", err)
@@ -507,12 +508,13 @@ func TestReaderWithVisionAndReloadSkillSnapshotIsolation(t *testing.T) {
 		Content:      []byte("---\nname: " + customSkill + "\ndescription: synthetic\n---\nbody"),
 	}
 	v2Reader, err := NewReader(HostFacts{
-		Catalog:   &v2,
-		Profiles:  profiles,
-		Schemas:   schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Catalog:     &v2,
+		Profiles:    profiles,
+		Schemas:     schemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
 	if err != nil {
 		t.Fatalf("NewReader(v2): %v", err)

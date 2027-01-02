@@ -26,8 +26,9 @@ func factsFromOffered(t *testing.T, offered []string, webSearch bool) map[string
 			Tools:          tools,
 			CommandEffects: toolcontract.AllCommandEffects(),
 		}},
-		RootCount: 1,
-		WebSearch: webSearch,
+		RootCount:   1,
+		WebSearch:   webSearch,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile(offered, nil),
@@ -57,7 +58,9 @@ func TestCommandParkFactFollowsProfileAndRequestSchema(t *testing.T) {
 	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
 		ID: "worker", Tools: map[string]bool{"command": true},
 		CommandEffects: toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens(),
-	}}}, prompts.TurnProjection{
+	}},
+		SessionMode: "agent",
+	}, prompts.TurnProjection{
 		ProfileID: "worker", Plan: toolsurface.Compile(offered, nil), Offered: offered,
 		ProjectedSchemas: map[string]map[string]any{"command": {"type": "object"}},
 	})
@@ -301,6 +304,7 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 			},
 			CommandEffects: readOnly,
 		}},
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile(offered, nil),
