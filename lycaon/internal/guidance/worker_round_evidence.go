@@ -211,6 +211,19 @@ func readEarlierFile(roots evidence.CitationRoots, citedPath string) (display st
 					display: projectroot.Qualify(roots.Roots, roots.ActiveRootID, root, abs),
 				})
 			}
+		} else if leads := projectroot.LeadsTo(roots.Roots, roots.ActiveRootID, token); leads != "" {
+			cleanLeads := filepath.Clean(leads)
+			for _, root := range roots.Roots {
+				cleanRoot := filepath.Clean(root.Path)
+				if rel, relErr := filepath.Rel(cleanRoot, cleanLeads); relErr == nil && rel != "." && filepath.IsLocal(rel) {
+					candidates = append(candidates, rootCandidate{
+						rootDir: cleanRoot,
+						rel:     rel,
+						display: projectroot.Qualify(roots.Roots, roots.ActiveRootID, root, cleanLeads),
+					})
+					break
+				}
+			}
 		}
 	} else if dir := strings.TrimSpace(roots.ProjectDir); dir != "" {
 		if _, rel, ok := evidence.ResolveCitationAbs(dir, token); ok {
@@ -219,6 +232,14 @@ func readEarlierFile(roots evidence.CitationRoots, citedPath string) (display st
 				rel:     rel,
 				display: rel,
 			})
+		} else if !strings.HasPrefix(token, "@") && !strings.HasPrefix(token, "/") {
+			if rel := filepath.Clean(filepath.FromSlash(token)); rel != "." && filepath.IsLocal(rel) {
+				candidates = append(candidates, rootCandidate{
+					rootDir: filepath.Clean(dir),
+					rel:     rel,
+					display: filepath.ToSlash(rel),
+				})
+			}
 		}
 	}
 	if len(candidates) == 0 {
