@@ -49,7 +49,7 @@ func (h RowHost) Write(t testing.TB, operation string, tc tools.ToolContext, arg
 		name, _ := args["worker"].(string)
 		w, err := workerrecords.New(h.DB).ResolveIdentity(t.Context(), coordinatorActor(tc), name)
 		if err != nil {
-			return recordcommits.RowResult{}, ToolRejectFromError(operation, name, "", err)
+			return recordcommits.RowResult{}, ToolRejectFromError(t.Context(), operation, name, "", err)
 		}
 		row.Before = map[string]any{"worker_id": w.ID, "name": w.Name}
 		row.Values = map[string]any{"stop": "requested", "stop_reason": args["reason"]}

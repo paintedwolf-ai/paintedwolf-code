@@ -491,5 +491,6 @@ var compiledRetiredOperations = map[string]bool{
 	"edit":          true,
 	"jq_edit":       true,
 	"replace_lines": true,
+	"summarize":     true,
 	"survey_repo":   true,
 }

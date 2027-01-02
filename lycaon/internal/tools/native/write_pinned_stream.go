@@ -33,17 +33,15 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	if err := admitSources(); err != nil {
 		return WriteResult{}, err
 	}
-	if input.Replaces {
-		taken, err := checkPinnedReplacement(ctx, tc, resolved, st, current, rawText(st))
-		if err != nil {
-			return WriteResult{}, err
-		}
-		defer func() {
-			if written.Saved {
-				sourceview.ReportReplaced(ctx, tc, taken...)
-			}
-		}()
+	checked, err := input.checkPinned(ctx, tc, resolved, st, current, rawText(st))
+	if err != nil {
+		return WriteResult{}, err
 	}
+	defer func() {
+		if written.Saved {
+			checked.Report(ctx, tc)
+		}
+	}()
 	var digest string
 	resultBytes := input.SourceBytes
 	var commitErr error
@@ -54,7 +52,7 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 		}
 		digest, resultBytes, commitErr = landed.publishedSHA256, int64(landed.bytes), err
 	} else {
-		result, err := applyAgentStream(ctx, tc, agentStreamRequest{ReviewContent: reviewBytes(review, tc), Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode), Replaces: input.Replaces,
+		result, err := applyAgentStream(ctx, tc, checked, agentStreamRequest{ReviewContent: reviewBytes(review, tc), Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode),
 			BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 				if staged.Bytes != input.SourceBytes {
 					return errors.New("exact write stream length changed")

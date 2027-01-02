@@ -106,7 +106,7 @@ func TestAgentMutationCommitsAttributionAndEventTogether(t *testing.T) {
 	tctx.Source.SourceMutations = projectsource.NewSourceMutationService(st.LedgerDB(), st)
 
 	path := filepath.Join(dir, "one.txt")
-	testutil.FailErr(t, "write", applyAgentFile(t.Context(), tctx, testMutationTarget(path), []byte("after\n"), nil, ""))
+	testutil.FailErr(t, "write", applyAgentFile(t.Context(), tctx, nothingUnread(path), testMutationTarget(path), []byte("after\n"), nil, ""))
 
 	if got := ledgerRows(t, st); got != 1 {
 		t.Fatalf("ledger rows = %d, want 1", got)
@@ -136,7 +136,7 @@ func TestAgentMutationEventFailureRollsBackTheLedgerRow(t *testing.T) {
 	tctx.Source.SourceMutations = projectsource.NewSourceMutationService(st.LedgerDB(), st)
 
 	path := filepath.Join(dir, "torn.txt")
-	err := applyAgentFile(t.Context(), tctx, testMutationTarget(path), []byte("after\n"), nil, "")
+	err := applyAgentFile(t.Context(), tctx, nothingUnread(path), testMutationTarget(path), []byte("after\n"), nil, "")
 	if err == nil {
 		t.Fatal("announce failure returned no error")
 	}
@@ -165,7 +165,7 @@ func TestAgentMutationLedgerFailureAnnouncesNothing(t *testing.T) {
 	tctx.Source.SourceLedger = failingPreparedRecord{Store: st}
 
 	path := filepath.Join(dir, "unrecorded.txt")
-	err := applyAgentFile(t.Context(), tctx, testMutationTarget(path), []byte("after\n"), nil, "")
+	err := applyAgentFile(t.Context(), tctx, nothingUnread(path), testMutationTarget(path), []byte("after\n"), nil, "")
 	if !errors.Is(err, errSourceLedgerFixture) {
 		t.Fatalf("error = %v, want the ledger failure", err)
 	}
@@ -196,7 +196,7 @@ func TestAgentMutationPreparationFailureLeavesFileUntouched(t *testing.T) {
 	_, err := st.LedgerDB().ExecContext(t.Context(), `CREATE TRIGGER reject_effect_preparation BEFORE INSERT ON source_mutations BEGIN SELECT RAISE(ABORT,'journal unavailable'); END`)
 	testutil.FailErr(t, "inject journal failure", err)
 	path := filepath.Join(dir, "not-created.txt")
-	err = applyAgentFile(t.Context(), tctx, testMutationTarget(path), []byte("after"), nil, "")
+	err = applyAgentFile(t.Context(), tctx, nothingUnread(path), testMutationTarget(path), []byte("after"), nil, "")
 	if err == nil {
 		t.Fatal("write succeeded without preparing its journal")
 	}

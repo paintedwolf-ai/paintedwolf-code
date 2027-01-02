@@ -365,6 +365,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage {
 		return recordStoredResume(planCtx, r, run, state)
 	})
+	settleCtx := context.WithoutCancel(callCtx)
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: waitsFor.Label(),
@@ -372,6 +373,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored
+		},
+		Detach: func(context.Context) (tools.PromotedProgram, error) {
+			return r.continueParkedAsJob(settleCtx, e, ending)
 		},
 		Interrupt: func(ctx context.Context) tools.ProgramReceipt { return r.interruptProgram(ctx, run, ending) },
 	})
@@ -386,7 +390,6 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		return "", false, false
 	}
 	e.call.detach()
-	settleCtx := context.WithoutCancel(callCtx)
 	e.park.keepWith(stored, func(resume json.RawMessage) {
 		if err := parked.KeepResume(settleCtx, resume); err != nil {
 			slog.WarnContext(settleCtx, "parked program's lease keeps an older resume command", "program_id", programID, "error", err)
@@ -745,6 +748,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
+			if e.checks.stated.OnlyBookkeeping() {
+				outcome.Outcome = api.SourceVerdictUnverifiable
+			}
 			outcome.Verification = e.checks.verification(outcome.ProgramID, outcome.Outcome, decision)
 			_, _, outcome.Verification.SourceChanged = e.sources.version()
 			e.checks.stateRelated(run.tc.Effects.Out)
@@ -838,7 +844,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	if status != 0 {
 		verdict = api.SourceVerdictFailed
 	}
-	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
+	stopped := outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
 		if checked.Whole {
@@ -847,7 +853,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
-		stopped = stopped && verdict != api.SourceVerdictFailed
+		stopped = outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	}
 	isCheck := tc.Execution.VerificationCheck && !checks.stated.OnlyBookkeeping()
 	identity, start, changed := sources.version()

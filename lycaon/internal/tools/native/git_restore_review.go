@@ -33,9 +33,13 @@ type gitReview struct {
 	root string
 	// keeps is set when Git itself keeps the content that it takes away.
 	keeps bool
-	// stages is set when the command writes the index itself, as git add does.
-	// The file then holds the newer text, or CheckUnstaging came first.
-	stages bool
+	// restages is set when the command stages the saved files, as git add and git
+	// commit do. Where the file is there, the command goes on and reports the
+	// staged text that it took.
+	restages bool
+	// stageChecked is set for index entries that CheckUnstaging came before, or
+	// that were made from the staged text, as git apply makes them.
+	stageChecked bool
 	// stagedHere holds the paths that the session itself staged.
 	stagedHere []string
 	// taken holds the unread changes that Git may still discard, by path.
@@ -70,11 +74,14 @@ func (r *gitReview) unstaged(ctx context.Context) []sourceview.UnseenChange {
 	}
 	paths := slices.Sorted(maps.Keys(staged))
 	now, err := git.StagedObjects(ctx, r.root, paths)
+	var gone []sourceview.UnseenChange
 	if err != nil {
 		slog.WarnContext(ctx, "the index after a Git command is not known", "error", err)
-		return nil
+		for _, path := range paths {
+			gone = append(gone, staged[path].NotLookedFor())
+		}
+		return gone
 	}
-	var gone []sourceview.UnseenChange
 	for _, path := range paths {
 		if change := staged[path]; now[path] != change.StagedObject() {
 			gone = append(gone, change)
@@ -94,7 +101,7 @@ func (r *gitReview) checkDiscarded(ctx context.Context, files []git.RestoreFile)
 		case !file.IndexOnly:
 			saved = append(saved, file)
 		// The other stages of a conflict come from commits.
-		case file.IndexStage == 0 && !r.stages && file.Before.SHA256 != file.After.SHA256:
+		case file.IndexStage == 0 && !r.stageChecked && file.Before.SHA256 != file.After.SHA256:
 			unstaged = append(unstaged, file.Path)
 		}
 	}
@@ -140,13 +147,14 @@ func (r *gitReview) check(ctx context.Context, saved []git.RestoreFile, unstaged
 		if err != nil {
 			return err
 		}
-		discarded = append(discarded, sourceview.Replaced{Abs: resolved.Abs, SHA256: text.Content.SHA256, Content: text.Content.Bytes,
+		info, statErr := os.Lstat(resolved.Abs)
+		discarded = append(discarded, sourceview.Replaced{Abs: resolved.Abs, Restaged: r.restages && statErr == nil && !info.IsDir(), SHA256: text.Content.SHA256, Content: text.Content.Bytes,
 			StagedObject: text.Object, StagedHere: slices.Contains(r.stagedHere, text.Path)})
 		paths[resolved.Abs] = text.Path
 	}
-	allowed, err := sourceview.CheckReplaced(ctx, r.tc, discarded...)
+	checked, err := sourceview.CheckReplaced(ctx, r.tc, r.root, discarded...)
 	r.taken = map[string][]sourceview.UnseenChange{}
-	for _, change := range allowed {
+	for _, change := range checked.Changes() {
 		path := paths[change.Path()]
 		r.taken[path] = append(r.taken[path], change)
 	}
@@ -196,7 +204,9 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 				preview.PreviewNote = fmt.Sprintf("Conflict stage %d changes.", file.IndexStage)
 			}
 		}
-		if file.Before.ObjectID != "" || file.After.ObjectID != "" {
+		if file.Before.Mode.IsDir() || file.After.Mode.IsDir() {
+			preview.PreviewNote = submoduleNote(file.Before.ObjectID, file.After.ObjectID)
+		} else if file.Before.ObjectID != "" || file.After.ObjectID != "" {
 			preview.PreviewNote = fmt.Sprintf("Index object changes from %s to %s.", file.Before.ObjectID, file.After.ObjectID)
 		}
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
@@ -212,6 +222,17 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 		return err
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
+}
+
+func submoduleNote(before, after string) string {
+	switch {
+	case before == "":
+		return "The submodule is recorded at commit " + after + "."
+	case after == "":
+		return "The submodule, recorded at commit " + before + ", is no longer recorded."
+	default:
+		return "The submodule's recorded commit changes from " + before + " to " + after + "."
+	}
 }
 
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {

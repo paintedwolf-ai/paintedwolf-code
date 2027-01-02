@@ -2790,7 +2790,7 @@ type CompletionReportVerificationAttempt struct {
 	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
 	ExitCode           *int                        `json:"exit_code,omitempty"`
 	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
-	SourceMatch        VerificationSourceMatch     `json:"source_match"`
+	SourceMatch        VerificationSourceMatch     `json:"source_match,omitempty"`
 	Coverage           VerificationCoverage        `json:"coverage"`
 	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
 	DetailRef          string                      `json:"detail_ref,omitempty"`

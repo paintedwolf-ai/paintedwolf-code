@@ -150,17 +150,22 @@ func TestAWorkerRowWaitsWhileItsWorkflowIsUnread(t *testing.T) {
 func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	svc := preInvokeService(t, stubState{})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
+	svc.store = stubSessions{sess: sess}
 	history := []api.Message{{
 		Role:      api.MessageRoleAssistant,
 		Content:   "Still running",
 		ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "command"}},
 	}}
+	svc.messages = func(context.Context, string) ([]api.Message, error) { return history, nil }
 
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
-	_, _, err := svc.BeforeTool(ctx, sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`})
+	if _, _, err := svc.BeforeTool(ctx, sess, history, "command", map[string]any{"command": `wait "SELECT id FROM tasks WHERE state = 'done'"`}); err != nil {
+		t.Fatalf("BeforeTool should defer wait visibility until the wait would block, got %v", err)
+	}
+	err := svc.BeforeWait(ctx, sess.ID, "wait-1")
 	refusal, rejected := guidance.RefusalFromError(err)
 	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
-		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)
+		t.Fatalf("expected %s refusal from BeforeWait, got %v", policycode.WaitHiddenText, err)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -52,6 +53,13 @@ type managedView struct {
 	repos        map[string]*initializedRepo
 	starts       map[string]*repoStart
 	released     bool
+
+	// keeping is taken by whoever adds to a lease of the view. keepers add what its repositories started
+	// from, until keepCtx ends.
+	keeping     chan struct{}
+	keepers     sync.WaitGroup
+	keepCtx     context.Context
+	stopKeeping context.CancelFunc
 }
 
 // Manager coordinates lazy mounted repository initialization, materialized seed
@@ -148,6 +156,8 @@ func (view *managedView) resolvePaths() {
 
 func registerManagedView(m *Manager, view *managedView) {
 	view.starts = make(map[string]*repoStart)
+	view.keeping = make(chan struct{}, 1)
+	view.keepCtx, view.stopKeeping = context.WithCancel(gitexec.WithHostPurpose(context.Background(), "private_git_retention"))
 	view.resolvePaths()
 	m.mu.Lock()
 	m.views[view.viewID] = view
@@ -202,9 +212,12 @@ func viewServingRoot(m *Manager, viewID, rootID string) (*managedView, error) {
 
 // interceptViewAccess admits an access to .git once prepare has the repository ready.
 func interceptViewAccess(m *Manager, view *managedView, qpath layeredfs.QualifiedPath, writeIntent bool, prepare func(repoRel string) error) (layeredfs.GitInterceptOutcome, error) {
-	repoRel, _, isGit := splitGitRelPath(qpath.Rel)
+	repoRel, subRel, isGit := splitGitRelPath(qpath.Rel)
 	if !isGit {
 		return layeredfs.GitInterceptOutcome{}, nil
+	}
+	if err := refuseProjectObjects(subRel, writeIntent); err != nil {
+		return layeredfs.GitInterceptOutcome{}, err
 	}
 
 	view.mu.Lock()

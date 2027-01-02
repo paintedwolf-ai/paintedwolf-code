@@ -100,7 +100,7 @@ func runInstructRecoveringMatrix(
 				Recovery: c.recovery, ClearableResults: c.snap.ClearableResults(),
 			}
 			var reject *toolrejection.ToolReject
-			if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref), &reject) {
+			if !errors.As(worker.ToolRejectFromError(context.Background(), "command", "parser-fix", "", ref), &reject) {
 				continue
 			}
 			obs := harness.ObserveRejectedTool(ctx, cell, "command", nil, reject)

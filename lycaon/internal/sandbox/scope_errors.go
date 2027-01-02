@@ -43,6 +43,9 @@ type ScopeError struct {
 	// Allowed holds the patterns the path had to match; it is empty where no
 	// pattern would admit the path.
 	Allowed []string
+	// RecoveryData is true when the path belongs to the host's private recovery
+	// storage, which no profile may read.
+	RecoveryData bool
 }
 
 func (e *ScopeError) Error() string {
@@ -59,6 +62,10 @@ func (e *ScopeError) Error() string {
 
 func newOutsideReadScope(path, profile string, allowed []string) error {
 	return &ScopeError{Path: path, Profile: profile, Kind: ScopeRead, Allowed: allowed}
+}
+
+func newRecoveryReadScope(path, profile string) error {
+	return &ScopeError{Path: path, Profile: profile, Kind: ScopeRead, RecoveryData: true}
 }
 
 func newOutsideWriteScope(path, profile string) error {

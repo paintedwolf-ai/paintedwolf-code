@@ -57,6 +57,9 @@ type HostFacts struct {
 	// FolderDatabase reports that a folder's database can be listed. A folder
 	// that is missing or needs approval has none.
 	FolderDatabase bool
+	// FolderDatabases are the quoted command words for each attached folder's
+	// database (e.g. `"$db/<folder>.db"`).
+	FolderDatabases []string
 	// RecordServices names the bound services that apply record writes. A
 	// relation whose service is not among them is read-only.
 	RecordServices []string
@@ -595,6 +598,15 @@ func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrel
 // the operation id names.
 func (r Reader) CanChangeRecord(id string) bool {
 	return slices.Contains(r.view.RecordOperations, id)
+}
+
+// RecordAdmission returns the record reach and turn write policy that this
+// reader's statements meet.
+func (r Reader) RecordAdmission() (recordrelations.Reach, recordrelations.WriteMode, func(string) bool) {
+	services := r.view.RecordServices
+	return r.view.RecordReach, recordWriteMode(r.origin.host), func(service string) bool {
+		return slices.Contains(services, service)
+	}
 }
 
 func recordWriteMode(host HostFacts) recordrelations.WriteMode {

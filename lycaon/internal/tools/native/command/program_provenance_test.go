@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
@@ -1271,5 +1272,150 @@ func TestAReadWithoutAReadableRecordCountsAsOutsideContent(t *testing.T) {
 	store.custodyErr = errors.New("store unavailable")
 	if got := tracker.contentOrigins(); !got.Held {
 		t.Fatalf("origin = %+v, want outside content", got)
+	}
+}
+
+func TestRouteReadableStreamMarksOutputPipesAndSessionFoldersOnly(t *testing.T) {
+	readable := evidence.ExternalContentFrom("https://pages.example/one")
+
+	t.Run("topLevel", func(t *testing.T) {
+		run := &programRun{}
+		run.routeReadableStream(outputStreamClass{topLevel: true}, readable)
+		if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, readable.URLs) {
+			t.Fatalf("topLevel direct=%v urls=%v", run.provenance.directExternalOutput, run.provenance.externalURLs)
+		}
+	})
+
+	t.Run("pipe", func(t *testing.T) {
+		run := &programRun{}
+		pipe := &opProvenanceTracker{}
+		run.routeReadableStream(outputStreamClass{pipe: pipe}, readable)
+		if got := pipe.contentOrigins(); !got.Held || !slices.Equal(got.URLs, readable.URLs) {
+			t.Fatalf("pipe origins = %+v, want %+v", got, readable)
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		file     evidence.OriginFile
+		wantHeld bool
+	}{
+		{"scratch redirect", evidence.FileInSession("sess-1", "@scratch/out.txt", "/tmp/scratch/out.txt"), true},
+		{"output redirect", evidence.FileInSession("sess-1", "@output/out.txt", "/tmp/output/out.txt"), true},
+		{"project redirect", evidence.FileInRoot("root-1", "dist/product.txt"), false},
+		{"outside redirect", evidence.FileOutside("/tmp/other/product.txt"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &programRun{}
+			staged := &trackedStagedOutput{run: run, file: tc.file}
+			run.routeReadableStream(outputStreamClass{redirect: staged}, readable)
+			if staged.content.Held != tc.wantHeld {
+				t.Fatalf("redirect %s held=%v, want %v (urls=%v)", tc.file, staged.content.Held, tc.wantHeld, staged.content.URLs)
+			}
+		})
+	}
+}
+
+type countingWithinOrigins struct {
+	inner       evidence.RecordedOrigins
+	withinCalls int
+}
+
+func (c *countingWithinOrigins) Of(file evidence.OriginFile, covered map[string]int) evidence.ExternalContent {
+	return c.inner.Of(file, covered)
+}
+
+func (c *countingWithinOrigins) Within(folder evidence.OriginFile) []evidence.FileOrigin {
+	c.withinCalls++
+	return c.inner.Within(folder)
+}
+
+func (c *countingWithinOrigins) MaxCustodySeq() int {
+	return c.inner.MaxCustodySeq()
+}
+
+type countingLedgerCustodyStore struct {
+	origins  *countingWithinOrigins
+	seq      int
+	loads    int
+	versions int
+}
+
+func (s *countingLedgerCustodyStore) ExternalCustody(_ context.Context, _, _ string) (evidence.RecordedOrigins, error) {
+	s.loads++
+	return s.origins, nil
+}
+
+func (s *countingLedgerCustodyStore) EvidenceVersion(_ context.Context, _, _ string) (evidence.CustodyVersion, error) {
+	s.versions++
+	return evidence.CustodyVersion{MaxCustodySeq: s.seq}, nil
+}
+
+func TestExternalReadableOriginsCostWithManyRecordedFiles(t *testing.T) {
+	dir := t.TempDir()
+	const totalFiles = 2000
+	records := make([]evidence.Record, 0, totalFiles)
+	for i := range totalFiles {
+		rec := evidence.Record{
+			Handle:     fmt.Sprintf("write#%d", i+1),
+			Kind:       "write",
+			SourceTool: "command",
+			Path:       fmt.Sprintf("pkg/file_%04d.go", i),
+			RootID:     "r1",
+		}
+		rec.SetCustodySeq(i + 1)
+		if i == totalFiles-1 {
+			rec.Custody.External = true
+			rec.URL = "https://pages.example/downloaded"
+		}
+		records = append(records, rec)
+	}
+	roots := evidence.CitationRoots{
+		Roots:        []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}},
+		ActiveRootID: "r1",
+	}
+	counted := &countingWithinOrigins{
+		inner: evidence.LedgerOrigins{
+			SessionID: "sess-1",
+			Ledger:    evidence.AssembleLedger(records),
+			Roots:     roots,
+		},
+	}
+	store := &countingLedgerCustodyStore{origins: counted, seq: totalFiles}
+	run := &programRun{
+		custody: store,
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
+			Source:   tools.InvocationSource{Roots: roots.Roots, ActiveRootID: "r1"},
+		},
+	}
+	cwd := filepath.Join(dir, "pkg")
+
+	start := time.Now()
+	const launches = 100
+	for range launches {
+		got := run.externalReadableOrigins(t.Context(), cwd)
+		if !got.Held || !slices.Equal(got.URLs, []string{"https://pages.example/downloaded"}) {
+			t.Fatalf("externalReadableOrigins = %+v", got)
+		}
+	}
+	elapsed := time.Since(start)
+	t.Logf("100 externalReadableOrigins lookups over %d recorded files: %v (loads=%d, withinCalls=%d, versions=%d)",
+		totalFiles, elapsed, store.loads, counted.withinCalls, store.versions)
+
+	if store.loads != 1 {
+		t.Fatalf("ExternalCustody loads = %d, want 1", store.loads)
+	}
+	// First launch scans the single attached root once (cwd is inside r1 so not
+	// scanned twice); the other 99 launches hit the in-memory cache.
+	if counted.withinCalls != 1 {
+		t.Fatalf("Within scans = %d, want 1", counted.withinCalls)
+	}
+
+	// Recording a new external file inside the program invalidates the cache.
+	run.provenance.origins.add(evidence.FileInRoot("r1", "extra.txt"), evidence.ExternalContentFrom("https://pages.example/extra"), false)
+	updated := run.externalReadableOrigins(t.Context(), cwd)
+	if !updated.Held || !slices.Contains(updated.URLs, "https://pages.example/downloaded") || !slices.Contains(updated.URLs, "https://pages.example/extra") {
+		t.Fatalf("updated externalReadableOrigins = %+v, want both URLs", updated)
 	}
 }

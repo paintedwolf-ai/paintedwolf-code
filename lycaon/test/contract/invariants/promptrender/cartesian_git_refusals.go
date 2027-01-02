@@ -54,6 +54,14 @@ func gitRefusals() ([]gitRefusal, error) {
 			base.refused.Ref = "feature/login"
 			base.names = append(base.names, base.refused.Ref)
 		}
+		if slices.Contains(reads, oar.KeyGitNestedRepository.Name) {
+			base.refused.Paths = []string{"vendor", "vendor/library"}
+			base.names = append(base.names, base.refused.Paths...)
+		} else if slices.Contains(reads, oar.KeyGitReplacedFolderFiles.Name) {
+			base.refused.Paths = []string{"build"}
+			base.refused.Files = 240
+			base.names = append(base.names, "build", "240")
+		}
 		states := []gitRefusal{base}
 		if slices.Contains(reads, oar.KeyGitOperation.Name) {
 			states = nil
@@ -86,7 +94,12 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	faults := make([]error, len(cells))
 	delivered := make([]bool, len(cells))
 	err = runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
-		if cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.ProgramInvocation(ctx, "git", "status") {
+		if cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.Program("git") {
+			return nil
+		}
+		// The steps name `git status`, so whoever can meet a refusal must have it.
+		if !cell.Reach.ProgramInvocation(ctx, "git", "status") {
+			faults[i] = fmt.Errorf("%s: may run Git without git status", cell.Label)
 			return nil
 		}
 		mutates := cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]

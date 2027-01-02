@@ -22,6 +22,9 @@ type LoopbackConnectAsk struct {
 	Command           string
 	// Ports narrows local destination ports; empty asks for any.
 	Ports []uint16
+	// DeniedLoopbackPorts are loopback ports the call's confinement denies
+	// regardless of any grant (such as mounted view listeners).
+	DeniedLoopbackPorts []uint16
 }
 
 // LoopbackConnectResult is the resolved local client authority.

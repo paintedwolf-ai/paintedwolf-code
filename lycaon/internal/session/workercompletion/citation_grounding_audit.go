@@ -21,6 +21,7 @@ type citationGroundingAudit struct {
 }
 
 func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (citationGroundingAudit, error) {
+	roots := in.citationRoots()
 	ev := evidence.Ledger{}
 	if in.Ledger != nil && strings.TrimSpace(in.ChildSessionID) != "" {
 		var err error
@@ -29,8 +30,15 @@ func newCitationGroundingAudit(ctx context.Context, in WorkerSummaryEvalInput) (
 			return citationGroundingAudit{}, err
 		}
 	}
+	if in.SessionLedger != nil {
+		all, err := in.SessionLedger.LoadLedger(ctx, in.ChildSessionID)
+		if err != nil {
+			return citationGroundingAudit{}, err
+		}
+		ev = guidance.MergeWorkerRoundEvidence(roots, ev, all)
+	}
 	return citationGroundingAudit{
-		roots: in.citationRoots(),
+		roots: roots,
 		ev:    ev,
 		hints: in.Hints,
 	}, nil

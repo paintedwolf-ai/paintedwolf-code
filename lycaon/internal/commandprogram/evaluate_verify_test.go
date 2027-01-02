@@ -130,6 +130,7 @@ func TestCheckOfOnlyRecordChangesDoesNotCount(t *testing.T) {
 		bookkeeping      bool
 	}{
 		{"sqlite3 records | verify", unverifiable, true},
+		{"sqlite3 records-fail | verify", unverifiable, true},
 		{"(sqlite3 records && { sqlite3 records; }) | verify", unverifiable, true},
 		{"keep() { sqlite3 records; }; keep | verify; echo later", unverifiable, true},
 		{"for p in 1 2; do sqlite3 records | verify; done", unverifiable, true},

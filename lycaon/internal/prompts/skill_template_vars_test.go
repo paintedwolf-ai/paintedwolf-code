@@ -27,6 +27,9 @@ func skillTestReader(t *testing.T, host HostFacts, turn TurnProjection) Reader {
 		turn.Declared = true
 	}
 	host.WebSearch = true
+	if host.RecordsDatabase == "" {
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	}
 	for _, relation := range recordrelations.All() {
 		if relation.Write == nil {
 			continue
@@ -145,7 +148,7 @@ func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
 }
 
 func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
-	reader := skillTestReader(t, HostFacts{RootCount: 1, SessionMode: "agent"}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
+	reader := skillTestReader(t, HostFacts{RootCount: 1, SessionMode: "agent"}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_overlay_promote"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
 	if vars["profile_has_command"] != true {

@@ -121,7 +121,7 @@ func TestProgramAdmissionPreservesActualFirstCreationAndMissingProgress(t *testi
 			if err != nil {
 				return toolcontract.ProducerResult{}, err
 			}
-			err = applyAgentFile(ctx, actual, resolvedMutationTarget(target), content, nil, "")
+			err = applyAgentFile(ctx, actual, nothingUnread(target.Abs), resolvedMutationTarget(target), content, nil, "")
 			if err != nil {
 				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, err
 			}

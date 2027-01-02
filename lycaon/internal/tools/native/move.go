@@ -87,11 +87,18 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		}
 		tctx := tctx
 		if crossRoot && !canRenameOutsideFile(tctx, srcResolved.Abs, dstResolved.Abs) {
+			if err := checkMovedRepositories(ctx, tctx, srcResolved, pair.From); err != nil {
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+			}
 			// The copy and the removal are one move to a person.
 			if tctx, err = ReviewRuledChanges(ctx, tctx, in.Memory, []RuledChange{{Op: api.SourceChangeOpRename, From: srcResolved, To: dstResolved.Abs, Whole: in.Directories}}); err != nil {
 				return result, err
 			}
 			if err := checkCopiedMove(ctx, tctx, srcResolved, dstResolved); err != nil {
+				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
+			}
+			ctx, err := (&DeleteTool{Boundary: t.Boundary}).reviewMovedRepositories(ctx, tctx, srcResolved, dstResolved, pair.From, in.Memory)
+			if err != nil {
 				return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 			}
 			// The copy operation stages and reviews the destination before publication.
@@ -149,7 +156,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if in.NoClobber {
 			destination.noReplace = true
 		}
-		taken, err := checkTaken(ctx, tctx, in.Memory, taking{savesDrafts: true}, destination)
+		checked, err := checkTaken(ctx, tctx, in.Memory, taking{savesDrafts: true}, destination)
 		if err != nil {
 			return result, err
 		}
@@ -158,11 +165,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 			replaced = textBeforeMove(ctx, destination, in.Memory)
 		}
 		revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-		if err := moveAgentEntryWithDrafts(ctx, tctx, resolvedMutationTarget(srcResolved), destination, srcInfo != nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
+		if err := moveAgentEntryWithDrafts(ctx, tctx, checked, resolvedMutationTarget(srcResolved), destination, srcInfo != nil && srcInfo.IsDir(), summary, in.Memory, revisions, srcResolved, dstResolved, in.SaveDraftsAfterReview); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		captureReplacement(ctx, tctx, dstResolved, replaced, in.Memory)
-		sourceview.ReportReplaced(ctx, tctx, taken...)
+		checked.Report(ctx, tctx)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
@@ -170,11 +177,11 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 }
 
 // moveAgentEntry renames a file or folder, and reports what became of it.
-func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
-	return moveAgentEntryWithDrafts(ctx, tctx, from, to, folder, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
+func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+	return moveAgentEntryWithDrafts(ctx, tctx, checked, from, to, folder, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
 }
 
-func moveAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
+func moveAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, from, to mutationTarget, folder bool, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
 	change := evidence.FileChange{Kind: evidence.FileMoved, Path: to.Abs, From: []string{from.Abs}, Folder: folder}
 	recordOrigins, err := evidence.BeginFileChanges(ctx, change)
 	if err != nil {
@@ -184,7 +191,7 @@ func moveAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from,
 	if !folder {
 		moved, replaced = textBeforeMove(ctx, from, memory), textBeforeMove(ctx, to, memory)
 	}
-	done, err := renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, revisions, srcResolved, dstResolved, saveAfterReview)
+	done, err := renameAgentEntryWithDrafts(ctx, tctx, checked, from, to, summary, memory, revisions, srcResolved, dstResolved, saveAfterReview)
 	switch {
 	case done.moved == fseffect.Made:
 		recordOrigins(change)

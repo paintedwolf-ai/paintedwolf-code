@@ -320,12 +320,22 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
 	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q, Rows: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add, catalog.Unmatched.Rows)
 	fmt.Fprintf(&b, "// ResultWorker is what a result says of the worker that a row started or whose result it took.\nvar ResultWorker = ResultWorkerText{Stopped: %q, Unread: %q, Scratch: %q}\n\n", catalog.ResultWorker.Stopped, catalog.ResultWorker.Unread, catalog.ResultWorker.Scratch)
+	fmt.Fprintf(&b, "func init() {\n\tAfterCommand = AfterCommandText{Outcome: %q, ReadBeforeLanding: %q}\n}\n\n", catalog.AfterCommand.Outcome, catalog.AfterCommand.ReadBeforeLanding)
 	b.WriteString("var databaseLabels = map[Database]DatabaseLabels{\n")
 	for _, database := range slices.Sorted(maps.Keys(catalog.DatabaseLabels)) {
 		labels := catalog.DatabaseLabels[database]
 		fmt.Fprintf(&b, "\t%q: {Use: %s, Read: %s, Change: %s},\n", database, stepLabel(labels.Use), stepLabel(labels.Read), stepLabel(labels.Change))
 	}
 	b.WriteString("}\n\n")
+	b.WriteString("func init() {\n\tretiredNoEffect = map[string]bool{\n")
+	retiredNoEffect := slices.Clone(catalog.RetiredNoEffect)
+	slices.Sort(retiredNoEffect)
+	for _, tool := range retiredNoEffect {
+		if tool = strings.TrimSpace(tool); tool != "" {
+			fmt.Fprintf(&b, "\t\t%q: true,\n", tool)
+		}
+	}
+	b.WriteString("\t}\n}\n\n")
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""

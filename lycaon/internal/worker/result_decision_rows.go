@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/resultdecisions"
@@ -63,7 +65,7 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		}
 		ref, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
-			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
+			return nil, rowRefusal(r, ToolRejectFromError(ctx, string(r.Relation), "", "", err, request.ResultID))
 		}
 		request.Files, err = d.authoredFiles(ctx, c.SessionID, ref.JobID, r.Relation, request)
 		unlock()
@@ -314,7 +316,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 		op := workerrecords.Op{ID: relation + ":" + decision.ID}
 		shelved, err := d.Results.Shelve(ctx, actor, op, handle, decision.Request.Reason)
 		if err != nil {
-			return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+			return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 		}
 		return settlement(resultdecisions.Shelved, struct {
 			Accounted bool `json:"accounted"`
@@ -323,7 +325,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 	}
 	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(recordrelations.Name(decision.Relation)))
 	if err != nil {
-		return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+		return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 	}
 	defer unlock()
 	captureWorkerSubject(tc, d.Merge.Queue, ref.JobID)
@@ -412,6 +414,32 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
 	}
+	if readPaths := tc.Effects.Out.ReadsAfterPendingLanding(); len(readPaths) > 0 && len(out.LandedPaths) > 0 {
+		rootAbs := tc.ActiveRootPath()
+		if rootAbs == "" && len(tc.Source.Roots) > 0 {
+			rootAbs = tc.Source.Roots[0].Path
+		}
+		var overlapped []string
+		for _, landed := range out.LandedPaths {
+			cleanLanded := relativeLandedPath(rootAbs, landed)
+			if cleanLanded == "" {
+				continue
+			}
+			for _, read := range readPaths {
+				if read == "." || projectroot.PathsOverlap(read, cleanLanded) {
+					if !slices.Contains(overlapped, cleanLanded) {
+						overlapped = append(overlapped, cleanLanded)
+					}
+					break
+				}
+			}
+		}
+		if len(overlapped) > 0 {
+			tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+				o.Facts = o.Facts.WithReadBeforeLanding(overlapped...)
+			})
+		}
+	}
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() {
 		reach = toolreach.Offered(nil)
@@ -434,6 +462,36 @@ func noteDecision(tc tools.ToolContext, notes ...string) {
 	}
 }
 
+func relativeLandedPath(rootAbs, landed string) string {
+	p := strings.TrimSpace(landed)
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		return filepath.ToSlash(p)
+	}
+	if rootAbs == "" {
+		return filepath.ToSlash(p)
+	}
+	cleanRoot := filepath.Clean(rootAbs)
+	rel, err := filepath.Rel(cleanRoot, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+			if evalTarget, err2 := filepath.EvalSymlinks(p); err2 == nil {
+				if r2, err3 := filepath.Rel(evalRoot, evalTarget); err3 == nil && filepath.IsLocal(r2) {
+					rel = r2
+					err = nil
+				}
+			}
+		}
+	}
+	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(p)
+}
+
 func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Settlement, error) {
 	raw, err := literaljson.Marshal(report)
 	if err != nil {
@@ -447,7 +505,7 @@ func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Se
 func PreviewResult(ctx context.Context, merge *MergeService, results *workerops.Service, sessionID, handle string) (api.WorkerMergeResult, error) {
 	ref, unlock, err := results.Result(ctx, sessionCoordinator(sessionID), handle, workerstate.OpPreview)
 	if err != nil {
-		return api.WorkerMergeResult{}, ToolRejectFromError(string(recordrelations.ResultChanges), "", "", err, handle)
+		return api.WorkerMergeResult{}, ToolRejectFromError(ctx, string(recordrelations.ResultChanges), "", "", err, handle)
 	}
 	unlock()
 	return merge.PreviewForSession(ctx, sessionID, ref.JobID, PromoteDetailFull, nil)

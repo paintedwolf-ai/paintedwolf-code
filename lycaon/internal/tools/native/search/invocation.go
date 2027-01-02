@@ -46,6 +46,8 @@ type invocation struct {
 	flushedPins      int
 	pinReleases      []func()
 	fzfPlan          *fzfPreparedPlan
+	// repositories are the folders that find -delete removes as a whole.
+	repositories []string
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {

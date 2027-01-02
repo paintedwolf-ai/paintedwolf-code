@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -58,13 +60,7 @@ func scopedWriter(boundary *sandbox.Boundary, toolName string) func(ctx context.
 		if err != nil {
 			return err
 		}
-		var before []byte
-		if f, err := resolved.OpenForHost(); err == nil {
-			before, _ = io.ReadAll(f)
-			_ = f.Close()
-		}
-		target := resolvedMutationTarget(resolved)
-		if err := applyAgentFile(ctx, tctx, target, data, before, ""); err != nil {
+		if err := replaceWholeFile(ctx, tctx, resolvedMutationTarget(resolved), bytes.NewReader(data)); err != nil {
 			return err
 		}
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
@@ -77,21 +73,38 @@ func init() {
 }
 
 func commitCommandOutput(ctx context.Context, tc tools.ToolContext, loc fseffect.Location, output io.Reader, appendMode bool) error {
-	req := agentStreamRequest{Target: mutationTarget{Abs: filepath.Join(loc.Root, loc.Rel), Location: loc}, Source: output}
-	if appendMode {
-		before, err := projectpaths.OpenForHost(loc.Root, loc.Rel)
-		if err == nil {
-			defer func() { _ = before.Close() }()
-			hash := sha256.New()
-			req.Source = io.MultiReader(io.TeeReader(before, hash), output)
-			req.BeforeCommit = func(fseffect.Target, fseffect.Result) error {
-				return verifyMutationSnapshot(ctx, loc, hex.EncodeToString(hash.Sum(nil)), false)
-			}
-		} else if !os.IsNotExist(err) {
-			return err
-		}
+	target := mutationTarget{Abs: filepath.Join(loc.Root, loc.Rel), Location: loc}
+	if !appendMode {
+		return replaceWholeFile(ctx, tc, target, output)
 	}
-	_, err := applyAgentStream(ctx, tc, req)
+	before, err := projectpaths.OpenForHost(loc.Root, loc.Rel)
+	if os.IsNotExist(err) {
+		return replaceWholeFile(ctx, tc, target, output)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = before.Close() }()
+	hash := sha256.New()
+	_, err = applyAgentStream(ctx, tc, sourceview.Edited(target.Abs), agentStreamRequest{
+		Target: target, Source: io.MultiReader(io.TeeReader(before, hash), output),
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			return verifyMutationSnapshot(ctx, loc, hex.EncodeToString(hash.Sum(nil)), false)
+		},
+	})
+	return err
+}
+
+// replaceWholeFile makes content the file at target, whatever is there.
+func replaceWholeFile(ctx context.Context, tc tools.ToolContext, target mutationTarget, content io.Reader) error {
+	checked, err := checkTaken(ctx, tc, nil, taking{}, target)
+	if err != nil {
+		return err
+	}
+	result, err := applyAgentStream(ctx, tc, checked, agentStreamRequest{Target: target, Source: content})
+	if result.Publication.Committed() {
+		checked.Report(ctx, tc)
+	}
 	return err
 }
 

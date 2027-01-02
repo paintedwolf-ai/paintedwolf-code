@@ -232,6 +232,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         facts['full_stream_digest'] = True
         facts['retained_full_output'] = any(bool(o.get('reference')) for o in digested_outputs)
         facts['preview_independent'] = any(o.get('preview_truncated') == 1 or bool(o.get('blob_id')) for o in digested_outputs)
+    elif any(o.get('stream') == 'stdout' and o.get('complete') == 1 and o.get('preview_truncated') == 1 and len(o.get('blob_id') or '') == 64 and bool(o.get('reference')) for o in outputs):
+        facts['retained_full_output'] = True
     if scoped_producers:
         any_published_write = any(r.get('operation') == 'write' and r.get('published') is True for r in receipts)
         facts['every_producer_eligible'] = all(e.get('publication_eligible') == 1 for e in scoped_producers) or not any_published_write

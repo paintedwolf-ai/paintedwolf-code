@@ -3,12 +3,14 @@ package session
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -28,6 +30,18 @@ type LocalNetworkCheckpointBroker struct {
 	ApprovalsDisabled func(projectDir string) bool
 	Posture           func(projectDir string) gate.Posture
 	Authz             authzledger.Recorder
+}
+
+func connectPortBlocked(ports, denied []uint16) bool {
+	if len(ports) == 0 || len(denied) == 0 {
+		return false
+	}
+	for _, port := range ports {
+		if slices.Contains(denied, port) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListenGate returns a tools.LocalListenGate view backed by this broker.
@@ -201,6 +215,13 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	if err != nil {
 		return out, err
 	}
+	if connectPortBlocked(ports, in.DeniedLoopbackPorts) {
+		return tools.LoopbackConnectResult{
+			Denied:             true,
+			DenialCause:        isolation.PathDenialControlPlanePolicy,
+			ApprovalResolvedBy: authzledger.ResolvedByPolicy,
+		}, nil
+	}
 	if ok, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
 	}
@@ -287,6 +308,13 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	}
 	listenPorts := append([]uint16(nil), in.ListenPorts...)
 	connectPorts := append([]uint16(nil), in.ConnectPorts...)
+	if connectPortBlocked(connectPorts, in.DeniedLoopbackPorts) {
+		return tools.LocalNetworkResult{
+			Denied:             true,
+			DenialCause:        isolation.PathDenialControlPlanePolicy,
+			ApprovalResolvedBy: authzledger.ResolvedByPolicy,
+		}, nil
+	}
 	listenOK, _ := b.listenAuthorized(rootSessionID, in.ProjectID, listenPorts)
 	loopbackOK, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, connectPorts)
 	if listenOK && loopbackOK {

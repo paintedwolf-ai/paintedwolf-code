@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -84,6 +85,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason.IsStopped() {
 		code = policycode.CommandDatabaseStopped
 	}
+	var review *reviewdetails.Details
 	switch reason {
 	case shell.UnknownName:
 		code = policycode.CommandDatabaseNameUnknown
@@ -149,7 +151,18 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.DatabaseHostOwned:
 		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
 			data["database_relation"] = hostOwned.Table
-			data["database_column"] = hostOwned.Column
+			if len(hostOwned.Columns) > 0 {
+				data["database_column"] = strings.Join(hostOwned.Columns, ", ")
+			} else {
+				data["database_column"] = hostOwned.Column
+			}
+			if len(hostOwned.Allowed) > 0 {
+				allowed := make([]string, len(hostOwned.Allowed))
+				for i, c := range hostOwned.Allowed {
+					allowed[i] = codeSpan(c)
+				}
+				data["database_columns"] = allowed
+			}
 		}
 		code = policycode.CommandDatabaseHostOwned
 	case shell.PlanInvalid:
@@ -186,8 +199,15 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			for k, v := range coded.RejectData() {
 				data[k] = v
 			}
+			if refused, ok := errors.AsType[*recordrelations.RequestRefusedError](err); ok {
+				review = refused.Review
+			}
 			// Other tools raise the same codes, so the text asks who did.
 			data["database_query"] = true
+		}
+	case shell.Admission:
+		if fn, ok := shell.FunctionRefused(err); ok {
+			data["database_refused_function"] = codeSpan(fn)
 		}
 	case shell.BudgetExceeded:
 		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); ok && len(limit.NarrowBy) > 0 {
@@ -195,13 +215,13 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_filters"] = limit.NarrowBy
 		}
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject, shell.ValueCount,
-		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
+		shell.AttachRefused, shell.Recovery, shell.Stale,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
 		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,
 		shell.Filling, shell.AlreadyPublished, shell.RecordsFailed:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
-	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+	return &toolrejection.ToolReject{Code: code, Data: data, ReviewDetails: review, NoFallback: true}
 }
 
 // sqlFaultFacts states where SQL does not compile, and why, in the author's own

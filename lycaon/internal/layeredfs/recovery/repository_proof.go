@@ -20,7 +20,7 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 			held, found = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}, true
 		}
 		if found {
-			if ok, err := state.RebuildsFrom(ctx, privategit.SavedState(held.HeadRef, held.Refs), stores); err != nil || ok {
+			if ok, err := state.RebuildsFrom(ctx, privategit.SavedState(held.HeadRef, held.Refs), made.Refs, stores); err != nil || ok {
 				return err
 			}
 		}
@@ -35,7 +35,7 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 	}
 	// Our stores keep the worker's objects only as long as the worker, so the project has to have them. If it
 	// no longer does, its present state decides.
-	if ok, err := state.RebuildsFrom(ctx, made, []string{filepath.Join(common, "objects")}); err == nil && ok {
+	if ok, err := state.RebuildsFrom(ctx, made, nil, []string{filepath.Join(common, "objects")}); err == nil && ok {
 		return nil
 	}
 	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)

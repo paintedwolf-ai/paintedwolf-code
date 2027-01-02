@@ -526,7 +526,8 @@ func sqlFaultStates() []databaseStopCase {
 	}
 	return append(out,
 		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLTableMissing, Table: "notez"}},
-		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}})
+		databaseStopCase{kind: shell.UnknownObject, progress: &shell.SQLFaultError{Kind: shell.SQLColumnMissing, Table: "notes", Column: "titel"}},
+		databaseStopCase{kind: shell.Admission, progress: shell.CheckCanRun(context.Background(), []string{"sqlite3", "-readonly", recordrelations.RecordsName, "SELECT load_extension('x') FROM plan"}, recordrelations.Reach{}, shell.TurnWrites{})})
 }
 
 // relationRefusals refuses writes of a record relation for every reason that the

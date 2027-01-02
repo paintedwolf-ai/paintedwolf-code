@@ -38,10 +38,11 @@ type folderWrites struct {
 	shows func(path string) bool
 }
 
-// names reports whether the change writes path or a file below it.
+// names reports whether the change writes path, a file below it, or a file
+// replacing a folder above it.
 func (w folderWrites) names(path string) bool {
 	return slices.ContainsFunc(w.paths, func(written string) bool {
-		return written == path || strings.HasPrefix(written, path+"/")
+		return written == path || strings.HasPrefix(written, path+"/") || strings.HasPrefix(path, written+"/")
 	})
 }
 
@@ -173,7 +174,12 @@ func replacedIgnoredFiles(ctx context.Context, dir string, writes folderWrites) 
 	for key := range tracked {
 		delete(matching, key.path)
 	}
-	replaced := slices.Collect(maps.Values(matching))
+	var replaced []string
+	if writes.shows != nil {
+		replaced = slices.Collect(maps.Keys(matching))
+	} else {
+		replaced = slices.Collect(maps.Values(matching))
+	}
 	return withoutUnchanged(ctx, repo.Root, writes, uniquePaths(replaced))
 }
 
