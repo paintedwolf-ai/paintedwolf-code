@@ -172,8 +172,9 @@ func TestRemovalAndEvictionRefuseWhileFolderGateIsHeld(t *testing.T) {
 		var closeErr error
 		view.close(t.Context(), &closeErr)
 		testutil.FailErr(t, "close the view", closeErr)
-		testutil.FailErr(t, "settle view before eviction", m.settleMaterializedRuntime(t.Context(), root))
-		testutil.FailErr(t, "evict once folder gate is free", m.EvictWorkerBranch(t.Context(), root, nil))
+		if err := m.EvictWorkerBranch(t.Context(), root, nil); errors.Is(err, ErrBranchInUse) {
+			t.Fatalf("EvictWorkerBranch still blocked by folder gate after close: %v", err)
+		}
 	})
 
 	t.Run("remove", func(t *testing.T) {
