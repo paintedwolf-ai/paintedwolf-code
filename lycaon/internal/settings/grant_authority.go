@@ -74,44 +74,44 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		action = withRuledFiles(g.policyFor(context.Background(), action).layers, action)
 	}
 	if executionCapabilityDecision(result) {
-		return g.executionCapabilityOffers(action, result, ownsCard, group), nil
+		return executionCapabilityOffers(action, result, ownsCard, group), nil
 	}
 	if action.Execution.PackageExecution != nil && (slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecution) || slices.Contains(result.Decision.Gates(), api.GateRemotePackageExecutionKnown)) {
-		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		offers := withinReuse(packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
 	if row := action.Invocation.Row; row != nil {
 		predicate.Pattern = rowAnswerSubject(action.Invocation, result.MatchedRules)
 	}
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
-		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		offers := withinReuse(writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		predicate := agentPolicyPredicate(action, result.Decision.Posture)
-		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		offers := withinReuse(grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	if action.Invocation.Tool == hitl.NetworkEgressTool && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
-		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		offers := withinReuse(opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
 		target := result.Decision.File
 		if target == nil {
-			return g.hostResourceGroupOffers(action, false), nil
+			return hostResourceGroupOffers(action, false), nil
 		}
 		offers, err := GrantedPathOffers(action, *target, result.Decision, g.sources.Locations)
 		if err != nil {
 			return nil, err
 		}
-		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
+		return append(offers, hostResourceGroupOffers(action, false)...), nil
 	}
 	matchedHostResource := false
 	matchedOrdinaryRule := false
@@ -130,39 +130,39 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 	exact := predicate.Category == ApprovalCategoryCommand || predicate.Pattern == ""
 	if ownsCard && exact || ruled && !exact && predicate.Category != ApprovalCategoryPath {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
+		return append(offers, hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 	}
-	offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
-	return append(offers, g.hostResourceGroupOffers(action, hostResourcePrimary)...), nil
+	offers := withinReuse(grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
+	return append(offers, hostResourceGroupOffers(action, hostResourcePrimary)...), nil
 }
 
 // hostResourceGroupOffers is the Host resources ladder. Reuse is predicate ×
 // device, independent of the primary gate's ceiling.
-func (g *RuleApprovalGate) hostResourceGroupOffers(
+func hostResourceGroupOffers(
 	action hitl.ProposedAction, hostResourcePrimary bool,
 ) []hitl.ApprovalGrantOffer {
 	if hostResourcePrimary || len(action.Resources.HostResources) == 0 {
 		return nil
 	}
 	hrReuse := gate.HostResourceReuse()
-	hr := g.grantOffersForPredicate(action, hostResourceGrantPredicate(action), false, hrReuse, hitl.GroupHostResources)
+	hr := grantOffersForPredicate(action, hostResourceGrantPredicate(action), false, hrReuse, hitl.GroupHostResources)
 	return withinReuse(hr, hrReuse)
 }
 
 // grantOffersForPredicate retains the durable slot even when its authority is unavailable.
-func (g *RuleApprovalGate) grantOffersForPredicate(action hitl.ProposedAction, predicate ApprovalRule, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
+func grantOffersForPredicate(action hitl.ProposedAction, predicate ApprovalRule, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	if predicate.Category == ApprovalCategoryCommand || predicate.Pattern == "" {
 		return nil
 	}
 	witness := hitl.BoundaryWitness(action.Execution.Contained)
 	offers := make([]hitl.ApprovalGrantOffer, 0, 3)
 	if mintsTimeRung {
-		day := hitl.DayRung(g.makeGrantOffer(action, predicate, dayCarrierScope(reuse, action), witness, group))
+		day := hitl.DayRung(makeGrantOffer(action, predicate, dayCarrierScope(reuse, action), witness, group))
 		day.Group = group
 		offers = append(offers, day)
 	}
-	offers = append(offers, g.makeGrantOffer(action, predicate, hitl.ApprovalGrantScopeChat, witness, group))
-	durable := g.makeGrantOffer(action, predicate, durableSlotScope(predicate.Category, reuse), witness, group)
+	offers = append(offers, makeGrantOffer(action, predicate, hitl.ApprovalGrantScopeChat, witness, group))
+	durable := makeGrantOffer(action, predicate, durableSlotScope(predicate.Category, reuse), witness, group)
 	return append(offers, durableSlotOffer(durable, action, reuse))
 }
 
@@ -187,11 +187,11 @@ func durableSlotOffer(durable hitl.ApprovalGrantOffer, action hitl.ProposedActio
 }
 
 // opaqueEgressOffers combines exact time grants with a port-bound site grant.
-func (g *RuleApprovalGate) opaqueEgressOffers(action hitl.ProposedAction, family ApprovalRule, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
+func opaqueEgressOffers(action hitl.ProposedAction, family ApprovalRule, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	exact := gate.Reuse{Shape: reuse.Shape, Scope: gate.ScopeChat, DayCarrier: reuse.DayCarrier}
 	offers := exactActionTimeRungs(action, exact, mintsTimeRung)
 	witness := hitl.BoundaryWitness(action.Execution.Contained)
-	durable := g.makeGrantOffer(action, family, hitl.ApprovalGrantScopeProject, witness, group)
+	durable := makeGrantOffer(action, family, hitl.ApprovalGrantScopeProject, witness, group)
 	durable.ReaskWhen = hitl.ReaskWhenDifferentSiteOrPort
 	durable.Grant.ReaskWhen = durable.ReaskWhen
 	return groupOffers(append(offers, durableSlotOffer(durable, action, reuse)), group)
@@ -239,7 +239,7 @@ func groupOffers(offers []hitl.ApprovalGrantOffer, group string) []hitl.Approval
 	return offers
 }
 
-func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule ApprovalRule, scope hitl.ApprovalGrantScope, witness hitl.ApprovalGrantWitness, group string) hitl.ApprovalGrantOffer {
+func makeGrantOffer(action hitl.ProposedAction, rule ApprovalRule, scope hitl.ApprovalGrantScope, witness hitl.ApprovalGrantWitness, group string) hitl.ApprovalGrantOffer {
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
 	if rule.Category == ApprovalCategoryTool && action.Invocation.Row.StandsFor(rule.Pattern) {
@@ -304,7 +304,7 @@ func deviceSpatialCategory(cat ApprovalCategory) bool {
 	return cat == ApprovalCategoryHostResource
 }
 
-func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
+func writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	root := pathgrant.Canonical(rawRoot)
 	if root == "" {
 		if strings.TrimSpace(rawRoot) != "" {
@@ -897,7 +897,7 @@ func scopeWithin(scope hitl.ApprovalGrantScope, ceiling gate.Scope) bool {
 	return rank[scope] <= ceilingRank[ceiling]
 }
 
-func (g *RuleApprovalGate) packageCoordinateOffers(action hitl.ProposedAction, reuse gate.Reuse, mintsTimeRung bool, group string) []hitl.ApprovalGrantOffer {
+func packageCoordinateOffers(action hitl.ProposedAction, reuse gate.Reuse, mintsTimeRung bool, group string) []hitl.ApprovalGrantOffer {
 	if action.Execution.PackageExecution == nil || len(action.Execution.PackageExecution.Packages) == 0 {
 		return nil
 	}
@@ -909,7 +909,7 @@ func (g *RuleApprovalGate) packageCoordinateOffers(action hitl.ProposedAction, r
 		Category: ApprovalCategory(hitl.ApprovalGrantCategoryPackageCoordinate),
 		Pattern:  pattern,
 	}
-	offers := g.grantOffersForPredicate(action, rule, mintsTimeRung, reuse, group)
+	offers := grantOffersForPredicate(action, rule, mintsTimeRung, reuse, group)
 	pkgSummary := packageNamesSummary(action.Execution.PackageExecution)
 	coverage := "execution of package " + pkgSummary + " for this project"
 	reaskWhen := "a different package version is requested or revoked"

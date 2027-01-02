@@ -130,7 +130,7 @@ func TestGrantOfferLadderShape(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			offers := approvals.grantOffersForPredicate(ladderAction(), tc.rule, true, tc.reuse, "")
+			offers := grantOffersForPredicate(ladderAction(), tc.rule, true, tc.reuse, "")
 			if len(offers) != len(tc.scopes) {
 				t.Fatalf("offers = %d want %d: %+v", len(offers), len(tc.scopes), offers)
 			}
@@ -187,7 +187,7 @@ func TestStructuredMCPGrantIdentityGetsMCPDeviceLadder(t *testing.T) {
 	if predicate.Category != ApprovalCategoryMCP || predicate.Pattern != "docs.search" {
 		t.Fatalf("predicate = %+v, want structured MCP identity", predicate)
 	}
-	offers := approvals.grantOffersForPredicate(action, predicate, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, "")
+	offers := grantOffersForPredicate(action, predicate, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, "")
 	foundDevice := false
 	for _, offer := range offers {
 		if offer.Scope == hitl.ApprovalGrantScopeDevice {
@@ -205,17 +205,17 @@ func TestStructuredMCPGrantIdentityGetsMCPDeviceLadder(t *testing.T) {
 func TestGrantOfferLadderRefusesCommandAndEmptyPatterns(t *testing.T) {
 	approvals := ladderGate(t)
 	action := ladderAction()
-	if offers := approvals.grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategoryCommand, Pattern: "git push"}, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
+	if offers := grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategoryCommand, Pattern: "git push"}, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
 		t.Fatalf("command minted offers: %+v", offers)
 	}
-	if offers := approvals.grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategoryTool, Pattern: ""}, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
+	if offers := grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategoryTool, Pattern: ""}, true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
 		t.Fatalf("empty pattern minted offers: %+v", offers)
 	}
 }
 
 func TestTimeRungIdentityDistinctFromScopeRungs(t *testing.T) {
 	approvals := ladderGate(t)
-	offers := approvals.grantOffersForPredicate(
+	offers := grantOffersForPredicate(
 		ladderAction(),
 		ApprovalRule{Category: ApprovalCategoryHost, Pattern: "api.example.com"},
 		true,
@@ -329,7 +329,7 @@ func TestNarrowGatesMintOnlyExactActionOffers(t *testing.T) {
 
 func TestApplyGrantMaterializesTTLAtApproval(t *testing.T) {
 	approvals := ladderGate(t)
-	offers := approvals.grantOffersForPredicate(
+	offers := grantOffersForPredicate(
 		ladderAction(),
 		ApprovalRule{Category: ApprovalCategoryHost, Pattern: "api.example.com"},
 		true,
@@ -406,7 +406,7 @@ func TestDeclaredEndpointSetMintsNoHostGrant(t *testing.T) {
 	if predicate := GrantPredicateForAction(setAction); predicate.Pattern != "" {
 		t.Fatalf("a set action must yield no host pattern, got %q", predicate.Pattern)
 	}
-	if offers := approvals.grantOffersForPredicate(setAction, GrantPredicateForAction(setAction), true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
+	if offers := grantOffersForPredicate(setAction, GrantPredicateForAction(setAction), true, gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}, ""); offers != nil {
 		t.Fatalf("empty predicate minted offers: %+v", offers)
 	}
 	result := &hitl.ApprovalResult{Decision: askDecision(api.GateSecretOutbound)}
@@ -719,7 +719,7 @@ func TestTaskCeilingKeepsDayRungOnCard(t *testing.T) {
 	approvals := ladderGate(t)
 	reuse := gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeChat}
 	offers := withinReuse(
-		approvals.grantOffersForPredicate(
+		grantOffersForPredicate(
 			ladderAction(),
 			ApprovalRule{Category: ApprovalCategoryHost, Pattern: "api.example.com"},
 			true,

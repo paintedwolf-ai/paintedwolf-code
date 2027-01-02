@@ -228,7 +228,7 @@ func (f *foundFiles) special(path, named string) bool {
 
 func (f *foundFiles) place(dir string, inside bool) entriesOfPlace {
 	inside = inside || rootsContain(workspaceRoots(f.action), dir)
-	opened := f.g.openedFolder(f.opened, dir)
+	opened := openedFolder(f.opened, dir)
 	out := entriesOfPlace{locations: f.g.sources.Locations.EntriesOf(dir, opened, inside)}
 	out.refused = confine.ControlPlanePathDenied(dir, false, f.action.Scope.SessionScratchRoot, f.action.Scope.SessionOutputRoot)
 	roots := confine.SecretReadDenyRoots()
@@ -247,7 +247,7 @@ func (f *foundFiles) place(dir string, inside bool) entriesOfPlace {
 }
 
 // openedFolder is the closest folder over dir that an answer opened for reading.
-func (g *RuleApprovalGate) openedFolder(opened []pathgrant.Path, dir string) string {
+func openedFolder(opened []pathgrant.Path, dir string) string {
 	closest := ""
 	for _, place := range opened {
 		if place.Tree && place.Access.Permits(pathgrant.AccessRead) && len(place.Path) > len(closest) && confine.PathAtOrUnder(dir, place.Path) {

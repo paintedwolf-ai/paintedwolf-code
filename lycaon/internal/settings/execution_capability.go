@@ -57,10 +57,10 @@ func executionCapabilityDecision(result *hitl.ApprovalResult) bool {
 	return result.Decision.IsExecutionBoundary()
 }
 
-func (g *RuleApprovalGate) executionCapabilityOffers(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool, group string) []hitl.ApprovalGrantOffer {
+func executionCapabilityOffers(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool, group string) []hitl.ApprovalGrantOffer {
 	capability := hitl.ExecutionCapabilityForAction(action)
 	reuse := gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeChat, DayCarrier: gate.ScopeChat}
-	offers := g.grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability), Pattern: capability}, ownsCard, reuse, group)
+	offers := grantOffersForPredicate(action, ApprovalRule{Category: ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability), Pattern: capability}, ownsCard, reuse, group)
 	for i := range offers {
 		offer := &offers[i]
 
