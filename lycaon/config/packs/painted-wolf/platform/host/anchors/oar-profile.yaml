@@ -3341,6 +3341,12 @@ host_facts:
  - name: paintedwolf.snapshot_written
    type: bool
    diagnostic: true
+ - name: paintedwolf.snapshot_not_captured
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.snapshot_interrupted
+   type: bool
+   diagnostic: true
  - name: paintedwolf.env_var
    type: string
    diagnostic: true

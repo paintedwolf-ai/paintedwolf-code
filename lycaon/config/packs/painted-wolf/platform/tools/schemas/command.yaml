@@ -19,11 +19,11 @@ schema:
   type: object
   properties:
     secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
-    until_complete: {type: boolean, default: false, description: "Park on timeout until terminal result."}
+    until_complete: {type: boolean, default: false, description: "Park on timeout until a program that ends by itself finishes. Start a program that stays open without it."}
     command: {type: string, description: Bash source.}
     cwd: {type: string, description: "Empty: session folder. Use $name[/sub], @label[/sub], or abs path."}
     terminal_capture: {type: object, additionalProperties: false, description: "One-shot PTY screen for one literal executable; no chains, pipes, redirects, or folder vars. Omit for text checks.", properties: {winsize: {type: object, additionalProperties: false, description: Dimensions., required: [cols, rows], properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}, caption: {type: string, maxLength: 240, description: Label.}}}
-    snapshot_capture: {type: object, additionalProperties: false, description: "Picture drawn by a GUI program's own code: the command writes a PNG to $APP_SNAPSHOT and exits 0; {} suffices. Host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
+    snapshot_capture: {type: object, additionalProperties: false, description: "Picture drawn by a GUI program's own code: add code that reads $APP_SNAPSHOT, writes a PNG there, and exits 0; without it no picture is produced. Host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: "View or screen name passed in APP_SNAPSHOT_VIEW so the program draws that view."}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

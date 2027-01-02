@@ -1,12 +1,14 @@
 package command_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -142,6 +144,10 @@ func TestSnapshotCaptureOfAFailedCommandAttachesNothing(t *testing.T) {
 	if result.Status != 3 || f.out.Visual != nil {
 		t.Fatalf("result = %s, picture = %+v", raw, f.out.Visual)
 	}
+	details := f.out.Facts.FeedbackFor(policycode.SnapshotNotCaptured).Details
+	if details["snapshot_not_captured"] != true || details["snapshot_interrupted"] != false || details["env_var"] != "APP_SNAPSHOT" {
+		t.Fatalf("nonzero snapshot capture facts = %+v, want snapshot_not_captured=true snapshot_interrupted=false", details)
+	}
 }
 
 // A snapshot program that does not exit is told as running, with what it has
@@ -173,5 +179,94 @@ func TestCommandSnapshotCaptureOfAProgramThatRunsOn(t *testing.T) {
 				t.Fatalf("running capture %s, facts %+v", out, details)
 			}
 		})
+	}
+}
+
+// A snapshot_capture call never parks even when until_complete is true: at the
+// time limit it returns as running with its handle and what is there so far.
+// Shown across three unrelated kinds of programs that do not exit by themselves:
+// a long-running/window process, a server, and a prompt waiting for input.
+func TestSnapshotCaptureNeverParksWithUntilComplete(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{"window or long-running process", `/bin/sh -c 'printf "window open\n"; exec /bin/sleep 600'`},
+		{"server staying open", `/bin/sh -c 'printf "listening on port\n"; while true; do /bin/sleep 60; done'`},
+		{"prompt waiting for input", `/bin/sh -c 'printf "Enter token: "; /bin/sleep 600 | read _'`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSnapshotFixture(t)
+			f.Runtime.InlineWait = 150 * time.Millisecond
+			tool := &command.CommandTool{Runner: hostcmd.NewRunner(), Programs: f.Runtime, Boundary: f.Boundary, Background: f.Background}
+			out, err := f.Invoke(t, t.Context(), "command", map[string]any{
+				"command":          tc.source,
+				"snapshot_capture": map[string]any{},
+				"until_complete":   true,
+			}, tool.Run)
+			testutil.FailErr(t, "snapshot_capture with until_complete", err)
+			var running struct {
+				State  api.CommandProgramState `json:"state"`
+				Handle string                  `json:"handle"`
+			}
+			testutil.FailErr(t, "decode running result: "+out, json.Unmarshal([]byte(out), &running))
+			if running.Handle != "" {
+				_, stopErr := f.Background.Lifecycle.Stop(f.Session, running.Handle, bgprocess.TerminationStoppedByAgent)
+				testutil.FailErr(t, "stop running process", stopErr)
+			}
+			if running.State != api.CommandProgramStateRunning || running.Handle == "" {
+				t.Fatalf("got state=%q handle=%q (raw=%s), want running with handle (must not park)", running.State, running.Handle, out)
+			}
+			details := f.out.Facts.FeedbackFor(policycode.SnapshotProgramRunning).Details
+			if details["snapshot_program_running"] != true || details["env_var"] != "APP_SNAPSHOT" || f.out.Visual != nil {
+				t.Fatalf("running capture facts = %+v, visual = %+v", details, f.out.Visual)
+			}
+		})
+	}
+}
+
+func TestSnapshotCaptureInterruptedSaysMissing(t *testing.T) {
+	f := newSnapshotFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+	tool := &command.CommandTool{Runner: hostcmd.NewRunner(), Programs: f.Runtime, Boundary: f.Boundary, Background: f.Background}
+	out, err := f.Invoke(t, ctx, "command", map[string]any{
+		"command":          "/bin/sleep 600",
+		"snapshot_capture": map[string]any{},
+		"until_complete":   true,
+	}, tool.Run)
+	if err != nil {
+		// Context cancellation may surface as an error before receipt encoding.
+		return
+	}
+	var ended struct {
+		State  api.CommandProgramState `json:"state"`
+		Handle string                  `json:"handle"`
+	}
+	testutil.FailErr(t, "decode interrupted result: "+out, json.Unmarshal([]byte(out), &ended))
+	if ended.Handle != "" {
+		_, _ = f.Background.Lifecycle.Stop(f.Session, ended.Handle, bgprocess.TerminationStoppedByAgent)
+		return
+	}
+	details := f.out.Facts.FeedbackFor(policycode.SnapshotNotCaptured).Details
+	if details["snapshot_not_captured"] != true || details["snapshot_interrupted"] != true {
+		t.Fatalf("interrupted snapshot facts = %+v, want snapshot_not_captured=true snapshot_interrupted=true (raw=%s)", details, out)
+	}
+}
+
+func TestTerminalCaptureNeverParksWithUntilComplete(t *testing.T) {
+	f := newSnapshotFixture(t)
+	tool := &command.CommandTool{Runner: hostcmd.NewRunner(), Programs: f.Runtime, Boundary: f.Boundary, Background: f.Background}
+	out, err := f.Invoke(t, t.Context(), "command", map[string]any{
+		"command":          "/bin/echo ok",
+		"terminal_capture": map[string]any{"winsize": map[string]any{"cols": 80, "rows": 24}},
+		"until_complete":   true,
+	}, tool.Run)
+	testutil.FailErr(t, "terminal_capture with until_complete", err)
+	if !strings.Contains(out, `"terminal_capture"`) {
+		t.Fatalf("terminal_capture result missing capture: %s", out)
 	}
 }
