@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -78,7 +79,7 @@ func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, operations
 		}
 	}
 	for name := range utilities {
-		op, err := commandprogram.StageTool(name)
+		op, err := programtext.StageTool(name)
 		if err != nil {
 			return nil, err
 		}

@@ -45,7 +45,7 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Name:  "installed-commands-have-one-reading",
 		Claim: "A rule about a program or its subcommand holds however the installed program is called.",
 		Anchors: []invariants.Anchor{
-			invariants.Decl(commandProgramDir, "InstalledCommands"),
+			invariants.Decl(programTextDir, "InstalledCommands"),
 			invariants.Decl(commandProgramDir, "ResolveCommand"),
 			invariants.Decl(approvalRuleDir, "ApprovalRule"),
 			invariants.Decl("internal/toolcontract", "ExecutionStage"),

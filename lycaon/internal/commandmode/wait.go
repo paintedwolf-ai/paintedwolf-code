@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -28,7 +29,7 @@ func waitMode(bound commandprogram.BoundArgv) string {
 		_, given := bound.Last(option)
 		return given
 	}) || slices.ContainsFunc(bound.Operands().Values(), func(operand string) bool {
-		return !IsJobReference(operand) && strings.Trim(operand, commandprogram.UnknownValue) != ""
+		return !IsJobReference(operand) && strings.Trim(operand, programtext.UnknownValue) != ""
 	}) {
 		return WaitForCondition
 	}
@@ -63,14 +64,14 @@ func ParksOnHostCondition(ctx context.Context, program string) bool {
 func MayParkOnHostCondition(ctx context.Context, program string) bool {
 	return ParksOnHostCondition(ctx, program) || anyCommand(ctx, program, func(spec toolcontract.CommandSpecification, fields commandprogram.Fields) bool {
 		return spec.ModeSelector == toolcontract.ModeSelectorWait &&
-			slices.ContainsFunc(fields.Values(), func(word string) bool { return strings.Contains(word, commandprogram.UnknownValue) })
+			slices.ContainsFunc(fields.Values(), func(word string) bool { return strings.Contains(word, programtext.UnknownValue) })
 	})
 }
 
 // anyCommand reports whether a command of a program, or one that such a command
 // runs, holds.
 func anyCommand(ctx context.Context, program string, holds func(toolcontract.CommandSpecification, commandprogram.Fields) bool) bool {
-	commands, err := commandprogram.WrittenCommands(ctx, program)
+	commands, err := programtext.WrittenCommands(ctx, program)
 	if err != nil {
 		return false
 	}

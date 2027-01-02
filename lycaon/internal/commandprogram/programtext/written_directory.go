@@ -1,9 +1,10 @@
-package commandprogram
+package programtext
 
 import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 )
 
@@ -18,7 +19,7 @@ type writtenDirectory struct {
 }
 
 // change follows one cd.
-func (d *writtenDirectory) change(cd BoundArgv, undecided bool) {
+func (d *writtenDirectory) change(cd commandprogram.BoundArgv, undecided bool) {
 	from := *d
 	from.previous = nil
 	next := writtenDirectory{undecided: true}

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -107,7 +107,7 @@ func startedCommands(invocation hitl.ActionInvocation) []string {
 	}
 	var commands []string
 	for _, stage := range invocation.BoundStages {
-		for _, words := range commandprogram.InstalledCommands(stage.Argv).Started {
+		for _, words := range programtext.InstalledCommands(stage.Argv).Started {
 			commands = append(commands, argv.JoinCommandLine(nil, words[0], words[1:]))
 		}
 	}

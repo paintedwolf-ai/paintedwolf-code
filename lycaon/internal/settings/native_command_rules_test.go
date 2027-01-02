@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -61,7 +61,7 @@ func TestToolRulesHoldForTheInstalledProgram(t *testing.T) {
 		if toolcontract.IsExternalLaunchForm(spec.Name) {
 			continue
 		}
-		tool, err := commandprogram.StageTool(spec.Name)
+		tool, err := programtext.StageTool(spec.Name)
 		testutil.FailErr(t, "stage tool of "+spec.Name, err)
 		tool = cmp.Or(tool, spec.Name)
 		words := strings.Fields(spec.Name)

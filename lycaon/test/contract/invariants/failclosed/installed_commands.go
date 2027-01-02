@@ -11,6 +11,7 @@ import (
 const (
 	approvalRuleDir   = "internal/settings"
 	commandProgramDir = "internal/commandprogram"
+	programTextDir    = "internal/commandprogram/programtext"
 )
 
 // installedCommandsHaveOneReading requires the package that matches approval
@@ -28,8 +29,8 @@ func installedCommandsHaveOneReading(r *invariants.Run) {
 	if _, ok := argv.(*types.Var); !ok {
 		r.Fatalf("internal/toolcontract.ExecutionStage has no field Argv")
 	}
-	commands := r.TypedPackage(commandProgramDir).Types.Scope()
-	installed, statement := commands.Lookup("InstalledCommands"), commands.Lookup("ResolveCommand")
+	installed := r.TypedPackage(programTextDir).Types.Scope().Lookup("InstalledCommands")
+	statement := r.TypedPackage(commandProgramDir).Types.Scope().Lookup("ResolveCommand")
 
 	readings := 0
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
@@ -65,12 +66,12 @@ func installedCommandsHaveOneReading(r *invariants.Run) {
 					if read[word] {
 						readings++
 					} else if rules {
-						r.ReportAt(word.Pos(), id, "%s reads a stage's words itself; take the commands a rule covers from commandprogram.InstalledCommands", fn.Name.Name)
+						r.ReportAt(word.Pos(), id, "%s reads a stage's words itself; take the commands a rule covers from programtext.InstalledCommands", fn.Name.Name)
 					}
 				}
 				if len(words) > 0 {
 					for _, call := range statements {
-						r.ReportAt(call.Pos(), id, "%s reads a stage's words as the host's own command; use commandprogram.InstalledCommands", fn.Name.Name)
+						r.ReportAt(call.Pos(), id, "%s reads a stage's words as the host's own command; use programtext.InstalledCommands", fn.Name.Name)
 					}
 				}
 			}

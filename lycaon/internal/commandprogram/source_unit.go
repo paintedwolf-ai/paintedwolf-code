@@ -12,6 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// SubmittedSourceUnit names the source a program was submitted as. Commands of
+// a sourced file or an evaluated string belong to another unit.
+const SubmittedSourceUnit = "submitted"
+
 // SourceIntegrityError identifies a capture that cannot supply one complete,
 // authoritative syntax unit. It is not evidence of zero earlier parent effects.
 type SourceIntegrityError struct{ SourceID string }

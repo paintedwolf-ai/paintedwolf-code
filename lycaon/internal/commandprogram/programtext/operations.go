@@ -1,4 +1,6 @@
-package commandprogram
+// Package programtext reads what a program's text, and the words of an
+// installed program, will run, before anything runs.
+package programtext
 
 import (
 	"context"
@@ -6,13 +8,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
-
-// SubmittedSourceUnit names the source a program was submitted as. Commands of
-// a sourced file or an evaluated string belong to another unit.
-const SubmittedSourceUnit = "submitted"
 
 // ResolvedNativeOperation is one cataloged command resolved from a command
 // plan using the same parser, ResolveCommand lookup, and CatalogBinder that
@@ -105,9 +104,9 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	defer release()
 
 	// A program whose checks cannot be read is refused when it starts.
-	checks, _ := ReadChecks(commandLine, snapshot.Plan.Statements)
+	checks, _ := commandprogram.ReadChecks(commandLine, snapshot.Plan.Statements)
 	var out NativeResolutionResult
-	binder := CatalogBinder{}
+	binder := commandprogram.CatalogBinder{}
 	walkWrittenDirectories(snapshot.Plan.Statements, func(stmt commandsurface.Statement, cmd commandsurface.SimpleCommand, directory *writtenDirectory) {
 		if len(cmd.Words) == 0 {
 			return
@@ -116,7 +115,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if len(fields) == 0 {
 			return
 		}
-		spec, ok, resolveErr := ResolveCommand(fields)
+		spec, ok, resolveErr := commandprogram.ResolveCommand(fields)
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
@@ -137,7 +136,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Directory: directory.path,
 			Undecided: undecided || directory.undecided,
 			Inputs:    inputs,
-			Check:     checks.judges(cmd.Span),
+			Check:     checks.Judges(cmd.Span),
 		})
 		if spec.Name == "cd" {
 			directory.change(bound, undecided)
@@ -228,8 +227,8 @@ func launchedWords(argv []string) []string {
 // writtenFields is a command's fields as its text gives them, without the
 // words only the run can supply. undecided reports that a word was left out or
 // can still change. A command whose name is left out has no fields.
-func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecided bool) {
-	out := make(Fields, 0, len(words))
+func writtenFields(words []commandsurface.DeferredWord) (fields commandprogram.Fields, undecided bool) {
+	out := make(commandprogram.Fields, 0, len(words))
 	for i, w := range words {
 		text, static, fixed := commandsurface.WrittenWord(w)
 		if !static && i == 0 {
@@ -237,7 +236,7 @@ func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecide
 		}
 		undecided = undecided || !fixed && i > 0
 		if static {
-			out = append(out, Field{Value: text})
+			out = append(out, commandprogram.Field{Value: text})
 		}
 	}
 	return out, undecided

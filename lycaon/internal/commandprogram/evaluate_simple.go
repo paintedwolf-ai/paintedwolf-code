@@ -46,6 +46,20 @@ var catalogCommands = sync.OnceValues(func() (map[string][]catalogCommandEntry, 
 	return byWord, nil
 })
 
+// CommandFamily returns the catalog commands whose first word is word, as a name
+// or an alias.
+func CommandFamily(word string) []toolcontract.CommandSpecification {
+	commands, err := catalogCommands()
+	if err != nil {
+		return nil
+	}
+	family := make([]toolcontract.CommandSpecification, len(commands[word]))
+	for i, entry := range commands[word] {
+		family[i] = entry.spec
+	}
+	return family
+}
+
 // ResolveCommand binds argv to the longest catalog command whose words prefix it
 // ("git status" before "git"). Native names bind first, including unsupported
 // option spellings, so a native word never falls back to an installed binary.

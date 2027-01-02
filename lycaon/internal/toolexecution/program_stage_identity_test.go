@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -56,7 +56,7 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 	checked, decided, umbrellas, entryDecisions := 0, 0, 0, -1
 	checkedNames := map[string]bool{}
 	for _, spec := range catalog.Commands {
-		resolved, err := commandprogram.ResolveNativeOperations(t.Context(), spec.Name)
+		resolved, err := programtext.ResolveNativeOperations(t.Context(), spec.Name)
 		if err != nil || len(resolved.Operations) != 1 {
 			continue
 		}

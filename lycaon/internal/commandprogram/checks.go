@@ -173,9 +173,9 @@ func (c *Checks) judged(unit string, stages []commandsurface.Statement) int {
 	return 0
 }
 
-// judges reports that a piped check of the submitted source judges what stands
+// Judges reports that a piped check of the submitted source judges what stands
 // at span.
-func (c *Checks) judges(span toolcontract.SourceSpan) bool {
+func (c *Checks) Judges(span toolcontract.SourceSpan) bool {
 	return slices.ContainsFunc(c.All(), func(check *Check) bool { return check.Piped && spanHolds(check.upstream, span) })
 }
 

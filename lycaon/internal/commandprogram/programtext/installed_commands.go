@@ -1,4 +1,4 @@
-package commandprogram
+package programtext
 
 import (
 	"cmp"
@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -57,59 +58,56 @@ func installedCommands(argv []string, starters int) Installed {
 
 // CommandNames are the names of the host's own commands.
 func CommandNames() []string {
-	commands, err := catalogCommands()
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
 		return nil
 	}
-	var names []string
-	for _, family := range commands {
-		for _, entry := range family {
-			names = append(names, entry.spec.Name)
-		}
+	names := make([]string, len(catalog.Commands))
+	for i, command := range catalog.Commands {
+		names[i] = command.Name
 	}
 	return names
 }
 
 func programCommands(argv []string) []string {
-	commands, err := catalogCommands()
-	if err != nil || len(argv) == 0 {
+	if len(argv) == 0 {
 		return nil
 	}
 	argv = slices.Clone(argv)
 	argv[0] = filepath.Base(argv[0])
-	if name, subcommand, ok := strings.Cut(argv[0], "-"); ok && len(commands[argv[0]]) == 0 {
+	if name, subcommand, ok := strings.Cut(argv[0], "-"); ok && len(commandprogram.CommandFamily(argv[0])) == 0 {
 		// The program's own directory holds its subcommands as "git-commit".
-		if program := installedProgram(commands[name]); program != nil && slices.Contains(program.Subcommands, subcommand) {
+		if program := installedProgram(commandprogram.CommandFamily(name)); program != nil && slices.Contains(program.Subcommands, subcommand) {
 			argv = append([]string{name, subcommand}, argv[1:]...)
 		}
 	}
-	family := commands[argv[0]]
+	family := commandprogram.CommandFamily(argv[0])
 	if program := installedProgram(family); program != nil {
 		rest, decided := programSubcommand(program, argv[1:])
 		if !decided {
 			names := make([]string, len(family))
-			for i, entry := range family {
-				names[i] = entry.spec.Name
+			for i, command := range family {
+				names[i] = command.Name
 			}
 			return names
 		}
 		argv = append(argv[:1:1], rest...)
 	}
-	fields := make(Fields, len(argv))
+	fields := make(commandprogram.Fields, len(argv))
 	for i, word := range argv {
 		fields[i].Value = word
 	}
-	spec, ok, err := ResolveCommand(fields)
+	spec, ok, err := commandprogram.ResolveCommand(fields)
 	if err != nil || !ok || spec.ProgramSelector {
 		return nil
 	}
 	return []string{spec.Name}
 }
 
-func installedProgram(family []catalogCommandEntry) *toolcontract.InstalledProgram {
-	for _, entry := range family {
-		if entry.spec.InstalledProgram != nil {
-			return entry.spec.InstalledProgram
+func installedProgram(family []toolcontract.CommandSpecification) *toolcontract.InstalledProgram {
+	for _, command := range family {
+		if command.InstalledProgram != nil {
+			return command.InstalledProgram
 		}
 	}
 	return nil

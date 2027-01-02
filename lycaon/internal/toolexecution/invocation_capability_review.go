@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -38,7 +39,7 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 // namedFiles records the files a command's own words can name, as they are while
 // its card is still being prepared. A command with a word known only when it is
 // reached names none, and what it changes is asked then.
-func namedFiles(op commandprogram.ResolvedNativeOperation, tc tools.ToolContext) []hitl.ShownFile {
+func namedFiles(op programtext.ResolvedNativeOperation, tc tools.ToolContext) []hitl.ShownFile {
 	if op.Undecided || len(op.Argv) == 0 {
 		return nil
 	}
@@ -402,10 +403,10 @@ func collectToolPolicyReviews(
 ) error {
 	sockets, direct := authority.sockets, authority.direct
 	socketPrepared, directPrepared, executionPrepared := authority.socketPrepared, authority.directPrepared, authority.executionPrepared
-	var resolvedOps []commandprogram.ResolvedNativeOperation
+	var resolvedOps []programtext.ResolvedNativeOperation
 	line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
 	if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
-		res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
+		res, resolveErr := programtext.ResolveNativeOperations(ctx, line)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -559,7 +560,7 @@ func stopsPrograms(spec toolcontract.CommandSpecification) bool {
 
 // heldJobs are the jobs a stop names whatever else happens before it runs, or
 // nil when only the reached stage can tell what it stops.
-func (e *Approvals) heldJobs(sessionID string, op commandprogram.ResolvedNativeOperation) []commandprogram.StopTarget {
+func (e *Approvals) heldJobs(sessionID string, op programtext.ResolvedNativeOperation) []commandprogram.StopTarget {
 	if e.stoppedJobs == nil || op.Command != "kill" {
 		return nil
 	}

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -573,7 +574,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		native := bind(run, ports, run.commands[name])
 		// Bind catalog operations under the same identity as preflight so
 		// the reached stage keeps both the decision and its reviewed inputs.
-		tool, err := commandprogram.StageTool(name)
+		tool, err := programtext.StageTool(name)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/programtext"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -503,8 +503,8 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 	}
 	var identities []commandIdentity
 	for _, stage := range invocation.BoundStages {
-		for _, name := range commandprogram.InstalledCommands(stage.Argv).Names {
-			tool, err := commandprogram.StageTool(name)
+		for _, name := range programtext.InstalledCommands(stage.Argv).Names {
+			tool, err := programtext.StageTool(name)
 			if err != nil || tool == "" {
 				tool = name
 			}
@@ -525,7 +525,7 @@ func unreadStart(layers ApprovalRuleLayers, invocation hitl.ActionInvocation) *g
 		return nil
 	}
 	for _, stage := range invocation.BoundStages {
-		if start.Program = commandprogram.InstalledCommands(stage.Argv).Unread; start.Program != "" {
+		if start.Program = programtext.InstalledCommands(stage.Argv).Unread; start.Program != "" {
 			return &start
 		}
 	}
@@ -539,8 +539,8 @@ func isCommandRule(rule ApprovalRule) bool {
 		return rule.Category == ApprovalCategoryCommand
 	}
 	pattern := strings.TrimSpace(rule.Pattern)
-	return slices.ContainsFunc(commandprogram.CommandNames(), func(name string) bool {
-		tool, err := commandprogram.StageTool(name)
+	return slices.ContainsFunc(programtext.CommandNames(), func(name string) bool {
+		tool, err := programtext.StageTool(name)
 		return pattern == name || matchGlob(pattern, name) || err == nil && tool != "" && (pattern == tool || matchGlob(pattern, tool))
 	})
 }
