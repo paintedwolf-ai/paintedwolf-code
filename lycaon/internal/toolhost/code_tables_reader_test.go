@@ -2,17 +2,21 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // Reading text through lines, definitions.body, and files.content goes through
@@ -20,7 +24,7 @@ import (
 // approval questions and denials, and same read receipts.
 func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 	f, _, _, _ := recordsFixture(t, []string{"root"})
-	rootDir := f.Root
+	rootDir := f.Dir
 
 	src := "package sample\n\nfunc Hello() string {\n\treturn \"hi\"\n}\n"
 	testutil.FailErr(t, "write sample.go", os.WriteFile(filepath.Join(rootDir, "sample.go"), []byte(src), 0o600))
@@ -29,9 +33,6 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 
 	// 1. Reading lines produces citable line handles covering sample.go:1-5.
 	out, delivered := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT path, line, text FROM lines WHERE path = 'sample.go'"`)
-	if out.ExitCode != 0 {
-		t.Fatalf("lines query exit=%d stdout=%q stderr=%q", out.ExitCode, out.Stdout, out.Stderr)
-	}
 	if !strings.Contains(out.Stdout, "sample.go|3|func Hello() string {") {
 		t.Fatalf("lines stdout missing expected line: %q", out.Stdout)
 	}
@@ -49,9 +50,6 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 
 	// 2. Reading definitions.body and file_version produces citable handle and exact body.
 	outDef, deliveredDef := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT name, file_version, body FROM definitions WHERE name = 'Hello'"`)
-	if outDef.ExitCode != 0 {
-		t.Fatalf("definitions.body exit=%d stdout=%q stderr=%q", outDef.ExitCode, outDef.Stdout, outDef.Stderr)
-	}
 	if !strings.Contains(outDef.Stdout, "func Hello() string {") {
 		t.Fatalf("definitions.body stdout = %q", outDef.Stdout)
 	}
@@ -67,9 +65,6 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 
 	// 3. Reading files.content produces citable handle and full content.
 	outFile, deliveredFile := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT path, content FROM files WHERE path = 'sample.go'"`)
-	if outFile.ExitCode != 0 {
-		t.Fatalf("files.content exit=%d stdout=%q stderr=%q", outFile.ExitCode, outFile.Stdout, outFile.Stderr)
-	}
 	if !strings.Contains(outFile.Stdout, "package sample") {
 		t.Fatalf("files.content stdout = %q", outFile.Stdout)
 	}
@@ -93,50 +88,52 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 		tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
 			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: true,
 		}})
-		tc.Files.FileReadReview = func(_ context.Context, path string) error {
-			if path == secretPath {
+		tc.Files.FileReadReview = func(_ context.Context, _ []pathgrant.Path, reads tools.FileReads) error {
+			if slices.Contains(reads.Paths, secretPath) {
 				asked++
 				if !approved {
-					return &toolrejection.ToolReject{Code: policycode.ApprovalDenied, Data: map[string]any{"path": path}}
+					return &toolrejection.ToolReject{Code: policycode.ApprovalDenied, Data: map[string]any{"path": secretPath}}
 				}
 			}
 			return nil
 		}
 	}
 	// Declined -> refused with ApprovalDenied, no secret text leaked.
-	resDeclined := f.Run(t, `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
+	rawDeclined, errDeclined := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
 	if asked == 0 {
 		t.Fatal("expected FileReadReview approval question for guarded.txt")
 	}
-	if strings.Contains(resDeclined.Stdout, "top-secret-line") {
-		t.Fatalf("declined path leaked text: %q", resDeclined.Stdout)
+	if strings.Contains(rawDeclined, "top-secret-line") {
+		t.Fatalf("declined path leaked text: %q", rawDeclined)
 	}
-	if resDeclined.Reject == nil || resDeclined.Reject.Code != policycode.ApprovalDenied {
-		t.Fatalf("declined reject = %+v, want ApprovalDenied", resDeclined.Reject)
+	if reject := toolrejection.AsToolReject(errDeclined); reject == nil || reject.Code != policycode.ApprovalDenied {
+		t.Fatalf("declined err = %v (reject=%+v), want ApprovalDenied", errDeclined, reject)
 	}
 
 	// Approved -> succeeds and returns the line.
 	approved = true
-	resApproved := f.Run(t, `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
-	if resApproved.Reject != nil || resApproved.ExitCode != 0 {
-		t.Fatalf("approved query failed: reject=%+v exit=%d stderr=%q", resApproved.Reject, resApproved.ExitCode, resApproved.Stderr)
-	}
-	if !strings.Contains(resApproved.Stdout, "top-secret-line") {
-		t.Fatalf("approved stdout = %q, want top-secret-line", resApproved.Stdout)
+	outApproved, _ := runRecordsCommand(t, f, `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
+	if !strings.Contains(outApproved.Stdout, "top-secret-line") {
+		t.Fatalf("approved stdout = %q, want top-secret-line", outApproved.Stdout)
 	}
 
 	// 5. Path rule with Asks=false leaves guarded.txt out of unscoped scans and records LeftOut.
+	var lastOut *tools.ToolInvocationOut
 	f.Configure = func(tc *tools.ToolContext) {
 		baseConfigure(tc)
+		lastOut = tc.Effects.Out
 		tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{
 			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: false,
 		}})
 	}
-	resDenied := f.Run(t, `sqlite3 -readonly "$db/root.db" "SELECT path, text FROM lines"`)
-	if strings.Contains(resDenied.Stdout, "top-secret-line") {
-		t.Fatalf("closed path leaked in unscoped scan: %q", resDenied.Stdout)
+	rawDenied, errDenied := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT path, text FROM lines"`)
+	testutil.FailErr(t, "unscoped lines with closed path", errDenied)
+	var deniedOutcome command.ProgramOutcome
+	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(rawDenied), &deniedOutcome))
+	if strings.Contains(deniedOutcome.Stdout, "top-secret-line") {
+		t.Fatalf("closed path leaked in unscoped scan: %q", deniedOutcome.Stdout)
 	}
-	if resDenied.Out == nil || len(resDenied.Out.Facts.LeftOut) == 0 {
-		t.Fatalf("expected LeftOut to record guarded.txt, got %+v", resDenied.Out)
+	if lastOut == nil || len(lastOut.Facts.LeftOut) == 0 {
+		t.Fatalf("expected LeftOut to record guarded.txt, got %+v", lastOut)
 	}
 }

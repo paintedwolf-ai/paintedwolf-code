@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -52,7 +53,7 @@ func TestSavedTableCollidingWithCodeTablePreservesData(t *testing.T) {
 			var ddl string
 			err = s2.store.c.QueryRowContext(t.Context(), "SELECT sql FROM main.sqlite_schema WHERE name=?", tableName).Scan(&ddl)
 			testutil.FailErr(t, "check restored virtual table", errors.Join(err, s2.close(context.WithoutCancel(t.Context()))))
-			if ddl != "CREATE VIRTUAL TABLE "+tableName+" USING howl_graph" {
+			if ddl != "CREATE VIRTUAL TABLE "+tableName+" USING "+schema.GraphModule {
 				t.Fatalf("restored %s ddl = %q, want virtual table", tableName, ddl)
 			}
 		})
