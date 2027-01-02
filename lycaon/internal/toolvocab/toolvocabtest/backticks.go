@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 // BacktickKind classifies an inline backtick span in model-facing host prose.
@@ -217,6 +218,23 @@ func (v *BacktickVocab) populateToolsAndCommands(schemas *toolschema.Config) err
 			indexSchemaVocabulary(meta.ArgsSchema, v.schemaItems)
 		}
 	}
+	if entries, err := fs.ReadDir(config.Source(), "packs/painted-wolf/platform/tools/operation-schemas"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+				continue
+			}
+			raw, rErr := fs.ReadFile(config.Source(), "packs/painted-wolf/platform/tools/operation-schemas/"+entry.Name())
+			if rErr != nil {
+				continue
+			}
+			var doc struct {
+				Schema map[string]any `yaml:"schema"`
+			}
+			if yaml.Unmarshal(raw, &doc) == nil && doc.Schema != nil {
+				indexSchemaVocabulary(doc.Schema, v.schemaItems)
+			}
+		}
+	}
 	for kind := range evidence.ActiveBinding().KindShapeMap() {
 		v.evidenceKinds[kind] = true
 	}
@@ -343,6 +361,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		runstate.ReviewBlockedReason, string(api.WorkerSummaryStatusNeedsDecision),
 		string(api.BackgroundProcessTerminationReasonStoppedByUser),
 		"visual_artifact_ids", "superseded_by", "obligations", "scan", "scan_ids", "per_scan",
+		"omitted_groups", "more_facts",
 		"initialization_required", "off_menu", "review_work_id", "source_evidence",
 		"gates_satisfied", "fixed_versions", "multi_choice", "accepted_residual",
 		"evidence_passed:", "evidence_passed:*", "hitl_consulted:", "hitl_consulted:*", "resolved_by:user",
@@ -509,7 +528,7 @@ func (v *BacktickVocab) classifyCommand(s string) (BacktickKind, string, bool) {
 }
 
 func (v *BacktickVocab) classifySchema(s string) (BacktickKind, string, bool) {
-	norm := strings.TrimSuffix(normalizeSchemaPath(s), ":")
+	norm := strings.TrimSuffix(strings.TrimSuffix(normalizeSchemaPath(s), ":"), "[]")
 	if v.schemaItems[norm] {
 		return BacktickSchemaToken, "schema path or enum", true
 	}
@@ -648,7 +667,7 @@ func (v *BacktickVocab) matchesDeclaredCode(code string) bool {
 }
 
 func isExplicitSyntaxLiteral(s string) bool {
-	if s == `os.environ["NAME"]` {
+	if s == `os.environ["NAME"]` || s == "127.0.0.1:PORT" {
 		return true
 	}
 	if strings.HasPrefix(s, "{{paintedwolf-secret:") && strings.HasSuffix(s, "}}") {

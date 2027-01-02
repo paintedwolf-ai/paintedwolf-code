@@ -58,8 +58,8 @@ func runCoordinatorPromptAndProcedureMatrix(
 			checkPythonFloor("coordinator:"+st.ID, auth, sum)
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["command"] {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["command"]))
+			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Facts()["command_runs_programs"] == true {
+				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q command_runs_programs=%v", st.TurnProfile.SurfaceID, auth.Reader.Facts()["command_runs_programs"]))
 			} else {
 				sum.FolderlessParkVerified = true
 			}
