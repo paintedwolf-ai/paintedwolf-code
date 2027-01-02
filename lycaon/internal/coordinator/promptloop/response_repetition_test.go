@@ -265,7 +265,9 @@ func TestOnlyAChangeBetweenIdenticalRefusalsRenewsThem(t *testing.T) {
 				refused++
 				return "", refusal
 			}))
-			testutil.FailErr(t, "register the reading tool", reg.Register("terminal_read", func(_ context.Context, _ map[string]any, toolCtx tools.ToolContext) (string, error) { return tc.run(toolCtx) }))
+			testutil.FailErr(t, "register the reading tool", reg.Register("terminal_read", func(_ context.Context, _ map[string]any, toolCtx tools.ToolContext) (string, error) {
+				return tc.run(toolCtx)
+			}))
 			const rounds = loopguard.DoomLoopMaxSameCodeRejects + 1
 			var turns [][]api.ToolCall
 			for i := range rounds {

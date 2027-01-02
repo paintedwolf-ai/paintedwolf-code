@@ -15,19 +15,19 @@ import (
 // Static counts never predict future loop or function invocations.
 // Nonzero lists each failure once, at the command that failed.
 type ProgramProjection struct {
-	ParentToolCallID    string
-	ParentTool          string
-	ParentSessionID     string
-	RootSourceUnitID    string
-	Program             api.CommandProgramReceipt
-	Effects             []ExecutionProjection
-	Unknown             []ExecutionProjection
-	Stopped             *ExecutionProjection
-	Nonzero             []ExecutionProjection
-	NonzeroExecutions   int
-	OmittedNonzero      int
-	CompletedEffects    int
-	UncertainEffects    int
+	ParentToolCallID  string
+	ParentTool        string
+	ParentSessionID   string
+	RootSourceUnitID  string
+	Program           api.CommandProgramReceipt
+	Effects           []ExecutionProjection
+	Unknown           []ExecutionProjection
+	Stopped           *ExecutionProjection
+	Nonzero           []ExecutionProjection
+	NonzeroExecutions int
+	OmittedNonzero    int
+	CompletedEffects  int
+	UncertainEffects  int
 	// Unsettled executions have not recorded their effect yet.
 	Unsettled           int
 	ExecutedChildren    int

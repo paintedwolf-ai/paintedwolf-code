@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -19,6 +20,10 @@ import (
 // once anything that it may depend on is different.
 func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 	a := newWatchAppWithRoots(t, "one", "two")
+	store, ok := a.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("app.DB = %T, want *db.Store", a.DB)
+	}
 	guard := a.Sessions.Manager.Coordinator.Nudging.DoomLoop
 	responses := 0
 	response := func() string { responses++; return fmt.Sprintf("response-%d", responses) }
@@ -70,7 +75,7 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 		{name: "command with a changing child", between: command("find . -name '*.go' -exec cp {} $scratch/copy.go ';'"), passes: true},
 		{name: "person's message", between: func() {
 			testutil.FailErr(t, "message", sessionstore.NewSQL(a.DB).Transcript.AppendMessages(t.Context(), a.session.ID, api.Message{
-				ID: "said", SessionID: a.session.ID, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go on", CreatedAt: time.Now().UTC(),
+				ID: "said", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go on", CreatedAt: time.Now().UTC(),
 			}))
 		}, passes: true},
 		{name: "person's approval", between: answer("approved"), passes: true},
@@ -84,7 +89,7 @@ func TestARefusedCallGoesThroughAgainOnceSomethingChanged(t *testing.T) {
 				return ended > 0
 			})
 		}, passes: true},
-		{name: "worker's result", between: func() { owedtest.Finish(t, a.DB, a.session.ID, "reader", "job-1") }, passes: true},
+		{name: "worker's result", between: func() { owedtest.Finish(t, store, a.session.ID, "reader", "job-1") }, passes: true},
 		{name: "file changed outside", between: func() {
 			testutil.FailErr(t, "change", os.WriteFile(filepath.Join(a.dir, "a.go"), []byte("package theirs\n"), 0o644))
 		}, passes: true},
