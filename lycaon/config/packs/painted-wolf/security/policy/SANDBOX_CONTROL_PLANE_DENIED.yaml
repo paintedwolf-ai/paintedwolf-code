@@ -11,7 +11,7 @@ x-paintedwolf-emit: guard:sandbox_control_plane
 x-paintedwolf-families: [isolation]
 message: this operation cannot reach the protected path
 what: 'This operation would reach the app''s own state through {{ paintedwolf.path }}.'
-cause: '{% if paintedwolf.exact_read_asks and paintedwolf.can_command %}This operation has no approval for that file.{% else %}No approval or capability request opens this path for this operation.{% endif %}'
+cause: This operation has no approval that opens the app's own files.
 why: The app uses those files to decide what tools may do.
 fix: '{% if paintedwolf.exact_read_asks and paintedwolf.can_command %}If the task needs its content, run `cat` with exactly this path as the whole command; that asks a person.{% else %}Leave this path out and go on with the rest of the task.{% endif %}'
 instead: If the task cannot go on without it, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} which path it needs and why.
