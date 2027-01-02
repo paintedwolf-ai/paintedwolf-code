@@ -210,7 +210,7 @@ func packsNoLiteralDB(r *invariants.Run) {
 	for _, ext := range []string{".md", ".yaml", ".json"} {
 		for _, f := range r.Tree("lycaon/config/packs", ext) {
 			checked++
-			text := string(f.Bytes())
+			text := f.Text()
 			lines := strings.Split(text, "\n")
 			inScenarios := false
 			inJSONExample := false
@@ -241,8 +241,8 @@ func packsNoLiteralDB(r *invariants.Run) {
 					}
 				}
 				if loc := literalDBRef.FindStringIndex(line); loc != nil {
-					rel := strings.TrimPrefix(f.Path, "lycaon/")
-					r.ReportInput(snib.InputSite{File: f.Path, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
+					rel := "config/packs/" + f.Rel
+					r.ReportInput(snib.InputSite{File: "lycaon/" + rel, Line: i + 1, Key: rel}, invariants.ID{Call: "check", Finding: "violation", Key: rel},
 						"%s hardcodes literal $db; take database addresses from host facts", rel)
 				}
 			}
