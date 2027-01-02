@@ -38,6 +38,8 @@ type ProgramSupervisor struct {
 	Interrupter ProgramInterrupter
 	// Background is the session process registry that holds & jobs.
 	Background *bgprocess.Registry
+	// EndedJob reads what the host reported of a job's end.
+	EndedJob func(ctx context.Context, sessionID, handle string) (EndedJobReport, error)
 
 	mu       sync.Mutex
 	programs map[string]*supervisedProgram

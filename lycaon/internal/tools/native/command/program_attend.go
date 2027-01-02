@@ -139,6 +139,11 @@ func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
 	}
 	e.shownOnce.Do(func() {
 		shown := owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		for _, job := range e.settlement.outcome.EndedJobs {
+			if end := owedresults.KindProcess.End(job.Handle); !slices.Contains(shown, end) {
+				shown = append(shown, end)
+			}
+		}
 		e.shown = append(shown, tools.FireEnds(e.fires)...)
 	})
 	return e.shown
@@ -702,8 +707,15 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
 	}
 	if out := run.tc.Effects.Out; out != nil {
-		out.WithLock(func(out *tools.ToolInvocationOut) { facts.signaled = slices.Clone(out.Command.Signaled) })
+		var ended []string
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			facts.signaled, facts.notStarted = slices.Clone(out.Command.Signaled), slices.Clone(out.Command.NotStarted)
+			ended = slices.Clone(out.Command.EndedJobs)
+		})
 		screenSignaled(context.WithoutCancel(ctx), r.Projector, run, facts.signaled)
+		screenUnstarted(context.WithoutCancel(ctx), r.Projector, run, facts.notStarted)
+		facts.endedJobs = fitEndedJobs(endedJobs(context.WithoutCancel(ctx), r.Supervisor, run, ended), CommandOutputBudget(run.tc.Host.ModelContextWindow)/2)
+		facts.omittedEnded = len(ended) - len(facts.endedJobs)
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}

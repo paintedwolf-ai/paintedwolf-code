@@ -3,6 +3,7 @@ package transcript
 import (
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,6 +58,9 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 		}
 		fence := sourceFence(text)
 		appendText(source, label+"\n"+fence+"\n", text+"\n"+fence)
+	}
+	for _, job := range state.EndedJobs {
+		appendStream("command_ended_job", "Ended job "+job.Handle+":", ansi.Strip(job.Report))
 	}
 	stdout, stderr := state.Streams()
 	appendStream("command_stderr", "Command stderr:", stderr)
