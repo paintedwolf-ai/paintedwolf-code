@@ -185,6 +185,9 @@ func (c Config) ValidateCommandActivity(known func(string) bool) error {
 		}
 	}
 	for command, entries := range c.CommandActivity.Retired.Commands {
+		if _, declared := c.CommandActivity.Retired.Operations[command]; declared {
+			return fmt.Errorf("command_activity.retired: %q is declared as a command and as an operation", command)
+		}
 		if err := validateActivityEntries("retired.commands["+command+"]", entries); err != nil {
 			return err
 		}

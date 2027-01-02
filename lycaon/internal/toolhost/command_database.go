@@ -154,6 +154,9 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	}
 	_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
 	if err != nil {
+		if errors.Is(err, shell.ErrUnknownName) {
+			return "query", true
+		}
 		return "", false
 	}
 	tc := root.ToolContext()
@@ -218,6 +221,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
 			if kind == shell.UnknownName {
 				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
+				if opts.ReadOnly && !projectpaths.DatabaseAddress(paths, opts.Operand) {
+					stop.Data["database_file_not_found"] = true
+					stop.Data["path"] = opts.Operand
+				}
 			}
 			return command.NativePrepared{}, stop
 		}
@@ -327,7 +334,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
+					if fault, ok := shell.SQLFault(err); ok && fault.HeldBy == recordrelations.RootDatabase {
+						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+					} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
 						if targetEntry, known := recoveryEntryForError(frame, &entry, err); known {
 							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
 						}

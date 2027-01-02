@@ -1,6 +1,8 @@
 package reviewdetails
 
 import (
+	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -153,5 +155,48 @@ func TestDetailsNilAndZeroReceivers(t *testing.T) {
 	}
 	if got := emptyD.CloneValues(); got != nil {
 		t.Fatalf("Mint(nil).CloneValues = %#v, want nil", got)
+	}
+}
+
+func TestDetailsJSONRoundTripAndFailClosed(t *testing.T) {
+	input := map[string]any{
+		"paintedwolf.review_reason":           "claim c1 status hardening is not declared",
+		"paintedwolf.review_expected_call":    "{claims: [{id, statement, status?: claimed}], verdict: CLAIMED}",
+		"paintedwolf.review_attempt":          2,
+		"paintedwolf.review_iteration_cap":    3,
+		"paintedwolf.review_unknown_groups":   []string{"group:x"},
+		"paintedwolf.review_empty_set_asides": []string{},
+	}
+	orig, err := Mint(reviewmint.IssuePermit(), input)
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	raw, err := json.Marshal(orig)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var restored Details
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if !restored.Authenticated() || restored.SourceSymbol() != ProducerSymbol {
+		t.Fatalf("restored auth=%v sym=%q", restored.Authenticated(), restored.SourceSymbol())
+	}
+	if !reflect.DeepEqual(restored.CloneValues(), orig.CloneValues()) {
+		t.Fatalf("restored = %#v, want %#v", restored.CloneValues(), orig.CloneValues())
+	}
+
+	if _, err := json.Marshal(&Details{}); err == nil {
+		t.Fatal("unauthenticated Details marshaled without error")
+	}
+	for _, bad := range []string{
+		`{"paintedwolf.not_declared":"x"}`,
+		`{"paintedwolf.review_attempt":"two"}`,
+		`{"paintedwolf.review_unknown_groups":[1]}`,
+	} {
+		var d Details
+		if err := json.Unmarshal([]byte(bad), &d); err == nil {
+			t.Errorf("Unmarshal(%s) succeeded, want error", bad)
+		}
 	}
 }

@@ -1,10 +1,10 @@
 # Code history routing reference
 
-{% if can_git_read %}Native Git commands in `command` provide committed history.{% if can_read.source_changes %} The folder's database under Workspace folders holds every recorded change, also uncommitted ones.{% endif %}{% else %}This folder does not inspect the main tree's Git history directly{% if not has_git %}{% if can_any_git_read %} (pass `cwd="@<label>"` in `command` for the attached Git folder){% elif has_any_git_root %} (primary folder has no `.git`; an attached folder does){% else %} (no `.git` metadata){% endif %}{% endif %}, so Git rows below do not apply to the default folder. {% if can_read.source_changes %}The folder's database under Workspace folders holds the recorded changes of the files here. {% endif %}{% if can_request_git_read %}Call `request_tools(need="command")` first to inspect committed Git history.{% elif not can_read.source_changes %}Report the historical question as open: only main-tree Git answers it.{% endif %}{% endif %}
+{% if can_git_read %}Native Git commands in `command` provide committed history.{% if can_read.source_changes %} {{ folder_databases }} holds every recorded change, also uncommitted ones.{% endif %}{% else %}This folder does not inspect the main tree's Git history directly{% if not has_git %}{% if can_any_git_read %} (pass `cwd="@<label>"` in `command` for the attached Git folder){% elif has_any_git_root %} (primary folder has no `.git`; an attached folder does){% else %} (no `.git` metadata){% endif %}{% endif %}, so Git rows below do not apply to the default folder. {% if can_read.source_changes %}{{ folder_databases }} holds the recorded changes of the files here. {% endif %}{% if can_request_git_read %}Call `request_tools(need="command")` first to inspect committed Git history.{% elif not can_read.source_changes %}Report the historical question as open: only main-tree Git answers it.{% endif %}{% endif %}
 
 ## Choose the evidence
 {% if can_read.source_changes %}
-Run the `SELECT` statements with `sqlite3 -readonly` on the folder's database. A path in them is the path inside that folder.
+Run the `SELECT` statements with `sqlite3 -readonly` on {{ folder_databases }}. A path in them is the path inside that folder.
 {% endif %}
 | Question | Evidence |
 |---|---|
@@ -17,7 +17,7 @@ Run the `SELECT` statements with `sqlite3 -readonly` on the folder's database. A
 | Which release contains a commit? | `command`: `git describe --tags --always REV`; `git log` between the named tags |
 | Where did a branch point before a reset or rebase? | `command`: `git reflog -n 20 [REF]`; `git show` the earlier entry before restoring anything |
 | Which files or objects exist at a revision? | `command`: `git ls-tree -r --name-only REV`, `git cat-file -t`/`-p REV:PATH`; Read the current file before comparing |
-| Which code changes often, and what calls it? | The folder's database with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
+| Which code changes often, and what calls it? | {% if folder_databases %}{{ folder_databases }}{% else %}`"$db/<folder>.db"`{% endif %} with `sqlite3` in `command`: [churn and structure](references/churn-and-structure.md) |
 {% endif %}{% if can_read.source_changes %}| What changed in this session, whoever changed it? | `SELECT path, last_actor, change_count, unrecorded FROM source_files` |
 | What has this file changed since the session began? | `SELECT op, text FROM source_diff('<path>', 'baseline', 'head')` |
 | Who changed this file, and when? | `SELECT seq, timestamp, actor, detail, effect_kind, version_id FROM source_changes WHERE path = '<path>' ORDER BY seq DESC` |

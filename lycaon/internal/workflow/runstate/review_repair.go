@@ -65,7 +65,7 @@ type ReviewRepair struct {
 // OpenVerdict is the id of the row in which the last refused verdict waits for
 // its repair, or empty.
 func (r *ReviewRepair) OpenVerdict() string {
-	if r == nil || r.State != ReviewRepairRepairing || r.Candidate == nil {
+	if r == nil || !r.State.Open() || r.Candidate == nil {
 		return ""
 	}
 	return r.ID

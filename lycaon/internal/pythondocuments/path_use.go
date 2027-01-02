@@ -15,6 +15,8 @@ const (
 	PathReplace
 	// PathWrite makes a change that was reviewed.
 	PathWrite
+	// PathRemove takes an entry away in a change that was reviewed.
+	PathRemove
 )
 
 type pathUseKey struct{}

@@ -95,8 +95,12 @@ func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification
 	if bound, err := d.binder.Bind(spec, fields); err == nil && bound.Help {
 		return false
 	}
-	_, device := projectpaths.DeviceDatabaseOperand(d.paths, fields.Values()[1:])
-	return device
+	args := fields.Values()[1:]
+	_, device := projectpaths.DeviceDatabaseOperand(d.paths, args)
+	if !device || projectpaths.MissingReadOnlyDatabaseFile(d.paths, args) {
+		return false
+	}
+	return true
 }
 
 func missingDatabaseNamespace(fields commandprogram.Fields) bool {

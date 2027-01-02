@@ -110,6 +110,11 @@ def choose_watch_model(app: Any) -> None:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CatalogHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    def _stop_server() -> None:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+
     try:
         endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1"
         app.request("/v1/providers", recording_provider(
@@ -117,10 +122,21 @@ def choose_watch_model(app: Any) -> None:
         ))
         policy = app.request("/v1/settings/model-policy")
         app.request("/v1/settings/model-policy", select_model(policy, provider, model), method="PATCH")
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2.0)
+    except BaseException:
+        _stop_server()
+        raise
+
+    # Keep the catalog endpoint serving across sidecar restarts until app closes.
+    orig_close = getattr(app, "close", None)
+    if callable(orig_close):
+        def _close_with_catalog(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return orig_close(*args, **kwargs)
+            finally:
+                _stop_server()
+        app.close = _close_with_catalog
+    else:
+        _stop_server()
 
 
 def _git_head(root: pathlib.Path = REPO_ROOT) -> str:

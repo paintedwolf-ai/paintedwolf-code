@@ -95,24 +95,29 @@ func readDirEntryNamesFromRoot(root *os.Root, requirement metadataRequirement) (
 	return names, false, nil
 }
 
-func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
-	return walkRootTreeMode(root, relDir, false, false, fn)
+// treeVisit gets each entry with its path and its opened folder. Reading an entry there takes its name
+// only, where a path would open and check every folder on the way again for each of many small files.
+type treeVisit func(folder *os.Root, rel string, d fs.DirEntry) error
+
+func walkRootTree(root *os.Root, relDir string, fn treeVisit) error {
+	return walkFolder(root, relDir, relDir, false, false, fn)
 }
 
-func (requirement metadataRequirement) walk(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
-	return walkRootTreeMode(root, relDir, requirement == allowIncomplete, false, fn)
+func (requirement metadataRequirement) walk(root *os.Root, relDir string, fn treeVisit) error {
+	return walkFolder(root, relDir, relDir, requirement == allowIncomplete, false, fn)
 }
 
-func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bool, fn func(rel string, d fs.DirEntry) error) error {
-	dir, err := openFolderIn(root, relDir)
+// walkFolder walks the folder that parent has under name, which is relDir for the visits.
+func walkFolder(parent *os.Root, name, relDir string, skipGoneSubdirs, isSubdir bool, fn treeVisit) error {
+	dir, err := openFolderIn(parent, name)
 	if err != nil {
 		if skipGoneSubdirs && isSubdir && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return metadataReadError(relDir, err)
 	}
+	defer func() { _ = dir.Close() }()
 	entries, readErr := fs.ReadDir(dir.FS(), ".")
-	_ = dir.Close()
 	if readErr != nil {
 		if skipGoneSubdirs && isSubdir && errors.Is(readErr, fs.ErrNotExist) {
 			return nil
@@ -124,7 +129,7 @@ func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bo
 		if d.Type()&fs.ModeSymlink != 0 {
 			return &fs.PathError{Op: "walk", Path: childRel, Err: ErrUnauthorizedGitTarget}
 		}
-		if err := fn(childRel, d); err != nil {
+		if err := fn(dir, childRel, d); err != nil {
 			if errors.Is(err, fs.SkipAll) {
 				return fs.SkipAll
 			}
@@ -134,7 +139,7 @@ func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bo
 			return err
 		}
 		if d.IsDir() {
-			if err := walkRootTreeMode(root, childRel, skipGoneSubdirs, true, fn); err != nil {
+			if err := walkFolder(dir, d.Name(), childRel, skipGoneSubdirs, true, fn); err != nil {
 				if errors.Is(err, fs.SkipAll) {
 					return fs.SkipAll
 				}
@@ -229,7 +234,7 @@ func snapshotMetadataDigests(ctx context.Context, layout sourceRepoLayout, requi
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			walkErr := requirement.walk(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+			walkErr := requirement.walk(commonRoot, "refs", func(folder *os.Root, rel string, d fs.DirEntry) error {
 				if d.IsDir() {
 					return nil
 				}
@@ -242,7 +247,7 @@ func snapshotMetadataDigests(ctx context.Context, layout sourceRepoLayout, requi
 					mu.Unlock()
 					return fs.SkipAll
 				}
-				raw, _, hErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
+				raw, _, hErr := readBoundedRegularFromRoot(folder, d.Name(), gitrepo.MaxRefBytes)
 				if hErr != nil {
 					if os.IsNotExist(hErr) {
 						mu.Lock()
@@ -370,22 +375,48 @@ func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root,
 			return err
 		}
 	}
-	return requirement.walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
+	to := stageFolder{stage: dstRoot}
+	defer to.close()
+	return requirement.walk(srcRoot, relDir, func(folder *os.Root, rel string, d fs.DirEntry) error {
 		if d.IsDir() {
 			return dstRoot.MkdirAll(rel, 0o755)
 		}
 		if strings.HasSuffix(d.Name(), ".lock") {
 			return nil
 		}
-		if requirement == allowIncomplete {
-			return copyOptionalStageFileFromRoot(srcRoot, dstRoot, rel, maxGitMetadataBytes)
+		raw, _, err := readBoundedRegularFromRoot(folder, d.Name(), maxGitMetadataBytes)
+		if err != nil {
+			if requirement == allowIncomplete && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return metadataReadError(rel, err)
 		}
-		raw, _, readErr := readBoundedRegularFromRoot(srcRoot, rel, maxGitMetadataBytes)
-		if readErr != nil {
-			return readErr
-		}
-		return dstRoot.WriteFile(rel, raw, 0o644)
+		return to.write(rel, raw)
 	})
+}
+
+// stageFolder writes files that come folder by folder, and keeps the last folder open.
+type stageFolder struct {
+	stage, open *os.Root
+	dir         string
+}
+
+func (f *stageFolder) write(rel string, raw []byte) error {
+	if dir := filepath.Dir(rel); f.open == nil || dir != f.dir {
+		open, err := f.stage.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		f.close()
+		f.open, f.dir = open, dir
+	}
+	return f.open.WriteFile(filepath.Base(rel), raw, 0o644)
+}
+
+func (f *stageFolder) close() {
+	if f.open != nil {
+		_ = f.open.Close()
+	}
 }
 
 func setupPrivateLinkedWorktreeMetadata(privateGitDir, worktreeDir, wtName string) error {

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -48,7 +49,7 @@ func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projec
 	}
 	prefixHash := sha256.New()
 	prefix := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), prefixHash)
-	result, err := applyAgentStream(ctx, tc, agentStreamRequest{ReviewContent: review, Target: resolvedMutationTarget(resolved), Source: io.MultiReader(prefix, io.LimitReader(suffix, suffixBytes+1)), BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
+	result, err := applyAgentStream(ctx, tc, sourceview.Edited(resolved.Abs), agentStreamRequest{ReviewContent: review, Target: resolvedMutationTarget(resolved), Source: io.MultiReader(prefix, io.LimitReader(suffix, suffixBytes+1)), BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 		if staged.Bytes != info.Size()+suffixBytes {
 			return errors.New("exact append stream length changed")
 		}

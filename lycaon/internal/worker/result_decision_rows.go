@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/resultdecisions"
@@ -412,6 +414,32 @@ func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolConte
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
 	}
+	if readPaths := tc.Effects.Out.ReadsAfterPendingLanding(); len(readPaths) > 0 && len(out.LandedPaths) > 0 {
+		rootAbs := tc.ActiveRootPath()
+		if rootAbs == "" && len(tc.Source.Roots) > 0 {
+			rootAbs = tc.Source.Roots[0].Path
+		}
+		var overlapped []string
+		for _, landed := range out.LandedPaths {
+			cleanLanded := relativeLandedPath(rootAbs, landed)
+			if cleanLanded == "" {
+				continue
+			}
+			for _, read := range readPaths {
+				if read == "." || projectroot.PathsOverlap(read, cleanLanded) {
+					if !slices.Contains(overlapped, cleanLanded) {
+						overlapped = append(overlapped, cleanLanded)
+					}
+					break
+				}
+			}
+		}
+		if len(overlapped) > 0 {
+			tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+				o.Facts = o.Facts.WithReadBeforeLanding(overlapped...)
+			})
+		}
+	}
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() {
 		reach = toolreach.Offered(nil)
@@ -432,6 +460,36 @@ func noteDecision(tc tools.ToolContext, notes ...string) {
 			tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts.HostNote += "\n\n" + note })
 		}
 	}
+}
+
+func relativeLandedPath(rootAbs, landed string) string {
+	p := strings.TrimSpace(landed)
+	if p == "" {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		return filepath.ToSlash(p)
+	}
+	if rootAbs == "" {
+		return filepath.ToSlash(p)
+	}
+	cleanRoot := filepath.Clean(rootAbs)
+	rel, err := filepath.Rel(cleanRoot, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+			if evalTarget, err2 := filepath.EvalSymlinks(p); err2 == nil {
+				if r2, err3 := filepath.Rel(evalRoot, evalTarget); err3 == nil && filepath.IsLocal(r2) {
+					rel = r2
+					err = nil
+				}
+			}
+		}
+	}
+	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(p)
 }
 
 func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Settlement, error) {

@@ -108,7 +108,7 @@ func TestApplyAgentFileRejectsPathCreatedAfterResolution(t *testing.T) {
 
 func applyTestFile(t *testing.T, target string, after, before []byte, baseSHA256 string) error {
 	t.Helper()
-	return applyAgentFile(t.Context(), tools.ToolContext{}, testMutationTarget(target), after, before, baseSHA256)
+	return applyAgentFile(t.Context(), tools.ToolContext{}, nothingUnread(target), testMutationTarget(target), after, before, baseSHA256)
 }
 
 func testMutationTarget(path string) mutationTarget {

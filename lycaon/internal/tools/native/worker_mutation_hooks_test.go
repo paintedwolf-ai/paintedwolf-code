@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -175,7 +176,7 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 	}
 	path := filepath.Join(branch, "item")
 	refused := errors.New("refused before publication")
-	err := applyAgentFileAdmitted(t.Context(), tc, testMutationTarget(path), []byte("blocked"), nil, "", func() error {
+	err := applyAgentFileAdmitted(t.Context(), tc, nothingUnread(path), testMutationTarget(path), []byte("blocked"), nil, "", func() error {
 		return refused
 	})
 	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked || len(spy.kept) != 0 {
@@ -240,13 +241,13 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), nil)
 	testutil.FailErr(t, "existing parent", err)
 	check("a/c")
-	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, target("a/file"), []byte("data"), nil, ""))
+	testutil.FailErr(t, "text", applyAgentFile(t.Context(), tc, nothingUnread(target("a/file").Abs), target("a/file"), []byte("data"), nil, ""))
 	check("a/file")
-	_, err = applyAgentStream(t.Context(), tc, agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data"), KnownAbsent: true})
+	_, err = applyAgentStream(t.Context(), tc, sourceview.NewEntry(target("nested/file").Abs), agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data")})
 	testutil.FailErr(t, "stream", err)
 	check("nested/file")
 	refusal := errors.New("refused")
-	err = applyAgentFileAdmitted(t.Context(), tc, target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
+	err = applyAgentFileAdmitted(t.Context(), tc, nothingUnread(target("other/sub/no").Abs), target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
 	if !errors.Is(err, refusal) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
@@ -406,8 +407,8 @@ func TestPublishAgentStreamsRecordsCheckoutUsed(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt"} {
 		abs := filepath.Join(root, name)
 		wantPaths = append(wantPaths, abs)
-		stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{
-			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name), KnownAbsent: true,
+		stage, _, err := stageAgentStream(t.Context(), tc, sourceview.NewEntry(abs), agentStreamRequest{
+			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name),
 		})
 		testutil.FailErr(t, "stage "+name, err)
 		t.Cleanup(stage.Close)

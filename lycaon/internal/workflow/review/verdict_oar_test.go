@@ -2,6 +2,7 @@ package review
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,13 +10,16 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,4 +137,113 @@ func carriesRuleCopy(copy map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// Product-path invariant: every verdict refusal routed through RequestRefusedError
+// and projectpaths.DatabaseStop — both directly and after JSON persistence/reload —
+// retains its review details and never renders an empty reason or empty schema slot.
+func TestRowRefusalsThroughDatabaseStopAndStorageNeverRenderEmptyReasons(t *testing.T) {
+	_, _, plane := verdictPolicies(t)
+	cases := []struct {
+		code     policycode.Code
+		details  map[string]any
+		wantText []string
+	}{
+		{
+			code: policycode.SubmitVerdictInvalid,
+			details: map[string]any{
+				"reason":        "claim c1 status hardening is not declared for this phase (want one of claimed)",
+				"expected_call": "{claims: [{id, statement, status?: claimed}], verdict: CLAIMED}",
+			},
+			wantText: []string{
+				"claim c1 status hardening is not declared for this phase (want one of claimed)",
+				"{claims: [{id, statement, status?: claimed}], verdict: CLAIMED}",
+			},
+		},
+		{
+			code: policycode.SubmitVerdictIterationCap,
+			details: map[string]any{
+				"attempt": 4, "iteration_cap": 4, "terminal_value": "CLAIMED",
+			},
+			wantText: []string{"4", "CLAIMED"},
+		},
+		{
+			code: policycode.SubmitVerdictReviewerMissing,
+			details: map[string]any{
+				"missing_reviewers": []string{"reviewer-1"},
+			},
+			wantText: []string{"reviewer-1"},
+		},
+		{
+			code: policycode.SubmitVerdictReviewerUncited,
+			details: map[string]any{
+				"uncited_reviewers": []string{"reviewer-2"},
+			},
+			wantText: []string{"reviewer-2"},
+		},
+		{
+			code: policycode.SubmitVerdictCitationUngrounded,
+			details: map[string]any{
+				"ungrounded_sample": []string{"missing#3"},
+				"observed_handles":  []string{"observed#4"},
+			},
+			wantText: []string{"missing#3"},
+		},
+		{
+			code: policycode.SubmitVerdictScanGroupUnknown,
+			details: map[string]any{
+				"unknown_groups": []string{"group:unknown-1"},
+			},
+			wantText: []string{"group:unknown-1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			original := refuseVerdict(&api.WorkflowRun{CurrentPhase: "claims"}, tc.code, tc.details)
+			reject := toolrejection.AsToolReject(original)
+			if reject == nil {
+				t.Fatalf("refuseVerdict returned non-ToolReject: %v", original)
+			}
+			rowErr := &recordrelations.RequestRefusedError{
+				Relation: recordrelations.Verdicts, Position: 1,
+				Code: reject.Code, Data: reject.Data, Review: reject.ReviewDetails,
+			}
+			raw, err := json.Marshal(rowErr)
+			testutil.FailErr(t, "marshal stored refusal", err)
+			var restored recordrelations.RequestRefusedError
+			testutil.FailErr(t, "unmarshal stored refusal", json.Unmarshal(raw, &restored))
+
+			for _, route := range []struct {
+				name string
+				err  *recordrelations.RequestRefusedError
+			}{
+				{"direct", rowErr},
+				{"restored_after_restart", &restored},
+			} {
+				t.Run(route.name, func(t *testing.T) {
+					stop := projectpaths.DatabaseStop(shell.Kind(route.err), route.err, shell.Result{Status: 1})
+					ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
+					failure := plane.RejectObservation(ctx, "command", "coordinator", nil, stop)
+					refusal, ok := guidance.RefusalFromError(failure)
+					if !ok || refusal.Code() != tc.code {
+						t.Fatalf("RejectObservation = %v, want code %s", failure, tc.code)
+					}
+					if !carriesRuleCopy(refusal.Copy) {
+						t.Fatalf("empty rule copy: %+v", refusal.Copy)
+					}
+					cause := strings.TrimSpace(refusal.Copy["cause"])
+					fix := strings.TrimSpace(refusal.Copy["fix"])
+					if strings.HasPrefix(cause, ".") || strings.Contains(cause, ": .") || strings.Contains(fix, "takes .") {
+						t.Fatalf("rendered empty fact slot in refusal: cause=%q fix=%q", cause, fix)
+					}
+					joined := refusal.Copy["what"] + "\n" + cause + "\n" + fix
+					for _, want := range tc.wantText {
+						if !strings.Contains(joined, want) {
+							t.Errorf("rendered refusal lacks %q:\nwhat=%q\ncause=%q\nfix=%q", want, refusal.Copy["what"], cause, fix)
+						}
+					}
+				})
+			}
+		})
+	}
 }

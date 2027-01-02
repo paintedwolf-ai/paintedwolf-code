@@ -27,13 +27,13 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return err
 		},
 		"file remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), fseffect.RemoveFile, "", nil, nil)
+			return removeAgentPath(ctx, tc, nothingUnread(filepath.Join(root, "source.txt")), testMutationTarget(filepath.Join(root, "source.txt")), fseffect.RemoveFile, "", nil, nil)
 		},
 		"link remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
+			return removeAgentPath(ctx, tc, nothingUnread(filepath.Join(root, "alias")), testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
 		},
 		"directory remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentTreeWithDrafts(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil, nil)
+			return removeAgentTreeWithDrafts(ctx, tc, nothingUnread(filepath.Join(root, "tree")), testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil, nil)
 		},
 		"link create": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			path := filepath.Join(root, "destination")

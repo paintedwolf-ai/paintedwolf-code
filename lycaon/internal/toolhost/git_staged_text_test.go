@@ -3,6 +3,7 @@
 package toolhost
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -88,6 +91,92 @@ func TestAGitCommandStopsBeforeItDiscardsUnreadStagedText(t *testing.T) {
 	}
 }
 
+// stageOwnText stages text of the session and lets it write on.
+func stageOwnText(t *testing.T, u *unreadChange) {
+	t.Helper()
+	for _, command := range []string{"printf 'agent\\n' > notes.txt", "git add notes.txt", "printf 'agent again\\n' > notes.txt"} {
+		if out := u.run(t, command); !ran(out) {
+			t.Fatalf("%s: %+v %+v", command, out, out.Refusal)
+		}
+	}
+}
+
+// Whatever command changes the index, staged text that neither HEAD nor the file
+// holds is still there afterward, or the answer names the object that gives it
+// back. Only a command that stages the saved file goes on without a stop.
+func TestNoGitCommandLosesUnreadStagedTextInSilence(t *testing.T) {
+	restaging := []string{
+		"git add notes.txt", "git add .", "git add -A", "git add -u",
+		"git commit -q -m x notes.txt", "git commit -q -m x .", "git commit -q -a -m x",
+	}
+	others := []string{
+		"git reset -q", "git reset -q --hard", "git reset -q --soft HEAD", "git restore --staged notes.txt", "git restore notes.txt",
+		"git checkout -- notes.txt", "git checkout HEAD -- notes.txt", "git checkout -f", "git switch -f first", "git stash",
+		"git rm -f notes.txt", "git rm notes.txt", "git rm -f --cached notes.txt", "git mv -f other.txt notes.txt", "git mv other.txt notes.txt",
+	}
+	for _, command := range append(slices.Clone(restaging), others...) {
+		for _, deleted := range []bool{false, true} {
+			for _, read := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/deleted=%t/read=%t", command, deleted, read), func(t *testing.T) {
+					u := newCommittedUnreadChange(t)
+					testutil.FailErr(t, "write the other file", os.WriteFile(filepath.Join(u.Dir, "other.txt"), []byte("other\n"), 0o600))
+					gittest.Run(t, u.Dir, "add", "other.txt")
+					gittest.Run(t, u.Dir, "commit", "-q", "-m", "other")
+					gittest.Run(t, u.Dir, "branch", "first")
+					if read {
+						u.run(t, "cat notes.txt")
+					}
+					u.stageOnly(t, "notes.txt", personText)
+					object := strings.TrimSpace(gittest.Run(t, u.Dir, "rev-parse", ":notes.txt"))
+					if deleted {
+						testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(u.Dir, "notes.txt")))
+					} else {
+						u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, laterText)
+					}
+					out := u.run(t, command)
+					if out.Refusal != nil && out.Refusal.Code == policycode.FileChangeNotRead.String() {
+						if slices.Contains(restaging, command) && !deleted {
+							t.Fatalf("ordinary staging stopped: %+v", out.Refusal)
+						}
+						shown := strings.Contains(out.Refusal.Feedback, "PERSON") || !deleted && read && strings.Contains(out.Refusal.Feedback, "LATER")
+						if u.staged(t, "notes.txt") != personText || !shown {
+							t.Fatalf("staged %q after %+v", u.staged(t, "notes.txt"), out.Refusal)
+						}
+						return
+					}
+					objects, _ := u.notice()["staged_text_objects"].([]string)
+					held := u.staged(t, "notes.txt") == personText || u.text("notes.txt") == personText || command == "git stash"
+					if !held && !slices.Contains(objects, object) {
+						t.Fatalf("the text is gone in silence: %+v %+v, notice %v", out, out.Refusal, u.notice())
+					}
+				})
+			}
+		}
+	}
+}
+
+// A command whose effect on the index cannot be looked up says so.
+func TestAGitCommandSaysThatItCouldNotLookAtTheIndex(t *testing.T) {
+	u := newCommittedUnreadChange(t)
+	u.stageOnly(t, "notes.txt", "one\x00\xffPERSON")
+	_, err := u.Invoke(t, t.Context(), "command", map[string]any{}, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		settle, err := (native.GitMutations{Boundary: u.Boundary}).CheckUnstaging(ctx, tc, u.Dir, []string{"notes.txt"})
+		if err != nil {
+			return "", err
+		}
+		cancel()
+		settle()
+		return "", nil
+	})
+	testutil.FailErr(t, "check the staged text", err)
+	details := u.notice()
+	if files, _ := details["unread_staged_unknown"].([]string); !slices.Equal(files, []string{"notes.txt"}) || details["staged_text_objects"] == nil {
+		t.Fatalf("notice %v", details)
+	}
+}
+
 // Where the file and the index hold different unread text, each is shown once.
 func TestAGitCommandShowsUnreadStagedAndSavedText(t *testing.T) {
 	u := newCommittedUnreadChange(t)
@@ -129,10 +218,6 @@ func TestAGitCommandUnstagesKnownTextInSilence(t *testing.T) {
 		{"in a stash", "git stash", func(t *testing.T, u *unreadChange) {
 			u.stageOnly(t, "notes.txt", personText)
 		}},
-		{"staged again", "git add notes.txt", func(t *testing.T, u *unreadChange) {
-			u.stageOnly(t, "notes.txt", personText)
-			u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, laterText)
-		}},
 		{"read before", "git reset --hard", func(t *testing.T, u *unreadChange) {
 			u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, personText)
 			gittest.Run(t, u.Dir, "add", "notes.txt")
@@ -140,12 +225,15 @@ func TestAGitCommandUnstagesKnownTextInSilence(t *testing.T) {
 			u.record(t, "notes.txt", api.SourceChangeOriginUser, "", personText, laterText)
 			u.run(t, "cat notes.txt")
 		}},
-		{"its own text", "git reset", func(t *testing.T, u *unreadChange) {
-			for _, command := range []string{"printf 'agent\\n' > notes.txt", "git add notes.txt", "printf 'agent again\\n' > notes.txt"} {
-				if out := u.run(t, command); !ran(out) {
-					t.Fatalf("%s: %+v %+v", command, out, out.Refusal)
-				}
-			}
+		{"its own text", "git reset", stageOwnText},
+		{"its own text, added again", "git add notes.txt", stageOwnText},
+		{"its own text, all added again", "git add -A", stageOwnText},
+		{"its own text, committed", "git commit -q -m own", stageOwnText},
+		{"its own text, all committed", "git commit -q -a -m own", stageOwnText},
+		{"its own text, the file committed", "git commit -q -m own notes.txt", stageOwnText},
+		{"its own text, gone from the disk", "git add -A", func(t *testing.T, u *unreadChange) {
+			stageOwnText(t, u)
+			u.run(t, "rm notes.txt")
 		}},
 	} {
 		t.Run(state.name, func(t *testing.T) {

@@ -31,6 +31,7 @@ var declaredReaderFactScalarNames = []string{
 	"execution_mode",
 	"finding_body_bytes",
 	"finding_summary_characters",
+	"folder_databases",
 	"has_any_git_root",
 	"has_file_tools",
 	"has_git",
@@ -123,6 +124,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"finding_body_bytes":                  {Name: "finding_body_bytes", Type: "int", States: "Most bytes in the body of a finding shared with other workers."},
 	"finding_summary_characters":          {Name: "finding_summary_characters", Type: "int", States: "Most characters in the summary of a finding shared with other workers."},
+	"folder_databases":                    {Name: "folder_databases", Type: "string", States: "Backticked sqlite3 operand(s) of the attached folder databases (e.g. `\"$db/<folder>.db\"`, comma-separated when several) when this reader can query folder tables; empty otherwise."},
 	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                      {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
 	"has_git":                             {Name: "has_git", Type: "bool", States: "The primary workspace root is a Git repository."},
@@ -249,6 +251,7 @@ var (
 	ReaderFactExecutionMode                   = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactFindingBodyBytes                = ReaderScalarKey[int]{Name: "finding_body_bytes", Type: "int"}
 	ReaderFactFindingSummaryCharacters        = ReaderScalarKey[int]{Name: "finding_summary_characters", Type: "int"}
+	ReaderFactFolderDatabases                 = ReaderScalarKey[string]{Name: "folder_databases", Type: "string"}
 	ReaderFactHasAnyGitRoot                   = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
 	ReaderFactHasFileTools                    = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
 	ReaderFactHasGit                          = ReaderScalarKey[bool]{Name: "has_git", Type: "bool"}

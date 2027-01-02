@@ -98,3 +98,17 @@ func TestEveryRefusedChangeIsExplained(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseStopNamesRefusedFunction(t *testing.T) {
+	err := shell.CheckCanRun(t.Context(), []string{"sqlite3", "-readonly", recordrelations.RecordsName, "SELECT load_extension('x') FROM plan"}, recordrelations.Reach{}, shell.TurnWrites{})
+	if err == nil {
+		t.Fatal("expected load_extension to be refused")
+	}
+	stop := DatabaseStop(shell.Admission, err, shell.Result{Status: 1})
+	if stop.Code != policycode.CommandDatabaseStopped || stop.Data["database_reason"] != string(shell.Admission) {
+		t.Fatalf("stop = code=%s data=%+v", stop.Code, stop.Data)
+	}
+	if stop.Data["database_refused_function"] != "`load_extension`" {
+		t.Fatalf("database_refused_function = %v, want `load_extension`", stop.Data["database_refused_function"])
+	}
+}

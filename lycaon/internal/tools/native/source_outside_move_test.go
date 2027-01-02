@@ -144,10 +144,10 @@ func TestNativeOutsideMutationsRetainExactEffects(t *testing.T) {
 		run           func() error
 	}{
 		{api.SourceChangeOpCreate, "", "first", func() error {
-			return applyAgentFile(ctx, tc, target, first, nil, "")
+			return applyAgentFile(ctx, tc, nothingUnread(target.Abs), target, first, nil, "")
 		}},
 		{api.SourceChangeOpWrite, "first", "edited", func() error {
-			return applyAgentFile(ctx, tc, target, edited, first, textfile.SHA256(first))
+			return applyAgentFile(ctx, tc, nothingUnread(target.Abs), target, edited, first, textfile.SHA256(first))
 		}},
 		{api.SourceChangeOpWrite, "edited", "edited", func() error {
 			return chmodAgentPath(ctx, tc, target, 0o600)
@@ -157,7 +157,7 @@ func TestNativeOutsideMutationsRetainExactEffects(t *testing.T) {
 			return err
 		}},
 		{api.SourceChangeOpDelete, "edited", "", func() error {
-			return removeAgentPath(ctx, tc, next, fseffect.RemoveFile, "", memory, nil)
+			return removeAgentPath(ctx, tc, nothingUnread(next.Abs), next, fseffect.RemoveFile, "", memory, nil)
 		}},
 	} {
 		tc.Effects.Out = &tools.ToolInvocationOut{}

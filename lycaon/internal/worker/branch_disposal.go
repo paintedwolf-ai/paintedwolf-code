@@ -24,7 +24,7 @@ func disposedResult(status api.WorkerMergeStatus) bool {
 
 // A disposition covers the recorded work only. Surviving files may
 // include a later edit that was never published.
-func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recovery.WorkingProof) error {
+func verifyDisposedTree(ctx context.Context, held workspace.HeldFolder, task *api.WorkerTask, proof *recovery.WorkingProof) error {
 	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recove
 		}
 		evidence.Checkpoint = &manifest
 	}
-	_, err = workspace.InspectBranch(ctx, task.WorkspaceRoot, use, evidence)
+	_, err = workspace.InspectHeldBranch(ctx, held, use, evidence)
 	return err
 }
 
@@ -251,14 +251,14 @@ func (d branchDisposal) releaseFolder(ctx context.Context, row db.WorkerJobs, re
 		ID:                     task.ID,
 		SkipMaterializedSettle: closedWorkspace,
 	}
-	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	binding.ReleaseReference = func(held workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if closedWorkspace {
 			retainer, ok := d.workspaces.(CanceledWorkRetainer)
 			if !ok {
 				return false, workspace.ErrBranchRetained
 			}
 			primary := projectroot.RootRef{ID: closedOwner.WorkspaceRootID, Path: closedOwner.WorkspacePath, IsPrimary: true}
-			rec, rErr := retainer.RetainCanceledWork(ctx, closedOwner.ID, root, closedOwner.WorkspaceBaselinePath, primary)
+			rec, rErr := retainer.RetainHeldCanceledWork(ctx, held, closedOwner.ID, closedOwner.WorkspaceBaselinePath, primary)
 			if rErr != nil {
 				return false, rErr
 			}
@@ -271,10 +271,10 @@ func (d branchDisposal) releaseFolder(ctx context.Context, row db.WorkerJobs, re
 			if projectDisconnected(root) {
 				return false, workspace.ErrBranchRetained
 			}
-			if _, err := workspace.InspectBranch(ctx, root, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
+			if _, err := workspace.InspectHeldBranch(ctx, held, workspace.ReleaseEmptyBranch, workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Storage: proof, Baseline: task.WorkspaceBaselinePath, ReviewCheckpoint: reviewCheckpoint}); err != nil {
 				return false, err
 			}
-		} else if err := verifyDisposedTree(ctx, task, proof); err != nil {
+		} else if err := verifyDisposedTree(ctx, held, task, proof); err != nil {
 			return false, err
 		}
 		return commit(closedWorkspace, nil)
