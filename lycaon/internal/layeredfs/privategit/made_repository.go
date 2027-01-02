@@ -463,13 +463,14 @@ func (m *Manager) BuildRepository(ctx context.Context, head string, refs map[str
 			built.close()
 		}
 	}()
-	var revisions, packed strings.Builder
+	var revisions strings.Builder
+	packed := map[string]string{}
 	for _, ref := range slices.Sorted(maps.Keys(refs)) {
 		if ref != "HEAD" {
 			if !isValidGitRefName(ref) {
 				return "", nil, fmt.Errorf("%w: ref %q", ErrCorruptObjectStore, ref)
 			}
-			fmt.Fprintf(&packed, "%s %s\n", refs[ref], ref)
+			packed[ref] = refs[ref] + " " + ref + "\n"
 		}
 		fmt.Fprintln(&revisions, refs[ref])
 	}
@@ -481,7 +482,7 @@ func (m *Manager) BuildRepository(ctx context.Context, head string, refs map[str
 	if head == "" {
 		headFile, tree = refs["HEAD"]+"\n", refs["HEAD"]
 	}
-	files := map[string]string{"HEAD": headFile, "packed-refs": "# pack-refs with: sorted \n" + packed.String()}
+	files := map[string]string{"HEAD": headFile, "packed-refs": string(packedRefsFile(packed))}
 	if worktree {
 		if tree != "" {
 			if err := built.run(ctx, []string{"read-tree", tree}, gitexec.Opts{}, io.Discard); err != nil {

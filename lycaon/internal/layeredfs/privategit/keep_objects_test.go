@@ -168,3 +168,29 @@ func TestAnAnnouncedFileIsKept(t *testing.T) {
 	testutil.FailErr(t, "checkpoint", err)
 	testutil.FailErr(t, "the checkpoint's history", mgr.VerifyCheckpointHistory(t.Context(), state))
 }
+
+// Packed, moved, tagged and symbolic refs are the worker's as they are the project's, in one file.
+func TestAWorkerHasTheProjectsRefsInOneFile(t *testing.T) {
+	t.Parallel()
+	trunk := projectWithHistory(t, 3)
+	gittest.Run(t, trunk, "branch", "moved", "HEAD~1")
+	gittest.Run(t, trunk, "tag", "-a", "-m", "note", "noted")
+	gittest.Run(t, trunk, "update-ref", "refs/remotes/origin/topic", "HEAD~2")
+	gittest.Run(t, trunk, "pack-refs", "--all")
+	gittest.Run(t, trunk, "update-ref", "refs/heads/moved", "HEAD")
+	gittest.Run(t, trunk, "tag", "-a", "-m", "note", "later", "HEAD~1")
+	gittest.Run(t, trunk, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic")
+
+	mgr := newTestManager(t, t.TempDir())
+	newMountedViewWithManager(t, mgr, "w", trunk)
+	repo, err := mgr.InitRepo(t.Context(), "w", ".")
+	testutil.FailErr(t, "start", err)
+	const format = "--format=%(refname) %(symref) %(objectname) %(*objectname)"
+	want := gittest.Run(t, trunk, "for-each-ref", format)
+	if got := gittest.Run(t, filepath.Dir(repo.PrivateGitDir), "for-each-ref", format); got != want {
+		t.Errorf("the worker's refs:\n%s\nthe project's:\n%s", got, want)
+	}
+	if files, err := os.ReadDir(filepath.Join(repo.PrivateGitDir, "refs", "heads")); err != nil || len(files) > 0 {
+		t.Errorf("branches are files of their own: %v %v", files, err)
+	}
+}

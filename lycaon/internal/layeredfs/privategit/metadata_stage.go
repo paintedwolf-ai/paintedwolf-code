@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -204,12 +206,10 @@ func stageRefsAndPackedRefs(
 	// Read loose refs before packed-refs so any ref packed and unlinked
 	// during the loose walk is still captured from packed-refs below.
 	hasLock := false
+	loose := map[string]string{}
 	if listed["refs"] {
 		walkErr := requirement.walk(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 			if d.IsDir() {
-				if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
-					return err
-				}
 				if hooks.refDirOpening != nil {
 					return hooks.refDirOpening(rel)
 				}
@@ -234,7 +234,15 @@ func stageRefsAndPackedRefs(
 				}
 				return metadataReadError(rel, readErr)
 			}
-			setDigest(filepath.ToSlash(rel), sha256HexBytes(raw))
+			name := filepath.ToSlash(rel)
+			setDigest(name, sha256HexBytes(raw))
+			if oid := strings.TrimSpace(string(raw)); len(oid) == 40 && isHexString(oid) && canBePacked(name) {
+				loose[name] = strings.ToLower(oid)
+				return nil
+			}
+			if err := stageRoot.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+				return err
+			}
 			return stageRoot.WriteFile(rel, raw, 0o644)
 		})
 		if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
@@ -250,12 +258,69 @@ func stageRefsAndPackedRefs(
 	if pErr != nil {
 		if (requirement == allowIncomplete || !listed["packed-refs"]) && errors.Is(pErr, fs.ErrNotExist) {
 			setDigest("packed-refs", "absent")
-			return hasLock, nil
+			return hasLock, stagePackedRefs(stageRoot, nil, loose)
 		}
 		return hasLock, metadataReadError("packed-refs", pErr)
 	}
 	setDigest("packed-refs", sha256HexBytes(prBytes))
-	return hasLock, stageRoot.WriteFile("packed-refs", prBytes, 0o644)
+	return hasLock, stagePackedRefs(stageRoot, prBytes, loose)
+}
+
+// canBePacked reports a ref that Git itself keeps in packed-refs. The refs of one worktree stay files.
+func canBePacked(ref string) bool {
+	for _, own := range []string{"refs/bisect/", "refs/worktree/", "refs/rewritten/"} {
+		if strings.HasPrefix(ref, own) {
+			return false
+		}
+	}
+	return isValidGitRefName(ref) && !strings.ContainsFunc(ref, func(r rune) bool {
+		return r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[", r)
+	})
+}
+
+// stagePackedRefs writes the loose refs into packed-refs, where they win over the packed ones as they do in
+// Git. A project can have tens of thousands, and every command would open each file through the mount.
+func stagePackedRefs(stageRoot *os.Root, packed []byte, loose map[string]string) error {
+	if len(loose) == 0 {
+		if packed == nil {
+			return nil
+		}
+		return stageRoot.WriteFile("packed-refs", packed, 0o644)
+	}
+	entries := make(map[string]string, len(loose))
+	last := ""
+	for line := range strings.Lines(string(packed)) {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(line, "^") {
+			// What the tag above leads to.
+			if last != "" {
+				entries[last] += line + "\n"
+			}
+			continue
+		}
+		oid, name, found := strings.Cut(line, " ")
+		if last = ""; !found || len(oid) != 40 || !isHexString(oid) {
+			continue
+		}
+		if _, replaced := loose[name]; !replaced {
+			last = name
+			entries[name] = line + "\n"
+		}
+	}
+	for name, oid := range loose {
+		entries[name] = oid + " " + name + "\n"
+	}
+	return stageRoot.WriteFile("packed-refs", packedRefsFile(entries), 0o644)
+}
+
+// packedRefsFile is the file for entries by ref name. Its header leaves it to Git to peel tags.
+func packedRefsFile(entries map[string]string) []byte {
+	var file strings.Builder
+	file.WriteString("# pack-refs with: sorted \n")
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		file.WriteString(entries[name])
+	}
+	return []byte(file.String())
 }
 
 func metadataReadError(name string, err error) error {
