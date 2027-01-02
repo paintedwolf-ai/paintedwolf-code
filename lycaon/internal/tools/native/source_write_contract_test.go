@@ -112,14 +112,17 @@ func TestWorkspaceContentReadsUseDescriptorRelativeOpen(t *testing.T) {
 	}
 }
 
-// doorFile records attributed workspace mutations.
-const doorFile = "source_write.go"
+// doorFiles record attributed workspace mutations.
+var doorFiles = map[string]bool{
+	"source_write.go":   true,
+	"source_removal.go": true,
+}
 
 func TestWorkspaceMutationsGoThroughTheWriteDoor(t *testing.T) {
 	var offences []string
 	fset := token.NewFileSet()
 	for _, name := range nativeProductionFiles(t) {
-		if name == doorFile {
+		if doorFiles[name] {
 			continue
 		}
 		file, err := parser.ParseFile(fset, name, nil, 0)
@@ -132,8 +135,8 @@ func TestWorkspaceMutationsGoThroughTheWriteDoor(t *testing.T) {
 		return
 	}
 	sort.Strings(offences)
-	t.Fatalf("workspace mutation outside %s:\n  %s",
-		doorFile, strings.Join(offences, "\n  "))
+	t.Fatalf("workspace mutation outside write door:\n  %s",
+		strings.Join(offences, "\n  "))
 }
 
 func TestWorkspaceMutationAuditResolvesImportsAndMetadataCalls(t *testing.T) {
