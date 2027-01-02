@@ -88,8 +88,7 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output. A value built around a managed secret, such as a connection string, is not harvested either: the managed secret already stops it at every screen.
 
-- **Current as of the call.** Admission compares every folder it listed and every file it read with the disk and reads again only what differs. File events do not take part, because macOS can lose them silently. While files keep changing, a pass that began after the request is enough.
-- **File systems.** An unchanged file is skipped only where the file system's change times were measured and hold. Elsewhere, such as on a container's overlay root, a program can change a mapped file without moving its change time, so each admission reads the credential files again.
+The index is current as of each call. Admission compares every folder it listed and every file it read with the disk and reads again what differs; file events do not take part, because macOS can lose them silently. Where a file system's change times cannot be trusted, as on a container's overlay root, each admission reads the credential files again.
 
 ## Protected user responses
 

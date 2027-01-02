@@ -63,9 +63,9 @@ Command output reaches the model as printed, split into metadata, stderr and std
 
 ### Portable Python outside-path advisory
 
-Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses to open, list or change a path outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Looks (`stat`, `lstat`) find nothing there. One that the submitted code itself makes, directly or through `os.path` and `pathlib`, emits `PYTHON_LOOK_OUTSIDE_FOLDERS`: the program may build on a false "does not exist". A look by an installed library is not reported, because libraries look for optional programs and files that no run needs. The guest bootstrap tells them apart by the file of the calling frame.
+Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses to open, list or change a path outside mounted folders (without a `/` mount). A look (`stat`, `lstat`) finds nothing there. One that the submitted code makes emits `PYTHON_LOOK_OUTSIDE_FOLDERS`, because the program may build on a false "does not exist"; one by an installed library is not reported, because libraries look for optional files that no run needs.
 
-Its [facts](generated/host-facts.md) are bounded before projection. Attempts and looks are counted for the whole call and never wrap around. Only the first distinct paths are shown, screened, quoted and escaped, and a path too long to show is reported as withheld. The facts also name the folder variables, which can be empty, and whether the reader can reach the file with `command` or by attaching it.
+The [facts](generated/host-facts.md) count every attempt and look, show the first distinct paths, and say whether the reader can reach the file with `command` or by attaching it.
 
 A version file no longer kept opens as missing; the result carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
 

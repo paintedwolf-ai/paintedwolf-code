@@ -30,7 +30,7 @@ Each quiet is a decision with an accepted cost; changing one means revisiting it
 - **Recoverable work is quiet.** Source history tracks agent edits in attached folders, so mistakes are undone.
 - **Observed work is quiet.** A recorded destination can be audited afterwards, so a new host does not ask alone. After reading untrusted content, the chat's next send to a host asks once.
 - **Unobserved authority asks, once per chat.** Direct network, unowned services, OS credential store reads, process control and host execution ask at every posture.
-- **Local development is contained.** The chat's own servers stay quiet; other services ask to guard against local SSRF.
+- **Local development is contained.** The chat's own servers stay quiet; [other services ask](#local-ports).
 - **Default roots follow OS conventions.** Ecosystem lists lag behind; tool homes stay out so caches cannot hold programs that later run.
 - **Personal folders are left out quietly.** A program that walks the home folder rarely needs the person's documents or photos. Asking at each walk would teach people to agree, and on macOS that answer would open the folder to the whole app.
 - **Light keeps non-droppable gates:** outbound secrets, changed tools, critical detections, unobserved channels. **Approvals off** grants every capability; the sandbox stays the floor.
@@ -48,7 +48,7 @@ A path rule is about the person's files where they lie. Git works out a change f
 
 ## Isolation is an approval tripwire
 
-A confinement stop discovers authority the action needs; it is not a verdict that the effect must never happen. [`internal/isolation`](../lycaon/internal/isolation) has three dispositions: `retry` names a supported next request, `human_decision` means the person declined that exact authority, and `control_plane` reports an operation no exact review can represent. The approval engine therefore has two verdicts, silent or ask; a system-deny verdict would break the model.
+A confinement stop discovers authority the action needs; it is not a verdict that the effect must never happen. [`internal/isolation`](../lycaon/internal/isolation) has three dispositions: `retry` names a supported next request, `human_decision` means the person declined that exact authority, and `control_plane` reports an operation no exact review can represent. The approval engine therefore has two verdicts, silent or ask.
 
 ---
 
@@ -63,14 +63,14 @@ The host serves its owner over loopback. Loopback is not caller identity: a proc
 | Fetched pages and search results | Instruction injection, hostile markup, misleading provenance |
 | MCP definitions and results | Capability widening, schema manipulation, external effects |
 | Same-user local process | API access, provider spend, state mutation, stored-value release (requires [native presence](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
-| Backup archives | Symlink escape on restore (untrusted whoever created it; restore accepts only relative links without `..` resolving inside the restore root) |
-| Den web view | Arbitrary local file read or open after rendered-content compromise (sends a project ID; Rust resolves and caches roots from the engine) |
+| Backup archives | Symlink escape on restore, whoever created the archive |
+| Den web view | Arbitrary local file read or open after rendered-content compromise, so it names a project and never a root |
 
 The host trusts the installed binary and its catalogs, the operating system's enforcement primitives, protected credential storage, and human decisions over host-authored plans.
 
 The API bearer token reaches the engine on its private stdin, not its environment. It carries device-owner authority, not proof of a fresh human gesture.
 
-The Linux vault custodian keeps its identity under a separate system identity. It does not protect against offline disk copies, root or kernel compromise, or a system backup holding both the identity and the vault. Locking a chat does not erase credentials already in process memory.
+The Linux vault custodian keeps its identity under a separate system identity. It does not protect against offline disk copies, root or kernel compromise, or a system backup holding both the identity and the vault.
 
 ## Protected Linux launch
 
@@ -78,7 +78,7 @@ Both platforms execute only the app's immutable generation and platform-authoriz
 
 The Linux package starts the desktop through a setuid bootstrap, `pw-launch`, that places the app in a user namespace owned by root. A same-user process outside holds no capability over it, so the kernel refuses its `ptrace` and memory reads. The vault custodian releases an identity only to an engine and desktop inside that boundary. The bootstrap drops every privilege before admitting the desktop and refuses rather than launching unprotected.
 
-A same-user process can still kill the app (availability, not access) or run the display server or session bus it connects to. The NixOS module installs the same launcher. Process roles and mount handling are in [`cmd/pw-launch`](../lycaon/cmd/pw-launch).
+A same-user process can still kill the app (availability, not access) or run the display server or session bus it connects to. The NixOS module installs the same launcher.
 
 ## Security model
 
@@ -96,7 +96,7 @@ flowchart TD
     run --> evidence["Receipt, evidence, and authorization event"]
 ```
 
-The layers compose. A policy allow cannot widen kernel confinement; a detection miss cannot prove safety; an approval cannot make an unsupported boundary enforceable.
+A policy allow cannot widen kernel confinement, and a detection miss cannot prove safety.
 
 ## Trust boundaries
 
@@ -106,7 +106,7 @@ Project trust admits content, not authority: repository policy may tighten the h
 
 ## Confinement
 
-Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, launch refuses instead of asking, across commands, terminals, background jobs, scanners, local MCP servers and the managed browser, avoiding a false sandbox claim. A reviewed `host_execution` action runs unconfined and its receipt says so.
+Every agent-spawned subprocess crosses one typed launch boundary carrying executable, arguments, environment, filesystem scope, signal rules, egress mode and approved capabilities. The engine applies it: a Seatbelt profile on macOS; on Linux, user, mount, PID, network and IPC namespaces with Landlock and seccomp. Descendants inherit it. A file gets the same answer by relative and by absolute path. If it cannot be applied or attested, launch refuses instead of asking, so no receipt claims a sandbox that was not there. A reviewed `host_execution` action runs unconfined and its receipt says so.
 
 Agent commands start from a reduced environment; the engine's inherited environment never reaches them. No program inherits the engine's open descriptors. Third-party processes the host starts receive only the credentials the person named for them. Environment switches that move the boundary itself are readable by anything that can set the engine's environment; each widening one raises a visible notice.
 
@@ -124,32 +124,32 @@ Native process tools inspect and signal the session's own descendants without a 
 
 A confined process gets no network, mediated network through the host broker, direct network (explicit, unobserved), or exact local capabilities.
 
-One broker serves the host at a stable address, so proxy variables do not change between runs. Identity is the calling process, resolved through an inherited descriptor that fork, exec and setsid preserve; where descent cannot be observed, mediated egress is not offered. A process a command left running is recorded against its project's running action, or refused when none runs. On Linux a sandboxed command's processes end with the command.
+One broker serves the host at a stable address, so proxy variables do not change between runs. Identity is the calling process, resolved through an inherited descriptor that fork, exec and setsid preserve; where descent cannot be observed, mediated egress is not offered. On Linux a sandboxed command's processes end with the command.
 
-Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by host, port and transport together, and every redirect hop crosses the gate. Hosts known before a run share the call's one card; a host discovered while running asks on its own. Proxy settings that are invalid or unsupported fail rather than authorize a direct retry, and pinned routes keep proxy-side DNS from changing the destination. The engine's own TLS trusts the system store; on Linux it ignores `SSL_CERT_FILE` and `SSL_CERT_DIR`, which a same-user process could set.
+Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by host, port and transport together, and every redirect hop crosses the gate. Proxy settings that are invalid or unsupported fail rather than authorize a direct retry, and pinned routes keep proxy-side DNS from changing the destination. The engine's own TLS trusts the system store; on Linux it ignores `SSL_CERT_FILE` and `SSL_CERT_DIR`, which a same-user process could set.
 
 ### Denials are legible
 
 Refusals are attributed from structured observations, never command prose, and name the capability that would admit them. Where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
 
-Operating system refusals are reported separately, with a cause only when errno, file flags or mount flags establish it. The host offers to create a missing path only when the running process could. An approval cannot override the operating system.
+Operating system refusals are reported separately, with a cause only when a structured fact establishes it. An approval cannot override them.
 
 ### Platform coverage
 
 Linux and macOS enforce the same policy. A capability a platform cannot represent fails that launch rather than running unconfined.
 
-- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (the package's AppArmor profile grants these only to its own executables). Path rules for reading hold at every open, which the supervisor makes itself, except for a name that another process swaps while an allowed program starts or while an allowed call changes a file's mode, owner, times or extended attributes, a hard link made before the command to a file that a pattern or a folder rule covers, and a file that an approved outside service hands over.
-- **macOS** allows Mach service lookup broadly minus a short list (a posture limit, not a boundary) and allows System V shared memory and semaphores for confined tools like PostgreSQL; because the namespace is machine-wide, a confined command can reach same-user objects its mode admits (Linux isolates IPC per launch). A command can open only the terminal it started on and terminals it allocates, under every grant. Path rules for a program go by name, so an older hard link under another name stays open, and a program, though no built-in command, can move a folder out from below a `*` in a pattern.
+- **Linux** adds private PID, IPC and network namespaces and a rebuilt `/dev`. Its seccomp supervisor performs every `connect`, `bind` and `listen` from its own address copy, blocking post-check tampering. Outside write roots, protected paths stay closed even if replaced or created mid-run: sibling entries are granted individually, so newly appearing files in that folder stay unreadable until the next command. Floor: Landlock ABI 3 and unprivileged user namespaces (the package's AppArmor profile grants these only to its own executables). Path rules for reading hold at every open, which the supervisor makes itself. They do not hold for a name that another process swaps during an allowed launch or metadata change, for an older hard link to a covered file, or for a file that an approved outside service hands over.
+- **macOS** allows Mach service lookup minus a short list, which is a posture limit and not a boundary. Tools such as PostgreSQL need System V shared memory, whose namespace is machine-wide, so a confined command can reach same-user objects its mode admits. A command can open only the terminal it started on and terminals it allocates, under every grant. Path rules for a program go by name, so an older hard link stays open and a program can move a folder out from below a `*` in a pattern.
 
 ### Newly downloaded package code
 
-Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). The card shows the resolved coordinate; a `package_coordinate` grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries. This is a safer boundary, not provenance verification. Packages started inside a script or Makefile keep the script's access, including project secret files, because the host does not recognize them.
+Actions that run newly fetched code are recognized from a [manager catalog](../lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml). A grant binds manager, name and version, so a changed version asks again. Each action runs in a fresh reduced boundary with egress limited to registries; that is not provenance verification. Packages started inside a script or Makefile keep the script's access, including project secret files, because the host does not recognize them.
 
 ---
 
 ## External access boundary
 
-Destination, filesystem and tool authority are separate. One grant store holds every subject (paths, local ports, sockets, direct network and hosts), and a card is raised once per tool call ([Authorization](authorization.md)).
+Destination, filesystem and tool authority are separate. One grant store holds every subject ([Authorization](authorization.md#grants)).
 
 ### Public package registries
 
@@ -159,7 +159,7 @@ Destination, filesystem and tool authority are separate. One grant store holds e
 
 ### Local ports
 
-Local ports are one `local_port` subject with a direction: listen, connect, or both, for named ports or any port. Connecting needs the grant whether the sandbox or the broker enforces it. At Balanced a connection is silent only when the chat owns the listener, proven by launch lineage or a container of this workspace, never by timing; anything else asks. A wildcard listener is reachable beyond this machine, so ownership never silences it.
+Local ports are one `local_port` subject with a direction: listen, connect, or both, for named ports or any port. Connecting needs the grant whether the sandbox or the broker enforces it. At Balanced a connection is silent only when the chat owns the listener, proven by launch lineage or a container of this workspace, never by timing; anything else asks. A wildcard listener is reachable beyond this machine, so it always asks.
 
 ### Local sockets and daemon authority
 
@@ -169,7 +169,7 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 ## Credentials the agent drives
 
-Inside every path grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). Card scoping, ancestor widening and refusal reporting live in [Path grants](authorization.md#path-grants).
+The control-plane, protected and agent-policy floors stay closed inside every [path grant](authorization.md#path-grants). Key-material and credential-store paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)).
 
 ## Untrusted content (inbound)
 

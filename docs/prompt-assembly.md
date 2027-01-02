@@ -43,9 +43,7 @@ Tail, working-set and fit cutoffs hold while budgets permit. Forced advances rec
 
 A carried message stays as sent. Newer notices, accepted replies and later decisions settle it from behind as separate messages; settled notices leave history when summarized. Secret screening is the sole exception and records a cut on the next request.
 
-Reuse requires one store snapshot proving append-only continuity, validating boundary identity, watermark lag, generation, rendering authority and each retained row’s digest (structured content, visibility, tools, artifacts and reasoning). Appends project only the uncovered suffix; failed validation or clock reversal rebuilds from canonical history, and storage errors propagate.
-
-The debug log measures serialized requests and records each written interval’s primary cause alongside concurrent changes. Retained edits use disjoint ordinal ranges. Summary publications cover only summarized rows, so an unrelated edit stays visible.
+Reuse requires one store snapshot proving that history only grew and that every retained row is unchanged. Appends project only the uncovered suffix; a failed proof rebuilds from canonical history, and storage errors propagate.
 
 ## View context
 
@@ -79,7 +77,7 @@ The ceiling comes from one live budget, the smaller of a share of the true windo
 
 ## Compaction
 
-Compaction changes the model's view; canonical rows stay addressable in the session records, where `messages` orders the caller's own transcript by immutable ordinal. Recovery never widens a worker's scope, and recorded source contents never claim to be the current working tree.
+Compaction changes the model's view; canonical rows stay addressable in the session records, where `messages` orders the caller's own transcript by immutable ordinal. Recovery never widens a worker's scope.
 
 ```mermaid
 flowchart LR
@@ -93,11 +91,11 @@ flowchart LR
 
 Summarization runs off the critical path. The soft watermark makes runway, while the hard ceiling still uses deterministic fit, so a summarizer outage cannot produce an oversized request. One writer per session serializes background and manual compaction. Each view binds to a coverage ordinal, a boundary message and a mutation sequence; the next turn checks that nothing covered changed and reads only the appended suffix. A write that changes nothing a summary or a request reads, such as the file changes of a command that ended later, leaves the view current; one list of such fields decides this. An edit inside the covered range is repaired before the next request: the pages that read the edited row lose their findings and are summarized again. A finding that several pages stated rests on all of them, so a change under any one removes it. A rewind or a redaction rejects the whole view, and because the boundary is a foreign key, a stale background writer cannot republish against a deleted boundary. A mismatch fails closed to canonical facts, and an uncovered suffix too large to assemble schedules compaction and fails visibly rather than skipping a gap.
 
-The host first publishes a deterministic, recoverable baseline, independent of any summary: one bounded list of earlier observations on record, where each line carries the source's handle or message address, host-recorded description and receipt outcome (command excerpt, completion report opening, exit code, verification verdict, program state, stop code), and the exact query for that record when the turn can run it, plus a count of covered observations beyond the list. Under a tight token budget, descriptions drop from the oldest lines before any line is dropped; otherwise lines keep their descriptions and carry no call. Only complete records that pass the continuation parser (facts, completed work and evidence to reacquire) become prose enrichment; timeouts, malformed output and provider failures keep the baseline. Findings share one size, derived from the receiver's budget for the record, and one order decides which are stored, shown and passed to the next page: first one finding of every page, spread over the whole covered range, then the further findings of each page, newest first. A long chat therefore thins out evenly and keeps its beginning. A source counts as summarized while an item of its page survives, and coverage never passes a row that no page was offered. The record names the covered ordinals that no finding stands for.
+The host first publishes a deterministic, recoverable baseline, independent of any summary: one bounded list of earlier observations on record, where each line carries the source's address, its host-recorded description and outcome, and the exact query for it when the turn can run it, plus a count of those beyond the list. Under a tight budget, descriptions drop from the oldest lines before any line does. Only complete records that pass the continuation parser (facts, completed work and evidence to reacquire) become prose enrichment; timeouts, malformed output and provider failures keep the baseline. Findings share one size, derived from the receiver's budget for the record, and one order decides which are stored, shown and passed to the next page: first one finding of every page, spread over the whole covered range, then the further findings of each page, newest first. A long chat therefore thins out evenly and keeps its beginning. A source counts as summarized while an item of its page survives, and coverage never passes a row that no page was offered. The record names the covered ordinals that no finding stands for.
 
 A cut reserves the record's room when it is published, so later findings neither undo its savings nor pass the hard ceiling. Every replacement of a record, from a new summary or a repair, keeps to that room. A cut and a repair replace the sent prefix in any case and take a waiting summary with them; between them one discretionary adoption is permitted; a record that still has no findings adopts its first summary at once. Late enrichment survives restart until an eligible boundary. Required invalidation or fit takes precedence, and a stale completion cannot replace a newer view. History has four representations (original exchanges, detailed continuation, compact continuation, recovery references), and each covered range reaches a receiver in exactly one. Every source range stays represented by retained text, source-linked summary entries or a recoverable index, and the continuation names removed rows by evidence handle.
 
-Each summary page sent to the summarizer renders rows as a header line of host identity, provenance, redaction, tool-result linkage and bounded `evidence_handles=` (at most half the part width, with overflow replaced by an omitted count), followed by the payload slice as plain text: tool calls with arguments encoded once as compact JSON alongside their spilled, truncated and malformed facts, recorded execution fields, and the row's projected text verbatim. A cursor slices payloads dynamically to the space left on the page after the fixed envelope, prior clues, current request and part header, up to the configured message budget, so smaller retry budgets cut smaller parts and a page is refused only when the fixed envelope alone leaves less room than one header and a minimum slice.
+Each page sent to the summarizer shows a row as one header line of host facts (identity, provenance, redaction, evidence handles) followed by its text as plain text. A row that does not fit is cut to the space left on the page and goes on on the next, so a smaller budget cuts smaller parts instead of refusing the page.
 
 The current instruction, a bounded window of earlier instructions and the active worker assignment are preserved, and operational state is rendered from its owning subsystem. A summary never establishes permissions, verification or workflow completion. Summaries are untrusted data: they cannot carry user authority, invent host state or erase redaction provenance. A long autonomous turn keeps a canonical working set, and a summary range that crosses its boundary is never clipped.
 
@@ -111,13 +109,9 @@ Before a provider reports usage, budgets use an approximation and a cold-start r
 
 - Prompt bytes are projections, never the transcript of record.
 - Assembly is pure and deterministic on the synchronous path.
-- One revisioned turn frame feeds every turn consumer.
 - Authority is explicit per content part and projected last.
 - Secret screening occurs before commit and before truncation.
-- Large tool substance remains addressable.
-- Background compaction has one writer, never blocks a turn and fails closed to canonical facts.
-- View context informs and grants nothing.
-- Templates explain typed facts; prose does not become host fact.
+- Background compaction never blocks a turn and fails closed to canonical facts.
 
 ## Publishing Reader facts
 

@@ -39,7 +39,7 @@ Machine state, not the request's wording, selects the mode:
 | **Orchestrate** | Brief, monitor, review and integrate workers | Read-only while any worker runs; results land through promotion |
 | **Wrap up** | Reconcile proof and produce one grounded answer | None |
 
-**While any worker runs, the coordinator is read-only.** It reads the project and the workers' results, briefs and instructs workers, and lands, rejects or shelves results; it does not write or execute. A coordinator editing alongside its workers turns integration into a race. Read-only serves better than removing tools: briefing workers needs reads, and a refusal can say why and until when, where a missing tool teaches nothing. Every refused write or executing command, by any route, returns `COORDINATOR_ORCHESTRATE_WRITE_DENIED` with the live counts of running workers and pending results and whether direct work returns. The purpose is also stated on entering and leaving the mode.
+**While any worker runs, the coordinator is read-only.** A coordinator editing alongside its workers turns integration into a race. Read-only serves better than removing tools: briefing workers needs reads, and a refusal can say why and until when, where a missing tool teaches nothing. Every refused write or executing command, by any route, returns `COORDINATOR_ORCHESTRATE_WRITE_DENIED` with what it waits for and whether direct work returns.
 
 Direct work returns once no worker runs and every result with changes is landed, rejected or shelved. That is read from the results, never from which agent delivered them; a result without changes only needs acknowledging. With no worker running and changes waiting to land, the coordinator may run checks on what it lands. Whether direct work returns at all is computed, not assumed: the host evaluates the same flow table with the worker counts at zero. A session a workflow keeps orchestrating, or an Ask or vet session, stays a director, and nothing promises otherwise.
 
@@ -74,7 +74,7 @@ Each round is one job on the worker's child session and workspace; every claim a
 
 A note is a row in `notes`, a question one in `decision_requests`. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
-A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
+A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it.
 
 ### What follows a round
 
@@ -92,7 +92,7 @@ Path reservations name a file by its folder and exact path, and bind to a worker
 
 ### Worker workspace, refresh, and dispositions
 
-A write worker has a private workspace. A folder can be removed only when no one still needs it and every file is accounted for. If the host cannot read the folder or its records, it keeps the folder because it may hold the only copy of someone’s work. A missing Git repository leaves the previous checkpoint intact. Copy any files you need from the folder before continuing with a new worker. Files shows it read-only under **Workers**, and reading it leaves no trace in the worker's evidence or retention ([Files stage](files-stage.md)).
+A write worker has a private workspace. A folder can be removed only when no one still needs it and every file is accounted for. If the host cannot read the folder or its records, it keeps the folder because it may hold the only copy of someone’s work. Files shows it read-only under **Workers**, and reading it leaves no trace in the worker's evidence or retention ([Files stage](files-stage.md)).
 
 Each write result has an explicit disposition:
 
@@ -133,18 +133,18 @@ Painted Wolf Code separates holds that require a person, waits that the host own
 | State | Owner | What holds the session |
 |---|---|---|
 | **Awaiting a person (pending decision)** | Person | An explicit question, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
-| **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
+| **Host-managed continuation** | Host | Any runnable, running or parked worker round, a wait, an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. A worker waiting for an approval also counts as outstanding. |
 | **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
 
-- **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. Whole-set waits (`all_workers_idle`) stay armed until every outstanding round and pending delivery settles, while waking immediately with a dedicated reason if a worker asks for a decision or a dependent faces a failed producer.
+- **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. A wait for all workers holds until every outstanding round and pending delivery settles, and wakes at once if a worker asks for a decision or a dependent faces a failed producer.
 - **An unread instruction ends a parked worker's wait:** whether the instruction or the parked state is stored first, the worker resumes and reads it. A parked command stops first, and the worker resumes with the output it had produced.
-- **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
+- **Turn settlement shares report eligibility:** a turn settles as idle only while the state that made its report eligible is unchanged. Anything host-managed that is open, or state that cannot be read, keeps the turn from settling.
 - **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
 - **Genuine holds stay protected:** a worker finish never replaces an open question, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 
-A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. A parent row, wake or kick can lag a committed result; it never defines it, and it reflects the obligation current at delivery. Details: [Worker result contract](worker-result-contract.md). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
+A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. An interrupted delivery resumes from the committed result, and the worker is neither rerun nor marked failed ([Worker result contract](worker-result-contract.md)). Agents can [inspect the state of workers and scans](session.md#tasks-events-and-requirements).
 
 ## Synthesis
 

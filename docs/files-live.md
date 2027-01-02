@@ -33,8 +33,6 @@ What it guarantees:
 - **Metadata outlives bytes.** A version too large, binary or not captured keeps its actor and operation, endpoints report availability, and current bytes are never shown as historical ones.
 - **Reconciliation is idempotent.** A crash between disk and history can lower attribution quality but cannot hide a change to a tracked file.
 
-History records work; it is not a backup. Recovering whole entries belongs to [lifecycle history](#file-and-folder-lifecycle).
-
 **Git is understood, never depended on.** Each stored body carries its Git blob ids, so a version can say whether it matches `HEAD`. Observed ref movements become recorded transitions on the same clock, classified from the reflog; a movement the reflog cannot explain is `unknown`. Pins copy each root's last observed Git position. Only the **Since last commit** comparison reads the repository live, and it records nothing.
 
 ### What a version belongs to
@@ -70,11 +68,11 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically. A root that no project has any more loses its watch, and gets it back only when a project attaches it again.
 
-**An event is a hint.** macOS can lose file events without saying so. Credential screening and instruction files therefore keep the identity, size and change time of each file and folder they were read from, and compare them with the disk when they are used ([Credential files](secrets.md#credential-files)).
+**An event is a hint.** macOS can lose file events without saying so. Credential screening and instruction files are therefore compared with the disk when they are used ([Credential files](secrets.md#credential-files)).
 
-**What is on screen has its own notice.** The open file and the open folders among the rows a Files pane shows are also followed one by one through the kernel (kqueue on macOS, inotify on Linux), which reports each change to them even when file events are lost ([`internal/pathnotice`](../lycaon/internal/pathnotice)). Up to 512 are followed at once; beyond that, a path depends on file events alone.
+**What is on screen has its own notice.** The open file and the open folders among the rows a Files pane shows are also followed one by one through the kernel (kqueue on macOS, inotify on Linux), which reports each change to them even when file events are lost ([`internal/pathnotice`](../lycaon/internal/pathnotice)). Their number is bounded; a path beyond it depends on file events alone.
 
-**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. All open checkouts of a repository share one watch of its branches, tags and remote branches. What no watch covers is compared whenever Git status is read. Refs in Git's `reftable` format are not followed.
+**Git and files land together.** The watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. What no watch covers is compared whenever Git status is read. Refs in Git's `reftable` format are not followed.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.
 
@@ -104,10 +102,10 @@ A file the person has open is its editor document, for the agent as for the pers
 
 - **Acceptance and publication are separate.** A publication that fails after the document accepted an edit leaves the edit in the document and retained as a version, and the receipt says the file was not written.
 - **Writes apply to what the chat read.** An edit rebases from the last read delivered to that chat; an overlap with newer text asks the agent to read again.
-- **Command output is the finished file.** Output from a command or Python program lands byte for byte, as in a closed file, and the document adopts its text, encoding, and line endings. Bytes that are not text, and UTF-16 without a byte order mark, are refused while the document is open.
+- **Command output is the finished file.** Output from a command or Python program lands byte for byte, as in a closed file, and the document adopts its text, encoding, and line endings. Bytes that are not text are refused while the document is open.
 - **Unsaved text is read as its file.** Commands and Python programs receive the bytes a save would write; search matches the text whatever its encoding or line endings.
 - **Undo restores encoding and line endings.** An undone change gives back its encoding and line endings unless a later change that stays replaced them. Undo is refused when that history is missing; a save then uses the file's commonest ending.
-- **Agent action saves the person's draft first.** A command that changes a path, or launches a program, first publishes the person's drafts with their authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
+- **Agent action saves the person's draft first**, with its authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
 - **Chat diffs come from the write record**, so the transcript shows exactly what the document accepted.
 - **A worker on its private branch never sees documents.**
 
@@ -119,4 +117,4 @@ There is one document per branch path. An outside change becomes edits against t
 
 ### Document residency and recovery
 
-Pending edits are durable in a local outbox before the host acknowledges them, and closing waits for that write, not for the network. Pending records are never evicted; only synchronized checkpoints are cache, so a window can suspend idle documents within its memory budget. When the host refuses an update, the window returns to accepted text and keeps the refused text one undo away with the reason. When the document itself ends first, as when another file moves to its path, the pending edit goes to the document now on that path if it fits there; otherwise it stays in the outbox until a tab opens that file, and is one undo away in that tab. The host opens a file outside the project only by its own identity, so an edit there also waits for a tab on the file that took the path, and then follows the same rule.
+Pending edits are durable in a local outbox before the host acknowledges them, and closing waits for that write, not for the network. Pending records are never evicted; only synchronized checkpoints are cache, so a window can suspend idle documents within its memory budget. When the host refuses an update, the window returns to accepted text and keeps the refused text one undo away with the reason. When the document itself ends first, as when another file moves to its path, the pending edit goes to the document now on that path if it fits there; otherwise it waits in the outbox for a tab on that file and is one undo away there. An edit to a file outside the project always waits for such a tab, because the host opens those files only by their own identity.

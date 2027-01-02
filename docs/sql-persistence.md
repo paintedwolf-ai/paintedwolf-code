@@ -16,7 +16,7 @@ Large bytes are content-addressed objects beside SQLite, not table rows. A rebui
 
 ### Store claim
 
-The claim (`internal/hostlock`) records the identity of the engine's lock file and store file. A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The serve loop stops the engine when the claim is lost, and destructive maintenance (blob reclaim, orphan sweep, source object maintenance, store-coupled reconcile) verifies the claim first and refuses without it.
+A job that judges files by database rows is only correct while the store path still names the same files; a renamed or replaced data directory breaks that pairing. The claim (`internal/hostlock`) holds the identity of those files. The engine stops when the claim is lost, and destructive maintenance refuses without it.
 
 A missing row proves nothing about a file: the store may be new, or an older copy than the files beside it. The checkpoints of a session, the folder of a worker and the results of a scan are removed only when `released_files` names them. Triggers write that row in the transaction that deletes or releases the record, cascades included, and the clean-up drops it once the files are gone.
 
@@ -51,7 +51,7 @@ The schema is organized around lifetime parentage:
 
 A relationship with its own meaningful lifetime is explicit; a child that is meaningless without its parent gets a foreign key and a deletion policy.
 
-Schema changes follow the one [schema change rule](compatibility.md#schema-changes); the refusal of unknown shapes is in [Compatibility](compatibility.md#main-store-durable-db). In short: a listed revision advances once with one adjacent step, an unlisted one changes in place with a re-seeded candidate fixture, no dual reads, and unknown or newer shapes are refused without mutation.
+Schema changes follow the one [schema change rule](compatibility.md#schema-changes); the refusal of unknown shapes is in [Compatibility](compatibility.md#main-store-durable-db). 
 
 ### Marker versus shape
 
@@ -111,9 +111,9 @@ This is a fact-plus-head design, not event sourcing: small mutable heads answer 
 
 Workers follow the same rule. A small job head schedules, every claim is a fenced attempt, and each job has one immutable terminal result. A worker call appears in its parent chat as an ordinary activity row, projected after the result commits; a projector failure leaves a pending delivery, not a failed worker. What happened to a result's changes (landed, set aside) is recorded separately from the result itself.
 
-Commands follow it too. A command's start commits before its handle is shown, and its one terminal record commits after its final output is in and before anyone is told that it ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
+Commands follow it too: the start commits before the handle is shown, and the one terminal record before anyone is told that the command ended. The next launch records a run left open as lost, which does not claim that its processes stopped.
 
-Prompt compaction stores a view over canonical messages and never rewrites them; an edit of covered history outdates the pages that read it, and a rewind or redaction removes the view. Authorization events are append-only and hash-chained, and the decision event commits with the action state, so an allowed action cannot exist without its recorded authority ([Authorization](authorization.md#authorization-ledger)).
+[Prompt compaction](prompt-assembly.md#compaction) stores a view over canonical messages and never rewrites them. An [authorization event](authorization.md#authorization-ledger) commits with the action state, so an allowed action cannot exist without its recorded authority.
 
 ## Lifetime, deletion and maintenance
 
@@ -158,7 +158,6 @@ Generated query code (`./task db:sqlc`) serves static SQL that maps cleanly to d
 
 ## Invariants
 
-- `schema.sql` is the complete fresh target; schema changes follow [compatibility](compatibility.md#main-store-durable-db).
 - One operation controls each transaction, and external work never runs under the writer.
 - Command results come from the writer transaction; query freshness never decides command success.
 - One writer serializes all mutations; no package opens its own connection to the main store.

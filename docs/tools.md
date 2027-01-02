@@ -12,7 +12,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the single entry point for filesystem, search, editing, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write`, `delete` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, scans and web research.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource), such as terminals, browser pages, managed secrets, Python and web research. Workers, results, plans, workflows and questions to the person are rows of [`records.db`](host-records.md).
 
 Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
@@ -54,7 +54,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 ### HTTP actions
 
-HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks, not polling loops.
+HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl.
 
 ### Web research sources
 
@@ -103,9 +103,9 @@ Calls in one response run together only per `batch_policy`: `serial` for mutatio
 
 Programs and repository walks return handles after a bounded foreground wait.
 
-- **Command jobs.** A `running` program continues without replay. `command_output` reads retained output. `kill` targets only session jobs and their descendants.
+- **Command jobs.** A `running` program continues without replay, and its output is read from the [session records](host-records.md#command-records). `kill` targets only session jobs and their descendants.
 - **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
-- **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable lease. Restart interrupts them without replay. An interrupted program carries its continuation (`resume.command`, plus `resume.cwd` when named) with remaining time, or `resume.unavailable`. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. `subscribe` [watches a question](session.md#watching-a-question). One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated or valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and catch up only the newest instant within the shorter of one period or 24 hours.
+- **Waits and subscriptions.** `wait` in a program holds it until a job ends or a [question](session.md#watching-a-question) has an answer; `subscribe` keeps asking while work continues. A program blocked solely on `sleep` or `wait` parks without occupying a worker slot. A restart interrupts it without replay, and the interrupted program carries its continuation with the remaining time. A worker's subscriptions pass to its next round and retire when none follows; its waits and process handles end with the round. Standing timers record each miss and catch up only the newest instant within the shorter of one period or 24 hours.
 
 ### Interactive exec (PTY)
 
