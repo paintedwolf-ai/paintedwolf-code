@@ -79,7 +79,7 @@ func seedProtectedTargetWorker(t *testing.T, rel string, mkdirOnly bool) (facts 
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	service = &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: dataDir}
+	service = &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, Reject: overlayRejectFormatter(t), DataDir: dataDir}
 	return facts, service, id, filepath.ToSlash(okRel), okAbs
 }
 
