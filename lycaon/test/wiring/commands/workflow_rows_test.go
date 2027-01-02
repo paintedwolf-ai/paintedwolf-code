@@ -276,7 +276,9 @@ func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing
 			map[string]any{"agent_type": "path-explorer", "subject": "Tests", "prompt": "Find the test's entry points"},
 		}}},
 		{"workflow_advance", "plan", "execute", map[string]any{}},
-		{"workflow_transition", "reconcile", "report", map[string]any{"transition_id": "report"}},
+		// Transitioning to report delivers the turn's reply, which satisfies the
+		// report gate and finishes the archived run in done.
+		{"workflow_transition", "reconcile", "done", map[string]any{"transition_id": "report"}},
 	} {
 		_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = ? WHERE id = ?`, step.from, run.ID)
 		testutil.FailErr(t, "put the run in the phase "+step.from, err)
