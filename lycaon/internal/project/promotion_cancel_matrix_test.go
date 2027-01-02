@@ -334,6 +334,21 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft str
 				t.Fatalf("committed project after run = %#v", p)
 			}
 		}
+		if draft == "files" && mutated {
+			kept := promotedDraftRemovalPath(f.source)
+			if got, err := workspace.TreeSHA256(t.Context(), kept); err != nil || got != f.digest {
+				t.Fatalf("draft not preserved when saved folder changed: digest=%q err=%v", got, err)
+			}
+			reopened := f.reopen(t)
+			afterRestart, err := reopened.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "get project after restart", err)
+			if afterRestart.IsDraft || afterRestart.Promotion != nil || !SamePath(afterRestart.LeftoverDraft, kept) {
+				t.Fatalf("after restart: isDraft=%t promotion=%#v leftover=%q want %q", afterRestart.IsDraft, afterRestart.Promotion, afterRestart.LeftoverDraft, kept)
+			}
+			if _, err := NewPromotionEngine(reopened, initGitFn).Run(t.Context(), f.projectID); !errors.Is(err, ErrPromotionNotFound) {
+				t.Fatalf("run after restart error = %v want ErrPromotionNotFound", err)
+			}
+		}
 		assertPromotionMatrixInvariants(t, f, reg, userFileRel, userFileBody, mutated)
 		return
 	}

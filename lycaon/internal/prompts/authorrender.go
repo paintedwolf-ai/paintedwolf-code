@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PreviewTarget binds AuthorRender to an explicit reader state.
@@ -270,6 +271,7 @@ func skillPreviewReader(profileID, surfaceID string) (Reader, error) {
 		FolderDatabase: true,
 		HasGit:         true,
 		WebSearch:      true,
+		SessionMode:    string(api.SessionModeAgent),
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Offered: plan.AddressableNames(), Declared: true})
 }
 
@@ -698,6 +700,7 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 		FolderDatabase:        true,
 		HasGit:                true,
 		WebSearch:             true,
+		SessionMode:           string(api.SessionModeAgent),
 		CommandExternalHidden: vars["command_external_hidden"] == true,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: target.surfaceID, Offered: visible, Declared: true})
 }

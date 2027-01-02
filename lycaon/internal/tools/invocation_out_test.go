@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -54,7 +55,6 @@ var invocationOutRules = map[string]mergeRule{
 	"Visual":           outerEnvelope,
 	"Skill":            outerEnvelope,
 	"Process":          outerEnvelope,
-	"Verdict":          outerEnvelope,
 	"CommandProgram":   outerEnvelope,
 	"PythonReceiptID":  outerEnvelope,
 	"ProgramRefusal":   outerEnvelope,
@@ -98,7 +98,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
-	out.Command = tools.CommandOutcome{Started: true}
+	out.Command = tools.CommandOutcome{Started: true, ChangedNothing: true}
 	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
@@ -169,6 +169,9 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 					}
 				case advisoryFact:
 				}
+			}
+			if scope == tools.MergeProgram && (!parent.Command.Started || !parent.Command.ChangedNothing) {
+				t.Errorf("command outcome %+v lost fields across MergeProgram", parent.Command)
 			}
 			if lost := emptyFields(parent.RecordDeliveries); len(lost) != 0 {
 				t.Errorf("record deliveries %v did not cross", lost)
@@ -401,4 +404,106 @@ func TestNilOutIgnoresMergesTakesAndWrites(t *testing.T) {
 	if taken := out.TakeCommitted(); taken == nil || taken.SourceContext != nil {
 		t.Fatalf("a nil value yielded %+v", taken)
 	}
+}
+
+func TestToolInvocationOutAdvancesWork(t *testing.T) {
+	yes, no := true, false
+
+	t.Run("nil out advances", func(t *testing.T) {
+		var out *tools.ToolInvocationOut
+		if !out.AdvancesWork() {
+			t.Fatal("nil ToolInvocationOut should advance")
+		}
+	})
+
+	t.Run("empty out advances", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{}
+		if !out.AdvancesWork() {
+			t.Fatal("empty ToolInvocationOut should advance")
+		}
+	})
+
+	t.Run("explicit false without other effects does not advance", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{Facts: guidance.ToolResultFacts{WorkflowAdvanced: &no}}
+		if out.AdvancesWork() {
+			t.Fatal("explicit false without other effects should not advance")
+		}
+	})
+
+	t.Run("explicit true advances", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{Facts: guidance.ToolResultFacts{WorkflowAdvanced: &yes}}
+		if !out.AdvancesWork() {
+			t.Fatal("explicit true should advance")
+		}
+	})
+
+	t.Run("plan-only row writes with nil WorkflowAdvanced do not advance", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			writes []guidance.RowWrites
+			rels   []string
+		}{
+			{"plan added", []guidance.RowWrites{{Relation: recordrelations.Plan, Write: "op/0/commit", Changed: 1}}, []string{"plan"}},
+			{"plan unchanged", []guidance.RowWrites{{Relation: recordrelations.Plan, Write: "op/0/commit", Same: 1}}, nil},
+			{"plan unmatched", []guidance.RowWrites{{Relation: recordrelations.Plan, Write: "op", Unmatched: recordrelations.WriteFormUpdate}}, nil},
+			{"plan_checks added", []guidance.RowWrites{{Relation: recordrelations.PlanChecks, Write: "op/0/commit", Changed: 1}}, []string{"plan_checks"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				out := &tools.ToolInvocationOut{Facts: guidance.ToolResultFacts{RowWrites: tc.writes}}
+				for _, rel := range tc.rels {
+					out.RecordWritten(rel)
+				}
+				if out.AdvancesWork() {
+					t.Fatalf("%s: AdvancesWork() = true, want false", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("plan bookkeeping plus real work effect advances", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			apply func(out *tools.ToolInvocationOut)
+		}{
+			{"project file changed", func(out *tools.ToolInvocationOut) { out.NoteFilesChanged() }},
+			{"overlay promotion", func(out *tools.ToolInvocationOut) { out.AddOverlayPromotion(&api.OverlayPromotion{}) }},
+			{"user database changed", func(out *tools.ToolInvocationOut) { out.RecordChangedDatabase("app.db") }},
+			{"other relation written", func(out *tools.ToolInvocationOut) { out.RecordWritten(string(recordrelations.SharedFindings)) }},
+			{"other relation row write", func(out *tools.ToolInvocationOut) {
+				out.Facts = out.Facts.WithRowWrites(guidance.RowWrites{Relation: recordrelations.Workers, Write: "op/1/commit", Changed: 1})
+			}},
+			{"worker started", func(out *tools.ToolInvocationOut) { out.RecordWorkerStart(api.WorkerDispatch{WorkerID: "w1"}) }},
+			{"pending landing", func(out *tools.ToolInvocationOut) { out.MarkPendingLanding() }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				out := &tools.ToolInvocationOut{
+					Facts: guidance.ToolResultFacts{
+						WorkflowAdvanced: &no,
+						RowWrites:        []guidance.RowWrites{{Relation: recordrelations.Plan, Write: "op/0/commit", Changed: 1}},
+					},
+				}
+				out.RecordWritten(string(recordrelations.Plan))
+				tc.apply(out)
+				if !out.AdvancesWork() {
+					t.Fatalf("%s: AdvancesWork() = false, want true", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("plan bookkeeping plus scratch-only file edit does not advance", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{
+			Facts: guidance.ToolResultFacts{
+				WorkflowAdvanced: &no,
+				RowWrites:        []guidance.RowWrites{{Relation: recordrelations.Plan, Write: "op/0/commit", Changed: 1}},
+			},
+		}
+		out.RecordWritten(string(recordrelations.Plan))
+		// Scratch edits record FileEdits without NoteFilesChanged.
+		out.RecordFileEdit(api.FileEditSnapshot{Path: "$scratch/notes.txt"})
+		if out.AdvancesWork() {
+			t.Fatal("scratch-only edit beside plan bookkeeping should not advance")
+		}
+	})
 }

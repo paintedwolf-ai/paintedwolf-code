@@ -203,29 +203,23 @@ marked incomplete.
 One reader lists the scripts, styles and Vue event handlers of a file, and
 outlines, symbol search and the workspace database all use that list. The
 database has the functions and calls of every Vue script and handler. It has
-none for HTML, whose relations describe the document itself. A script that is malformed or in an unsupported language is
-reported as a gap and leaves the rest of the file readable.
+none for HTML, whose relations describe the document itself.
 
 Outlines and symbol search list what the scripts of HTML, Vue, Svelte and Astro
-files declare, each script read once with its own grammar. Text that only looks
-like a declaration is listed for files without a grammar alone.
+files declare, beside what the page itself declares. Each script is read once
+with its own grammar, so it lists the same as a file of its own. A script that
+is malformed, in an unsupported language or past a limit of the parser marks the
+file as read in part and leaves the rest of it. Text that only looks like a
+declaration is listed for files without a grammar alone.
+
+Markdown is read for its headings with the parser that renders reports, inside
+the same time limit as every other file.
 
 ## Highlighting
 
 Den uses CodeMirror grammars where they exist and keyword stream modes
 otherwise. A parsed grammar highlights embedded scripts and labelled Markdown
 fences; a stream mode has no tree, so those files fold on indentation.
-
-## Scripts inside pages and components
-
-Outlines, symbol search and the workspace map list what the scripts of HTML,
-Vue, Svelte and Astro files declare, beside what the page itself declares. Each
-script is read once with its own grammar, so it lists the same as a file of its
-own. A script that is malformed, in an unsupported language or past a limit of the
-parser marks the file as read in part and leaves the rest of it.
-
-Markdown is read for its headings with the parser that renders reports, inside
-the same time limit as every other file.
 
 ## Package registries
 

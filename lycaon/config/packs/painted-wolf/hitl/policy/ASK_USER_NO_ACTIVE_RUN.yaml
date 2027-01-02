@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_NO_ACTIVE_RUN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: no active workflow run
 what: The host has no active workflow run in which to store this decision.
 cause: The required run or its durable state is unavailable.

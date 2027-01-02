@@ -8,6 +8,7 @@ when: paintedwolf.operation == "move" && paintedwolf.rejection_code == "MOVE_PAT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:move
+x-paintedwolf-decided-by: host
 message: move:move path matches deny glob
 what: Moving {{ paintedwolf.path }} is denied by the host path policy.
 cause: A source or destination is protected.

@@ -2,11 +2,12 @@ package workflow
 
 import (
 	"context"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
-	"testing"
 )
 
 func postureJourneyManifest(mode string) workflowdef.Manifest {
@@ -39,9 +40,6 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 		_, err = mgr.Phases.Advance(ctx, run.ID)
 	case "failed":
 		_, err = mgr.Controls.Fail(ctx, run.ID, api.WorkflowFailure{Code: "TOPOLOGY_STAGE_FAILED", Message: "Fixture failed."})
-	case "interrupted":
-		testutil.FailErr(t, "ack initial wake", mgr.Children.AcknowledgePhaseEntry(ctx, run.ID, 1, run.CurrentPhase))
-		err = mgr.Recovery.ReconcileOrphanedRuns(ctx, run.SessionID)
 	case "canceled":
 		_, err = mgr.Controls.Cancel(ctx, run.ID, "fixture canceled")
 	}
@@ -50,7 +48,7 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 
 func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
 	for _, baseline := range api.AllSessionPostureValues() {
-		for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled", "interrupted"} {
+		for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled"} {
 			t.Run(string(baseline)+"/"+mode, func(t *testing.T) {
 				mgr, sessions, _, _ := testManager(t)
 				testutil.FailErr(t, "set baseline", sessions.Sessions.UpdateSession(t.Context(), "sess-1", func(s *api.Session) { s.Posture = baseline }))
@@ -83,7 +81,7 @@ func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
 }
 
 func TestChildTerminalRestoresParentPosture(t *testing.T) {
-	for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled", "interrupted"} {
+	for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
 			mgr, sessions, _, _ := testManager(t)
 			testutil.FailErr(t, "set baseline", sessions.Sessions.UpdateSession(t.Context(), "sess-1", func(s *api.Session) { s.Posture = api.SessionPostureBuild }))

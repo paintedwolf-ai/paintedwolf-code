@@ -359,38 +359,6 @@ func (a *citationGroundingAudit) recordScoutSurveyCheck(surveyed bool) (ok bool)
 	return false
 }
 
-// recordImplementerArtifactCheck records the artifact probe and reports
-// whether the worker clears the gate. An undetermined probe records as
-// advisory and does not reject: absence was never established.
-func (a *citationGroundingAudit) recordImplementerArtifactCheck(proof artifactProof) (ok bool) {
-	switch proof {
-	case artifactPresent:
-		a.passLifecycle("implementer_artifact", "Workspace artifact", "Mutation tools or workspace changes recorded")
-		return true
-	case artifactInScratch:
-		a.passLifecycle("implementer_artifact", "Workspace artifact", "Files changed only in the worker's scratch folder, none in the project")
-		return true
-	case artifactUndetermined:
-		a.addCheck(api.CitationGroundingCheck{
-			ID:      "implementer_artifact",
-			Label:   "Workspace artifact",
-			Status:  api.CitationGroundingCheckStatusAdvisory,
-			Kind:    api.CitationGroundingCheckKindLifecycle,
-			Summary: "Workspace probe could not run — artifact neither confirmed nor ruled out",
-		})
-		return true
-	default:
-		a.addCheck(api.CitationGroundingCheck{
-			ID:      "implementer_artifact",
-			Label:   "Workspace artifact",
-			Status:  api.CitationGroundingCheckStatusFailed,
-			Kind:    api.CitationGroundingCheckKindLifecycle,
-			Summary: "No mutation tool activity or workspace changes detected",
-		})
-		return false
-	}
-}
-
 // CitationGroundingWire returns a heap copy for JSON wire fields when audit data exists.
 func CitationGroundingWire(src *api.CitationGrounding) *api.CitationGrounding {
 	if src == nil || len(src.Checks) == 0 && !src.Traced && strings.TrimSpace(src.HintCode) == "" {

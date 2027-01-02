@@ -66,6 +66,21 @@ type Opts struct {
 	ReflogAction string
 	// EnglishMessages keeps Git's messages untranslated, for a caller that reads one.
 	EnglishMessages bool
+	// GitDir sets GIT_DIR directly instead of discovering .git from projectDir.
+	GitDir string
+	// CommonDir sets GIT_COMMON_DIR directly so Git does not read <git-dir>/commondir.
+	CommonDir string
+	// WorkTree sets GIT_WORK_TREE directly so Git does not obey core.worktree.
+	WorkTree string
+	// ObjectDir sets GIT_OBJECT_DIRECTORY directly so Git does not open <common-dir>/objects
+	// or read its objects/info/alternates file.
+	ObjectDir string
+	// AlternateObjectDirs sets GIT_ALTERNATE_OBJECT_DIRECTORIES directly.
+	AlternateObjectDirs []string
+	// DisableGrafts sets GIT_GRAFT_FILE to the null device so Git does not read info/grafts.
+	DisableGrafts bool
+	// NoReplaceObjects sets GIT_NO_REPLACE_OBJECTS=1 so Git ignores refs/replace/*.
+	NoReplaceObjects bool
 }
 
 // hostConfigReader reads user transport and signing configuration.
@@ -166,7 +181,7 @@ func (e execution) run(ctx context.Context, projectDir string, args []string, op
 	if err != nil {
 		return nil, -1, err
 	}
-	if err := e.auditRepoConfig(ctx, cwd); err != nil {
+	if err := e.auditRepoConfig(ctx, cwd, opts); err != nil {
 		return nil, -1, err
 	}
 	hostSigning, err := e.hostSigningEntries(ctx, opts)
@@ -334,6 +349,9 @@ func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Op
 	out := append([]string{}, prefix...)
 	out = append(out, transportArgs(ctx)...)
 	out = append(out, e.lfsFilterArgs()...)
+	if opts.DisableGrafts {
+		out = append(out, "-c", "advice.graftFileDeprecated=false")
+	}
 	for _, kv := range hostSigning {
 		kv = strings.TrimSpace(kv)
 		if kv == "" {

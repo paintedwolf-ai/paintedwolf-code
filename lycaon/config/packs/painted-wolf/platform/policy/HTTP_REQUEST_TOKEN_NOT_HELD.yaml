@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_TOKEN_NOT_HELD"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
+x-paintedwolf-decided-by: outside
 message: The token is missing from the selected jar
 what: The request references a token the jar does not hold.
 cause: A captured token is bound to its name and issuer.

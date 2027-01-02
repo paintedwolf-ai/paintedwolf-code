@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "JQ_PARSE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
+x-paintedwolf-decided-by: outside
 message: jq could not parse the document
 what: jq could not parse {{ paintedwolf.path }} as {{ paintedwolf.format }} — {{ paintedwolf.detail }}.
 cause: File is not valid for the selected format, or format auto-detection failed.

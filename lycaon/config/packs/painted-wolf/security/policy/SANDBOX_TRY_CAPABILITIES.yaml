@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused more than one capability this invocation needed
 what: In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability.

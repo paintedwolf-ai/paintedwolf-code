@@ -99,9 +99,10 @@ func TestRenderedStockCopyNeverNamesFullyRetiredTools(t *testing.T) {
 						}
 					}
 					reader, err := prompts.NewReader(prompts.HostFacts{
-						Profiles:  []sandbox.ToolProfile{profile},
-						RootCount: 1,
-						WebSearch: true,
+						Profiles:    []sandbox.ToolProfile{profile},
+						RootCount:   1,
+						WebSearch:   true,
+						SessionMode: "agent",
 					}, prompts.TurnProjection{
 						ProfileID: profile.ID,
 						Plan:      toolsurface.Compile(reachable, nil),

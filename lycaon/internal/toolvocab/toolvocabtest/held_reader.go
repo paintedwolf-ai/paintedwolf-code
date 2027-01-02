@@ -33,6 +33,7 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 		FolderDatabase:        true,
 		HasGit:                true,
 		WebSearch:             true,
+		SessionMode:           "agent",
 		CommandExternalHidden: held[toolcontract.ReachCommandExternalExec] && !held[toolcontract.ReachCommandExternalExecSelector],
 	}, prompts.TurnProjection{ProfileID: profileID, Offered: offered, Declared: true})
 }

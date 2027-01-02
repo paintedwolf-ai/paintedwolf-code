@@ -8,7 +8,36 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// DatabaseRefusal is one distinct refused statement or commit during a Python
+// run, with how many times that refusal occurred.
+type DatabaseRefusal struct {
+	Code      string                    `json:"code,omitempty"`
+	Text      string                    `json:"text"`
+	Count     int                       `json:"count,omitempty"`
+	Reject    *toolrejection.ToolReject `json:"-"`
+	Uncertain bool                      `json:"-"`
+}
+
+// DatabaseRefusals holds distinct database refusals observed during a Python
+// run in first-seen order, bounded by the inline output budget.
+type DatabaseRefusals struct {
+	Entries []DatabaseRefusal `json:"entries,omitempty"`
+	Omitted int               `json:"omitted,omitempty"`
+}
+
+// DatabaseEffects holds host-observed statement commits, refusals, and any
+// latched copy refusal during a Python run, independent of whether Python
+// caught its exceptions.
+type DatabaseEffects struct {
+	Refusals          []DatabaseRefusal
+	OmittedRefusals   int
+	UncertainRefusals int
+	Confirmed         int
+	CopyRefused       *shell.CopyRefusedError
+}
 
 // Databases is an invocation-frozen view. Order contains authorized database
 // names. Roots maps them to private operands never exposed in guest responses.
@@ -36,6 +65,11 @@ type Databases struct {
 	// Refusal returns the host code and the text a guest exception carries for
 	// a refused request. The host's database stop owns both.
 	Refusal func(error) (code, text string)
+	// RefusalDetail builds and renders the full host refusal for a refused
+	// statement or commit, from the same renderer as the shell. When set, it
+	// takes precedence over Refusal and its structured refusal is retained on
+	// the tool response even when Python catches the exception.
+	RefusalDetail func(ctx context.Context, rootName string, result shell.Result, err error) DatabaseRefusal
 	// CopyState optionally shares invocation copy-refusal and untrusted state
 	// with the host caller; when nil, workspaceSession creates a fresh one.
 	CopyState *shell.CopyState
@@ -43,6 +77,9 @@ type Databases struct {
 	// them read-only.
 	RecordRequests *shell.RecordRequestHost
 	ToolCallID     string
+	// RefusalBudgetBytes bounds the total rendered refusal text retained in
+	// memory during a run (defaults to DefaultInlineBudgetBytes).
+	RefusalBudgetBytes int
 }
 
 // writesRecords reports whether this run may change record relations through

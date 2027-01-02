@@ -21,9 +21,10 @@ func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	sticky[0] = "read"
 	deferred := []string{"command", "capture_page", "summarize"}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles(t),
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    toolProfiles(t),
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",

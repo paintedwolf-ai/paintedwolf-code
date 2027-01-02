@@ -394,6 +394,19 @@ func AgentCanOpenFiles(agentType string) (canOpen bool, ok bool) {
 	return entry.canOpenFiles, entry.ok
 }
 
+// AgentReadsProjectFilesOnly reports whether agentType is a read-only agent
+// that can open project files.
+func AgentReadsProjectFilesOnly(agentType string) bool {
+	entry := cachedAgentSurfaceChecks(agentType)
+	return entry.ok && !entry.mutationCapable && entry.surveysProjectTree
+}
+
+// RosterHasFileReader reports whether any agent in the effective roster is a
+// read-only agent that can open project files.
+func RosterHasFileReader(agents []string) bool {
+	return slices.ContainsFunc(agents, AgentReadsProjectFilesOnly)
+}
+
 // AgentRunsWithoutWorkspace accepts agents with no tree capability.
 func AgentRunsWithoutWorkspace(agentType string) bool {
 	entry := cachedAgentSurfaceChecks(agentType)

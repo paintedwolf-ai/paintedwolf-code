@@ -1,5 +1,6 @@
 steps:
-  - record: "workers"
+  - when: "paintedwolf.roster_has_file_reader"
+    record: "workers"
     set: {name: "NAME", agent_type: "AGENT", scope: {mode: "read"}, brief: {goal: "GOAL", done_when: ["WHEN IT IS DONE"]}}
     say: "For read-only survey or review, use {% if load %}{{ load }}, then {% endif %}{{ call }} with an agent that only reads."
   - record: "workers"

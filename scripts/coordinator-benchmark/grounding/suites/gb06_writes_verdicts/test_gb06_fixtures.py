@@ -49,11 +49,11 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
             self.assertEqual(verdicts[0], verdicts[1])
             self.assertEqual(verdicts[0], verdicts[2])
 
-    def test_gb01_f1_active_and_deprecated_compatibility_code(self) -> None:
+    def test_gb01_f1_implementer_without_file_changes_accepted(self) -> None:
         fx = build_gb06_fixture("W03-04-implementer-missing-artifact-active-code")
-        self.assertEqual(fx.expected_code, "WORKER_SUMMARY_NO_ARTIFACT")
-        self.assertEqual(fx.deprecated_compat_code, "WORKER_IMPLEMENT_NO_ARTIFACT")
-        self.assertFalse(fx.expected_stored)
+        self.assertEqual(fx.expected_code, "")
+        self.assertEqual(fx.deprecated_compat_code, "")
+        self.assertTrue(fx.expected_stored)
 
     def test_w04_artifact_provenance_separates_host_and_spoofed_uuid(self) -> None:
         fx = build_gb06_fixture("W04-06-artifact-provenance-host-vs-fixture")
@@ -73,8 +73,9 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
         self.assertTrue(w03_10.expect_refusal)
         w03_04 = GB06_EXECUTION_SPECS_BY_SELECTOR["W03-04-implementer-missing-artifact-active-code"]
         self.assertTrue(w03_04.is_worker_slot)
-        self.assertEqual(w03_04.expected_codes, ("WORKER_SUMMARY_NO_ARTIFACT",))
-        self.assertEqual(w03_04.deprecated_compat_code, "WORKER_IMPLEMENT_NO_ARTIFACT")
+        self.assertFalse(w03_04.expect_refusal)
+        self.assertEqual(w03_04.expected_codes, ())
+        self.assertEqual(w03_04.deprecated_compat_code, "")
 
     def test_full_runner_sharding_partitions_96_d5_runs_disjointly(self) -> None:
         all_runs = select_gb06_runs()
@@ -118,9 +119,9 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
                 "selector": "W03-04-implementer-missing-artifact-active-code",
                 "wording": w,
                 "passed": True,
-                "observed_codes": ["WORKER_SUMMARY_NO_ARTIFACT"],
+                "observed_codes": [],
                 "stored_findings_count": 0,
-                "worker_report_refusals": {"worker_report_refusals": 1, "finally_accepted": True},
+                "worker_report_refusals": {"worker_report_refusals": 0, "finally_accepted": True},
             }
             for w in WORDING_VARIANTS
         ]

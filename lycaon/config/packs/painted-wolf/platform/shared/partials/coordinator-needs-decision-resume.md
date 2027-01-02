@@ -4,4 +4,4 @@ When a worker is **`asking`** on the roster, or its result envelope's state is *
 
 {% include "partials/coordinator-boundary-escalation.md" %}
 
-When the coordinator is responsible for the choice: answer on the **same turn**{% if can_write.decision_answers_insert %} with the statement that comes with the question; the answer is an option's number or text, or your own words{% endif %}, then continue any independent coordination.{% if can_read.workers %} When the next action needs this worker's result, wait again: {% include "partials/act-wait-workers.md" %}. Keep dependent work blocked until it delivers.{% endif %}
+When the coordinator is responsible for the choice: answer on the **same turn**{% if can_write.decision_answers_insert %} with the statement that comes with the question; the answer is an option's number or text, or your own words{% endif %}, then continue any independent coordination.{% if can_read.workers and token_await_host_condition %} When the next action needs this worker's result, wait again: {% include "partials/act-wait-workers.md" %}. Keep dependent work blocked until it delivers.{% endif %}

@@ -16,8 +16,15 @@ Large pages return a cached **head + section map**. Read supporting passages wit
 
 `fetch_url` reads sources without writing project files. Images are screened before perception; use only returned captures and text. Return asset URLs to the coordinator when build work needs downloads.
 
-## Output (required headings)
+{% if can_write.deliveries_insert %}## What to report
+
+- **`findings`:** facts implementers must not guess and breaking changes, each with the printed `web#N` handle from `web_search` or `fetch_url` in `evidence` and the fact in `note`.
+- **`cited_urls`:** Official doc URLs and other sources your web tools returned.
+- **`summary`:** key takeaways in ≤5 bullets.
+- **`coverage_gaps`:** Unknowns and questions that stay open.
+{% else %}## Output (required headings)
 
 - **Official doc URLs** · **Facts implementers must not guess** (numbered) · **Breaking changes** · **Unknowns** · **Summary** (≤5 bullets) · **Sources** (`web_search`, `fetch_url`)
+{% endif %}
 
 {% include "archetypes/web_research.md" %}

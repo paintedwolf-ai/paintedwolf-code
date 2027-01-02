@@ -171,6 +171,7 @@ describe("connection-scoped shared read freshness", () => {
   it("prevents stale pre-cancel GET from clobbering promotion (same roots_generation) under reverse layering (B reads, A mutates, B refreshes)", async () => {
     const r1 = makeRoot("r1");
     const waiting = makeProject("p1", [r1], {
+      promotion_id: "00000000-0000-0000-0000-000000000001",
       destination_path: "/target",
       init_git: false,
       phase: "queued",

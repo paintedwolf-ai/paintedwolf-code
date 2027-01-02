@@ -230,7 +230,7 @@ func reviewedCount(key string, count int) string {
 }
 
 func allLiteralSets(r *invariants.Run) []LiteralSet {
-	return invariants.Part(r.Corpus, "vocab-sets literal collections", func() ([]LiteralSet, error) {
+	return invariants.FamilyPart(r.Corpus, "vocab-sets literal collections", func() ([]LiteralSet, error) {
 		out := slices.Concat(
 			extractGoSets(r),
 			extractTSSets(r),

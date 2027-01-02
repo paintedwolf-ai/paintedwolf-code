@@ -60,12 +60,19 @@ const (
 )
 
 type promotionExpectation struct {
-	destPath string
-	initGit  bool
+	promotionID string
+	destPath    string
+	initGit     bool
 }
 
 func (e *promotionExpectation) matches(p *project.Promotion) bool {
-	return p != nil && project.SamePath(p.DestinationPath, e.destPath) && p.InitGit == e.initGit
+	if p == nil {
+		return false
+	}
+	if e.promotionID != "" && p.ID != e.promotionID {
+		return false
+	}
+	return project.SamePath(p.DestinationPath, e.destPath) && p.InitGit == e.initGit
 }
 
 // runPromotion runs the project's save, reports where it is then, and returns the
@@ -113,6 +120,12 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected
 		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
+		if expected != nil && expected.promotionID != "" {
+			if before.IsDraft {
+				return before, draftPromoteCanceled, nil
+			}
+			return before, draftPromoteSaved, nil
+		}
 		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if expected != nil && !expected.matches(before.Promotion) {
@@ -146,6 +159,12 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected
 		return nil, draftPromoteNone, err
 	}
 	if before.Promotion == nil {
+		if expected != nil && expected.promotionID != "" {
+			if before.IsDraft {
+				return before, draftPromoteCanceled, nil
+			}
+			return before, draftPromoteSaved, nil
+		}
 		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
 	}
 	if expected != nil && !expected.matches(before.Promotion) {

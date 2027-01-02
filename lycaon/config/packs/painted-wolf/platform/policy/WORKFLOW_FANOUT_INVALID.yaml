@@ -11,11 +11,12 @@ when: paintedwolf.rejection_code == "WORKFLOW_FANOUT_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: '{% if paintedwolf.plan_faults %}The plan was refused with multiple faults.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}'
 what: '{% if paintedwolf.plan_faults %}The plan was refused with multiple faults: {{ paintedwolf.plan_faults }}.{% else %}{% if paintedwolf.leg %}Row {{ paintedwolf.leg }} of the plan{% else %}The plan{% endif %} was refused{% if paintedwolf.rejection_field %} for `{{ paintedwolf.rejection_field }}`{% endif %}.{% endif %}'
 cause: '{% if paintedwolf.plan_faults %}The plan failed validation on the fields listed above.{% else %}{{ paintedwolf.reason_cause }}{% endif %}'
 why: 'The plan is stored whole or not at all.'
-fix: '{% if paintedwolf.plan_faults %}Fix every listed fault{% if paintedwolf.workflow_allowed_agents %} (allowed agents: {{ paintedwolf.workflow_allowed_agents }}){% endif %} and write all rows again.{% else %}{{ paintedwolf.reason_fix }}{% endif %}'
+fix: '{% if paintedwolf.plan_faults %}Fix every listed fault{% if paintedwolf.workflow_allowed_agents %} (allowed agents: {{ paintedwolf.workflow_allowed_agents }}){% endif %} and write all rows again.{% else %}{% if paintedwolf.reason_fix %}{{ paintedwolf.reason_fix }}{% else %}Correct the invalid plan rows and write all rows again.{% endif %}{% endif %}'
 instead: 'Keep the rows that were right.'
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason

@@ -255,6 +255,9 @@ type OperationRequest struct {
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Process is what an external launch for this request starts with.
 	Process ChildProcess
 	// Check reports that a verify judges the command.
@@ -310,6 +313,8 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// VariableElementKeys returns the sorted indexes of an indexed array, or nil.
+	VariableElementKeys(name string) []int64
 	// MissingFolder returns a lost reserved folder name for the indexed
 	// value. ElementFolders is its ordered projection for array expansion.
 	MissingFolder(name string, index int64) string
@@ -393,6 +398,9 @@ type OutputDestination struct {
 	Edits bool
 	// Check reports that a verify judges the command that writes there.
 	Check bool
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Marks turns the program's marks in the staged text into their secrets.
 	Marks *SecretMarks
 }

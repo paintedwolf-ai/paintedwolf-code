@@ -219,9 +219,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	if profile.CommandScope == recordrelations.CommandScopeRecords {
-		if effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly); err != nil {
+		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		if err != nil {
 			return Reader{}, err
 		}
+		effects = effects.RestrictClasses(readOnly)
 	}
 	offered, requestable := projectReach(plan, offeredNames, host, profile)
 	commandOnFloor := plan.Immediate("command") && slices.Contains(offered, "command")
@@ -431,13 +433,12 @@ func projectReach(plan toolsurface.Plan, names []string, host HostFacts, profile
 	return offered, requestable
 }
 
-// readerSessionMode resolves the session mode a reader renders under. Unset is
-// agent, the mode a session has until it declares the ask ceiling; a value
-// outside the session-mode vocabulary is refused.
+// readerSessionMode resolves the session mode a reader renders under. Missing
+// or unknown values are refused at the source rather than defaulted.
 func readerSessionMode(raw string) (api.SessionMode, error) {
 	mode := api.SessionMode(strings.TrimSpace(raw))
 	if mode == "" {
-		return api.SessionModeAgent, nil
+		return "", fmt.Errorf("reader: session mode required")
 	}
 	if !slices.Contains(api.AllSessionModeValues(), mode) {
 		return "", fmt.Errorf("reader: unknown session mode %q", raw)

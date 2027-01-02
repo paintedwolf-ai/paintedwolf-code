@@ -173,6 +173,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if err := errors.Join(err, finishSources()); err != nil {
 		return "", err
 	}
+	recordPythonSourceDeliveries(tracked, tc, p.programs, req.Roots, req.RootSpecs, resp)
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
 	recordUnlistedValues(tc.Effects.Out, resp.UnlistedValues)
@@ -300,9 +301,9 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		Stderr:    resp.Stderr,
 		Untrusted: resp.Untrusted,
 	}
-	if resp.CopyRefused != nil {
-		out.CopyRelations = resp.CopyRefused.Relations
-		out.CopyTarget = resp.CopyRefused.Target
+	if resp.DatabaseEffects.CopyRefused != nil {
+		out.CopyRelations = resp.DatabaseEffects.CopyRefused.Relations
+		out.CopyTarget = resp.DatabaseEffects.CopyRefused.Target
 	}
 	out.CompletedEffects, out.UncertainEffects = pythonEffects(resp)
 	if resp.Stop == nil {

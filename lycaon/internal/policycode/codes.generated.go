@@ -46,10 +46,13 @@ var (
 	CaptureDownloadIncomplete                   = Code{"CAPTURE_DOWNLOAD_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CaptureDownloadRefused                      = Code{"CAPTURE_DOWNLOAD_REFUSED", api.ToolResultUiVisibilityBenign}
 	CaptureDownloadUnconfirmed                  = Code{"CAPTURE_DOWNLOAD_UNCONFIRMED", api.ToolResultUiVisibilityBenign}
+	CaptureListenerUnreadable                   = Code{"CAPTURE_LISTENER_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	CaptureModeInvalid                          = Code{"CAPTURE_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureNavigationDenied                     = Code{"CAPTURE_NAVIGATION_DENIED", api.ToolResultUiVisibilityBenign}
 	CaptureOutputOversized                      = Code{"CAPTURE_OUTPUT_OVERSIZED", api.ToolResultUiVisibilityBenign}
+	CaptureProcessNotListening                  = Code{"CAPTURE_PROCESS_NOT_LISTENING", api.ToolResultUiVisibilityBenign}
 	CaptureProcessNotRunning                    = Code{"CAPTURE_PROCESS_NOT_RUNNING", api.ToolResultUiVisibilityBenign}
+	CaptureProcessPortConflict                  = Code{"CAPTURE_PROCESS_PORT_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CaptureProjectDirInvalid                    = Code{"CAPTURE_PROJECT_DIR_INVALID", api.ToolResultUiVisibilityBenign}
 	CaptureProjectDirMissing                    = Code{"CAPTURE_PROJECT_DIR_MISSING", api.ToolResultUiVisibilityBenign}
 	CaptureRecordEmpty                          = Code{"CAPTURE_RECORD_EMPTY", api.ToolResultUiVisibilityBenign}
@@ -273,6 +276,7 @@ var (
 	JqParse                                     = Code{"JQ_PARSE", api.ToolResultUiVisibilityBenign}
 	JqPathDenied                                = Code{"JQ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	JqQueryInvalid                              = Code{"JQ_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
+	LocalListenPortConflict                     = Code{"LOCAL_LISTEN_PORT_CONFLICT", api.ToolResultUiVisibilityBenign}
 	McpCallFailed                               = Code{"MCP_CALL_FAILED", api.ToolResultUiVisibilityBenign}
 	McpConsentStateUnavailable                  = Code{"MCP_CONSENT_STATE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	McpToolError                                = Code{"MCP_TOOL_ERROR", api.ToolResultUiVisibilityBenign}
@@ -628,7 +632,6 @@ var (
 	WorkerCompletionReportMissing               = Code{"WORKER_COMPLETION_REPORT_MISSING", api.ToolResultUiVisibilityBenign}
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
-	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerLaneWorkspaceMismatch                 = Code{"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
@@ -638,7 +641,6 @@ var (
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
 	WorkerScratchHandoverRefused                = Code{"WORKER_SCRATCH_HANDOVER_REFUSED", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
-	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	WorkerTurnNoProse                           = Code{"WORKER_TURN_NO_PROSE", api.ToolResultUiVisibilityBenign}
 	WorkerTypeUnavailable                       = Code{"WORKER_TYPE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

@@ -27,7 +27,10 @@ func (r *Readers) recordFileText(ctx context.Context, rel Relation, req Request,
 	if rows == 0 || len(rel.FileText) == 0 || !req.Reads(rel.FileText...) {
 		return nil
 	}
-	if len(*req.fileTexts) == 0 || r.FileTextShown == nil {
+	if r.FileTextShown == nil {
+		return fmt.Errorf("%s: %w (FileTextShown is not set)", rel.Name, errFileTextUnrecorded)
+	}
+	if len(*req.fileTexts) == 0 {
 		return fmt.Errorf("%s: %w", rel.Name, errFileTextUnrecorded)
 	}
 	for _, file := range *req.fileTexts {

@@ -28,7 +28,7 @@ func TestSkillRuntimePlanBoundsCatalogCapabilities(t *testing.T) {
 				if profile == CoordinatorProfileID {
 					turn.SurfaceID = "implement_investigate"
 				}
-				reader, err := NewReader(HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, turn)
+				reader, err := NewReader(HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SessionMode: "agent"}, turn)
 				testutil.FailErr(t, "new reader", err)
 				vars, err := SkillVars(reader)
 				testutil.FailErr(t, "skill vars", err)
@@ -55,8 +55,9 @@ func TestCoordinatorSkillCanTeachDeferredToolWithinRuntimePlan(t *testing.T) {
 	testutil.FailErr(t, "load tool profiles", err)
 	plan := toolsurface.Compile([]string{"request_tools"}, []string{"fetch_url", "web_search"})
 	reader, err := NewReader(HostFacts{
-		Profiles:  profiles,
-		WebSearch: true,
+		Profiles:    profiles,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, TurnProjection{
 		ProfileID: CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
@@ -78,9 +79,10 @@ func TestPromptSurfaceRespectsClosedRuntimePlan(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	reader, err := NewReader(HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, TurnProjection{
 		ProfileID: CoordinatorProfileID,
 		SurfaceID: "implement_investigate",

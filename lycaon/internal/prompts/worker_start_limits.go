@@ -38,7 +38,7 @@ func boundedFields(rows []map[string]any, schema map[string]any) []map[string]an
 		field, _ := fields[name].(map[string]any)
 		entries, list := field["maxItems"]
 		characters, text := field["maxLength"]
-		if items, ok := field["items"].(map[string]any); ok && list {
+		if items, ok := field["items"].(map[string]any); ok && !text {
 			characters, text = items["maxLength"]
 		}
 		if list || text {

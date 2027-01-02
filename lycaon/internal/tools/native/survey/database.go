@@ -37,6 +37,9 @@ type DatabaseView struct {
 	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
 	// Head reads the start of a file whose name states no language.
 	Head func(ctx context.Context, path string, limit int) ([]byte, error)
+	// OpenTextFile opens one file through the host's unified file reader (the
+	// same ExecutionRevisions reader used by cat).
+	OpenTextFile func(ctx context.Context, absPath, relPath string, explicit bool) (relation.TextFile, bool, bool, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
 	MaxFiles int
 	PinnedAt time.Time

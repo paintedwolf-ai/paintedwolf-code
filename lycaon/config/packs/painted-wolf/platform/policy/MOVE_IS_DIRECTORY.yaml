@@ -8,6 +8,7 @@ when: paintedwolf.operation == "move" && paintedwolf.rejection_code == "MOVE_IS_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:move
+x-paintedwolf-decided-by: outside
 message: move:move source is a directory
 what: Move source {{ paintedwolf.path }} is a directory.
 cause: The native move operation accepts files.

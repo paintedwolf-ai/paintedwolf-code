@@ -46,30 +46,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_reason"] = string(reason)
 	}
 	if reason == shell.BudgetExceeded {
-		var limit *hardening.Limit
-		if errors.As(err, &limit) {
-			limitFacts(data, limit)
-		}
-		var memory *toolcontract.ProgramMemoryLimitError
-		if errors.As(err, &memory) {
-			data["database_limit_memory_mib"] = memory.Maximum >> 20
-		}
-		if errors.Is(err, graph.ErrLimit) {
-			data["database_limit_analysis"] = true
-		}
-		var large *relation.TooLarge
-		if errors.As(err, &large) {
-			data["database_calls_needed"] = large.Calls
-			data["database_calls_limit"] = large.Limit
-			if large.Within != "" {
-				data["database_narrower_path"] = large.Within
-			}
-		}
+		budgetFacts(data, err)
 	}
-	if count, ok := shell.RowCounts(err); ok {
-		data["database_columns_named"] = count.Columns
-		data["database_values_given"] = count.Values
-	}
+	rowCountFacts(data, err)
 	sqlFaultFacts(data, err)
 	if reason == shell.Filling {
 		var filling *relation.Filling
@@ -78,9 +57,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_files_total"] = filling.Total
 		}
 	}
-	if reason == shell.RecordsFailed {
-		slog.Error("record change failed", "error", causes(err))
-	}
+	logRecordStop(reason, err)
 	code := policycode.CommandDatabaseStateUnverified
 	if reason.IsStopped() {
 		code = policycode.CommandDatabaseStopped
@@ -222,6 +199,16 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, ReviewDetails: review, NoFallback: true}
+}
+
+func logRecordStop(reason shell.ErrorKind, err error) {
+	if reason == shell.RecordsFailed {
+		slog.Error("record change failed", "error", causes(err))
+	} else if reason == shell.Execution {
+		if _, ok := shell.RecoveryDatabase(err); ok {
+			slog.Error("record read failed", "error", causes(err))
+		}
+	}
 }
 
 // sqlFaultFacts states where SQL does not compile, and why, in the author's own
@@ -428,6 +415,43 @@ func stoppedAt(data map[string]any, statement *shell.StatementError, reason shel
 	}
 	if len(lost) > 0 {
 		data["database_lost_functions"] = lost
+	}
+}
+
+func budgetFacts(data map[string]any, err error) {
+	var limit *hardening.Limit
+	if errors.As(err, &limit) {
+		limitFacts(data, limit)
+	}
+	var memory *toolcontract.ProgramMemoryLimitError
+	if errors.As(err, &memory) {
+		data["database_limit_memory_mib"] = memory.Maximum >> 20
+	}
+	if errors.Is(err, graph.ErrLimit) {
+		data["database_limit_analysis"] = true
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		data["database_calls_needed"] = large.Calls
+		data["database_calls_limit"] = large.Limit
+		if large.Within != "" {
+			data["database_narrower_path"] = large.Within
+		}
+	}
+}
+
+func rowCountFacts(data map[string]any, err error) {
+	count, ok := shell.RowCounts(err)
+	if !ok {
+		return
+	}
+	data["database_columns_named"] = count.Columns
+	data["database_values_given"] = count.Values
+	if count.Pairs != "" {
+		data["database_value_pairs"] = count.Pairs
+	}
+	if count.FromSelect {
+		data["database_values_from_select"] = true
 	}
 }
 

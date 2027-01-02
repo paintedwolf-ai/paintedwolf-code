@@ -3,12 +3,13 @@ id: SUBMIT_VERDICT_REVIEWER_UNCITED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_uncited_reviewers, paintedwolf.verdict_kept_open]
+requires_facts: [paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_uncited_reviewers, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_REVIEWER_UNCITED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: Terminal verdict does not cite every owed reviewer.
 what: "The verdict does not cite these required reviewer envelopes: {{ paintedwolf.review_uncited_reviewers }}."

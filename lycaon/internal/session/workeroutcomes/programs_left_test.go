@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -26,6 +27,7 @@ func (r stoppedResources) StopPrograms(context.Context, string) error { return r
 // The coordinator learns from the worker's record that a program of it may still
 // run, whatever else the worker reports. An unknown failure is no record.
 func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load policy", err)
 	for name, tc := range map[string]struct {
@@ -62,7 +64,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 						ChildSessionID: child.ID, WorkerID: "job-1", Question: "Which?", Options: []string{"a", "b"},
 					}})
 				}
-				summaries.SetEvaluation(nil, hints, nil)
+				summaries.SetEvaluation(hints, nil)
 				summaries.SetProgramsLeft(func(*api.WorkerTask) bool { return tc.recorded })
 				_, err = summaries.Append(ctx, parent.ID, SummaryInput{
 					JobID: "job-1", Attempt: 1, ChildSessionID: child.ID, AgentType: "implementer", Status: string(status), Summary: "Done.", ReportEvaluated: true,

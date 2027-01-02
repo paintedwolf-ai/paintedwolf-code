@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [handover_path, handover_not_copyable, handover_missing, handover_link, handover_clashes_with, handover_review, handover_no_space]
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: A path in your scratch folder could not be copied for the worker.
 what: '{% if paintedwolf.handover_not_copyable %}`{{ paintedwolf.handover_path }}` is not a file or folder of your scratch folder that a worker can get.{% else %}{% if paintedwolf.handover_missing %}Nothing to copy was found at `{{ paintedwolf.handover_path }}`.{% else %}{% if paintedwolf.handover_link %}`{{ paintedwolf.handover_link }}` is a link that leads out of what you named for the worker.{% else %}{% if paintedwolf.handover_clashes_with %}`{{ paintedwolf.handover_clashes_with }}` and `{{ paintedwolf.handover_path }}` cannot both be copied: their last names are the same, or differ only in upper and lower case.{% else %}{% if paintedwolf.handover_review %}`{{ paintedwolf.handover_path }}` is in your scratch folder, and a reviewer gets no files from there.{% else %}{% if paintedwolf.handover_no_space %}The disk has no space left for the copies from your scratch folder.{% else %}The copies from your scratch folder could not be completed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %} No worker was started.'
 cause: A worker starts with complete copies of what you name, or not at all.

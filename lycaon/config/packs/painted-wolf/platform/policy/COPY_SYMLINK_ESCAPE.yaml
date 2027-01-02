@@ -8,6 +8,7 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_SYM
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
+x-paintedwolf-decided-by: host
 message: copy:copy symlink target escapes scope
 what: The copy source link {{ paintedwolf.path }} resolves outside the permitted scope.
 cause: The resolved target does not have the required path authority.

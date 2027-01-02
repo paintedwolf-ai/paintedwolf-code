@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SKILL_TEMPLATE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:skills_read
+x-paintedwolf-decided-by: host
 message: Skill {{ paintedwolf.name }} failed to render. {{ paintedwolf.detail }}
 what: Skill {{ paintedwolf.name }} failed to render.
 cause: The pack skill body failed pongo render under host policy vars.

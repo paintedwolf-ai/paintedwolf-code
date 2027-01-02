@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -140,7 +141,7 @@ func workerCloseoutHarness(t *testing.T) (*Host, *api.Session, *api.WorkerTask, 
 		Scope: &scope,
 	}
 	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil)
-	return mgr, child, task, nil
+	return mgr, child, task, repositories
 }
 
 func TestWorkerSourceEvidenceCloseoutDoesNotGateOnValidation(t *testing.T) {
@@ -418,12 +419,15 @@ func TestWorkerFinishRequiresCurrentJobAcceptanceWhileToolsRemain(t *testing.T) 
 		{name: "budget exhausted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, child, task, history := workerSourceEvidenceCloseoutHarness(t)
-			if tc.acceptedJob != "" {
-				history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-					Tool: "complete_leg", Outcome: tc.outcome,
-					WorkerReport: &api.WorkerReportAcceptance{WorkerID: tc.acceptedJob, Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"}, Grounding: &api.CitationGrounding{}},
-				}})
+			mgr, child, task, repositories := workerCloseoutHarness(t)
+			var history []api.Message
+			if tc.acceptedJob != "" && tc.outcome == api.ToolResultOutcomeCompleted {
+				testdbseed.InsertWorkerJob(t, repositories.DB(), tc.acceptedJob, child.ID)
+				deliverytest.Record(t, repositories.DB(), child.ID, &api.WorkerReportAcceptance{
+					WorkerID:  tc.acceptedJob,
+					Report:    &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"},
+					Grounding: &api.CitationGrounding{},
+				})
 			}
 			reject, blocked := mgr.Coordinator.Guards.BeforeFinish(workercontext.WithJob(t.Context(), task.ID), child, history, "Worker prose", guidance.CloseoutDraft{}, "", true, nil, tc.invoke)
 			if blocked != tc.blocked || (blocked && (reject == nil || reject.Code() != policycode.WorkerReportRequired)) {

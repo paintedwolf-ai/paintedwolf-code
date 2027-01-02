@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -64,21 +63,14 @@ func TestWorkerReportSubmissionPreservesOperationalFailure(t *testing.T) {
 	}
 }
 
-func TestPartialWorkerReportDoesNotRequireCompletedImplementation(t *testing.T) {
+func TestWorkerReportAcceptsAllStatusesWithoutFileChanges(t *testing.T) {
 	for _, status := range []string{"partial", "blocked", "complete"} {
 		t.Run(status, func(t *testing.T) {
-			input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{AgentType: "implementer", ChildSessionID: t.Name(), Report: workercompletion.WorkerCompletionReport{LegStatus: status, Brief: "No implementation was applied", RemainingRisk: []string{"Assigned change remains incomplete"}}})
+			input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{AgentType: "implementer", ChildSessionID: t.Name(), Report: workercompletion.WorkerCompletionReport{LegStatus: status, Brief: "No implementation was needed", RemainingRisk: []string{"No file changes made"}}})
 			receipt, err := workercompletion.AcceptWorkerReport(t.Context(), "job", input)
-			if status == "complete" {
-				rejection := toolrejection.AsToolReject(err)
-				if receipt != nil || rejection == nil || rejection.Code != policycode.WorkerSummaryNoArtifact {
-					t.Fatalf("unsupported completion accepted: receipt=%+v err=%v", receipt, err)
-				}
-				return
-			}
-			testutil.FailErr(t, "accept incomplete worker result", err)
+			testutil.FailErr(t, "accept worker result", err)
 			if receipt == nil || string(receipt.Report.LegStatus) != status {
-				t.Fatalf("lost incomplete disposition: %+v", receipt)
+				t.Fatalf("lost disposition: %+v", receipt)
 			}
 		})
 	}

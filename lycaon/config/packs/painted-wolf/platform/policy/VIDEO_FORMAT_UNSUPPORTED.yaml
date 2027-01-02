@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VIDEO_FORMAT_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: outside
 message: view_video file is not a video container
 what: '{{ tool }} did not find a video container in {{ paintedwolf.path }}{% if paintedwolf.mime %} (detected {{ paintedwolf.mime }}){% endif %}.'
 cause: The file's leading bytes are not an MP4, QuickTime, or WebM container.

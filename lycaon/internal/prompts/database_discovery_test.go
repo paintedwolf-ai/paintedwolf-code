@@ -104,7 +104,7 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 func TestDatabaseProjectionPrivateMetadata(t *testing.T) {
 	plan := toolsurface.Compile([]string{"command"}, nil)
 	profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()}
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	row := map[string]any{"id": "root", "database_location": "witness", "database": prompts.DatabaseClaim{Operand: "stale"}, "database_candidate": true, "database_root_generation": int64(4)}
 	other := map[string]any{"changes": []map[string]any{{"id": "file"}}, "after": "revised", "active_root": row}

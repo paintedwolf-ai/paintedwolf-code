@@ -8,6 +8,7 @@ when: paintedwolf.operation == "delete" && paintedwolf.rejection_code == "DELETE
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:delete
+x-paintedwolf-decided-by: outside
 message: delete rejected non-empty directory
 what: delete rejected non-empty directory {{ paintedwolf.path }} ({{ paintedwolf.entries }} entries).
 cause: delete removes files and empty directories; this target still contains entries.

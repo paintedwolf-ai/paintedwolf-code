@@ -100,11 +100,11 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		return &before, priorEntryID, err
 	}
 	exit.Release()
-	after, err := exit.FollowUp(ctx)
+	after, entryID, err := exit.followUp(ctx)
 	if err != nil {
 		return &before, exit.entryID, err
 	}
-	return after, exit.entryID, nil
+	return after, entryID, nil
 }
 
 // settleAdvance decides what a met default transition leaves: the run in the
@@ -194,7 +194,7 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 				WakeOwed:      wakeOwed,
 			})
 		}
-		return m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, committedEntryID, func(ctx context.Context) (*api.WorkflowRun, error) {
+		return m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, committedEntryID, func(ctx context.Context) (*api.WorkflowRun, int64, error) {
 			if opts.OnCommittedAdvance != nil {
 				opts.OnCommittedAdvance()
 			}
@@ -212,7 +212,7 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 		messages = append(messages, boundary)
 		run.EndMessageID = boundary.ID
 	}
-	return m.newExit(ctx, run, prevPhase, command, vars, messages, "", runstate.WorkerMutation{}, 0, func(ctx context.Context) (*api.WorkflowRun, error) {
+	return m.newExit(ctx, run, prevPhase, command, vars, messages, "", runstate.WorkerMutation{}, 0, func(ctx context.Context) (*api.WorkflowRun, int64, error) {
 		if opts.OnCommittedAdvance != nil {
 			opts.OnCommittedAdvance()
 		}
@@ -220,8 +220,8 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
 		if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
-			if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
-				return nil, err
+			if _, _, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID); err != nil {
+				return nil, 0, err
 			}
 		}
 		if auto {
@@ -231,12 +231,13 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 				m.Publication.PublishSession(ctx, run)
 			}
 		}
-		return run, nil
+		return run, 0, nil
 	})
 }
 
 // finishPhaseEntry runs post-commit phase entry hooks, phase-entry child
-// reconciliation, publication, and terminal settlement in one shared order.
+// reconciliation, publication, and terminal settlement in one shared order,
+// returning the final run and the phase entry ID it ended in.
 func (m *Service) finishPhaseEntry(
 	ctx context.Context,
 	run *api.WorkflowRun,
@@ -245,7 +246,7 @@ func (m *Service) finishPhaseEntry(
 	vars map[string]any,
 	terminalSink, auto, chosen bool,
 	opts AdvanceOptions,
-) (*api.WorkflowRun, error) {
+) (*api.WorkflowRun, int64, error) {
 	var enterErr error
 	entryID := runstate.PhaseWakeFromVars(vars, run).EntryID
 	enteredDef, hasEnteredDef := manifest.PhaseByID(next)
@@ -275,12 +276,25 @@ func (m *Service) finishPhaseEntry(
 	}
 	pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
 	if pendingChildInvoke && !opts.InReconcile && m.Settlement != nil {
-		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		reconciled, recEntryID, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
 		if err != nil && enterErr == nil {
 			enterErr = err
 		}
 		if reconciled != nil {
 			run = reconciled
+			entryID = recEntryID
+		}
+	}
+	if enterErr == nil && hasEnteredDef && !terminalSink && !pendingChildInvoke &&
+		enteredDef.HasOnEnterObligations() && !run.Status.IsTerminal() {
+		converged, convergedEntryID, err := m.convergeEnteredPhases(ctx, run, manifest, opts)
+		if err != nil {
+			enterErr = err
+		} else if converged != nil && (converged.CurrentPhase != run.CurrentPhase || converged.Status != run.Status || converged.Revision != run.Revision) {
+			if convergedEntryID > 0 {
+				entryID = convergedEntryID
+			}
+			return converged, entryID, nil
 		}
 	}
 	if chosen || prevPhase != run.CurrentPhase {
@@ -306,18 +320,18 @@ func (m *Service) finishPhaseEntry(
 		}
 	}
 	if enterErr != nil {
-		return nil, enterErr
+		return nil, 0, enterErr
 	}
 	if terminalSink && !opts.InReconcile && m.Settlement != nil {
-		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		reconciled, recEntryID, err := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if reconciled != nil {
-			return reconciled, nil
+			return reconciled, recEntryID, nil
 		}
 	}
-	return run, nil
+	return run, entryID, nil
 }
 
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
@@ -486,8 +500,8 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 			if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok &&
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
-				reconciled, recErr := m.Settlement.ReconcileRun(ctx, run.ID)
-				return reconciled, currentEntryID, recErr
+				reconciled, recEntryID, recErr := m.Settlement.ReconcileRunWithEntry(ctx, run.ID)
+				return reconciled, recEntryID, recErr
 			}
 		}
 		held, holdErr := m.holdAutoAdvance(ctx, run, check)

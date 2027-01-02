@@ -397,7 +397,11 @@ func TestPausedRunStillTakesWorkers(t *testing.T) {
 // What a unit reached before its run was canceled stays what it reached.
 func TestCancelOfARunKeepsWhatEndedBefore(t *testing.T) {
 	f := newCanceledRun(t, 2)
-	_, err := workertopologytest.DispatchAndSettle(t.Context(), f.rt, f.sql, f.tasks, f.batch.ID, f.units[0].ID, api.WorkerResult{Status: "complete", Summary: "usable"})
+	_, err := workertopologytest.DispatchAndSettle(t.Context(), f.rt, f.sql, f.tasks, f.batch.ID, f.units[0].ID, api.WorkerResult{
+		Status:           "complete",
+		Summary:          "usable",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete},
+	})
 	testutil.FailErr(t, "settle a unit", err)
 	f.cancel()
 	f.requireNothingLeft()

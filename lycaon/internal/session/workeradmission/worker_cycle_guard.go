@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,6 +65,9 @@ func ObserveTaskDispatch(
 	gc.Workers.ProfileMutationCapable = identity.MutationCapable
 	publishRepoEmptyReadOnlyFacts(ctx, deps, sess, identity, gc)
 	if code := ValidateTaskScopeForProfile(identity.MutationCapable, true, scope); code != "" {
+		if code == policycode.TaskScopeWriteRequired.String() {
+			gc.Workers.RosterHasFileReader = prompts.RosterHasFileReader(toolpolicy.StartableAgents(ctx))
+		}
 		observeCoordinatorTaskScope(gc, code, scope, nil, caps, agentType, "")
 		return nil
 	}

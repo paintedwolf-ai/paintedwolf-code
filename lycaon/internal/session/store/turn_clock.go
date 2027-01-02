@@ -126,11 +126,6 @@ func (t *sqlTurns) SettleAbandonedTurnClocks(ctx context.Context) (int, error) {
 	}
 }
 
-// LatestTurnProgress is when any of the session's turns last did durable work.
-func (t *sqlTurns) LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error) {
-	return latestTurnProgressSQL(ctx, t.core, sessionID)
-}
-
 func latestTurnProgressSQL(ctx context.Context, s *sqlCore, sessionID string) (time.Time, error) {
 	latest, err := s.queries.GetLatestTurnProgressForSession(ctx, sessionID)
 	if err != nil {

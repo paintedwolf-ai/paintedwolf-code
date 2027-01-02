@@ -181,6 +181,9 @@ type Policy struct {
 	WritableRecords map[string]recordrelations.Relation
 	// RecordsSchemas tracks attached schema aliases bound to the records database.
 	RecordsSchemas map[string]bool
+	// SavedOverrides tracks existing user tables/views in stored databases whose
+	// names collide with host relations added in later schema versions.
+	SavedOverrides map[Object]bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -218,11 +221,39 @@ func Identifier(token string) string {
 // as SQLite does.
 func (a Policy) Object(db, name string) schema.Object {
 	db = a.schemaOf(db, name)
+	if a.IsSavedOverride(db, name) {
+		return schema.Object{}
+	}
 	root, record := a.Objects[name], a.Objects[schema.RecordsSchema+"."+name]
 	if record.Kind != 0 && (a.Sourceless[db] || db == "" && (root.Kind == 0 || a.Sourceless["main"])) {
 		return record
 	}
 	return root
+}
+
+// IsSavedOverride reports whether schema db holds a pre-existing user table or
+// view whose name collides with a host relation.
+func (a Policy) IsSavedOverride(db, name string) bool {
+	if len(a.SavedOverrides) == 0 {
+		return false
+	}
+	db = Fold(db)
+	if db == "" {
+		db = "main"
+	}
+	return a.SavedOverrides[Object{DB: db, Name: Fold(name)}]
+}
+
+// SystemName reports internal host/SQLite prefixes that no user object may ever hold.
+func (a Policy) SystemName(name string) bool {
+	name = Fold(name)
+	return strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
+}
+
+// ReservedIn reports whether name is reserved in schema db, allowing existing
+// saved overrides to be updated, renamed, or dropped without data loss.
+func (a Policy) ReservedIn(db, name string) bool {
+	return a.Reserved(name) && !a.IsSavedOverride(db, name)
 }
 
 // Record returns the record relation that schema db serves as name. A table
@@ -510,8 +541,11 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthAlterTable:
 		o = Object{x, y}
+		if next := p.RenamedTable(); next != "" && a.Reserved(next) {
+			return false
+		}
 	case sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex, sqlite.AuthDropIndex, sqlite.AuthDropTempIndex:
-		if a.Reserved(y) {
+		if a.ReservedIn(db, y) {
 			return false
 		}
 		if strings.HasPrefix(x, "sqlite_autoindex_") {
@@ -521,7 +555,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthCreateTrigger, sqlite.AuthCreateTempTrigger, sqlite.AuthDropTrigger, sqlite.AuthDropTempTrigger:
 		// The body is judged each time it runs: its actions arrive with the
 		// trigger's name as their origin, under the same rules.
-		if a.Reserved(y) {
+		if a.ReservedIn(db, y) {
 			return false
 		}
 		p.Writes[Object{db, y}] = true
@@ -537,11 +571,19 @@ func (a Policy) record(p *Plan, v Action) bool {
 			return p.DDL
 		}
 	case sqlite.AuthReindex:
-		return p.DDL && !a.Reserved(x)
+		return p.DDL && !a.ReservedIn(db, x)
 	default:
 		return false
 	}
-	if a.Reserved(o.Name) || !(o.DB == "temp" || o.DB == "main" && !a.ReadOnly) {
+	isCreate := v.Code == sqlite.AuthCreateTable || v.Code == sqlite.AuthCreateTempTable ||
+		v.Code == sqlite.AuthCreateView || v.Code == sqlite.AuthCreateTempView ||
+		v.Code == sqlite.AuthCreateIndex || v.Code == sqlite.AuthCreateTempIndex ||
+		v.Code == sqlite.AuthCreateTrigger || v.Code == sqlite.AuthCreateTempTrigger
+	reserved := a.ReservedIn(o.DB, o.Name)
+	if isCreate {
+		reserved = a.Reserved(o.Name)
+	}
+	if reserved || !(o.DB == "temp" || o.DB == "main" && !a.ReadOnly) {
 		return false
 	}
 	p.Writes[o] = true

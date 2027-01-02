@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,6 +43,11 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, declare
 		if err := presentDatabaseStep(ctx, tx, program, receipts[0], g); err != nil {
 			return nil, err
 		}
+		if g.counts.total > 1 && g.input.operation != backgroundOperation {
+			if err := collectGroupWrites(ctx, tx, program, receipts[0], g, declared, display); err != nil {
+				return nil, err
+			}
+		}
 		g.key = activityKey{node: receipts[0].NodeID, operation: g.input.operation, scope: g.input.scope}
 		if g.input.operation == backgroundOperation {
 			g.key = activityKey{launch: receipts[0].ID}
@@ -59,6 +65,63 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, declare
 		}
 	}
 	return groups, nil
+}
+
+// collectGroupWrites gathers distinct write targets across repeated executions
+// of the same AST node (for example a loop writing several files), bounded to
+// 16 distinct targets so large identical loops decode nothing extra.
+func collectGroupWrites(ctx context.Context, tx *sql.Tx, program string, first api.CommandExecutionReceipt, g *activityGroup, declared activityDeclarations, display func(string) string) error {
+	var firstCanonical, firstDigest, firstReviewed string
+	if err := tx.QueryRowContext(ctx, `SELECT canonical,arguments_digest,reviewed_arguments_ref FROM invocation_program_executions WHERE program_id=? AND id=?`, program, first.ID).Scan(&firstCanonical, &firstDigest, &firstReviewed); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT min(ordinal) FROM invocation_program_executions
+ WHERE program_id=? AND node_id=? AND operation_id=? AND scope_json=?
+   AND NOT (canonical=? AND arguments_digest=? AND reviewed_arguments_ref=?)
+ GROUP BY canonical,arguments_digest,reviewed_arguments_ref
+ ORDER BY min(ordinal) LIMIT 16`, program, first.NodeID, g.input.operation, g.input.scope, firstCanonical, firstDigest, firstReviewed)
+	if err != nil {
+		return err
+	}
+	var ordinals []int64
+	for rows.Next() {
+		var ord int64
+		if err := rows.Scan(&ord); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ordinals = append(ordinals, ord)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(ordinals) == 0 {
+		return err
+	}
+	paths := activityPaths(g.input.arguments)
+	writes := append([]string(nil), paths.Writes...)
+	for _, ord := range ordinals {
+		others, _, err := readExecutions(ctx, tx, program, ord-1, 0, 1, executionSelection{})
+		if err != nil {
+			return err
+		}
+		if len(others) != 1 {
+			continue
+		}
+		otherInput, err := readActivityInput(ctx, tx, others[0], declared, display)
+		if err != nil {
+			return err
+		}
+		writes = append(writes, activityPaths(otherInput.arguments).Writes...)
+	}
+	writes = uniqueInOrder(writes)
+	if len(writes) > 16 {
+		writes = writes[:16]
+	}
+	if len(writes) > len(paths.Writes) {
+		if g.input.arguments == nil {
+			g.input.arguments = map[string]any{}
+		}
+		toolcontract.CommandPaths{Reads: paths.Reads, Writes: writes}.Put(g.input.arguments)
+	}
+	return nil
 }
 
 func groupActivity(g activityGroup) api.CommandActivity {

@@ -108,6 +108,9 @@ type sourceViewNavigation struct {
 	workersUnread bool
 	// chatRefreshDue asks for the chat's places once the tree is prepared.
 	chatRefreshDue bool
+	// pendingSavedDisclosures holds saved chat disclosures whose worker or outside
+	// folder was not yet listed when the view was created or the chat was selected.
+	pendingSavedDisclosures []wire.SourceTreeDisclosure
 }
 
 type sourceViewReviewing struct {

@@ -33,9 +33,10 @@ func testProcedureReader(t *testing.T, profileID string, offered []string) promp
 		visible = []string{}
 	}
 	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}), prompts.TurnProjection{
 		ProfileID: profileID,
 		Plan:      readerLoadedPlan(toolsurface.Compile(offered, nil), loaded),

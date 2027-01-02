@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_CHANGES_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: Changes are incomplete
 what: >-
   The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}
@@ -18,7 +19,7 @@ cause: >-
   {% if paintedwolf.changes_waiting %}Not saved yet: {{ paintedwolf.changes_waiting }}. The host still saves these changes. {% endif %}{% if paintedwolf.changes_unmerged %}Held by the open document but not on disk, because the file changed outside the editor: {{ paintedwolf.changes_unmerged }}. {% endif %}{% if paintedwolf.changes_unsaved %}Held by the open document but not on disk, because saving the file failed: {{ paintedwolf.changes_unsaved }}. {% endif %}{% if paintedwolf.changes_conflicted %}Changed by someone else after the program read or replaced them, and left as they are: {{ paintedwolf.changes_conflicted }}. {% endif %}{% if paintedwolf.changes_unresolved %}Interrupted while they were written, so their content is not known: {{ paintedwolf.changes_unresolved }}. {% endif %}{% if paintedwolf.changes_failed %}Not changed: {{ paintedwolf.changes_failed }}. {% endif %}{% if paintedwolf.changes_replaced %}Removed or replaced before the program's change could be saved in them: {{ paintedwolf.changes_replaced }}.{% endif %}
 why: ''
 fix: >-
-  {% if paintedwolf.changes_saved %}Do not run the program again as it is. {% else %}{% if paintedwolf.changes_waiting %}Do not run the program again as it is. {% endif %}{% endif %}{% if paintedwolf.changes_unmerged %}Ask the person to merge {{ paintedwolf.changes_unmerged }} in the editor, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_unsaved %}Check why {{ paintedwolf.changes_unsaved }} cannot be written, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_conflicted %}Read the files that someone else changed, then make only their changes again. {% endif %}{% if paintedwolf.changes_unresolved %}Read the interrupted files and correct them if needed. {% endif %}{% if paintedwolf.changes_failed %}Make the changes that are missing.{% endif %}
+  {% if paintedwolf.changes_saved %}Do not run the program again as it is. {% else %}{% if paintedwolf.changes_waiting %}Do not run the program again as it is. {% else %}Check the current state of the files before repeating the work. {% endif %}{% endif %}{% if paintedwolf.changes_unmerged %}Ask the person to merge {{ paintedwolf.changes_unmerged }} in the editor, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_unsaved %}Check why {{ paintedwolf.changes_unsaved }} cannot be written, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_conflicted %}Read the files that someone else changed, then make only their changes again. {% endif %}{% if paintedwolf.changes_unresolved %}Read the interrupted files and correct them if needed. {% endif %}{% if paintedwolf.changes_replaced %}Read the current files before writing to them again. {% endif %}{% if paintedwolf.changes_failed %}Make the changes that are missing.{% endif %}
 instead: ''
 x-paintedwolf-scenarios:
   - id: database-waits

@@ -3,12 +3,13 @@ id: SUBMIT_VERDICT_CITATION_UNGROUNDED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample, paintedwolf.verdict_kept_open]
+requires_facts: [paintedwolf.citation_uncredited_columns, paintedwolf.citation_uncredited_database, paintedwolf.citation_uncredited_query, paintedwolf.citation_uncredited_reason, paintedwolf.citation_uncredited_relation, paintedwolf.next_steps, paintedwolf.open_verdict, paintedwolf.rejection_code, paintedwolf.review_observed_handles, paintedwolf.review_ungrounded_sample, paintedwolf.session_records, paintedwolf.verdict_kept_open]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATION_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [verdict_repairable]
 message: One or more verdict citations were not observed in the session evidence ledger.
 what: "Some submitted citations do not resolve to the active review evidence union."

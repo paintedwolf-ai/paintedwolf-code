@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write
+x-paintedwolf-decided-by: outside
 message: searched text matches more than one line
 what: 'Nothing was written: {{ paintedwolf.occurrences }} lines of {{ paintedwolf.path }} match the searched text.'
 cause: A secret is written into exactly one line.

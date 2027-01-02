@@ -79,5 +79,25 @@ SELECT DISTINCT path
 FROM evidence_records
 WHERE session_id = sqlc.arg(session_id) AND root_id = sqlc.arg(root_id)
   AND (sqlc.arg(folder) = '' OR substr(path, 1, length(sqlc.arg(folder)) + 1) = sqlc.arg(folder) || '/')
+  AND json_valid(line_ranges)
   AND json_type(line_ranges, '$.source_delivery') = 'object'
 ORDER BY path;
+
+-- ListRecentSourceDeliveryPaths returns up to page_limit distinct (root_id, path)
+-- pairs of source deliveries for one session, most recently read first, with the
+-- total distinct count on each row so callers know how many earlier reads were
+-- left out. Uses the same delivery condition as ListSourceDeliveryPathsUnder.
+-- name: ListRecentSourceDeliveryPaths :many
+WITH distinct_reads AS (
+    SELECT root_id, path, MAX(ordinal) AS latest_ordinal
+    FROM evidence_records
+    WHERE session_id = sqlc.arg(session_id)
+      AND trim(path) != ''
+      AND json_valid(line_ranges)
+      AND json_type(line_ranges, '$.source_delivery') = 'object'
+    GROUP BY root_id, path
+)
+SELECT root_id, path, CAST(COUNT(*) OVER () AS INTEGER) AS total_count
+FROM distinct_reads
+ORDER BY latest_ordinal DESC, path ASC, root_id ASC
+LIMIT sqlc.arg(page_limit);

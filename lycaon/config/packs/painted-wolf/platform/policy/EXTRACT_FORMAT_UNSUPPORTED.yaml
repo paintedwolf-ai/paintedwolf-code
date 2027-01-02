@@ -8,6 +8,7 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:extract_archive
+x-paintedwolf-decided-by: outside
 message: archive format not supported
 what: '{% if paintedwolf.extract_invalid_format %}archive format {{ paintedwolf.extract_rejected_value }} is not supported for {{ paintedwolf.path }}.{% else %}path {{ paintedwolf.path }} ({{ paintedwolf.extract_rejected_value }}) does not have a supported archive suffix.{% endif %}'
 cause: '{% if paintedwolf.extract_invalid_format %}Explicit archive format ({{ paintedwolf.extract_format_cause }}) must be one of: {{ paintedwolf.extract_allowed }}.{% else %}Archive path suffix ({{ paintedwolf.extract_format_cause }}) must be one of: {{ paintedwolf.extract_allowed }}.{% endif %}'

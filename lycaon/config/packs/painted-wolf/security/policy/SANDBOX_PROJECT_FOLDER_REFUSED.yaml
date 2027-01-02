@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused a folder that project skills and settings are read through
 what: 'The sandbox refused this command{% if paintedwolf.made_project_folders %} to create a folder at one of {{ paintedwolf.made_project_folders }}{% endif %}{% if paintedwolf.refused_project_folders %}{% if paintedwolf.made_project_folders %} and{% endif %} to put something at {{ paintedwolf.refused_project_folders }}{% endif %}.'

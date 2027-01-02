@@ -32,6 +32,12 @@ type writers map[*ssa.Function]map[int]bool
 // Scan lists the writes into refusals of the type that their function neither
 // made nor cloned, and those it cannot follow.
 func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
+	return ScanPackages(prog, prog.AllPackages(), reject, modulePrefix)
+}
+
+// ScanPackages scans only the specified SSA packages within prog, allowing a
+// shared SSA program to serve multiple families without cross-contamination.
+func ScanPackages(prog *ssa.Program, pkgs []*ssa.Package, reject *types.Named, modulePrefix string) []Write {
 	t := &tracer{
 		reject: reject, modulePrefix: modulePrefix,
 		memberStructs: collectMemberStructs(reject, modulePrefix),
@@ -39,11 +45,20 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 		closures:      map[*ssa.Function][]*ssa.MakeClosure{}, assigned: map[*ssa.Function][]*ssa.Store{},
 		methods: map[string][]*ssa.Function{},
 	}
+	pkgSet := make(map[*ssa.Package]bool, len(pkgs))
+	for _, pkg := range pkgs {
+		if pkg != nil {
+			pkgSet[pkg] = true
+		}
+	}
 	var functions []*ssa.Function
 	seenFn := map[*ssa.Function]bool{}
 	var addFn func(*ssa.Function)
 	addFn = func(fn *ssa.Function) {
 		if fn == nil || seenFn[fn] || fn.Blocks == nil || fn.Synthetic != "" && fn.Origin() == nil {
+			return
+		}
+		if !belongsToPackages(fn, pkgSet) {
 			return
 		}
 		seenFn[fn] = true
@@ -56,7 +71,10 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 	for fn := range ssautil.AllFunctions(prog) {
 		addFn(fn)
 	}
-	for _, pkg := range prog.AllPackages() {
+	for _, pkg := range pkgs {
+		if pkg == nil {
+			continue
+		}
 		for _, member := range pkg.Members {
 			typ, ok := member.(*ssa.Type)
 			if !ok {
@@ -93,6 +111,19 @@ func Scan(prog *ssa.Program, reject *types.Named, modulePrefix string) []Write {
 		}
 		return strings.Compare(a.Origin, b.Origin)
 	})
+}
+
+func belongsToPackages(fn *ssa.Function, pkgs map[*ssa.Package]bool) bool {
+	if fn.Pkg != nil {
+		return pkgs[fn.Pkg]
+	}
+	if orig := fn.Origin(); orig != nil && orig.Pkg != nil {
+		return pkgs[orig.Pkg]
+	}
+	if parent := fn.Parent(); parent != nil {
+		return belongsToPackages(parent, pkgs)
+	}
+	return true
 }
 
 func (t *tracer) index(fn *ssa.Function) {

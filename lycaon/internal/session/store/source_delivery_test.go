@@ -387,3 +387,57 @@ func TestTheDeliveredSourcesAreEachContentOfAFileNewestFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestReadPathsReturnsMostRecentDistinctPathsWithOmittedCount(t *testing.T) {
+	dir := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(dir, "read-paths.db"))
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, dir)
+	owner := NewSQL(database)
+	owner.SetDataDir(dir)
+	session, err := owner.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	read := func(path, tag string) {
+		t.Helper()
+		content := "body-" + path + "-" + tag + "\n"
+		sum := sha256.Sum256([]byte(content))
+		size := int64(len(content))
+		pin := toolcontract.SourcePin{SourceID: "source:" + path, Revision: "rev:" + tag, Representation: toolcontract.UTF8SourceBytes, SHA256: hex.EncodeToString(sum[:]), EndByte: size}
+		observation, err := evidence.ConfirmDeliveredSource(path, pin, []byte(content), []byte(content), toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, "resp:"+tag, "deliv:"+tag)
+		testutil.FailErr(t, "confirm", err)
+		_, err = owner.Evidence.CommitDeliveredSource(t.Context(), session.ID, observation)
+		testutil.FailErr(t, "commit", err)
+	}
+
+	read("a.go", "1")
+	read("b.go", "2")
+	read("c.go", "3")
+	read("d.go", "4")
+	// Re-read a.go so it moves to the front as the most recent read.
+	read("a.go", "5")
+	// Secret-exposure markers and non-delivery evidence must not appear.
+	testutil.FailErr(t, "secret marker", owner.Evidence.MarkSecretExposureOnRead(t.Context(), session.ID, ".env"))
+	testutil.FailErr(t, "write record", owner.Evidence.UpsertEvidenceRecord(t.Context(), session.ID, evidence.Record{
+		Handle: "write#1", Kind: "write", Shape: evidence.ShapeFileRegion, Path: "written.go",
+	}))
+
+	got, omitted, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 3)
+	testutil.FailErr(t, "ReadPaths(3)", err)
+	want := []string{"a.go", "d.go", "c.go"}
+	if !slices.Equal(got, want) || omitted != 1 {
+		t.Fatalf("ReadPaths(3) = (%v, %d), want (%v, 1)", got, omitted, want)
+	}
+
+	all, omittedAll, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 10)
+	testutil.FailErr(t, "ReadPaths(10)", err)
+	wantAll := []string{"a.go", "d.go", "c.go", "b.go"}
+	if !slices.Equal(all, wantAll) || omittedAll != 0 {
+		t.Fatalf("ReadPaths(10) = (%v, %d), want (%v, 0)", all, omittedAll, wantAll)
+	}
+
+	none, omittedZero, err := owner.Evidence.ReadPaths(t.Context(), session.ID, 0)
+	testutil.FailErr(t, "ReadPaths(0)", err)
+	if len(none) != 0 || omittedZero != 0 {
+		t.Fatalf("ReadPaths(0) = (%v, %d), want ([], 0)", none, omittedZero)
+	}
+}

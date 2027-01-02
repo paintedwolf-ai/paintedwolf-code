@@ -238,7 +238,7 @@ func TestProseRetryWatchReceipts(t *testing.T) {
 				chunk := modelcall.StreamChunk{ProviderID: "mock", Model: "priced", Done: true,
 					Usage: modelcall.TokenUsage{PromptTokens: 10, CompletionTokens: len(ids)}}
 				if len(ids) == 1 {
-					chunk.ToolCalls = []api.ToolCall{{ID: "up-1", Name: "skills_read"}}
+					chunk.ToolCalls = []api.ToolCall{{ID: "up-1", Name: "command", Args: map[string]any{"command": "true"}}}
 				} else if tc.retryState == "reported" {
 					chunk.Content = "summary"
 				} else {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -251,6 +252,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
 		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
+		o.Facts = o.Facts.WithWorkflowAdvanced(child.Facts.WorkflowAdvanced)
 		o.Facts = o.Facts.WithResultWorkers(child.Facts.ResultWorkers...).WithScratchWorkers(child.Facts.ScratchWorkers...)
 		o.Facts = o.Facts.WithReadBeforeLanding(child.Facts.ReadBeforeLanding...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
@@ -261,6 +263,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.Merge(child.Facts)
 		child.Facts.Codes, child.Facts.Feedback = nil, nil
 		o.Command.Started = o.Command.Started || child.Command.Started
+		o.Command.ChangedNothing = child.Command.ChangedNothing
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
 	}
@@ -306,6 +309,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 type CommandOutcome struct {
 	// Started records whether any operation started.
 	Started bool
+	// ChangedNothing is set when the program ended and every step is recorded as
+	// without effect. Unset means that something may have changed.
+	ChangedNothing bool
 	// Signaled lists the programs that kill and pkill signaled, in order.
 	Signaled []SignaledProgram
 	// EndedJobs lists the jobs whose end a wait of the program took, in order.
@@ -837,4 +843,71 @@ func (o *ToolInvocationOut) truncateSourceContext() {
 		o.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{}}
 	}
 	o.SourceContext.Truncated = true
+}
+
+// AdvancesWork reports whether this call's outcome moved the work forward.
+// A call that explicitly advanced the plan wins; a call whose only recorded
+// effect is non-advancing plan bookkeeping does not advance; any other real
+// effect (such as changing a project file, a user database, or another
+// relation) still counts as advancing.
+func (o *ToolInvocationOut) AdvancesWork() bool {
+	if o == nil {
+		return true
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.Facts.WorkflowAdvanced != nil && *o.Facts.WorkflowAdvanced {
+		return true
+	}
+	if o.hasOtherWorkEffectLocked() {
+		return true
+	}
+	if o.Facts.WorkflowAdvanced != nil {
+		return *o.Facts.WorkflowAdvanced
+	}
+	if o.onlyPlanRowWritesLocked() {
+		return false
+	}
+	return true
+}
+
+func (o *ToolInvocationOut) hasOtherWorkEffectLocked() bool {
+	if o.filesChanged || o.OverlayPromotion != nil || len(o.changedDatabases) > 0 ||
+		len(o.workerStarts) > 0 || len(o.notes) > 0 || o.TurnEffect != nil ||
+		o.WorkerReport != nil || o.pendingLanding || o.Process != nil ||
+		o.Completion != nil || len(o.Command.Signaled) > 0 || len(o.Command.EndedJobs) > 0 {
+		return true
+	}
+	for _, rel := range o.recordsWritten {
+		if !isPlanProgressRelation(recordrelations.Name(rel)) {
+			return true
+		}
+	}
+	for _, w := range o.Facts.RowWrites {
+		if w.Changed > 0 && !isPlanProgressRelation(w.Relation) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *ToolInvocationOut) onlyPlanRowWritesLocked() bool {
+	if len(o.Facts.RowWrites) == 0 && len(o.recordsWritten) == 0 {
+		return false
+	}
+	for _, rel := range o.recordsWritten {
+		if !isPlanProgressRelation(recordrelations.Name(rel)) {
+			return false
+		}
+	}
+	for _, w := range o.Facts.RowWrites {
+		if !isPlanProgressRelation(w.Relation) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPlanProgressRelation(rel recordrelations.Name) bool {
+	return rel == recordrelations.Plan || rel == recordrelations.PlanChecks || rel == recordrelations.ResultAcknowledgements
 }

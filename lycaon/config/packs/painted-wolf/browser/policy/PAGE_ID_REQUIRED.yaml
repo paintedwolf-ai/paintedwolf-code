@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "PAGE_ID_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_page_session
+x-paintedwolf-decided-by: host
 message: page tool requires a non-empty id from page_open
 what: id was missing or empty.
 cause: page_act / page_snapshot / page_close address a held page by id.

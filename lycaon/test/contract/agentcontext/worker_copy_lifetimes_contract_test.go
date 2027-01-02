@@ -82,7 +82,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 		}
 	}
 
-	if reader, err := prompts.NewReader(prompts.HostFacts{}, prompts.TurnProjection{
+	if reader, err := prompts.NewReader(prompts.HostFacts{SessionMode: "agent"}, prompts.TurnProjection{
 		Declared: true,
 	}); err == nil || reader.Valid() {
 		t.Fatalf("withheld ProfileID succeeded: valid=%v err=%v", reader.Valid(), err)
@@ -212,10 +212,11 @@ func TestWorkerCopyLifetimesAndSkillHistory(t *testing.T) {
 		loaded[name] = true
 	}
 	readerA, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		HasGit:    true,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		HasGit:      true,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surface.SurfaceImplementDispatch,

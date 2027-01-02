@@ -241,12 +241,24 @@ func (r OperationResult) StateChanged() bool {
 	return effect == ObservedEffectCompleted || effect == ObservedEffectAttempted
 }
 
+// NestedGitKind describes what kind of .git entry stands inside a folder that
+// a restore would replace with a file.
+type NestedGitKind string
+
+const (
+	NestedGitDirectory NestedGitKind = "directory"
+	NestedGitLink      NestedGitKind = "link"
+	NestedGitEntry     NestedGitKind = "entry"
+)
+
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
 	Reason RefusalReason
 	Paths  []string
 	// Files counts what a folder holds when that is the reason.
 	Files int
+	// NestedKind describes the .git entry when Reason is RefusedFolderHoldsRepository.
+	NestedKind NestedGitKind
 	// Ref is the branch or stash entry the request named, for a refusal about it.
 	Ref string
 	// Operation is the merge or sequence that is, or is not, under way.
@@ -267,6 +279,8 @@ func (e *OperationError) Data() map[string]any {
 		if len(e.Paths) >= 2 {
 			data["git_replaced_folder"], data["git_nested_repository"] = e.Paths[0], e.Paths[1]
 		}
+		data["git_nested_repository_is_link"] = e.NestedKind == NestedGitLink
+		data["git_nested_repository_is_entry"] = e.NestedKind == NestedGitEntry
 	case RefusedFolderHoldsManyFiles:
 		if len(e.Paths) >= 1 {
 			data["git_replaced_folder"], data["git_replaced_folder_files"], data["max_paths"] = e.Paths[0], e.Files, DefaultGitRestoreMaxPaths

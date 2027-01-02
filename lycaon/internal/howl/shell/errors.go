@@ -393,11 +393,27 @@ func report(ctx context.Context, err *error) {
 }
 
 func (e *diagnostic) Error() string {
+	base := string(Kind(e.cause))
 	var stmt *StatementError
 	if errors.As(e.cause, &stmt) {
-		return fmt.Sprintf("statement %d: %s", stmt.Index, Kind(e.cause))
+		base = fmt.Sprintf("statement %d: %s", stmt.Index, Kind(e.cause))
 	}
-	return string(Kind(e.cause))
+	if detail := e.detail(); detail != "" {
+		return base + ": " + detail
+	}
+	return base
+}
+
+func (e *diagnostic) detail() string {
+	var failed *failedDatabaseError
+	if !errors.As(e.cause, &failed) || failed.cause == nil {
+		return ""
+	}
+	var raw *sqlite.Error
+	if errors.As(failed.cause, &raw) {
+		return ""
+	}
+	return failed.cause.Error()
 }
 
 // A lookup failure carries only a canonical public relation or an empty
@@ -474,7 +490,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		relation, _ := coded.RejectData()["database_relation"].(string)
 		return relation, true
 	}
-	if fault, ok := SQLFault(err); ok && fault.HeldBy == recordrelations.RootDatabase {
+	if fault, ok := SQLFault(err); ok && (fault.HeldBy == recordrelations.RootDatabase || fault.HeldBy == recordrelations.RecordsDatabase) {
 		return "", true
 	}
 	return "", reason == ReadOnly || reason.IsRecoverySafe()

@@ -103,7 +103,7 @@ func fileFacts(t *testing.T, rootCount int, tools []string) workspaceFacts {
 	for _, name := range tools {
 		profile.Tools[name] = true
 	}
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: rootCount, WebSearch: true},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: rootCount, WebSearch: true, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: profile.ID, Plan: toolsurface.Compile(tools, nil), Offered: tools})
 	contractcheck.FailErr(t, "reader", err)
 	facts := reader.Facts()

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_RESPONSE_TYPE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: "The requested response_type {{ paintedwolf.response_type }} is not supported."
 what: "The requested response_type {{ paintedwolf.response_type }} is not supported."
 cause: "The response channel must be one of the types declared by the `user_questions` table."

@@ -60,9 +60,9 @@ func measuredSession(t *testing.T) (*session, *queryLedger, *strings.Builder) {
 	h := &queryLedger{testHost: graphHost(t)}
 	h.facts["calls"] = append(h.facts["calls"], []any{"work", "done", "a.py", int64(7), int64(1), "t", "w", "d", int64(1), "returned", "python"})
 	h.facts["definitions"] = [][]any{
-		{"x", "x", "a.x", "function", "a.py", int64(2), int64(0), "python"},
-		{"w", "work", "a.work", "function", "a.py", int64(6), int64(0), "python"},
-		{"d", "done", "a.done", "function", "a.py", int64(9), int64(0), "python"},
+		{"x", "x", "a.x", "function", "a.py", int64(2), int64(0), "python", nil, "v1"},
+		{"w", "work", "a.work", "function", "a.py", int64(6), int64(0), "python", nil, "v1"},
+		{"d", "done", "a.done", "function", "a.py", int64(9), int64(0), "python", nil, "v1"},
 	}
 	var out strings.Builder
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Stderr: io.Discard}, mainPath, true)

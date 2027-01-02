@@ -66,9 +66,10 @@ func measureCoordinatorInjectBlock(
 		plan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
 		contractcheck.FailErr(t, "CompileSurfacePlan turn_state", err)
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
+			Profiles:    profiles,
+			RootCount:   1,
+			WebSearch:   true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "implement_investigate",
@@ -112,8 +113,9 @@ func measureCoordinatorInjectBlock(
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
 		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
+			Profiles:    profiles,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: profile,
 			SurfaceID: surfaceID,

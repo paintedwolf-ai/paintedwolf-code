@@ -131,7 +131,6 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Sess
 		WorkflowHints:     m.workflowHints,
 		RenderWorkerKick:  m.RenderKick,
 		NextRequestReader: m.NextRequestReader,
-		WorkspaceCheck:    m.WorkspaceCheck,
 		Ledger:            m.evidenceStore,
 		Pipeline:          m.pipeline,
 		DecisionPending:   m.DecisionPending,

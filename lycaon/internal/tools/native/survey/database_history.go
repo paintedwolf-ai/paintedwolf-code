@@ -75,6 +75,9 @@ func (v *DatabaseView) Base(ctx context.Context, reads graph.Reads) (graph.View,
 	v.ensureScope()
 	// The historical inventory owns only commit captures. Admission always
 	// uses the current lease, without copying live editor and catalog handles.
+	// OpenTextFile is intentionally omitted so text-table reads against a
+	// historical view refuse with graph.ErrTextUnavailable instead of
+	// returning a silent empty answer.
 	b.base = DatabaseView{IdentityValue: v.IdentityValue, held: h}
 	b.base.IdentityValue.SnapshotID = b.tree.Revision()
 	v.history = b
@@ -298,7 +301,7 @@ func (b *historyView) list(ctx context.Context) {
 		b.base.files[name] = item
 		files = append(files, item.file)
 		return nil
-	})
+	}, func(string) { partial = true })
 	_, _ = b.base.remember(ctx, files, partial || err != nil)
 }
 

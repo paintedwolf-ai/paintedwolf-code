@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "report_document_invalid"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [fatal_report_defect, report_document]
 message: The run report closeout is missing a structured field
 what: 'The run report cannot be built from this closeout: {{ paintedwolf.rejection_reason }}.'

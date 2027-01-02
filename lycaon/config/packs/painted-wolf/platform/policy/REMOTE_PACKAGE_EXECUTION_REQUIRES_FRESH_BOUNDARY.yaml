@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOU
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: downloaded package code needs a fresh boundary
 what: 'the package action `{{ paintedwolf.command }}` needs a fresh remote-package execution boundary.'

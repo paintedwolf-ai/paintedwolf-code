@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -183,43 +185,126 @@ func (r *Runtime) projectWorkerUnit(
 	w workerrecords.Worker,
 ) (status api.LegStatus, summary, jobID string, err error) {
 	actor := coordinatorActorForSession(w.SessionID)
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	stateSummary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return "", "", "", err
 	}
-	if len(rounds) == 0 {
-		if w.ClosedAt != "" {
-			return api.LegStatusCanceled, "", "", nil
-		}
-		return api.LegStatusPending, "", "", nil
+	obs, err := workeroutcomes.StateReader{
+		Jobs:      r.Tasks,
+		Decisions: r.Decisions,
+	}.Observe(ctx, actor, w, stateSummary, nil)
+	if err != nil {
+		return "", "", "", err
 	}
-	latest := rounds[len(rounds)-1]
-	jobID = latest.JobID
-	if jobID != "" {
-		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
-		if err != nil {
-			return "", "", "", err
+	if stateSummary.LatestRound == nil {
+		return legStatusFromView(obs.View, obs.Facts, false, nil), "", "", nil
+	}
+	jobID = stateSummary.LatestRound.JobID
+	if obs.LatestJob == nil {
+		// Only the job says how its round ended; a failed one has a result too.
+		return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
+	}
+	status = legStatusFromView(obs.View, obs.Facts, true, obs.LatestJob)
+	switch status {
+	case api.LegStatusComplete:
+		if obs.LatestJob.Result != nil {
+			summary = strings.TrimSpace(obs.LatestJob.Result.Summary)
 		}
-		if ok {
-			switch task.Status {
-			case api.WorkerStatusPending, api.WorkerStatusHeld:
-				return api.LegStatusDispatched, "", jobID, nil
-			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
-				return api.LegStatusRunning, "", jobID, nil
-			case api.WorkerStatusComplete:
-				if task.Result != nil {
-					summary = strings.TrimSpace(task.Result.Summary)
+	case api.LegStatusFailed:
+		summary = unitFailureSummary(obs.LatestJob)
+	}
+	return status, summary, jobID, nil
+}
+
+func unitFailureSummary(job *api.WorkerTask) string {
+	if job == nil {
+		return ""
+	}
+	if job.Result != nil {
+		if s := strings.TrimSpace(job.Result.Summary); s != "" {
+			return s
+		}
+		if cr := job.Result.CompletionReport; cr != nil {
+			if b := strings.TrimSpace(cr.Brief); b != "" {
+				return b
+			}
+			var risks []string
+			for _, risk := range cr.RemainingRisk {
+				if trimmed := strings.TrimSpace(risk); trimmed != "" {
+					risks = append(risks, trimmed)
 				}
-				return api.LegStatusComplete, summary, jobID, nil
-			case api.WorkerStatusFailed:
-				return api.LegStatusFailed, "", jobID, nil
-			case api.WorkerStatusCanceled:
-				return api.LegStatusCanceled, "", jobID, nil
+			}
+			if len(risks) > 0 {
+				return strings.Join(risks, "; ")
+			}
+			var gaps []string
+			for _, gap := range cr.CoverageGaps {
+				if reason := strings.TrimSpace(gap.Reason); reason != "" {
+					gaps = append(gaps, reason)
+				} else if subj := strings.TrimSpace(gap.Subject); subj != "" {
+					gaps = append(gaps, subj)
+				}
+			}
+			if len(gaps) > 0 {
+				return strings.Join(gaps, "; ")
 			}
 		}
+		if r := strings.TrimSpace(job.Result.Response); r != "" {
+			return r
+		}
 	}
-	// Only the job says how its round ended; a failed one has a result too.
-	return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
+	return strings.TrimSpace(job.Error)
+}
+
+func settledRoundLegStatus(latest *workerstate.Round, job *api.WorkerTask) api.LegStatus {
+	if job != nil && workeroutcomes.TaskResultStanding(job).CarriesOn() {
+		return api.LegStatusDispatched
+	}
+	if latest != nil && latest.Reported {
+		if job != nil && api.WorkerTaskLegStatus(*job) == string(api.CompletionLegStatusBlocked) {
+			return api.LegStatusFailed
+		}
+		return api.LegStatusComplete
+	}
+	if job != nil && job.Status == api.WorkerStatusCanceled {
+		return api.LegStatusCanceled
+	}
+	return api.LegStatusFailed
+}
+
+func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound bool, job *api.WorkerTask) api.LegStatus {
+	switch view.State {
+	case api.WorkerStateClosed:
+		if hasRound && facts.Latest != nil && facts.Latest.Settled {
+			return settledRoundLegStatus(facts.Latest, job)
+		}
+		return api.LegStatusCanceled
+	case api.WorkerStatePlanned:
+		return api.LegStatusPending
+	case api.WorkerStateWaiting, api.WorkerStateAsking:
+		return api.LegStatusHeld
+	case api.WorkerStateWorking:
+		if view.Reason == workerstate.ReasonQueued {
+			return api.LegStatusDispatched
+		}
+		return api.LegStatusRunning
+	case api.WorkerStateDelivered:
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateIdle:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateFailed:
+		return settledRoundLegStatus(facts.Latest, job)
+	case api.WorkerStateRecovering:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return api.LegStatusHeld
+	default:
+		return api.LegStatusPending
+	}
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

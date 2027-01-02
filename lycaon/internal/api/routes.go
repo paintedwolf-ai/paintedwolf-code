@@ -108,7 +108,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationUpdateBlueprint, s.holdProject(s.Admin.Workflow.BlueprintRoutes.HandleUpdateBlueprint))
 		s.registerV1Operation(r, operationDeleteBlueprint, s.holdProject(s.Admin.Workflow.BlueprintRoutes.HandleDeleteBlueprint))
 		s.registerV1Operation(r, operationApproveBlueprint, s.Admin.Workflow.BlueprintRoutes.HandleApproveBlueprint)
-		s.registerV1Operation(r, operationLaunchBlueprint, s.Admin.Workflow.BlueprintRoutes.HandleLaunchBlueprint)
+		s.registerV1Operation(r, operationLaunchBlueprint, s.holdProject(s.Admin.Workflow.BlueprintRoutes.HandleLaunchBlueprint))
 
 		s.registerProjectRoutes(r)
 

@@ -10,11 +10,12 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -59,7 +60,7 @@ func vendorSites(r *invariants.Run, file string, ledger any) []*yaml.Node {
 }
 
 func vendors(r *invariants.Run) []vendor {
-	return invariants.Part(r.Corpus, rulesLedger, func() ([]vendor, error) {
+	return invariants.FamilyPart(r.Corpus, rulesLedger, func() ([]vendor, error) {
 		var ledger scantest.RulesProvenanceConfig
 		rows := vendorSites(r, rulesLedger, &ledger)
 		var out []vendor
