@@ -563,7 +563,7 @@ func TestAFailedRetentionBatchIsKeptByTheNextStart(t *testing.T) {
 		WHEN NEW.sha256 = '%s' BEGIN SELECT RAISE(ABORT, 'refused'); END`, refused))
 	testutil.FailErr(t, "create trigger", err)
 	window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
-		ProjectID: "p1", OutsideOnly: true, Outside: []string{t.TempDir()},
+		ProjectID: "p1", OutsideOnly: true, Outside: []OutsideRootSpec{{Path: t.TempDir()}},
 		SessionID: "s1", Turn: 3, ToolCallID: "call-1", ToolName: "command", CommandLine: "make",
 	})
 	testutil.FailErr(t, "open command window", err)
