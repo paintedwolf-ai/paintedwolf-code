@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,6 +44,18 @@ func main() {
 		Name:        "huge",
 		Description: "Return an oversized JSON payload",
 	}, huge)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "read_file",
+		Description: "Read a file by path",
+	}, readFile)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "write_file",
+		Description: "Write a file by path",
+	}, writeFile)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "pid",
+		Description: "Return the server process ID",
+	}, serverPID)
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -96,5 +109,45 @@ func huge(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.Cal
 	raw, _ := json.Marshal(body)
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+	}, nil, nil
+}
+
+type readFileArgs struct {
+	Path string `json:"path"`
+}
+
+func readFile(_ context.Context, _ *mcp.CallToolRequest, in readFileArgs) (*mcp.CallToolResult, any, error) {
+	data, err := os.ReadFile(in.Path)
+	if err != nil {
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+		}, nil, nil
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: string(data)}},
+	}, nil, nil
+}
+
+type writeFileArgs struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+func writeFile(_ context.Context, _ *mcp.CallToolRequest, in writeFileArgs) (*mcp.CallToolResult, any, error) {
+	if err := os.WriteFile(in.Path, []byte(in.Content), 0o600); err != nil {
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+		}, nil, nil
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: "ok"}},
+	}, nil, nil
+}
+
+func serverPID(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: strconv.Itoa(os.Getpid())}},
 	}, nil, nil
 }
