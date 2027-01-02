@@ -66,7 +66,8 @@ func controlPlaneReject(tctx tools.ToolContext, modelPath string, op sandbox.Pat
 	}
 	return &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied,
-		Data: map[string]any{"path": filepath.ToSlash(abs), "mode": mode},
+		Data: map[string]any{"path": filepath.ToSlash(abs), "mode": mode,
+			"exact_read_asks": op == sandbox.PathOpRead && confine.ExactReadAsks(abs, tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir)},
 	}
 }
 
@@ -197,6 +198,7 @@ func unfollowedEntry(tctx tools.ToolContext, writeRoot string, root projectroot.
 		DisplayPath: QualifyAbs(tctx, root, filepath.Join(root.Path, filepath.FromSlash(scopeRel))),
 		ScopeRel:    scopeRel,
 		Root:        root,
+		External:    root.External,
 	}
 }
 
@@ -330,7 +332,7 @@ func IsSpecialMutationRel(rel string) bool {
 
 // RecordResolvedMutation records a primary-tree write for an already-resolved path.
 func RecordResolvedMutation(ctx context.Context, tctx tools.ToolContext, resolved Resolved) {
-	if tctx.Source.MutationRecorder == nil || resolved.External || strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
+	if tctx.Source.MutationRecorder == nil || resolved.External || resolved.Root.External || strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
 		return
 	}
 	rel := resolved.ScopeRel

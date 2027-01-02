@@ -57,6 +57,17 @@ func waitForCrashStaging(t *testing.T, h *wiring.Harness, crashed map[string]str
 	testutil.WaitFor(t, "source snapshot sweep commits staging cleanup", settled)
 }
 
+// waitForBlobQueueDrained returns once the background blob sweep settled every
+// queued blob, including those the snapshot sweep released during this boot.
+func waitForBlobQueueDrained(t *testing.T, h *wiring.Harness) {
+	t.Helper()
+	testutil.WaitFor(t, "source blob sweep drains its queue", func() bool {
+		var queued bool
+		testutil.FailErr(t, "read queued source blobs", h.DB.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM source_blob_reclaim_queue)`).Scan(&queued))
+		return !queued
+	})
+}
+
 // unpublishedCrashRows identifies partial capture data from the exited turn.
 // Snapshot roots retain manifests, and their layouts retain chunks. A chunk
 // shared with a published manifest must survive even if another capture died.

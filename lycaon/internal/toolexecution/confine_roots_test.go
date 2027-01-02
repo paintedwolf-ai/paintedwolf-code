@@ -208,7 +208,7 @@ func TestConfineRootsSkipsBlankPaths(t *testing.T) {
 func TestValidateRootsForActionPublishRegisteredCode(t *testing.T) {
 	for name, reject := range map[string]*toolrejection.ToolReject{
 		"attached": tools.ValidateAttachedRootsForAction([]string{"relative"}),
-		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}),
+		"granted":  tools.ValidateGrantedRootsForAction([]string{"relative"}, ""),
 	} {
 		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("%s reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", name, reject)
