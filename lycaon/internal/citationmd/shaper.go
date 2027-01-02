@@ -219,6 +219,57 @@ func (s *shaper) retractNeighbour() {
 	s.reclaimSpace()
 }
 
+// leadSignLength returns the byte length of a dash or colon at the end of s.out
+// that led into a removed node, or 0 if none stands there.
+func (s *shaper) leadSignLength() int {
+	if !s.visible {
+		return 0
+	}
+	floor := max(s.literalEnd, s.lineOut)
+	n := len(s.out)
+	if n <= floor {
+		return 0
+	}
+	switch {
+	case s.out[n-1] == ':':
+		if n-1 > floor && s.out[n-2] == '\\' {
+			return 0
+		}
+		return 1
+	case n-floor >= 3 && (string(s.out[n-3:n]) == "—" || string(s.out[n-3:n]) == "–"):
+		if n-3 > floor && s.out[n-4] == '\\' {
+			return 0
+		}
+		return 3
+	case n-floor >= 2 && s.out[n-2] == '-' && s.out[n-1] == '-':
+		if n-2 > floor && (s.out[n-3] == '-' || s.out[n-3] == '\\') {
+			return 0
+		}
+		return 2
+	case s.out[n-1] == '-' && s.pendingSpace() && n-1 > floor && isSpaceByte(s.out[n-2]):
+		before := n - 2
+		for before > floor && isSpaceByte(s.out[before-1]) {
+			before--
+		}
+		if before > floor {
+			return 1
+		}
+	}
+	return 0
+}
+
+// retractLeadSign takes back a dash or colon that only led into a removed node,
+// along with any horizontal space before it.
+func (s *shaper) retractLeadSign() bool {
+	length := s.leadSignLength()
+	if length == 0 {
+		return false
+	}
+	s.out = s.out[:len(s.out)-length]
+	s.reclaimSpace()
+	return true
+}
+
 // retractConjunction takes back a conjunction left with nothing to join.
 func (s *shaper) retractConjunction() bool {
 	for _, word := range []string{" and", " or", " &"} {
