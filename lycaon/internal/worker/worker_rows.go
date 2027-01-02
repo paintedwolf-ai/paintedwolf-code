@@ -478,7 +478,7 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 	stop, err := w.stops.Workers.StopTx(ctx, tx, rowActor(c), op, id, reason)
 	if err != nil {
 		name, _ := r.Before["name"].(string)
-		return out, ToolRejectFromError(stopWorkerRow, name, "", err)
+		return out, ToolRejectFromError(ctx, stopWorkerRow, name, "", err)
 	}
 	if r.Copied && reason != "" {
 		if err := w.starts.deps.WorkerRecords.Within(tx).MarkTextCopied(ctx, id); err != nil {

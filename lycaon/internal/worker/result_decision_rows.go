@@ -63,7 +63,7 @@ func (d *ResultDecisionRows) Prepare(ctx context.Context, c recordcommits.Commit
 		}
 		ref, unlock, err := d.Results.Result(ctx, sessionCoordinator(c.SessionID), request.ResultID, decisionOperation(r.Relation))
 		if err != nil {
-			return nil, rowRefusal(r, ToolRejectFromError(string(r.Relation), "", "", err, request.ResultID))
+			return nil, rowRefusal(r, ToolRejectFromError(ctx, string(r.Relation), "", "", err, request.ResultID))
 		}
 		request.Files, err = d.authoredFiles(ctx, c.SessionID, ref.JobID, r.Relation, request)
 		unlock()
@@ -314,7 +314,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 		op := workerrecords.Op{ID: relation + ":" + decision.ID}
 		shelved, err := d.Results.Shelve(ctx, actor, op, handle, decision.Request.Reason)
 		if err != nil {
-			return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+			return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 		}
 		return settlement(resultdecisions.Shelved, struct {
 			Accounted bool `json:"accounted"`
@@ -323,7 +323,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 	}
 	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(decision.Relation))
 	if err != nil {
-		return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
+		return resultdecisions.Settlement{}, ToolRejectFromError(ctx, relation, "", "", err, handle)
 	}
 	defer unlock()
 	captureWorkerSubject(tc, d.Merge.Queue, ref.JobID)
@@ -448,7 +448,7 @@ func settlement(outcome resultdecisions.Outcome, report any) (resultdecisions.Se
 func PreviewResult(ctx context.Context, merge *MergeService, results *workerops.Service, sessionID, handle string) (api.WorkerMergeResult, error) {
 	ref, unlock, err := results.Result(ctx, sessionCoordinator(sessionID), handle, workerstate.OpPreview)
 	if err != nil {
-		return api.WorkerMergeResult{}, ToolRejectFromError(string(recordrelations.ResultChanges), "", "", err, handle)
+		return api.WorkerMergeResult{}, ToolRejectFromError(ctx, string(recordrelations.ResultChanges), "", "", err, handle)
 	}
 	unlock()
 	return merge.PreviewForSession(ctx, sessionID, ref.JobID, PromoteDetailFull, nil)
