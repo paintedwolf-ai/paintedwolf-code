@@ -3,6 +3,9 @@ package gitcmd
 import (
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // A name means the same commit to every command, however it is spelled.
@@ -73,5 +76,28 @@ func TestANameOfNothingSaysSo(t *testing.T) {
 	}
 	if h.git("rev-parse", "HEAD") != before {
 		t.Fatal("HEAD moved")
+	}
+}
+
+// Git switches to a branch only. A commit takes --detach, so that nobody leaves
+// the branch without asking for it.
+func TestSwitchRefusesANameThatIsNoBranch(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("reset", "-q", "--hard", "HEAD")
+	h.git("update-ref", "refs/remotes/origin/main", "v1")
+	before := h.git("rev-parse", "HEAD")
+	for _, name := range []string{"v1", strings.TrimSpace(before), "HEAD", "HEAD~1", "origin/main", "refs/heads/topic"} {
+		done := h.exec("git", "switch", name)
+		done.refused(t, name, "GIT_OPERATION_PRECONDITION")
+		if reject := toolrejection.AsToolReject(done.err); reject == nil || reject.Data["reason"] != string(git.RefusedBranchRequired) {
+			t.Errorf("%s: refused with %+v", name, reject)
+		}
+		if h.git("rev-parse", "HEAD") != before || strings.TrimSpace(h.git("branch", "--show-current")) != "main" {
+			t.Fatalf("%s: the refused switch left the branch", name)
+		}
+	}
+	if done := h.exec("git", "switch", "--detach", "v1"); done.err != nil || done.result.Status != 0 || h.git("rev-parse", "HEAD") != h.git("rev-parse", "v1^{commit}") {
+		t.Fatalf("%+v %v %s", done.result, done.err, done.stderr)
 	}
 }

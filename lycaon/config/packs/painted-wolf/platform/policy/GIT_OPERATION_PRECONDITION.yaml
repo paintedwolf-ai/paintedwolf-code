@@ -16,7 +16,7 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [branch_exists, branch_missing, revision_required, single_upstream_required, paths_required, path_limit, path_outside_repository, path_parent_not_folder, unsupported_file_kind, operation_unsupported, operation_in_progress, nothing_in_progress, unresolved_conflicts, marks_of_another_bisect, ignored_files_in_the_way, repository_changed, index_entry_invalid, stash_missing, stash_invalid, stash_ambiguous, repository_too_large, copy_limit, lfs_change_unsupported, submodule_change_unsupported, nested_repository_unavailable, sparse_checkout_unsupported, replacement_history_unsupported, repository_root_required, linked_storage_missing, storage_link_not_followed, fetch_head_malformed, git_view_unavailable, git_command_failed] # codegen:GitRefusalReason
+  values: [branch_exists, branch_missing, branch_required, revision_required, single_upstream_required, paths_required, path_limit, path_outside_repository, path_parent_not_folder, unsupported_file_kind, operation_unsupported, operation_in_progress, nothing_in_progress, unresolved_conflicts, marks_of_another_bisect, ignored_files_in_the_way, repository_changed, index_entry_invalid, stash_missing, stash_invalid, stash_ambiguous, repository_too_large, copy_limit, lfs_change_unsupported, submodule_change_unsupported, nested_repository_unavailable, sparse_checkout_unsupported, replacement_history_unsupported, repository_root_required, linked_storage_missing, storage_link_not_followed, fetch_head_malformed, git_view_unavailable, git_command_failed] # codegen:GitRefusalReason
   words:
     branch_exists:
       cause: 'The branch {{ paintedwolf.git_ref }} already exists.'
@@ -24,6 +24,9 @@ x-paintedwolf-reasons:
     branch_missing:
       cause: 'There is no branch {{ paintedwolf.git_ref }} here.'
       fix: 'Check the name with `git branch`, or create the branch first.'
+    branch_required:
+      cause: '{{ paintedwolf.git_ref }} names a commit, and `git switch` takes a branch.'
+      fix: 'To work at that commit without a branch, run `git switch --detach {{ paintedwolf.git_ref }}`. To start a branch there, run `git switch -c NAME {{ paintedwolf.git_ref }}`.'
     revision_required:
       cause: 'The command names no branch, commit or stash entry to work on.'
       fix: 'Name one.'
@@ -160,6 +163,12 @@ x-paintedwolf-scenarios:
       profile: coordinator
       reason: branch_exists
       git_ref: feature
+  - id: branch_required
+    vars:
+      tool: command
+      profile: coordinator
+      reason: branch_required
+      git_ref: v1
   - id: git_view_unavailable
     vars:
       tool: command

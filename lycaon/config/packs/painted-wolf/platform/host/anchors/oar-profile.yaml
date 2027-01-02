@@ -2943,6 +2943,30 @@ host_facts:
    type: list<string>
    observation: Other files that the stopped command would have taken away with an unread change.
    diagnostic: true
+ - name: paintedwolf.change_staged
+   type: bool
+   observation: The stopped command would have taken staged text out of the index, not text out of the file.
+   diagnostic: true
+ - name: paintedwolf.change_author_unknown
+   type: bool
+   observation: The staged text was never saved in the file, and the session did not stage it, so its author is not recorded.
+   diagnostic: true
+ - name: paintedwolf.other_unread_staged
+   type: list<string>
+   observation: Other files whose staged text the stopped command would have taken out of the index unread.
+   diagnostic: true
+ - name: paintedwolf.unread_unstaged
+   type: list<string>
+   observation: Files whose staged text the call took out of the index although nothing else held it and the session may not have read it.
+   diagnostic: true
+ - name: paintedwolf.staged_by_unknown
+   type: list<string>
+   observation: Files of the event with staged text whose author the history does not show.
+   diagnostic: true
+ - name: paintedwolf.staged_text_objects
+   type: list<string>
+   observation: The names under which Git still keeps the staged text that the call took out of the index.
+   diagnostic: true
  - name: paintedwolf.unread_replaced
    type: list<string>
    observation: Files that the call wrote over although they held an unread change.
