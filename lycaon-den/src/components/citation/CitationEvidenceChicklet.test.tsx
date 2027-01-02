@@ -7,7 +7,7 @@ import { createNoticeReporter, NoticeProvider } from "../../notices/notice-repor
 import {
   createTranscriptViewportController,
   registerTranscriptViewport,
-} from "../../chat/transcript/presentation/transcript-viewport.ts";
+} from "../../chat/stream/transcript-viewport.tsx";
 
 describe("CitationEvidenceChicklet", () => {
   it("starts collapsed and expands to the worker-drawer evidence panel", () => {

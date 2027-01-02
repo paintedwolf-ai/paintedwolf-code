@@ -454,6 +454,19 @@ describe("AssistantChatTurn checks in grounded dropdown", () => {
     const messages = [
       groundedMessage({
         content: "All checks passed and the change is ready to ship.",
+        grounding: {
+          traced: true,
+          checks: [
+            {
+              id: "path_citations",
+              label: "Path citations",
+              status: "passed",
+              kind: "citation",
+              summary: "1 citation(s) matched",
+              matched: ["`main.go`"],
+            },
+          ],
+        },
         completion_report: {
           scope: "session",
           verification_summary: failedSummary,
