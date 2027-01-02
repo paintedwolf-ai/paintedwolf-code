@@ -61,7 +61,7 @@ func (c *FileCapture) Observe(file FileContent) error {
 }
 
 func (r *Runtime) fileValue(binding storedBinding) Value {
-	return Value{Name: binding.Name, Container: binding.Container, Fingerprint: r.fp.Fingerprint(binding.Secret), RuleID: secretmatch.HarvestRuleID, Title: "A value from " + binding.Container, Source: secretmatch.SourceContainerHarvest, secret: binding.Secret}
+	return Value{Name: binding.Name, Container: binding.Container, Fingerprint: r.fp.Fingerprint(binding.Secret), RuleID: secretmatch.HarvestRuleID, Title: "A value from " + binding.Container, Source: secretmatch.SourceContainerHarvest, secret: binding.Secret, spellings: secretmatch.SpellingsOf(binding.Secret)}
 }
 
 func (c *FileCapture) Commit() error {

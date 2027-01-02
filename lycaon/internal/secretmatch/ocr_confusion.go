@@ -258,7 +258,7 @@ func harvestMatchesOCR(ctx context.Context, m *Matcher, s string) []Match {
 	canonS := c.canonicalize(s)
 	var hits []Match
 	for _, v := range values {
-		for _, n := range harvestNeedles(v.Secret, MinNeedleRunes(v.NonDisclosable)) {
+		for _, n := range v.needles() {
 			hits = append(hits, needleMatchesOCR(canonS, n, v, c)...)
 		}
 	}

@@ -246,9 +246,6 @@ func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseff
 	if bound.Null {
 		return fseffect.EntryStat{Mode: os.ModeDevice}, true, nil
 	}
-	if bound.Resolved.External {
-		return fseffect.EntryStat{}, false, p.commandAddressReject(surveyPathEscapeReject(p.context, p.Absolute(operand)), operand, false)
-	}
 	return bound.Lookup(true)
 }
 
