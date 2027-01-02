@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,9 +27,19 @@ func (e *baseComparisonUnavailable) Error() string {
 	return "scan base comparison unavailable: " + e.reason
 }
 
+// fileCacheKey names the execution whose findings a file's content decides; it
+// is empty where there is none. New advisories change the findings of an
+// unchanged dependency file.
+func fileCacheKey(job *api.CodeScan, contract scancatalog.ScannerContract) string {
+	if contract.Scope == scancatalog.ScopeDependencies {
+		return ""
+	}
+	return strings.TrimSpace(job.ExecutionFingerprint)
+}
+
 // baseFindings reuses exact cache entries and scans reproducible misses.
-func (r *Runner) baseFindings(ctx context.Context, job *api.CodeScan, targets []sourcesnapshot.Entry) ([]api.SecurityFinding, error) {
-	fingerprint := strings.TrimSpace(job.ExecutionFingerprint)
+func (r *Runner) baseFindings(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, targets []sourcesnapshot.Entry) ([]api.SecurityFinding, error) {
+	fingerprint := fileCacheKey(job, contract)
 	out := make([]api.SecurityFinding, 0)
 	misses := make([]sourcesnapshot.Entry, 0)
 	for _, entry := range targets {

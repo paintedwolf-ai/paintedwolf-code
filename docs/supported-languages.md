@@ -16,6 +16,7 @@ with vulnerable and safe examples for every rule in the
 | Capability | Tool | Coverage |
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
+| Known vulnerabilities in dependencies | Dependency scan (OSV-Scalibr) | [Lock files and manifests](#dependency-scanning) per language |
 | Outline and syntax health of a change | Den source viewer; `command` file writes | Every listed language |
 | Go to definition | Den editor | Every listed language: [what the name refers to](#what-a-name-refers-to), else the declarations with that name |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
@@ -85,6 +86,33 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 | Language | Why |
 |----------|-----|
 | Visual Basic | No security policy or editor grammar is selected. |
+
+## Dependency scanning
+
+The dependency scan reads resolved versions and compares them with the OSV
+advisories of their ecosystem. It downloads the advisories of an ecosystem only
+when the project has packages from it.
+
+| Languages | Files | Advisories |
+|-----------|-------|------------|
+| C# | `packages.lock.json`, `packages.config`, `*.deps.json`, `project.assets.json` | NuGet |
+| Dart | `pubspec.lock` | Pub |
+| Elixir | `mix.lock` | Hex |
+| Go | `go.mod`, `go.work`, `vendor/modules.txt` | Go |
+| Java, Kotlin, Groovy, Scala | `pom.xml`; Gradle lock file, verification metadata and version catalog | Maven |
+| JavaScript, TypeScript, TSX, Vue | `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `deno.json` | npm |
+| PHP, Hack | `composer.lock` | Packagist |
+| Python | `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock`, `pylock.toml`, `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg` | PyPI |
+| Ruby | `Gemfile.lock`, `gems.locked` | RubyGems |
+| Rust | `Cargo.lock` | crates.io |
+| Swift | `Package.resolved` | SwiftURL |
+| C, C++, Clojure, Julia, Lua, OCaml, Perl, R | None. Their dependency files are reported as not scanned | — |
+| Apex, Bash, Cairo, Circom, Common Lisp, Dockerfile, HCL / Terraform, HTML, JSON, Jsonnet, Move, PowerShell, PromQL, Protobuf, QL, Scheme, Solidity, XML, YAML | None, and their dependency files are not recognized | — |
+
+A scan is complete only when each dependency file it recognizes was read whole
+and its advisories were there. Every other file is named as a gap, and no finding
+in it counts as fixed. `Cargo.toml`, a gemspec and a .NET project file state
+ranges, so they are gaps unless a lock file in their folder or above it was read.
 
 ## Security rule scope
 
