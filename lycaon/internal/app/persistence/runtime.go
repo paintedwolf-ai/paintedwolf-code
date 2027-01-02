@@ -49,23 +49,33 @@ type Runtime struct {
 	// CommitObserver sees each write transaction on the store as it commits.
 	CommitObserver db.CommitObserver
 	// WatchRevisions configures transactional table revision tracking on the host DB.
-	WatchRevisions  *db.WatchRevisionConfig
-	watchWakeMu     sync.RWMutex
-	onWatchWakeHint func([]db.WakeHintEntry)
+	WatchRevisions *db.WatchRevisionConfig
+	watchWake      *watchWakeSlot
+}
+
+type watchWakeSlot struct {
+	mu sync.RWMutex
+	fn func([]db.WakeHintEntry)
 }
 
 // SetWatchWakeHintHandler registers the live wake-hint consumer for committed
 // transactional watched-table writes.
 func (b *Runtime) SetWatchWakeHintHandler(fn func([]db.WakeHintEntry)) {
-	b.watchWakeMu.Lock()
-	b.onWatchWakeHint = fn
-	b.watchWakeMu.Unlock()
+	if b.watchWake == nil {
+		b.watchWake = &watchWakeSlot{}
+	}
+	b.watchWake.mu.Lock()
+	b.watchWake.fn = fn
+	b.watchWake.mu.Unlock()
 }
 
 func (b *Runtime) dispatchWatchWakeHint(entries []db.WakeHintEntry) {
-	b.watchWakeMu.RLock()
-	fn := b.onWatchWakeHint
-	b.watchWakeMu.RUnlock()
+	if b.watchWake == nil {
+		return
+	}
+	b.watchWake.mu.RLock()
+	fn := b.watchWake.fn
+	b.watchWake.mu.RUnlock()
 	if fn != nil {
 		fn(entries)
 	}
@@ -95,6 +105,9 @@ func defaultWatchRevisionTables() map[string]bool {
 
 func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotocol.Sink, logger *slog.Logger, resources ResourceLifetime) error {
 	b.startup, b.logger, b.resources = startup, logger, resources
+	if b.watchWake == nil {
+		b.watchWake = &watchWakeSlot{}
+	}
 	var err error
 	// Hold the store lease across restore, schema setup, and serving.
 	claim, err := hostlock.AcquireStore(dbPath)

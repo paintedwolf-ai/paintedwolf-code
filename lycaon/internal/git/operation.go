@@ -589,6 +589,12 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	return state, string(raw), err
 }
 
+// untrackedFiles lists files that Git neither tracks nor ignores.
+func untrackedFiles() []string { return []string{"ls-files", "--others", "--exclude-standard", "-z"} }
+
+// cachedFiles lists files recorded in the Git index.
+func cachedFiles() []string { return []string{"ls-files", "--cached", "-z"} }
+
 // UncommittedPaths returns the files below dir whose content on disk is in no
 // commit that HEAD holds, relative to dir. Ignored files are left out.
 func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) {
@@ -596,12 +602,12 @@ func UncommittedPaths(ctx context.Context, dir string) (map[string]bool, error) 
 	if err != nil {
 		return nil, err
 	}
-	changed := []string{"ls-files", "--cached", "-z"}
+	changed := cachedFiles()
 	if head != "" {
 		changed = []string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
 	}
 	out := map[string]bool{}
-	for _, args := range [][]string{changed, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+	for _, args := range [][]string{changed, untrackedFiles()} {
 		paths, err := gitPaths(ctx, dir, args...)
 		if err != nil {
 			return nil, err

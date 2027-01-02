@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -65,7 +66,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 		}, f.enqueue(fmt.Sprintf("job-r2-%d", i+1)))
 		testutil.FailErr(t, "instruct "+name, err)
 		receipts[i] = r
-		if r.Outcome != api.WorkerInstructOutcomeStarted || r.Round != 2 || r.JobID != fmt.Sprintf("job-r2-%d", i+1) {
+		if r.Outcome != recordrelations.InstructStarted || r.Round != 2 || r.JobID != fmt.Sprintf("job-r2-%d", i+1) {
 			t.Fatalf("unexpected receipt for %s: %+v", name, r)
 		}
 	}
@@ -128,7 +129,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 		Observed:     onRound(0),
 	}, f.enqueue("job-r1"))
 	testutil.FailErr(t, "instruct roundless worker", err)
-	if r1.Outcome != api.WorkerInstructOutcomeStarted || r1.Round != 1 || r1.JobID != "job-r1" {
+	if r1.Outcome != recordrelations.InstructStarted || r1.Round != 1 || r1.JobID != "job-r1" {
 		t.Fatalf("roundless receipt = %+v, want started round 1 job-r1", r1)
 	}
 
@@ -192,7 +193,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 		Observed:     onRound(1),
 	}, f.enqueue("job-r2"))
 	testutil.FailErr(t, "instruct round 1 -> 2", err)
-	if r2.Outcome != api.WorkerInstructOutcomeStarted || r2.Round != 2 || r2.JobID != "job-r2" {
+	if r2.Outcome != recordrelations.InstructStarted || r2.Round != 2 || r2.JobID != "job-r2" {
 		t.Fatalf("round 2 receipt = %+v, want started round 2 job-r2", r2)
 	}
 }

@@ -222,7 +222,7 @@ func (w *WorkerRows) instructed(ctx context.Context, c recordcommits.Commit, row
 		slog.WarnContext(ctx, "instruction was not followed up", "component", "worker_rows", "job_id", row.JobID, "error", err)
 		return
 	}
-	if receipt.Outcome == api.WorkerInstructOutcomeStarted {
+	if receipt.Outcome == recordrelations.InstructStarted {
 		w.queue.PublishEnqueued(ctx, receipt.JobID)
 	}
 	w.rounds.Ops.Instructed(ctx, receipt)

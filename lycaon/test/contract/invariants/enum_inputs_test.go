@@ -16,7 +16,6 @@ func TestWireEnumInputs(t *testing.T) {
 	const types = "lycaon-den/src/api/types.ts"
 	const preamble = "openapi: 3.1.0\npaths: {}\ncomponents:\n  schemas:\n"
 	const slots = "docs/openapi/vocab/ScanCategory.yaml"
-	const schema = "lycaon/config/packs/painted-wolf/platform/tools/schemas/"
 	const labels = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	const groups = "lycaon-den/src/api/vocab-groups.generated.ts"
 	const groupsHeader = "export function isTaskStateTerminal(state: string) { return TASK_STATE_GROUPS[state].length > 0; }\n"
@@ -133,7 +132,6 @@ func TaskStateTerminalValues() []TaskState { return []TaskState{TaskStateDone} }
 		{
 			name: "wait-triggers-agree",
 			files: map[string]string{
-				schema + "wait.yaml":                              "schema: {properties: {conditions: {items: {properties: {kind: {enum: [wake]}}}}}}\n",
 				"lycaon/internal/coordinator/loopwake/trigger.go": "package loopwake\ntype WaitTrigger string\nconst Wake WaitTrigger = \"wake\"\n",
 			},
 			input:   labels,

@@ -1,7 +1,8 @@
-# WorkerInstructOutcome — what an instruction to a worker did.
+# WorkerInstructOutcome: the outcome column of the instructions relation.
 name: WorkerInstructOutcome
-go_package: lycaon/pkg/api
-go_const_prefix: WorkerInstructOutcome
+go_package: lycaon/internal/recordrelations
+go_type: InstructOutcome
+go_const_prefix: Instruct
 description: >-
   What an instruction to a worker did.
 values:

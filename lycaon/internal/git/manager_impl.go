@@ -236,7 +236,7 @@ func (m *gitDiffStatusManager) UntrackedPaths(ctx context.Context, projectDir st
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
+	args := untrackedFiles()
 	if len(paths) > 0 {
 		args = append(args, "--")
 		for _, p := range paths {

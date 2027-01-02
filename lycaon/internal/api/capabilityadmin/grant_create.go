@@ -214,7 +214,7 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 func (s *Grants) upsertAndWriteGlobalGrant(w http.ResponseWriter, r *http.Request, persisted settings.ApprovalGrant) {
 	created, err := s.Settings.Approvals.UpsertGlobalGrant(persisted)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	inForce := persisted

@@ -182,6 +182,14 @@ WHERE worker_job_id = sqlc.arg(worker_job_id)
 SELECT COUNT(*) FROM worker_attempts
 WHERE worker_job_id = sqlc.arg(worker_job_id) AND status != 'suspended' AND started_at > sqlc.arg(after);
 
+-- A wait divides the work on a job into attempts without ending it. The run is
+-- numbered by its first attempt, the one after the last attempt that was lost.
+-- name: GetWorkerRun :one
+SELECT CAST(COALESCE(MAX(CASE WHEN status != 'suspended' AND attempt < sqlc.arg(attempt) THEN attempt END), 0) + 1 AS INTEGER) AS run,
+       CAST(COALESCE(MAX(status = 'suspended' AND attempt = sqlc.arg(attempt)), 0) AS INTEGER) AS waits
+FROM worker_attempts
+WHERE worker_job_id = sqlc.arg(worker_job_id);
+
 -- name: InsertWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json,

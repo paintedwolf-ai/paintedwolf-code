@@ -359,6 +359,9 @@ func (a *citationGroundingAudit) recordImplementerArtifactCheck(proof artifactPr
 	case artifactPresent:
 		a.passLifecycle("implementer_artifact", "Workspace artifact", "Mutation tools or workspace changes recorded")
 		return true
+	case artifactInScratch:
+		a.passLifecycle("implementer_artifact", "Workspace artifact", "Files changed only in the worker's scratch folder, none in the project")
+		return true
 	case artifactUndetermined:
 		a.addCheck(api.CitationGroundingCheck{
 			ID:      "implementer_artifact",

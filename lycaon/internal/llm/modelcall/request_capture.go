@@ -3,6 +3,7 @@ package modelcall
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
@@ -231,6 +232,7 @@ func (c *RequestControlCapture) Snapshot() []map[string]json.RawMessage {
 type SourceRequestCapture struct {
 	mu              sync.Mutex
 	messages        []api.Message
+	held            []*api.SourceContext
 	responseAreas   projectroot.SessionAreas
 	areasForSession func(string) projectroot.SessionAreas
 }
@@ -256,6 +258,44 @@ func (capture *SourceRequestCapture) WithSessionAreas(
 	capture.areasForSession = areasForSession
 }
 
+// HoldSources takes the source locations off every row, so that they are neither
+// sent, logged nor screened, and keeps them with the capture for ForCompletion.
+func (req CompletionRequest) HoldSources() CompletionRequest {
+	messages := req.Messages
+	cloned := false
+	for i, row := range messages {
+		workerSources := row.WorkerSummary != nil && row.WorkerSummary.SourceContext != nil
+		if row.SourceContext == nil && !workerSources {
+			continue
+		}
+		if !cloned {
+			messages, cloned = slices.Clone(messages), true
+		}
+		if row.SourceContext != nil {
+			row.RequestAssembly.HeldSource = req.sourceCapture.hold(row.SourceContext)
+			row.SourceContext = nil
+		}
+		if workerSources {
+			summary := *row.WorkerSummary
+			summary.SourceContext = nil
+			row.WorkerSummary = &summary
+		}
+		messages[i] = row
+	}
+	req.Messages = messages
+	return req
+}
+
+func (capture *SourceRequestCapture) hold(source *api.SourceContext) int {
+	if capture == nil {
+		return 0
+	}
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	capture.held = append(capture.held, source)
+	return len(capture.held)
+}
+
 func (req CompletionRequest) CaptureSources() {
 	if req.sourceCapture == nil {
 		return
@@ -267,7 +307,12 @@ func (req CompletionRequest) CaptureSources() {
 
 func (capture *SourceRequestCapture) ForCompletion(completion *Completion) *api.SourceContext {
 	capture.mu.Lock()
-	messages := capture.messages
+	messages := slices.Clone(capture.messages)
+	for i, row := range messages {
+		if held := row.RequestAssembly.HeldSource; held > 0 {
+			messages[i].SourceContext = capture.held[held-1]
+		}
+	}
 	responseAreas := capture.responseAreas
 	areasForSession := capture.areasForSession
 	capture.mu.Unlock()

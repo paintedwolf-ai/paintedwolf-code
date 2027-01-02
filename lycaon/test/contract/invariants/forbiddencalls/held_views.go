@@ -15,7 +15,7 @@ var heldViewSteps = []string{
 	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).CheckpointBarrierValid",
 	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).EndCheckpointBarrier",
 	"(*github.com/lycaon/lycaon/internal/layeredfs.Core).SyncGitOverlayTo",
-	"(*github.com/lycaon/lycaon/internal/layeredfs/checkpoint.Publisher).heldChanges",
+	"(*github.com/lycaon/lycaon/internal/layeredfs/checkpoint.Publisher).changes",
 	"(*github.com/lycaon/lycaon/internal/layeredfs/checkpoint.Publisher).captureView",
 	"(*github.com/lycaon/lycaon/internal/workspace.gitHold).Hold",
 }

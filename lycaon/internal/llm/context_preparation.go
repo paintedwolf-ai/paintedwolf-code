@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
@@ -53,8 +52,7 @@ func (r *Registry) PrepareContext(ctx context.Context, selection *ModelSelection
 	if !ok {
 		return modelcall.ContextPreparation{}, nil
 	}
-	req.Model = selection.Model
-	req.Messages = transcript.Project(req.Messages)
+	req = dispatchedRequest(req, selection.Model)
 	req.ControlCapture = nil
 	req, err := (&thinkingPolicyProvider{Provider: provider, registry: r}).prepare(ctx, req, nil)
 	if err != nil {

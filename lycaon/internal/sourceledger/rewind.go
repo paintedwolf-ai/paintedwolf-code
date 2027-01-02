@@ -18,12 +18,6 @@ type RewindIssue struct {
 
 type RewindBlockedError struct{ Issues []RewindIssue }
 
-// Causes the session rewind writer records on the versions it publishes.
-const (
-	CauseSessionRewind         = "session_rewind"
-	CauseSessionRewindRollback = "session_rewind_rollback"
-)
-
 func (e *RewindBlockedError) Error() string {
 	if len(e.Issues) == 0 {
 		return "rewind is unavailable"

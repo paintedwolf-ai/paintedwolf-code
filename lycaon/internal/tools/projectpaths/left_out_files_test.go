@@ -124,7 +124,7 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 	}
 	var out tools.ToolInvocationOut
 	listed.State(&out)
-	if said := fmt.Sprintf("%+v", out); !strings.Contains(said, "plain.txt") || strings.Contains(said, ".env") {
+	if said := fmt.Sprintf("%+v", &out); !strings.Contains(said, "plain.txt") || strings.Contains(said, ".env") {
 		t.Fatalf("reported as left out: %s", said)
 	}
 

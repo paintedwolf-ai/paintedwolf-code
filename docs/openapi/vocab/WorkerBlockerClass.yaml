@@ -1,0 +1,13 @@
+# WorkerBlockerClass: who must decide a worker's question. Also the
+# blocker_class column of the decision_requests relation.
+name: WorkerBlockerClass
+go_const_prefix: WorkerBlocker
+description: Machine class on a worker's question, never inferred from stderr prose.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml
+values:
+  - id: decision
+  - id: checkpoint
+    comment: is a question that only the user can answer.
+  - id: sandbox
+    comment: is a boundary of this host.
