@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -89,28 +89,45 @@ func writableRecords(reach recordrelations.Reach, writes TurnWrites) map[string]
 	return writable
 }
 
+var errCannotPrepare = errors.New("statement cannot prepare")
+
 func (s *session) preparesAll(ctx context.Context, statements []string) bool {
-	for _, statement := range statements {
-		// Dot commands describe the schema and read no relation.
-		if !strings.HasPrefix(statement, ".") && !s.prepares(ctx, statement) {
+	for _, script := range statements {
+		b := batch{
+			src: bufio.NewReaderSize(strings.NewReader(script), 4096),
+			bol: true,
+			onDot: func(string) error {
+				// Dot commands describe the schema and read no relation.
+				return nil
+			},
+			onStmt: func(text string, toks []string) error {
+				if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+					return nil
+				}
+				if !s.preparesTokens(ctx, text, toks) {
+					return errCannotPrepare
+				}
+				return nil
+			},
+		}
+		if err := b.run(ctx, s); err != nil {
 			return false
 		}
 	}
 	return true
 }
 
-// prepares compiles one statement under the session's policy without a step.
-func (s *session) prepares(ctx context.Context, text string) bool {
+// preparesTokens compiles one statement under the session's policy without a step.
+func (s *session) preparesTokens(ctx context.Context, text string, toks []string) bool {
 	text = strings.TrimRight(text, " \t\n\f\r")
-	toks, _, err := sqlconn.Lex(s.store.c, text)
-	if err != nil || len(toks) == 0 {
+	if len(toks) == 0 {
 		return false
 	}
 	switch admit.Fold(toks[0]) {
 	case ".", ";", "attach", "detach":
 		return false
 	}
-	_, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
+	_, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 	return err == nil
 }
 

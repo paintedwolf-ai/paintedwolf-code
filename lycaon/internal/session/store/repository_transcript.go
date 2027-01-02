@@ -24,12 +24,17 @@ type PromotionVersionGuard struct {
 	ProgressRootID   string
 }
 
+// MessageChange edits the stored message and reports whether to write it back.
+// It runs inside the write transaction, so it must not use the database.
+type MessageChange = func(msg *api.Message) (bool, error)
+
 // TranscriptRepository persists canonical messages and their durable presentation metadata.
 type TranscriptRepository interface {
 	AppendDraftVersion(ctx context.Context, sessionID, slotID, body, outcomeCode string) (int, error)
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
@@ -50,12 +55,10 @@ type TranscriptRepository interface {
 	ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error)
 	ReadTranscriptSnapshot(ctx context.Context, id string, read func(TranscriptSnapshot) error) error
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
-	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *PromotionVersionGuard) (api.Message, error)
+	RescreenMessage(ctx context.Context, sessionID, messageID string, change MessageChange) (api.Message, bool, error)
+	StoreAnswer(ctx context.Context, sessionID, messageID string, change MessageChange, guard *PromotionVersionGuard) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
 	HoldsToolCall(ctx context.Context, sessionID, toolCallID string) (bool, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 	UserIntentBefore(ctx context.Context, sessionID string, before time.Time) (time.Time, error)
 }

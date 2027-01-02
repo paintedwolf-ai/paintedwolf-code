@@ -4,15 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BindMovedFiles binds finished scans to running workflow runs whose file moves match.
-func BindMovedFiles(ctx context.Context, store *scan.SQLStore, runs []api.WorkflowRun, completed api.CodeScan) error {
+// BindMovedFiles binds finished scans to running workflow runs whose file moves
+// match. A stored run that cannot be read is left out; trying again would not
+// make it readable.
+func BindMovedFiles(ctx context.Context, store *scan.SQLStore, running func(context.Context) ([]api.WorkflowRun, error), completed api.CodeScan) error {
 	if store == nil || completed.Status != api.CodeScanStatusComplete {
 		return nil
+	}
+	runs, err := running(ctx)
+	unread, fault := bootrecovery.SplitItems(err)
+	if fault != nil {
+		return fault
+	}
+	for _, run := range unread {
+		slog.WarnContext(ctx, "scan not offered to an unreadable workflow run", "scan_id", completed.ID, "workflow_run_id", run.ID, "error", run.Err)
 	}
 	var errs []error
 	for _, run := range runs {

@@ -33,10 +33,18 @@ func TestADamagedScanLeavesTheOthersReadable(t *testing.T) {
 			if strings.TrimSpace(out) != tc.scans {
 				t.Errorf("scans = %q, want %q", out, tc.scans)
 			}
-			if !slices.ContainsFunc(res.Coverage, func(gap recordrelations.CoverageEntry) bool {
+			named := func(gap recordrelations.CoverageEntry) bool {
 				return gap.Reason == recordrelations.ReasonUnreadable && gap.Subject == "scan-0"
-			}) {
+			}
+			if !slices.ContainsFunc(res.Coverage, named) {
 				t.Errorf("gaps = %+v, want the damaged scan named", res.Coverage)
+			}
+			for _, relation := range []string{"scan_findings", "scan_coverage"} {
+				_, res, err := recordtest.Query(t.Context(), readers, false, "SELECT count(*) FROM "+relation)
+				testutil.FailErr(t, "read "+relation, err)
+				if !slices.ContainsFunc(res.Coverage, named) {
+					t.Errorf("gaps of %s = %+v, want the damaged scan named", relation, res.Coverage)
+				}
 			}
 		})
 	}

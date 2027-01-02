@@ -92,6 +92,9 @@ func reopenedWorkerFlow(t *testing.T, h *wiring.Harness, name, sessionID string,
 	var err error
 	if sessionID == "" {
 		wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
+		// No reading worker starts in a folder that the index found empty, and a
+		// test seeds its files only after the index began to look.
+		testutil.FailErr(t, "write the first file", os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("Free to use\n"), 0o600))
 		for _, fn := range beforeSession {
 			if fn != nil {
 				fn(dir)

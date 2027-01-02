@@ -163,11 +163,13 @@ class WorkerDecisionRoutingTests(unittest.TestCase):
                         CREATE TABLE worker_jobs(id TEXT, parent_session_id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT, created_at TEXT);
                         CREATE TABLE workers(child_session_id TEXT, name TEXT);
                         CREATE TABLE worker_results(id TEXT, worker_job_id TEXT);
+                        CREATE TABLE worker_decisions(id TEXT, job_id TEXT);
+                        INSERT INTO worker_decisions VALUES ('ask-8','job-8'), ('ask-3','job-3');
                         INSERT INTO workers VALUES ('s3','second'), ('s8','first');
                         INSERT INTO worker_jobs VALUES ('job-3','root','s3','held','',NULL,'1'), ('job-8','root','s8','held','pending',NULL,'1');
                         INSERT INTO worker_results VALUES ('overlay-7','job-8');
                     """)
-                    first, second = record_rows.answer("first", "B"), record_rows.answer("second", "A")
+                    first, second = record_rows.answer("ask-8", "B"), record_rows.answer("ask-3", "A")
                     commands = []
 
                     def invoke(_, session, tool, args):

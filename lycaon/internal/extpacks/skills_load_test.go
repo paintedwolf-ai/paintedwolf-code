@@ -2,11 +2,12 @@ package extpacks
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/config"
 
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"

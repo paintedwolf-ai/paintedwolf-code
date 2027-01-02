@@ -115,7 +115,7 @@ func TestLinesOfAnOwnWriteCountWhileTheFileHoldsThem(t *testing.T) {
 		printed("read#1", "index.html", wrote, 1, 1), printed("read#2", "index.html", "older", 1, 1), printed("read#3", "other.html", wrote, 1, 1),
 	})
 	digest := []string{textDigest(wrote)}
-	ev.SetOwnWrites(map[string][]string{"index.html": digest, "changed.html": digest, "fetched.html": digest, "gone.html": digest})
+	ev.SetOwnWrites(map[string][]string{"index.html": digest, "changed.html": digest, "fetched.html": digest, "gone.html": digest}, projectroot.SessionAreas{})
 
 	settles := func(roots evidence.CitationRoots, ev evidence.Ledger, cited WorkerFindingInput) bool {
 		return resolveWorkerFindingCitation(roots, cited, ev).Verdict.Grounded()

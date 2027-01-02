@@ -5,7 +5,6 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { PendingFeedback, WorkflowRun } from "../../api/types.ts";
 import { wireProject } from "../../api/mocks/project-fixture.ts";
 import { ChatTabChromeProvider } from "../../chat/composer/chat-tab-chrome.tsx";
-import { resetTurnOutcomesForTests } from "../../chat/recovery/turn-outcome.ts";
 import { resetNoticeActionSinksForTest } from "../../notices/notice-actions.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { syncChatPrefsFromSnapshot } from "../../settings/chat/chat-prefs.ts";
@@ -93,7 +92,6 @@ function mountChat(clientStubs: ClientStubs) {
 
 beforeEach(() => {
   syncChatPrefsFromSnapshot();
-  resetTurnOutcomesForTests();
   resetNoticeActionSinksForTest();
 });
 

@@ -50,9 +50,9 @@ func TestWorkerDamagedRecordStopsClaimsAndModel(t *testing.T) {
 	exec := wiring.WiringWorkerExecutor(h)
 	loader := h.Workers.ContextLoader
 	var observed []string
-	loader.AgentsMDChain = func(_ context.Context, _, _ string, paths []string) (api.Message, error) {
+	loader.AgentsMDChain = func(_ context.Context, _, _ string, paths []string) ([]api.Message, error) {
 		observed = slices.Clone(paths)
-		return api.Message{}, nil
+		return nil, nil
 	}
 	for _, column := range []string{"files_json", "criteria_json", "charter_json"} {
 		task, err := q.ClaimNext(ctx, claim)

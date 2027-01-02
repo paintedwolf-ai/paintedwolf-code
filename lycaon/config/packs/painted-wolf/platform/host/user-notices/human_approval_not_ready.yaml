@@ -5,7 +5,8 @@ context_schema:
     - reason
     - task
     - other_task
+    - problem
 title: Plan not ready to approve
 message: >-
-  This plan still has open readiness items, so it can't be approved yet.
+  {% if problem %}{{ problem }}{% else %}This plan still has open readiness items, so it can't be approved yet.{% endif %}
 suggested_action: Resolve the outstanding plan items, then approve again.

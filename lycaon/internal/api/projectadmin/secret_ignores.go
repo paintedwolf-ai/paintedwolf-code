@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/projectignore"
@@ -108,7 +109,7 @@ func (s *Secrets) HandleCreateProjectSecretIgnore(w http.ResponseWriter, r *http
 	}
 	rootID := strings.TrimSpace(body.RootID)
 	if _, err := uuid.Parse(rootID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "root_id"}, "root_id must be a uuid")
+		s.responses.InvalidField(w, "root_id", "must be a UUID")
 		return
 	}
 	err := s.SecretIgnores.Add(r.Context(), p.ID, rootID, projectignore.SecretEntry{
