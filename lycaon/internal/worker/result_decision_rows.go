@@ -230,7 +230,7 @@ func (d *ResultDecisionRows) Apply(ctx context.Context, tx *sql.Tx, c recordcomm
 		}
 		id, _ := r.ID.(string)
 		if err := d.Store.Add(ctx, tx, resultdecisions.Decision{
-			ID: id, SessionID: c.SessionID, Relation: r.Relation, Request: request, ToolCallID: c.ToolCallID,
+			ID: id, SessionID: c.SessionID, Relation: resultdecisions.Relation(r.Relation), Request: request, ToolCallID: c.ToolCallID,
 		}); err != nil {
 			return nil, err
 		}
@@ -298,7 +298,7 @@ func (d *ResultDecisionRows) settle(ctx context.Context, tc tools.ToolContext, i
 	}
 	if tc.Effects.Out != nil {
 		tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{Relation: decision.Relation, RowID: id, Outcome: string(to.Outcome)})
+			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{Relation: recordrelations.Name(decision.Relation), RowID: id, Outcome: string(to.Outcome)})
 		})
 	}
 	return err
@@ -310,7 +310,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 	}
 	actor, handle := sessionCoordinator(decision.SessionID), decision.Request.ResultID
 	relation := string(decision.Relation)
-	if decision.Relation == recordrelations.Shelvings {
+	if decision.Relation == resultdecisions.Shelvings {
 		op := workerrecords.Op{ID: relation + ":" + decision.ID}
 		shelved, err := d.Results.Shelve(ctx, actor, op, handle, decision.Request.Reason)
 		if err != nil {
@@ -321,13 +321,13 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 			api.ResultWorkerState
 		}{shelved.AccountedAt != "", d.noteResultWorker(ctx, tc, decision)})
 	}
-	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(decision.Relation))
+	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(recordrelations.Name(decision.Relation)))
 	if err != nil {
 		return resultdecisions.Settlement{}, ToolRejectFromError(relation, "", "", err, handle)
 	}
 	defer unlock()
 	captureWorkerSubject(tc, d.Merge.Queue, ref.JobID)
-	if decision.Relation == recordrelations.Rejections {
+	if decision.Relation == resultdecisions.Rejections {
 		return d.reject(ctx, tc, decision, ref.JobID)
 	}
 	return d.land(ctx, tc, decision, ref.JobID)

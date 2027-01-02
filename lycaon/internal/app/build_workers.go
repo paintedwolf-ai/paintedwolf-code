@@ -14,7 +14,7 @@ func (b *serveBuilder) wireWorkers() error {
 		Git:       b.git.mgr,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
-		Storage:   b.storage,
+		Storage:   &b.storage,
 		Execution: b.execution,
 		Scanning:  b.scanning,
 		Catalog:   b.catalog,

@@ -61,7 +61,7 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 			}
 		}
 	}); err != nil {
-		s.responses.InternalError(w, r, err)
+		s.responses.SettingsSaveError(w, r, err)
 		return
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaSecurityScanners, "global", "", "updated")

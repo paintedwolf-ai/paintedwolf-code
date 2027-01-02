@@ -35,13 +35,6 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	if s.ConfinementError(w, r, err) {
 		return
 	}
-	if broken, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err); ok {
-		file := filepath.Base(broken.Path)
-		s.Logger.WarnContext(r.Context(), "settings file cannot be read", "error", err)
-		s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file},
-			fmt.Sprintf("Not saved: %s in the settings folder cannot be read (%s). Fix the file, then save again.", file, broken.Reason()))
-		return
-	}
 	attrs := []any{
 		"error", err,
 		"path", r.URL.Path,
@@ -52,6 +45,20 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	}
 	s.Logger.ErrorContext(r.Context(), "internal error", attrs...)
 	s.Fail(w, wire.ApiErrorCodeInternalError, "internal server error")
+}
+
+// SettingsSaveError answers a failed save of a settings file of this device. It
+// says which file the person has to repair when that is the cause.
+func (s *Responder) SettingsSaveError(w http.ResponseWriter, r *http.Request, err error) {
+	broken, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err)
+	if !ok {
+		s.InternalError(w, r, err)
+		return
+	}
+	s.Logger.WarnContext(r.Context(), "settings file cannot be read", "error", err)
+	file, reason := filepath.Base(broken.Path), broken.Reason()
+	s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file, "reason": reason},
+		fmt.Sprintf("Not saved: %s in the settings folder cannot be read (%s). Fix the file, then save again.", file, reason))
 }
 
 func (s *Responder) DecodeError(w http.ResponseWriter, r *http.Request, err error) {

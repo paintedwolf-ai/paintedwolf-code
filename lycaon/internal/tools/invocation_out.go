@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/owedresults"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -592,7 +591,7 @@ func (o *ToolInvocationOut) RecordsWritten() (relations []string) {
 
 // TurnEffect is the applied record row that ends the turn of its call or parks it.
 type TurnEffect struct {
-	Kind recordrelations.TurnRule
+	Kind api.TurnEffectKind
 	// Operation is the declared write, RowID the row, and JobID the worker's job.
 	Operation, RowID, JobID string
 }

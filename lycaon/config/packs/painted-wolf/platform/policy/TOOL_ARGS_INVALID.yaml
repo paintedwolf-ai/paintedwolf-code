@@ -131,7 +131,7 @@ x-paintedwolf-scenarios:
       tool: command
       rejection_field: state
       rejection_reason: value_not_allowed
-      database_allowed_values: [pending, done]
+      database_allowed_values: [pending, done, na, optional]  # codegen:ProgressItemState
   - id: missing-agent-type
     vars:
       tool: command

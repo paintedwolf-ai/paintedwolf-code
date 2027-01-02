@@ -170,6 +170,15 @@ func answeredRecords(vars map[string]any) []any {
 	return slices.Clone(records)
 }
 
+// SecretInputRecord is the metadata of a protected answer as a question's row,
+// its approval and the run's variables state it.
+func SecretInputRecord(secret workflowdef.SecretInputSpec) map[string]any {
+	return map[string]any{
+		"name": secret.Name, "variable": secret.Variable, "purpose": secret.Purpose, "scope": secret.Scope,
+		"agent_use_ttl_seconds": secret.AgentUseTTLSeconds,
+	}
+}
+
 func coordinatorAskRecord(ask CoordinatorAsk) map[string]any {
 	record := map[string]any{
 		"id": ask.ID, "run_id": ask.RunID, "issued_revision": ask.IssuedRevision,
@@ -187,10 +196,7 @@ func coordinatorAskRecord(ask CoordinatorAsk) map[string]any {
 		record["answer_type"] = string(ask.AnswerType)
 	}
 	if ask.Secret != nil {
-		record["secret"] = map[string]any{
-			"name": ask.Secret.Name, "variable": ask.Secret.Variable, "purpose": ask.Secret.Purpose, "scope": ask.Secret.Scope,
-			"agent_use_ttl_seconds": ask.Secret.AgentUseTTLSeconds,
-		}
+		record["secret"] = SecretInputRecord(*ask.Secret)
 	}
 	if ask.AnsweredAt != nil {
 		record["answered_at"] = ask.AnsweredAt.UTC().Format(time.RFC3339Nano)

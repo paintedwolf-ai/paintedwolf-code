@@ -204,7 +204,7 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 // worker that still works joins its round and starts none.
 func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordcommits.RowResult) {
 	op, _ := recordrelations.OperationNamed(operation)
-	joins := op.Is(recordrelations.FactContinuesWorker) && row.Outcome != string(api.WorkerInstructOutcomeStarted)
+	joins := op.Is(recordrelations.FactContinuesWorker) && row.Outcome != string(recordrelations.InstructStarted)
 	if row.JobID == "" || joins || !recordrelations.InvocationClassesOf(operation).StartsRound {
 		return
 	}
@@ -239,7 +239,7 @@ func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
 	countRows(out, record.Key, "end", part)
 	noteRows(out, record.EndRequests, part)
 	for i, request := range record.EndRequests {
-		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
+		if request.Turn == "" || i >= len(part.Rows) {
 			continue
 		}
 		row := part.Rows[i]
