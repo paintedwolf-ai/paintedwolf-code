@@ -136,7 +136,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Directory: directory.path,
 			Undecided: undecided || directory.undecided,
 			Inputs:    inputs,
-			Check:     checks.Judges(cmd.Span),
+			Check:     checks.Judges(stmt.ID),
 		})
 		if spec.Name == "cd" {
 			directory.change(bound, undecided)

@@ -421,10 +421,13 @@ func TestSedLineAddressesMeanTheSameForSecrets(t *testing.T) {
 
 type lastRead struct{ content string }
 
-func (r lastRead) LastDeliveredSource(context.Context, string, string, string) (toolcontract.SourcePin, bool, error) {
+func (r lastRead) DeliveredSources(context.Context, string, string, string) ([]toolcontract.SourcePin, error) {
+	if r.content == "" {
+		return nil, nil
+	}
 	digest := sourceview.NewTextDigest()
 	_, _ = digest.Write([]byte(r.content))
-	return toolcontract.SourcePin{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}, r.content != "", nil
+	return []toolcontract.SourcePin{{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}}, nil
 }
 
 func (lastRead) DeliveredSourcePaths(context.Context, string, string, string) ([]string, error) {

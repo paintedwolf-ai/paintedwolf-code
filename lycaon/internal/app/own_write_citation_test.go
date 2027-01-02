@@ -1,10 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -46,6 +49,34 @@ func TestAChatCitesTheLinesItWrote(t *testing.T) {
 	for _, path := range []string{"notes.txt", "theirs.txt"} {
 		if got := cite(path, 1); got != "" {
 			t.Errorf("%s holds what the chat never wrote and was cited as %s", path, got)
+		}
+	}
+}
+
+// The chat's own scratch folder is cited like an attached one: the lines that a
+// result showed, and the lines that the chat put there itself.
+func TestAChatCitesLinesOfItsOwnScratch(t *testing.T) {
+	a := newWatchApp(t)
+	cite := func(path string, line int) string {
+		t.Helper()
+		store := sessionstore.NewSQL(a.DB)
+		store.SetDataDir(db.DataDir(a.DB))
+		ev, err := store.Evidence.LoadLedger(t.Context(), a.session.ID)
+		testutil.FailErr(t, "load ledger", err)
+		roots := evidence.CitationRoots{Roots: a.context.Source.Roots, ActiveRootID: a.context.Source.ActiveRootID, ProjectDir: a.dir}
+		return guidance.FindingCitation(roots, ev, path, line, "")
+	}
+	scratch := a.context.Host.SessionScratchDir
+	testutil.FailErr(t, "scratch folder", os.MkdirAll(scratch, 0o700))
+	testutil.FailErr(t, "a file nobody recorded", os.WriteFile(filepath.Join(scratch, "log.txt"), []byte("one\ntwo\nthree\n"), 0o600))
+	a.run(t, "sed -n '2p' $scratch/log.txt")
+	a.run(t, "cat > $scratch/plan.md <<'TEXT'\n# Plan\nFirst step\nTEXT")
+	for _, spelling := range []string{"$scratch/", "@scratch/"} {
+		for place, want := range map[string]bool{"log.txt:2": true, "log.txt:3": false, "plan.md:2": true, "plan.md:9": false} {
+			name, line, _ := evidence.SplitPathLineToken(place)
+			if got := cite(spelling+name, line); strings.HasSuffix(got, fmt.Sprintf(":%d]", line)) != want {
+				t.Errorf("%s%s cited as %q, want it to count: %t", spelling, place, got, want)
+			}
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Place is a line and a column of the submitted SQL, both counted from 1.
@@ -50,6 +51,13 @@ type SQLFaultError struct {
 	// Bracket is the last one that the statement leaves open.
 	Bracket       *Place
 	Table, Column string
+	// Columns are those of the declared relations that the statement names, as
+	// relation.column, when a column is what does not resolve. ColumnsMore counts
+	// the ones left out.
+	Columns     []string
+	ColumnsMore int
+	// HeldBy is the kind of database that holds the missing Table, when one does.
+	HeldBy recordrelations.Database
 }
 
 func (*SQLFaultError) Error() string { return "statement does not compile" }
@@ -119,6 +127,8 @@ func (s *session) compileError(ctx context.Context, text string, tokens []string
 		fault.Text = clip(found.Token, false)
 		if fault.Kind == SQLNameUnresolved {
 			fault.Text = clip(qualifiedName(tokens, text[found.Offset:], found.Token), false)
+			_, tables := namedTables(tokens)
+			s.stateColumns(fault, tables)
 		}
 		fault.Before = clip(strings.Join(strings.Fields(text[:found.Offset]), " "), true)
 		if found.Open >= 0 {
@@ -211,7 +221,7 @@ func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultErr
 			return nil
 		}
 		if lacks, err := sqlconn.LacksTable(s.store.c, table); err == nil && lacks {
-			return &SQLFaultError{Kind: SQLTableMissing, Table: clip(table, false)}
+			return &SQLFaultError{Kind: SQLTableMissing, Table: clip(table, false), HeldBy: s.heldBy(table)}
 		}
 	}
 	if target == "" {
@@ -222,10 +232,68 @@ func (s *session) missingName(ctx context.Context, tokens []string) *SQLFaultErr
 			return nil
 		}
 		if lacks, err := sqlconn.LacksColumn(s.store.c, target, column); err == nil && lacks {
-			return &SQLFaultError{Kind: SQLColumnMissing, Table: clip(target, false), Column: clip(column, false)}
+			fault := &SQLFaultError{Kind: SQLColumnMissing, Table: clip(target, false), Column: clip(column, false)}
+			s.stateColumns(fault, []string{target})
+			return fault
 		}
 	}
 	return nil
+}
+
+// maxFaultColumns bounds the columns that a fault lists.
+const maxFaultColumns = 80
+
+// stateColumns lists the columns of the declared relations among tables. A table
+// that someone saved is not one, also under the name of a relation: its names are
+// not the host's to repeat.
+func (s *session) stateColumns(fault *SQLFaultError, tables []string) {
+	listed := map[string]bool{}
+	for _, table := range tables {
+		db, name := splitTable(table)
+		obj := s.store.policy.Object(db, name)
+		if readable, _ := s.store.policy.MayRead(db, name); !readable || listed[obj.Qualified()] {
+			continue
+		}
+		var names, quoted []string
+		for _, column := range obj.Columns {
+			if !column.Hidden {
+				names, quoted = append(names, obj.Name+"."+column.Name), append(quoted, quote(column.Name))
+			}
+		}
+		if lacks, err := sqlconn.LacksColumn(s.store.c, table, quoted...); err != nil || lacks {
+			continue
+		}
+		listed[obj.Qualified()] = true
+		shown := min(len(names), maxFaultColumns-len(fault.Columns))
+		fault.Columns = append(fault.Columns, names[:shown]...)
+		fault.ColumnsMore += len(names) - shown
+	}
+}
+
+// heldBy names the kind of database that declares a table and lets this reader
+// read it.
+func (s *session) heldBy(table string) recordrelations.Database {
+	_, name := splitTable(table)
+	held, ok := recordrelations.QueryTableDatabase(name)
+	if !ok {
+		return ""
+	}
+	if reach := s.store.policy.Reach; reach != nil {
+		if readable, _ := reach.CanReadObject(name, held == recordrelations.RootDatabase); !readable {
+			return ""
+		}
+	}
+	return held
+}
+
+// splitTable divides a table of namedTables into its schema, if it has one, and
+// its name.
+func splitTable(table string) (db, name string) {
+	table = schema.Fold(table)
+	if db, name, ok := strings.Cut(table, "."); ok {
+		return db, name
+	}
+	return "", table
 }
 
 // refuses reports that access to a table is refused.

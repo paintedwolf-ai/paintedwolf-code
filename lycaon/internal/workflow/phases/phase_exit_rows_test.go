@@ -1,6 +1,7 @@
 package phases_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -71,6 +72,40 @@ func TestAPhaseExitRowTakesTheNextStep(t *testing.T) {
 			testutil.FailErr(t, "leave phase", err)
 			if left.Outcome != "left" || left.Other != "research" || currentPhase(t, mgr, run.ID) != "research" {
 				t.Fatalf("result = %+v, phase = %s", left, currentPhase(t, mgr, run.ID))
+			}
+		})
+	}
+}
+
+// The work that a phase owes on entry starts once, also when the host ends
+// between the exit's commit and what follows from it.
+func TestAPhaseLeftByARowStartsItsWorkAfterARestart(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stopped %v", stopped), func(t *testing.T) {
+			mgr, _, _, _ := testManagerWithRegistry(t)
+			entered := 0
+			obligation := &stubWorkflowObligation{status: api.WorkflowRunObligation{Kind: "scan", Status: api.ObligationStatusEmpty}}
+			obligation.onEnter = func(*api.WorkflowRun) {
+				entered++
+				obligation.status.Status = api.ObligationStatusPending
+			}
+			wireTestObligation(t, mgr, obligation)
+			owing := obligationTestManifest()
+			owing.PhaseDefs = append([]workflowdef.PhaseDef{{ID: "stub", Next: "ingest", AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator}}, owing.PhaseDefs...)
+			mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"obligationtest@1.0.0": workflowdef.FinalizeManifest(owing)})
+			run, err := startRun(t.Context(), mgr, "sess-1", "obligationtest", "1.0.0")
+			testutil.FailErr(t, "start run", err)
+			rows := rowsOf(t, mgr)
+			rows.Stop = stopped
+			_, err = leavePhase(t, rows, "sess-1", "")
+			testutil.FailErr(t, "leave phase", err)
+			if stopped && entered != 0 {
+				t.Fatalf("the stopped host started the work %d times", entered)
+			}
+			_, err = mgr.Children.ReconcileRun(t.Context(), run.ID)
+			testutil.FailErr(t, "recover the run", err)
+			if got := currentPhase(t, mgr, run.ID); entered != 1 || got != "ingest" {
+				t.Fatalf("phase %s started its work %d times", got, entered)
 			}
 		})
 	}

@@ -138,6 +138,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 		}
 		return nil
 	case ".tables", ".indexes", ".schema":
+		s.result.didOther = true
 		return s.list(ctx, act.cmd, act.pattern)
 	case ".mode":
 		return s.opts.setMode(act.mode)

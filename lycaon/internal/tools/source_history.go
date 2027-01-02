@@ -80,9 +80,11 @@ type SourceTreeReader interface {
 	TreeMovesUnchanged(ctx context.Context, tree SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error)
 }
 
-// DeliveredSourceReader finds what a session last read of a file.
+// DeliveredSourceReader finds what a session read of a file.
 type DeliveredSourceReader interface {
-	LastDeliveredSource(ctx context.Context, sessionID, rootID, path string) (toolcontract.SourcePin, bool, error)
+	// DeliveredSources returns each content of one file that the session read,
+	// the last one read first.
+	DeliveredSources(ctx context.Context, sessionID, rootID, path string) ([]toolcontract.SourcePin, error)
 	// DeliveredSourcePaths names the files in one folder that the session read.
 	DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error)
 }

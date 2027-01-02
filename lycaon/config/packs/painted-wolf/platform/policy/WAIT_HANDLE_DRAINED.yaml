@@ -31,6 +31,7 @@ x-paintedwolf-reasons:
       fix: 'If you still need it, run the query again.'
     authority_lost:
       cause: 'This session may no longer read what it watched. A result that it had not shown by then was dropped.'
+      fix: 'Go on without it, and say so if the work depended on it.'
     definition_changed:
       cause: 'A table or view that its query reads was defined anew. A result that it had not shown by then was dropped.'
       fix: 'Check that the query still fits, and run it again.'
@@ -45,6 +46,7 @@ x-paintedwolf-reasons:
       fix: 'Correct the query, and run it again.'
     source_ended:
       cause: 'The command that its query reads had ended, so the query could answer nothing else.'
+      fix: 'Read how the command ended in the rows that the query read.'
     session_stopped:
       cause: 'A person stopped this session.'
       fix: 'If it is still needed, run the query again.'

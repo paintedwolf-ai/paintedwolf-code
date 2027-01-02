@@ -16,6 +16,6 @@ Session records
 Session records
   • The host could not open the session records for this message.
 {% endif %}
-{% if root_count > 0 %}
+{% if has_file_tools %}
 Use supplied paths directly. The host allows, requests approval or refuses with `Code:`. Don’t request pasted files.
 {% endif %}

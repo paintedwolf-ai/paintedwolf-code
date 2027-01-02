@@ -44,6 +44,11 @@ type Replaced struct {
 	Content []byte
 	// Document is the open document that holds the text instead of the file.
 	Document *tools.EditorDocumentText
+	// StagedObject is set when the content is what Git's index holds for the file,
+	// and names it in Git's store.
+	StagedObject string
+	// StagedHere is set when the session itself staged the file.
+	StagedHere bool
 }
 
 // UnseenChange is a change that a command takes away although the session has
@@ -56,6 +61,8 @@ type UnseenChange struct {
 	sha                  string
 	person, outside      bool
 	unknown              bool
+	// unrecorded is set when the text was only ever staged, and not by the session.
+	unrecorded bool
 	// duringRun is set when the change was saved while a program of the command ran.
 	duringRun bool
 	agents    []string
@@ -101,12 +108,19 @@ func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced)
 	if len(first.agents) > 0 {
 		data["changing_agents"] = first.agents
 	}
-	var others []string
-	for _, change := range stopped[1:] {
-		others = append(others, change.display)
+	if first.StagedObject() != "" {
+		data["change_staged"], data["change_author_unknown"] = true, first.unrecorded
 	}
-	if len(others) > 0 {
-		data["other_unread_files"] = others
+	others := map[string][]string{}
+	for _, change := range stopped[1:] {
+		name := "other_unread_files"
+		if change.StagedObject() != "" {
+			name = "other_unread_staged"
+		}
+		others[name] = append(others[name], change.display)
+	}
+	for name, files := range others {
+		data[name] = files
 	}
 	return nil, &toolrejection.ChangeRefused{Err: &toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: data, BeforeEffect: true, NoFallback: true, Shown: shown}}
 }
@@ -126,9 +140,13 @@ func ReportReplaced(ctx context.Context, tc tools.ToolContext, changes ...Unseen
 		}
 		return out
 	}
-	var agents, earlier, missing []string
+	var agents, stagedObjects, earlier, missing []string
 	for _, change := range changes {
 		agents = append(agents, change.agents...)
+		if obj := change.StagedObject(); obj != "" {
+			stagedObjects = append(stagedObjects, obj)
+			continue
+		}
 		if kept := change.keptPath(ctx, tc); kept != "" {
 			earlier = append(earlier, kept)
 		} else {
@@ -137,13 +155,16 @@ func ReportReplaced(ctx context.Context, tc tools.ToolContext, changes ...Unseen
 	}
 	details := map[string]any{
 		"unread_saved_during_run": files(func(c UnseenChange) bool { return c.duringRun }),
-		"unread_removed":          files(func(c UnseenChange) bool { return !c.duringRun && c.replaced.Removes }),
-		"unread_replaced":         files(func(c UnseenChange) bool { return !c.duringRun && !c.replaced.Removes }),
+		"unread_unstaged":         files(func(c UnseenChange) bool { return !c.duringRun && c.StagedObject() != "" }),
+		"unread_removed":          files(func(c UnseenChange) bool { return !c.duringRun && c.StagedObject() == "" && c.replaced.Removes }),
+		"unread_replaced":         files(func(c UnseenChange) bool { return !c.duringRun && c.StagedObject() == "" && !c.replaced.Removes }),
 		"changed_by_person":       files(func(c UnseenChange) bool { return c.person }),
 		"changed_by_agents":       files(func(c UnseenChange) bool { return len(c.agents) > 0 }),
 		"changing_agents":         distinct(agents),
 		"changed_outside":         files(func(c UnseenChange) bool { return c.outside }),
-		"changed_by_unknown":      files(func(c UnseenChange) bool { return c.unknown }),
+		"staged_by_unknown":       files(func(c UnseenChange) bool { return c.StagedObject() != "" && (c.unknown || c.unrecorded) }),
+		"staged_text_objects":     distinct(stagedObjects),
+		"changed_by_unknown":      files(func(c UnseenChange) bool { return c.StagedObject() == "" && c.unknown }),
 		"earlier_content":         distinct(earlier),
 		"earlier_content_missing": distinct(missing),
 	}
@@ -180,8 +201,16 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 	if file.Document != nil {
 		change.sha = file.Document.SHA256
 	}
-	pin, read := lastRead(ctx, tc, file.Abs)
-	if read && file.holds(pin) || readDocument(ctx, tc, file.Document) {
+	pins := readingsAt(ctx, tc, rootID, rel)
+	if file.StagedObject == "" {
+		// For a file, text that came back after a later reading is a change too.
+		pins = nil
+		if pin, read := lastReadAt(ctx, tc, rootID, rel); read {
+			pins = append(pins, pin)
+		}
+	}
+	read := len(pins) > 0
+	if slices.ContainsFunc(pins, file.holds) || readDocument(ctx, tc, file.Document) {
 		return change, false
 	}
 	head, err := history.ResolveHead(ctx, tc.Identity.ProjectID, branch, rootID, rel)
@@ -199,17 +228,20 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 		change.unknown = true
 		return change, read
 	}
-	if head.SHA256 != change.sha && !slices.ContainsFunc(recorded.Versions, func(v sourceledger.Version) bool {
+	versions := recorded.Versions
+	if file.StagedObject != "" {
+		saved := slices.IndexFunc(versions, func(v sourceledger.Version) bool { return v.BranchID == branch && v.ContentSHA256 == change.sha })
+		if saved < 0 {
+			return change.neverSaved(versions, pins, tc.Identity.SessionID), read
+		}
+		versions = versions[saved:]
+	} else if head.SHA256 != change.sha && !slices.ContainsFunc(recorded.Versions, func(v sourceledger.Version) bool {
 		return file.Document != nil && v.ContentSHA256 == change.sha
 	}) {
 		change.addUnrecorded(tc)
 	}
-	pins := []toolcontract.SourcePin{}
-	if read {
-		pins = append(pins, pin)
-	}
 	path, known := rel, false
-	for _, version := range recorded.Versions {
+	for _, version := range versions {
 		if version.BranchID != branch {
 			continue
 		}
@@ -219,8 +251,7 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 				pins, read = append(pins, earlier), true
 			}
 		}
-		if slices.ContainsFunc(pins, func(pin toolcontract.SourcePin) bool { return pin.SHA256 == version.ContentSHA256 }) ||
-			wroteWhole(version, tc.Identity.SessionID) {
+		if pinned(pins, version) || wroteWhole(version, tc.Identity.SessionID) {
 			change.known, known = version, true
 			break
 		}
@@ -233,6 +264,24 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 	return change, change.certain() || change.unknown
 }
 
+// neverSaved is the change for staged text that the history of the file does not
+// hold. The last version that the session knows shows what is different in it.
+func (c UnseenChange) neverSaved(versions []sourceledger.Version, pins []toolcontract.SourcePin, session string) UnseenChange {
+	at := slices.IndexFunc(versions, func(v sourceledger.Version) bool {
+		return v.BranchID == c.branch && (pinned(pins, v) || wroteWhole(v, session))
+	})
+	if at < 0 || c.replaced.StagedHere {
+		c.unknown = true
+		return c
+	}
+	c.known, c.unrecorded = versions[at], true
+	return c
+}
+
+func pinned(pins []toolcontract.SourcePin, version sourceledger.Version) bool {
+	return slices.ContainsFunc(pins, func(pin toolcontract.SourcePin) bool { return pin.SHA256 == version.ContentSHA256 })
+}
+
 // readByProgram reports whether the program read the content that it takes away.
 func (c *UnseenChange) readByProgram(ctx context.Context) bool {
 	return evidence.ProgramHasRead(ctx, c.rootID, c.rel, c.sha) ||
@@ -242,8 +291,13 @@ func (c *UnseenChange) readByProgram(ctx context.Context) bool {
 // Path is the absolute path of the file.
 func (c *UnseenChange) Path() string { return c.replaced.Abs }
 
+// StagedObject names staged text in Git's store. It is empty for a file.
+func (c *UnseenChange) StagedObject() string { return c.replaced.StagedObject }
+
 // certain reports whether somebody other than the session made a change.
-func (c *UnseenChange) certain() bool { return c.person || c.outside || len(c.agents) > 0 }
+func (c *UnseenChange) certain() bool {
+	return c.person || c.outside || c.unrecorded || len(c.agents) > 0
+}
 
 // readDocument reports whether the session read all of the open document as it is.
 func readDocument(ctx context.Context, tc tools.ToolContext, open *tools.EditorDocumentText) bool {
@@ -369,6 +423,9 @@ func (c *UnseenChange) changedLines(ctx context.Context, tc tools.ToolContext) (
 	location, ok := tc.ResolveSourceCapture("disk:" + c.rootID + "/" + c.rel)
 	if !ok {
 		return nil, false
+	}
+	if c.StagedObject() != "" {
+		pin = pin.InIndex()
 	}
 	shown := changedWindow(before, now)
 	shown.Path, shown.Source, shown.Captured = location.DisplayPath, pin, now
