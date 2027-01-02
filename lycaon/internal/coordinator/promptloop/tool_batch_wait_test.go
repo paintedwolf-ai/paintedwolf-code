@@ -286,7 +286,7 @@ func batchCall(id, name string) api.ToolCall {
 	case "start":
 		return api.ToolCall{ID: id, Name: "command", Args: startWorkerArgs("explore", "a")}
 	}
-	return api.ToolCall{ID: id, Name: name, Args: map[string]any{"path": "a.go"}}
+	return api.ToolCall{ID: id, Name: name, Args: map[string]any{"need": "review"}}
 }
 
 // midTurnState carries the tool plan a coordinator turn compiles for its surface.
@@ -568,7 +568,7 @@ func TestNoteIsStoredBeforeItsCarrierShows(t *testing.T) {
 				}
 				return nil
 			}
-			toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"path": "a.go"}}}
+			toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"need": "review"}}}
 			history := []api.Message{midTurnUser(), observed, {
 				ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: tc.text, ToolCalls: toolCalls,
 			}}
@@ -623,7 +623,7 @@ func TestMidTurnNoteAttachesSameTurnUncreditedReasonAndQuery(t *testing.T) {
 	st.turnToolPlan = st.turnToolPlan.Promote("command")
 	st.offeredToolNames = append(st.offeredToolNames, "command")
 	st.turnPrograms = basePrograms.WithRecordRelations(func(string, string) bool { return true })
-	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"path": "a.go"}}}
+	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "skills_read", Args: map[string]any{"need": "review"}}}
 	history := []api.Message{midTurnUser(), {
 		ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "Observed [command#1].", ToolCalls: toolCalls,
 	}}
@@ -675,7 +675,7 @@ func TestNoteStorageOutcomes(t *testing.T) {
 			}
 			return nil
 		}
-		history := []api.Message{midTurnUser(), {ID: "c1", Role: api.MessageRoleAssistant, Content: "Starting.", ToolCalls: []api.ToolCall{{ID: "e", Name: "skills_read"}}}}
+		history := []api.Message{midTurnUser(), {ID: "c1", Role: api.MessageRoleAssistant, Content: "Starting.", ToolCalls: []api.ToolCall{{ID: "e", Name: "skills_read", Args: map[string]any{"need": "review"}}}}}
 		out, err := h.loop.Batch.executeToolCallsInTurn(context.Background(), h.sess, h.sess.ID, history[1].ToolCalls,
 			tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}}, history, "go", "c1", publishingSurface, midTurnState(t, publishingSurface))
 		if !errors.Is(err, boom) || len(h.order) != 0 {

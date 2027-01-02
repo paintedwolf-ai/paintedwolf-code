@@ -137,7 +137,7 @@ func TestProseCompletionRecoversFromToolCallAttempt(t *testing.T) {
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{
 			Content:   "",
-			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "skills_read", Args: map[string]any{"name": "review"}}},
+			ToolCalls: []api.ToolCall{{ID: "up-1", Name: "command", Args: map[string]any{"command": "true"}}},
 		},
 		{
 			Content: "Final summary after forced closeout.",

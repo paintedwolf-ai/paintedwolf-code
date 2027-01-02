@@ -385,7 +385,7 @@ func TestReadPathAsksForAPersonalPlace(t *testing.T) {
 	} {
 		checkpoints := &cannedWriteRootCheckpoints{approve: true}
 		broker := &WriteRootCheckpointBroker{
-			Store: testutil.StandaloneChats{}, Checkpoints: checkpoints,
+			Authority: settings.BypassApprovalGate{}, Store: testutil.StandaloneChats{}, Checkpoints: checkpoints,
 			Runtime: approvalstate.NewSandboxPathGrantRuntime(), ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		}
 		got, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
