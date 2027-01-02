@@ -113,7 +113,7 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 	var classifyPolicy func(string) (hitl.AgentPolicyTarget, bool)
 	policyTarget := func(path string) (hitl.AgentPolicyTarget, bool) {
 		classifyOnce.Do(func() {
-			classifyPolicy = hitl.AgentPolicyTargetClassifier(tools.HostWriteRoot(tc), tools.ConfineRootsForAction(tc)...)
+			classifyPolicy = hitl.AgentPolicyTargetClassifier(tools.ProjectWriteRoot(tc), tools.ConfineRootsForAction(tc)...)
 		})
 		return classifyPolicy(path)
 	}

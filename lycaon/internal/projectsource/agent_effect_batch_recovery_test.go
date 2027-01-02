@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,7 +65,7 @@ func TestAgentEffectBatchCrashNeverCreditsUnwrittenMatchingFile(t *testing.T) {
 	// Simulate crash before Record() runs (release in-memory locks without recording).
 	batch.Close()
 
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover after crash", restarted.Recover(t.Context()))
 
 	row, found, err := restarted.Journal.load(t.Context(), id)
