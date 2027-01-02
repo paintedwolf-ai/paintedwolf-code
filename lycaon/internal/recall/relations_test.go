@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -193,7 +194,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 	shortened := messages[0]
 	shortened.Content, shortened.ToolResult.Content = "cut", "cut"
 	shortened.CompactedChunk = &api.CompactedChunkMeta{OriginalTokens: 10, CompactedTokens: 1, Kind: "tool_result", Strategy: "clear"}
-	_, err = tr.st.Transcript.UpdateMessage(t.Context(), coordinatorSession, shortened.ID, shortened)
+	_, err = storetest.ReplaceMessage(t.Context(), tr.st.Transcript, coordinatorSession, shortened.ID, shortened)
 	testutil.FailErr(t, "shorten message", err)
 	check("a shortened message", len(before))
 	rows, gaps, err := tr.readers.Messages(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": shortened.ID}})
@@ -346,7 +347,7 @@ func TestPartsKeepCallIdentity(t *testing.T) {
 		t.Fatalf("parts = %q, %v", text, before)
 	}
 	msg.ToolCalls = msg.ToolCalls[1:]
-	_, err := tr.st.Transcript.UpdateMessage(t.Context(), coordinatorSession, msg.ID, msg)
+	_, err := storetest.ReplaceMessage(t.Context(), tr.st.Transcript, coordinatorSession, msg.ID, msg)
 	testutil.FailErr(t, "drop unanswered call", err)
 	text, after := read()
 	delete(before, "c1")

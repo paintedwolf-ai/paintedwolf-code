@@ -84,6 +84,9 @@ func updateSession(
 	if !api.CanTransitionSessionStatus(previousStatus, sess.Status) {
 		return &SessionStatusTransitionError{From: previousStatus, To: sess.Status}
 	}
+	if sess.Status != api.SessionStatusIdle {
+		sess.IdleDisposition = ""
+	}
 	sess.UpdatedAt = time.Now().UTC()
 	if err := qtx.UpdateSession(ctx, db.UpdateSessionParams{
 		ProjectID:            sess.ProjectID,
@@ -93,6 +96,7 @@ func updateSession(
 		Model:                db.NullString(sess.Model),
 		Title:                db.NullString(sess.Title),
 		Status:               string(sess.Status),
+		IdleDisposition:      db.NullString(string(sess.IdleDisposition)),
 		CompactionGeneration: int64(sess.CompactionGeneration),
 		ArchivedAt:           db.NullTimePtr(sess.ArchivedAt),
 		UpdatedAt:            timelayout.Format(sess.UpdatedAt),
@@ -169,6 +173,13 @@ func (s *sqlSessions) SetSessionStatus(ctx context.Context, id string, status ap
 	})
 }
 
+// SetSessionIdle commits idle together with how the turn ended.
+func (s *sqlSessions) SetSessionIdle(ctx context.Context, id string, disposition api.SessionIdleDisposition) error {
+	return s.UpdateSession(ctx, id, func(sess *api.Session) {
+		sess.Status, sess.IdleDisposition = api.SessionStatusIdle, disposition
+	})
+}
+
 // CommitReportIdle fences the eligibility read against concurrent session changes.
 func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID, runID string, guard PromotionVersionGuard, eligible func([]api.Message, string) (bool, error)) (bool, error) {
 	q := db.New(sessions.DB())
@@ -198,7 +209,7 @@ func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID
 	err = sessions.UpdateSessionWith(ctx, sessionID, func(sess *api.Session) {
 		busy = sess.Status == api.SessionStatusBusy
 		if busy {
-			sess.Status = api.SessionStatusIdle
+			sess.Status, sess.IdleDisposition = api.SessionStatusIdle, api.SessionIdleDispositionCompleted
 		}
 	}, func(tx *sql.Tx) error {
 		qtx := q.WithTx(tx)
@@ -232,6 +243,7 @@ func sessionFromRow(r db.GetSessionRow) (*api.Session, error) {
 		Posture:              api.SessionPosture(r.Posture),
 		CompactionGeneration: int(r.CompactionGeneration),
 		Status:               api.SessionStatus(r.Status),
+		IdleDisposition:      api.SessionIdleDisposition(db.StringFromNull(r.IdleDisposition)),
 		Title:                db.StringFromNull(r.Title),
 		ProjectID:            r.ProjectID,
 		OwnerPersonID:        r.OwnerPersonID,

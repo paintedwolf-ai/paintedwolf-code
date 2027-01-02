@@ -1247,3 +1247,48 @@ index 55ad911..2072e90 100644
 +	SecretStart int `json:"-"`
 +	SecretEnd   int `json:"-"`
 +
+diff --git a/sources/files.go b/sources/files.go
+index e39a3708123..9ebee2bd406 100644
+--- a/sources/files.go
++++ b/sources/files.go
+@@ -3,0 +4 @@ import (
++	"cmp"
+@@ -38,0 +40,3 @@ func DirectoryTargets(sourcePath string, s *semgroup.Group, followSymlinks bool,
++			if err != nil {
++				return nil
++			}
+@@ -69 +73 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
+-				return filepath.SkipDir
++				return cmp.Or(yield(scanTarget, err), filepath.SkipDir)
+@@ -72 +76 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
+-			return nil
++			return yield(scanTarget, err)
+@@ -79 +83 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
+-				return filepath.SkipDir
++				return cmp.Or(yield(scanTarget, err), filepath.SkipDir)
+@@ -82 +86 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
+-			return nil
++			return yield(scanTarget, err)
+@@ -141 +145,3 @@ func (s *Files) scanTargets(ctx context.Context, yield func(ScanTarget, error) e
+-// Fragments yields fragments from files discovered under the path
++// Fragments yields fragments from files discovered under the path. A path that
++// cannot be read is yielded with its error. A scan its context ended returns the
++// context's error.
+@@ -145,0 +152,3 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
++		if err != nil {
++			return yield(Fragment{FilePath: scanTarget.Path}, err)
++		}
+@@ -151,0 +161 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
++				defer wg.Done()
+@@ -160,2 +170 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
+-					wg.Done()
+-					return nil
++					return yield(Fragment{FilePath: scanTarget.Path}, err)
+@@ -176 +185,3 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
+-				wg.Done()
++				if err != nil && ctx.Err() == nil {
++					return yield(Fragment{FilePath: scanTarget.Path}, err)
++				}
+@@ -189 +200 @@ func (s *Files) Fragments(ctx context.Context, yield FragmentsFunc) error {
+-		return err
++		return cmp.Or(err, ctx.Err())

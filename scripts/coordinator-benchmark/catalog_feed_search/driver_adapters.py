@@ -42,7 +42,7 @@ _HIT_KIND_TO_LEG: dict[str, str] = {
 
 @dataclass(frozen=True)
 class AgentDiscoveryObservation:
-    """Captured model-facing result from command/summarize/survey_repo agent routes."""
+    """Captured model-facing result from the agent's command and summarize routes."""
 
     tool_name: str
     ok: bool

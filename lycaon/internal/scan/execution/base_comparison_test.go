@@ -22,6 +22,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func currentAbsence(job *api.CodeScan, result *scanoutput.Result) scanbase.Absence {
+	coverage := scanoutput.CoverageForResult(result, string(sourcesnapshot.CaptureExact), string(sourcesnapshot.AdmissionScope))
+	return scanbase.AbsenceOf(job, coverage, filesReadInFull(job, result))
+}
+
 func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 	for _, scenario := range []string{"missing content", "cached clean", "partial scan", "complete scan", "missing snapshot", "current warning"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -63,11 +68,11 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 			finding := findingstest.Finding("rule", api.FindingLevelHigh, "current finding", "a.go", 1)
 			current := &scanoutput.Result{ScannedPaths: []string{"a.go", "b.go"}, Findings: []api.SecurityFinding{finding}}
 			if scenario == "current warning" {
-				current.Warnings = []api.ScanWarning{{Kind: api.ScanWarningFilePartialParse, File: "a.go"}}
+				current.Warnings = []api.ScanWarning{{Kind: api.ScanWarningRuleParseError}}
 			}
 			before, err := json.Marshal(current)
 			testutil.FailErr(t, "encode current result", err)
-			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current)
+			delta := runner.compareWithBase(ctx, job, scancatalog.ScannerContract{}, current, currentAbsence(job, current))
 			won, err := store.Runs.MarkComplete(ctx, job, &scanoutput.Result{ScannedPaths: current.ScannedPaths})
 			testutil.FailErr(t, "complete scan", err)
 			if !won {

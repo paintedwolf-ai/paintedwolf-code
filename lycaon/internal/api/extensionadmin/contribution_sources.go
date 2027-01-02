@@ -40,7 +40,7 @@ func (s *Contributions) HandleContributionChoices(w http.ResponseWriter, r *http
 	}
 	commandID, err := contribution.ParseID(httpio.EncodedPathID(r, "command_id"))
 	if err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "command_id", "reason": "is not a contribution id"}, "command_id is not a contribution id")
+		s.responses.InvalidField(w, "command_id", "is not a contribution id")
 		return
 	}
 	command, found := frame.Command(commandID)
@@ -117,7 +117,7 @@ func (s *Contributions) HandleContributionSearch(w http.ResponseWriter, r *http.
 	}
 	sourceID, err := contribution.ParseID(httpio.EncodedPathID(r, "source_id"))
 	if err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "source_id", "reason": "is not a contribution id"}, "source_id is not a contribution id")
+		s.responses.InvalidField(w, "source_id", "is not a contribution id")
 		return
 	}
 	source, found := frame.View.Contributions.SearchSource(sourceID)

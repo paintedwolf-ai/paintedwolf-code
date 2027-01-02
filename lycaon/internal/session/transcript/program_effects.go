@@ -17,10 +17,8 @@ import (
 // Pending effects wait for the original result when the program ends first, and for the next
 // stored message when they could not be stored.
 type pendingProgramEffects struct {
-	mu sync.Mutex
-	// applying lets one change of a stored result end before the next reads it.
-	applying sync.Mutex
-	held     map[string]map[string]heldProgramEffects
+	mu   sync.Mutex
+	held map[string]map[string]heldProgramEffects
 }
 
 type heldProgramEffects struct {
@@ -112,14 +110,14 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 }
 
 func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID string, late tools.ProgramEffects) error {
-	m.programEffects.applying.Lock()
-	defer m.programEffects.applying.Unlock()
-	message, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return err
-	}
+	return m.change(ctx, sessionID, messageID, func(msg *api.Message) (bool, error) {
+		return addProgramEffects(msg, late), nil
+	}, nil)
+}
+
+func addProgramEffects(message *api.Message, late tools.ProgramEffects) bool {
 	if message.ToolResult == nil {
-		return nil
+		return false
 	}
 	result := *message.ToolResult
 	if late.FilesChanged {
@@ -161,5 +159,5 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		}
 		message.SourceContext = merged
 	}
-	return m.Update(ctx, sessionID, messageID, message)
+	return true
 }

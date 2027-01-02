@@ -229,14 +229,17 @@ func TestMoveForceAndSymbolicLink(t *testing.T) {
 	if target != "a.txt" || !strings.HasPrefix(h.git("ls-files", "--stage", "--", "moved-link"), "120000 ") {
 		t.Fatal("symbolic link type changed")
 	}
-	h.exec("git", "rm", "-f", "--", "moved-link").refused(t, "remove link", "COMMAND_NATIVE_FORM_UNSUPPORTED")
-	if h.absent("moved-link") || !strings.HasPrefix(h.git("ls-files", "--stage", "--", "moved-link"), "120000 ") {
-		t.Fatal("refused link removal changed the link or index")
-	}
 	got = h.exec("git", "rm", "-q", "--cached", "--", "moved-link")
 	testutil.FailErr(t, "untrack link", got.err)
 	if got.result.Status != 0 || h.absent("moved-link") || h.git("ls-files", "--", "moved-link") != "" {
 		t.Fatalf("untrack link %+v %q", got.result, got.stderr)
+	}
+	h.git("add", "moved-link")
+	kept := h.read("a.txt")
+	got = h.exec("git", "rm", "-f", "--", "moved-link")
+	testutil.FailErr(t, "remove link", got.err)
+	if got.result.Status != 0 || !h.absent("moved-link") || h.git("ls-files", "--", "moved-link") != "" || h.read("a.txt") != kept {
+		t.Fatalf("remove link %+v %q", got.result, got.stderr)
 	}
 }
 

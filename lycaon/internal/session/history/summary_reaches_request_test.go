@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -131,7 +132,7 @@ func (c *summarizedChat) rewrite(t *testing.T, id string, change func(*api.Messa
 	row, err := c.store.Transcript.GetMessage(t.Context(), c.id, id)
 	testutil.FailErr(t, "read recorded row", err)
 	change(&row)
-	_, err = c.store.Transcript.UpdateMessage(t.Context(), c.id, id, row)
+	_, err = storetest.ReplaceMessage(t.Context(), c.store.Transcript, c.id, id, row)
 	testutil.FailErr(t, "rewrite recorded row", err)
 }
 

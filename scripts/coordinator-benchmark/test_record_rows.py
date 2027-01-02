@@ -15,14 +15,12 @@ class RecordRowsTests(unittest.TestCase):
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript('''
                 CREATE TABLE workers(name TEXT, agent_type TEXT, scope TEXT, brief TEXT);
-                CREATE TABLE decision_requests(request_id TEXT, worker TEXT, state TEXT);
                 CREATE TABLE decision_answers(request_id TEXT, answer TEXT);
-                INSERT INTO decision_requests VALUES ('old', 'first', 'answered'), ('open', 'first', 'waiting'), ('other', 'second', 'waiting');
             ''')
             apply_plan(db, record_rows.start(*workers))
             rows = db.execute('SELECT name, agent_type, scope, brief FROM workers').fetchall()
             self.assertEqual([{'name': n, 'agent_type': a, 'scope': json.loads(s), 'brief': json.loads(b)} for n, a, s, b in rows], workers)
-            apply_plan(db, record_rows.answer('first', "Use B's form"))
+            apply_plan(db, record_rows.answer('open', "Use B's form"))
             self.assertEqual(db.execute('SELECT * FROM decision_answers').fetchall(), [('open', "Use B's form")])
 
     def test_rows_of_one_insert_must_share_their_columns(self):
