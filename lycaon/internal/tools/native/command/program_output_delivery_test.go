@@ -799,7 +799,7 @@ func (f *changedFilesFixture) retain(t *testing.T) changedFiles {
 	t.Helper()
 	files, err := f.rt.retainChangedFiles(t.Context(), f.run, f.outputs, f.scope)
 	testutil.FailErr(t, "retainChangedFiles", err)
-	damaged, err := f.rt.materializeProgramOutputs(t.Context(), f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output)
+	damaged, err := materializeProgramOutputs(t.Context(), f.rt.Recorder, f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output)
 	testutil.FailErr(t, "materializeProgramOutputs", err)
 	if damaged != "" {
 		t.Fatalf("unexpected damaged outputs: %s", damaged)

@@ -109,8 +109,7 @@ type ProgramRuntime struct {
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu        sync.Mutex
-	resources map[string]*sessionOutputResources
+	accounts sessionOutputAccounts
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {
@@ -850,21 +849,7 @@ func evaluatedResult(outcome commandprogram.ProgramOutcome) toolcontract.Produce
 }
 
 func (r *ProgramRuntime) sessionOutputs(ctx context.Context, sessionID, outputDir string) (*invocation.ProgramOutputRetention, error) {
-	resources := r.sessionResources(sessionID)
-	resources.connectMu.Lock()
-	defer resources.connectMu.Unlock()
-	if resources.outputs != nil {
-		return resources.outputs, nil
-	}
-	outputs, err := invocation.NewProgramOutputRetention(ctx, r.Recorder, r.Blobs, sessionID, outputDir, resources)
-	if err != nil {
-		return nil, err
-	}
-	if err := resources.space.Connect(ctx, outputs.Remove); err != nil {
-		return nil, err
-	}
-	resources.outputs = outputs
-	return outputs, nil
+	return r.sessionResources(sessionID).connect(ctx, r.Recorder, r.Blobs, sessionID, outputDir)
 }
 
 // boundedBuffer keeps the first limit bytes and records truncation; the

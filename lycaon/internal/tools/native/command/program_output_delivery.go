@@ -107,7 +107,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, false, err
 	}
-	damaged, err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
+	damaged, err := materializeProgramOutputs(ctx, r.Recorder, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir)
 	if err != nil {
 		return ProgramOutcome{}, false, err
 	}

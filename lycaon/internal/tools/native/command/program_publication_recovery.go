@@ -73,7 +73,7 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	if err != nil {
 		return err
 	}
-	damaged, err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir)
+	damaged, err := materializeProgramOutputs(ctx, r.Recorder, outputs, key.SessionID, key.ProgramID, dir)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	return r.Provenance.MarkProgramPublicationMaterialized(ctx, key.SessionID, key.ProgramID)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
+func materializeProgramOutputs(ctx context.Context, recorder *invocation.SQLRecorder, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
 	var after string
 	var damaged []string
 	var transientErr error
@@ -96,7 +96,7 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs 
 		}
 	}
 	for {
-		files, err := r.Recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
+		files, err := recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
 		if err != nil {
 			return "", err
 		}
@@ -135,6 +135,24 @@ type sessionOutputResources struct {
 	space     *outputspace.Space
 	connectMu sync.Mutex
 	outputs   *invocation.ProgramOutputRetention
+}
+
+// connect opens the store of these outputs on the session's folder, once.
+func (s *sessionOutputResources) connect(ctx context.Context, recorder *invocation.SQLRecorder, blobs blobstore.Store, sessionID, outputDir string) (*invocation.ProgramOutputRetention, error) {
+	s.connectMu.Lock()
+	defer s.connectMu.Unlock()
+	if s.outputs != nil {
+		return s.outputs, nil
+	}
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobs, sessionID, outputDir, s)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.space.Connect(ctx, outputs.Remove); err != nil {
+		return nil, err
+	}
+	s.outputs = outputs
+	return outputs, nil
 }
 
 func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int64) (func(), error) {
@@ -203,19 +221,28 @@ func spaceLimit(err error) error {
 	return err
 }
 
-// sessionResources is one session's account; sessions never share a quota, so
+// sessionOutputAccounts has one account for each session. Sessions never share a quota, so
 // one session's output cannot starve another.
+type sessionOutputAccounts struct {
+	mu        sync.Mutex
+	bySession map[string]*sessionOutputResources
+}
+
 func (r *ProgramRuntime) sessionResources(sessionID string) *sessionOutputResources {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if resources, ok := r.resources[sessionID]; ok {
+	return r.accounts.of(r.Recorder, sessionID)
+}
+
+func (a *sessionOutputAccounts) of(recorder *invocation.SQLRecorder, sessionID string) *sessionOutputResources {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if resources, ok := a.bySession[sessionID]; ok {
 		return resources
 	}
-	if r.resources == nil {
-		r.resources = map[string]*sessionOutputResources{}
+	if a.bySession == nil {
+		a.bySession = map[string]*sessionOutputResources{}
 	}
-	resources := newSessionOutputResources(r.Recorder, sessionID)
-	r.resources[sessionID] = resources
+	resources := newSessionOutputResources(recorder, sessionID)
+	a.bySession[sessionID] = resources
 	return resources
 }
 
