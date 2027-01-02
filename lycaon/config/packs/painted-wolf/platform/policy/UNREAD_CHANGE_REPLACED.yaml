@@ -14,7 +14,7 @@ what: >-
 cause: >-
   {% if paintedwolf.changed_by_person %}Changed by the person: {{ paintedwolf.changed_by_person }}.{% endif %}{% if paintedwolf.changed_by_agents %} Changed by {{ paintedwolf.changing_agents }}: {{ paintedwolf.changed_by_agents }}.{% endif %}{% if paintedwolf.changed_outside %} Changed outside Painted Wolf Code: {{ paintedwolf.changed_outside }}.{% endif %}{% if paintedwolf.changed_by_unknown %} Changed after your last reading, and the record does not show by whom: {{ paintedwolf.changed_by_unknown }}.{% endif %}{% if paintedwolf.staged_by_unknown %} The record does not show who wrote the staged text of {{ paintedwolf.staged_by_unknown }}.{% endif %}
 fix: >-
-  {% if paintedwolf.earlier_content %}The content that is gone is kept in {{ paintedwolf.earlier_content }}. Read it with cat, or copy it back with cp.{% endif %}{% if paintedwolf.earlier_content_missing %} No earlier content is kept for {{ paintedwolf.earlier_content_missing }}.{% endif %}{% if paintedwolf.staged_text_objects %} Git still keeps the staged text as {{ paintedwolf.staged_text_objects }}. Read it with git cat-file -p.{% endif %}
+  {% if paintedwolf.earlier_content %}The content that is gone is kept in {{ paintedwolf.earlier_content }}. Read it with cat, or copy it back with cp.{% endif %}{% if paintedwolf.earlier_content_missing %} No earlier content is kept for {{ paintedwolf.earlier_content_missing }}.{% endif %}{% if paintedwolf.staged_text_objects %} Git still keeps the staged text of {{ paintedwolf.unread_unstaged }}. Read it with git cat-file -p and the name of its object: {{ paintedwolf.staged_text_objects }}.{% endif %}
 instead: If the new content already includes the change, no step is needed
 x-paintedwolf-scenarios:
   - id: unstaged
