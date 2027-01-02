@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,11 +17,11 @@ import (
 // checkStartFilesExist refuses a worker start when a path named in files does
 // not exist in the project, naming other chat folders (such as $scratch or
 // another attached root) where a file of that name exists.
-func checkStartFilesExist(tctx tools.ToolContext, home project.ProjectScope, task *api.WorkerTask, reviewOf string) error {
+func checkStartFilesExist(ctx context.Context, deps StartDeps, tctx tools.ToolContext, home project.ProjectScope, task *api.WorkerTask, reviewOf string) error {
 	if task == nil || len(task.Files) == 0 || !home.HasRoots || strings.TrimSpace(reviewOf) != "" {
 		return nil
 	}
-	if resolveTaskBaseResultID(task.Scope) != "" {
+	if baseID, err := resolveTaskBaseResultID(ctx, deps, *task); err == nil && baseID != "" {
 		return nil
 	}
 	for _, raw := range task.Files {
