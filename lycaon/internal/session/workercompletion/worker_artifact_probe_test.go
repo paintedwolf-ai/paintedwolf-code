@@ -17,6 +17,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// emptyScratch has no recorded change.
+func emptyScratch(context.Context, string) (bool, error) { return false, nil }
+
 // stubWorkspaceChecker answers the workspace probe without shelling out to git.
 type stubWorkspaceChecker struct {
 	changed bool
@@ -329,7 +332,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			checker := &workercompletion.GitWorkspaceChangeChecker{Git: tc.gitStub}
+			checker := &workercompletion.GitWorkspaceChangeChecker{Git: tc.gitStub, Scratch: emptyScratch}
 			eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 				AgentType:      orchestration.ProfileImplementer,
 				Report:         workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Completed requested change."},
@@ -369,7 +372,7 @@ func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.
 		compare:     git.GitComparison{BaseOID: baseOID, HeadOID: baseOID},
 		requireAuth: true,
 	}
-	checker := &workercompletion.GitWorkspaceChangeChecker{Git: gitStub}
+	checker := &workercompletion.GitWorkspaceChangeChecker{Git: gitStub, Scratch: emptyScratch}
 	eval, err := workercompletion.EvaluateWorkerSummary(agentCtx, workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfileImplementer,
 		Report:         workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Completed without edits."},
