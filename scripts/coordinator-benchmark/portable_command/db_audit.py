@@ -152,7 +152,8 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
         ledger_write = call_ledger[0] if (call_ledger and ex.get('state') == 'completed' and (op == 'write' or op_id == 'sed' or native_cmd == 'sed')) else None
         if ledger_write is not None:
             op = 'write'
-        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request', 'write'} and ex.get('state') == 'refused' else ex['state']
+        write_pre_refused = op == 'write' and ex.get('state') == 'refused' and not ex.get('accepted_revision') and ex.get('effect_certainty') not in possible_effects
+        outcome = 'rejected' if (op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request'} and ex.get('state') == 'refused') or write_pre_refused else ex['state']
         row = {'execution_id': ex['id'], 'operation': op, 'outcome': outcome}
         effect = {'operation': op, 'outcome': outcome}
         if isinstance(ex.get('status_code'), int):
@@ -204,6 +205,6 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
             row['accepted'] = effect['accepted'] = accepted
             row['published'] = effect['published'] = published
         receipts.append(row)
-        if ex.get('effect_certainty') in possible_effects or (op_id == 'write' and ex.get('state') != 'refused') or ledger_write is not None:
+        if ex.get('effect_certainty') in possible_effects or (op_id == 'write' and not write_pre_refused) or ledger_write is not None:
             effects.append(effect)
     return receipts, effects, wrappers
