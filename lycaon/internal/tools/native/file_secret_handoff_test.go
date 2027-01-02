@@ -65,7 +65,7 @@ func TestFileSecretHandoffFollowsSave(t *testing.T) {
 			}
 			targetPath := filepath.Join(root, ".env")
 			const wantBody = "DB_PASSWORD=person-held-file-value"
-			err = applyAgentFile(t.Context(), tc, testMutationTarget(targetPath), []byte(wantBody), nil, base)
+			err = applyAgentFile(t.Context(), tc, nothingUnread(targetPath), testMutationTarget(targetPath), []byte(wantBody), nil, base)
 			if (err == nil) != (mode == "saved") {
 				t.Fatalf("save error = %v", err)
 			}

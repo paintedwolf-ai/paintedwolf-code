@@ -201,17 +201,19 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 	}
 	target := resolvedMutationTarget(dstResolved)
 	// The caller saved open text at the target, so the file holds it.
-	taken, err := checkTaken(ctx, tctx, op.memory, taking{}, target)
-	if err != nil {
-		return err
+	checked := sourceview.NewEntry(target.Abs)
+	if !in.NoClobber {
+		if checked, err = checkTaken(ctx, tctx, op.memory, taking{}, target); err != nil {
+			return err
+		}
 	}
 	replaced := textBeforeMove(ctx, target, op.memory)
-	publication, err := op.copyFileWithinLimit(ctx, tctx, srcResolved, target, maxBytes)
+	publication, err := op.copyFileWithinLimit(ctx, tctx, checked, srcResolved, target, maxBytes)
 	if publication.Publication.Committed() {
 		result.Effects++
 		result.Copied = append(result.Copied, copyResult{From: fromSlash, To: toSlash, Bytes: publication.Bytes})
 		captureReplacement(ctx, tctx, dstResolved, replaced, op.memory)
-		sourceview.ReportReplaced(ctx, tctx, taken...)
+		checked.Report(ctx, tctx)
 		afterSuccessfulMutationResolved(ctx, tctx, dstResolved)
 	}
 	if err != nil {
@@ -252,7 +254,7 @@ func preserveMetadata(ctx context.Context, tctx tools.ToolContext, source string
 	return nil
 }
 
-func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tools.ToolContext, source projectpaths.Resolved, target mutationTarget, maxBytes int64, copyBuffer []byte, knownAbsent bool) (*agentStreamStage, fseffect.Result, error) {
+func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tools.ToolContext, checked sourceview.Checked, source projectpaths.Resolved, target mutationTarget, maxBytes int64, copyBuffer []byte) (*agentStreamStage, fseffect.Result, error) {
 	in, err := op.reads.Open(ctx, source)
 	if err != nil {
 		return nil, fseffect.Result{}, err
@@ -276,8 +278,8 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 		readLimit++
 	}
 	mode := info.Mode().Perm()
-	stage, result, err := stageAgentStream(ctx, tctx, agentStreamRequest{
-		Mode: &mode, Replaces: true, Memory: op.memory, CopyBuffer: copyBuffer, KnownAbsent: knownAbsent || op.input.NoClobber,
+	stage, result, err := stageAgentStream(ctx, tctx, checked, agentStreamRequest{
+		Mode: &mode, Memory: op.memory, CopyBuffer: copyBuffer,
 		Target: target, Source: contextio.Reader{Context: ctx, Source: io.LimitReader(in, readLimit)},
 		BeforeCommit: func(_ fseffect.Target, staged fseffect.Result) error {
 			if staged.Bytes <= maxBytes {
@@ -298,8 +300,8 @@ func (op *CopyOperation) stageCopyFileWithinLimit(ctx context.Context, tctx tool
 	return stage, result, nil
 }
 
-func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolContext, source projectpaths.Resolved, target mutationTarget, maximum int64) (fseffect.Result, error) {
-	staged, result, err := op.stageCopyFileWithinLimit(ctx, tc, source, target, maximum, nil, false)
+func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolContext, checked sourceview.Checked, source projectpaths.Resolved, target mutationTarget, maximum int64) (fseffect.Result, error) {
+	staged, result, err := op.stageCopyFileWithinLimit(ctx, tc, checked, source, target, maximum, nil)
 	if err != nil {
 		return result, err
 	}

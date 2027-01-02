@@ -1119,6 +1119,7 @@ var (
 	KeyUnreadRemoved                            = NewFactKey[[]string]("paintedwolf.unread_removed", oarcore.TypeListString)
 	KeyUnreadReplaced                           = NewFactKey[[]string]("paintedwolf.unread_replaced", oarcore.TypeListString)
 	KeyUnreadSavedDuringRun                     = NewFactKey[[]string]("paintedwolf.unread_saved_during_run", oarcore.TypeListString)
+	KeyUnreadStagedUnknown                      = NewFactKey[[]string]("paintedwolf.unread_staged_unknown", oarcore.TypeListString)
 	KeyUnreadUnstaged                           = NewFactKey[[]string]("paintedwolf.unread_unstaged", oarcore.TypeListString)
 	KeyUnsandboxedRefusals                      = NewFactKey[[]string]("paintedwolf.unsandboxed_refusals", oarcore.TypeListString)
 	KeyUnsetVariable                            = NewFactKey[string]("paintedwolf.unset_variable", oarcore.TypeString)
