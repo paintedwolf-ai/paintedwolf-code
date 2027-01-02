@@ -1,7 +1,5 @@
 # Extension pack layout
 
-Maintained source of truth: `docs/extend.md`. This file is a compact author recipe, not a private API.
-
 ## Manifest
 
 ```yaml

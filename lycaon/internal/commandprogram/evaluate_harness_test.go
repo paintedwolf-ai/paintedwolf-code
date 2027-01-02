@@ -261,6 +261,11 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 		<-ctx.Done()
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	case "sqlite3":
+		if len(argv) > 1 && argv[1] == "records" {
+			kept := completed(0)
+			kept.Bookkeeping = true
+			return kept, nil
+		}
 		decided := completed(0)
 		decided.DecidesTurn = true
 		return decided, nil

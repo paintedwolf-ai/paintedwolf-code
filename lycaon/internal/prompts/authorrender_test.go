@@ -366,14 +366,14 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skillPreviewReader: %v", err)
 	}
-	calls := skills.Skill{Name: "calls-task", Body: "Start a leg with `task` and read `skills_read`.\n"}
+	calls := skills.Skill{Name: "calls-python", Body: "Compute with `fetch_url` and read `skills_read`.\n"}
 	check, err := checkSkillRender(calls, "", calls.Body, calls.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
 	}
 	violations := check.Violations
-	if len(violations) != 1 || violations[0] != "unreachable_tool:task" {
-		t.Fatalf("violations = %v, want [unreachable_tool:task]", violations)
+	if len(violations) != 1 || violations[0] != "unreachable_tool:fetch_url" {
+		t.Fatalf("violations = %v, want [unreachable_tool:fetch_url]", violations)
 	}
 	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `sed -i s/OLD/NEW/ FILE`.\n"}
 	check, err = checkSkillRender(held, "", held.Body, held.Body, true, reader.Held())

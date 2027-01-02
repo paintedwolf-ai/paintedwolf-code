@@ -334,7 +334,6 @@ func TestWorkerTaskAssignmentForwardedAttachmentsWitnesses(t *testing.T) {
 				SessionID:   "wsess-attach",
 				WorkerName:  "w-attach",
 				AgentType:   tc.ws.AgentID,
-				HasGit:      tc.ws.HasGit,
 				Scope:       api.TaskScope{Mode: tc.mode, Paths: []string{"internal/a/**"}},
 				Attachments: tc.atts,
 			}

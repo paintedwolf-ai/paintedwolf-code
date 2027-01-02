@@ -86,7 +86,7 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	faults := make([]error, len(cells))
 	delivered := make([]bool, len(cells))
 	err = runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
-		if cell.Reach.Status("command") != toolreach.Callable {
+		if cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.ProgramInvocation(ctx, "git", "status") {
 			return nil
 		}
 		mutates := cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]

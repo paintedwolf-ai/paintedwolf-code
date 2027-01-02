@@ -233,8 +233,9 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/VerdictOutcome"
           description: >
-            Set when submit_verdict recorded a review_loop verdict. The card
-            renders these stated facts, never the result prose.
+            The review verdict that a call of an older chat recorded. Newer calls
+            write verdicts as rows. The card renders these stated facts, never
+            the result prose.
         listener:
           x-go-pointer: true
           $ref: "#/components/schemas/LoopbackListenerFact"

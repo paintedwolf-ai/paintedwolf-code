@@ -129,10 +129,12 @@ type UnreadChangeState struct {
 }
 
 // unreadAuthors are the people and programs that a certain change can name.
-var unreadAuthors = []struct {
+type unreadAuthor struct {
 	name                   string
 	person, agent, outside bool
-}{
+}
+
+var unreadAuthors = []unreadAuthor{
 	{"person", true, false, false}, {"agent", false, true, false}, {"outside", false, false, true},
 	{"person_agent", true, true, false}, {"person_outside", true, false, true}, {"agent_outside", false, true, true}, {"all", true, true, true},
 }
@@ -147,7 +149,7 @@ func unreadChangeStops() []UnreadChangeState {
 		for _, removes := range []bool{false, true} {
 			for _, onlyRemoves := range []bool{false, true} {
 				for _, leftOut := range []bool{false, true} {
-					for _, others := range []bool{false, true} {
+					for _, others := range []string{"", "other_unread_files", "other_unread_staged"} {
 						facts := map[string]any{
 							"path": "src/main.go", "file_removal": removes, "change_by_person": author.person, "change_outside": author.outside,
 							"change_first_line": 3, "change_last_line": 4, "change_text": "const limit = 20\nconst step = 5",
@@ -156,14 +158,45 @@ func unreadChangeStops() []UnreadChangeState {
 						if author.agent {
 							facts["changing_agents"] = []string{"parser-fix"}
 						}
-						if others {
-							facts["other_unread_files"] = []string{"src/b.go"}
+						if others != "" {
+							facts[others] = []string{"src/b.go"}
 						}
 						states = append(states, UnreadChangeState{
-							Name: fmt.Sprintf("%s/removal=%t/only_removes=%t/left_out=%t/others=%t", author.name, removes, onlyRemoves, leftOut, others),
+							Name: fmt.Sprintf("%s/removal=%t/only_removes=%t/left_out=%t/others=%s", author.name, removes, onlyRemoves, leftOut, others),
 							Path: "src/main.go", Facts: facts,
 						})
 					}
+				}
+			}
+		}
+	}
+	return append(states, unreadStagedStops()...)
+}
+
+// unreadStagedStops are the states in which the change is staged text. Its
+// author can also be missing from the record.
+func unreadStagedStops() []UnreadChangeState {
+	var states []UnreadChangeState
+	for _, author := range append(slices.Clone(unreadAuthors), unreadAuthor{name: "unknown"}) {
+		for _, onlyRemoves := range []bool{false, true} {
+			for _, leftOut := range []bool{false, true} {
+				for _, others := range []string{"", "other_unread_files", "other_unread_staged"} {
+					facts := map[string]any{
+						"path": "src/main.go", "file_removal": false, "change_staged": true,
+						"change_by_person": author.person, "change_outside": author.outside, "change_author_unknown": author.name == "unknown",
+						"change_first_line": 3, "change_last_line": 4, "change_text": "const limit = 20\nconst step = 5",
+						"change_lines_left_out": leftOut, "change_only_removes": onlyRemoves,
+					}
+					if author.agent {
+						facts["changing_agents"] = []string{"parser-fix"}
+					}
+					if others != "" {
+						facts[others] = []string{"src/b.go"}
+					}
+					states = append(states, UnreadChangeState{
+						Name: fmt.Sprintf("staged/%s/only_removes=%t/left_out=%t/others=%s", author.name, onlyRemoves, leftOut, others),
+						Path: "src/main.go", Facts: facts,
+					})
 				}
 			}
 		}
@@ -197,6 +230,19 @@ func unreadChangeReports() []UnreadChangeState {
 				states = append(states, UnreadChangeState{Name: author + "/" + taken + "/" + kept, Path: "src/main.go", Facts: facts})
 			}
 		}
+	}
+	for _, author := range slices.Sorted(maps.Keys(authors)) {
+		facts := map[string]any{"unread_unstaged": []string{"src/main.go"}, "staged_text_objects": []string{"8baef1b4abc478178b004d62031cf7fe6db6f903"}}
+		for _, name := range authors[author] {
+			if name == "changed_by_unknown" {
+				name = "staged_by_unknown"
+			}
+			facts[name] = []string{"src/main.go"}
+		}
+		if author == "agent" {
+			facts["changing_agents"] = []string{"parser-fix"}
+		}
+		states = append(states, UnreadChangeState{Name: author + "/unread_unstaged", Path: "src/main.go", Facts: facts})
 	}
 	return states
 }

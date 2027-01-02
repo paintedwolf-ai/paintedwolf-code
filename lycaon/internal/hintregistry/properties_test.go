@@ -42,8 +42,6 @@ func expectedSandboxPostInvokeCodes() []string {
 func expectedPeerSharedCodes() []string {
 	codes := []string{
 		policycode.DoomLoopRepeat.String(),
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 		policycode.SurveyPathEscape.String(),
 	}
@@ -105,8 +103,6 @@ func TestDeclaredFamilyParity(t *testing.T) {
 	}
 
 	wantPathNotFound := []string{
-		policycode.FindPathNotFound.String(),
-		policycode.GrepPathNotFound.String(),
 		policycode.ReadPathNotFound.String(),
 	}
 	slices.Sort(wantPathNotFound)

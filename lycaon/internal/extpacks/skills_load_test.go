@@ -2,11 +2,12 @@ package extpacks
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/config"
 
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,7 +73,7 @@ func TestLoadEffectiveSkillsBundledResources(t *testing.T) {
 	}, map[string]string{
 		"skills/foo/SKILL.md":            "---\nname: foo\ndescription: A test skill.\n---\nDo the thing.\n",
 		"skills/foo/scripts/run.sh":      "#!/bin/sh\necho hi\n",
-		"skills/foo/references/R.md":     "# ref\n",
+		"skills/foo/references/R.md":     "Put it in `" + config.OverlayDirToken + "/x`.\n",
 		"skills/foo/scripts/ignore.link": "", // overwritten as symlink below
 	})
 	packRoot := filepath.Join(dir, "skill-pack")
@@ -127,6 +128,11 @@ func TestLoadEffectiveSkillsBundledResources(t *testing.T) {
 	want := []string{"references/R.md", "scripts/run.sh"}
 	if len(foo.Resources) != 2 || foo.Resources[0] != want[0] || foo.Resources[1] != want[1] {
 		t.Fatalf("resources = %#v want %#v (symlink must be skipped)", foo.Resources, want)
+	}
+	reference, err := foo.ReadResource("references/R.md")
+	testutil.FailErr(t, "ReadResource", err)
+	if strings.Contains(string(reference), config.OverlayDirToken) {
+		t.Fatalf("reference kept the placeholder of the overlay folder: %q", reference)
 	}
 	for _, d := range diags {
 		if d.UnitID == "skills/foo" && d.Code == DiagSkillFrontmatterInvalid {

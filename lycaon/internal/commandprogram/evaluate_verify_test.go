@@ -73,6 +73,12 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 		{"rm a | verify", unverifiable, "rm a", 2, 2, ""},
 		{"external dev fail 3 && echo never | verify", unverifiable, "echo never", 0, 3, ""},
 		{"echo a | verify; external dev fail 4 | verify; echo b | verify", failed, "echo a\nexternal dev fail 4\necho b", 4, 0, "a\nb\n"},
+		// A here-document's text stands after what follows its command on the line.
+		{"cat <<'EOF' | verify\nbody\nEOF\n", passed, "cat <<'EOF'\nbody\nEOF", 0, 0, "body\n"},
+		{"cat <<A 2>&1 | cat | verify && echo later\nbody\nA\n", passed, "cat <<A 2>&1 | cat\nbody\nA", 0, 0, "body\nlater\n"},
+		{"{ cat <<A; cat <<-B; external dev fail 3; } | verify\none\nA\n\ttwo\n\tB\n", failed, "{ cat <<A; cat <<-B; external dev fail 3; }\none\nA\n\ttwo\n\tB", 3, 3, "one\ntwo\n"},
+		{"cat <<A |\nbody\nA\nverify", passed, "cat <<A\nbody\nA", 0, 0, "body\n"},
+		{"cat <<A | verify; echo more | verify\nbody\nA\n", passed, "cat <<A\nbody\nA\necho more", 0, 0, "body\nmore\n"},
 		{"verify", passed, testDeclaredCheck, 0, 0, "declared\n"},
 		{"cd elsewhere; X=1; verify; pwd", passed, testDeclaredCheck, 0, 0, "declared\n/elsewhere\n"},
 		{"for p in 0 3 0; do external dev fail $p | verify; done", failed, "external dev fail $p", 3, 0, ""},
@@ -112,6 +118,43 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 				t.Errorf("status = %d stdout = %q, want %d %q", out.Status, f.stdout.String(), c.status, c.stdout)
 			}
 		})
+	}
+}
+
+// A check that judged only changes of the session's own records does not count,
+// and takes nothing from one that did judge something.
+func TestCheckOfOnlyRecordChangesDoesNotCount(t *testing.T) {
+	const passed, failed, unverifiable = api.SourceVerdictPassed, api.SourceVerdictFailed, api.SourceVerdictUnverifiable
+	for _, c := range []struct {
+		program, verdict string
+		bookkeeping      bool
+	}{
+		{"sqlite3 records | verify", unverifiable, true},
+		{"(sqlite3 records && { sqlite3 records; }) | verify", unverifiable, true},
+		{"keep() { sqlite3 records; }; keep | verify; echo later", unverifiable, true},
+		{"for p in 1 2; do sqlite3 records | verify; done", unverifiable, true},
+		{"sqlite3 records | verify; echo ok | verify", passed, false},
+		{"sqlite3 records | verify; external dev fail 3 | verify", failed, false},
+		{"sqlite3 records | verify; false && echo never | verify", unverifiable, false},
+		{"{ sqlite3 records; external dev fail 3; } | verify", failed, false},
+		{"{ sqlite3 records; echo ok; } | verify", passed, false},
+		{"{ (( 1 )); sqlite3 records; } | verify", passed, false},
+		{"{ [[ a = a ]]; sqlite3 records; } | verify", passed, false},
+		{"{ out=$(echo ok); sqlite3 records; } | verify", passed, false},
+		{"sqlite3 records; echo ok | verify", passed, false},
+	} {
+		t.Run(c.program, func(t *testing.T) {
+			_, checks, err := runChecked(t, newEvalFixture(t), c.program, testDeclaredCheck)
+			testutil.FailErr(t, "run checked program", err)
+			if got := checks.Verdict().Verdict; got != c.verdict || checks.OnlyBookkeeping() != c.bookkeeping {
+				t.Errorf("verdict %s, only bookkeeping %v", got, checks.OnlyBookkeeping())
+			}
+		})
+	}
+	_, checks, err := runChecked(t, newEvalFixture(t), "verify", "sqlite3 records")
+	testutil.FailErr(t, "run a check of its own text", err)
+	if !checks.OnlyBookkeeping() {
+		t.Error("a check whose own text only changes records counts")
 	}
 }
 
@@ -259,6 +302,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 	}{
 		{"trap 'echo '\\''a'\\'' | verify' EXIT", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
+		{"cat <<A | verify\n$(echo b | verify)\nA\n", policycode.CommandSyntaxUnsupported},
 		{"verify < input.txt", policycode.CommandSyntaxUnsupported},
 		{"verify $row", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify p1 --execution e", policycode.CommandSyntaxUnsupported},

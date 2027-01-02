@@ -9,10 +9,10 @@ import (
 
 func TestPeerRejectionFeedRecordsPathNotFound(t *testing.T) {
 	feed := NewPeerRejectionFeed()
-	content := "Rejected: grep search root lycaon-den/src/hooks does not exist.\n\nCause: The path argument is outside the project tree.\nCode: GREP_PATH_NOT_FOUND"
-	feed.RecordPeerToolReject("root-1", "job-a", "GREP_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
+	content := "Rejected: read path lycaon-den/src/hooks does not exist.\n\nCause: The path argument is outside the project tree.\nCode: READ_PATH_NOT_FOUND"
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
-			{Code: "GREP_PATH_NOT_FOUND", Details: map[string]any{"path": "lycaon-den/src/hooks"}},
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "lycaon-den/src/hooks"}},
 		},
 	})
 	notes := feed.RecentForRoot("root-1", 5)
@@ -34,14 +34,14 @@ func TestPeerRejectionFeedIgnoresNonShareableCode(t *testing.T) {
 
 func TestPeerRejectionFeedDedupsAdjacent(t *testing.T) {
 	feed := NewPeerRejectionFeed()
-	content := "Rejected: find walk root missing does not exist.\nCode: FIND_PATH_NOT_FOUND"
+	content := "Rejected: read path missing does not exist.\nCode: READ_PATH_NOT_FOUND"
 	facts := guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
-			{Code: "FIND_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
+			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
 		},
 	}
-	feed.RecordPeerToolReject("root-1", "job-a", "FIND_PATH_NOT_FOUND", content, facts)
-	feed.RecordPeerToolReject("root-1", "job-b", "FIND_PATH_NOT_FOUND", content, facts)
+	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, facts)
+	feed.RecordPeerToolReject("root-1", "job-b", "READ_PATH_NOT_FOUND", content, facts)
 	if len(feed.RecentForRoot("root-1", 5)) != 1 {
 		t.Fatalf("len = %d want 1 duplicate suppressed", len(feed.RecentForRoot("root-1", 5)))
 	}

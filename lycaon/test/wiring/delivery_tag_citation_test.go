@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,7 +27,7 @@ func newestToolContent(req modelcall.CompletionRequest) string {
 	return ""
 }
 
-func deliveryTagSession(t *testing.T, script *CitableScriptLLM) (*Harness, string) {
+func deliveryTagSession(t *testing.T, script *CitableScriptLLM, files ...map[string]string) (*Harness, string) {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	h := BuildForTest(t, WithLLMClient(script))
@@ -34,6 +35,13 @@ func deliveryTagSession(t *testing.T, script *CitableScriptLLM) (*Harness, strin
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	testutil.FailErr(t, "seed lines", os.WriteFile(filepath.Join(dir, "lines.txt"), []byte("alpha\nbravo\ncharlie\ndelta\n"), 0o644))
 	testutil.FailErr(t, "seed body", os.WriteFile(filepath.Join(dir, "body.txt"), []byte("first row of the body\nsecond row of the body\nthird row of the body\nfourth row of the body\n"), 0o644))
+	for _, more := range files {
+		for name, text := range more {
+			path := filepath.Join(dir, name)
+			testutil.FailErr(t, "make the folder of "+name, os.MkdirAll(filepath.Dir(path), 0o755))
+			testutil.FailErr(t, "seed "+name, os.WriteFile(path, []byte(text), 0o644))
+		}
+	}
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
@@ -104,6 +112,59 @@ func TestDeliveryTagsStateCoverageThroughTheRealPath(t *testing.T) {
 	}
 	if strings.Contains(last.Content, copied) {
 		t.Fatalf("the copied tag was not presented as a citation: %q", last.Content)
+	}
+}
+
+// A check passes its input and its output on, so a read that verify judges or
+// runs proves the lines that the same read proves without it, and the host
+// takes a citation of them.
+func TestAVerifiedReadProvesItsLines(t *testing.T) {
+	reads := []struct{ command, lines string }{
+		{"cat -n notes.txt | verify", "notes.txt:1-2"},
+		{"echo first; cat -n lines.txt | sed -n '2,3p' | verify", "lines.txt:2-3"},
+		{"cat -n body.txt | verify | sed -n '3,4p'", "body.txt:3-4"},
+		{"verify", "main.txt:1-2"},
+		{"verify | sed -n '2p'", "main.txt:2"},
+	}
+	shown := make([]string, len(reads))
+	var steps []CitableStep
+	for i := range reads {
+		step := CitableStep{Command: reads[i].command}
+		if i > 0 {
+			step.Text = func(req modelcall.CompletionRequest) string {
+				shown[i-1] = newestToolContent(req)
+				return ""
+			}
+		}
+		steps = append(steps, step)
+	}
+	script := &CitableScriptLLM{Steps: append(steps, CitableStep{Text: func(req modelcall.CompletionRequest) string {
+		shown[len(reads)-1] = newestToolContent(req)
+		return "The second note stands in [notes.txt:2], and bravo in [lines.txt:2]."
+	}})}
+	h, session := deliveryTagSession(t, script, map[string]string{
+		"main.txt": "one\ntwo\n",
+		filepath.Join(settingsoverlay.DirName(), "verify.yaml"): "test: \"cat -n main.txt\"\n",
+	})
+	_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "read the files")
+	testutil.FailErr(t, "prompt", err)
+	for i, read := range reads {
+		if tags := deliveryTagRE.FindAllStringSubmatch(shown[i], -1); len(tags) != 1 || tags[0][2] != read.lines {
+			t.Errorf("%s shows lines %q, want %s: %s", read.command, tags, read.lines, shown[i])
+		}
+	}
+	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), session)
+	testutil.FailErr(t, "read messages", err)
+	traced := map[string]string{}
+	for _, msg := range msgs {
+		if msg.Grounding != nil {
+			for _, cited := range msg.Grounding.CitedEvidence {
+				traced[cited.Path] = string(cited.Verdict)
+			}
+		}
+	}
+	if traced["notes.txt"] != "traced" || traced["lines.txt"] != "traced" {
+		t.Errorf("verdicts of the citations = %v", traced)
 	}
 }
 
