@@ -48,16 +48,12 @@ func (d decisions) Get(_ context.Context, child string) (api.WorkerDecisionReque
 	return r, ok, nil
 }
 
-type touches map[string][]string
-
-func (t touches) Paths(jobID string) []string { return t[jobID] }
-
 type fixture struct {
 	db      *db.Store
 	records *workerrecords.Store
 	jobs    jobs
 	dec     decisions
-	touches touches
+	reads   map[string][]string
 	coord   workerrecords.Actor
 	source  workerroster.Source
 }
@@ -68,9 +64,15 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "roster.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
-	f := &fixture{db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
+	f := &fixture{db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, reads: map[string][]string{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
-	f.source = workerroster.Source{Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec}, Touches: f.touches, Shown: workerroster.NewShownQuestions()}
+	f.source = workerroster.Source{
+		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
+		ReadPaths: func(_ context.Context, childSessionID string) ([]string, error) {
+			return f.reads[childSessionID], nil
+		},
+		Shown: workerroster.NewShownQuestions(),
+	}
 	return f
 }
 
@@ -156,7 +158,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 	f := newFixture(t)
 	builder := f.worker(t, "builder", "implementer")
 	f.admit(t, builder, "job-b1", api.WorkerStatusRunning)
-	f.touches["job-b1"] = []string{"src/a.go", "src/b.go"}
+	f.reads["child-builder"] = []string{"src/a.go", "src/b.go"}
 	f.settle(t, builder, "job-b1", "checkpoint-b1", []string{"src/a.go"})
 
 	asker := f.worker(t, "asker", "implementer")
@@ -221,7 +223,7 @@ func TestRosterIsBounded(t *testing.T) {
 	}
 	f.admit(t, first, "job-many", api.WorkerStatusRunning)
 	for i := range workerroster.MaxPaths + 4 {
-		f.touches["job-many"] = append(f.touches["job-many"], fmt.Sprintf("p%02d", i))
+		f.reads["child-w00"] = append(f.reads["child-w00"], fmt.Sprintf("p%02d", i))
 	}
 	roster, err := f.source.Build(t.Context(), "coord")
 	testutil.FailErr(t, "build roster", err)
@@ -379,9 +381,10 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	longW := f.worker(t, "long-history", "implementer")
 	for i := 1; i <= 45; i++ {
 		jobID := fmt.Sprintf("job-lh-%02d", i)
+		var roundChanged []string
 		if i == 1 {
 			f.admit(t, longW, jobID, api.WorkerStatusRunning)
-			f.touches[jobID] = []string{"ancient/round1.go"}
+			roundChanged = []string{"ancient/round1.go"}
 		} else {
 			_, jErr := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 				VALUES (?, ?, 'coord', 'child-long-history', 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now())
@@ -392,10 +395,10 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 			})
 			testutil.FailErr(t, "start lh round", sErr)
 			if i == 45 {
-				f.touches[jobID] = []string{"recent/round45.go"}
+				roundChanged = []string{"recent/round45.go"}
 			}
 		}
-		f.settle(t, longW, jobID, "", nil)
+		f.settle(t, longW, jobID, "", roundChanged)
 		if i < 45 {
 			_, _ = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("acct-lh-%02d", i)}, "result-"+jobID)
 		}
@@ -444,8 +447,8 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 		t.Fatalf("reset-writer = %+v", byName["reset-writer"])
 	}
 	lh := byName["long-history"]
-	if slices.Contains(lh.ReadPaths, "ancient/round1.go") || !slices.Contains(lh.ReadPaths, "recent/round45.go") {
-		t.Fatalf("long-history read paths = %v, want recent window only", lh.ReadPaths)
+	if slices.Contains(lh.ChangedPaths, "ancient/round1.go") || !slices.Contains(lh.ChangedPaths, "recent/round45.go") {
+		t.Fatalf("long-history changed paths = %v, want recent window only", lh.ChangedPaths)
 	}
 
 	tmplRows, omitted, err := f.source.Template(t.Context(), "coord")

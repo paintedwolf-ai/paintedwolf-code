@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -183,43 +185,74 @@ func (r *Runtime) projectWorkerUnit(
 	w workerrecords.Worker,
 ) (status api.LegStatus, summary, jobID string, err error) {
 	actor := coordinatorActorForSession(w.SessionID)
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	stateSummary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return "", "", "", err
 	}
-	if len(rounds) == 0 {
-		if w.ClosedAt != "" {
-			return api.LegStatusCanceled, "", "", nil
-		}
-		return api.LegStatusPending, "", "", nil
+	obs, err := workeroutcomes.StateReader{
+		Jobs:      r.Tasks,
+		Decisions: r.Decisions,
+	}.Observe(ctx, actor, w, stateSummary, nil)
+	if err != nil {
+		return "", "", "", err
 	}
-	latest := rounds[len(rounds)-1]
-	jobID = latest.JobID
-	if jobID != "" {
-		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
-		if err != nil {
-			return "", "", "", err
-		}
-		if ok {
-			switch task.Status {
-			case api.WorkerStatusPending, api.WorkerStatusHeld:
-				return api.LegStatusDispatched, "", jobID, nil
-			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
-				return api.LegStatusRunning, "", jobID, nil
-			case api.WorkerStatusComplete:
-				if task.Result != nil {
-					summary = strings.TrimSpace(task.Result.Summary)
-				}
-				return api.LegStatusComplete, summary, jobID, nil
-			case api.WorkerStatusFailed:
-				return api.LegStatusFailed, "", jobID, nil
-			case api.WorkerStatusCanceled:
-				return api.LegStatusCanceled, "", jobID, nil
+	if stateSummary.LatestRound == nil {
+		return legStatusFromView(obs.View, obs.Facts, false, nil), "", "", nil
+	}
+	jobID = stateSummary.LatestRound.JobID
+	if obs.LatestJob == nil {
+		// Only the job says how its round ended; a failed one has a result too.
+		return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
+	}
+	status = legStatusFromView(obs.View, obs.Facts, true, obs.LatestJob)
+	if status == api.LegStatusComplete && obs.LatestJob.Result != nil {
+		summary = strings.TrimSpace(obs.LatestJob.Result.Summary)
+	}
+	return status, summary, jobID, nil
+}
+
+func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound bool, job *api.WorkerTask) api.LegStatus {
+	switch view.State {
+	case api.WorkerStateClosed:
+		if view.Reason == workerstate.ReasonSessionUnusable && hasRound && facts.Latest != nil && facts.Latest.Settled {
+			if facts.Latest.Reported {
+				return api.LegStatusComplete
 			}
+			if job != nil && job.Status == api.WorkerStatusCanceled {
+				return api.LegStatusCanceled
+			}
+			return api.LegStatusFailed
 		}
+		return api.LegStatusCanceled
+	case api.WorkerStatePlanned:
+		return api.LegStatusPending
+	case api.WorkerStateWaiting, api.WorkerStateAsking:
+		return api.LegStatusHeld
+	case api.WorkerStateWorking:
+		if view.Reason == workerstate.ReasonQueued {
+			return api.LegStatusDispatched
+		}
+		return api.LegStatusRunning
+	case api.WorkerStateDelivered:
+		return api.LegStatusComplete
+	case api.WorkerStateIdle:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return api.LegStatusComplete
+	case api.WorkerStateFailed:
+		if job != nil && job.Status == api.WorkerStatusCanceled {
+			return api.LegStatusCanceled
+		}
+		return api.LegStatusFailed
+	case api.WorkerStateRecovering:
+		if !hasRound {
+			return api.LegStatusPending
+		}
+		return api.LegStatusHeld
+	default:
+		return api.LegStatusPending
 	}
-	// Only the job says how its round ended; a failed one has a result too.
-	return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {

@@ -13,11 +13,13 @@ import (
 )
 
 // The roster must report files a worker actually read, never files only
-// recorded as write touches.
+// recorded as write touches or write evidence.
 func TestRosterReadPathsReportRealReadsNotWriteTouches(t *testing.T) {
 	f := newFixture(t)
+	sessions := sessionstore.NewSQL(f.db)
+	f.source.ReadPaths = sessions.Evidence.ReadPaths
+
 	writeTouches := workerworkspace.NewTouchLedger()
-	f.source.Touches = writeTouches
 
 	w := f.worker(t, "writer", "implementer")
 	f.admit(t, w, "job-w1", api.WorkerStatusRunning)
@@ -26,7 +28,6 @@ func TestRosterReadPathsReportRealReadsNotWriteTouches(t *testing.T) {
 	writeTouches.RecordTouch("job-w1", layeredfs.QualifiedPath{Rel: "src/about_to_change.go"}, nil, "")
 
 	// Record a real read observation and a write mutation observation in the worker's child session.
-	sessions := sessionstore.NewSQL(f.db)
 	testutil.FailErr(t, "record read evidence", sessions.Evidence.UpsertEvidenceRecord(t.Context(), "child-writer", evidence.Record{
 		Handle: "read#1",
 		Kind:   evidence.SourceDeliveryKind,
@@ -54,5 +55,11 @@ func TestRosterReadPathsReportRealReadsNotWriteTouches(t *testing.T) {
 	}
 	if !slices.Contains(readPaths, "src/actually_read.go") {
 		t.Errorf("read paths missing real read src/actually_read.go: %v", readPaths)
+	}
+
+	board, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "Board", err)
+	if len(board) != 1 || !slices.Equal(board[0].ReadPaths, []string{"src/actually_read.go"}) {
+		t.Fatalf("board read paths = %+v, want [src/actually_read.go]", board)
 	}
 }

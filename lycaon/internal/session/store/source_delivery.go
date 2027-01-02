@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -106,4 +108,52 @@ func (r *sqlEvidence) DeliveredSources(ctx context.Context, sessionID, rootID, p
 // DeliveredSourcePaths names the files in one folder that the session read.
 func (r *sqlEvidence) DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error) {
 	return r.core.queries.ListSourceDeliveryPathsUnder(ctx, db.ListSourceDeliveryPathsUnderParams{SessionID: sessionID, RootID: rootID, Folder: folder})
+}
+
+// ReadPaths returns the distinct file paths this session has read, in
+// first-observed order, formatted for display across attached roots.
+func (r *sqlEvidence) ReadPaths(ctx context.Context, sessionID string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	rows, err := r.core.queries.ListEvidenceRecords(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list read paths: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	roots, err := evidenceCitationRoots(ctx, r.core.queries, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve read path roots: %w", err)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, row := range rows {
+		if row.Kind != evidence.SourceDeliveryKind {
+			continue
+		}
+		if evidence.RecordMarksSecretExposure(evidence.Record{Handle: row.Handle}) {
+			continue
+		}
+		rel := strings.TrimSpace(row.Path)
+		if rel == "" {
+			continue
+		}
+		display := rel
+		if row.RootID != "" && len(roots.Roots) > 0 {
+			if formatted := projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, row.RootID, rel); formatted != "" {
+				display = formatted
+			}
+		}
+		if !seen[display] {
+			seen[display] = true
+			out = append(out, display)
+		}
+	}
+	return out, nil
 }

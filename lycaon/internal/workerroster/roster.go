@@ -97,15 +97,11 @@ type Roster struct {
 	Omitted int
 }
 
-// Touches reports the paths a job's worker has read.
-type Touches interface {
-	Paths(jobID string) []string
-}
-
 // Source gathers rows for a coordinator session.
 type Source struct {
-	Reader      workerops.Reader
-	Touches     Touches
+	Reader workerops.Reader
+	// ReadPaths reports the files a worker's child session has read.
+	ReadPaths   func(ctx context.Context, childSessionID string) ([]string, error)
 	Preparation func(jobID string) *api.WorkspacePreparation
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
@@ -374,10 +370,13 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		start = len(snap.Rounds) - MaxRoundPathScan
 	}
 	var read, changed []string
-	for _, round := range snap.Rounds[start:] {
-		if s.Touches != nil {
-			read = append(read, s.Touches.Paths(round.JobID)...)
+	if s.ReadPaths != nil && w.ChildSessionID != "" {
+		read, err = s.ReadPaths(ctx, w.ChildSessionID)
+		if err != nil {
+			return Row{}, err
 		}
+	}
+	for _, round := range snap.Rounds[start:] {
 		paths, err := s.changedPaths(ctx, snap, round.JobID)
 		if err != nil {
 			return Row{}, err
