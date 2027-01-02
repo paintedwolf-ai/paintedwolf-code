@@ -82,6 +82,7 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 	// identical to cat: refuses when declined, succeeds when approved.
 	baseConfigure := f.Configure
 	asked := 0
+	var seenReviewPaths []string
 	approved := false
 	f.Configure = func(tc *tools.ToolContext) {
 		baseConfigure(tc)
@@ -89,7 +90,8 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 			Below: rootDir, Pattern: "guarded.txt", Named: "guarded.txt", Asks: true,
 		}})
 		tc.Files.FileReadReview = func(_ context.Context, _ []pathgrant.Path, reads tools.FileReads) error {
-			if slices.Contains(reads.Paths, secretPath) {
+			seenReviewPaths = append(seenReviewPaths, reads.Paths...)
+			if slices.ContainsFunc(reads.Paths, func(p string) bool { return filepath.Base(p) == "guarded.txt" }) {
 				asked++
 				if !approved {
 					return &toolrejection.ToolReject{Code: policycode.ApprovalDenied, Data: map[string]any{"path": secretPath}}
@@ -101,7 +103,7 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 	// Declined -> refused with ApprovalDenied, no secret text leaked.
 	rawDeclined, errDeclined := f.Call(t, t.Context(), `sqlite3 -readonly "$db/root.db" "SELECT text FROM lines WHERE path = 'guarded.txt'"`)
 	if asked == 0 {
-		t.Fatal("expected FileReadReview approval question for guarded.txt")
+		t.Fatalf("expected FileReadReview approval question for guarded.txt (seen=%v raw=%q err=%v)", seenReviewPaths, rawDeclined, errDeclined)
 	}
 	if strings.Contains(rawDeclined, "top-secret-line") {
 		t.Fatalf("declined path leaked text: %q", rawDeclined)
