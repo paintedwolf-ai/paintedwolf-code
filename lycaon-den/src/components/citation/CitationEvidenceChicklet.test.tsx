@@ -310,7 +310,7 @@ describe("CitationEvidenceChicklet", () => {
               execution_state: "executed",
               observed_verdict: "passed",
               source_match: "current",
-              coverage: "undeclared_observation",
+              coverage: "undeclared",
             },
           ],
           omitted_count: 0,
