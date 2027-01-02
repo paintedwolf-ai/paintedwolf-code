@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -262,6 +264,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	}
 
 	// 2. Promote r-promote through the coordinator tool; file lands and dependent j-dep starts.
+	tctx.Identity.ToolCallID = uuid.NewString()
 	_, err = decider.Decide(t, tctx, recordrelations.Landings, map[string]any{"overlay_id": "r-promote"})
 	testutil.FailErr(t, "promote_overlay r-promote", err)
 	assertClearedEverywhere("after promote j-promote", "j-promote", "landed")
@@ -298,6 +301,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 			t.Fatalf("shelved j-reject: ReadStateSummary open=%t shelved=%t, want (false, true)", summary.HasOpenChanges, summary.HasShelvedChanges)
 		}
 	}
+	tctx.Identity.ToolCallID = uuid.NewString()
 	_, err = decider.Decide(t, tctx, recordrelations.Rejections, map[string]any{"overlay_id": "r-reject", "reason": "not needed"})
 	testutil.FailErr(t, "reject_overlay r-reject", err)
 	assertClearedEverywhere("after reject j-reject", "j-reject", "rejected")
@@ -327,6 +331,7 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	testutil.FailErr(t, "lookup j-open result", store.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = 'j-open'`).Scan(&openResultID))
 	assertPendingEverywhere("still-open 1.0.x round j-open", "j-open", openResultID)
 
+	tctx.Identity.ToolCallID = uuid.NewString()
 	_, err = decider.Decide(t, tctx, recordrelations.Landings, map[string]any{"overlay_id": openResultID})
 	testutil.FailErr(t, "promote_overlay j-open", err)
 	gotOpen, err := os.ReadFile(filepath.Join(primaryDir, "open.txt"))

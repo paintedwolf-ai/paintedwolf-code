@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,9 +21,15 @@ func (s *Trees) watchTreeView(view *sourceView, p *project.Project) {
 			view.mu.Unlock()
 			s.refreshTreeReview(view)
 		}}
+	places := &treeRefresher{background: s.background, ctx: view.ctx, wake: make(chan struct{}, 1), quiet: 250 * time.Millisecond, maximum: time.Second,
+		refresh: func() { s.refreshTreeChat(view.ctx, view) }}
 	unsubscribe := sourcefeed.Subscribe(p.ID, p.WorkspaceID(), func(notice sourcefeed.Notice) {
 		if len(view.outsideLocations()) > 0 {
 			s.background.Go(view.ctx, func(_ context.Context) { s.refreshChatLocations(view, p.Outside.ID, notice.Changed) })
+		}
+		// Work outside the project can add a place, remove one or put another folder at its path.
+		if len(notice.Changed) == 0 || slices.ContainsFunc(notice.Changed, func(changed sourcefeed.Address) bool { return changed.RootID == p.Outside.ID }) {
+			places.notify()
 		}
 		if !notice.FileWritesOnly {
 			refresher.notify()

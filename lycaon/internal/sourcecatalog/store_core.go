@@ -519,12 +519,14 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 		}
 	}
 	for {
+		var successor *heldFolder
 		if err == nil {
 			trees.learnPlaces(core.root)
-			var successor *heldFolder
 			if indexed {
-				successor = index.navigation.successor(core.root.Path)
+				successor, err = index.navigation.successor(core.root.Path)
 			}
+		}
+		if err == nil {
 			core.mu.Lock()
 			if core.movedLocked() || successor != nil {
 				core.full, core.swept = true, repochange.Epoch{}

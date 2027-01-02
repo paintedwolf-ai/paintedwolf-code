@@ -97,3 +97,25 @@ func TestReachedProgressGateRefreshesFinishObligationsBeforeMutation(t *testing.
 	provider.state.Reconciliation = nil
 	testutil.FailErr(t, "admit acknowledged write", CheckReachedMutationProgress(t.Context(), provider, definition, invocation, "project-root", "/project/result.txt"))
 }
+
+// Progress that could not be read admits nothing that depends on it, and holds up
+// nothing else.
+func TestUnreadProgressStopsOnlyGatedOperations(t *testing.T) {
+	invocation, _ := frameFixture(t)
+	offline := errors.New("store offline")
+	for _, missing := range []bool{false, true} {
+		for _, child := range []bool{false, true} {
+			state := progress.PrerequisiteState{SessionID: invocation.SessionID, RootSessionID: "root", Missing: missing, WorkerChild: child, Unread: offline}
+			for name, gated := range map[string]bool{"write": true, "read": false, "delete": false} {
+				err := CheckOperationProgressState(nativeDefinition(t, name), invocation, state)
+				if stopped := gated && !child; stopped != errors.Is(err, offline) || !stopped && err != nil {
+					t.Errorf("%s: missing=%v worker=%v: %v", name, missing, child, err)
+				}
+			}
+			err := CheckReachedMutationProgress(t.Context(), fixedMutationProgress{state}, nativeDefinition(t, "write"), invocation, "project-root", "/project/a.txt")
+			if child == errors.Is(err, offline) || child && err != nil {
+				t.Errorf("project write: missing=%v worker=%v: %v", missing, child, err)
+			}
+		}
+	}
+}

@@ -125,6 +125,8 @@ const (
 	ScanWarningTargetUnscanned ScanWarningKind = "target_unscanned"
 	// ScanWarningSourceMoved marks files that changed during scanning, leaving coverage uncertain.
 	ScanWarningSourceMoved ScanWarningKind = "source_moved"
+	// ScanWarningRunUnfinished marks a run that ended before it was done.
+	ScanWarningRunUnfinished ScanWarningKind = "run_unfinished"
 )
 
 type CodeScan struct {

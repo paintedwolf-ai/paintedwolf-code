@@ -31,7 +31,7 @@ func (p *Projection) directoryFingerprint(ctx context.Context, dir string) (page
 		}
 		symlink = entry.IsSymlink
 	}
-	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open, "")
+	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open)
 	if !open {
 		return result, nil
 	}

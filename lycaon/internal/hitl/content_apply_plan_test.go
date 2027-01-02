@@ -62,22 +62,21 @@ func TestContentApplyPlanEmitsHunkForEmptyFileCreation(t *testing.T) {
 	}
 }
 
-func TestContentApplyPlanWholeOnlyRefusesPartial(t *testing.T) {
-	before := "one\n\n\ntwo\n\n\nthree\n"
+func TestContentApplyPlanWithoutAComparisonRefusesPartial(t *testing.T) {
+	size := int64(4)
 	plan, err := CompileContentApplyPlan(ContentApplyPayload{
-		Tool: "restore_version", Path: "notes.txt", Before: &before, After: "", WholeOnly: true,
+		Tool: "write", Path: "data.bin", Uncompared: &UncomparedContent{
+			ContentApplyUncompared: api.ContentApplyUncompared{Reason: api.ContentApplyUncomparedNotText, BeforeBytes: &size, AfterBytes: 3},
+			BeforeSHA256:           "old", AfterSHA256: "new",
+		},
 	})
 	if err != nil {
 		t.Fatalf("CompileContentApplyPlan: %v", err)
 	}
-	if !plan.WholeOnly || len(plan.Hunks) != 1 {
-		t.Fatalf("whole-only plan = %+v, want WholeOnly=true and 1 hunk", plan)
-	}
-	if _, err := plan.Compose(api.ContentApplyApprovePartial, []string{plan.Hunks[0].ID}); !errors.Is(err, ErrContentApplySelectionInvalid) {
+	if _, err := plan.Compose(api.ContentApplyApprovePartial, []string{"hunk"}); !errors.Is(err, ErrContentApplySelectionInvalid) {
 		t.Fatalf("partial err = %v, want ErrContentApplySelectionInvalid", err)
 	}
-	got, err := plan.Compose(api.ContentApplyApprove, nil)
-	if err != nil || got != "" {
+	if got, err := plan.Compose(api.ContentApplyApprove, nil); err != nil || got != "" {
 		t.Fatalf("full approve = (%q, %v), want (\"\", nil)", got, err)
 	}
 }

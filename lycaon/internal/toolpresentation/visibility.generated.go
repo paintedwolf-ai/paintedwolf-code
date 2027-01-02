@@ -5,7 +5,6 @@
 package toolpresentation
 
 import (
-	"maps"
 	"slices"
 	"strings"
 )
@@ -27,18 +26,6 @@ const (
 // AllRoles lists every declared activity role in tier order.
 func AllRoles() []string {
 	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleInterfaceTest, RoleMutation, RoleResearch}
-}
-
-var longRunningSet = map[string]struct{}{
-	"command":        {},
-	"python":         {},
-	"workers_insert": {},
-}
-
-// IsLongRunning reports whether tool activity is visible before its result.
-func IsLongRunning(name string) bool {
-	_, ok := longRunningSet[strings.ToLower(strings.TrimSpace(name))]
-	return ok
 }
 
 var discoverySet = map[string]struct{}{
@@ -63,6 +50,7 @@ var activityRoles = map[string]string{
 	"command_output":                 "command",
 	"complete_leg":                   "coordination",
 	"copy":                           "mutation",
+	"delegate_dispatch":              "coordination",
 	"delete":                         "mutation",
 	"deliveries_insert":              "coordination",
 	"diff":                           "investigation",
@@ -152,7 +140,6 @@ var activityRoles = map[string]string{
 	"wc":                             "investigation",
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
-	"worker_records":                 "investigation",
 	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
@@ -180,6 +167,7 @@ var activityHeadlines = map[string]string{
 	"command_output":                 "running commands",
 	"complete_leg":                   "delegating work",
 	"copy":                           "managing files",
+	"delegate_dispatch":              "delegating work",
 	"delete":                         "managing files",
 	"deliveries_insert":              "delegating work",
 	"diff":                           "comparing changes",
@@ -269,7 +257,6 @@ var activityHeadlines = map[string]string{
 	"wc":                             "checking file metadata",
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
-	"worker_records":                 "reviewing workers",
 	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
@@ -297,6 +284,7 @@ var actionLabels = map[string]string{
 	"command_output":                 "Read command output",
 	"complete_leg":                   "Complete leg",
 	"copy":                           "Copy",
+	"delegate_dispatch":              "Start worker",
 	"delete":                         "Delete",
 	"deliveries_insert":              "Deliver result",
 	"diff":                           "Compare files",
@@ -386,7 +374,6 @@ var actionLabels = map[string]string{
 	"wc":                             "Count lines",
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
-	"worker_records":                 "Read worker history",
 	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
@@ -403,41 +390,30 @@ func Label(name string) string {
 	return actionLabels[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var chatItems = map[string]string{}
-
-// ChatItemValues lists every chat item a catalog entry may declare.
-func ChatItemValues() []string {
-	return []string{"note", "question"}
-}
-
-// ChatItems is tool → chat item for coordination tools that declare one.
-func ChatItems() map[string]string {
-	return maps.Clone(chatItems)
-}
-
 var titleFallbacks = map[string]string{
-	"answer_decision":  "Worker decision",
-	"command_output":   "Output from a command",
-	"held_result":      "Held tool call",
-	"held_stop":        "Held tool call",
-	"landings_insert":  "Worker changes",
-	"preview_overlay":  "Worker changes",
-	"promote_overlay":  "Worker changes",
-	"reject_overlay":   "Worker changes",
-	"render_view":      "Visual artifact",
-	"scan_compare":     "Baseline → current scan",
-	"scan_query":       "Scan findings",
-	"scan_summary":     "Scan results",
-	"source_history":   "Session changes",
-	"task":             "Worker",
-	"terminal_close":   "Terminal session",
-	"terminal_read":    "Terminal session",
-	"terminal_send":    "Terminal session",
-	"update_progress":  "Update progress",
-	"view_image":       "Image artifact",
-	"worker_cancel":    "Worker",
-	"workers_insert":   "Worker",
-	"workflow_compose": "Workflow definition",
+	"answer_decision":   "Worker decision",
+	"command_output":    "Output from a command",
+	"delegate_dispatch": "Worker",
+	"held_result":       "Held tool call",
+	"held_stop":         "Held tool call",
+	"landings_insert":   "Worker changes",
+	"preview_overlay":   "Worker changes",
+	"promote_overlay":   "Worker changes",
+	"reject_overlay":    "Worker changes",
+	"render_view":       "Visual artifact",
+	"scan_compare":      "Baseline → current scan",
+	"scan_query":        "Scan findings",
+	"scan_summary":      "Scan results",
+	"source_history":    "Session changes",
+	"task":              "Worker",
+	"terminal_close":    "Terminal session",
+	"terminal_read":     "Terminal session",
+	"terminal_send":     "Terminal session",
+	"update_progress":   "Update progress",
+	"view_image":        "Image artifact",
+	"worker_cancel":     "Worker",
+	"workers_insert":    "Worker",
+	"workflow_compose":  "Workflow definition",
 }
 
 var titleKeys = map[string][]string{
@@ -451,6 +427,7 @@ var titleKeys = map[string][]string{
 	"command_output":                 {},
 	"complete_leg":                   {"brief"},
 	"copy":                           {"copies"},
+	"delegate_dispatch":              {"name"},
 	"delete":                         {"paths"},
 	"deliveries_insert":              {"summary"},
 	"diff":                           {"path_a", "path_b"},
@@ -573,7 +550,6 @@ var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
 	"decline_worker_budget":       "command",
 	"delegate_decompose":          "command",
-	"delegate_dispatch":           "command",
 	"delegate_init":               "command",
 	"delegate_status":             "command",
 	"extend_worker_budget":        "command",

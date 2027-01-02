@@ -775,7 +775,6 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       kind: "command",
       status: "running",
       process: { handle: "cmd-1", running: true },
-      output: JSON.stringify({ derived_watches: [{ handle: "watch-7" }] }),
     };
     const descriptor: ActionDescriptor = {
       label: "Run command",
@@ -847,35 +846,6 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       );
     });
     expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-7")?.revision).toBe(4);
-  });
-
-  it("opens Keep from an expanded watch row for the watch that row created", async () => {
-    const watches = [
-      makeAgentWatch({ handle: "watch-1" }),
-      makeAgentWatch({ watch_id: "00000000-0000-4000-8000-000000000102", handle: "watch-2" }),
-    ];
-    const client = stubClient({ listWatches: vi.fn(async () => ({ watches })) });
-    await refreshSessionWatches(client, SESS_ID);
-    const opened = vi.fn();
-    registerOpenRunningStageSink(opened);
-    const part: ToolPartView = {
-      id: "m1:tc2", toolCallId: "tc2", assistantMessageId: "m1", messageId: "m2",
-      tool: "watch", kind: "generic", status: "completed",
-      output: JSON.stringify({ handle: "watch-2" }),
-    };
-    const descriptor: ActionDescriptor = {
-      label: "Watch", status: "done", ran: { noun: "target", text: "Every 90 minutes" }, row: [], facts: [], links: [],
-    };
-    render(() => <ActionCard part={part} action={descriptor} sessionId={SESS_ID} projectId={PROJ_ID} client={client} />);
-    fireEvent.click(screen.getByRole("button"));
-    flush();
-
-    expect(screen.queryByTestId("action-watch-item-watch-1")).toBeNull();
-    fireEvent.click(screen.getByTestId("action-watch-keep-watch-2"));
-    expect(opened).toHaveBeenCalledExactlyOnceWith({
-      projectId: PROJ_ID,
-      prefillFromWatch: { sessionId: SESS_ID, handle: "watch-2" },
-    });
   });
 
   it("supports standing watch CRUD, queued runs, run history, chat header link, project notices, and cross-view settlement", async () => {

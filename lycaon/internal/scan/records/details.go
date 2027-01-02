@@ -24,9 +24,11 @@ func (p *Provider) readScanDetails(ctx context.Context, scope SessionSummaryScop
 		scans, err := view.SessionScans(ctx, scope.SessionID, reqString(req, "id"), func(folder string) bool {
 			return counted && scope.filtersPaths(folder)
 		})
+		unread, err := unreadScans(err)
 		if err != nil {
 			return err
 		}
+		gaps = unread
 		for _, scan := range scans {
 			row := recordrelations.ScanDetailsRow{Id: scan.ID, Categories: marshalJSONPtr(scan.Categories)}
 			if counted {

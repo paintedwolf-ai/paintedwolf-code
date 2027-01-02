@@ -15,6 +15,7 @@ func DefaultParserRegistry() *ParserRegistryImpl {
 		newSARIFParser(),
 		newOpengrepJSONParser(),
 		newFindingsJSONParser(),
+		gosecJSONParser{},
 		// map/json is bound to its mapper during scanner construction.
 		mapJSONParser{},
 	} {

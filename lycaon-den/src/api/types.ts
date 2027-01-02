@@ -7794,10 +7794,9 @@ export interface components {
             after: string;
             /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
             workflow?: string;
-            /** @description True when this change can only be approved or rejected as a whole, such as a removal or binary change. */
-            whole_only?: boolean;
-            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
+            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present. */
             hunks: components["schemas"]["ContentApplyHunk"][];
+            uncompared?: components["schemas"]["ContentApplyUncompared"];
         };
         ContentApplyResolveBody: {
             /**
@@ -8017,10 +8016,10 @@ export interface components {
             start_column?: number;
         };
         /**
-         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.
+         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.
          * @enum {string}
          */
-        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved";
+        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved" | "run_unfinished";
         ScanGuidanceSummary: {
             code: string;
             message: string;
@@ -8115,7 +8114,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {
@@ -9206,8 +9206,6 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
-            /** @description What an instruction to a worker did. */
-            instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
@@ -9223,8 +9221,10 @@ export interface components {
             files_changed_unknown?: boolean;
             /** @description Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it. */
             records_changed?: string[];
-            /** @description Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none. */
+            /** @description Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none. */
             worker_starts?: components["schemas"]["WorkerDispatch"][];
+            /** @description Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none. */
+            notes?: components["schemas"]["CoordinatorNote"][];
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
             /** @description Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them. */
@@ -9262,6 +9262,8 @@ export interface components {
             /** @description Fact kinds whose compact form makes the row's outcome text, in order. */
             row: components["schemas"]["ActionFactKind"][];
             preview?: components["schemas"]["ActionPreview"];
+            /** @description What the host says about the result, apart from the result's own text in the preview. */
+            host_note?: string;
             /** @description Records the action has, in the order Input, Output, Receipt; absent kinds are omitted. */
             links: components["schemas"]["ActionLink"][];
             opener?: components["schemas"]["ActionOpener"];
@@ -13190,29 +13192,13 @@ export interface components {
             worker_id: string;
             /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
             label?: string;
+            /** @description True when the round was to begin only after the workers it follows. Absent when it could begin at once. */
+            waiting?: boolean;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
             delegation_id?: string;
             leg_id?: string;
-        };
-        /**
-         * @description What an instruction to a worker did.
-         * @enum {string}
-         */
-        WorkerInstructOutcome: "queued" | "started";
-        WorkerInstructReceipt: {
-            outcome: components["schemas"]["WorkerInstructOutcome"];
-            /**
-             * Format: int64
-             * @description The worker round the instruction reached.
-             */
-            round?: number;
-            /**
-             * Format: int64
-             * @description The instruction's place in the worker conversation.
-             */
-            instruction_seq: number;
         };
         /** @description A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message. */
         ToolCompletion: {
@@ -13398,6 +13384,12 @@ export interface components {
             after_sha256: string;
             created: boolean;
             deleted: boolean;
+        };
+        /** @description What a worker told its coordinator while it kept working. */
+        CoordinatorNote: {
+            text: string;
+            /** @description The worker asks for an answer and goes on without it. */
+            needs_reply?: boolean;
         };
         FileEditSnapshot: {
             /**
@@ -14153,6 +14145,19 @@ export interface components {
             subjects_truncated?: boolean;
             suppressed_count?: number;
         };
+        /** @enum {string} */
+        ContentApplyUncomparedReason: "too_large" | "not_text" | "same_text";
+        /** @description A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change. */
+        ContentApplyUncompared: {
+            reason: components["schemas"]["ContentApplyUncomparedReason"];
+            /**
+             * Format: int64
+             * @description Size of the present file; absent when the change creates it.
+             */
+            before_bytes?: number;
+            /** Format: int64 */
+            after_bytes: number;
+        };
         /** @description Held page identity for restoring a preview watch; frames are omitted */
         PreviewAttachment: {
             /** Format: uuid */
@@ -14350,11 +14355,19 @@ export interface components {
                 [key: string]: number;
             };
         };
-        /** @description What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed. */
+        CommandDatabaseWrite: {
+            /** @description Declared operation on a record relation, such as plan.insert. */
+            operation: string;
+            /** @description Rows the operation was asked for. */
+            rows: number;
+        };
+        /** @description What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed. */
         CommandDatabaseReads: {
             statements: components["schemas"]["CommandDatabaseStatement"][];
             /** @description Later statements left out at the receipt's size ceiling. */
             omitted?: number;
+            /** @description Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not. */
+            writes?: components["schemas"]["CommandDatabaseWrite"][];
         };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
@@ -19794,15 +19807,17 @@ export interface components {
         SourceTreeRow: {
             address: components["schemas"]["SourceTreeAddress"];
             name: string;
-            /** @enum {string} */
-            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "error";
+            /**
+             * @description unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
+             * @enum {string}
+             */
+            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "unavailable";
             depth: number;
             expanded: boolean;
             symlink?: boolean;
             deleted?: boolean;
             /** Format: uuid */
             file_id?: string;
-            error?: string;
             /**
              * Format: uuid
              * @description Worker workspace key for kind: workspace rows.
@@ -35932,8 +35947,6 @@ export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
 export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
-export type WorkerInstructOutcome = components["schemas"]["WorkerInstructOutcome"];
-export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
@@ -35955,6 +35968,7 @@ export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
 export type FileEditPreview = components["schemas"]["FileEditPreview"];
+export type CoordinatorNote = components["schemas"]["CoordinatorNote"];
 export type FileEditSnapshot = components["schemas"]["FileEditSnapshot"];
 export type OverlayPromotion = components["schemas"]["OverlayPromotion"];
 export type VisualArtifactSource = components["schemas"]["VisualArtifactSource"];
@@ -36028,6 +36042,8 @@ export type ApprovalHeldSecret = components["schemas"]["ApprovalHeldSecret"];
 export type ApprovalHeldRelease = components["schemas"]["ApprovalHeldRelease"];
 export type ApprovalPlan = components["schemas"]["ApprovalPlan"];
 export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
+export type ContentApplyUncomparedReason = components["schemas"]["ContentApplyUncomparedReason"];
+export type ContentApplyUncompared = components["schemas"]["ContentApplyUncompared"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];
@@ -36045,6 +36061,7 @@ export type CommandExecutionTransportAttempt = components["schemas"]["CommandExe
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
 export type CommandRelationGap = components["schemas"]["CommandRelationGap"];
 export type CommandDatabaseStatement = components["schemas"]["CommandDatabaseStatement"];
+export type CommandDatabaseWrite = components["schemas"]["CommandDatabaseWrite"];
 export type CommandDatabaseReads = components["schemas"]["CommandDatabaseReads"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type InvocationProgramNodeState = components["schemas"]["InvocationProgramNodeState"];

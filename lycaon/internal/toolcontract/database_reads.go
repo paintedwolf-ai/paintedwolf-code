@@ -18,7 +18,7 @@ func EncodeDatabaseReads(reads *api.CommandDatabaseReads) (string, error) {
 		return "", nil
 	}
 	for kept := len(reads.Statements); ; kept /= 2 {
-		body, err := json.Marshal(api.CommandDatabaseReads{Statements: reads.Statements[:kept], Omitted: reads.Omitted + len(reads.Statements) - kept})
+		body, err := json.Marshal(api.CommandDatabaseReads{Statements: reads.Statements[:kept], Omitted: reads.Omitted + len(reads.Statements) - kept, Writes: reads.Writes})
 		if err != nil {
 			return "", err
 		}

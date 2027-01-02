@@ -29,7 +29,6 @@ func runCommandTerminalCapture(
 	boundary *sandbox.Boundary,
 	args map[string]any,
 	tctx tools.ToolContext,
-	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
 	if contract, ok := toolcontract.Lookup(toolName); !ok || !contract.Supports(toolcontract.CapabilityTerminalCapture) {
@@ -51,7 +50,7 @@ func runCommandTerminalCapture(
 		// The terminal owns stdin, stdout, and stderr; a file redirection has nowhere to attach.
 		return RunOutcome{}, &argv.RedirectionError{Issue: argv.IssueSurfaceUnsupported, Operator: argv.RenderRedirects(stages[0].Redirects)}
 	}
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, nil, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -73,7 +72,7 @@ func runCommandTerminalCapture(
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
-	bound, err := bindCommandForegroundConfine(ctx, tctx, extraWriteRoots, nil, commandLine, toolName, true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, commandLine, toolName, true)
 	if err != nil {
 		return RunOutcome{}, err
 	}

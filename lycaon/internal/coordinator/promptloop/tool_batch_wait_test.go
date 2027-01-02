@@ -437,7 +437,7 @@ func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 	h.plan = func() toolsurface.Plan {
 		return toolsurface.Compile([]string{"command", "skills_read"}, nil)
 	}
-	refuse := true
+	refuse := false
 	testutil.FailErr(t, "register command", h.reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		if refuse {
 			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
@@ -445,15 +445,21 @@ func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
 		return "landed", nil
 	}))
 	h.recordEvidence()
-	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c1", "The changes are clean.", "command")
+	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Looking at it.", "command")
+	refuse = true
+	history, _ = h.respond(t, history, publishingSurface, "c1", "The changes are clean.", "command")
 	refuse = false
 	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "command")
 	if _, ok := noteFor(history, "c2"); ok {
 		t.Fatal("an update published on a refused call")
 	}
-	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [command_output#1].", "skills_read")
+	if len(h.ledger.records) != 2 {
+		t.Fatalf("records = %+v, want one for each call that succeeded", h.ledger.records)
+	}
+	landing := h.ledger.records[1].Handle
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed ["+landing+"].", "skills_read")
 	note, ok := noteFor(history, "c3")
-	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "command_output#1" {
+	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != landing {
 		t.Fatalf("update = %+v, notices %v", note, h.notices)
 	}
 }

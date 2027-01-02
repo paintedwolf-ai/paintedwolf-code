@@ -142,6 +142,7 @@ func contentWrittenLocked(c *Core, node *privateNode, size int64) {
 	now := time.Now()
 	node.size, node.mtime, node.ctime = size, now, now
 	node.writes++
+	node.knownSHA = ""
 	if stripped := node.mode &^ (os.ModeSetuid | os.ModeSetgid); stripped != node.mode {
 		node.mode = stripped
 		c.state.noteNode(node.id)

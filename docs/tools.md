@@ -165,7 +165,7 @@ By dependency:
 - **Structured tool with a subsystem owner** only for host lifecycle (database state, journals, live resources, or a person in the loop).
 - **Confined MCP server** for external logic; the host confines it, advertises `roots` at launch, and applies caps, shaping, and the code bridge per call (remote servers get the per-call part). See the website's SDK MCP page.
 
-Every tool except worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only a catalog entry.
+Every tool except worker tools declares a label in `tool-presentation.yaml`.
 
 ### Safe-command envelope
 

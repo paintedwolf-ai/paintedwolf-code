@@ -249,19 +249,12 @@ func TestDeferredToolPreLoadSchemaMatchesPostLoadRequestUnderNarrowing(t *testin
 			},
 		},
 	}
-	rawTaskSchema := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"agent_type": map[string]any{"type": "string", "enum": []string{"code-reviewer", "implementer"}},
-		},
-	}
 	active := map[string]bool{}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
 				{Name: "request_tools", ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"need": map[string]any{"type": "string"}}}},
 				{Name: "command", Deferred: true, ArgsSchema: toolschema.PruneCommandReadOnlySchema(rawCommandSchema)},
-				{Name: "task", Deferred: true, ArgsSchema: rawTaskSchema},
 			}},
 			LoadedTools:      func(string) map[string]bool { return active },
 			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
@@ -292,31 +285,6 @@ func TestDeferredToolPreLoadSchemaMatchesPostLoadRequestUnderNarrowing(t *testin
 	postCmdSchema, ok := postReach.ToolSchema("command")
 	if !ok || postReach.Status("command") != toolreach.Callable || !reflect.DeepEqual(preCmdSchema, postCmdSchema) {
 		t.Fatalf("pre-load command schema %#v != post-load schema %#v", preCmdSchema, postCmdSchema)
-	}
-
-	active = map[string]bool{}
-	coordAsk := &api.Session{ID: "coord-ask-narrow", AgentType: prompts.CoordinatorProfileID, Mode: api.SessionModeAsk, Posture: api.SessionPostureBuild, WorkspacePath: "/tmp/repo"}
-	frame := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{Effective: []string{"code-reviewer", "implementer"}}}
-	stAsk1 := &promptLoopTurnState{}
-	stAsk1.coordinatorFrame, stAsk1.coordinatorFrameReady = frame, true
-	turnAsk1, err := loop.Model.buildTurnRequest(t.Context(), coordAsk, coordAsk.ID, history, prompts.CoordinatorProfileID, 0, 20, false, stAsk1)
-	testutil.FailErr(t, "pre-load ask coordinator request", err)
-	stAsk1.turnToolPlan = turnAsk1.ToolPlan
-	preAskReach := stAsk1.requestReach()
-	if preAskReach.Status("task") != toolreach.Loadable || !preAskReach.AcceptsEnumValue("task", "agent_type", "code-reviewer") || preAskReach.AcceptsEnumValue("task", "agent_type", "implementer") {
-		t.Fatalf("pre-load ask task enum did not apply read-only spawn narrowing: status=%d", preAskReach.Status("task"))
-	}
-	preTaskSchema, _ := preAskReach.ToolSchema("task")
-
-	active["task"] = true
-	stAsk2 := &promptLoopTurnState{}
-	stAsk2.coordinatorFrame, stAsk2.coordinatorFrameReady = frame, true
-	turnAsk2, err := loop.Model.buildTurnRequest(t.Context(), coordAsk, coordAsk.ID, history, prompts.CoordinatorProfileID, 1, 20, false, stAsk2)
-	testutil.FailErr(t, "post-load ask coordinator request", err)
-	stAsk2.turnToolPlan = turnAsk2.ToolPlan
-	postTaskSchema, ok := stAsk2.requestReach().ToolSchema("task")
-	if !ok || !reflect.DeepEqual(preTaskSchema, postTaskSchema) {
-		t.Fatalf("pre-load ask task schema %#v != post-load schema %#v", preTaskSchema, postTaskSchema)
 	}
 }
 
@@ -377,11 +345,11 @@ func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 }
 
 func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans(t *testing.T) {
-	activations := []modelcall.StandingActivation{{ID: 1, Tools: []string{"task"}}}
+	activations := []modelcall.StandingActivation{{ID: 1, Tools: []string{"capture_page"}}}
 	surfaceState := surface.ImplementSessionState{WorkersInFlight: 2}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "task", Deferred: true}}},
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "capture_page", Deferred: true}}},
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return append([]api.Message{{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, h...), nil
 			},
@@ -412,8 +380,8 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 	if !reflect.DeepEqual(discarded.Req.Provenance.Standing.Activations, activations) || !reflect.DeepEqual(rebuilt.Req.Provenance.Standing.Activations, activations) {
 		t.Fatalf("activations mutated across discarded/rebuilt plans: discarded=%+v rebuilt=%+v", discarded.Req.Provenance.Standing.Activations, rebuilt.Req.Provenance.Standing.Activations)
 	}
-	if got := rebuilt.Req.Provenance.Standing.ProcedureTools([]string{"task"}); !slices.Equal(got, []string{"task"}) {
-		t.Fatalf("ProcedureTools = %v, want [task]", got)
+	if got := rebuilt.Req.Provenance.Standing.ProcedureTools([]string{"capture_page"}); !slices.Equal(got, []string{"capture_page"}) {
+		t.Fatalf("ProcedureTools = %v, want [capture_page]", got)
 	}
 }
 

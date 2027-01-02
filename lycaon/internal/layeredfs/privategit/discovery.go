@@ -382,13 +382,22 @@ func canonicalCleanPath(p string) string {
 	return filepath.Clean(abs)
 }
 
+// canonicalMountPath resolves the folder that holds a mount, never the mount: only the view's own server
+// can answer a lookup of that, and it may be waiting for the caller.
+func canonicalMountPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Join(canonicalCleanPath(filepath.Dir(p)), filepath.Base(p))
+}
+
+// isUnderAny reports whether target is one of roots or inside one. Roots are canonical paths.
 func isUnderAny(target string, roots []string) bool {
 	target = canonicalCleanPath(target)
 	if target == "" {
 		return false
 	}
-	for _, r := range roots {
-		rc := canonicalCleanPath(r)
+	for _, rc := range roots {
 		if rc == "" {
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sharedcall"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -17,6 +18,7 @@ var errPassSuperseded = errors.New("source inventory roots were replaced")
 type inventoryPass struct {
 	// request merges what its callers asked for until the pass begins.
 	request InventoryRequest
+	began   time.Time
 	call    *sharedcall.Call[struct{}]
 	// retired ends the pass for all of its callers.
 	retired context.Context
@@ -41,7 +43,7 @@ func (s *Inventory) joinPass(ctx context.Context, req InventoryRequest) (*invent
 	if scope == nil {
 		return nil, nil
 	}
-	if running := scope.running; running != nil && running.covers(req) && running.call.Join() {
+	if running := scope.running; running != nil && s.covers(running, req) && running.call.Join() {
 		return running, nil
 	}
 	return s.nextPassLocked(ctx, req), nil
@@ -58,13 +60,14 @@ func (s *Inventory) startPass(ctx context.Context, req InventoryRequest) (*inven
 }
 
 // covers reports whether a pass that already reads answers a later request:
-// nothing moved since it began, or its roots are newer.
-func (p *inventoryPass) covers(req InventoryRequest) bool {
+// nothing is known to have moved since it began, or its roots are newer.
+func (s *Inventory) covers(p *inventoryPass, req InventoryRequest) bool {
 	if p.retired.Err() != nil || req.RootsGeneration > p.request.RootsGeneration {
 		return false
 	}
 	return req.RootsGeneration < p.request.RootsGeneration ||
-		!req.Force && req.Verify != sourcesnapshot.VerifyContent && req.requestedEpoch == p.request.requestedEpoch
+		!req.Force && req.Verify != sourcesnapshot.VerifyContent && req.requestedEpoch == p.request.requestedEpoch &&
+			s.epochReusable(p.began, req.Roots)
 }
 
 // merge widens a pass that has not begun so that it also answers req.
@@ -144,6 +147,7 @@ func (s *Inventory) beginPass(ctx context.Context, pass *inventoryPass) (Invento
 		return InventoryRequest{}, context.Canceled
 	}
 	scope.running, scope.next = pass, nil
+	pass.began = s.now()
 	pass.request.requestedEpoch = sourcesnapshot.ChangeToken(snapshotRoots(pass.request.Roots))
 	return pass.request, nil
 }

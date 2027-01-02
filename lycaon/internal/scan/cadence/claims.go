@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -470,7 +471,7 @@ func (b claimBook) finishDispatch(ctx context.Context, claimed scanbase.SeriesRo
 		return err
 	}
 
-	latest, err := b.c.reads.Get(ctx, record.ID)
+	latest, err := b.c.reads.State(ctx, record.ID)
 	if err != nil {
 		return err
 	}

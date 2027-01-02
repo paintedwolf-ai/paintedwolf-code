@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordcommits"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -24,6 +25,7 @@ type Runtime struct {
 	Manager          *session.Host
 	Store            *sessionstore.Repositories
 	PromptEngine     *prompts.FileTemplateEngine
+	Scratch          *scratch.Folders
 	Invocations      invocation.Recorder
 	Records          *recordcommits.Store
 	Checkpoints      hitl.CheckpointManager

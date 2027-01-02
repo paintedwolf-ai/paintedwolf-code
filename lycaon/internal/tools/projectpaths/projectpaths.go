@@ -39,9 +39,14 @@ type Resolved struct {
 	ToolOutput bool
 }
 
-// EffectLocation returns descriptor-relative path authority.
+// EffectLocation returns descriptor-relative path authority. ScopeRel is empty
+// for the root folder itself of a worker, the scratch area or an outside grant.
 func (r Resolved) EffectLocation() fseffect.Location {
-	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(r.ScopeRel)}
+	rel := r.ScopeRel
+	if rel == "" {
+		rel = "."
+	}
+	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(rel)}
 }
 
 // controlPlaneReject refuses an absolute or resolved path inside the host state
@@ -568,11 +573,8 @@ func mapResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 
 // surveyPathEscapeReject refuses a path outside the attached folders.
 func surveyPathEscapeReject(tctx tools.ToolContext, modelPath string) error {
-	place := modelPath
-	if !filepath.IsAbs(place) {
-		place = filepath.Join(tctx.ActiveRootPath(), place)
-	}
-	return pathEscapeReject(modelPath, appStorage(tctx, place, false))
+	place := projectroot.LeadsTo(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
+	return pathEscapeReject(modelPath, place != "" && appStorage(tctx, place, false))
 }
 
 // appStorageReject refuses a path already found in the app's own storage,

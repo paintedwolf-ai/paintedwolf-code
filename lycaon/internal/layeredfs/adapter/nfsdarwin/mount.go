@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -90,6 +91,8 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		ActiveRootID:    primaryRoot,
 		ParentLayers:    req.ParentLayers,
 		GitInterceptor:  req.GitInterceptor,
+		MaxGitWaiters:   nfsserver.DefaultMaxConcurrentRPCs / 2,
+		GitWait:         time.Duration(a.cfg.Timeo) * 100 * time.Millisecond,
 		ObservationSink: req.ObservationSink,
 	})
 	if err != nil {

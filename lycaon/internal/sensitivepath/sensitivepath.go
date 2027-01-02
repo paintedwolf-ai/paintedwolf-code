@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
@@ -46,6 +47,8 @@ type Location struct {
 	Mode  Mode     `yaml:"mode"`
 	Paths []string `yaml:"paths"`
 	Names []string `yaml:"names"`
+	// GitHooks covers the folders from which Git runs hooks, whatever their name.
+	GitHooks bool `yaml:"git_hooks"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`
 	// UnlessPublic lets a named file pass that holds only certificates and
@@ -98,6 +101,7 @@ func isFolder(path string) bool {
 type Catalog struct {
 	prefixes []prefixEntry
 	names    []nameEntry
+	gitHooks []Location
 }
 
 type prefixEntry struct {
@@ -152,6 +156,9 @@ func Load(layers ...Layer) (*Catalog, error) {
 	cat := &Catalog{}
 	personal := fspath.PersonalFolders(home)
 	for _, loc := range merged {
+		if loc.GitHooks {
+			cat.gitHooks = append(cat.gitHooks, loc)
+		}
 		for _, raw := range loc.Paths {
 			if expanded := expand(raw, home); expanded != "" {
 				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: expanded})
@@ -259,8 +266,11 @@ func (l Layer) read() ([]Location, error) {
 			}
 			loc.Paths = trimmedPaths
 			loc.Names = trimmedNames
-			if len(loc.Paths) == 0 && len(loc.Names) == 0 {
-				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths or names", name, loc.ID)
+			if len(loc.Paths) == 0 && len(loc.Names) == 0 && !loc.GitHooks {
+				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths, names or git_hooks", name, loc.ID)
+			}
+			if loc.GitHooks && loc.Mode != ModeWrite {
+				return nil, fmt.Errorf("sensitivepath: %s: %s: git_hooks applies only to writes", name, loc.ID)
 			}
 			if loc.ExistingFallback && (loc.Protected || len(loc.Names) != 0 || loc.Mode != ModeRead) {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: existing_fallback applies only to ordinary read paths", name, loc.ID)
@@ -377,6 +387,10 @@ func (c *Catalog) MatchEntry(clean string, mode Mode) (Match, bool) {
 			return named, true
 		}
 	}
+	if mode == ModeWrite && len(c.gitHooks) > 0 && gitrepo.RunsHooksFrom(clean) {
+		loc := c.gitHooks[0]
+		return Match{ID: loc.ID, Title: loc.Title, Pattern: clean, Protected: loc.Protected}, true
+	}
 	return match, ok
 }
 
@@ -453,6 +467,12 @@ func (c *Catalog) Locations() []Location {
 		if _, dup := seen[e.loc.ID]; !dup {
 			seen[e.loc.ID] = struct{}{}
 			out = append(out, e.loc)
+		}
+	}
+	for _, loc := range c.gitHooks {
+		if _, dup := seen[loc.ID]; !dup {
+			seen[loc.ID] = struct{}{}
+			out = append(out, loc)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

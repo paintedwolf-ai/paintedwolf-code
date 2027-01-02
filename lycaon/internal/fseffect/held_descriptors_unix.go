@@ -12,8 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Held descriptors: an opened root and the parent directory of one target,
@@ -77,6 +78,51 @@ type openedParent struct {
 	name     string
 	rel      string
 	shared   *sharedParentDir
+	made     []madeFolder
+	// missing reports that folders between this one and the target do not exist.
+	// The target then does not exist either, whatever this folder holds.
+	missing bool
+}
+
+// parentAccess says what openParent does where a folder is missing.
+type parentAccess uint8
+
+const (
+	// existingParent fails.
+	existingParent parentAccess = iota
+	// makeParent makes it.
+	makeParent
+	// nearestParent stops at the last folder that exists.
+	nearestParent
+)
+
+// madeFolder is a folder that openParent created on its way to the target.
+type madeFolder struct {
+	rel      string
+	dev, ino uint64
+}
+
+// removeMade takes back the folders created for an entry that was not
+// published. A folder that is no longer empty or the same stays.
+func (p *openedParent) removeMade() {
+	for i := len(p.made) - 1; i >= 0; i-- {
+		folder := p.made[i]
+		above, err := openParent(Location{Root: p.rootPath, Rel: folder.rel}, existingParent, 0)
+		if err != nil {
+			return
+		}
+		var st unix.Stat_t
+		same := unix.Fstatat(above.fd, above.name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && deviceID(&st) == folder.dev && st.Ino == folder.ino
+		removed := same && unix.Unlinkat(above.fd, above.name, unix.AT_REMOVEDIR) == nil
+		if removed {
+			_ = syncParentFD(above.fd)
+		}
+		above.close()
+		if !removed {
+			return
+		}
+	}
+	p.made = nil
 }
 
 type targetAt struct{ parent *openedParent }
@@ -181,7 +227,7 @@ func componentError(parentFD int, component string, openErr error) error {
 	return &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
 }
 
-func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, error) {
+func openParent(loc Location, access parentAccess, mode os.FileMode) (*openedParent, error) {
 	clean, err := cleanLocation(loc)
 	if err != nil {
 		return nil, err
@@ -222,22 +268,29 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		}
 	}
 	parentRel := ""
+	opened := &openedParent{rootPath: root.path, rootDev: root.dev, rootIno: root.ino, name: name}
 	for _, component := range parts[:len(parts)-1] {
 		if component == "" || component == "." || component == ".." {
 			closeCurrent()
 			root.close()
+			opened.removeMade()
 			return nil, fmt.Errorf("%w: component %q", ErrInvalidPath, component)
 		}
 		created := false
 		nextFD, openErr := unix.Openat(currentFD, component,
 			metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		if openErr != nil && create && errors.Is(openErr, unix.ENOENT) {
+		if access == nearestParent && errors.Is(openErr, unix.ENOENT) {
+			opened.missing = true
+			break
+		}
+		if access == makeParent && errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
 				created = true
 			} else if !errors.Is(mkdirErr, unix.EEXIST) {
 				closeCurrent()
 				root.close()
+				opened.removeMade()
 				return nil, fmt.Errorf("create effect directory %q: %w", component, mkdirErr)
 			}
 			nextFD, openErr = unix.Openat(currentFD, component,
@@ -247,13 +300,19 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 			openErr = componentError(currentFD, component, openErr)
 			closeCurrent()
 			root.close()
+			opened.removeMade()
 			return nil, openErr
 		}
 		if created {
+			var st unix.Stat_t
+			if unix.Fstat(nextFD, &st) == nil {
+				opened.made = append(opened.made, madeFolder{rel: filepath.Join(parentRel, component), dev: deviceID(&st), ino: st.Ino})
+			}
 			if syncErr := syncParentFD(currentFD); syncErr != nil {
 				_ = unix.Close(nextFD)
 				closeCurrent()
 				root.close()
+				opened.removeMade()
 				return nil, fmt.Errorf("sync effect directory parent: %w", syncErr)
 			}
 		}
@@ -262,13 +321,17 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		currentFD = nextFD
 		ownsCurrent = true
 	}
-	rootPath, rootDev, rootIno := root.path, root.dev, root.ino
+	if !ownsCurrent {
+		opened.fd, opened.dev, opened.ino = root.fd, root.dev, root.ino
+		return opened, nil
+	}
 	root.close()
+	opened.fd, opened.rel = currentFD, parentRel
 	var st unix.Stat_t
 	if unix.Fstat(currentFD, &st) == nil && st.Ino != 0 {
 		d := &sharedParentDir{
 			rawRoot: clean.Root, rel: parentRel,
-			rootPath: rootPath, rootDev: rootDev, rootIno: rootIno,
+			rootPath: opened.rootPath, rootDev: opened.rootDev, rootIno: opened.rootIno,
 			dev: deviceID(&st), ino: st.Ino, fd: currentFD,
 		}
 		d.refs.Store(2)
@@ -279,12 +342,9 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 		if old != nil {
 			old.release()
 		}
-		return &openedParent{
-			rootPath: rootPath, rootDev: rootDev, rootIno: rootIno,
-			dev: deviceID(&st), ino: st.Ino, fd: currentFD, name: name, rel: parentRel, shared: d,
-		}, nil
+		opened.dev, opened.ino, opened.shared = deviceID(&st), st.Ino, d
 	}
-	return &openedParent{rootPath: rootPath, rootDev: rootDev, rootIno: rootIno, fd: currentFD, name: name, rel: parentRel}, nil
+	return opened, nil
 }
 
 func (p *openedParent) close() {
@@ -301,6 +361,9 @@ func (p *openedParent) close() {
 }
 
 func (t targetAt) Open() (*os.File, error) {
+	if t.parent.missing {
+		return nil, &fs.PathError{Op: "open", Path: t.parent.name, Err: unix.ENOENT}
+	}
 	fd, err := openLeafReadAt(t.parent.fd, t.parent.name)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
@@ -312,6 +375,9 @@ func (t targetAt) Open() (*os.File, error) {
 }
 
 func (t targetAt) Lstat() (os.FileInfo, error) {
+	if t.parent.missing {
+		return nil, &fs.PathError{Op: "lstat", Path: t.parent.name, Err: unix.ENOENT}
+	}
 	var st unix.Stat_t
 	if err := unix.Fstatat(t.parent.fd, t.parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return nil, err

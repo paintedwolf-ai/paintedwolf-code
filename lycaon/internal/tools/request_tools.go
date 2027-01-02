@@ -123,6 +123,9 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 		if t.deps.Record != nil {
 			t.deps.Record(ctx, tctx, outcome, result, time.Since(started))
 		}
+		if reject := t.namedReject(tctx, outcome); reject != nil {
+			return "", reject
+		}
 		return "", FormatRequestToolsReject(ctx, t.deps, profileID, need, available, discovery)
 	}
 	if !result.FullCatalog && (browsing || outcome.Failure != "") {
@@ -209,6 +212,16 @@ func (t requestTools) activationResult(ctx context.Context, tctx ToolContext, ne
 		case slices.Contains(stand, name):
 			result.Loaded = append(result.Loaded, name)
 		}
+	}
+	for _, name := range turnload.ExactNames(need, registered) {
+		if slices.Contains(result.Loaded, name) || slices.Contains(result.AlreadyLoaded, name) {
+			continue
+		}
+		code := policycode.ToolNotOffered
+		if reject := t.chatReject(tctx, name); reject != nil {
+			code = reject.Code
+		}
+		result.NotLoaded = append(result.NotLoaded, turnload.ToolNotLoaded{Tool: name, Code: code.String()})
 	}
 	sort.Strings(result.Loaded)
 	sort.Strings(result.AlreadyLoaded)

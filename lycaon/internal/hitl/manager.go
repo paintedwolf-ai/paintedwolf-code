@@ -105,6 +105,9 @@ type NativePathTarget struct {
 	Result string
 	// RecoveryLoss marks a prepared removal the host cannot undo.
 	RecoveryLoss bool
+	// FoundName marks a file whose name neither the call nor a person chose, such
+	// as one that a page suggests.
+	FoundName bool
 }
 
 // FileTargets pairs every file the action names with whether it writes it. The
@@ -130,6 +133,7 @@ func (t NativePathTarget) And(next NativePathTarget) NativePathTarget {
 	}
 	t.Result += "\n" + next.Result
 	t.RecoveryLoss = t.RecoveryLoss || next.RecoveryLoss
+	t.FoundName = t.FoundName || next.FoundName
 	return t
 }
 
@@ -367,6 +371,7 @@ type ActionFile struct {
 	// shown command produces the content.
 	Result       string
 	RecoveryLoss bool
+	FoundName    bool
 }
 
 // ShownFile is an action's file as it was when its approval was asked, with the
@@ -419,7 +424,7 @@ func (a ProposedAction) ActionFiles() []ActionFile {
 	targets, inv := a.FileTargets(), a.Invocation
 	files := make([]ActionFile, 0, len(targets))
 	for i, target := range targets {
-		file := ActionFile{Named: target.Path, Path: inv.shownPath(i, target), Change: target.Change, Result: target.Result, RecoveryLoss: target.RecoveryLoss}
+		file := ActionFile{Named: target.Path, Path: inv.shownPath(i, target), Change: target.Change, Result: target.Result, RecoveryLoss: target.RecoveryLoss, FoundName: target.FoundName}
 		if file.Change == "" {
 			file.Change = FileRead
 			if target.Write {
@@ -705,8 +710,15 @@ func (review *CurrentActionReview) coversFiles(result *ApprovalResult, onlyReads
 	everyFile := !onlyReads || slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
 		return fact.Key == gate.FactKeyFilePath && fact.Source != gate.SourceActionFiles
 	})
+	// Nobody saw a found name when they allowed its folder, so what concerns the
+	// file itself is still to be asked.
+	aboutFile := slices.ContainsFunc(result.Decision.Gates(), gate.IsFilesystem) || slices.ContainsFunc(result.MatchedRules, func(match ApprovalRuleMatch) bool {
+		return match.Category == string(ApprovalGrantCategoryPath)
+	})
 	for _, file := range result.Shown.Files {
-		if !slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool { return shown.covers(file, onlyReads) }) &&
+		if !slices.ContainsFunc(review.Shown.Files, func(shown ShownFile) bool {
+			return shown.covers(file, onlyReads) && (shown.Path == file.Path || !file.FoundName || !aboutFile)
+		}) &&
 			(everyFile || asksAboutFile(result.Decision, file.Path)) {
 			return false
 		}

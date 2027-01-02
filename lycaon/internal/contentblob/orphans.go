@@ -65,6 +65,16 @@ func (c *orphanCursor) batch(ctx context.Context, deps GCDeps) error {
 		c.project = entries[0].Name()
 		c.shard = 0
 	}
+	// A deletion can commit between any two passes, including within one shard.
+	var listed bool
+	if err := deps.Database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)`, c.project).Scan(&listed); err != nil {
+		return err
+	}
+	if !listed {
+		c.nextShard()
+		c.project = ""
+		return nil
+	}
 	if c.objects == nil {
 		var err error
 		c.objects, err = os.Open(filepath.Join(StoreFor(deps.DataDir, c.project).Root, Dir, fmt.Sprintf("%02x", c.shard)))

@@ -310,7 +310,7 @@ describe("projects-store", () => {
       resync: false,
       changes: [{ root_id: outsideId, path: "tmp/a.txt", op: "write", origin: "agent", changed_at: "2026-10-11T00:00:00Z" }],
     });
-    expect(chatLocationsEpoch(projectId)).toBe(beforeEpoch + 1);
+    expect(chatLocationsEpoch(projectId)).toBe(beforeEpoch);
   });
 });
 

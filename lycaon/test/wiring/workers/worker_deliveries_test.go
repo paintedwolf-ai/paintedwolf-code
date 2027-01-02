@@ -89,10 +89,7 @@ func TestADeliveredRowIsTheRoundsResult(t *testing.T) {
 				f.drain()
 
 				byRow := f.settledReport(row)
-				if byRow.Status != status {
-					t.Errorf("row delivered %s, want %s", byRow.Status, status)
-				}
-				if byRow.CompletionReport == nil || byRow.CompletionReport.Brief != "Read main" {
+				if r := byRow.CompletionReport; r == nil || string(r.LegStatus) != status || r.Brief != "Read main" {
 					t.Errorf("row delivered %+v", byRow.CompletionReport)
 				}
 				if revision, root := f.deliveredSource(row); revision == "" || root == "" {
@@ -101,6 +98,7 @@ func TestADeliveredRowIsTheRoundsResult(t *testing.T) {
 				if got := f.toolResults(row); len(got) != len(work)+1 {
 					t.Errorf("the round made %d calls, want %d that end with the delivery", len(got), len(work)+1)
 				}
+				f.accountAny("result of " + row + " read")
 			})
 		}
 	}
@@ -118,9 +116,9 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 		code      policycode.Code
 		delivered string
 	}{
-		"two rows at once": {`sqlite3 "$db/records.db" "` + first + second + `"`, policycode.RecordTurnEndNotAlone, "Later"},
-		"second command":   {`sqlite3 "$db/records.db" "` + first + `"; sqlite3 "$db/records.db" "` + second + `"`, policycode.RecordAfterTurnEnd, "First"},
-		"command after it": {`sqlite3 "$db/records.db" "` + first + `"; cat missing.txt`, policycode.RecordAfterTurnEnd, "First"},
+		"two rows at once": {`sqlite3 "$db/records.db" "` + first + second + `"`, policycode.RecordTurnEndRepeated, "Later"},
+		"second command":   {`sqlite3 "$db/records.db" "` + first + `"; sqlite3 "$db/records.db" "` + second + `"`, policycode.CommandEndedWithTurn, "First"},
+		"command after it": {`sqlite3 "$db/records.db" "` + first + `"; cat missing.txt`, policycode.CommandEndedWithTurn, "First"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
@@ -134,6 +132,7 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 			if results := f.toolResults(worker); len(results) < 2 || !strings.Contains(results[1].Content, c.code.String()) {
 				t.Errorf("the round made %d calls, the last with %s", len(results), results[len(results)-1].Content)
 			}
+			f.accountAny("result of " + worker + " read")
 		})
 	}
 }
@@ -158,11 +157,15 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 		return task.Status
 	}
 	if got := status(); got != api.WorkerStatusWaiting {
-		t.Fatalf("the job is %s while its command sleeps", got)
+		t.Fatalf("the job is %s while its command sleeps: %+v", got, *f.toolResults("parked")[len(f.toolResults("parked"))-1])
 	}
 	testutil.WaitFor(t, "sleep timer", func() bool { return slices.Contains(clock.TimersDue(), wait) })
 	clock.Advance(wait)
-	testutil.WaitFor(t, "job resumed", func() bool { return status() != api.WorkerStatusWaiting })
+	testutil.WaitFor(t, "job resumed", func() bool {
+		_, err := f.h.Workers.Queue.ResumeReadyWaits(f.ctx)
+		testutil.FailErr(t, "resume ended waits", err)
+		return status() != api.WorkerStatusWaiting
+	})
 	f.drain()
 
 	if got := f.settledReport("parked"); got.CompletionReport == nil || got.CompletionReport.Brief != "Edited main" {
@@ -174,6 +177,17 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 	results := f.toolResults("parked")
 	if len(results) != 2 || results[1].WorkerReport == nil {
 		t.Errorf("the round made %d calls, the last with report %+v", len(results), results[len(results)-1].WorkerReport)
+	}
+	if t.Failed() {
+		task, _, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker("parked").Rounds[0].JobID)
+		testutil.FailErr(t, "read the job", err)
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, task.ChildSessionID)
+		testutil.FailErr(t, "read the worker's chat", err)
+		for _, msg := range messages {
+			if msg.Kind == api.MessageKindHostLoopWake {
+				t.Logf("the worker was told: %s", msg.Content)
+			}
+		}
 	}
 }
 

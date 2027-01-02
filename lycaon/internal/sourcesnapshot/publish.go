@@ -44,7 +44,7 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 		return out.Boundaries[i].Path < out.Boundaries[j].Path
 	})
 	out.MerkleSHA256 = snapshotHash(out.Roots, contentIDs)
-	out.ID = out.MerkleSHA256
+	out.ID = observationHash(out.MerkleSHA256, out.Boundaries)
 
 	now := time.Now().UTC()
 	if known, err := s.publishedAlready(ctx, req, out, now); err != nil || known {

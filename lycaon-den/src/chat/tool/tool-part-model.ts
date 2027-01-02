@@ -9,7 +9,6 @@ import type {
   NavigationTarget,
   VisualArtifact,
   WorkerSummaryMeta,
-  WorkerInstructReceipt,
   ExternalAccess,
   SkillActivation,
   ToolProcessHandle,
@@ -104,8 +103,6 @@ export interface ToolPartView {
   skill?: SkillActivation | null;
   /** Persisted worker lifecycle and grounding. */
   workerSummary?: WorkerSummaryMeta;
-  /** What an instruct_worker call did. */
-  instruction?: WorkerInstructReceipt | null;
   completion?: ToolCompletion | null;
   /** Host-stamped live process handle. */
   process?: ToolProcessHandle | null;
@@ -321,7 +318,6 @@ export function toolPartFromCall(
     argsRedaction: argsRedactionFor(resultMsg, assistantCall),
     skill: resultMsg?.tool_result?.skill ?? null,
     workerSummary: resultMsg?.worker_summary,
-    instruction: resultMsg?.tool_result?.instruction ?? null,
     completion: resultMsg?.tool_result?.completion ?? null,
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,

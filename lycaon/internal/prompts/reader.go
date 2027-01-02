@@ -76,6 +76,9 @@ type TurnProjection struct {
 	// profiles and root count, promotes Offered, nil Offered offers the plan's
 	// immediate tools, and the records take the word of an unrenamed namespace.
 	Declared bool
+	// earlierKinds are kinds of results that earlier requests of this turn could
+	// bring: a request that offers fewer tools can still cite them.
+	earlierKinds map[string]bool
 }
 
 // Reader is an immutable projection of a prompt reader's tool reach and facts.
@@ -260,7 +263,6 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		PythonRuntime:     host.PythonServices.Runtime,
 		Held:              held,
 		Reachable:         reachable,
-		Mints:             evidenceMints(held),
 		Schemas:           schemas,
 	}
 	if view.queriesDatabases() {
@@ -277,6 +279,8 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
 	}
+	view.Mints = evidenceMints(held, view.ReadableTables)
+	maps.Copy(view.Mints, turn.earlierKinds)
 	facts, factTools, readerBindings, err := buildReaderFacts(host, resolved, profile, view, commandOnFloor, command, catalogSchemas)
 	if err != nil {
 		return Reader{}, err
@@ -310,6 +314,8 @@ func (r Reader) Restricted(names []string) (Reader, error) {
 	turn := r.origin.turn
 	turn.Plan = toolsurface.Compile(kept, nil)
 	turn.Offered = kept
+	turn.earlierKinds = maps.Clone(r.view.Mints)
+	maps.DeleteFunc(turn.earlierKinds, func(_ string, held bool) bool { return !held })
 	turn.Declared = false
 	turn.ProjectedSchemas = make(map[string]map[string]any, len(kept))
 	for _, name := range kept {

@@ -31,15 +31,22 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 	if !evidence.ExcerptMeaningful(excerpt) {
 		return false
 	}
+	display, data, ok := presentFile(roots, citedPath)
+	return ok && quotedAt(display, string(data), line, excerpt)
+}
+
+// presentFile reads the file a citation names as it is now.
+func presentFile(roots evidence.CitationRoots, citedPath string) (display string, data []byte, ok bool) {
+	roots = roots.Present()
 	abs, display, ok := evidence.ResolveCitationFile(roots, citedPath)
 	if !ok {
-		return false
+		return "", nil, false
 	}
-	data, ok := readTreeVerifyFile(roots, abs)
-	if !ok {
-		return false
-	}
-	content := string(data)
+	data, ok = readTreeVerifyFile(roots, abs)
+	return display, data, ok
+}
+
+func quotedAt(display, content string, line int, excerpt string) bool {
 	prefixed := evidence.FormatReadBodyForVerification(content)
 	rec := evidence.Record{Kind: "read", Shape: evidence.ShapeFileRegion, Path: display, Body: []string{prefixed}}
 	if total := textfile.CountLines(content); total > 0 {

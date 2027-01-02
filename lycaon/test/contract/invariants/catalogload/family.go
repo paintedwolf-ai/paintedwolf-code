@@ -30,4 +30,5 @@ var Family = invariants.Family{Name: "catalog-load", Invariants: slices.Concat(
 	sessionCatalog,
 	toolSchemaArgs,
 	rejectTemplates,
+	shownRows,
 )}

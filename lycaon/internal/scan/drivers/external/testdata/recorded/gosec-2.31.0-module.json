@@ -1,0 +1,74 @@
+{
+	"Golang errors": {
+		"": [
+			{
+				"line": 0,
+				"column": 0,
+				"error": "# example.test/fixture/sub/broken\nsub/broken/broken.go:3:14: syntax error: unexpected {, expected )"
+			}
+		],
+		"/project/sub/broken/broken.go": [
+			{
+				"line": 3,
+				"column": 14,
+				"error": "expected ')', found '{'"
+			},
+			{
+				"line": 3,
+				"column": 16,
+				"error": "missing ',' in parameter list"
+			},
+			{
+				"line": 3,
+				"column": 16,
+				"error": "expected ';', found 'EOF'"
+			},
+			{
+				"line": 3,
+				"column": 16,
+				"error": "expected ')', found 'EOF'"
+			}
+		]
+	},
+	"Issues": [
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "328",
+				"url": "https://cwe.mitre.org/data/definitions/328.html"
+			},
+			"rule_id": "G401",
+			"details": "Use of weak cryptographic primitive",
+			"file": "/project/sub/app/app.go",
+			"code": "4: \n5: func Sum(b []byte) [16]byte { return md5.Sum(b) }\n",
+			"line": "5",
+			"column": "38",
+			"nosec": false,
+			"suppressions": null
+		},
+		{
+			"severity": "MEDIUM",
+			"confidence": "HIGH",
+			"cwe": {
+				"id": "327",
+				"url": "https://cwe.mitre.org/data/definitions/327.html"
+			},
+			"rule_id": "G501",
+			"details": "Blocklisted import crypto/md5: weak cryptographic primitive",
+			"file": "/project/sub/app/app.go",
+			"code": "2: \n3: import \"crypto/md5\"\n4: \n",
+			"line": "3",
+			"column": "8",
+			"nosec": false,
+			"suppressions": null
+		}
+	],
+	"Stats": {
+		"files": 2,
+		"lines": 8,
+		"nosec": 0,
+		"found": 2
+	},
+	"GosecVersion": "2.31.0"
+}

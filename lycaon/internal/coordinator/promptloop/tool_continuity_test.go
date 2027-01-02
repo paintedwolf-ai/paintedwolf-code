@@ -78,17 +78,17 @@ func TestEveryCallOfAnAnswerSeesTheWorkersOfItsTurn(t *testing.T) {
 
 func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *testing.T) {
 	t.Parallel()
-	// Warm restore has pack_board in the ledger.
+	// Warm restore has capture_page in the ledger.
 	ledger := turnload.NewLedger()
 	ledger.Restore("s1", turnload.Standing{
-		Tools: []turnload.Load{{Tool: "pack_board", Source: turnload.SourceRequested, Need: "read the board"}},
+		Tools: []turnload.Load{{Tool: "capture_page", Source: turnload.SourceRequested, Need: "see the page"}},
 	}, nil)
 
 	executed := false
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register pack_board", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "pack_board", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.Contract{Owner: "worker"},
+	testutil.FailErr(t, "register capture_page", reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: "capture_page", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: toolcontract.Contract{Owner: "page"},
 		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			executed = true
 			return "ok", nil
@@ -99,18 +99,18 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	allowingLoop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Tools:       reg,
-			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "pack_board"}}},
+			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "capture_page"}}},
 			LoadedTools: ledger.Active,
 		},
 	})
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureBuild}
 	preReconcileTurn, err := allowingLoop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "pre-reconcile turn", err)
-	if containsMeta(preReconcileTurn.Metas, "pack_board") || preReconcileTurn.Plan.Immediate("pack_board") {
+	if containsMeta(preReconcileTurn.Metas, "capture_page") || preReconcileTurn.Plan.Immediate("capture_page") {
 		t.Fatalf("unreconciled restore conferred immediate authority: metas=%v immediate=%v", namesOf(preReconcileTurn.Metas), preReconcileTurn.Plan.ImmediateNames())
 	}
 
-	// 2. After fresh reconciliation revokes pack_board, schema and execution are refused.
+	// 2. After fresh reconciliation revokes capture_page, schema and execution are refused.
 	ledger.ReconcileCatalog("s1", "opening", turnload.Surface{
 		Immediate:  []string{"command", "request_tools"},
 		Loadable:   nil,
@@ -125,8 +125,8 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	})
 	turn, err := revokedLoop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "coordinatorToolsForTurn", err)
-	if containsMeta(turn.Metas, "pack_board") || turn.Plan.Addressable("pack_board") {
-		t.Fatalf("revoked pack_board survived into final plan: metas=%v addressable=%v", namesOf(turn.Metas), turn.Plan.AddressableNames())
+	if containsMeta(turn.Metas, "capture_page") || turn.Plan.Addressable("capture_page") {
+		t.Fatalf("revoked capture_page survived into final plan: metas=%v addressable=%v", namesOf(turn.Metas), turn.Plan.AddressableNames())
 	}
 
 	offered := make([]string, 0, len(turn.Metas))
@@ -143,7 +143,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	}
 	inv := revokedLoop.Tools.executeToolCall(
 		t.Context(), sess, sess.ID, "continue", nil,
-		api.ToolCall{ID: "call-revoked", Name: "pack_board", Args: map[string]any{}},
+		api.ToolCall{ID: "call-revoked", Name: "capture_page", Args: map[string]any{}},
 		tctx, nil, 0, "a1", api.CoordinatorRunContext{},
 	)
 	if executed {

@@ -72,6 +72,7 @@ func (m *Service) withOpenExits(ctx context.Context, refused *toolrejection.Tool
 			open = append(open, choice.ID)
 		}
 	}
+	refused = refused.Clone()
 	refused.Data["open_transitions"] = open
 	refused.Data["next_phase_open"] = workflowdef.EffectiveAdvancePolicy(manifest, phase) == api.AdvanceWhenGateMetCoordinator && met("")
 	return refused

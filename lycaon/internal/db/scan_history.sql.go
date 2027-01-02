@@ -86,6 +86,67 @@ func (q *Queries) InsertScanFindingEvent(ctx context.Context, arg InsertScanFind
 	return err
 }
 
+const listAbsentScanFindings = `-- name: ListAbsentScanFindings :many
+SELECT fingerprint, finding_json, last_scan_id, left_target_kind, left_coverage, left_execution
+FROM scan_finding_ledger
+WHERE canonical_path = ? AND scanner_id = ? AND state = 'fixed'
+ORDER BY fingerprint
+LIMIT ? OFFSET ?
+`
+
+type ListAbsentScanFindingsParams struct {
+	CanonicalPath string `json:"canonical_path"`
+	ScannerID     string `json:"scanner_id"`
+	PageLimit     int64  `json:"page_limit"`
+	PageOffset    int64  `json:"page_offset"`
+}
+
+type ListAbsentScanFindingsRow struct {
+	Fingerprint    string `json:"fingerprint"`
+	FindingJson    string `json:"finding_json"`
+	LastScanID     string `json:"last_scan_id"`
+	LeftTargetKind string `json:"left_target_kind"`
+	LeftCoverage   string `json:"left_coverage"`
+	LeftExecution  string `json:"left_execution"`
+}
+
+// The recorded states hold every finding a series no longer reports as fixed;
+// what its last absence proves is in the left_* facts.
+func (q *Queries) ListAbsentScanFindings(ctx context.Context, arg ListAbsentScanFindingsParams) ([]ListAbsentScanFindingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAbsentScanFindings,
+		arg.CanonicalPath,
+		arg.ScannerID,
+		arg.PageLimit,
+		arg.PageOffset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAbsentScanFindingsRow
+	for rows.Next() {
+		var i ListAbsentScanFindingsRow
+		if err := rows.Scan(
+			&i.Fingerprint,
+			&i.FindingJson,
+			&i.LastScanID,
+			&i.LeftTargetKind,
+			&i.LeftCoverage,
+			&i.LeftExecution,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPresentScanFindings = `-- name: ListPresentScanFindings :many
 SELECT fingerprint, finding_json FROM scan_finding_ledger
 WHERE canonical_path = ? AND scanner_id = ? AND state IN (

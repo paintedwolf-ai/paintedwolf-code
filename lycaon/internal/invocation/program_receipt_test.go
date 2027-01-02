@@ -99,8 +99,13 @@ func (f programReceiptFixture) childFor(t *testing.T, name string) toolcontract.
 
 func (f programReceiptFixture) start(t *testing.T, bound toolcontract.BoundOperation) {
 	t.Helper()
+	f.startReviewed(t, bound, map[string]any{"path": "input"})
+}
+
+func (f programReceiptFixture) startReviewed(t *testing.T, bound toolcontract.BoundOperation, reviewed map[string]any) {
+	t.Helper()
 	inputs := f.capture(t)
-	review, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), map[string]any{"path": "input"})
+	review, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), reviewed)
 	testutil.FailErr(t, "freeze actual lossless reviewed inputs", err)
 	defer release()
 	observer := invocation.ProgramAdmissionRecorder{Recorder: f.recorder, Inputs: inputs}

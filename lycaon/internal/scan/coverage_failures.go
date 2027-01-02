@@ -63,12 +63,12 @@ func laterScanForSameTarget(earlier, later api.CodeScan) bool {
 func UnrecoveredScans(scans []api.CodeScan) []api.CodeScan {
 	var out []api.CodeScan
 	for _, failed := range scans {
-		if failed.Status == api.CodeScanStatusComplete || replacementAnswers(failed, scans) {
+		if !EndedEarly(failed) || replacementAnswers(failed, scans) {
 			continue
 		}
 		recovered := false
 		for _, later := range scans {
-			if later.Status != api.CodeScanStatusComplete || !laterScanForSameTarget(failed, later) {
+			if EndedEarly(later) || !laterScanForSameTarget(failed, later) {
 				continue
 			}
 			if later.TargetKind != api.ScanTargetPaths {

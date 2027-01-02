@@ -168,7 +168,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
 		}
 	}
-	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
+	requests := s.records.StagedRequests()
+	s.result.ask(requests)
+	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, requests)
 	if err != nil {
 		return s.takeBack(ctx, err)
 	}

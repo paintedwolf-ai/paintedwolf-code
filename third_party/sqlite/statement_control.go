@@ -85,6 +85,10 @@ func (c *conn) Inspect(text string) (tail int, readonly bool, explain int, param
 	return
 }
 
+// ErrorOffset is the byte of the statement at which the last call failed, or -1
+// when SQLite knows no place for the error.
+func (c *conn) ErrorOffset() int { return int(sqlite3.Xsqlite3_error_offset(c.tls, c.db)) }
+
 func (c *conn) Lex(text string) ([]string, bool, error) {
 	if strings.IndexByte(text, 0) >= 0 {
 		return nil, false, errors.New("NUL in SQL")

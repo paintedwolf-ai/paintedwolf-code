@@ -9,7 +9,7 @@ effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
 x-paintedwolf-families: [citations_required, citation_repair]
-message: Investigate closeout cited nothing — host binds observed evidence
+message: Your answer cites nothing — host binds observed evidence
 what: The report has no citations although recorded tool observations are available.
 cause: The report cited none of the tool evidence observed this turn.
 why: 'Observed sample: {% if paintedwolf.observed_paths_sample %}{{ paintedwolf.observed_paths_sample }}{% if paintedwolf.observed_paths_omitted %} +{{ paintedwolf.observed_paths_omitted }} more path(s){% endif %}{% if paintedwolf.observed_urls_sample %}; URLs: {{ paintedwolf.observed_urls_sample }}{% endif %}{% else %}{% if paintedwolf.observed_handles_sample %}{{ paintedwolf.observed_handles_sample }}{% if paintedwolf.observed_urls_sample %}; URLs: {{ paintedwolf.observed_urls_sample }}{% endif %}{% else %}{{ paintedwolf.observed_urls_sample }}{% endif %}{% endif %}'

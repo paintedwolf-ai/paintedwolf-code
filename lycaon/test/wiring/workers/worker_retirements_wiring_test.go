@@ -125,24 +125,19 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	testutil.FailErr(t, "answer the worker", err)
 	testutil.FailErr(t, "drain round 1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	verifyFindingsAndHistoryReplacements(t, h, ctx, call)
+	verifyFindingsAndHistoryReplacements(t, h, scripts, sess.ID)
 	verifyOverlayHandlesAndWithdraw(t, h, ctx, sess, dir, call, actor, scripts)
 }
 
-func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx context.Context, call tools.ToolContext) {
+func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session string) {
 	t.Helper()
-	call.Identity.ToolCallID = uuid.NewString()
-	found, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT summary, ref FROM shared_findings"), call)
-	testutil.FailErr(t, "read shared findings", err)
-	if !strings.Contains(found, "Input parser skips empty lines|mod.go") {
-		t.Fatalf("shared_findings lacks the worker's finding: %s", found)
+	found := coordinatorReads(t, h, scripts, session, `sqlite3 "$db/records.db" "SELECT summary, ref FROM shared_findings"`)
+	if !strings.Contains(found.Stdout, "Input parser skips empty lines|mod.go") {
+		t.Fatalf("shared_findings lacks the worker's finding: %+v", found)
 	}
-
-	call.Identity.ToolCallID = uuid.NewString()
-	histRaw, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT text FROM notes"), call)
-	testutil.FailErr(t, "read the worker's notes", err)
-	if !strings.Contains(histRaw, "Scope touches validation too.") {
-		t.Fatalf("notes lack the worker message: %s", histRaw)
+	notes := coordinatorReads(t, h, scripts, session, `sqlite3 "$db/records.db" "SELECT text FROM notes"`)
+	if !strings.Contains(notes.Stdout, "Scope touches validation too.") {
+		t.Fatalf("notes lack the worker message: %+v", notes)
 	}
 }
 
@@ -265,12 +260,6 @@ func TestRetirementsHistoricalTranscriptReadback(t *testing.T) {
 	evRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, "delegate_dispatch", map[string]any{"leg_id": "leg-1"}, evidence.ToolOutput{Body: `{"job_id":"job-hist-1"}`})
 	if evRec.Kind != "" {
 		t.Fatalf("retired non-observation tool unexpectedly minted evidence kind %q", evRec.Kind)
-	}
-	for _, repl := range []string{"instruct_worker"} {
-		replRec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: dir}, repl, map[string]any{}, evidence.ToolOutput{Body: `{"status":"ok"}`})
-		if replRec.Kind == "" || replRec.Fidelity != evidence.FidelityStructured {
-			t.Fatalf("replacement tool %q failed to build structured evidence record: %+v", repl, replRec)
-		}
 	}
 	_, err = h.Store.Evidence.LoadLedger(ctx, sess.ID)
 	testutil.FailErr(t, "LoadLedger with retired tool history", err)

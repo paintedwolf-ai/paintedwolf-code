@@ -81,7 +81,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{ToolCalls: []api.ToolCall{{
 			ID:   "tc1",
-			Name: "task",
+			Name: "command",
 			Args: map[string]any{},
 		}}},
 		{Content: "Plan workflow continues."},
@@ -90,7 +90,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	deps := promptloop.StoreDeps(store)
 	deps.Model.LLM = client
 	deps.Context.Policy = listedEvaluatingPolicy{
-		metas:     []tools.ToolMeta{{Name: "task", ArgsSchema: map[string]any{"type": "object"}}},
+		metas:     []tools.ToolMeta{{Name: "command", ArgsSchema: map[string]any{"type": "object"}}},
 		evaluator: policy,
 	}
 	deps.Context.CoordinatorFrame = staticCoordinatorContext{run: api.CoordinatorRunContext{

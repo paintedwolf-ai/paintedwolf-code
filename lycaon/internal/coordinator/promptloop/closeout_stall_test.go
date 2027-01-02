@@ -278,7 +278,6 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 	}{
 		{"read-only tool", []string{"read"}, nil, false, true},
 		{"skills_read", []string{"skills_read"}, nil, false, true},
-		{"bookkeeping", []string{"update_progress"}, nil, false, true},
 		{"read-only command", []string{"command"}, map[string]string{"command": read}, false, true},
 		{"command with effects", []string{"command"}, map[string]string{"command": wrote}, false, false},
 		{"command with uncertain effects", []string{"command"}, map[string]string{"command": maybe}, false, false},

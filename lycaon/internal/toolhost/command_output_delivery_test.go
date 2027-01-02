@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -419,6 +420,46 @@ func TestSourceMappingsConfirmHeadAndTailAndMapScratchReadsBackToSource(t *testi
 	if midRec.Path != "tracked.txt" || midRec.SourceDelivery.StartLine != midStart || midRec.SourceDelivery.EndLine != midEnd {
 		t.Fatalf("expected middle read of @output to map back to tracked.txt lines %d..%d, got path=%q delivery=%+v",
 			midStart, midEnd, midRec.Path, midRec.SourceDelivery)
+	}
+}
+
+// A line that does not fit shows its start and its end, the command in the
+// notice reads on inside it, and only the lines shown whole count as read.
+func TestLongLineShowsItsEndsAndIsReadOnWithTheGivenCommand(t *testing.T) {
+	f := newOutputDeliveryFixture(t)
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.ModelContextWindow = 16000 // 12 KiB budget
+	}
+	body := "first line\n[" + strings.Repeat(`{"name":"item","size":12},`, 2000) + `"the end"]` + "\n"
+	testutil.FailErr(t, "write list.json", os.WriteFile(filepath.Join(f.Dir, "list.json"), []byte(body), 0o644))
+	raw, err := f.Call(t, t.Context(), "cat list.json")
+	testutil.FailErr(t, "cat list.json", err)
+	out := decodeProgramOutcome(t, raw)
+	if len(out.Outputs) != 1 {
+		t.Fatalf("outcome %+v", out)
+	}
+	window := out.Outputs[0]
+	if window.HeadEndByte < 1000 || window.TailStartByte > int64(len(body)-1000) || window.HeadEndLine != 1 || window.OmittedLines != 1 ||
+		!strings.HasPrefix(out.Stdout, body[:window.HeadEndByte]) || !strings.HasSuffix(out.Stdout, body[window.TailStartByte:]) {
+		t.Fatalf("window %+v does not describe %q", window, out.Stdout)
+	}
+	delivered := f.Delivered()
+	if len(delivered) != 1 || delivered[0].SourceDelivery.StartLine != 1 || delivered[0].SourceDelivery.EndLine != 1 {
+		t.Fatalf("lines counted as read: %+v", delivered)
+	}
+
+	given := regexp.MustCompile(`\((tail -c \+\d+ "\$output/[^"]+" \| head -c (\d+))\)`).FindStringSubmatch(out.Stdout)
+	if given == nil {
+		t.Fatalf("no command reads on inside the line: %q", out.Stdout)
+	}
+	size, err := strconv.Atoi(given[2])
+	testutil.FailErr(t, "parse read size", err)
+	raw, err = f.Call(t, t.Context(), given[1])
+	testutil.FailErr(t, "run the given command", err)
+	next := decodeProgramOutcome(t, raw)
+	want := body[window.HeadEndByte:][:size]
+	if len(next.Outputs) != 1 || next.Outputs[0].TotalBytes != int64(size) || !strings.HasPrefix(next.Stdout, want[:1000]) {
+		t.Fatalf("%s gave %q", given[1], next.Stdout)
 	}
 }
 

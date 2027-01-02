@@ -347,7 +347,7 @@ func observationRequest(s *indexStore, dir string) backgroundwork.Request {
 		Lane: s.root.Path, Volume: s.volumes.of(s.stores, s.root.Path, dir), Priority: backgroundwork.PriorityProactive, Interests: group, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}}
 }
 
-// A failed listing preserves known children and settles readers with a visible error.
+// A failed listing preserves known children and settles readers.
 func (s *indexStore) recordObservationFailure(ctx context.Context, failed DirectoryObservation, cause error) error {
 	if failed.Path == "" {
 		return nil
@@ -388,17 +388,22 @@ func (s *indexStore) recordObservationFailure(ctx context.Context, failed Direct
 	return s.publishStructure(ctx, builder, pin.Generation)
 }
 
+// DirectoryUnavailable marks a folder that could not be listed and has no known children.
+const DirectoryUnavailable = "unavailable"
+
+// DirectoryAncillary names the row that stands for a directory without known
+// children. Children of an earlier listing stay when a later one fails.
 func DirectoryAncillary(state DirectoryState, children int64) string {
-	if state.Failure != "" {
-		return "error"
-	}
-	if !state.Complete && children == 0 {
+	switch {
+	case children > 0:
+		return ""
+	case state.Failure != "":
+		return DirectoryUnavailable
+	case !state.Complete:
 		return "loading"
-	}
-	if children == 0 {
+	default:
 		return "empty"
 	}
-	return ""
 }
 func directoryBodyRows(state DirectoryState, children int64) int64 {
 	if DirectoryAncillary(state, children) != "" {

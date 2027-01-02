@@ -9,26 +9,30 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// The application's own reads get the card of the reader they replace. A
-// complete empty read states its zero; a refused one states nothing.
-func TestApplicationRecordReadsKeepTheirReadersCard(t *testing.T) {
+// A step on the records is named by what it asked for. A complete empty read
+// states its zero; a refused one states nothing.
+func TestApplicationRecordStepsAreNamedByWhatTheyAsked(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
-	recall, command := toolpresentation.Label("recall"), "Run SQL"
+	general := recordrelations.UseLabel(recordrelations.RecordsDatabase).Label
+	read := func(relation recordrelations.Name) string {
+		return recordrelations.ReadLabel(recordrelations.RecordsDatabase, []string{string(relation)}).Label
+	}
+	insert := recordrelations.ChangeLabel(recordrelations.RecordsDatabase, []wire.CommandDatabaseWrite{{Operation: "plan.insert", Rows: 1}}).Label
 	cases := []struct {
 		name, sql, label string
 		state            wire.CommandActivityState
 		found            int
 	}{
-		{"recalled results", "SELECT handle_id, kind FROM observations WHERE kind = 'absent'", recall, wire.CommandActivityStateCompleted, 0},
-		{"messages", "SELECT message_id, body FROM messages", recall, wire.CommandActivityStateCompleted, -1},
-		{"aggregate", "SELECT count(*) FROM observations", command, wire.CommandActivityStateCompleted, -1},
-		{"no records", "SELECT 1", command, wire.CommandActivityStateCompleted, -1},
-		{"refused", "DELETE FROM observations", command, "", -1},
+		{"recalled results", "SELECT handle_id, kind FROM observations WHERE kind = 'absent'", read(recordrelations.Observations), wire.CommandActivityStateCompleted, 0},
+		{"messages", "SELECT message_id, body FROM messages", read(recordrelations.Messages), wire.CommandActivityStateCompleted, -1},
+		{"aggregate", "SELECT count(*) FROM observations", read(recordrelations.Observations), wire.CommandActivityStateCompleted, -1},
+		{"no records", "SELECT 1", general, wire.CommandActivityStateCompleted, -1},
+		{"refused", "DELETE FROM observations", general, "", -1},
+		{"change", "INSERT INTO plan (label) VALUES ('Check the build')", insert, wire.CommandActivityStateCompleted, -1},
 	}
 	steps := make([]wiring.CitableStep, 0, len(cases))
 	for _, tc := range cases {

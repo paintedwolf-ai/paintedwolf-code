@@ -100,7 +100,7 @@ func reportingWorker(t *testing.T, name string) (*Runtime, tools.ToolContext) {
 	testutil.FailErr(t, "enqueue worker", err)
 	testutil.FailErr(t, "bind child session", runtime.Queue.SetChildSessionID(t.Context(), id, child.ID))
 	runtime.SetDependencies(Dependencies{
-		Storage:  persistence.Runtime{Sessions: store},
+		Storage:  persistence.Runtime{Sessions: store, Database: database},
 		Sessions: &sessions.Runtime{Manager: host},
 	})
 	return runtime, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}

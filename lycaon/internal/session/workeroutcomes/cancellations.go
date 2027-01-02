@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -131,15 +130,19 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 	}
 	report.Normalize()
 	summary := strings.TrimSpace(in.Result.Summary)
+	notice := ""
+	var rejected *workercompletion.RejectedReferences
 	if feedback := in.Result.PolicyFeedback; feedback != nil {
 		if feedback.Code != in.Result.HintCode {
 			return fmt.Errorf("canceled worker feedback code does not match hint_code")
 		}
-		rendered, err := guidance.RenderPolicyCopy(ctx, feedback.Code, feedback.Effect, feedback.Copy, feedback.Details)
+		// A stopped round has no next step.
+		check := reportCheckFor(ctx, nil, feedback.Code, feedback)
+		rendered, err := check.notice(ctx, strings.TrimSpace(report.Brief) != "")
 		if err != nil {
-			return fmt.Errorf("render canceled worker feedback: %w", err)
+			return err
 		}
-		summary = strings.TrimSpace(summary + "\n\n" + rendered)
+		notice, rejected = rendered, check.rejected
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		Worker:         m.names.Name(ctx, in.JobID),
@@ -147,7 +150,9 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		ChildSessionID: in.ChildSessionID,
 		AgentType:      in.AgentType,
 		State:          string(api.WorkerSummaryStatusCanceled),
+		PolicyNotice:   notice,
 		Summary:        summary,
+		Rejected:       rejected,
 		HintCode:       in.Result.HintCode,
 		NextRound:      in.Result.NextRound,
 		NextRefused:    string(in.Result.NextRefused),
