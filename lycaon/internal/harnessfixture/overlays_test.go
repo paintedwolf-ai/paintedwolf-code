@@ -45,7 +45,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		{Label: "Filter", Files: map[string]string{"catalog.py": "value = 'filter'\n"}},
 		{Label: "Page", ResultStatus: "partial", Files: map[string]string{"catalog.py": "value = 'page'\n"}},
 	}, IntegrationFiles: map[string]string{"preferences.json": "violet"}}
-	records := workerrecords.NewStore(database)
+	records := workerrecords.New(database)
 	evidence, err := Prepare(t.Context(), queue, queue.TaskReads, queue.Branches, records, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare overlays", err)
 	if queue.pendingOutcomes != 0 {
