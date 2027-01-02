@@ -28,7 +28,7 @@ var projectHoldRules = []invariants.Invariant{{
 		invariants.Decl("internal/fseffect", "Replace"),
 		invariants.Decl("internal/gitexec", "Change"),
 	},
-	Exemptions: []invariants.Exemption{
+	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "operationDeleteSession", Reason: "session deletion coordinates project lifecycle inside the session deletion owner"},
 		{Call: "check", Finding: "violation", Key: "operationSendPrompt", Reason: "admitted turns hold the project in the turn runner rather than during HTTP submission"},
 		{Call: "check", Finding: "violation", Key: "operationCancelProjectPromotion", Reason: "canceling a promotion takes the exclusive project mutation gate inside the promotion engine"},
