@@ -53,12 +53,13 @@ func startSurveyRepairRun(t *testing.T, s *commandProgramSession) *wire.Workflow
 	t.Helper()
 	runs := s.h.Workflows.Manager
 	m := surveyVerdictRepairManifest()
+	manifestKey := func(w workflowdef.Manifest) string { return w.ID + "@" + w.Version }
 	if runs.Resolver.Overlay == nil {
-		runs.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{m.Key(): m})
+		runs.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{manifestKey(m): m})
 	} else {
-		all := map[string]workflowdef.Manifest{m.Key(): m}
+		all := map[string]workflowdef.Manifest{manifestKey(m): m}
 		for _, existing := range runs.Resolver.Overlay.List() {
-			all[existing.Key()] = existing
+			all[manifestKey(existing)] = existing
 		}
 		runs.Resolver.Overlay = workflowdef.NewRegistry(all)
 	}
