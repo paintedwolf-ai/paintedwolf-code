@@ -12360,7 +12360,7 @@ type ToolResult struct {
 	Skill *SkillActivation `json:"skill,omitempty"`
 	// Set when the tool returned while its process was still running; absent means the call finished. Presence is what keeps a chicklet live.
 	Process *ToolProcessHandle `json:"process,omitempty"`
-	// Set when submit_verdict recorded a review_loop verdict. The card renders these stated facts, never the result prose.
+	// The review verdict that a call of an older chat recorded. Newer calls write verdicts as rows. The card renders these stated facts, never the result prose.
 	Verdict *VerdictOutcome `json:"verdict,omitempty"`
 	// Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address.
 	Listener *LoopbackListenerFact `json:"listener,omitempty"`

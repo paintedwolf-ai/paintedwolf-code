@@ -9245,7 +9245,7 @@ export interface components {
             skill?: components["schemas"]["SkillActivation"];
             /** @description Set when the tool returned while its process was still running; absent means the call finished. Presence is what keeps a chicklet live. */
             process?: components["schemas"]["ToolProcessHandle"];
-            /** @description Set when submit_verdict recorded a review_loop verdict. The card renders these stated facts, never the result prose. */
+            /** @description The review verdict that a call of an older chat recorded. Newer calls write verdicts as rows. The card renders these stated facts, never the result prose. */
             verdict?: components["schemas"]["VerdictOutcome"];
             /** @description Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address. */
             listener?: components["schemas"]["LoopbackListenerFact"];

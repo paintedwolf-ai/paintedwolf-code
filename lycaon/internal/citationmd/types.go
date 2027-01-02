@@ -151,8 +151,10 @@ type Occurrence struct {
 	Node     Span
 	Token    string
 	Citation *Citation
-	// Words is a remark written after the handle inside its bracket. It is the
-	// author's text, outside Span, and presents whatever becomes of the citation.
+	// Before and Words are remarks written on either side of the reference inside its
+	// bracket. They are the author's text, outside Span, and present whatever becomes
+	// of the citation.
+	Before   string
 	Words    string
 	Link     *Link
 	Artifact string

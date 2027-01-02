@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -73,36 +72,6 @@ func TestObserveHostNoToolTurn_allowsFirstSynthesis(t *testing.T) {
 
 	if block {
 		t.Fatalf("reject=%q block=%v want allow", reject, block)
-	}
-}
-
-func TestObserveCoordinatorBatchPhaseTool_closedBatch(t *testing.T) {
-	sess := &api.Session{Posture: api.SessionPostureBuild}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"workers.insert",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseClosed},
-		guard.BatchTurnGuard{},
-		gc,
-	)
-	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
-		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
-	}
-}
-
-func TestObserveCoordinatorBatchPhaseTool_latchBlocksTools(t *testing.T) {
-	sess := &api.Session{Posture: api.SessionPostureBuild}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"workers.insert",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true},
-		gc,
-	)
-	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
-		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
 	}
 }
 

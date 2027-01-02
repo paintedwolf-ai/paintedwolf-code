@@ -1864,6 +1864,7 @@
       "values": [
         "branch_exists",
         "branch_missing",
+        "branch_required",
         "revision_required",
         "single_upstream_required",
         "paths_required",

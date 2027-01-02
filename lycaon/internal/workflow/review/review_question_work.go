@@ -26,16 +26,11 @@ func checkQuestionClosure(def workflowdef.ReviewLoopDef, claims []workflowvalida
 		}
 		completed, active := questionAttempts(tasks, phase, q.ID)
 		_, reviewing := questionAttempts(tasks, phase, questionReviewWorkID(q.ID))
-		if active || reviewing {
-			rejected := toolrejection.AsToolReject(rejectReviewQuestion("work_active", q.ID))
-			var jobs []string
-			for _, task := range tasks {
-				if task.WorkflowPhase == phase && (task.WorkflowWorkID == q.ID || task.WorkflowWorkID == questionReviewWorkID(q.ID)) && !task.Status.IsTerminal() {
-					jobs = append(jobs, task.ID)
-				}
-			}
-			rejected.Data["job_ids"] = jobs
-			return rejected
+		if active {
+			return rejectReviewQuestion("investigation_active", q.ID)
+		}
+		if reviewing {
+			return rejectReviewQuestion("review_active", q.ID)
 		}
 		open := def.ClassOf(claims[index].Status) == workflowdef.ClaimOpen
 		var disposition string

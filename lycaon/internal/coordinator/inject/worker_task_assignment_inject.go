@@ -40,7 +40,6 @@ type WorkerTaskAssignmentInput struct {
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
 	Scope              api.TaskScope
@@ -60,7 +59,6 @@ type WorkerTaskAssignmentData struct {
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
-	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
 	ScopeMode          string
@@ -97,12 +95,10 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		}
 		verdicts[i].Fields = fields
 	}
-	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || gitrepo.MayHold(in.ProjectDir))
 	data := WorkerTaskAssignmentData{
 		WorkerName:        strings.TrimSpace(in.WorkerName),
 		RoundInstructions: strings.TrimSpace(in.RoundInstructions),
 		ViewKind:          strings.TrimSpace(in.ViewKind),
-		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
 		ScopeMode:         string(norm.Mode),
@@ -199,7 +195,6 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"worker_name":         data.WorkerName,
 		"round_instructions":  data.RoundInstructions,
 		"view_kind":           data.ViewKind,
-		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
 		"scope_mode":          data.ScopeMode,

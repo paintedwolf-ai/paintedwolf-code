@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/desktoptrash"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -31,7 +31,7 @@ func TestNativeTrashInterruptionDoesNotInventRecoveryReceipt(t *testing.T) {
 	if !interrupted {
 		t.Fatal("interruption fixture did not reach native publication")
 	}
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover interrupted operation", restarted.Recover(t.Context()))
 	row, found, err := restarted.Journal.load(t.Context(), id)
 	testutil.FailErr(t, "read interrupted operation", err)

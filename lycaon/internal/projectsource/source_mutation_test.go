@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -31,6 +32,15 @@ func sourceMutationFixture(t *testing.T) (*SourceMutationService, *Project, stri
 	installTestTrash(t, service)
 	p := &Project{ID: testdbseed.DefaultProjectID, Roots: []Root{{ID: rootID, ProjectID: testdbseed.DefaultProjectID, Path: rootPath, IsPrimary: true}}}
 	return service, p, rootPath, db.New(sqlDB)
+}
+
+// restartSourceMutations ends service before its successor opens the same
+// store. Each has its own locks, so a cleanup pass of the old one could
+// release copies that the new one is still recording.
+func restartSourceMutations(t *testing.T, service *SourceMutationService) *SourceMutationService {
+	t.Helper()
+	testutil.FailErr(t, "stop the previous service", service.Close())
+	return NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
 }
 
 func TestSourceMutationWriteExactReplayAndConflict(t *testing.T) {
@@ -85,7 +95,7 @@ func TestSourceMutationRecoveryFinishesAppliedWrite(t *testing.T) {
 		Plan: plan, Status: SourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
 	testutil.FailErr(t, "insert mutation", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "apply file before crash", applyProjectSourceWrite(t.Context(), writePlan))
-	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+	restarted := restartSourceMutations(t, service)
 	testutil.FailErr(t, "recover mutations", restarted.Recover(t.Context()))
 	loaded, found, err := restarted.Journal.load(t.Context(), opID)
 	testutil.FailErr(t, "load recovered mutation", err)

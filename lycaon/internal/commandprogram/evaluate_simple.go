@@ -450,6 +450,7 @@ func effectMode(spec toolcontract.CommandSpecification, native bool) string {
 // return the owner's own error so its rejection code reaches feedback.
 func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, err error) error {
 	result := call.Producer
+	f.work.note(result.Bookkeeping)
 	var streamLimit *StreamLimitError
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}

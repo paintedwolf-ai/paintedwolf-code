@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -53,7 +54,8 @@ type MemoryDoomLoopGuard struct {
 	states scopedstore.LRU[map[string]*doomLoopState]
 	// fruitless groups empty searches by question across scope changes.
 	fruitless scopedstore.LRU[map[string]int]
-	// codeRuns counts rejected responses by tool and code across argument changes.
+	// codeRuns counts rejected responses by tool and code across argument changes,
+	// since the tool last succeeded.
 	codeRuns scopedstore.LRU[map[string]rejectedResponses]
 	// effects distinguishes repetition from calls made after another mutation.
 	effects scopedstore.LRU[sessionEffects]
@@ -234,6 +236,9 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 		sess[key] = st
 	}
 	g.states.Store(sessionID, sess)
+	if failure == nil {
+		g.endCodeRunsLocked(sessionID, responseID, tool)
+	}
 	g.recordCodeRejectLocked(sessionID, responseID, tool, rejectCode)
 	if g.supersededLocked(sessionID, key, st) {
 		*st = doomLoopState{}
@@ -283,7 +288,8 @@ func doomLoopCodeKey(tool, code string) string {
 	return strings.ToLower(strings.TrimSpace(tool)) + "\x00" + strings.TrimSpace(code)
 }
 
-// CodeRejectResponses counts rejected responses up to the escalation threshold.
+// CodeRejectResponses counts rejected responses with no success in between, up to the
+// escalation threshold.
 func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) int {
 	if g == nil || strings.TrimSpace(code) == "" {
 		return 0
@@ -295,6 +301,22 @@ func (g *MemoryDoomLoopGuard) CodeRejectResponses(sessionID, tool, code string) 
 }
 
 type rejectedResponses map[string]struct{}
+
+// endCodeRunsLocked ends the tool's runs at a success: the rejections before it were
+// worked out. Those of the same response stay, since its calls cannot react to each
+// other. Caller holds mu.
+func (g *MemoryDoomLoopGuard) endCodeRunsLocked(sessionID, responseID, tool string) {
+	totals, _ := g.codeRuns.Load(sessionID)
+	for run, responses := range totals {
+		if !strings.HasPrefix(run, doomLoopCodeKey(tool, "")) {
+			continue
+		}
+		maps.DeleteFunc(responses, func(response string, _ struct{}) bool { return response != responseID })
+		if len(responses) == 0 {
+			delete(totals, run)
+		}
+	}
+}
 
 // Each response contributes once per tool and code. Caller holds mu.
 func (g *MemoryDoomLoopGuard) recordCodeRejectLocked(sessionID, responseID, tool, code string) {

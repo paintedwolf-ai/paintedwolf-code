@@ -15,20 +15,21 @@ var (
 	handleWithCoordinate = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)(?::(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?)?$`)
 	// handleWithPath is a handle joined to the path it observed, as in `read#3/a.go:42`.
 	handleWithPath = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)/`)
-	// wordAfterHandle is a plain word beside a handle, as in `[task#4 round 4]`.
-	wordAfterHandle = regexp.MustCompile(`^[\pL\pN]+(?:[-'][\pL\pN]+)*$`)
+	// plainWord is a word beside a reference, as in `[task#4 round 4]`.
+	plainWord = regexp.MustCompile(`^[\pL\pN]+(?:[-'’][\pL\pN]+)*$`)
 	// linesAfterHandle spells a coordinate in words, so that it is checked as one.
 	linesAfterHandle = regexp.MustCompile(`^(?i:lines?)[ \t]+([0-9]+)(?:-([0-9]+))?$`)
 	// linesAmongWords is a coordinate that words do not spell alone.
 	linesAmongWords = regexp.MustCompile(`(?i)\blines?\b.*\pN`)
 	linesOnly       = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
 	coordinateTail  = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
+	folderVariable  = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*/`)
 	artifactID      = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	repairTarget    = regexp.MustCompile(`^c[1-9][0-9]*$`)
 )
 
-// maxWordsAfterHandle bounds the remark a handle's bracket may hold; more is prose.
-const maxWordsAfterHandle = 3
+// maxRemarkWords bounds the remark on one side of a reference; more is malformed.
+const maxRemarkWords = 3
 
 // parsedMember is one typed member of a node, with its span inside the node.
 type parsedMember struct {
@@ -36,13 +37,14 @@ type parsedMember struct {
 	start    int
 	end      int
 	citation *Citation
+	before   string
 	words    string
 	artifact string
 	repair   *Repair
 }
 
 func (m parsedMember) occurrence() Occurrence {
-	return Occurrence{Kind: m.kind, Citation: m.citation, Words: m.words, Artifact: m.artifact, Repair: m.repair}
+	return Occurrence{Kind: m.kind, Citation: m.citation, Before: m.before, Words: m.words, Artifact: m.artifact, Repair: m.repair}
 }
 
 // parsedNode is a closed node's meaning. prose means the bracket turned out to
@@ -75,11 +77,28 @@ func parseCitationGroup(body string, attempt, indexed bool, opts Options) parsed
 	node := parsedNode{kind: KindCitation}
 	r := memberReader{body: body, gate: &memberGate{opts: opts, indexed: indexed}}
 	var previous *Citation
+	var aside string
 	for {
 		start := r.skipSpace()
 		r.words = Span{}
 		citation, code := r.furtherLines(previous)
+		var before string
 		if citation == nil && code == "" {
+			var alone bool
+			if before, alone = r.wordsBefore(); alone && attempt {
+				// A member of words alone is a remark on the reference beside it.
+				if last := len(node.members) - 1; last >= 0 {
+					node.members[last].words = joinWords(node.members[last].words, before)
+				} else {
+					aside = joinWords(aside, before)
+				}
+				if previous = nil; r.done() {
+					break
+				}
+				r.at++
+				continue
+			}
+			start = r.at
 			citation, code = r.member()
 		}
 		previous = citation
@@ -94,7 +113,8 @@ func parseCitationGroup(body string, attempt, indexed bool, opts Options) parsed
 		case code != "":
 			return parsedNode{prose: true, kind: KindCitation}
 		case citation != nil:
-			node.members = append(node.members, parsedMember{kind: KindCitation, start: start + 1, end: end + 1, citation: citation, words: words})
+			node.members = append(node.members, parsedMember{kind: KindCitation, start: start + 1, end: end + 1, citation: citation, before: joinWords(aside, before), words: words})
+			aside = ""
 		default:
 			node.defects = append(node.defects, Span{start + 1, end + 1})
 		}
@@ -128,7 +148,7 @@ type memberReader struct {
 	body string
 	at   int
 	gate *memberGate
-	// words is the remark after the current member's handle.
+	// words is the remark after the current member's reference.
 	words Span
 }
 
@@ -199,6 +219,38 @@ func (r *memberReader) quoted() (string, bool) {
 
 func (r *memberReader) atQuote() bool { return !r.done() && r.body[r.at] == '"' }
 
+func joinWords(first, second string) string {
+	return strings.TrimSpace(first + " " + second)
+}
+
+// wordsBefore reads the plain words in front of a member's reference, as in
+// `[reader's finding a.go:3]`. alone means the member holds several words and no
+// reference; a single one may be a path nobody observed. Otherwise the cursor rests
+// where the reference begins.
+func (r *memberReader) wordsBefore() (words string, alone bool) {
+	start := r.at
+	for count := 0; ; count++ {
+		at := r.skipSpace()
+		if r.done() || r.body[r.at] == ',' {
+			if count > 1 {
+				return strings.TrimSpace(r.body[start:at]), true
+			}
+			break
+		}
+		word := r.lexeme()
+		if count > 0 && isReference(word, r.gate.indexed, r.gate.opts) {
+			r.at = at
+			return strings.TrimSpace(r.body[start:at]), false
+		}
+		word = strings.TrimSuffix(word, ":")
+		if count == maxRemarkWords || !plainWord.MatchString(word) || strings.ContainsFunc(word, unicode.IsNumber) || r.gate.opts.known(word) {
+			break
+		}
+	}
+	r.at = start
+	return "", false
+}
+
 // member parses `handle[:lines] [path[:lines]] ["excerpt"]`, `handle/path[:lines]` or
 // `path[:lines] ["excerpt"]`. A well-formed member that is no attempt yields nil
 // with no code.
@@ -236,6 +288,11 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 	attempt, code := r.pathRef(c, r.gate)
 	if code != "" {
 		return nil, code
+	}
+	if attempt {
+		if taken, code := r.remark(c); taken || code != "" {
+			return c, code
+		}
 	}
 	citation, code := r.excerpt(c)
 	if !attempt {
@@ -288,36 +345,41 @@ func (r *memberReader) afterHandle(c *Citation) (*Citation, IssueCode) {
 	return r.excerpt(c)
 }
 
-// remark reads the rest of a member as plain words about its handle. Words that name
-// lines are a coordinate instead. Beside a record that may hold a file, one word stays
-// a path and a number is no remark: it may name a line nobody checked.
+// restOfMember is the source from the cursor to the member's end.
+func (r *memberReader) restOfMember() string {
+	rest, _, _ := strings.Cut(r.body[r.at:], ",")
+	return rest
+}
+
+// remark reads the rest of a member as plain words about its reference. Words that name
+// lines are a coordinate instead. Beside a path, or a record that may hold a file, a
+// number is no remark: it may name a line nobody checked. One word after such a record
+// stays a path.
 func (r *memberReader) remark(c *Citation) (bool, IssueCode) {
 	if r.gate == nil {
 		return false, ""
 	}
 	r.skipSpace()
-	end := len(r.body)
-	if comma := strings.IndexByte(r.body[r.at:], ','); comma >= 0 {
-		end = r.at + comma
-	}
-	text := strings.TrimRight(r.body[r.at:end], " \t\r")
+	rest := r.restOfMember()
+	end := r.at + len(rest)
+	text := strings.TrimRight(rest, " \t\r")
 	if match := linesAfterHandle.FindStringSubmatch(text); match != nil && c.Line == 0 {
 		r.at = end
 		return true, setLines(c, match[1], match[2])
 	}
 	words := strings.Fields(text)
-	if len(words) == 0 || len(words) > maxWordsAfterHandle || linesAmongWords.MatchString(text) {
+	if len(words) == 0 || len(words) > maxRemarkWords || linesAmongWords.MatchString(text) {
 		return false, ""
 	}
 	if first, _ := utf8.DecodeRuneInString(words[0]); !unicode.IsLetter(first) || r.gate.opts.known(words[0]) {
 		return false, ""
 	}
 	for _, word := range words {
-		if !wordAfterHandle.MatchString(word) {
+		if !plainWord.MatchString(word) {
 			return false, ""
 		}
 	}
-	if (len(words) == 1 || strings.ContainsFunc(text, unicode.IsNumber)) && !r.gate.opts.namesNoFile(terminalKind(c.Handle)) {
+	if (len(words) == 1 && c.Path == "" || strings.ContainsFunc(text, unicode.IsNumber)) && !r.gate.opts.namesNoFile(terminalKind(c.Handle)) {
 		return false, ""
 	}
 	r.words = Span{r.at, r.at + len(text)}
@@ -352,7 +414,11 @@ func (r *memberReader) pathRef(c *Citation, gate *memberGate) (attempt bool, cod
 		if !ok || !validBarePath(path) {
 			return false, IssueMalformedCitation
 		}
-		attempt = gate == nil || isCitationAttempt(path, start, gate.indexed, gate.opts)
+		coordinate := start
+		if gate != nil && linesAfterHandle.MatchString(strings.TrimSpace(r.restOfMember())) {
+			coordinate = "in words"
+		}
+		attempt = gate == nil || isCitationAttempt(path, coordinate, gate.indexed, gate.opts)
 	}
 	if !attempt {
 		return false, ""
@@ -414,8 +480,9 @@ func splitCoordinate(lexeme string) (path, start, end string, ok bool) {
 }
 
 // validBarePath checks the workspace-path grammar by rune. It carries no
-// extension or vocabulary rule.
+// extension or vocabulary rule. A path may start from a folder variable.
 func validBarePath(path string) bool {
+	path = folderVariable.ReplaceAllString(path, "")
 	for _, r := range path {
 		switch {
 		case r == unicode.ReplacementChar:

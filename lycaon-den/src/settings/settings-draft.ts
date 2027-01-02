@@ -166,12 +166,12 @@ export function createSettingsDraft<T>(options: Options<T>) {
     draft.scheduler.cancel();
     const sent = { json: JSON.stringify(draft.value), version: draft.version };
     const storedAtStart = draft.latest;
-    const attempt = async () => write({
+    const attempt = async () => untrack(() => write({
       scope: draft.scope,
       value: parse(sent.json),
       baseline: parse(draft.base.json),
       revision: draft.base.revision,
-    });
+    }));
     const finish = (outcome?: SettingsSaveOutcome<T>) => {
       draft.running = undefined;
       if (outcome) settle(draft, sent, outcome);

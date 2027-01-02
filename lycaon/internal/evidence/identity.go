@@ -18,7 +18,8 @@ type PathIdentity struct {
 // ResolvePathIdentity maps a model-visible token to its durable identity
 // using the session-folder rule: @label/ tokens resolve to the named root,
 // absolute paths to the most specific containing root, and bare tokens to
-// the session's active root. Tokens that resolve under no attached root —
+// the session's active root. Every spelling of a file in the session's own folders
+// has its @scratch or @output address. Tokens that resolve under no attached root —
 // including approved external roots — retain a normalized token and empty RootID.
 func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 	token = NormalizeLedgerPath(token)
@@ -27,6 +28,9 @@ func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 	}
 	if address, ok := roots.Areas.DisplayAbs(token, "@"); ok {
 		return PathIdentity{ScopeRel: address}
+	}
+	if area, rel, ok := projectroot.SessionAddress(token); ok {
+		return PathIdentity{ScopeRel: sessionFileAddress(area, rel)}
 	}
 	if len(roots.Roots) > 0 {
 		if abs, root, err := projectroot.ResolveAbs(roots.Roots, roots.ActiveRootID, token); err == nil && !root.External {

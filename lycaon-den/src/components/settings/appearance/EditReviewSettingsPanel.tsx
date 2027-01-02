@@ -162,26 +162,26 @@ export function EditReviewSettingsPanel(props: Props) {
 
   const skips = () => storedReview()?.skips ?? [];
 
-  const removalScope = createMemo(() => ({
-    projectId: activeScope()?.projectId,
-    client: props.client,
-    store: props.settingsStore,
-  }));
-
   const removeSkip = async (id: string) => {
-    const scope = removalScope();
-    if (!scope.projectId) return;
-    const current = () => writer.isMounted() && removalScope() === scope && storedReview() !== undefined;
-    try {
-      await scope.client.deleteReviewSkip(id, scope.projectId);
-      if (!current()) return;
-      const review = scope.store.state.review;
-      if (review?.skips.some((skip) => skip.id === id)) {
-        scope.store.actions.setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) }, scope.projectId);
-      }
-    } catch (err) {
-      if (current()) scope.store.actions.setError(err instanceof Error ? err.message : String(err));
-    }
+    const scope = activeScope();
+    if (!scope?.projectId) return;
+    const projectId = scope.projectId;
+    const current = () => writer.isMounted() && activeScope()?.projectId === projectId && storedReview() !== undefined;
+    await writer.run({
+      setting: settingNameForScope("Review settings", scope, props.projects.state.projects),
+      isVisible: current,
+      write: ({ client }) => client.deleteReviewSkip(id, projectId),
+      onSuccess: () => {
+        if (!current()) return;
+        const review = props.settingsStore.state.review;
+        if (review?.skips.some((skip) => skip.id === id)) {
+          props.settingsStore.capture().setReview(
+            { ...review, skips: review.skips.filter((skip) => skip.id !== id) },
+            projectId,
+          );
+        }
+      },
+    });
   };
 
   return (
