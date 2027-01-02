@@ -107,7 +107,7 @@ func initializePrivateRepo(
 		}
 		project = nil
 	} else {
-		err := requireWholeHistory(project)
+		err := requireWholeHistory(ctx, mgr.store.ObjectsDir(), project, start)
 		if err == nil {
 			err = os.MkdirAll(filepath.Join(stageGitDir, projectObjectsName), 0o755)
 		}

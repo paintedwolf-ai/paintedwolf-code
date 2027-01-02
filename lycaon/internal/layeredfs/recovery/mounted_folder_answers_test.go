@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -164,4 +165,40 @@ func TestMountedFolderAnswersAmongOtherWork(t *testing.T) {
 		testutil.FailErr(t, "release its repositories", mgr.ReleaseView(other.ViewID))
 	}
 	work.Wait()
+}
+
+// A mounted partial clone with all reachable objects present accepts Git commands over the mount.
+func TestMountedPartialCloneWithAllObjectsPresent(t *testing.T) {
+	testutil.SkipIfShort(t, "requires a kernel mount")
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	testutil.FailErr(t, "source", os.Mkdir(source, 0o700))
+	writeFile(t, filepath.Join(source, "tracked"), "original\n")
+	gittest.InitCommit(t, source, "base")
+	gittest.Run(t, source, "config", "uploadpack.allowFilter", "true")
+
+	clone := filepath.Join(base, "clone")
+	gittest.Run(t, source, "-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", "file://"+source, clone)
+	matches, err := filepath.Glob(filepath.Join(clone, ".git", "objects", "pack", "*.promisor"))
+	testutil.FailErr(t, "glob promisor", err)
+	if len(matches) == 0 {
+		t.Fatalf("expected *.promisor in %s", clone)
+	}
+
+	mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(base, "git")})
+	testutil.FailErr(t, "manager", err)
+	host := newMountedWorkflowHost()
+	views := watchMountedViews(t, host.adapter)
+	request := host.prepareRequest(base, clone, "partial", mgr)
+	request.WorkerID = "worker-partial"
+	view, err := host.adapter.Prepare(t.Context(), request)
+	testutil.FailErr(t, "prepare mount", err)
+	views.track(t, view)
+
+	gotHead := strings.TrimSpace(git(t, view.PrimaryWorkPath, "rev-parse", "HEAD"))
+	wantHead := strings.TrimSpace(gittest.Run(t, clone, "rev-parse", "HEAD"))
+	if gotHead != wantHead {
+		t.Fatalf("HEAD over mount = %q, want %q", gotHead, wantHead)
+	}
+	_ = git(t, view.PrimaryWorkPath, "status", "--porcelain")
 }
