@@ -1849,7 +1849,7 @@ describe("WorkerHistorySection", () => {
           result: {
             summary: "First pass done.",
             completion_report: { leg_status: "partial" },
-            change_report: { changed: { files: 3, sample: ["src/a.go", "src/b.go"], omitted: 1 } },
+            change_report: { changed: { files: 3, deleted: 0, directories: 0, sample: ["src/a.go", "src/b.go"], omitted: 1 } },
           },
           created_at: "2026-11-15T01:01:00Z",
         },
@@ -1876,8 +1876,8 @@ describe("WorkerHistorySection", () => {
 
     const startedBy = screen.getAllByTestId("worker-round-started-by");
     expect(startedBy).toHaveLength(1);
-    expect(startedBy[0].textContent).toBe("Continued on its own");
-    expect(startedBy[0].closest("[data-round-job-id]")?.getAttribute("data-round-job-id")).toBe("job-2");
+    expect(startedBy[0]?.textContent).toBe("Continued on its own");
+    expect(startedBy[0]?.closest("[data-round-job-id]")?.getAttribute("data-round-job-id")).toBe("job-2");
 
     const refused = screen.getByTestId("worker-round-next-refused");
     expect(refused.getAttribute("data-next-refused")).toBe("write_overlap");

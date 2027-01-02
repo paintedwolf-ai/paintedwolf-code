@@ -176,7 +176,7 @@ describe("worker-history-model", () => {
     expect(
       workerRoundChangedFiles({
         ...base,
-        result: { change_report: { changed: { files: 4, sample: ["a.go", "b.go"], omitted: 2 } } },
+        result: { change_report: { changed: { files: 4, deleted: 0, directories: 0, sample: ["a.go", "b.go"], omitted: 2 } } },
       }),
     ).toEqual({ paths: ["a.go", "b.go"], omitted: 2 });
     expect(
