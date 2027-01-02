@@ -295,14 +295,6 @@ func (r *signalingRuns) RecordSourceRunEvidence(_ context.Context, _ string, _ *
 	}
 }
 
-type staticSessionOwner struct {
-	session *api.Session
-}
-
-func (s staticSessionOwner) Get(_ context.Context, _ string) (*api.Session, error) {
-	return s.session, nil
-}
-
 // TestDelayedVerificationHookDetachedJobs verifies that a detached & job's
 // lost failure settles the program verdict as failed, while a handled failure
 // or nothing-found exit inside a detached & job settles as passed.
@@ -333,7 +325,6 @@ func TestDelayedVerificationHookDetachedJobs(t *testing.T) {
 			f := newVerdictFixture(t, c.source)
 			runs := &signalingRuns{ch: make(chan tools.SourceRunCapture, 1)}
 			f.Runtime.SourceRuns = runs
-			f.Runtime.Sessions = staticSessionOwner{session: &api.Session{ID: f.Session}}
 			raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": c.source},
 				(&command.CommandTool{Programs: f.Runtime, Runner: hostcmd.NewRunner(), DeclaredCommand: f.Runtime.DeclaredCommand}).Run)
 			testutil.FailErr(t, "run "+c.name, err)

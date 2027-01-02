@@ -193,6 +193,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	if err != nil {
 		return commandprogram.Produced(d.prepareChildFailure(streams, spec.Name, request, err))
 	}
+	child.failureHandled = request.FailureHandled
 	defer child.release()
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
