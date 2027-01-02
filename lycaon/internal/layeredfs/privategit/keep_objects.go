@@ -100,9 +100,13 @@ func (m *Manager) keepTips(ctx context.Context, view *managedView, known initial
 		_, kept := known.kept.tips[oid]
 		return kept
 	})
+	if len(added) == 0 && known.leaseID != "" {
+		objects, err = m.store.leasedObjects(known.leaseID)
+		return objects, because(CauseStoreFailed, err)
+	}
 	var metrics InitMetrics
 	if len(added) > 0 {
-		request := retainRequest{tips: added, beyond: known.kept.commits, project: known.projectObjects}
+		request := retainRequest{tips: added, beyond: known.kept.commits, project: known.projectObjects, leaseID: known.leaseID}
 		if opened != nil {
 			metrics, objects, err = opened.retain(ctx, m.store, request)
 		} else {
@@ -114,9 +118,6 @@ func (m *Manager) keepTips(ctx context.Context, view *managedView, known initial
 	}
 	if known.leaseID == "" {
 		return objects, nil
-	}
-	if objects, err = m.store.extendLease(known.leaseID, objects); err != nil {
-		return nil, because(CauseStoreFailed, err)
 	}
 	kept := keptObjects{tips: union(known.kept.tips, tipSet(added)), commits: commits}
 	view.mu.Lock()
@@ -135,10 +136,15 @@ func (m *InitMetrics) add(more InitMetrics) {
 	m.BytesReused += more.BytesReused
 }
 
-// extendLease adds objects to a lease, and gives what it retains as RetainForCheckpoint takes it.
-func (s *RetainedObjectStore) extendLease(leaseID string, objects []string) ([]string, error) {
+// leasedObjects gives what a lease retains, as RetainForCheckpoint takes it.
+func (s *RetainedObjectStore) leasedObjects(leaseID string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return extendLeaseLocked(s, leaseID, nil)
+}
+
+// extendLeaseLocked adds objects to a lease, and gives all that it retains then.
+func extendLeaseLocked(s *RetainedObjectStore, leaseID string, objects []string) ([]string, error) {
 	lease := s.leases[leaseID]
 	if lease == nil {
 		return nil, fmt.Errorf("%w: %q", ErrLeaseNotFound, leaseID)

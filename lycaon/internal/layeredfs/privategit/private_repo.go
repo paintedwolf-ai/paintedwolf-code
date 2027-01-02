@@ -394,10 +394,12 @@ type retainRequest struct {
 	stores []string
 	// project are the folders it borrows from, of which only what tips reach is copied.
 	project []authorizedObjectDir
+	// leaseID gets what is kept, and everything that it retains is given back.
+	leaseID string
 }
 
 func (want retainRequest) importedTips() importedTips {
-	return importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project)}
+	return importedTips{tips: want.tips, beyond: want.beyond, project: presentObjectDirs(want.project), leaseID: want.leaseID}
 }
 
 // retain copies the repository's objects into the store and returns what the tips reach there. The

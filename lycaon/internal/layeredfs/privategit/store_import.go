@@ -37,6 +37,8 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 // from the project's folders, and what beyond reaches is there already.
 type importedTips struct {
 	tips, beyond, project []string
+	// leaseID gets all of it before anything can collect it. The import then gives what that lease retains.
+	leaseID string
 }
 
 // objectSource is one object folder an import reads. Objects a worker wrote are named by their
@@ -215,11 +217,16 @@ func importObjects(
 		}
 		packNames = append(packNames, fromProject.packs...)
 	}
-	for oid, sz := range looseAddedSizes {
-		recordLooseObjectLocked(s, oid, sz)
-	}
 	for _, pName := range packNames {
 		reachable = append(reachable, "pack:"+pName)
+	}
+	if wanted.leaseID != "" {
+		if reachable, err = extendLeaseLocked(s, wanted.leaseID, reachable); err != nil {
+			return InitMetrics{}, nil, errors.Join(because(CauseStoreFailed, err), rollback())
+		}
+	}
+	for oid, sz := range looseAddedSizes {
+		recordLooseObjectLocked(s, oid, sz)
 	}
 
 	s.objectsImported.Add(metrics.ObjectsImported)
