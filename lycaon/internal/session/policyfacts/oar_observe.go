@@ -296,8 +296,15 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedRecoveryPaths = append(gc.Refusals.RefusedRecoveryPaths, path.Path)
 			continue
 		}
-		if path.Grant == "" {
+		if path.OneUseTempPath {
+			gc.Refusals.RefusedOneUseTempPaths = appendUnique(gc.Refusals.RefusedOneUseTempPaths, path.Path)
+			continue
+		}
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalWritePaths = append(gc.Refusals.RefusedTerminalWritePaths, path.Path)
+			continue
+		}
+		if path.Grant == "" {
 			continue
 		}
 		gc.Refusals.RefusedWritePaths = append(gc.Refusals.RefusedWritePaths, path.Path)
@@ -311,8 +318,15 @@ func observeSandboxRefusals(gc *oar.GuardContext, refusals confine.SandboxRefusa
 			gc.Refusals.RefusedCredentialStorePaths = appendUnique(gc.Refusals.RefusedCredentialStorePaths, path.Path)
 			continue
 		}
-		if path.Grant == "" {
+		if path.OneUseTempPath {
+			gc.Refusals.RefusedOneUseTempPaths = appendUnique(gc.Refusals.RefusedOneUseTempPaths, path.Path)
+			continue
+		}
+		if path.Grant == "" && path.Layer.Recovery().Terminal() {
 			gc.Refusals.RefusedTerminalReadPaths = append(gc.Refusals.RefusedTerminalReadPaths, path.Path)
+			continue
+		}
+		if path.Grant == "" {
 			continue
 		}
 		gc.Refusals.RefusedReadPaths = append(gc.Refusals.RefusedReadPaths, path.Path)

@@ -50,9 +50,10 @@ func (e *Capabilities) preflightLocalNetworkCapability(
 			SessionID:        tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 			ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID,
 			ProjectDir: tc.ActiveRootPath(), ToolName: tool,
-			Command:      commandsurface.PrimaryCommandLine(args, nil),
-			ListenPorts:  append([]uint16(nil), capReq.LocalListen.Ports...),
-			ConnectPorts: append([]uint16(nil), capReq.LoopbackConnect.Ports...),
+			Command:             commandsurface.PrimaryCommandLine(args, nil),
+			ListenPorts:         append([]uint16(nil), capReq.LocalListen.Ports...),
+			ConnectPorts:        append([]uint16(nil), capReq.LoopbackConnect.Ports...),
+			DeniedLoopbackPorts: deniedLoopbackPorts(tc),
 		})
 		if waitErr != nil {
 			return nil, nil, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, waitErr)
@@ -71,13 +72,13 @@ func (e *Capabilities) preflightLocalNetworkCapability(
 			approveCapabilitySecretPermission(ctx, tc, permission)
 		}
 		return &tools.LocalListenResult{
-			Authorized: true,
-			Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
-		}, &tools.LoopbackConnectResult{
-			Authorized:            true,
-			RequiresOwnedListener: result.ConnectRequiresOwnedListener,
-			Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
-		}, nil
+				Authorized: true,
+				Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
+			}, &tools.LoopbackConnectResult{
+				Authorized:            true,
+				RequiresOwnedListener: result.ConnectRequiresOwnedListener,
+				Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
+			}, nil
 	}
 	listen, err = e.preflightLocalListenCapability(ctx, tool, args, tc)
 	if err != nil {

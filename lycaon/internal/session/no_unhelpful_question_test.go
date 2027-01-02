@@ -8,10 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
@@ -19,7 +23,7 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 	strict := func(string) gate.Posture { return gate.PostureStrict }
 	projectDir := t.TempDir()
 
-	t.Run("one-use temp write asks no card", func(t *testing.T) {
+	t.Run("one-use temp write asks no card and carries typed reason", func(t *testing.T) {
 		t.Parallel()
 		s := newDenialInvariantStores(t)
 		b := &WriteRootCheckpointBroker{
@@ -31,12 +35,12 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 			ProposedWriteRoot: "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_compiler_abc123",
 		})
 		testutil.FailErr(t, "Authorize one-use temp write", err)
-		if res.Authorized || !res.Denied || res.Raised || s.checkpoints.asks != 0 {
-			t.Fatalf("one-use temp write outcome = %+v (asks=%d), want denied with 0 cards", res, s.checkpoints.asks)
+		if res.Authorized || !res.Denied || res.Raised || res.DenialCause != isolation.PathDenialOneUseTempPath || s.checkpoints.asks != 0 {
+			t.Fatalf("one-use temp write outcome = %+v (asks=%d), want denied with PathDenialOneUseTempPath and 0 cards", res, s.checkpoints.asks)
 		}
 	})
 
-	t.Run("one-use temp read asks no card", func(t *testing.T) {
+	t.Run("one-use temp read asks no card and carries typed reason", func(t *testing.T) {
 		t.Parallel()
 		s := newDenialInvariantStores(t)
 		b := &WriteRootCheckpointBroker{
@@ -49,33 +53,85 @@ func TestBrokersAskNoQuestionWhoseYesCannotHelp(t *testing.T) {
 			ProposedReadPath: oneUse, ReadDenyPaths: []string{filepath.Dir(oneUse)},
 		})
 		testutil.FailErr(t, "AuthorizeRead one-use temp read", err)
-		if res.Authorized || !res.Denied || res.Raised || s.checkpoints.asks != 0 {
-			t.Fatalf("one-use temp read outcome = %+v (asks=%d), want denied with 0 cards", res, s.checkpoints.asks)
+		if res.Authorized || !res.Denied || res.Raised || res.DenialCause != isolation.PathDenialOneUseTempPath || s.checkpoints.asks != 0 {
+			t.Fatalf("one-use temp read outcome = %+v (asks=%d), want denied with PathDenialOneUseTempPath and 0 cards", res, s.checkpoints.asks)
 		}
 	})
 
-	t.Run("boundary-denied loopback port asks no card", func(t *testing.T) {
+	t.Run("file ending in (deleted) is not refused by name alone", func(t *testing.T) {
 		t.Parallel()
 		s := newDenialInvariantStores(t)
-		b := &LocalNetworkCheckpointBroker{
+		b := &WriteRootCheckpointBroker{
+			Authority: settings.BypassApprovalGate{}, Checkpoints: s.checkpoints, Store: s.store.Sessions,
+			Runtime: s.write, ReadRuntime: s.read, Posture: strict,
+		}
+		outside := filepath.Join(t.TempDir(), "notes (deleted)")
+		res, err := b.Authorize(s.ctx, command.SandboxWriteRootAsk{
+			SessionID: s.invokingSession, ToolCallID: "call-write-deleted-name", ProjectDir: projectDir,
+			ProposedWriteRoot: outside,
+		})
+		testutil.FailErr(t, "Authorize file ending in (deleted)", err)
+		if s.checkpoints.asks != 1 || res.DenialCause == isolation.PathDenialOneUseTempPath {
+			t.Fatalf("file ending in (deleted) outcome = %+v (asks=%d), want normal ask card (asks=1)", res, s.checkpoints.asks)
+		}
+	})
+
+	t.Run("boundary-denied loopback port through real executor asks no card", func(t *testing.T) {
+		t.Parallel()
+		s := newDenialInvariantStores(t)
+		broker := &LocalNetworkCheckpointBroker{
 			Checkpoints: s.checkpoints, Store: s.store.Sessions, Listen: s.listen, Loopback: s.loopback,
 			Provenance: denialInvariantProvenance{}, Posture: strict,
-			DeniedLoopbackPorts: func(context.Context, string) []uint16 { return []uint16{2049} },
 		}
-		res, err := b.AwaitLoopback(s.ctx, tools.LoopbackConnectAsk{
-			SessionID: s.invokingSession, ToolCallID: "call-net-1", ProjectDir: projectDir, Ports: []uint16{2049},
+		reg := toolstest.NewRegistry()
+		reg.Register(tools.ToolFunc{
+			Def: tools.Definition{Name: "command"},
+			Fn:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
 		})
-		testutil.FailErr(t, "AwaitLoopback denied port", err)
-		if res.Authorized || !res.Denied || res.Raised || s.checkpoints.asks != 0 {
-			t.Fatalf("denied loopback port outcome = %+v (asks=%d), want denied with 0 cards", res, s.checkpoints.asks)
+		exec := toolexecution.NewExecutor(reg, nil, "implement")
+		exec.Capabilities.SetLoopbackConnectGate(broker.LoopbackGate())
+		exec.Capabilities.SetLocalNetworkGate(broker)
+		exec.Capabilities.SetLocalListenGate(broker.ListenGate())
+
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{
+				SessionID: s.invokingSession, ToolCallID: "call-net-1", Agent: "implement",
+			},
+			Invocation: tools.InvocationMetadata{
+				ToolName: "command",
+				Contract: toolcontract.Contract{
+					Capabilities: toolcontract.CapabilityLocalListen | toolcontract.CapabilityLoopbackConnect,
+				},
+			},
+			Source: tools.SourceBinding{
+				ProjectDir: projectDir,
+				WorkerViewBoundary: func() confine.ViewBoundary {
+					return confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}}
+				},
+			},
 		}
-		combined, err := b.AwaitCombined(s.ctx, tools.LocalNetworkAsk{
-			SessionID: s.invokingSession, ToolCallID: "call-net-2", ProjectDir: projectDir,
-			ListenPorts: []uint16{8080}, ConnectPorts: []uint16{2049},
-		})
-		testutil.FailErr(t, "AwaitCombined denied port", err)
-		if combined.Authorized || !combined.Denied || combined.Raised || s.checkpoints.asks != 0 {
-			t.Fatalf("combined denied loopback port outcome = %+v (asks=%d), want denied with 0 cards", combined, s.checkpoints.asks)
+
+		// Connect-only via ReviewHTTPPort -> real reviewLoopbackPorts -> real broker.
+		if _, err := exec.Capabilities.ReviewHTTPPort(s.ctx, tc, map[string]any{"url": "http://127.0.0.1:2049/"}, 2049); err == nil {
+			t.Fatal("ReviewHTTPPort allowed a boundary-denied loopback port")
+		}
+		if s.checkpoints.asks != 0 {
+			t.Fatalf("ReviewHTTPPort on boundary-denied port raised %d cards, want 0", s.checkpoints.asks)
+		}
+
+		// Combined listen + connect via real Execute -> preflightLocalNetworkCapability -> real broker.
+		args := map[string]any{
+			"command": "echo hi",
+			"capability_request": map[string]any{
+				"local_listen":     map[string]any{"ports": []any{8080}},
+				"loopback_connect": map[string]any{"ports": []any{2049}},
+			},
+		}
+		if _, err := exec.Execute(s.ctx, "command", args, tc); err == nil {
+			t.Fatal("Execute allowed a combined request containing a boundary-denied loopback port")
+		}
+		if s.checkpoints.asks != 0 {
+			t.Fatalf("combined local_network on boundary-denied port raised %d cards, want 0", s.checkpoints.asks)
 		}
 	})
 

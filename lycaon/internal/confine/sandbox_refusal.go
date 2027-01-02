@@ -34,6 +34,10 @@ type SandboxRefusal struct {
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
 	CreatesDirectory bool `json:"-"`
+	// OneUseTempPath records a kernel refusal on a per-run generated temporary
+	// path or an unlinked kernel path (" (deleted)"), where approving that exact
+	// path cannot admit the next run.
+	OneUseTempPath bool `json:"-"`
 	// ProjectFolder is set when only the name was refused, as project
 	// configuration is read through it.
 	ProjectFolder *ProjectFolderRefusal `json:"-"`
@@ -226,14 +230,15 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 		}
 		seen[r.Target] = len(out)
 		out = append(out, BoundaryPath{
-			Path:        r.Target,
-			Access:      access,
-			Layer:       r.Layer,
-			PathRule:    r.PathRule,
-			ProjectRule: r.ProjectRule,
-			Grant:       r.Grant,
-			Folder:      r.CreatesDirectory,
-			Operations:  []string{r.Operation},
+			Path:           r.Target,
+			Access:         access,
+			Layer:          r.Layer,
+			PathRule:       r.PathRule,
+			ProjectRule:    r.ProjectRule,
+			Grant:          r.Grant,
+			Folder:         r.CreatesDirectory,
+			OneUseTempPath: r.OneUseTempPath,
+			Operations:     []string{r.Operation},
 		})
 	}
 	return out
@@ -315,9 +320,10 @@ type BoundaryPath struct {
 	// ProjectRule is the project's own rule that decided.
 	ProjectRule *pathrule.Rule
 	// Grant is the path the layer's recovery asks for; empty when terminal.
-	Grant      string
-	Folder     bool
-	Operations []string
+	Grant          string
+	Folder         bool
+	OneUseTempPath bool
+	Operations     []string
 }
 
 // RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
@@ -393,6 +399,13 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)
 	}
+	// On Linux, the kernel appends " (deleted)" to reported paths of unlinked
+	// files; on macOS, Foundation creates one-use TemporaryItems/NSIRD_* dirs.
+	// Neither can be admitted on a later run by approving that exact path.
+	if IsOneUseTempPath(r.Target) || strings.HasSuffix(r.Target, " (deleted)") {
+		r.OneUseTempPath = true
+		return r
+	}
 	r.Recovery = RefusalRecovery(recovery.Capability)
 	r.Grant = recovery.GrantPath(r.Target, rules.roots...)
 	if (r.Recovery == RecoverWriteRoot || r.Recovery == RecoverReadPath) && !rules.grantAdmits(access, r.Layer, r.Grant, r.Target, r.Operation) {
@@ -402,16 +415,13 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 	return r
 }
 
-// IsOneUseTempPath reports a system-generated per-operation temporary path
-// (such as macOS Foundation's TemporaryItems/NSIRD_* atomic-save directory or a
-// deleted path) whose name is generated anew on each run, so approving that
-// exact path cannot let the next run through.
+// IsOneUseTempPath reports a macOS Foundation NSItemReplacementDirectory path
+// (TemporaryItems/NSIRD_<process>_<random>) created anew for each atomic save.
+// Because macOS generates a fresh directory name on every run, approving that
+// exact path cannot admit the next run.
 func IsOneUseTempPath(path string) bool {
 	if path == "" {
 		return false
-	}
-	if strings.HasSuffix(path, " (deleted)") {
-		return true
 	}
 	slash := filepath.ToSlash(filepath.Clean(path))
 	return strings.Contains(slash, "/TemporaryItems/NSIRD_")

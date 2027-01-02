@@ -184,6 +184,7 @@ type fsRule struct {
 // FilesystemRules is the ordered filesystem policy the profile renders. The
 // same list answers host verdicts, so the two cannot disagree.
 type FilesystemRules struct {
+	base     *Confinement
 	rules    []fsRule
 	patterns map[string]*regexp.Regexp
 	// roots are the invocation's project roots, which agent-policy grants
@@ -448,76 +449,66 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 }
 
 // grantAdmits reports whether approving grantPath for (access, layer) would
-// actually let (access, target, operation) through these rules on the next run.
-// One-use generated paths and places that stay closed after the grant return false.
+// actually let (access, target, operation) through the rules built for the next
+// run. It builds the next run's rules through filesystemRules so there is one
+// rule ordering and user deny/project path rules stay in force.
 func (r FilesystemRules) grantAdmits(access FilesystemAccess, layer FloorLayer, grantPath, target, operation string) bool {
-	if grantPath == "" || IsOneUseTempPath(target) || IsOneUseTempPath(grantPath) {
+	if grantPath == "" || r.base == nil {
 		return false
 	}
 	grantCanon := fspath.CanonicalPath(grantPath)
 	if grantCanon == "" || !filepath.IsAbs(grantCanon) {
 		return false
 	}
-	sim := r
-	sim.rules = slices.Clone(r.rules)
+	c := *r.base
+	pathAccess := pathrule.Read
+	if access == AccessWrite {
+		pathAccess = pathrule.Write
+	}
+	if len(c.PathRules) > 0 {
+		opened := make([]pathrule.Rule, len(c.PathRules))
+		for i, rule := range c.PathRules {
+			opened[i] = rule.OpenEntry(grantCanon, pathAccess)
+		}
+		c.PathRules = opened
+	}
 	switch access {
 	case AccessWrite:
 		switch layer {
 		case FloorOutsideWriteRoots, FloorBaseline:
-			if refused, _ := GrantedWriteRootRefused(grantCanon, ""); refused {
+			if refused, _ := GrantedWriteRootRefused(grantCanon, c.Workspaces.SessionScratch); refused {
 				return false
 			}
-			sim.insertAllowBefore(fsRule{op: opWrite, allow: true, matches: []fsMatch{{subpath: grantCanon}}},
-				FloorProtected, FloorAgentPolicy, FloorControlPlane, FloorRecoveryStore)
+			c.GrantedWriteRoots = append(slices.Clone(c.GrantedWriteRoots), grantCanon)
 		case FloorProtected:
-			sim.insertAllowBefore(fsRule{op: opWrite, allow: true, matches: []fsMatch{{literal: grantCanon}}},
-				FloorAgentPolicy, FloorControlPlane, FloorRecoveryStore)
+			c.ProtectedWriteGrants = append(slices.Clone(c.ProtectedWriteGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
 		case FloorAgentPolicy:
-			sim.insertAllowBefore(fsRule{op: opWrite, allow: true, matches: []fsMatch{{literal: grantCanon}}},
-				FloorControlPlane, FloorRecoveryStore)
+			c.PolicyWriteGrants = append(slices.Clone(c.PolicyWriteGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
 		case FloorPathRuleWrite:
-			// A user path ask rule opens on approval unless a terminal layer or
-			// project rule still denies the target.
-			sim.pathRules = nil
-			sim.insertAllowBefore(fsRule{op: opWrite, allow: true, matches: []fsMatch{{literal: grantCanon}}},
-				FloorControlPlane, FloorRecoveryStore)
+			c.GrantedPaths.WriteFiles = append(slices.Clone(c.GrantedPaths.WriteFiles), grantCanon)
 		default:
 			return false
 		}
 	case AccessRead:
-		if ControlPlanePathDenied(grantCanon, false, "", "") {
+		if ControlPlanePathDenied(grantCanon, false, c.Workspaces.SessionScratch, c.Workspaces.SessionOutput) {
 			return false
 		}
 		switch layer {
-		case FloorReadConfigured, FloorReadKeyMaterial:
-			sim.rules = append(sim.rules, fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}})
-		case FloorPathRuleRead:
-			sim.pathRules = nil
-			sim.rules = append(sim.rules, fsRule{op: opRead, allow: true, matches: []fsMatch{{literal: grantCanon}, {subpath: grantCanon}}})
+		case FloorReadConfigured, FloorPersonalPlace, FloorPathRuleRead:
+			c.GrantedPaths.ReadFiles = append(slices.Clone(c.GrantedPaths.ReadFiles), grantCanon)
+		case FloorReadKeyMaterial:
+			c.ProtectedReadGrants = append(slices.Clone(c.ProtectedReadGrants), ProtectedPathGrant{ApprovedPath: grantCanon, ResolvedPath: grantCanon})
 		default:
 			return false
 		}
 	default:
 		return false
 	}
-	return sim.verdict(access, target, operation).Allowed
-}
-
-func (r *FilesystemRules) insertAllowBefore(allow fsRule, higherDenies ...FloorLayer) {
-	at := len(r.rules)
-	for i, rule := range r.rules {
-		if rule.allow {
-			continue
-		}
-		for _, m := range rule.matches {
-			if slices.Contains(higherDenies, m.layer) {
-				at = i
-				goto insert
-			}
-		}
+	next, err := filesystemRules(c)
+	if err != nil {
+		return false
 	}
-insert:
-	r.rules = slices.Insert(r.rules, at, allow)
+	return next.verdict(access, target, operation).Allowed
 }
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {

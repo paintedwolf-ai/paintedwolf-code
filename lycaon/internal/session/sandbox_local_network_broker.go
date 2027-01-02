@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -26,18 +27,13 @@ type LocalNetworkCheckpointBroker struct {
 	Loopback          *approvalstate.SandboxPortGrantRuntime
 	Provenance        LoopbackProvenanceResolver
 	Authority         hitl.ApprovalGate
-	ApprovalsDisabled   func(projectDir string) bool
-	Posture             func(projectDir string) gate.Posture
-	Authz               authzledger.Recorder
-	DeniedLoopbackPorts func(ctx context.Context, sessionID string) []uint16
+	ApprovalsDisabled func(projectDir string) bool
+	Posture           func(projectDir string) gate.Posture
+	Authz             authzledger.Recorder
 }
 
-func (b *LocalNetworkCheckpointBroker) connectPortBlocked(ctx context.Context, sessionID string, ports []uint16) bool {
-	if b == nil || b.DeniedLoopbackPorts == nil || len(ports) == 0 {
-		return false
-	}
-	denied := b.DeniedLoopbackPorts(ctx, sessionID)
-	if len(denied) == 0 {
+func connectPortBlocked(ports, denied []uint16) bool {
+	if len(ports) == 0 || len(denied) == 0 {
 		return false
 	}
 	for _, port := range ports {
@@ -219,8 +215,12 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	if err != nil {
 		return out, err
 	}
-	if b.connectPortBlocked(ctx, invokingSessionID, ports) {
-		return tools.LoopbackConnectResult{Denied: true}, nil
+	if connectPortBlocked(ports, in.DeniedLoopbackPorts) {
+		return tools.LoopbackConnectResult{
+			Denied:             true,
+			DenialCause:        isolation.PathDenialControlPlanePolicy,
+			ApprovalResolvedBy: authzledger.ResolvedByPolicy,
+		}, nil
 	}
 	if ok, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
@@ -308,13 +308,17 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	}
 	listenPorts := append([]uint16(nil), in.ListenPorts...)
 	connectPorts := append([]uint16(nil), in.ConnectPorts...)
+	if connectPortBlocked(connectPorts, in.DeniedLoopbackPorts) {
+		return tools.LocalNetworkResult{
+			Denied:             true,
+			DenialCause:        isolation.PathDenialControlPlanePolicy,
+			ApprovalResolvedBy: authzledger.ResolvedByPolicy,
+		}, nil
+	}
 	listenOK, _ := b.listenAuthorized(rootSessionID, in.ProjectID, listenPorts)
 	loopbackOK, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, connectPorts)
 	if listenOK && loopbackOK {
 		return tools.LocalNetworkResult{Authorized: true}, nil
-	}
-	if b.connectPortBlocked(ctx, invokingSessionID, connectPorts) {
-		return tools.LocalNetworkResult{Denied: true}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
 		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{AnyPort: true, Listen: true, Connect: true}}); err != nil {

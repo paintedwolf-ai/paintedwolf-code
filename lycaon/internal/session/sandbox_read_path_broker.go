@@ -38,7 +38,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if confine.IsOneUseTempPath(proposed) {
 		return command.SandboxReadPathResult{
 			Denied:           true,
-			DenialCause:      isolation.PathDenialControlPlanePolicy,
+			DenialCause:      isolation.PathDenialOneUseTempPath,
 			ProposedReadPath: proposed,
 		}, nil
 	}

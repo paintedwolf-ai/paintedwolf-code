@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -565,37 +566,51 @@ func TestListenReportsReachTheirAction(t *testing.T) {
 func TestNoQuestionWhoseYesCannotHelp(t *testing.T) {
 	project := t.TempDir()
 	viewDenied := filepath.Join(t.TempDir(), "view-backing")
+	deniedByRule := filepath.Join(project, "locked", "secret.txt")
 	rules, err := filesystemRules(Confinement{
 		Roots: []string{project},
+		PathRules: []pathrule.Rule{
+			{Below: project, Pattern: "locked/**", Named: "locked/**", Asks: true},
+			{Below: project, Pattern: "locked/secret.txt", Named: "locked/secret.txt", Asks: false},
+		},
 		View: ViewBoundary{
 			DeniedPaths:         []string{viewDenied},
 			DeniedLoopbackPorts: []uint16{2049},
 		},
 	})
 	if err != nil {
-		t.Fatalf("buildFilesystemRules: %v", err)
+		t.Fatalf("filesystemRules: %v", err)
+	}
+	if IsOneUseTempPath(filepath.Join(project, "notes (deleted)")) {
+		t.Fatal("IsOneUseTempPath must not refuse a path ending in ' (deleted)' by name alone")
 	}
 	for _, tc := range []struct {
-		name      string
-		operation string
-		target    string
-		wantRec   RefusalRecovery
+		name       string
+		operation  string
+		target     string
+		wantRec    RefusalRecovery
+		wantOneUse bool
 	}{
-		{"one-use temp write (rust build)", "file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_cargo_a1b2c3", RecoverNone},
-		{"one-use temp write (python save)", "file-write-create", "/var/folders/ab/cd/T/TemporaryItems/NSIRD_python3_z9y8x7", RecoverNone},
-		{"deleted write target", "file-write-data", "/tmp/work/file (deleted)", RecoverNone},
-		{"raw disk write", "file-write-data", "/dev/disk0", RecoverNone},
-		{"view-denied write target", "file-write-data", filepath.Join(viewDenied, "secret.txt"), RecoverNone},
-		{"one-use temp read", "file-read-data", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_node_123456", RecoverNone},
-		{"deleted read target", "file-read-data", "/tmp/work/read (deleted)", RecoverNone},
-		{"boundary-denied loopback port", "network-outbound", "remote:127.0.0.1:2049", RecoverNone},
-		{"zero port outbound", "network-outbound", "remote:127.0.0.1:0", RecoverNone},
-		{"ordinary outbound port still asks", "network-outbound", "remote:127.0.0.1:5432", RecoverOutboundPort},
+		{"one-use temp write (rust build)", "file-write-create", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_cargo_a1b2c3", RecoverNone, true},
+		{"one-use temp write (python save)", "file-write-create", "/var/folders/ab/cd/T/TemporaryItems/NSIRD_python3_z9y8x7", RecoverNone, true},
+		{"deleted write target", "file-write-data", "/tmp/work/file (deleted)", RecoverNone, true},
+		{"raw disk write", "file-write-data", "/dev/disk0", RecoverNone, false},
+		{"view-denied write target", "file-write-data", filepath.Join(viewDenied, "secret.txt"), RecoverNone, false},
+		{"user deny path rule holds despite overlapping ask rule", "file-write-data", deniedByRule, RecoverNone, false},
+		{"user ask path rule without deny rule still asks", "file-write-data", filepath.Join(project, "locked", "open.txt"), RecoverWriteRoot, false},
+		{"one-use temp read", "file-read-data", "/private/var/folders/0k/x/T/TemporaryItems/NSIRD_node_123456", RecoverNone, true},
+		{"deleted read target", "file-read-data", "/tmp/work/read (deleted)", RecoverNone, true},
+		{"boundary-denied loopback port", "network-outbound", "remote:127.0.0.1:2049", RecoverNone, false},
+		{"zero port outbound", "network-outbound", "remote:127.0.0.1:0", RecoverNone, false},
+		{"ordinary outbound port still asks", "network-outbound", "remote:127.0.0.1:5432", RecoverOutboundPort, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := routeRefusal(rules, tc.operation, tc.target, false)
 			if got.Recovery != tc.wantRec {
 				t.Fatalf("routeRefusal(%q, %q) = %+v, want recovery %q", tc.operation, tc.target, got, tc.wantRec)
+			}
+			if got.OneUseTempPath != tc.wantOneUse {
+				t.Fatalf("routeRefusal(%q, %q).OneUseTempPath = %v, want %v", tc.operation, tc.target, got.OneUseTempPath, tc.wantOneUse)
 			}
 			if tc.wantRec == RecoverNone && got.Grant != "" {
 				t.Fatalf("routeRefusal(%q, %q) kept grant %q on RecoverNone", tc.operation, tc.target, got.Grant)

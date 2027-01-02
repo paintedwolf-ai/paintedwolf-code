@@ -115,7 +115,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if confine.IsOneUseTempPath(proposed) {
 		return command.SandboxWriteRootResult{
 			Denied:            true,
-			DenialCause:       isolation.PathDenialControlPlanePolicy,
+			DenialCause:       isolation.PathDenialOneUseTempPath,
 			ProposedWriteRoot: proposed,
 		}, nil
 	}

@@ -360,6 +360,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage {
 		return recordStoredResume(planCtx, r, run, state)
 	})
+	settleCtx := context.WithoutCancel(callCtx)
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: waitsFor.Label(),
@@ -367,6 +368,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		Resume: func() json.RawMessage {
 			stored = e.park.currentResume()
 			return stored
+		},
+		Detach: func(context.Context) (tools.PromotedProgram, error) {
+			return r.continueParkedAsJob(settleCtx, e, ending)
 		},
 		Interrupt: func(ctx context.Context) tools.ProgramReceipt { return r.interruptProgram(ctx, run, ending) },
 	})
@@ -381,7 +385,6 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		return "", false, false
 	}
 	e.call.detach()
-	settleCtx := context.WithoutCancel(callCtx)
 	e.park.keepWith(stored, func(resume json.RawMessage) {
 		if err := parked.KeepResume(settleCtx, resume); err != nil {
 			slog.WarnContext(settleCtx, "parked program's lease keeps an older resume command", "program_id", programID, "error", err)
