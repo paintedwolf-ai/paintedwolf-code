@@ -1262,7 +1262,7 @@
       "summary": "{% if paintedwolf.action_host_resource_denials %}Effective policy denies these requested host resources: {{ paintedwolf.action_host_resource_denials }}.{% else %}A requested host resource was denied by effective policy.{% endif %}"
     },
     "HTTP_REQUEST_COOKIE_JAR_FAILED": {
-      "branch_instruction": "Inspect the named cookie jar in the capability inventory.",
+      "branch_instruction": "Do not assume that the jar holds the cookies of this request.",
       "category": "recoverable",
       "emit": "guard:http_request",
       "summary": "The host could not open or update the named cookie jar."
@@ -1303,7 +1303,7 @@
       "summary": "The exchange completed but a requested response field was missing or unusable."
     },
     "HTTP_REQUEST_TOKEN_JAR_FAILED": {
-      "branch_instruction": "Inspect the named token jar in the capability inventory.",
+      "branch_instruction": "Do not assume that the jar holds the token of this request.",
       "category": "recoverable",
       "emit": "guard:http_request",
       "summary": "The host could not open or update the named token jar."
@@ -2500,7 +2500,7 @@
       "branch_instruction": "Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal",
       "category": "control-plane",
       "emit": "guard:sandbox",
-      "summary": "The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}."
+      "summary": "The sandbox refused paths of the host.{% if paintedwolf.refused_terminal_read_paths %} Reading: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writing: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}"
     },
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
@@ -3122,7 +3122,7 @@
       "summary": "**{{ paintedwolf.agent_type }}** uses a read-only tool profile and cannot take **`scope.mode: write`**."
     },
     "TASK_SCOPE_READ_MUTATION_DENIED": {
-      "branch_instruction": "Preserve read scope and report the required write work",
+      "branch_instruction": "Report the change instead of making it",
       "category": "recoverable",
       "emit": "guard:worker_write",
       "summary": "Read-scoped worker **{{ paintedwolf.agent_type }}** cannot call file mutation tools on **{{ paintedwolf.path }}**."
@@ -3606,10 +3606,10 @@
       "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
-      "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
+      "branch_instruction": "If you cannot read them, say what stopped you instead of reporting `complete`.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "You reported the leg complete, but no tool call of yours read the project successfully."
+      "summary": "You reported the work complete, but no call of yours read the project successfully."
     },
     "WORKER_SCRATCH_HANDOVER_REFUSED": {
       "category": "recoverable",
@@ -3632,7 +3632,7 @@
       "branch_instruction": "Keep the brief within {{ paintedwolf.max_chars }} characters. Reuse observed evidence and preserve unresolved risks when submitting the corrected report.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "Worker survey exceeded the parent character budget ({{ paintedwolf.actual_chars }} \u003e {{ paintedwolf.max_chars }})."
+      "summary": "The summary has {{ paintedwolf.actual_chars }} characters; at most {{ paintedwolf.max_chars }} are allowed."
     },
     "WORKER_TURN_NO_PROSE": {
       "branch_instruction": "Preserve existing results and report the missing brief without claiming that all worker work must be repeated.",
