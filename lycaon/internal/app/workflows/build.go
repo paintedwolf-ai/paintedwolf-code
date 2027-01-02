@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -103,7 +102,6 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 		return candidates
 	}
 	workflowMgr.Children.ReviewSpawnFilter = workflowMgr.Phases.ReviewSpawnFilter
-	workflowMgr.Recovery.Before = time.Now().UTC()
 	if deps.SessionManager != nil {
 		workflowMgr.Verdicts.VerdictGrounding = deps.SessionManager.Coordinator.Closeout.EvaluateVerdictGrounding
 	}

@@ -79,3 +79,48 @@ func TestSecretResolutionRetainsOnlyReferenceAndRollsBackFailedCapture(t *testin
 		})
 	}
 }
+
+func TestResolveUserSecretRejectsRevisionChangeDuringCapture(t *testing.T) {
+	mgr, store, _, _ := testManagerWithRegistry(t)
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"ask-user-host@1.0.0": askUserTestManifest()})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "ask-user-host", "1.0.0")
+	if err != nil {
+		t.Fatalf("startRun: %v", err)
+	}
+	ask, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
+		Prompt:       "Provide registry key",
+		ResponseType: api.FeedbackResponseSecret,
+		Secret:       &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish artifact", Scope: "chat"},
+		ToolCallID:   "capture-rev-race",
+	})
+	if err != nil {
+		t.Fatalf("RequestUserInput: %v", err)
+	}
+	current, err := mgr.Store.Runs.Get(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("Get run: %v", err)
+	}
+	expectedRev := current.Revision
+	discarded := 0
+	mgr.Asks.SetSecretCapture(func(captureCtx context.Context, _ workflowinputs.SecretCaptureRequest) (workflowinputs.SecretCaptureResult, error) {
+		// Simulate a concurrent write bumping the run revision before Stamp locks.
+		if _, stampErr := mgr.Vars.Stamp(captureCtx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+			vars["concurrent_bump"] = true
+			return vars, true, nil
+		}); stampErr != nil {
+			t.Fatalf("concurrent stamp: %v", stampErr)
+		}
+		return workflowinputs.SecretCaptureResult{
+			Reference: "{{paintedwolf-secret:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb}}",
+			Discard:   func(context.Context) error { discarded++; return nil },
+		}, nil
+	})
+	_, err = mgr.Asks.ResolveUserSecret(runstate.WithExpectedRevision(ctx, expectedRev), "sess-1", run.ID, ask.PhaseID, "secret-value")
+	if !errors.Is(err, runstate.ErrRevisionConflict) {
+		t.Fatalf("ResolveUserSecret err = %v, want ErrRevisionConflict", err)
+	}
+	if discarded != 1 {
+		t.Fatalf("discarded = %d, want 1", discarded)
+	}
+}

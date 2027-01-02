@@ -267,7 +267,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) || l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return
 	}
-	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
+	blocked := !pending.workflowRelease && l.Turns.hostTurnBlocked(ctx, sessionID)
 	// Such a wake is actionable while workers run, or before its worker's job starts.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.ActsBesideWorkers(wake)
 	if !perJobWake {
@@ -522,14 +522,20 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	if l.Turns.Active(sessionID) {
 		return
 	}
-	if l.Turns.hostTurnBlocked(ctx, sessionID) {
-		l.notifyLoopQuiescent(ctx, sessionID)
-		return
+	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
+	if blocked {
+		value, ok := l.pendingQueues.Load(sessionID)
+		if !ok || !value.(*sessionNudgeQueue).hasWorkflowRelease() {
+			l.notifyLoopQuiescent(ctx, sessionID)
+			return
+		}
 	}
-	if _, ready := l.Deliveries.waitWinner(sessionID); ready {
-		l.Waits.BreakSleep(ctx, sessionID, "wait resolved", false)
-		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
-		return
+	if !blocked {
+		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
+			l.Waits.BreakSleep(ctx, sessionID, "wait resolved", false)
+			l.Deliveries.runWaitResumeAsync(ctx, sessionID)
+			return
+		}
 	}
 	value, ok := l.pendingQueues.Load(sessionID)
 	if !ok {
@@ -579,18 +585,18 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
 	}()
 	for {
-		if l.Turns.hostTurnBlocked(ctx, sessionID) {
-			return
-		}
-		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
-			return
-		}
-		// Worker-cycle deferrals are reconsidered only after outcome acknowledgement.
-		if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); err == nil && admissible {
-			l.flushDeferredNudges(ctx, sessionID)
+		blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
+		if !blocked {
+			if _, ready := l.Deliveries.waitWinner(sessionID); ready {
+				return
+			}
+			// Worker-cycle deferrals are reconsidered only after outcome acknowledgement.
+			if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); err == nil && admissible {
+				l.flushDeferredNudges(ctx, sessionID)
+			}
 		}
 		q := l.sessionPendingQueue(sessionID)
-		pending, ok := q.pop()
+		pending, ok := q.popAdmissible(blocked)
 		if !ok {
 			return
 		}

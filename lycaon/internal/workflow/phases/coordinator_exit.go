@@ -114,7 +114,7 @@ func (m *Service) decideCoordinatorExit(ctx context.Context, q CoordinatorExit) 
 	if from, ok := hostAutoAdvancedFromPhase(vars); ok {
 		command := runstate.CommandMeta{Kind: runstate.AdvanceAlreadyCommandKind, Payload: struct{}{}}
 		exit, err := m.newExit(ctx, run, from, command, runstate.SeenHostAdvance(vars), nil, "", runstate.WorkerMutation{}, 0,
-			func(context.Context) (*api.WorkflowRun, error) { return run, nil })
+			func(context.Context) (*api.WorkflowRun, int64, error) { return run, 0, nil })
 		if err != nil {
 			return nil, err
 		}

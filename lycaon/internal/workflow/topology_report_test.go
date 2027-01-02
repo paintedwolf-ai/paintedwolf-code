@@ -212,16 +212,57 @@ func TestSuccessfulTurnWithoutCloseoutDoesNotDeliverReport(t *testing.T) {
 	}
 }
 
-func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
+func TestRecoverOpenRunsStartupUsefulSteps(t *testing.T) {
+	t.Run("resumes_answered_request", func(t *testing.T) {
+		mgr, _, _, _ := testManagerWithRegistry(t)
+		manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID: "startup-resume-req", Version: "1.0.0",
+			Request: &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What next?"},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "work", ActivityLabel: "Work", Next: "done"},
+				{ID: "done", ActivityLabel: "Done", Terminal: true},
+			},
+		})
+		mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"startup-resume-req@1.0.0": manifest})
+		run, err := mgr.Starts.StartHuman(t.Context(), "sess-1", api.StartWorkflowRunRequest{
+			WorkflowID: "startup-resume-req", WorkflowVersion: "1.0.0",
+		})
+		testutil.FailErr(t, "StartHuman", err)
+
+		wakeCount := 0
+		mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error) {
+			if active.ID == run.ID && req.NudgeCoordinator {
+				wakeCount++
+				return WakeOutcomeWoken, nil
+			}
+			return WakeOutcomeHeld, nil
+		}
+		vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars", err)
+		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "ship it", "explicit", 1, false)
+		testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(t.Context(), run, "", vars))
+
+		testutil.FailErr(t, "RecoverOpenRuns", mgr.Children.RecoverOpenRuns(t.Context()))
+
+		vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
+		testutil.FailErr(t, "GetScaffoldVars after RecoverOpenRuns", err)
+		if !runstate.RequestPhaseActive(vars) {
+			t.Fatal("expected RequestPhaseActive after RecoverOpenRuns")
+		}
+		if wakeCount != 1 {
+			t.Fatalf("wake count after RecoverOpenRuns = %d, want 1", wakeCount)
+		}
+	})
+
 	for _, tc := range []struct {
 		name      string
 		edit      func(*api.Message)
 		want      api.WorkflowRunStatus
 		available bool
 	}{
-		{"earlier phase", func(m *api.Message) { m.CompletionReport.Phase = "research" }, api.WorkflowRunStatusInterrupted, false},
-		{"committed report", nil, api.WorkflowRunStatusComplete, true},
-		{"unaccepted report", withDefects, api.WorkflowRunStatusFailed, true},
+		{"earlier_phase_stays_running", func(m *api.Message) { m.CompletionReport.Phase = "research" }, api.WorkflowRunStatusRunning, false},
+		{"delivers_committed_report", nil, api.WorkflowRunStatusComplete, true},
+		{"fails_unaccepted_report", withDefects, api.WorkflowRunStatusFailed, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, _, _, _ := testManagerWithRegistry(t)
@@ -232,8 +273,7 @@ func TestOrphanRecoveryPreservesCommittedReportDelivery(t *testing.T) {
 			testutil.FailErr(t, "start report run", err)
 			seedTopologyCompletion(t, mgr, run, true, tc.edit)
 			testutil.FailErr(t, "ack initial wake", mgr.Children.AcknowledgePhaseEntry(t.Context(), run.ID, 1, run.CurrentPhase))
-			mgr.Recovery.Before = time.Now().UTC().Add(time.Second)
-			testutil.FailErr(t, "recover after committed message", mgr.Recovery.ReconcileOrphanedRuns(t.Context(), run.SessionID))
+			testutil.FailErr(t, "RecoverOpenRuns", mgr.Children.RecoverOpenRuns(t.Context()))
 			after, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 			testutil.FailErr(t, "read recovered run", err)
 			if after.Status != tc.want {

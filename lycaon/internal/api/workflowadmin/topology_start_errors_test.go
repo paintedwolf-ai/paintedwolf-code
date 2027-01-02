@@ -3,11 +3,15 @@ package workflowadmin_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -141,4 +145,59 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 			t.Fatalf("held run = (%q, %q), want (paused, %q)", held.Status, held.PauseReason, workflow.PauseReasonRecoveryHeld)
 		}
 	})
+}
+
+func TestStartWorkflowRunHoldsRunOnFailedTopologyLaunch(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	bugbash, err := f.handler.RunControl.Workflows.Resolver.ForSession(t.Context(), f.sess.WorkspacePath, f.sess.ID, "bugbash", "1.1.1")
+	testutil.FailErr(t, "load bugbash manifest", err)
+	bugbash.Retired = false
+	f.handler.RunControl.Workflows.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(bugbash.ID, bugbash.Version): bugbash,
+	})
+	f.handler.Topology.SessionStore = failingTopologySessionStore{
+		Sessions: f.handler.Topology.SessionStore,
+		err:      errors.New("session store unavailable for topology launch"),
+	}
+	body := fmt.Sprintf(`{"operation_id":%q,"workflow_id":"bugbash","workflow_version":"1.1.1","request":"check bugs"}`, uuid.NewString())
+	got := decodeOK[wire.WorkflowRun](t, f.postJSON(t, "/v1/sessions/"+f.sess.ID+"/workflow-runs", body), http.StatusCreated)
+	if got.Status != wire.WorkflowRunStatusPaused || got.PauseReason != workflow.PauseReasonRecoveryHeld {
+		t.Fatalf("response run = (%q, %q), want (paused, %q)", got.Status, got.PauseReason, workflow.PauseReasonRecoveryHeld)
+	}
+	stored, err := f.handler.RunControl.Workflows.Store.Runs.Get(t.Context(), got.ID)
+	testutil.FailErr(t, "reload started run", err)
+	if stored.Status != wire.WorkflowRunStatusPaused || stored.PauseReason != workflow.PauseReasonRecoveryHeld {
+		t.Fatalf("stored run = (%q, %q), want (paused, %q)", stored.Status, stored.PauseReason, workflow.PauseReasonRecoveryHeld)
+	}
+}
+
+func TestLaunchBlueprintHoldsRunOnFailedTopologyLaunch(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	planManifest, err := f.handler.RunControl.Workflows.Resolver.ForSession(t.Context(), f.sess.WorkspacePath, f.sess.ID, "plan", "1.0.1")
+	testutil.FailErr(t, "load plan manifest", err)
+	bugbash, err := f.handler.RunControl.Workflows.Resolver.ForSession(t.Context(), f.sess.WorkspacePath, f.sess.ID, "bugbash", "1.1.1")
+	testutil.FailErr(t, "load bugbash manifest", err)
+	bugbash.Retired = false
+	bugbash.Blueprint = planManifest.Blueprint
+	f.handler.RunControl.Workflows.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(bugbash.ID, bugbash.Version): bugbash,
+	})
+	f.handler.Topology.SessionStore = failingTopologySessionStore{
+		Sessions: f.handler.Topology.SessionStore,
+		err:      errors.New("session store unavailable for topology launch"),
+	}
+	bp, err := f.blueprints.Create(t.Context(), f.project.ID, "Launch plan", "", "", "# Plan\n")
+	testutil.FailErr(t, "create blueprint", err)
+
+	launched := decodeOK[wire.LaunchBlueprintResponse](t,
+		f.postJSON(t, "/v1/projects/"+f.project.ID+"/blueprints/"+bp.ID+"/launch", `{"target_workflow_id":"bugbash"}`),
+		http.StatusCreated)
+	if launched.SessionID == "" || launched.WorkflowRunID == "" {
+		t.Fatalf("launch response = %+v, want session_id and workflow_run_id", launched)
+	}
+	stored, err := f.handler.RunControl.Workflows.Store.Runs.Get(t.Context(), launched.WorkflowRunID)
+	testutil.FailErr(t, "reload launched run", err)
+	if stored.Status != wire.WorkflowRunStatusPaused || stored.PauseReason != workflow.PauseReasonRecoveryHeld {
+		t.Fatalf("stored launched run = (%q, %q), want (paused, %q)", stored.Status, stored.PauseReason, workflow.PauseReasonRecoveryHeld)
+	}
 }

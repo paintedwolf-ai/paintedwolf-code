@@ -6,8 +6,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -123,4 +127,132 @@ func TestWorkflowStartWakeCountsHumanVsCoordinator(t *testing.T) {
 			t.Fatalf("non-human start model requests = %d, want 0", len(reqs))
 		}
 	})
+}
+
+func TestRestartOpenChatKeepsRunningWorkflowsAndContinues(t *testing.T) {
+	storeDir := t.TempDir()
+	h := wiring.BuildForTestAt(t, storeDir, wiring.WithRecordingLLM(), wiring.WithoutCoordinatorLoop())
+	ctx := h.OwnerCtx(t, t.Context())
+	dir := h.ProjectDir(t, "restart-keep-running")
+	sessWorker, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureSpec}, dir)
+	testutil.FailErr(t, "create session with waiting worker", err)
+	projectID := sessWorker.ProjectID
+	runWorker, err := h.Workflows.Manager.Starts.StartHuman(ctx, sessWorker.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "plan with waiting worker",
+	})
+	testutil.FailErr(t, "start run with waiting worker", err)
+	testutil.FailErr(t, "ack worker run wake", h.Workflows.Manager.Children.AcknowledgePhaseEntry(ctx, runWorker.ID, 1, runWorker.CurrentPhase))
+
+	// Put a real worker job into waiting status for runWorker.
+	jobID, err := h.Workers.Queue.EnqueueWithProjectID(ctx, projectID, api.WorkerTask{
+		ID:              uuid.NewString(),
+		Label:           "inspect repository layout",
+		Brief:           "inspect repository layout",
+		ParentSessionID: sessWorker.ID,
+		WorkflowRunID:   runWorker.ID,
+		AgentType:       "repo_researcher",
+		WorkerName:      "reader-1",
+		Prompt:          "inspect repository layout",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker task", err)
+	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+		ProjectID:       projectID,
+		ExecutionTarget: api.ExecutionTargetLocal,
+		ClaimedBy:       "restart-test",
+	})
+	testutil.FailErr(t, "claim worker task", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed = %+v, want job %s", claimed, jobID)
+	}
+	parked, err := h.Workers.Queue.Park(ctx, claimed)
+	testutil.FailErr(t, "park worker task", err)
+	if !parked {
+		t.Fatal("expected worker task to park into waiting status")
+	}
+	if task, ok := h.Workers.Tasks.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+		t.Fatalf("worker task = %+v (ok=%v), want waiting", task, ok)
+	}
+
+	// Second session: running workflow with nothing open (no workers, no asks, no approvals).
+	sessIdle, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureSpec, ProjectID: projectID}, projectID)
+	testutil.FailErr(t, "create session with nothing open", err)
+	runIdle, err := h.Workflows.Manager.Starts.StartHuman(ctx, sessIdle.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "plan with nothing open",
+	})
+	testutil.FailErr(t, "start run with nothing open", err)
+	testutil.FailErr(t, "ack idle run wake", h.Workflows.Manager.Children.AcknowledgePhaseEntry(ctx, runIdle.ID, 1, runIdle.CurrentPhase))
+
+	testutil.FailErr(t, "close before restart", h.Close())
+
+	// Restart against the same durable store.
+	after := wiring.BuildForTestAt(t, storeDir, wiring.WithRecordingLLM(), wiring.WithoutCoordinatorLoop())
+	afterCtx := after.OwnerCtx(t, t.Context())
+	testutil.FailErr(t, "RecoverOpenRuns after restart", after.Workflows.Manager.Children.RecoverOpenRuns(afterCtx))
+
+	for _, tc := range []struct {
+		name      string
+		sessionID string
+		runID     string
+	}{
+		{"waiting_worker", sessWorker.ID, runWorker.ID},
+		{"nothing_open", sessIdle.ID, runIdle.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Opening the chat must not interrupt the running workflow.
+			_, err := after.Sessions.Manager.Runner.Transcript.GetTranscriptPage(afterCtx, tc.sessionID, api.TranscriptPageQuery{})
+			testutil.FailErr(t, "GetTranscriptPage after restart", err)
+			err = after.Sessions.Manager.Runner.Transcript.ReadWholeTranscript(afterCtx, tc.sessionID, func(api.SessionTranscriptPage) error { return nil })
+			testutil.FailErr(t, "ReadWholeTranscript after restart", err)
+
+			got, err := after.Workflows.Manager.Store.Runs.Get(afterCtx, tc.runID)
+			testutil.FailErr(t, "reload run after opening chat", err)
+			if got.Status != api.WorkflowRunStatusRunning {
+				t.Fatalf("run status after restart + open chat = %q, want running", got.Status)
+			}
+
+			// A new message goes on with the active workflow.
+			reqsBefore := len(after.Recording.AllRequests())
+			row, _, err := after.Sessions.Manager.Submissions.AdmitPrompt(afterCtx, tc.sessionID, uuid.NewString(), "continue with the plan", promptinput.Input{
+				TurnKind: turnkind.User,
+				Text:     "continue with the plan",
+			})
+			testutil.FailErr(t, "admit follow-up message", err)
+			_, err = after.Sessions.Manager.Submissions.RunPromptSubmission(afterCtx, row.ID)
+			testutil.FailErr(t, "run follow-up message", err)
+			if tc.name == "waiting_worker" {
+				// While a worker is waiting, a new message queues until the person sends it now.
+				draft := after.Sessions.Manager.Chats.Drafts.Snapshot(tc.sessionID)
+				_, err = after.Sessions.Manager.Chats.Drafts.Send(afterCtx, tc.sessionID, draft.Revision)
+				testutil.FailErr(t, "send queued follow-up message", err)
+				testutil.FailErr(t, "drain follow-up message", after.Sessions.Manager.Submissions.DrainPromptSubmissions(afterCtx, tc.sessionID))
+			}
+
+			sub, err := after.Sessions.Manager.Submissions.GetPromptSubmission(afterCtx, row.ID)
+			testutil.FailErr(t, "read follow-up submission", err)
+			if sub.Status != store.PromptSubmissionComplete {
+				t.Fatalf("follow-up submission status = %q, want complete", sub.Status)
+			}
+			if reqsAfter := len(after.Recording.AllRequests()); reqsAfter <= reqsBefore {
+				t.Fatalf("model requests = %d (before %d), want follow-up turn to reach model", reqsAfter, reqsBefore)
+			}
+			activeAfter, err := after.Workflows.Manager.Store.Runs.ActiveBySession(afterCtx, tc.sessionID)
+			testutil.FailErr(t, "read active run after follow-up message", err)
+			if activeAfter == nil || activeAfter.ID != tc.runID || activeAfter.Status != api.WorkflowRunStatusRunning {
+				t.Fatalf("active run after follow-up = %+v, want %s running", activeAfter, tc.runID)
+			}
+			msgs, err := after.Store.Transcript.GetMessages(afterCtx, tc.sessionID)
+			testutil.FailErr(t, "read transcript after follow-up", err)
+			foundStamped := false
+			for _, m := range msgs {
+				if m.Role == api.MessageRoleUser && m.Content == "continue with the plan" && m.WorkflowRunID == tc.runID {
+					foundStamped = true
+					break
+				}
+			}
+			if !foundStamped {
+				t.Fatalf("follow-up user message was not stamped with active workflow run %s", tc.runID)
+			}
+		})
+	}
 }

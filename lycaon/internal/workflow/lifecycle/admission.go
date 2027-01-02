@@ -24,7 +24,6 @@ type Admission struct {
 	Runs                       RunReader
 	Starts                     StartRepository
 	SessionStore               Sessions
-	TurnStore                  Turns
 	Resolver                   *workflowcatalog.Resolver
 	Events                     *events.Publisher
 	Barrier                    StartBarrier
@@ -71,7 +70,7 @@ func (m *Admission) HumanText(ctx context.Context, sessionID string, req api.Sta
 
 // beginStartingWorkflowActivity covers phase entry before the initial wake turn.
 func (m *Admission) beginStartingWorkflowActivity(ctx context.Context, sessionID string) func() {
-	if m == nil || m.Events == nil || (m.SessionStore == nil || m.TurnStore == nil) {
+	if m == nil || m.Events == nil || m.SessionStore == nil {
 		return func() {}
 	}
 	sess, err := m.SessionStore.Get(ctx, sessionID)

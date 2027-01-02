@@ -29,8 +29,8 @@ type entryDeliveryDecision struct {
 
 // entryDelivery is the single common decision for whether run's committed
 // phase entry still owes coordinator delivery (and is not turn-blocked) or is
-// held by an open host obligation. WakePhase, reconcileRunning, and transcript
-// orphan recovery all consult this decision.
+// held by an open host obligation. WakePhase and reconcileRunning both consult
+// this decision.
 func (m *Children) entryDelivery(ctx context.Context, run *api.WorkflowRun, vars map[string]any, allowLegacyWake bool) (entryDeliveryDecision, error) {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return entryDeliveryDecision{}, nil
@@ -59,23 +59,6 @@ func (m *Children) entryDelivery(ctx context.Context, run *api.WorkflowRun, vars
 		dec.hostHeld = held
 	}
 	return dec, nil
-}
-
-// EntryOwesWork reports whether run's committed phase entry still owes
-// coordinator delivery or is held by an open host obligation.
-func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (bool, error) {
-	if m == nil || m.Runs == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return false, nil
-	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-	if err != nil {
-		return false, err
-	}
-	dec, err := m.entryDelivery(ctx, run, vars, false)
-	if err != nil {
-		return false, err
-	}
-	return dec.wakeOwed || dec.hostHeld, nil
 }
 
 const (
@@ -314,25 +297,31 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 	return unread
 }
 
-func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) {
+// HoldForRecovery places a recoverable pause hold on run when a required
+// post-commit step (such as topology launch) fails, returning the updated run.
+func (m *Children) HoldForRecovery(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
+	return m.holdUnrecoverableRun(ctx, run, cause)
+}
+
+func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRun, cause error) *api.WorkflowRun {
 	if m == nil || run == nil || cause == nil {
-		return
+		return nil
 	}
 	slog.WarnContext(ctx, "workflow recovery held run",
 		"run_id", run.ID, "phase", run.CurrentPhase, "status", run.Status, "error", cause)
 	if m.Journal == nil {
 		slog.WarnContext(ctx, "workflow recovery hold not saved: journal unavailable", "run_id", run.ID, "error", cause)
-		return
+		return nil
 	}
 	unlockVars := m.Vars.Lock(run.ID)
 	defer unlockVars()
 	current, err := m.Runs.Get(ctx, run.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "workflow recovery hold not saved: reload failed", "run_id", run.ID, "error", err)
-		return
+		return nil
 	}
 	if current == nil || current.Status.IsTerminal() {
-		return
+		return current
 	}
 	now := time.Now().UTC()
 	reason := PauseReasonRecoveryHeld
@@ -343,7 +332,8 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 	boundary := runstate.NewCommandBoundary(current, current.Revision, "paused", current.CurrentPhase, reason)
 	if err := m.Journal.Commit(ctx, current, "recovery_hold", struct{ Reason string }{Reason: reason}, nil, &boundary, "", runstate.WorkerMutation{HoldPending: true}, nil); err != nil {
 		slog.WarnContext(ctx, "workflow recovery could not persist hold", "run_id", current.ID, "error", err)
-		return
+		return nil
 	}
 	m.Publication.PublishSession(ctx, current)
+	return current
 }
