@@ -300,7 +300,7 @@ func (m *Service) maxBodyBytes() int {
 }
 
 // ForPaths renders the policy chain for suggested task paths.
-func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string, paths []string) (api.Message, error) {
+func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string, paths []string) ([]api.Message, error) {
 	sess := &api.Session{ID: sessionID, WorkspacePath: workspacePath}
 	if m.store != nil {
 		if loaded, err := m.store.Get(ctx, sessionID); err == nil && loaded != nil {
@@ -309,10 +309,10 @@ func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string,
 	}
 	applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess)
 	if err != nil {
-		return api.Message{}, err
+		return nil, err
 	}
 	if !applies {
-		return api.Message{}, nil
+		return nil, nil
 	}
 	return m.forPaths(ctx, sess, paths)
 }
