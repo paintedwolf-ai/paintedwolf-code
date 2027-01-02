@@ -310,6 +310,8 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// VariableElementKeys returns the sorted indexes of an indexed array, or nil.
+	VariableElementKeys(name string) []int64
 	// MissingFolder returns a lost reserved folder name for the indexed
 	// value. ElementFolders is its ordered projection for array expansion.
 	MissingFolder(name string, index int64) string

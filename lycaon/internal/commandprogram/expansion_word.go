@@ -214,7 +214,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 				return err
 			}
 			elems, _ := scopeArrayElements(r.scope, part.Name)
-			return r.emitElements(elems, scopeArrayElementKeys(r.scope, part.Name), r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
+			return r.emitElements(elems, r.scope.VariableElementKeys(part.Name), r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
 		}
 		elems, _ := scopeArrayElements(r.scope, part.Name)
 		return r.emit(ctx, strconv.Itoa(len(elems)), quoted)

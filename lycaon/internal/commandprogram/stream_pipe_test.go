@@ -148,3 +148,33 @@ func TestBytePipeOriginsDeduplicatesAndCopies(t *testing.T) {
 		t.Fatalf("Origins returned aliased slice: (%v, %v)", afterHeld, after)
 	}
 }
+
+func TestBytePipeOnOriginsNotifiesExistingAndLateAdditions(t *testing.T) {
+	p := fixturePipe(t, t.Context(), 64)
+	var seen [][]string
+	p.OnOrigins(func(held bool, urls []string) {
+		if held {
+			seen = append(seen, urls)
+		}
+	})
+	if len(seen) != 0 {
+		t.Fatalf("empty pipe notified %v", seen)
+	}
+	p.AddOrigins(true, []string{"https://a.example/one"})
+	// Repeating the same origin does not notify again.
+	p.AddOrigins(true, []string{"https://a.example/one"})
+	p.AddOrigins(true, []string{"https://b.example/two"})
+	if len(seen) != 2 || len(seen[0]) != 1 || seen[0][0] != "https://a.example/one" || len(seen[1]) != 2 {
+		t.Fatalf("late listener notifications = %v, want 2 incremental calls", seen)
+	}
+	// A listener registered after origins arrived receives them immediately.
+	var immediate []string
+	p.OnOrigins(func(held bool, urls []string) {
+		if held {
+			immediate = urls
+		}
+	})
+	if len(immediate) != 2 || immediate[0] != "https://a.example/one" || immediate[1] != "https://b.example/two" {
+		t.Fatalf("immediate listener = %v, want [a, b]", immediate)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -301,11 +302,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-				{RootID: p.Roots[0].ID, Path: "f000.go"},
-				{RootID: p.Roots[0].ID, Path: "f001.go"},
-			}, projectsource.DeclarationCoverage{
-				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
-			}, nil
+					{RootID: p.Roots[0].ID, Path: "f000.go"},
+					{RootID: p.Roots[0].ID, Path: "f001.go"},
+				}, projectsource.DeclarationCoverage{
+					Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+				}, nil
 		}
 		release()
 
@@ -327,15 +328,15 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-				{RootID: p.Roots[0].ID, Path: "f000.go"},
-				{RootID: p.Roots[0].ID, Path: "f001.go"},
-			}, projectsource.DeclarationCoverage{
-				Gaps: []projectsource.DeclarationGap{
-					{Reason: projectsource.DeclarationWatchUnproven},
-					{Reason: "catalog_bounded", Count: 3},
-					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
-				},
-			}, nil
+					{RootID: p.Roots[0].ID, Path: "f000.go"},
+					{RootID: p.Roots[0].ID, Path: "f001.go"},
+				}, projectsource.DeclarationCoverage{
+					Gaps: []projectsource.DeclarationGap{
+						{Reason: projectsource.DeclarationWatchUnproven},
+						{Reason: "catalog_bounded", Count: 3},
+						{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+					},
+				}, nil
 		}
 		release()
 
@@ -373,11 +374,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		expiredEntry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-				{RootID: p.Roots[0].ID, Path: "f000.go"},
-			}, projectsource.DeclarationCoverage{
-				Limited: true,
-				Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
-			}, nil
+					{RootID: p.Roots[0].ID, Path: "f000.go"},
+				}, projectsource.DeclarationCoverage{
+					Limited: true,
+					Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+				}, nil
 		}
 		release()
 
@@ -409,4 +410,32 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 			t.Fatalf("expected clean exhaustive result after expiry: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
 		}
 	})
+}
+
+// The first search of a root can start before its catalog publishes anything.
+// What that slice reads belongs to the generation it waited for, so it keeps
+// its declarations and offers a continuation even when watch coverage is incomplete.
+func TestSymbolSearchKeepsItsFirstSliceOfAColdRoot(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
+	trees := sourcecatalog.Process().Trees
+	testutil.FailErr(t, "return the root to cold", trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
+	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "search the cold root", err)
+	if len(first.Hits) == 0 || !slices.ContainsFunc(first.Issues, func(issue search.Issue) bool {
+		return issue.Reason == search.IssueSymbolPending
+	}) {
+		t.Fatalf("cold slice discarded what it read: hits=%d issues=%+v", len(first.Hits), first.Issues)
+	}
+	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	last := first
+	for range 4 {
+		if len(last.Issues) == 0 {
+			break
+		}
+		last, err = e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+		testutil.FailErr(t, "continue the search", err)
+	}
+	if len(last.Hits) != twoSliceFiles || len(last.Issues) != 0 {
+		t.Fatalf("cold search did not converge: hits=%d issues=%+v", len(last.Hits), last.Issues)
+	}
 }

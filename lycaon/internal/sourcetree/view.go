@@ -117,6 +117,23 @@ func (v *View) Disclose(ctx context.Context, basis *RulesBasis, changes ...Inten
 	})
 }
 
+// DiscloseIfUnset applies each change whose address has no explicit rule in
+// this view yet, leaving any rule already chosen by the user untouched.
+func (v *View) DiscloseIfUnset(ctx context.Context, changes ...IntentEntry) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	return v.changeDisclosures(ctx, func(rules *Rules) []IntentEntry {
+		var unset []IntentEntry
+		for _, change := range changes {
+			if !rules.At(change.Address).Explicit {
+				unset = append(unset, change)
+			}
+		}
+		return unset
+	})
+}
+
 func (v *View) Toggle(ctx context.Context, basis *RulesBasis, address Address, collapseDescendants bool) error {
 	if !validAddress(address) {
 		return ErrAddress

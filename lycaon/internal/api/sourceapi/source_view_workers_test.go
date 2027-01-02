@@ -447,3 +447,99 @@ func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.
 		return false
 	})
 }
+
+func TestSavedChatDisclosuresApplyOnlyForUnsetFoldersAndNeverOverwriteUserClose(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	p := sourceViewFixtureProject(t, server)
+	owner := testutil.HostOwner()
+	scope := pagedview.Scope{Person: owner.ID, Project: p.ID}
+
+	chatID := uuid.NewString()
+	wsKey1 := uuid.NewString()
+	wsKey2 := uuid.NewString()
+	rootID := p.Roots[0].ID
+
+	// Create view with saved disclosures for wsKey1 (already listed) and wsKey2 (not listed yet).
+	saved := []wire.SourceTreeDisclosure{
+		{Address: wire.SourceTreeAddress{WorkspaceKey: wsKey1, RootID: wsKey1, Path: "."}, Open: true},
+		{Address: wire.SourceTreeAddress{WorkspaceKey: wsKey2, RootID: wsKey2, Path: "."}, Open: true},
+	}
+	workers1 := workerWorkspaceProjection{
+		details: []wire.WorkerWorkspaceDescriptor{
+			{WorkspaceKey: wsKey1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
+		},
+		tree: []sourcetree.WorkerWorkspace{
+			{
+				WorkspaceKey: wsKey1,
+				BindingJobID: "job-1",
+				Label:        "worker-1",
+				State:        workerworkspace.StateReady,
+				Incarnation:  "inc-1",
+				Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+			},
+		},
+		familySessions: map[string]struct{}{chatID: {}},
+	}
+	known, pending, err := partitionChatDisclosures(rootIDsOfProject(p), nil, workers1.tree, saved)
+	testutil.FailErr(t, "partition saved disclosures", err)
+	if len(known) != 1 || known[0].Address.WorkspaceKey != wsKey1 || len(pending) != 1 || pending[0].Address.WorkspaceKey != wsKey2 {
+		t.Fatalf("partition = (known=%+v, pending=%+v), want wsKey1 known and wsKey2 pending", known, pending)
+	}
+
+	req := wire.SourceTreeViewCreate{
+		Kind:        "tree",
+		OperationID: uuid.NewString(),
+		ClientID:    "window:saved-disclosures",
+		WorkspaceID: p.WorkspaceID(),
+		Intent:      wire.SourceTreeIntent{ChatID: chatID, IncludeWorkers: true, Disclosures: known},
+	}
+	view := server.Trees.newTreeView(scope, p, req, chatLocationProjection{}, workers1)
+	t.Cleanup(view.close)
+	view.navigation.pendingSavedDisclosures = pending
+	testutil.FailErr(t, "apply initial disclosures", view.navigation.tree.Disclose(t.Context(), nil, treeDisclosures(known)...))
+
+	// wsKey1 is open from creation.
+	if !view.navigation.tree.Rules().At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+		t.Fatal("expected wsKey1 to be open from initial disclosures")
+	}
+
+	// User closes wsKey1.
+	testutil.FailErr(t, "user closes wsKey1", view.navigation.tree.Disclose(t.Context(), nil, sourcetree.IntentEntry{
+		Address:    sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."},
+		Disclosure: sourcetree.Disclosure{Open: false},
+	}))
+
+	// Now wsKey2 appears on a same-chat refresh. wsKey2 opens (it had no rule), while wsKey1 stays closed.
+	workers2 := workerWorkspaceProjection{
+		details: append(workers1.details, wire.WorkerWorkspaceDescriptor{
+			WorkspaceKey: wsKey2, BindingJobID: "job-2", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-2",
+		}),
+		tree: append(workers1.tree, sourcetree.WorkerWorkspace{
+			WorkspaceKey: wsKey2,
+			BindingJobID: "job-2",
+			Label:        "worker-2",
+			State:        workerworkspace.StateReady,
+			Incarnation:  "inc-2",
+			Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+		}),
+		familySessions: map[string]struct{}{chatID: {}},
+	}
+	testutil.FailErr(t, "install updated workers", view.installTreeChat(t.Context(), chatID, chatLocationProjection{}, workers2, nil))
+
+	rules := view.navigation.tree.Rules()
+	if rules.At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+		t.Fatal("user-closed wsKey1 was reopened")
+	}
+	if !rules.At(sourcetree.Address{WorkspaceKey: wsKey2, Root: wsKey2, Path: "."}).Open {
+		t.Fatal("newly listed wsKey2 did not receive its pending saved open disclosure")
+	}
+
+	// DiscloseIfUnset never overwrites the user's explicit close on wsKey1.
+	testutil.FailErr(t, "DiscloseIfUnset on closed wsKey1", view.navigation.tree.DiscloseIfUnset(t.Context(), sourcetree.IntentEntry{
+		Address:    sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."},
+		Disclosure: sourcetree.Disclosure{Open: true},
+	}))
+	if view.navigation.tree.Rules().At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+		t.Fatal("DiscloseIfUnset overwrote an explicit user close")
+	}
+}

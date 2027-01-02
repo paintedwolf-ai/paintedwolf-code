@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -475,5 +476,62 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		if !present || string(content.Body) != want {
 			t.Fatalf("PublishedContent(%q) = (%q, %v), want (%q, true)", name, content.Body, present, want)
 		}
+	}
+}
+
+func TestOverlayPlanSeparatesSameRelPathAcrossAttachedFolders(t *testing.T) {
+	roots := []projectroot.RootRef{
+		{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true},
+		{ID: "docs", Label: "docs", Path: t.TempDir()},
+	}
+	manifestA := checkpoint.Manifest{
+		CheckpointID: "cp-a",
+		Entries: []layeredfs.PathChange{
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "README.md"}, Kind: layeredfs.EntryRegular},
+		},
+	}
+	manifestB := checkpoint.Manifest{
+		CheckpointID: "cp-b",
+		Entries: []layeredfs.PathChange{
+			{Path: layeredfs.QualifiedPath{RootID: "docs", Rel: "README.md"}, Kind: layeredfs.EntryRegular},
+		},
+	}
+
+	changesA, err := CheckpointResult(&api.WorkerTask{}, roots, nil, manifestA).Changes(t.Context())
+	testutil.FailErr(t, "inspect primary root change", err)
+	entriesA, err := WorkerChangedEntries(changesA.Entries)
+	testutil.FailErr(t, "entries A", err)
+
+	changesB, err := CheckpointResult(&api.WorkerTask{}, roots, nil, manifestB).Changes(t.Context())
+	testutil.FailErr(t, "inspect attached root change", err)
+	entriesB, err := WorkerChangedEntries(changesB.Entries)
+	testutil.FailErr(t, "entries B", err)
+
+	pathsA := workercompletion.EntryPaths(entriesA)
+	pathsB := workercompletion.EntryPaths(entriesB)
+	if !slices.Equal(pathsA, []string{"README.md"}) || !slices.Equal(pathsB, []string{"@docs/README.md"}) {
+		t.Fatalf("EntryPaths = (%v, %v), want ([README.md], [@docs/README.md])", pathsA, pathsB)
+	}
+
+	plan := overlayplan.Build([]overlayplan.LatestResult{
+		{
+			Worker: "a",
+			Handle: "r-a",
+			Jobs: []api.WorkerTask{{
+				ID:     "job-a",
+				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: pathsA}},
+			}},
+		},
+		{
+			Worker: "b",
+			Handle: "r-b",
+			Jobs: []api.WorkerTask{{
+				ID:     "job-b",
+				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: pathsB}},
+			}},
+		},
+	})
+	if len(plan.SharedPaths) != 0 {
+		t.Fatalf("SharedPaths = %+v, want none for README.md in separate attached folders", plan.SharedPaths)
 	}
 }
