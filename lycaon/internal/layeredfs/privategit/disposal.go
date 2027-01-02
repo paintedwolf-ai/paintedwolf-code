@@ -186,9 +186,10 @@ func indexState(ctx context.Context, dir string) (string, error) {
 }
 
 // RebuildsFrom requires the exact state the current checkpoint restorer
-// creates: HEAD, branch refs and the index read from HEAD's tree.
-func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState, stores []string) (bool, error) {
-	if saved.Head != s.Head || saved.Detached != s.Detached || s.Stash != "" || !maps.Equal(s.Refs, saved.Refs) {
+// creates: HEAD, branch refs and the index read from HEAD's tree. given are the refs that the project gave
+// the repository, which saved leaves out while they are unchanged.
+func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState, given map[string]string, stores []string) (bool, error) {
+	if saved.Head != s.Head || saved.Detached != s.Detached || s.Stash != "" || !sameBeyond(s.Refs, saved.Refs, given) {
 		return false, nil
 	}
 	refs, oid := saved.Refs, saved.Detached

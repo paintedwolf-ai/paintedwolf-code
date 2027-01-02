@@ -108,6 +108,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	exec1 := NewGitExecutor(mgr, "view-w1")
 	_, err := exec1.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "w1 status", err)
+	waitForKeepers(t, mgr, "view-w1")
 	m1, _ := mgr.RepoMetrics("view-w1", ".")
 	if m1.BytesImported == 0 {
 		t.Fatalf("expected w1 to import bytes, got %+v", m1)
@@ -118,6 +119,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	exec2 := NewGitExecutor(mgr, "view-w2")
 	_, err = exec2.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "w2 status", err)
+	waitForKeepers(t, mgr, "view-w2")
 	m2, _ := mgr.RepoMetrics("view-w2", ".")
 	if m2.BytesReused == 0 || m2.ObjectsReused == 0 {
 		t.Fatalf("expected w2 to reuse retained objects, got %+v", m2)

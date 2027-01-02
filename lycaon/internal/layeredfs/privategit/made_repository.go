@@ -51,7 +51,9 @@ type MadeRepository struct {
 	gitDir string
 	taken  map[string]layeredfs.ChangeEntry
 	named  namedObjects
-	close  func()
+	// project are the folders that a clone of one of the view's repositories can borrow from.
+	project []authorizedObjectDir
+	close   func()
 }
 
 // Close gives up the repository's files.
@@ -71,7 +73,7 @@ func (r *MadeRepository) Retain(ctx context.Context, m *Manager, checkpointID st
 	if err != nil {
 		return nil, r.leaveOut(ctx, err)
 	}
-	reachable, err := r.repo.retain(ctx, m.store, tips)
+	_, reachable, err := r.repo.retain(ctx, m.store, retainRequest{tips: tips, project: r.project})
 	if err != nil {
 		return nil, r.leaveOut(ctx, err)
 	}
@@ -242,7 +244,7 @@ func (r *madeReader) find() []string {
 
 // read opens the repository of the folder rel. It is nil when that has no commits of its own.
 func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, error) {
-	made := &MadeRepository{Path: layeredfs.QualifiedPath{RootID: r.view.rootID, Rel: rel}}
+	made := &MadeRepository{Path: layeredfs.QualifiedPath{RootID: r.view.rootID, Rel: rel}, project: r.view.allProjectObjects()}
 	gitDir, pointer, err := r.pointer(path.Join(rel, ".git"))
 	if err != nil {
 		return made, made.leaveOut(ctx, err)

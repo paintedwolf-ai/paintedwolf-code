@@ -38,7 +38,7 @@ func TestAWorkersRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 	}
 	readers := map[string]func() string{
 		"after a command": func() string {
-			view.repos["."].keptTips = nil
+			view.repos["."].startTips, view.repos["."].kept = nil, keptObjects{}
 			return answer(retainNewPrivateObjects(ctx, h.mgr, view, "."))
 		},
 		"at a checkpoint": func() string {

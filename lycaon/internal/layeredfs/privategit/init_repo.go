@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -25,8 +24,13 @@ type initializedRepo struct {
 	noSourceRepo   bool
 	// failure is why the last start failed.
 	failure error
-	// keptTips are the tips whose objects leaseID retains.
-	keptTips []string
+	kept    keptObjects
+	// startTips are what the repository started from, when this process made it.
+	startTips map[string]struct{}
+	// proven are tips whose whole history the project had at the last export.
+	proven []string
+	// projectObjects are the folders it borrows from beside the store.
+	projectObjects []authorizedObjectDir
 	// verified means this process established or checked the repository, so later Git access
 	// trusts it without reading it again.
 	verified bool
@@ -39,7 +43,7 @@ func initializePrivateRepo(
 	repoRel string,
 	targetWorktreeDir string,
 ) (*initializedRepo, error) {
-	start := time.Now()
+	began := time.Now()
 	forbidden := forbiddenTargetDirs(mgr, view.viewID)
 	layout, err := resolveSourceRepoLayout(view.trunkDir, repoRel, view.authorizedGitDirs, forbidden)
 	if err != nil {
@@ -79,7 +83,7 @@ func initializePrivateRepo(
 		return nil, err
 	}
 
-	tipOIDs, initRefs, err := capturedTips(ctx, mgr.store, stageBase, stageGitDir)
+	start, err := capturedObjects(ctx, mgr, view, stageBase, stageGitDir)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -91,10 +95,20 @@ func initializePrivateRepo(
 		}
 	}
 
-	importMetrics, reachableOIDs, err := importRepositoryObjectsAuthorized(ctx, mgr.store, layout.authorizedObjects, tipOIDs)
-	if err != nil {
+	// Nothing outside the worker's folder can serve a copied one later.
+	var importMetrics InitMetrics
+	var reachableOIDs []string
+	project := layout.authorizedObjects
+	if view.materialized {
+		importMetrics, reachableOIDs, err = importRepositoryObjectsAuthorized(ctx, mgr.store, project, start.tips)
+		if err != nil {
+			cleanupStage()
+			return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
+		}
+		project = nil
+	} else if err := os.MkdirAll(filepath.Join(stageGitDir, projectObjectsName), 0o755); err != nil {
 		cleanupStage()
-		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
+		return nil, err
 	}
 
 	leaseID, err := mgr.store.RetainForView(view.viewID+":"+repoRel, reachableOIDs)
@@ -109,7 +123,7 @@ func initializePrivateRepo(
 		cleanupStage()
 		return nil, err
 	}
-	if err := os.WriteFile(altPath, []byte(mgr.store.ObjectsDir()+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(altPath, []byte(strings.Join(view.alternatesOf(mgr.store, repoRel, project), "\n")+"\n"), 0o644); err != nil {
 		_ = mgr.store.ReleaseLease(leaseID)
 		cleanupStage()
 		return nil, err
@@ -174,16 +188,17 @@ func initializePrivateRepo(
 	}
 
 	importMetrics.Attempts = attempts
-	importMetrics.Duration = time.Since(start)
+	importMetrics.Duration = time.Since(began)
 	importMetrics.State = StateReady
 	return &initializedRepo{
 		repoRel:        repoRel,
 		worktreeDir:    targetWorktreeDir,
 		privateGitDir:  finalGitDir,
 		leaseID:        leaseID,
-		keptTips:       tipOIDs,
+		startTips:      tipSet(start.tips),
+		projectObjects: project,
 		initialHeadOID: head.oid,
-		initialRefs:    initRefs,
+		initialRefs:    start.refs,
 		submoduleRels:  layout.submoduleRels,
 		metrics:        importMetrics,
 		verified:       true,
@@ -213,67 +228,6 @@ func sanitizeRepoKey(repoRel string) string {
 		return "root"
 	}
 	return strings.ReplaceAll(clean, "/", "__")
-}
-
-func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedView, repoRel string) error {
-	if mgr == nil || view == nil {
-		return nil
-	}
-	repoRel = cleanSlashRel(repoRel)
-	if mgr.cfg.FailObjectRetentionHook != nil {
-		if hErr := mgr.cfg.FailObjectRetentionHook(view.viewID, repoRel); hErr != nil {
-			return fmt.Errorf("%w: %w", ErrCorruptObjectStore, hErr)
-		}
-	}
-	view.mu.Lock()
-	repo := view.repos[repoRel]
-	var kept []string
-	if repo != nil && repo.leaseID != "" {
-		kept = repo.keptTips
-	}
-	view.mu.Unlock()
-	if repo == nil || repo.privateGitDir == "" {
-		return nil
-	}
-	opened, err := openViewRepo(mgr, view, repo.privateGitDir)
-	if err != nil {
-		return because(CauseRepositoryUnreadable, err)
-	}
-	defer opened.close()
-	tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
-	if err != nil {
-		return err
-	}
-	if len(tipOIDs) == 0 || slices.Equal(tipOIDs, kept) {
-		return nil
-	}
-	reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
-	if err != nil {
-		return err
-	}
-	newLeaseID, err := mgr.store.RetainForView(view.viewID+":"+repoRel, reachable)
-	if err != nil {
-		return because(CauseStoreFailed, err)
-	}
-	if err := writeDurableRepoRecord(mgr, view, view.viewID, durableRepoRecord{
-		RepoRel:        repoRel,
-		Status:         repoStatusEstablished,
-		PrivateGitDir:  repo.privateGitDir,
-		LeaseID:        newLeaseID,
-		InitialHeadOID: repo.initialHeadOID,
-		InitialRefs:    repo.initialRefs,
-	}); err != nil {
-		_ = mgr.store.ReleaseLease(newLeaseID)
-		return because(CauseStoreFailed, err)
-	}
-	view.mu.Lock()
-	oldLease := repo.leaseID
-	repo.leaseID, repo.keptTips = newLeaseID, tipOIDs
-	view.mu.Unlock()
-	if oldLease != "" && oldLease != newLeaseID {
-		_ = mgr.store.ReleaseLease(oldLease)
-	}
-	return nil
 }
 
 const defaultCaptureAttempts = 4

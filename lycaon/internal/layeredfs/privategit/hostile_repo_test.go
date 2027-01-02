@@ -246,14 +246,14 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	testutil.FailErr(t, "read tips", err)
 	testutil.FailErr(t, "move repository away", os.Rename(h.git, h.git+".old"))
 	testutil.FailErr(t, "put another in its place", os.CopyFS(h.git, os.DirFS(filepath.Join(h.secret, ".git"))))
-	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository after a command: %v", err)
 	}
 	_, named, err := opened.checkpointState()
 	testutil.FailErr(t, "read the opened repository", err)
 	tips, err = named.tips(t.Context(), h.mgr.store.ObjectsDir())
 	testutil.FailErr(t, "read its tips", err)
-	if _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
+	if _, _, err := opened.retain(t.Context(), h.mgr.store, retainRequest{tips: tips}); !errors.Is(err, ErrUnauthorizedGitTarget) {
 		t.Fatalf("a swapped repository at a checkpoint: %v", err)
 	}
 	if storeHasObjectOnDisk(h.mgr.store, h.secretHead) {
