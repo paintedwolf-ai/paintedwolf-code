@@ -41,9 +41,14 @@ func TestBundledPresentationValidates(t *testing.T) {
 
 func TestBundledPresentationCoversEverySchemaTool(t *testing.T) {
 	cfg, schemas, _ := loadBundled(t)
-	if len(cfg.Tools) != len(schemas.Tools) {
-		t.Fatalf("tool-presentation.yaml has %d tools, tools/schemas has %d — they must stay 1:1",
-			len(cfg.Tools), len(schemas.Tools))
+	operations := 0
+	for _, entry := range schemas.Tools {
+		if !entry.ColumnsOnly {
+			operations++
+		}
+	}
+	if len(cfg.Tools) != operations {
+		t.Fatalf("tool-presentation.yaml has %d tools, the schemas have %d — they must stay 1:1", len(cfg.Tools), operations)
 	}
 }
 
@@ -229,8 +234,8 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "update_progress"}},
-		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "task", "wait"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "update_progress"}},
+		{VisibilityLongRunning, []string{"command", "delegate_dispatch", "python", "task", "wait", "workers_insert"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
@@ -305,11 +310,9 @@ func TestValidateRejectsClosedEnumTitleKey(t *testing.T) {
 
 func TestValidateAcceptsPrintableTitleKeyShapes(t *testing.T) {
 	for _, tc := range []struct{ tool, key string }{
-		{"copy", "copies"},             // array of {from,to}
-		{"update_progress", "replace"}, // array of {label}
-		{"update_progress", "update"},  // array of {id}
-		{"stat", "paths"},              // array of strings
-		{"read", "path"},               // plain string
+		{"copy", "copies"}, // array of {from,to}
+		{"stat", "paths"},  // array of strings
+		{"read", "path"},   // plain string
 	} {
 		cfg, schemas, retirements := loadBundled(t)
 		entry := cfg.Tools[tc.tool]
@@ -394,8 +397,8 @@ func TestActivityPresentationWeights(t *testing.T) {
 			t.Errorf("activity for %q = %+v (weight %d), want %+v", tool, activity, activity.Weight(), want)
 		}
 	}
-	if len(activities) != len(cfg.Tools)+len(cfg.RetiredTools) {
-		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.Tools)+len(cfg.RetiredTools))
+	if len(activities) != len(cfg.allEntries()) {
+		t.Errorf("activity presentations cover %d tools, want %d", len(activities), len(cfg.allEntries()))
 	}
 }
 
@@ -416,15 +419,15 @@ func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 	read := cfg.Tools["read"]
 	read.Label = ""
 	cfg.Tools["read"] = read
-	task := cfg.Tools["task"]
-	task.Label = ""
-	cfg.Tools["task"] = task
+	python := cfg.Tools["python"]
+	python.Label = ""
+	cfg.Tools["python"] = python
 
 	err := cfg.Validate(schemas, retirements)
 	if err == nil {
 		t.Fatal("expected missing labels to fail validation")
 	}
-	for _, want := range []string{`tool "read": label is required`, `tool "task": label is required`} {
+	for _, want := range []string{`tool "read": label is required`, `tool "python": label is required`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error should contain %q, got: %v", want, err)
 		}
@@ -458,7 +461,7 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 
 	t.Run("a retired tool's own entry wins over its successor", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
-		const name = "delegate_dispatch"
+		const name = "delegate_status"
 		if cfg.RetiredSuccessors(retirements)[name] == "" {
 			t.Fatalf("control: %q is not presented as a successor", name)
 		}
@@ -500,18 +503,17 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects invalid program_activity, watch_role, and title_format", func(t *testing.T) {
+	t.Run("rejects invalid program_activity and title_format", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
 		cmd := cfg.Tools["command"]
 		cmd.ProgramActivity = "invalid"
-		cmd.WatchRole = "invalid"
 		cmd.TitleFormat = "invalid"
 		cfg.Tools["command"] = cmd
 		err := cfg.Validate(schemas, retirements)
 		if err == nil {
 			t.Fatal("expected invalid property values to fail validation")
 		}
-		for _, want := range []string{"program_activity", "watch_role", "title_format"} {
+		for _, want := range []string{"program_activity", "title_format"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error should mention %q, got: %v", want, err)
 			}

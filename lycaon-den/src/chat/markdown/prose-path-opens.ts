@@ -1,3 +1,4 @@
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 import type { CitationGrounding } from "../../api/types.ts";
 import { escapeHtml } from "./html-escape.ts";
 import { renderProjectPathButton } from "./markdown-project-path-link.ts";
@@ -29,7 +30,7 @@ export type ProsePathResolveOpts = {
 
 
 function normalizeCitedPath(raw: string | undefined): string {
-  let path = (raw ?? "").trim().replace(/\\/g, "/");
+  let path = slashPath(raw ?? "");
   while (path.startsWith("./")) path = path.slice(2);
   return path;
 }

@@ -532,10 +532,10 @@ index 04ca7e4234fbfdeb00d383e719b82097d4b2ded5..8ca43a4653bbd1a0ca61ca0ee413793c
  }
 diff --git b/statement_control.go b/statement_control.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..3eb0a26642773b69904eb263627c13b1f04969e6
+index 0000000000000000000000000000000000000000..2d047b3bdf8d8cf84f93194e37d7083f5cf9dbe7
 --- /dev/null
 +++ b/statement_control.go
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,113 @@
 +package sqlite
 +
 +import (
@@ -622,6 +622,10 @@ index 0000000000000000000000000000000000000000..3eb0a26642773b69904eb263627c13b1
 +	err = c.finalize(stmt)
 +	return
 +}
++
++// ErrorOffset is the byte of the statement at which the last call failed, or -1
++// when SQLite knows no place for the error.
++func (c *conn) ErrorOffset() int { return int(sqlite3.Xsqlite3_error_offset(c.tls, c.db)) }
 +
 +func (c *conn) Lex(text string) ([]string, bool, error) {
 +	if strings.IndexByte(text, 0) >= 0 {

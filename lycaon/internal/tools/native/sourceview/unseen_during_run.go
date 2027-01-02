@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // maxSavesDuringRun bounds the saves of others that one command answers for.
@@ -74,7 +75,7 @@ func lostSave(ctx context.Context, tc tools.ToolContext, save sourceledger.Effec
 		if !change.person && len(change.agents) == 0 {
 			return UnseenChange{}, false
 		}
-		now, err := storedDigest(abs)
+		now, err := storedDigest(abs, root.Path, filepath.FromSlash(save.Path))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			slog.DebugContext(ctx, "file saved during a program is not readable", "error", err)
 			return UnseenChange{}, false
@@ -100,7 +101,9 @@ func newestSave(ctx context.Context, tc tools.ToolContext, save sourceledger.Eff
 	return sourceledger.Version{}, false
 }
 
-func storedDigest(abs string) (string, error) {
+// storedDigest is the digest of the regular file at abs, which is rel under root,
+// or "" for anything else. None of the content goes on to the agent.
+func storedDigest(abs, root, rel string) (string, error) {
 	info, err := os.Lstat(abs)
 	if err != nil {
 		return "", err
@@ -108,7 +111,7 @@ func storedDigest(abs string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", nil
 	}
-	file, err := os.Open(abs)
+	file, err := projectpaths.OpenForHost(root, rel)
 	if err != nil {
 		return "", err
 	}

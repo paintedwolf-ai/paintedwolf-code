@@ -1,13 +1,18 @@
 package forbiddencalls
 
 import (
+	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
+	"reflect"
+	"slices"
 	"strings"
+
+	"github.com/paintedwolf-ai/snib"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
 )
 
 const recordRelationCatalog = "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml"
@@ -22,7 +27,7 @@ var recordWriteEffects = []invariants.Invariant{{
 }}
 
 func checkRecordWriteServiceEffects(r *invariants.Run) {
-	prog := r.Types()
+	index := newEffectIndex(r.Types())
 	checked := 0
 	for _, rel := range recordrelations.All() {
 		if rel.Write == nil {
@@ -30,7 +35,7 @@ func checkRecordWriteServiceEffects(r *invariants.Run) {
 		}
 		for _, op := range rel.Write.Operations {
 			checked++
-			CheckServiceEffectClass(r, prog, string(rel.Name)+"."+op.ID, op.Service, op.Effect)
+			index.check(r, string(rel.Name)+"."+op.ID, op.Service, op.Effect)
 		}
 	}
 	r.Expect(checked, "writable record operations checked for effect-class confinement")
@@ -234,9 +239,62 @@ type callableTarget struct {
 	fn     *types.Func
 	lit    *ast.FuncLit
 	litPkg *invariants.TypedPackage
-	// env holds the callbacks that lit captured where it was written.
+	// env holds what lit captured where it was stored in a field. It is nil for a
+	// literal that the walk itself came across.
 	env      map[*types.Var][]callableTarget
 	unproved bool
+}
+
+type callableKey struct {
+	fn       *types.Func
+	lit      *ast.FuncLit
+	env      uintptr
+	unproved bool
+}
+
+func (t callableTarget) key() callableKey {
+	key := callableKey{fn: t.fn, lit: t.lit, unproved: t.unproved}
+	if len(t.env) > 0 {
+		key.env = reflect.ValueOf(t.env).Pointer()
+	}
+	return key
+}
+
+// callableSet holds the functions that one variable may stand for.
+type callableSet struct {
+	targets []callableTarget
+	known   map[callableKey]bool
+}
+
+type implementationKey struct {
+	iface  *types.Interface
+	method string
+}
+
+// effectIndex holds what every service check looks up in the same program.
+type effectIndex struct {
+	prog            *invariants.Program
+	funcDecls       map[*types.Func]funcDeclInfo
+	namedTypes      []*types.Named
+	fieldTargets    map[*types.Var][]callableTarget
+	implementations map[implementationKey][]*types.Func
+}
+
+func newEffectIndex(prog *invariants.Program) *effectIndex {
+	return &effectIndex{
+		prog: prog, funcDecls: indexFuncDecls(prog), namedTypes: indexNamedTypes(prog),
+		fieldTargets: indexFieldFuncTargets(prog), implementations: map[implementationKey][]*types.Func{},
+	}
+}
+
+func (x *effectIndex) implementing(iface *types.Interface, method string) []*types.Func {
+	key := implementationKey{iface: iface, method: method}
+	found, ok := x.implementations[key]
+	if !ok {
+		found = concreteImplementations(x.namedTypes, iface, method)
+		x.implementations[key] = found
+	}
+	return found
 }
 
 // CheckServiceEffectClass verifies that the type-checked call graph rooted at
@@ -250,313 +308,316 @@ func CheckServiceEffectClass(
 	service string,
 	effect recordrelations.EffectClass,
 ) {
-	rootFn, ok := resolveQualifiedFunc(prog, service)
+	newEffectIndex(prog).check(r, relName, service, effect)
+}
+
+func (x *effectIndex) check(r *invariants.Run, relName, service string, effect recordrelations.EffectClass) {
+	root, ok := resolveQualifiedFunc(x.prog, service)
 	if !ok {
 		site := snib.InputSite{File: recordRelationCatalog, Key: relName + ":" + service}
 		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "record relation %s declares write service %q, which was not found in the type-checked program", relName, service)
 		return
 	}
-	module := r.Go().Module
-	sinks := effectSinkTable(module)
-	funcDecls := indexFuncDecls(prog)
-	namedTypes := indexNamedTypes(prog)
-	fieldTargets := indexFieldFuncTargets(prog)
-
-	visitedFn := map[*types.Func]bool{}
-	visitedLit := map[*ast.FuncLit]bool{}
-	activeLit := map[*ast.FuncLit]bool{}
-
-	var walkBody func(pkg *invariants.TypedPackage, body *ast.BlockStmt, bindings map[*types.Var][]callableTarget, chain []string)
-	var walkFunc func(fn *types.Func, bindings map[*types.Var][]callableTarget, chain []string)
-
-	// walkLit follows a literal once, and again for each set of callbacks that it
-	// captured.
-	walkLit := func(pkg *invariants.TypedPackage, lit *ast.FuncLit, env map[*types.Var][]callableTarget, chain []string) {
-		if activeLit[lit] || (visitedLit[lit] && len(env) == 0) {
-			return
-		}
-		visitedLit[lit], activeLit[lit] = true, true
-		walkBody(pkg, lit.Body, env, chain)
-		activeLit[lit] = false
+	w := &effectWalk{
+		index: x, module: r.Go().Module, sinks: effectSinkTable(r.Go().Module),
+		effect: effect, bound: map[*types.Var]*callableSet{},
 	}
-
-	checkFuncRef := func(pos ast.Node, callee *types.Func, argBindings map[*types.Var][]callableTarget, chain []string) {
-		if callee == nil {
-			return
-		}
-		if sinkClass, isSink := lookupEffectSink(sinks, callee); isSink {
-			if sinkClass != effect {
-				r.ReportAt(pos.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
-					service, relName, effect, sinkClass, formatFunc(callee), strings.Join(chain, " -> "))
-			}
-			return
-		}
-		if callee.Pkg() == nil {
-			return
-		}
-		pkgPath := callee.Pkg().Path()
-		if strings.HasPrefix(pkgPath, module+"/") || pkgPath == module {
-			walkFunc(callee, argBindings, append(chain, formatFunc(callee)))
-			return
-		}
-		// External package: must be in the closed pure/host-state-safe allowlist
-		// or pureExternalOps; otherwise fail closed as unproved external effect.
-		if pureExternalPackages[pkgPath] || isPureExternalOp(callee) {
-			return
-		}
-		r.ReportAt(pos.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) calls unproved external package function %s via %s",
-			service, relName, effect, formatFunc(callee), strings.Join(chain, " -> "))
+	for _, found := range w.findings(root) {
+		r.ReportAt(found.pos, invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + found.chain}, "record write service %s (relation %s, effect %s) %s via %s",
+			service, relName, effect, found.reaches, found.chain)
 	}
+}
 
-	resolveExprTargets := func(pkg *invariants.TypedPackage, expr ast.Expr, bindings map[*types.Var][]callableTarget) []callableTarget {
-		switch e := unwrapExpr(expr).(type) {
-		case *ast.Ident:
-			switch obj := pkg.Info.Uses[e].(type) {
-			case *types.Func:
-				return []callableTarget{{fn: obj}}
-			case *types.Var:
-				if t, ok := bindings[obj]; ok {
-					return t
-				}
-				return []callableTarget{{unproved: true}}
-			case *types.Nil:
-				return nil
+type effectFinding struct {
+	pos            token.Pos
+	reaches, chain string
+}
+
+// effectWalk follows everything that one service reaches. Whoever passes a
+// callback is reached from the same service, so the functions that a variable may
+// stand for are one set, whichever call gave them.
+type effectWalk struct {
+	index  *effectIndex
+	module string
+	sinks  map[effectOpKey]recordrelations.EffectClass
+	effect recordrelations.EffectClass
+
+	bound map[*types.Var]*callableSet
+	// strict treats a variable that nothing was bound to as unproved. Before all
+	// bindings are known it only means that they were not come across yet.
+	strict  bool
+	grew    bool
+	visited map[callableKey]bool
+	found   []effectFinding
+	placed  map[token.Pos]bool
+}
+
+// findings walks from root until the bindings stop growing. They only grow, and
+// the program has finitely many variables and functions.
+func (w *effectWalk) findings(root *types.Func) []effectFinding {
+	for _, strict := range []bool{false, true} {
+		w.strict, w.grew = strict, true
+		for w.grew {
+			w.grew, w.found = false, nil
+			w.visited, w.placed = map[callableKey]bool{}, map[token.Pos]bool{}
+			w.walkFunc(root, []string{formatFunc(root)})
+		}
+	}
+	return w.found
+}
+
+// report keeps the first way to a place.
+func (w *effectWalk) report(pos token.Pos, chain []string, format string, args ...any) {
+	if w.placed[pos] {
+		return
+	}
+	w.placed[pos] = true
+	w.found = append(w.found, effectFinding{pos: pos, reaches: fmt.Sprintf(format, args...), chain: strings.Join(chain, " -> ")})
+}
+
+// bind adds targets to what v may stand for. Without targets v is bound to none,
+// as a parameter that is given nil.
+func (w *effectWalk) bind(v *types.Var, targets []callableTarget) {
+	set := w.bound[v]
+	if set == nil {
+		set = &callableSet{known: map[callableKey]bool{}}
+		w.bound[v], w.grew = set, true
+	}
+	for _, target := range targets {
+		if key := target.key(); !set.known[key] {
+			set.known[key], w.grew = true, true
+			set.targets = append(set.targets, target)
+		}
+	}
+}
+
+func (w *effectWalk) lookup(v *types.Var, env map[*types.Var][]callableTarget) ([]callableTarget, bool) {
+	if targets, ok := env[v]; ok {
+		return targets, true
+	}
+	if set := w.bound[v]; set != nil {
+		return set.targets, true
+	}
+	return nil, false
+}
+
+func (w *effectWalk) resolve(pkg *invariants.TypedPackage, expr ast.Expr, env map[*types.Var][]callableTarget) []callableTarget {
+	switch e := unwrapExpr(expr).(type) {
+	case *ast.Ident:
+		switch obj := pkg.Info.Uses[e].(type) {
+		case *types.Func:
+			return []callableTarget{{fn: obj}}
+		case *types.Var:
+			if targets, ok := w.lookup(obj, env); ok || !w.strict {
+				return targets
 			}
-		case *ast.SelectorExpr:
-			if sel, ok := pkg.Info.Selections[e]; ok {
-				if fn, ok := sel.Obj().(*types.Func); ok {
-					return []callableTarget{{fn: fn}}
-				}
-				if fv, ok := sel.Obj().(*types.Var); ok {
-					if t, ok := fieldTargets[fv]; ok && len(t) > 0 {
-						return t
-					}
-					return []callableTarget{{unproved: true}}
-				}
-			}
-			if fn, ok := pkg.Info.Uses[e.Sel].(*types.Func); ok {
+		case *types.Nil:
+			return nil
+		}
+	case *ast.SelectorExpr:
+		if sel, ok := pkg.Info.Selections[e]; ok {
+			if fn, ok := sel.Obj().(*types.Func); ok {
 				return []callableTarget{{fn: fn}}
 			}
-		case *ast.FuncLit:
-			return []callableTarget{{lit: e, litPkg: pkg, env: bindings}}
-		}
-		return []callableTarget{{unproved: true}}
-	}
-
-	bindCallArgs := func(pkg *invariants.TypedPackage, callee *types.Func, args []ast.Expr, callerBindings map[*types.Var][]callableTarget) map[*types.Var][]callableTarget {
-		decl, ok := funcDecls[callee]
-		if !ok || decl.decl == nil || decl.decl.Type == nil || decl.decl.Type.Params == nil {
-			return nil
-		}
-		var params []*types.Var
-		for _, field := range decl.decl.Type.Params.List {
-			if len(field.Names) == 0 {
-				params = append(params, nil)
-				continue
+			if field, ok := sel.Obj().(*types.Var); ok && len(w.index.fieldTargets[field]) > 0 {
+				return w.index.fieldTargets[field]
 			}
-			for _, name := range field.Names {
-				if v, ok := decl.pkg.Info.Defs[name].(*types.Var); ok {
-					params = append(params, v)
-				} else {
-					params = append(params, nil)
+		} else if fn, ok := pkg.Info.Uses[e.Sel].(*types.Func); ok {
+			return []callableTarget{{fn: fn}}
+		}
+	case *ast.FuncLit:
+		return []callableTarget{{lit: e, litPkg: pkg, env: env}}
+	}
+	return []callableTarget{{unproved: true}}
+}
+
+// bindArgs binds the function-typed parameters of callee to what a call gives.
+func (w *effectWalk) bindArgs(pkg *invariants.TypedPackage, callee *types.Func, args []ast.Expr, env map[*types.Var][]callableTarget) {
+	decl := w.index.funcDecls[callee]
+	if decl.decl == nil {
+		return
+	}
+	i := 0
+	for _, field := range decl.decl.Type.Params.List {
+		if len(field.Names) == 0 {
+			i++
+		}
+		for _, name := range field.Names {
+			if param, ok := decl.pkg.Info.Defs[name].(*types.Var); ok && i < len(args) && isFuncVar(param) {
+				w.bind(param, w.resolve(pkg, args[i], env))
+			}
+			i++
+		}
+	}
+}
+
+func isFuncVar(v *types.Var) bool {
+	_, ok := v.Type().Underlying().(*types.Signature)
+	return ok
+}
+
+// sink reports a call of a known effect, and whether callee is one.
+func (w *effectWalk) sink(pos token.Pos, callee *types.Func, chain []string) bool {
+	class, ok := lookupEffectSink(w.sinks, callee)
+	if ok && class != w.effect {
+		w.report(pos, chain, "reaches %s operation %s", class, formatFunc(callee))
+	}
+	return ok
+}
+
+func (w *effectWalk) callFunc(pkg *invariants.TypedPackage, call *ast.CallExpr, callee *types.Func, env map[*types.Var][]callableTarget, chain []string) {
+	w.bindArgs(pkg, callee, call.Args, env)
+	if w.sink(call.Pos(), callee, chain) || callee.Pkg() == nil {
+		return
+	}
+	path := callee.Pkg().Path()
+	if path == w.module || strings.HasPrefix(path, w.module+"/") {
+		w.walkFunc(callee, slices.Concat(chain, []string{formatFunc(callee)}))
+		return
+	}
+	// Another external package has to be proven free of effects first.
+	if !pureExternalPackages[path] && !isPureExternalOp(callee) {
+		w.report(call.Pos(), chain, "calls unproved external package function %s", formatFunc(callee))
+	}
+}
+
+func (w *effectWalk) callTargets(pkg *invariants.TypedPackage, call *ast.CallExpr, what string, targets []callableTarget, env map[*types.Var][]callableTarget, chain []string) {
+	for _, target := range targets {
+		switch {
+		case target.unproved:
+			w.report(call.Pos(), chain, "invokes unproved %s", what)
+		case target.fn != nil:
+			w.callFunc(pkg, call, target.fn, env, chain)
+		case target.lit != nil:
+			w.walkLit(target, chain)
+		}
+	}
+}
+
+func (w *effectWalk) callInterface(pkg *invariants.TypedPackage, call *ast.CallExpr, method *types.Func, iface *types.Interface, env map[*types.Var][]callableTarget, chain []string) {
+	if w.sink(call.Pos(), method, chain) || isSafeStdlibInterface(iface, method.Name()) {
+		return
+	}
+	implementations := w.index.implementing(iface, method.Name())
+	if len(implementations) == 0 && !isSealedPureInterface(method, iface) {
+		w.report(call.Pos(), chain, "invokes unproved interface method %s", formatFunc(method))
+	}
+	for _, implementation := range implementations {
+		w.callFunc(pkg, call, implementation, env, chain)
+	}
+}
+
+func (w *effectWalk) walkFunc(fn *types.Func, chain []string) {
+	key := callableTarget{fn: fn}.key()
+	decl := w.index.funcDecls[fn]
+	if w.visited[key] || decl.body == nil {
+		return
+	}
+	w.visited[key] = true
+	w.walkBody(decl.pkg, decl.body, nil, chain)
+}
+
+func (w *effectWalk) walkLit(target callableTarget, chain []string) {
+	if key := target.key(); !w.visited[key] {
+		w.visited[key] = true
+		w.walkBody(target.litPkg, target.lit.Body, target.env, chain)
+	}
+}
+
+func (w *effectWalk) walkBody(pkg *invariants.TypedPackage, body *ast.BlockStmt, env map[*types.Var][]callableTarget, chain []string) {
+	w.bindLocals(pkg, body, env)
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.FuncLit:
+			w.walkLit(callableTarget{lit: node, litPkg: pkg, env: env}, chain)
+			return false
+		case *ast.CallExpr:
+			if value, ok := pkg.Info.Types[node.Fun]; !ok || !value.IsType() {
+				w.walkCall(pkg, node, env, chain)
+			}
+		}
+		return true
+	})
+}
+
+// bindLocals binds the function variables that body assigns. A literal inside it
+// binds its own.
+func (w *effectWalk) bindLocals(pkg *invariants.TypedPackage, body *ast.BlockStmt, env map[*types.Var][]callableTarget) {
+	assign := func(name *ast.Ident, value ast.Expr) {
+		if v, ok := pkg.Info.ObjectOf(name).(*types.Var); ok && isFuncVar(v) {
+			w.bind(v, w.resolve(pkg, value, env))
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.AssignStmt:
+			for i := 0; i < len(s.Lhs) && i < len(s.Rhs); i++ {
+				if name, ok := s.Lhs[i].(*ast.Ident); ok {
+					assign(name, s.Rhs[i])
 				}
 			}
-		}
-		out := map[*types.Var][]callableTarget{}
-		for i, param := range params {
-			if param == nil || i >= len(args) {
-				continue
+		case *ast.ValueSpec:
+			for i := 0; i < len(s.Names) && i < len(s.Values); i++ {
+				assign(s.Names[i], s.Values[i])
 			}
-			if _, isSig := param.Type().Underlying().(*types.Signature); !isSig {
-				continue
-			}
-			out[param] = resolveExprTargets(pkg, args[i], callerBindings)
 		}
-		if len(out) == 0 {
-			return nil
-		}
-		return out
-	}
+		return true
+	})
+}
 
-	walkFunc = func(fn *types.Func, bindings map[*types.Var][]callableTarget, chain []string) {
-		if fn == nil {
-			return
-		}
-		// Allow re-walking when called with fresh callback bindings.
-		if len(bindings) == 0 {
-			if visitedFn[fn] {
+func (w *effectWalk) walkCall(pkg *invariants.TypedPackage, call *ast.CallExpr, env map[*types.Var][]callableTarget, chain []string) {
+	switch fun := unwrapExpr(call.Fun).(type) {
+	case *ast.FuncLit:
+		w.walkLit(callableTarget{lit: fun, litPkg: pkg, env: env}, chain)
+	case *ast.Ident:
+		switch obj := pkg.Info.Uses[fun].(type) {
+		case *types.Func:
+			w.callFunc(pkg, call, obj, env, chain)
+		case *types.Builtin:
+			// Builtins carry no external effects.
+		case *types.Var:
+			if cancelsContext(obj) {
 				return
 			}
-			visitedFn[fn] = true
+			targets, bound := w.lookup(obj, env)
+			if !bound {
+				targets = []callableTarget{{unproved: true}}
+			}
+			w.callTargets(pkg, call, "callback "+obj.Name(), targets, env, chain)
+		default:
+			w.report(call.Pos(), chain, "contains unproved call dispatch")
 		}
-		decl, hasBody := funcDecls[fn]
-		if !hasBody || decl.body == nil {
+	case *ast.SelectorExpr:
+		w.walkSelectorCall(pkg, call, fun, env, chain)
+	default:
+		w.report(call.Pos(), chain, "contains unproved dynamic call dispatch")
+	}
+}
+
+func (w *effectWalk) walkSelectorCall(pkg *invariants.TypedPackage, call *ast.CallExpr, fun *ast.SelectorExpr, env map[*types.Var][]callableTarget, chain []string) {
+	sel, ok := pkg.Info.Selections[fun]
+	if !ok {
+		if fn, ok := pkg.Info.Uses[fun.Sel].(*types.Func); ok {
+			w.callFunc(pkg, call, fn, env, chain)
 			return
 		}
-		walkBody(decl.pkg, decl.body, bindings, chain)
+		w.report(call.Pos(), chain, "contains unproved selector dispatch")
+		return
 	}
-
-	walkBody = func(pkg *invariants.TypedPackage, body *ast.BlockStmt, bindings map[*types.Var][]callableTarget, chain []string) {
-		localBindings := make(map[*types.Var][]callableTarget, len(bindings))
-		for k, v := range bindings {
-			localBindings[k] = append([]callableTarget(nil), v...)
+	switch obj := sel.Obj().(type) {
+	case *types.Func:
+		if iface, ok := sel.Recv().Underlying().(*types.Interface); ok {
+			w.callInterface(pkg, call, obj, iface, env, chain)
+			return
 		}
-		// Collect local function-variable assignments before inspecting calls.
-		ast.Inspect(body, func(n ast.Node) bool {
-			if _, isLit := n.(*ast.FuncLit); isLit {
-				return false
-			}
-			switch s := n.(type) {
-			case *ast.AssignStmt:
-				for i := 0; i < len(s.Lhs) && i < len(s.Rhs); i++ {
-					id, ok := s.Lhs[i].(*ast.Ident)
-					if !ok {
-						continue
-					}
-					v, ok := pkg.Info.Defs[id].(*types.Var)
-					if !ok {
-						v, ok = pkg.Info.Uses[id].(*types.Var)
-					}
-					if !ok || v == nil {
-						continue
-					}
-					if _, isSig := v.Type().Underlying().(*types.Signature); isSig {
-						localBindings[v] = append(localBindings[v], resolveExprTargets(pkg, s.Rhs[i], localBindings)...)
-					}
-				}
-			case *ast.ValueSpec:
-				for i := 0; i < len(s.Names) && i < len(s.Values); i++ {
-					v, ok := pkg.Info.Defs[s.Names[i]].(*types.Var)
-					if !ok || v == nil {
-						continue
-					}
-					if _, isSig := v.Type().Underlying().(*types.Signature); isSig {
-						localBindings[v] = append(localBindings[v], resolveExprTargets(pkg, s.Values[i], localBindings)...)
-					}
-				}
-			}
-			return true
-		})
-
-		ast.Inspect(body, func(n ast.Node) bool {
-			if lit, isLit := n.(*ast.FuncLit); isLit {
-				walkLit(pkg, lit, localBindings, chain)
-				return false
-			}
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			if tv, ok := pkg.Info.Types[call.Fun]; ok && tv.IsType() {
-				return true
-			}
-			switch fun := unwrapExpr(call.Fun).(type) {
-			case *ast.FuncLit:
-				walkLit(pkg, fun, localBindings, chain)
-			case *ast.Ident:
-				switch obj := pkg.Info.Uses[fun].(type) {
-				case *types.Func:
-					argBindings := bindCallArgs(pkg, obj, call.Args, localBindings)
-					checkFuncRef(call, obj, argBindings, chain)
-				case *types.Builtin:
-					// Builtins carry no external effects.
-				case *types.Var:
-					if cancelsContext(obj) {
-						return true
-					}
-					targets, bound := localBindings[obj]
-					if !bound {
-						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved callback %s via %s",
-							service, relName, obj.Name(), strings.Join(chain, " -> "))
-						return true
-					}
-					for _, t := range targets {
-						if t.unproved {
-							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved callback %s via %s",
-								service, relName, obj.Name(), strings.Join(chain, " -> "))
-							continue
-						}
-						if t.fn != nil {
-							argBindings := bindCallArgs(pkg, t.fn, call.Args, localBindings)
-							checkFuncRef(call, t.fn, argBindings, chain)
-						} else if t.lit != nil {
-							walkLit(t.litPkg, t.lit, t.env, chain)
-						}
-					}
-				default:
-					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved call dispatch via %s",
-						service, relName, strings.Join(chain, " -> "))
-				}
-			case *ast.SelectorExpr:
-				if sel, ok := pkg.Info.Selections[fun]; ok {
-					if fn, ok := sel.Obj().(*types.Func); ok {
-						if iface, isIface := sel.Recv().Underlying().(*types.Interface); isIface {
-							if sinkClass, isSink := lookupEffectSink(sinks, fn); isSink {
-								if sinkClass != effect {
-									r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s, effect %s) reaches %s operation %s via %s",
-										service, relName, effect, sinkClass, formatFunc(fn), strings.Join(chain, " -> "))
-								}
-								return true
-							}
-							if isSafeStdlibInterface(iface, fn.Name()) {
-								return true
-							}
-							impls := concreteImplementations(namedTypes, iface, fn.Name())
-							if len(impls) == 0 {
-								if isSealedPureInterface(fn, iface) {
-									return true
-								}
-								r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved interface method %s via %s",
-									service, relName, formatFunc(fn), strings.Join(chain, " -> "))
-								return true
-							}
-							for _, impl := range impls {
-								argBindings := bindCallArgs(pkg, impl, call.Args, localBindings)
-								checkFuncRef(call, impl, argBindings, chain)
-							}
-							return true
-						}
-						argBindings := bindCallArgs(pkg, fn, call.Args, localBindings)
-						checkFuncRef(call, fn, argBindings, chain)
-						return true
-					}
-					if fv, ok := sel.Obj().(*types.Var); ok {
-						targets := fieldTargets[fv]
-						if len(targets) == 0 {
-							r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved function field %s via %s",
-								service, relName, fv.Name(), strings.Join(chain, " -> "))
-							return true
-						}
-						for _, t := range targets {
-							if t.unproved {
-								r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) invokes unproved function field %s via %s",
-									service, relName, fv.Name(), strings.Join(chain, " -> "))
-								continue
-							}
-							if t.fn != nil {
-								argBindings := bindCallArgs(pkg, t.fn, call.Args, localBindings)
-								checkFuncRef(call, t.fn, argBindings, chain)
-							} else if t.lit != nil {
-								walkLit(t.litPkg, t.lit, t.env, chain)
-							}
-						}
-						return true
-					}
-				}
-				if fn, ok := pkg.Info.Uses[fun.Sel].(*types.Func); ok {
-					argBindings := bindCallArgs(pkg, fn, call.Args, localBindings)
-					checkFuncRef(call, fn, argBindings, chain)
-					return true
-				}
-				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved selector dispatch via %s",
-					service, relName, strings.Join(chain, " -> "))
-			default:
-				r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service + ":" + strings.Join(chain, " -> ")}, "record write service %s (relation %s) contains unproved dynamic call dispatch via %s",
-					service, relName, strings.Join(chain, " -> "))
-			}
-			return true
-		})
+		w.callFunc(pkg, call, obj, env, chain)
+	case *types.Var:
+		targets := w.index.fieldTargets[obj]
+		if len(targets) == 0 {
+			targets = []callableTarget{{unproved: true}}
+		}
+		w.callTargets(pkg, call, "function field "+obj.Name(), targets, env, chain)
 	}
-
-	walkFunc(rootFn, nil, []string{formatFunc(rootFn)})
 }

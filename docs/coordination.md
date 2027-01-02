@@ -10,7 +10,7 @@ Workers run in separate sessions and private workspaces. Each round settles one 
 
 ## Why workers are isolated
 
-Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
+Each worker has its own child session and, for write work, a private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority because the coordinator has it; scratch files it names at a start are copied, and what it needs comes back in the result or a message.
 
 Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
 
@@ -72,7 +72,7 @@ Each round is one job on the worker's child session and workspace; every claim a
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. Directing a working worker stays inside what its start was allowed; an instruction that begins a round is judged by the rules for starting a worker, with the agent that the round has. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
-Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
+A note is a row in `notes`, a question one in `decision_requests`. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
 

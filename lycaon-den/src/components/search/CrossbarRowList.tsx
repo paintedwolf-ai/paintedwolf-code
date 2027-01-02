@@ -6,6 +6,7 @@ import type {
   SourceSearchOutside,
 } from "../../api/types.ts";
 import { basenameOfPath } from "../../api/project-path.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 import { localPathDestinationLabel } from "../../platform/navigation/open-local-path.ts";
 import { ATTENTION_CLASS_LABEL } from "../../attention/attention-model.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
@@ -593,8 +594,11 @@ function wholeRowHeight(list: HTMLElement, available: number): number | null {
 /** A directory opens as itself; a file opens its containing folder. */
 export function outsideProjectFolder(outside: SourceSearchOutside): string {
   if (outside.kind === "directory") return outside.path;
-  const cut = Math.max(outside.path.lastIndexOf("/"), outside.path.lastIndexOf("\\"));
-  return cut > 0 ? outside.path.slice(0, cut) : outside.path;
+  const path = slashPath(outside.path);
+  const cut = path.lastIndexOf("/");
+  if (cut < 0) return outside.path;
+  const root = cut === 0 || (cut === 2 && /^[A-Za-z]:\//.test(path));
+  return outside.path.slice(0, root ? cut + 1 : cut);
 }
 
 function CrossbarStatusBanner(props: {

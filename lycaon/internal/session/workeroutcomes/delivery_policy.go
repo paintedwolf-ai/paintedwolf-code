@@ -70,8 +70,11 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	gc.ObserveWorkerSessionRole()
 	m.registerWorkerSessionFacts(ctx, gc, env.ChildSessionID)
 	gc.Grounding.WorkerSummaryPresent = strings.TrimSpace(env.Summary) != ""
+	// The host's own notice is not part of what the worker is judged on.
+	judged := env
+	judged.PolicyNotice = ""
 	gc.SetContentSegments([]oar.ContentSegment{{
-		Content: workercompletion.FormatWorkerCompletionEnvelope(env), Role: "assistant", Origin: "peer",
+		Content: workercompletion.FormatWorkerCompletionEnvelope(judged), Role: "assistant", Origin: "peer",
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: env.ChildSessionID,
 	}})
 	res, err := m.pipeline.EvaluateBlock(ctx, oar.AnchorWorkerFinalize, gc)
@@ -100,11 +103,12 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Envelope.PolicyNotice = text
 		out.Envelope.Summary = ""
 		out.Envelope.Body = ""
+		out.Envelope.Rejected = nil
 		out.Envelope.Proof = workercompletion.WorkerCompletionProof{}
 		out.Envelope.Report = workercompletion.WorkerCompletionReport{}
 		out.Envelope.DecisionRequest = nil
 	} else if res.Decision.Effect == oarcore.EffectWarn || res.Decision.Effect == oarcore.EffectNudge {
-		out.Envelope.PolicyNotice = text
+		out.Envelope.PolicyNotice = strings.TrimSpace(env.PolicyNotice + "\n\n" + text)
 	}
 	return out, nil
 }

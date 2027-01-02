@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 d863cc8f5761df2751d21506ce7ac7d05e820caacc70b2b062e7345682d2ac26
+DDL SHA-256 feb4c38aa29071af93150ebe7b0379ed319261d0f874ef2f5fb1ea21b11c921c
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -386,7 +386,9 @@ CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at T
 ## scan_accounting
 
 ```sql
-CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, candidate_state TEXT NOT NULL CHECK(candidate_state IN ('absent', 'draft', 'invalid', 'unavailable')) /* the verdict submitted and not accepted: absent when none waits for a repair, draft when candidate marks its groups, invalid when a defect keeps them unmarked, unavailable when the chat no longer holds it */, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
+CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, candidate_state TEXT NOT NULL CHECK(candidate_state IN ('absent', 'draft', 'invalid', 'unavailable')) /* the verdict submitted and not accepted: absent when none waits for a repair, draft when candidate
+  marks its groups, invalid when a defect keeps them unmarked, unavailable when the chat no longer
+  holds it */, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
 ```
 
 ## source_files
@@ -776,7 +778,8 @@ CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding
 ## records.scan_requests
 
 ```sql
-CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'settled', 'failed')) /* settled once every scan that it started has ended, in whatever way; failed when not all of it started */, pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why not all of it started */, created_at TEXT);
+CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a
+  worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'settled', 'failed')) /* settled once every scan that it started has ended, in whatever way; failed when not all of it started */, pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why not all of it started */, created_at TEXT);
 ```
 
 ## records.verification_details
@@ -818,5 +821,8 @@ CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT N
 ## records.standing_watches
 
 ```sql
-CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with one of every_minutes (from 15), at, delay_ms or calendar {days,times}, and time_zone for at and calendar; {"kind":"git_ref"} with root and ref; {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed, kept, dismissed, expired or canceled for what this chat proposed; enabled, paused, disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE standing_watches(watch_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL /* what each run is asked to do */, conditions TEXT NOT NULL /* a JSON array of {"kind":"timer"} with one of every_minutes (from 15), at, delay_ms or calendar
+  {days,times}, and time_zone for at and calendar; {"kind":"git_ref"} with root and ref;
+  {"kind":"file_change"} with root and path or glob */, replaces TEXT, state TEXT NOT NULL /* proposed, kept, dismissed, expired or canceled for what this chat proposed; enabled, paused,
+  disabled or completed for what the person keeps */, state_reason TEXT, last_outcome TEXT, created_at TEXT NOT NULL, ended_at TEXT);
 ```

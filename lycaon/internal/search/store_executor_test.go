@@ -3,15 +3,17 @@ package search
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // seedStoreRows indexes fixtures under one session.
@@ -577,13 +579,14 @@ func TestStoreExecutorFiltersAndProjectsWorkerName(t *testing.T) {
 
 func TestStoreQueryCompatibleKindCanonicalCaseAndNegatedPath(t *testing.T) {
 	sqlDB := seedStoreRows(t, "sess-filters", []IndexRow{
-		{ID: "r-scan", Source: SourceFinding, HitKind: HitKindFinding, Kind: scanKind, Snippet: "sharedtok scan finding"},
-		{ID: "r-note", Source: SourceFinding, HitKind: HitKindFinding, Kind: "note", Snippet: "sharedtok plain finding"},
+		{ID: "r-scan", Source: SourceFinding, SourceRef: "scan-1", HitKind: HitKindFinding, Kind: scanKind, Snippet: "sharedtok scan finding"},
+		{ID: "r-note", Source: SourceFinding, SourceRef: "scan-1", HitKind: HitKindFinding, Kind: "note", Snippet: "sharedtok plain finding"},
 		{ID: "r-web", Source: SourceTool, HitKind: HitKindWeb, Snippet: "sharedtok web page"},
 		{ID: "r-msg", Source: SourceMessage, HitKind: HitKindMessage, Snippet: "sharedtok chat msg"},
 		{ID: "r-vendor", Source: SourceTool, HitKind: HitKindEvidence, Path: "vendor/lib.go", Snippet: "sharedtok vendor file"},
 		{ID: "r-src", Source: SourceTool, HitKind: HitKindEvidence, Path: "src/app.go", Snippet: "sharedtok src file"},
 	})
+	testdbseed.InsertScan(t, sqlDB, "scan-1", api.CodeScanStatusComplete)
 
 	for _, q := range []string{"kind:finding kind:scan sharedtok", "kind:scan kind:finding sharedtok"} {
 		hits := runStoreQuery(t, sqlDB, q, MatchFlags{})

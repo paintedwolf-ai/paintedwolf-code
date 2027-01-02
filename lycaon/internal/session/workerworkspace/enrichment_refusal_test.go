@@ -311,8 +311,7 @@ func TestReadBranchClaimKeepsProjectSourceRouting(t *testing.T) {
 
 type boundBranch struct{}
 
-func (*boundBranch) ValidateMeta(context.Context) error          { return nil }
-func (*boundBranch) EnsureParents(context.Context, string) error { return nil }
+func (*boundBranch) ValidateMeta(context.Context) error { return nil }
 func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	root := t.TempDir()
 	meta := enginepaths.MetaDirForBranchRoot(root)

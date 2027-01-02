@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // DecisionAnswerRows applies the decision_answers relation: a coordinator's
@@ -64,7 +65,7 @@ func (s *DecisionAnswerRows) Prepare(ctx context.Context, c recordcommits.Commit
 		if err != nil {
 			return nil, rowRefusal(r, err)
 		}
-		if out[i], err = json.Marshal(answer); err != nil {
+		if out[i], err = literaljson.Marshal(answer); err != nil {
 			return nil, fmt.Errorf("encode prepared answer: %w", err)
 		}
 	}
@@ -188,7 +189,7 @@ func (s *DecisionAnswerRows) Apply(ctx context.Context, tx *sql.Tx, _ recordcomm
 		if err := s.Resolver.resolveTx(ctx, tx, answer.Decision, message); err != nil {
 			return nil, rowRefusal(r, resolveRefusal(answer.Worker, err))
 		}
-		facts, err := json.Marshal(answer)
+		facts, err := literaljson.Marshal(answer)
 		if err != nil {
 			return nil, err
 		}

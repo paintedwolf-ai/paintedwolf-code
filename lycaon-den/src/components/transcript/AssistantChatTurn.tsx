@@ -1,6 +1,5 @@
 import { Show, createMemo } from "solid-js";
 import type { CitationGrounding, Message, WorkflowRun } from "../../api/types.ts";
-import { useCheckInFacts } from "../../chat/tool/check-in-args.ts";
 import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
   draftVersionCount,
@@ -67,13 +66,6 @@ type Props = {
 
 export function AssistantChatTurn(props: Props) {
   const rowKey = () => props.item.key;
-  const checkIn = useCheckInFacts({
-    note: () => props.item.note,
-    text: () => props.item.text,
-    client: () => props.client,
-    sessionId: () => props.sessionId,
-  });
-  const content = () => checkIn()?.text ?? props.item.text;
   const wireRow = createMemo(() => props.wireRow());
   const grounding = createMemo(() => {
     if (props.item.note) return undefined;
@@ -87,7 +79,7 @@ export function AssistantChatTurn(props: Props) {
   // Apply wire offsets only when the item text matches the wire content.
   const proseRedactionSpans = createMemo(() => {
     const wire = wireRow();
-    if (!wire || wire.content !== content()) return undefined;
+    if (!wire || wire.content !== props.item.text) return undefined;
     const spans = spansForField(wire, REDACTION_FIELD_CONTENT);
     return spans.length > 0 ? spans : undefined;
   });
@@ -132,7 +124,7 @@ export function AssistantChatTurn(props: Props) {
   const createdAt = createMemo(() => wireRow()?.created_at);
   const actions = createMemo(() =>
     buildAssistantMessageActions({
-      onCopy: props.onCopy ? () => props.onCopy?.(content()) : undefined,
+      onCopy: props.onCopy ? () => props.onCopy?.(props.item.text) : undefined,
     }),
   );
 
@@ -153,7 +145,7 @@ export function AssistantChatTurn(props: Props) {
           client={props.client}
         />
       </Show>
-      <Show when={checkIn()?.needsReply}>
+      <Show when={props.item.note?.needsReply}>
         <span class="den-worker-fact-badge" data-testid="transcript-note-needs-reply">Needs reply</span>
       </Show>
       <div class="bubble bubble--assistant">
@@ -181,7 +173,7 @@ export function AssistantChatTurn(props: Props) {
           messageId={wireRow()?.id}
           disclosureScope={rowKey()}
           messageContent={wireRow()?.content}
-          source={content()}
+          source={props.item.text}
           redactionSpans={proseRedactionSpans()}
           sessionId={props.sessionId}
           projectId={props.projectId}

@@ -2,8 +2,9 @@ package execution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -12,14 +13,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan) {
-	r.recordFindingHistoryWithBase(ctx, job, nil, nil)
+func (r *Runner) recordFindingHistory(ctx context.Context, job *api.CodeScan, result *scanoutput.Result) {
+	r.recordFindingHistoryWithBase(ctx, job, result, nil, nil)
 }
 
 func TestRunnerRecordsFirstObservationEvenWhenBaseContainsFinding(t *testing.T) {
 	root := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
-	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "unsafe input", "a.go", 7)
 	// Engines may supply a fingerprint that normalization replaces at ingestion.
 	finding.Fingerprints.Primary = "engine-local-identity"
@@ -30,8 +31,8 @@ func TestRunnerRecordsFirstObservationEvenWhenBaseContainsFinding(t *testing.T) 
 	if len(job.Findings) != 1 || scanbase.FindingIdentity(job.Findings[0]) == scanbase.FindingIdentity(finding) {
 		t.Fatalf("fixture did not normalize the engine identity: %#v", job.Findings)
 	}
-	runner.recordFindingHistory(t.Context(), &job)
-	runner.recordFindingHistory(t.Context(), &job)
+	runner.recordFindingHistory(t.Context(), &job, nil)
+	runner.recordFindingHistory(t.Context(), &job, nil)
 	page, err := store.Ignores.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Limit: 100})
 	testutil.FailErr(t, "read ledger", err)
 	if len(page.Entries) != 1 || page.Entries[0].Observations != 1 {
@@ -52,13 +53,13 @@ func TestRunnerHistoryPreservesFindingsOutsideCompletedScope(t *testing.T) {
 		t.Run(string(target), func(t *testing.T) {
 			root := ledgerRoot(t)
 			store := ledgerFixture(t, root, "sast", "execution-1")
-			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+			runner := &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 			a := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 			b := findingstest.Finding("rule-b", api.FindingLevelHigh, "b", "b.go", 1)
 			first := ledgerScan(t, store, "first", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, a, b)
-			runner.recordFindingHistory(t.Context(), &first)
+			runner.recordFindingHistory(t.Context(), &first, nil)
 			clean := ledgerScan(t, store, "clean", root, "sast", target, api.ScanCoverageComplete)
-			runner.recordFindingHistory(t.Context(), &clean)
+			runner.recordFindingHistory(t.Context(), &clean, nil)
 			open, err := store.Findings.OpenFindings(t.Context(), root, "sast")
 			testutil.FailErr(t, "read open findings", err)
 			wantOpen := 0

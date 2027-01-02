@@ -251,6 +251,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 		}); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "scratch-handovers", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			After: []string{"held-worker-jobs"}, Run: func(ctx context.Context) error {
+				return b.sessions.Scratch.SweepHandovers(ctx, b.workerRuntime.Tasks.HandoverLeft)
+			},
+		}); err != nil {
+			return err
+		}
 	}
 	// Serve recovery begins after runtime gates are sealed.
 	if err := b.registerRecovery(bootrecovery.Entry{

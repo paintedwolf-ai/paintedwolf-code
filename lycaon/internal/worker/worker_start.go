@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -33,6 +34,10 @@ import (
 type WorkerStarts struct {
 	deps     StartDeps
 	identity workeradmission.TaskIdentityResolver
+	// scratch copies what a start names in the coordinator's scratch, and
+	// reviewers names the workers that get nothing from there.
+	scratch   ScratchHandover
+	reviewers LoopReviewers
 }
 
 // StartRequest is one coordinator's request for a worker.
@@ -64,6 +69,8 @@ type PreparedStart struct {
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
 	Review *reviewcoverage.Reservation
+	// Handover lists what the worker gets copies of from the coordinator's scratch.
+	Handover []scratch.HandoverEntry
 	// Copied says that the assignment holds text the coordinator copied.
 	Copied bool
 
@@ -99,7 +106,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
-	brief, after, files, name := identity.Charter, identity.AfterWorkers, identity.Files, identity.Name
+	after, files, name := identity.AfterWorkers, identity.Files, identity.Name
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	scope, reject := identity.JobScope(tctx.Identity.SessionID)
 	if reject != nil {
@@ -132,7 +139,7 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 			AfterWorkers:    after,
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       identity.AgentType,
-			Brief:           brief.Goal,
+			Brief:           identity.Charter.Goal,
 			Scope:           &scope,
 			Files:           files,
 			ProjectID:       home.ProjectID,
@@ -146,10 +153,10 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 		Subject: subject,
 		opID:    "workers:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call + ":" + req.row,
 	}
-	if err := s.completeTask(ctx, tctx, identity, home, &p); err != nil {
+	if err := s.completeTask(ctx, tctx, &identity, home, &p); err != nil {
 		return PreparedStart{}, err
 	}
-	if err := s.completeWorker(ctx, req, name, brief, planned, &p); err != nil {
+	if err := s.completeWorker(ctx, req, name, identity.Charter, planned, &p); err != nil {
 		return PreparedStart{}, err
 	}
 	return p, nil
@@ -194,7 +201,7 @@ func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScop
 
 // completeTask binds the job to its workflow, composes its prompt and applies
 // the queue's rules.
-func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
+func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext, identity *workeradmission.TaskIdentity, home project.ProjectScope, p *PreparedStart) (err error) {
 	task := &p.Task
 	var review *reviewcoverage.Binding
 	if s.deps.Workflow != nil {
@@ -204,6 +211,9 @@ func (s *WorkerStarts) completeTask(ctx context.Context, tctx tools.ToolContext,
 		if p.Review != nil {
 			review = &p.Review.Binding
 		}
+	}
+	if err := s.selectHandover(ctx, tctx, &identity.Charter, p); err != nil {
+		return err
 	}
 	composed, err := s.deps.ComposePrompt(ctx, tctx, task.AgentType, identity.Charter, task, review)
 	if err != nil {
@@ -345,6 +355,8 @@ type StartOutcome struct {
 	// Outcome is workerStarted, or workerQueued while it waits for the workers
 	// it follows.
 	Outcome string `json:"outcome"`
+	// Waiting means the round begins only after the workers it follows.
+	Waiting bool   `json:"waiting,omitempty"`
 	Round   int64  `json:"round"`
 	JobID   string `json:"job_id"`
 }
@@ -356,6 +368,6 @@ func startOutcome(start PreparedStart, round StartedRound) StartOutcome {
 	}
 	return StartOutcome{
 		WorkerID: round.WorkerID, Worker: round.Worker, AgentType: start.Task.AgentType,
-		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID,
+		ScopeMode: string(start.Task.EffectiveScope().Mode), Outcome: outcome, Round: round.Round, JobID: start.Task.ID, Waiting: outcome == workerQueued,
 	}
 }

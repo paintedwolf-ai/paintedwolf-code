@@ -84,7 +84,7 @@ func (w *openCommandWindow) attachedCoverage(passErr error) []FolderCoverage {
 	out := make([]FolderCoverage, 0, len(w.roots))
 	for _, root := range w.roots {
 		switch {
-		case w.missedLaunch:
+		case w.noBaseline:
 			out = append(out, notObserved(root.ID, "", root.Path, api.SourceWindowGapBaselineIncomplete))
 		case passErr != nil:
 			out = append(out, notObserved(root.ID, "", root.Path, gapReason(passErr, api.SourceWindowGapTimeBudget, api.SourceWindowGapSettlementFailed)))
@@ -252,7 +252,7 @@ func (o *OpenCommandWindow) Coverage() []FolderCoverage {
 	w.mu.Lock()
 	out := append([]FolderCoverage(nil), w.coverage...)
 	// A missed launch decides the attached roots before settlement does.
-	missed := w.missedLaunch && w.coverage == nil
+	missed := w.noBaseline && w.coverage == nil
 	w.mu.Unlock()
 	if missed {
 		out = w.attachedCoverage(nil)
@@ -268,7 +268,7 @@ func (o *OpenCommandWindow) NoteMissedLaunch() {
 		return
 	}
 	o.window.mu.Lock()
-	o.window.missedLaunch = true
+	o.window.noBaseline = true
 	o.window.mu.Unlock()
 	o.window.outside.noteMissed()
 }

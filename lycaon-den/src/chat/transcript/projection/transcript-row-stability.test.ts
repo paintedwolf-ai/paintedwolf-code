@@ -173,7 +173,7 @@ describe("transcript row stability", () => {
   );
 
   it("draws a lifecycle call once the host commits its row", () => {
-    const call = { id: "c1", name: "instruct_worker", args: {} };
+    const call = { id: "c1", name: "task", args: {} };
     const drawnCalls = (visibility: "internal" | "transcript") =>
       leaves(
         createTranscriptDisplayProjector()(

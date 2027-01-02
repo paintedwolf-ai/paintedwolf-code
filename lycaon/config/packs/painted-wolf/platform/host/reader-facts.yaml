@@ -279,7 +279,7 @@ families:
   - pattern: mints.{kind}
     over: evidence_kinds
     type: bool
-    states: Reader can mint the named evidence kind.
+    states: Reader can hold a result of the named evidence kind, from its tools, from a table that it can read, or from an earlier request of a round whose last request offers fewer tools.
   - pattern: receipt_kind.{tool}
     over: receipt_tools
     type: string
@@ -300,11 +300,16 @@ families:
     over: record_operations
     type: bool
     states: Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert.
+  - pattern: delivery_form.{column}
+    over: delivery_columns
+    type: string
+    states: Form of the value that the named column of a delivery takes, as the host checks it. Empty for a reader that cannot deliver.
 
 reserved_prefixes:
   - profile_
   - mints
   - receipt_kind
+  - delivery_form
   - runner_
   - agent_has_skill_
   - visual_show_

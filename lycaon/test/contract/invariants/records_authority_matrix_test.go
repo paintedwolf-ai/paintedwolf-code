@@ -281,6 +281,7 @@ func independentWriteOracle(
 	tc topologyCase,
 	form recordrelations.WriteFormKind,
 	cols []string,
+	values map[string]any,
 	wctx recordrelations.WriteContext,
 	mode recordrelations.WriteMode,
 ) (bool, recordrelations.WriteRefusalReason, *recordrelations.WriteOperation) {
@@ -305,6 +306,11 @@ func independentWriteOracle(
 	var matchedOp *recordrelations.WriteOperation
 	for i := range rel.Write.Operations {
 		op := &rel.Write.Operations[i]
+		if d := op.Discriminator; d != nil {
+			if named, ok := values[d.Column].(string); ok && !slices.Contains(d.Values, named) {
+				continue
+			}
+		}
 		for _, f := range op.Forms {
 			if f.Kind != form {
 				continue
@@ -527,11 +533,12 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 						for _, wctx := range writeContexts {
 							for _, mode := range writeModes {
 								cells++
-								wantOK, wantReason, wantOp := independentWriteOracle(readSet, granted, rel, tc, form, cols, wctx, mode)
+								values := namedOperation(rel, form, cols)
+								wantOK, wantReason, wantOp := independentWriteOracle(readSet, granted, rel, tc, form, cols, values, wctx, mode)
 								got := reach.AuthorizeWrite(rel, recordrelations.WriteAttempt{
 									Form:      form,
 									Columns:   cols,
-									Values:    namedOperation(rel, form, cols),
+									Values:    values,
 									TargetRow: tc.targetRow,
 									Context:   wctx,
 									Mode:      mode,

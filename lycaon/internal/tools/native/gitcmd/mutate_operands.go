@@ -75,7 +75,7 @@ func checkoutOperands(spec toolcontract.CommandSpecification, bound commandprogr
 		}
 		return nil
 	}
-	if len(bound.Operands()) == 0 {
+	if len(bound.Operands()) == 0 && !has(bound, "-f") {
 		return operandInvalid(spec, spec.Name, "a BRANCH, REF or PATH")
 	}
 	return nil
@@ -191,6 +191,9 @@ func resetOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 func cleanOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	if has(bound, "-f") == has(bound, "-n") {
 		return operandInvalid(spec, spec.Name, "exactly one of -f or -n")
+	}
+	if has(bound, "-x") && has(bound, "-X") {
+		return operandInvalid(spec, "-X", "either -x or -X, not both")
 	}
 	return nil
 }

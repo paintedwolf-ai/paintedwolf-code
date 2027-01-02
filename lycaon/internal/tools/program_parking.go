@@ -86,7 +86,9 @@ type ProgramEffects struct {
 	// RecordsChanged names the relations in which the program changed a record.
 	RecordsChanged []string
 	// WorkerStarts are the workers that those records gave a round.
-	WorkerStarts  []api.WorkerDispatch
+	WorkerStarts []api.WorkerDispatch
+	// Notes are what those records told the coordinator.
+	Notes         []api.CoordinatorNote
 	FileEdits     []api.FileEditSnapshot
 	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact

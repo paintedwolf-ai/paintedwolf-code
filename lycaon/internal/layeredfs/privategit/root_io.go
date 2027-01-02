@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,8 @@ const (
 	maxPackIndexBytes   int64 = 256 * 1024 * 1024
 	maxStoreObjectBytes int64 = 2 * 1024 * 1024 * 1024
 	maxSymrefDepth            = 16
+	// anySize reads a file of our own, whose size follows from the repository it describes.
+	anySize int64 = math.MaxInt64 - 1
 )
 
 // readBoundedRegularFromDir opens dir as an os.Root and reads a single local regular file

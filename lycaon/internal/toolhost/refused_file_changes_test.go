@@ -780,7 +780,7 @@ func TestUnreadReviewRefusesOnlyAChange(t *testing.T) {
 		t.Errorf("unchanged text: %q, %v", got, err)
 	}
 	_, changed := prepared.ApproveText(t.Context(), &before, "other\n", tctx)
-	for name, err := range map[string]error{"text": changed, "removal": prepared.ApproveRemoval(t.Context(), &before, tctx)} {
+	for name, err := range map[string]error{"text": changed, "whole": prepared.ApproveWhole(t.Context(), hitl.UncomparedContent{BeforeSHA256: "old", AfterSHA256: "new"}, tctx)} {
 		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.WorkflowReviewUnread {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -877,6 +877,22 @@ func TestReviewNeedForChangesCoversOperationsAndUnreadableWorkflow(t *testing.T)
 			rels:     []string{"src/a.go"},
 			changes:  []tools.FileChange{{Path: filepath.Join(root, "src", "a.go"), Preview: api.ApprovalFileChange{Path: "src/a.go", Operation: string(api.SourceChangeOpDelete)}}},
 			wantAsk:  false,
+		},
+		{
+			name:     "workflow about write holds content from restore_version",
+			workflow: fixedWorkflowReview{name: "Release", review: &workflowdef.PhaseContentReview{Tools: []string{"write"}, Paths: []string{"**"}}},
+			tool:     "restore_version",
+			rels:     []string{"src/a.go"},
+			changes:  []tools.FileChange{{Path: filepath.Join(root, "src", "a.go"), Preview: api.ApprovalFileChange{Path: "src/a.go", Operation: string(api.SourceChangeOpWrite)}}},
+			wantAsk:  true,
+		},
+		{
+			name:     "workflow about write holds content from python",
+			workflow: fixedWorkflowReview{name: "Release", review: &workflowdef.PhaseContentReview{Tools: []string{"write"}, Paths: []string{"**"}}},
+			tool:     "python",
+			rels:     []string{"src/a.go"},
+			changes:  []tools.FileChange{{Path: filepath.Join(root, "src", "a.go"), Preview: api.ApprovalFileChange{Path: "src/a.go", Operation: string(api.SourceChangeOpWrite)}}},
+			wantAsk:  true,
 		},
 		{
 			name:     "unreadable workflow refuses change",

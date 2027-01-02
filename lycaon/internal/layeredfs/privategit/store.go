@@ -23,8 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
-const maxPersistedLeaseRecordBytes = 16 << 20
-
 type leaseRecord struct {
 	id     string
 	kind   LeaseKind
@@ -194,33 +192,24 @@ func (s *RetainedObjectStore) RetainForStackedChild(childViewID, parentCheckpoin
 	return createStoreLease(s, LeaseStackedChild, childViewID+":"+parentCheckpointID, oids)
 }
 
+// resolveLeaseTargetsLocked names what retains oids: the packs, and the objects no leased pack holds.
+// A large history is almost all packed, so a lease does not repeat what its packs already say.
 func resolveLeaseTargetsLocked(s *RetainedObjectStore, oids []string) (map[string]struct{}, map[string]struct{}) {
-	oidSet := make(map[string]struct{}, len(oids))
 	packSet := make(map[string]struct{})
+	var objects []string
 	for _, raw := range oids {
 		oid := strings.ToLower(strings.TrimSpace(raw))
 		if oid == "" {
 			continue
 		}
-		if strings.HasPrefix(oid, "pack:") {
-			base := strings.TrimPrefix(oid, "pack:")
+		if base, isPack := strings.CutPrefix(oid, "pack:"); isPack {
 			base = strings.TrimSuffix(strings.TrimSuffix(base, ".pack"), ".idx")
 			if base != "" {
 				packSet[base] = struct{}{}
 			}
 			continue
 		}
-		oidSet[oid] = struct{}{}
-		for packName, members := range s.stock.packOIDs {
-			if _, ok := members[oid]; ok {
-				packSet[packName] = struct{}{}
-			}
-		}
-		for packName, comp := range s.stock.compactPacks {
-			if comp.containsHex(oid) {
-				packSet[packName] = struct{}{}
-			}
-		}
+		objects = append(objects, oid)
 	}
 	for packName := range s.stock.packOIDs {
 		if len(s.stock.packOIDs[packName]) == 0 {
@@ -231,6 +220,23 @@ func resolveLeaseTargetsLocked(s *RetainedObjectStore, oids []string) (map[strin
 		if comp.count() == 0 {
 			packSet[packName] = struct{}{}
 		}
+	}
+	var leased []string
+	for name := range packSet {
+		leased = append(leased, name)
+	}
+	oidSet := make(map[string]struct{})
+	for _, oid := range objects {
+		if slices.ContainsFunc(leased, func(name string) bool { return s.stock.packHolds(name, oid) }) {
+			continue
+		}
+		pack, found := s.stock.packHolding(oid)
+		if !found {
+			oidSet[oid] = struct{}{}
+			continue
+		}
+		packSet[pack] = struct{}{}
+		leased = append(leased, pack)
 	}
 	return oidSet, packSet
 }
@@ -471,7 +477,8 @@ func decodeAndValidatePersistedLeaseFile(path, expectedID string) (*leaseRecord,
 	if err != nil {
 		return nil, 0, fmt.Errorf("%w: lstat lease record %s: %w", ErrCorruptObjectStore, path, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxPersistedLeaseRecordBytes {
+	// A record names every object it retains, so the repository alone decides its size.
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
 		return nil, 0, fmt.Errorf("%w: invalid lease record mode or size for %s", ErrCorruptObjectStore, path)
 	}
 	raw, err := os.ReadFile(path)
@@ -624,7 +631,7 @@ func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 		packs = append(packs, p)
 	}
 	sort.Strings(packs)
-	payload, err := json.Marshal(persistedLeaseRecord{
+	return json.Marshal(persistedLeaseRecord{
 		FormatVersion: 1,
 		ID:            rec.id,
 		Kind:          rec.kind,
@@ -632,13 +639,6 @@ func marshalStoreLeaseRecord(rec *leaseRecord) ([]byte, error) {
 		OIDs:          oids,
 		Packs:         packs,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if len(payload) > maxPersistedLeaseRecordBytes {
-		return nil, fmt.Errorf("%w: lease record %s exceeds %d bytes (%d)", ErrCorruptObjectStore, rec.id, maxPersistedLeaseRecordBytes, len(payload))
-	}
-	return payload, nil
 }
 
 // sweepAbandonedLeaseStagingAtStartup removes leftover fseffect staging temp

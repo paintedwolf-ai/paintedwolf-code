@@ -16,9 +16,10 @@ type activityInput struct {
 	arguments        map[string]any
 	span             api.CommandActivitySpan
 	pipeline         bool
-	// reader and found present an operation that only read records.
-	reader string
-	found  *api.ActionFact
+	// step names an operation on one of the host's databases, and found counts
+	// what it read.
+	step  *activityRule
+	found *api.ActionFact
 }
 
 func activityOutcome(state api.CommandActivityState, status *int) string {

@@ -66,7 +66,7 @@ func (s *softStopSequenceLLM) Stream(ctx context.Context, req modelcall.Completi
 type softStopToolPolicy struct{}
 
 func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
-	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}, nil
+	return []tools.ToolMeta{{Name: "read"}, {Name: "command"}}, nil
 }
 
 func (softStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -213,7 +213,7 @@ func TestPromptLoopSoftStopAllowsOneToolRoundThenClosesOut(t *testing.T) {
 			if tc.guidance != "" && !slices.ContainsFunc(client.requests[1].Messages, func(msg api.Message) bool { return strings.Contains(msg.Content, tc.guidance) }) {
 				t.Fatal("wind-down request missing spend guidance")
 			}
-			if tc.guidance != "" && (client.requests[1].ToolUse != modelcall.ToolUseAllowed || slices.Contains(client.requestTools[1], "task")) {
+			if tc.guidance != "" && client.requests[1].ToolUse != modelcall.ToolUseAllowed {
 				t.Fatalf("wind-down advertised tools = %v", client.requestTools)
 			}
 			if result.LastAssistantContent != "Landed with the best usable result." {

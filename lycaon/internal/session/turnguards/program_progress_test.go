@@ -2,11 +2,14 @@ package turnguards
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -81,5 +84,43 @@ func TestClassifyTurnAdoption_InconsistentProgressKindAndPayload(t *testing.T) {
 	}
 	if got := classifyTurnAdoption(payloadOnly, nil); got != turnAdoptionNone {
 		t.Fatalf("payload-only non-progress kind = %v, want turnAdoptionNone", got)
+	}
+}
+
+type unreadableAccounts struct {
+	progressclosure.Accounts
+	err error
+}
+
+func (a unreadableAccounts) ReadSnapshot(context.Context) (*sql.Tx, error) { return nil, a.err }
+
+// A checklist, or a result it waits for, that cannot be read is neither missing nor
+// settled. It stops what depends on it with what went wrong, and nothing else, so
+// that other work and the recovery itself stay possible.
+func TestUnreadProgressStopsOnlyWhatDependsOnIt(t *testing.T) {
+	offline := errors.New("store offline")
+	for fact, lose := range map[string]func(*Service){
+		"checklist": func(m *Service) { m.SetProgress(&stubProgress{err: offline}) },
+		"waits":     func(m *Service) { m.ProgressClosure = progressclosure.New(unreadableAccounts{err: offline}) },
+	} {
+		for tool, gated := range map[string]bool{"write": true, "restore_version": true, "read": false, "result_acknowledgements.insert": false} {
+			for _, child := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/worker=%v", fact, tool, child), func(t *testing.T) {
+					svc := preInvokeService(t, stubState{})
+					owner := progresstest.New(t, "coord-1")
+					progresstest.SeedRows(t, owner, "coord-1", progresstest.Item{Label: "Deliver"})
+					svc.SetProgress(owner)
+					lose(svc)
+					sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
+					if child {
+						sess = &api.Session{ID: "child", ParentSessionID: "coord-1", RootSessionID: "coord-1", Posture: api.SessionPostureBuild}
+					}
+					_, _, err := svc.BeforeTool(t.Context(), sess, nil, tool, map[string]any{})
+					if stopped := gated && !child; stopped != errors.Is(err, offline) || !stopped && err != nil {
+						t.Fatalf("stopped = %v, want %v", err, stopped)
+					}
+				})
+			}
+		}
 	}
 }

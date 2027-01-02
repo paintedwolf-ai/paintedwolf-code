@@ -185,7 +185,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				ToolName: tool, Command: commandsurface.PrimaryCommandLine(args, nil), ProposedReadPath: path,
 				ExecutionID:        executionID,
 				ReadDenyPaths:      inputs.ReadDenyPaths,
-				PersonalPlaces:     inputs.PersonalPlaces.Closed,
+				PersonalPlaces:     inputs.PersonalPlaces.Closed(),
 				ControlPlaneScope:  scope,
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,

@@ -26,8 +26,6 @@ type Vocabulary struct {
 	Owners        map[string]bool
 	Tools         map[string]bool
 	EvidenceKinds map[string]bool
-	// HasCard reports whether a tool declares an action card.
-	HasCard func(tool string) bool
 }
 
 // Close joins the catalog with the DDL. Every entry must have exactly one
@@ -60,11 +58,11 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		if card := e.Presentation; card != (Presentation{}) && !vocab.HasCard(card.Tool) {
-			errs = append(errs, fmt.Errorf("record relation %s: presentation %q names no action card", name, card.Tool))
+		if strings.TrimSpace(e.Label) == "" {
+			errs = append(errs, fmt.Errorf("record relation %s has no label", name))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, RequiresTool: e.RequiresTool, WorkerRows: e.WorkerRows, Evidence: e.Evidence, ReadColumns: e.ReadColumns, ShowsEnd: e.ShowsEnd,
-			Untrusted: e.Untrusted, FileText: e.FileText, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
+			Untrusted: e.Untrusted, FileText: e.FileText, Persistable: *e.Persistable, Completeness: e.Completeness, Subject: e.compiledSubject(), Requires: e.Requires, Disambiguates: e.Disambiguates, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Label: e.Label, Presentation: e.Presentation, ReleasedReads: e.ReleasedReads, Watch: e.Watch, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -140,6 +138,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 	}
 	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
 	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
+	errs = append(errs, validateDatabaseLabels(c.DatabaseLabels)...)
 	if _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
 		errs = append(errs, err)
 	}

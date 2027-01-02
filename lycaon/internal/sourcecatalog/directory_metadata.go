@@ -44,9 +44,9 @@ func (r *directoryBatch) read(limit int) ([]directoryEntry, bool, error) {
 	return entries[:limit], false, nil
 }
 
-func TreeRowFingerprint(rel, kind string, symlink, expanded bool, failure string) pagedview.Fingerprint {
-	value := make([]byte, 0, len(rel)+len(kind)+len(failure)+31)
-	for _, field := range []string{rel, kind, failure} {
+func TreeRowFingerprint(rel, kind string, symlink, expanded bool) pagedview.Fingerprint {
+	value := make([]byte, 0, len(rel)+len(kind)+21)
+	for _, field := range []string{rel, kind} {
 		value = binary.AppendUvarint(value, uint64(len(field)))
 		value = append(value, field...)
 	}
@@ -72,13 +72,13 @@ func DirectoryBodyFingerprint(ctx context.Context, index *pagedview.RangeIndex[T
 // The directory path keeps sibling coverage terms distinct under XOR composition.
 func DirectoryStateFingerprint(ctx context.Context, index *pagedview.RangeIndex[TreeItem], dir string, state DirectoryState, fingerprint pagedview.Fingerprint) (pagedview.Fingerprint, error) {
 	// Review may classify an absent path only after its parent listing is complete.
-	fingerprint = fingerprint.Combine(TreeRowFingerprint(dir, "directory-coverage", false, state.Complete, ""))
+	fingerprint = fingerprint.Combine(TreeRowFingerprint(dir, "directory-coverage", false, state.Complete))
 	count, err := index.Count(ctx)
 	if err != nil {
 		return pagedview.Fingerprint{}, err
 	}
 	if kind := DirectoryAncillary(state, count); kind != "" {
-		fingerprint = fingerprint.Combine(TreeRowFingerprint(dir, kind, false, false, state.Failure))
+		fingerprint = fingerprint.Combine(TreeRowFingerprint(dir, kind, false, false))
 	}
 	return fingerprint, nil
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -103,6 +104,7 @@ func (b *serveBuilder) bindRecordWrites(decided *worker.ResultDecisionRows) erro
 		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
 			return errors.Join(b.reportDelivered(ctx, tc, records), decided.Settled(ctx, tc, records))
 		},
+		Shape:     b.checkRowShape,
 		Rules:     b.sessions.Manager.Coordinator.Guards.BeforeRow,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
@@ -134,6 +136,20 @@ func (b *serveBuilder) bindRecordWrites(decided *worker.ResultDecisionRows) erro
 	b.execution.Host.Executor.Metadata.SetRecordServices(b.sessions.Records.Serves)
 	b.execution.Host.Executor.Records.SetWrites(writes)
 	return nil
+}
+
+// checkRowShape refuses a new row with everything in it that its columns do not
+// take, and the form of each column concerned.
+func (b *serveBuilder) checkRowShape(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error {
+	found, err := b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID).CheckRow(r)
+	if err != nil || len(found.Faults) == 0 {
+		return err
+	}
+	facts, err := found.Facts(ctx)
+	if err != nil {
+		return err
+	}
+	return r.Refuse(policycode.ToolArgsInvalid, facts)
 }
 
 func (b *serveBuilder) planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {

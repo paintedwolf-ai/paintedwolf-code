@@ -206,22 +206,45 @@ func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 // root. @label/path and $variable/path name an attached folder; a $name no
 // folder carries is an ordinary file name.
 func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root RootRef, err error) {
+	chosen, rel, err := addressed(roots, activeRootID, path)
+	if err != nil {
+		return "", RootRef{}, err
+	}
+	abs, err = resolveUnderRoot(chosen.Path, rel)
+	if err != nil {
+		return "", RootRef{}, err
+	}
+	return abs, chosen, nil
+}
+
+// LeadsTo is where a model path leads, also outside the folder that it starts
+// from. It is empty for a path that names no folder.
+func LeadsTo(roots []RootRef, activeRootID, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	chosen, rel, err := addressed(roots, activeRootID, path)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(chosen.Path, rel)
+}
+
+// addressed splits a model path into the folder that it names and the rest.
+func addressed(roots []RootRef, activeRootID, path string) (chosen RootRef, rel string, err error) {
 	if len(roots) == 0 {
-		return "", RootRef{}, ErrNoProjectRoots
+		return RootRef{}, "", ErrNoProjectRoots
 	}
 	if strings.ContainsRune(path, 0) {
-		return "", RootRef{}, fmt.Errorf("path contains NUL byte")
+		return RootRef{}, "", fmt.Errorf("path contains NUL byte")
 	}
 	raw := path
 	if raw == "" {
-		return "", RootRef{}, ErrNoProjectRoots
+		return RootRef{}, "", ErrNoProjectRoots
 	}
 	if expanded, matched, expandErr := ExpandVariableAddress(roots, raw); matched && expandErr == nil {
 		raw = expanded
 	}
-
-	var rel string
-	var chosen RootRef
 
 	if strings.HasPrefix(raw, "@") {
 		rest := strings.TrimPrefix(raw, "@")
@@ -232,11 +255,11 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 			rel = strings.TrimPrefix(rest[slash:], "/")
 		}
 		if label == "" {
-			return "", RootRef{}, fmt.Errorf("%w: %q", ErrUnknownRootLabel, raw)
+			return RootRef{}, "", fmt.Errorf("%w: %q", ErrUnknownRootLabel, raw)
 		}
 		chosen, err = rootByLabel(roots, label)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 		if rel == "" {
 			rel = "."
@@ -245,12 +268,12 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 		clean := filepath.Clean(raw)
 		chosen, rel, err = rootForAbsolute(roots, clean)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 	} else {
 		chosen, err = ActiveRoot(roots, activeRootID)
 		if err != nil {
-			return "", RootRef{}, err
+			return RootRef{}, "", err
 		}
 		rel = strings.TrimPrefix(filepath.Clean(raw), "."+string(os.PathSeparator))
 		if rel == "." {
@@ -258,11 +281,7 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 		}
 	}
 
-	abs, err = resolveUnderRoot(chosen.Path, rel)
-	if err != nil {
-		return "", RootRef{}, err
-	}
-	return abs, chosen, nil
+	return chosen, rel, nil
 }
 
 func rootByLabel(roots []RootRef, label string) (RootRef, error) {

@@ -174,7 +174,8 @@ func changesSincePublication(ctx context.Context, stateRoot, root, id string) (p
 	if err != nil {
 		return nil, err
 	}
-	view, ok, err := branchView(ctx, stateRoot, root)
+	// The comparison holds the view itself, so it waits for a capture that does.
+	view, ok, err := branchView(ctx, stateRoot, root, soleUse)
 	if err != nil {
 		return nil, err
 	}

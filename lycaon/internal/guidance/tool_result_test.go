@@ -89,12 +89,11 @@ func TestApplyTaskDispatchMetadata(t *testing.T) {
 	}
 }
 
-// An instruction that started a round carries the round's dispatch, so the
-// round's completion has a row to land on.
-func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
+// Every released tool that started a round carries the round's dispatch.
+func TestApplyReleasedDispatchMetadata(t *testing.T) {
 	tr := &api.ToolResult{Content: `{"worker":"fixer","outcome":"started"}`}
-	ApplyTaskDispatchMetadata("instruct_worker", tr, &api.WorkerDispatch{WorkerID: "round-2"})
-	if tr.Tool != "instruct_worker" || tr.Dispatch == nil || tr.Dispatch.WorkerID != "round-2" {
+	ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: "round-2"})
+	if tr.Tool != "delegate_dispatch" || tr.Dispatch == nil || tr.Dispatch.WorkerID != "round-2" {
 		t.Fatalf("result = %+v", tr)
 	}
 	other := &api.ToolResult{}

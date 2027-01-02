@@ -39,10 +39,11 @@ func streamWindow(object map[string]any, key string) (api.CommandProgramOutputWi
 }
 
 // shortenStream cuts text, the delivered form of a saved stream, to its start
-// and end, and returns what its window then says. Text between the ends that
-// the window does not count, such as its notice, goes first.
+// and end, and returns what its window then says. A notice that counts what was
+// left out goes first, because a further cut makes it untrue. One that only says
+// that the saved stream is incomplete stays, after the mark.
 func shortenStream(text string, window api.CommandProgramOutputWindow, maxBytes int) (string, map[string]any) {
-	source, head, tail, known := shownEnds(text, window)
+	source, head, tail, notice, known := shownEnds(text, window)
 	if !known {
 		// Positions in this text say nothing about positions in the stream.
 		facts := map[string]any{"truncated": true}
@@ -51,18 +52,29 @@ func shortenStream(text string, window api.CommandProgramOutputWindow, maxBytes 
 		}
 		return runeclamp.FitBytesMiddle(text, maxBytes), facts
 	}
-	if window.OmittedBytes == 0 && len(source) <= maxBytes {
+	if len(notice) > maxBytes/2 {
+		notice = ""
+	}
+	if window.OmittedBytes == 0 && notice == "" && len(source) <= maxBytes {
 		return source, nil
 	}
-	mark := runeclamp.Marker + "\n"
+	mark := runeclamp.Marker + "\n" + notice
 	room := max(0, maxBytes-len(mark))
+	tailBytes := len(tail)
 	head = runeclamp.CutBytes(head, max(room/2, room-len(tail)))
 	tail = runeclamp.CutBytesTail(tail, room-len(head))
 	// A tail that starts a line gets lines of its own. Otherwise its first line
-	// is a fragment and shares the line of the mark.
+	// is a fragment and shares the line of a mark without a notice.
 	whole := tail
-	if start := len(source) - len(tail); start == 0 || source[start-1] != '\n' {
-		mark = runeclamp.Marker
+	start := len(source) - len(tail)
+	startsLine := start > 0 && source[start-1] == '\n'
+	if window.OmittedBytes > 0 && len(tail) == tailBytes {
+		startsLine = textfile.CountLines(tail) == window.TotalLines-window.TailStartLine+1
+	}
+	if !startsLine {
+		if notice == "" {
+			mark = runeclamp.Marker
+		}
 		_, whole, _ = strings.Cut(tail, "\n")
 	}
 	if maxBytes < len(mark) {
@@ -83,25 +95,34 @@ func shortenStream(text string, window api.CommandProgramOutputWindow, maxBytes 
 
 // shownEnds returns the start and the end of the stream that text holds, both
 // the whole of it when nothing is left out between them. source is the text
-// that ends with the stream's end.
-func shownEnds(text string, window api.CommandProgramOutputWindow) (source, head, tail string, known bool) {
+// that ends with the stream's end. notice is the line that says the saved stream
+// is incomplete, which stays true however much more is cut.
+func shownEnds(text string, window api.CommandProgramOutputWindow) (source, head, tail, notice string, known bool) {
 	size := int64(len(text))
 	// Bytes that are no text arrive replaced, at another length.
 	if window.HeadEndByte < 0 || strings.ContainsRune(text, utf8.RuneError) {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if window.OmittedBytes == 0 {
 		if window.TotalBytes < 0 || size < window.TotalBytes || !window.Truncated && size != window.TotalBytes {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		source = text[:window.TotalBytes]
-		return source, source, source, true
+		return source, source, source, strings.TrimPrefix(text[window.TotalBytes:], "\n"), true
 	}
 	tailBytes := window.TotalBytes - window.TailStartByte
 	if tailBytes < 0 || window.HeadEndByte+tailBytes > size {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
-	return text, text[:window.HeadEndByte], text[size-tailBytes:], true
+	// The statement is the last line between the ends, after the one that counts
+	// what is left out or the mark of an earlier cut.
+	if !window.Complete {
+		between := strings.TrimPrefix(text[window.HeadEndByte:size-tailBytes], "\n")
+		if _, after, ok := strings.Cut(between, "\n"); ok {
+			notice = after
+		}
+	}
+	return text, text[:window.HeadEndByte], text[size-tailBytes:], notice, true
 }
 
 // stateWindows puts what the cuts left of each stream into the windows of out.

@@ -156,8 +156,13 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	root := binding.Root
 	release := FolderRelease{manager: m}
 	if binding.SkipMaterializedSettle && RefuseMountedBranch(root) == nil {
+		leave, err := holdFolder(ctx, root, soleUse)
+		if err != nil {
+			return release, &SettlementError{Err: err}
+		}
 		m.views.forget(root)
 		forgetSettledBranchClaim(root)
+		leave()
 	} else if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
 		return release, &SettlementError{Err: err}
 	}

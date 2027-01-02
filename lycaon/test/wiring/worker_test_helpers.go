@@ -178,7 +178,13 @@ func DrainPendingWorkerJobs(ctx context.Context, h *Harness, projectID, parentSe
 		if err != nil {
 			return err
 		}
-		won, err := h.Workers.Queue.Complete(ctx, task, result)
+		settle := h.Workers.Queue.Complete
+		if result.Status == string(api.WorkerStatusWaiting) {
+			settle = func(ctx context.Context, task *api.WorkerTask, _ api.WorkerResult) (bool, error) {
+				return h.Workers.Queue.Park(ctx, task)
+			}
+		}
+		won, err := settle(ctx, task, result)
 		if err != nil {
 			return err
 		}

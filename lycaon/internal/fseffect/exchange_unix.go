@@ -14,12 +14,12 @@ func ExchangeGuarded(root, first, second, firstIdentity, secondIdentity string) 
 	if firstIdentity == "" || secondIdentity == "" {
 		return ErrPostcondition
 	}
-	from, err := openParent(Location{Root: root, Rel: first}, false, 0)
+	from, err := openParent(Location{Root: root, Rel: first}, existingParent, 0)
 	if err != nil {
 		return err
 	}
 	defer from.close()
-	to, err := openParent(Location{Root: root, Rel: second}, false, 0)
+	to, err := openParent(Location{Root: root, Rel: second}, existingParent, 0)
 	if err != nil {
 		return err
 	}

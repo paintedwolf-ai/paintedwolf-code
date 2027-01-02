@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -28,7 +27,7 @@ func ReadTextDocument(ctx context.Context, tool string, access Access, tctx tool
 	}
 	open := func() (*os.File, error) { return resolved.OpenRead(ctx, tctx, nil) }
 	if access == AccessMutate {
-		open = func() (*os.File, error) { return fseffect.OpenRead(resolved.EffectLocation()) }
+		open = func() (*os.File, error) { return resolved.OpenForHost() }
 	}
 	f, err := open()
 	if err != nil {

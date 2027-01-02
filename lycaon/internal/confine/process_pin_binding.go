@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/lycaon/lycaon/internal/helperprocess"
 )
 
 const (
@@ -99,6 +101,7 @@ func BindProcessInputs(ctx context.Context, cmd *exec.Cmd, inputs *ProcessInputs
 		return nil, ErrLaunchIdentityChanged
 	}
 	inputs.bound = true
+	environment = helperprocess.Environment(environment)
 	first := 3 + len(cmd.ExtraFiles)
 	cmd.ExtraFiles = append(cmd.ExtraFiles, inputs.cwd, readyWrite, releaseRead, inputs.entry.file)
 	entry := strings.Clone(nativePath)
