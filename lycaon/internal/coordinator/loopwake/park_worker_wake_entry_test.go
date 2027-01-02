@@ -13,10 +13,12 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -37,11 +39,14 @@ func TestScriptedLoopParksAndDetachesOnFinishedWorkerThenEndsOnceAfterLanding(t 
 			completions := make(chan bgprocess.Completion, 4)
 			f := programtest.New(t, programtest.Options{
 				Processes: func(*db.Store) *bgprocess.Registry {
-					return bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+					reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 						Complete: func(_ context.Context, c bgprocess.Completion) {
 							completions <- c
 						},
 					})
+					reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+					t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+					return reg
 				},
 			})
 			clock := programtest.NewManualClock()

@@ -168,9 +168,10 @@ func TestBlockedWorkersDetachParkedOwnProgramWithSpecificNotice(t *testing.T) {
 			name: "unreadable_instructions",
 			reading: workerReading(2,
 				workeroutcomes.WorkerReading{
-					Key:    workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"},
-					State:  api.WorkerStateRecovering,
-					Reason: workerstate.ReasonUnreadable,
+					Key:       workeroutcomes.WorkerRoundKey{WorkerName: "alpha", JobID: "job-1"},
+					State:     api.WorkerStateRecovering,
+					Reason:    workerstate.ReasonUnreadable,
+					RoundOpen: true,
 				},
 			),
 			wake:        anchor.WorkerTaskFinished,
@@ -264,7 +265,7 @@ func TestOpenPersonQuestionApprovalAndGateProtectParkedProgram(t *testing.T) {
 			name: "open_person_question",
 			wf: StubLoopWF{
 				run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
-				vars: map[string]any{"pending_user_input": map[string]any{"question": "Ship?"}},
+				vars: map[string]any{"user_decision": map[string]any{"work": map[string]any{"pending": true}}},
 			},
 		},
 		{
