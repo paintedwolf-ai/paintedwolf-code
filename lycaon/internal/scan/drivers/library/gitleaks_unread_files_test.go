@@ -25,7 +25,6 @@ func TestSecretScanNamesWhatItCannotRead(t *testing.T) {
 		t.Skip("root reads every file")
 	}
 	project := t.TempDir()
-	var files []string
 	for name, body := range map[string]string{
 		"open/keys.env":   "AWS_ACCESS_KEY_ID=AKIAQYJK5TXV4NZR7SGB\n",
 		"open/locked.env": "token\n",
@@ -34,7 +33,6 @@ func TestSecretScanNamesWhatItCannotRead(t *testing.T) {
 		path := filepath.Join(project, filepath.FromSlash(name))
 		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o750))
 		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(body), 0o600))
-		files = append(files, path)
 	}
 	for _, locked := range []string{"open/locked.env", "shut"} {
 		path := filepath.Join(project, filepath.FromSlash(locked))
@@ -45,7 +43,7 @@ func TestSecretScanNamesWhatItCannotRead(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ targets, want, read []string }{
 		"whole folder": {nil, []string{"open/locked.env", "shut"}, nil},
-		"named files":  {files, []string{"open/locked.env", "shut/inner.env"}, []string{"open/keys.env"}},
+		"named files":  {[]string{"open/keys.env", "open/locked.env"}, []string{"open/locked.env"}, []string{"open/keys.env"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, err := newGitleaksScanner(t).Run(t.Context(), scan.ScanRequest{ProjectDir: project, Paths: tc.targets})

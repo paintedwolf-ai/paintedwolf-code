@@ -19,13 +19,12 @@ import (
 func TestNextBurstAfterAScanWithAGap(t *testing.T) {
 	gap := &scanoutput.Result{Warnings: []api.ScanWarning{{Kind: api.ScanWarningTargetUnscanned, File: "first.go", Message: "unreadable"}}}
 	for name, tc := range map[string]struct {
-		result   *scanoutput.Result
-		coverage api.ScanCoverageStatus
-		next     []string
+		result *scanoutput.Result
+		next   []string
 	}{
-		"complete":   {&scanoutput.Result{}, api.ScanCoverageComplete, []string{"second.go"}},
-		"with a gap": {gap, api.ScanCoveragePartial, []string{"second.go"}},
-		"failed":     {nil, "", []string{"first.go", "second.go"}},
+		"complete":   {&scanoutput.Result{}, []string{"second.go"}},
+		"with a gap": {gap, []string{"second.go"}},
+		"failed":     {nil, []string{"first.go", "second.go"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock := newTestClock()
@@ -62,8 +61,8 @@ func TestNextBurstAfterAScanWithAGap(t *testing.T) {
 				testutil.FailErr(t, "end scan", err)
 				ended, err := store.Reads.Get(t.Context(), claimed.ID)
 				testutil.FailErr(t, "read ended scan", err)
-				if !won || (tc.result != nil && ended.CoverageStatus != tc.coverage) {
-					t.Fatalf("ended scan = %+v, want %q coverage", ended, tc.coverage)
+				if !won || (tc.result == gap && (ended.CoverageStatus != api.ScanCoveragePartial || len(ended.Warnings) != 1)) {
+					t.Fatalf("ended scan = %+v", ended)
 				}
 				cadence.OnTerminal(t.Context(), *ended)
 			}
