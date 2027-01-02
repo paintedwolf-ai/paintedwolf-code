@@ -115,6 +115,44 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 	}
 }
 
+// A check that judged only changes of the session's own records does not count,
+// and takes nothing from one that did judge something.
+func TestCheckOfOnlyRecordChangesDoesNotCount(t *testing.T) {
+	const passed, failed, unverifiable = api.SourceVerdictPassed, api.SourceVerdictFailed, api.SourceVerdictUnverifiable
+	for _, c := range []struct {
+		program, verdict string
+		bookkeeping      bool
+	}{
+		{"sqlite3 records | verify", unverifiable, true},
+		{"(sqlite3 records && { sqlite3 records; }) | verify", unverifiable, true},
+		{"keep() { sqlite3 records; }; keep | verify; echo later", unverifiable, true},
+		{"for p in 1 2; do sqlite3 records | verify; done", unverifiable, true},
+		{"sqlite3 records | verify; echo ok | verify", passed, false},
+		{"sqlite3 records | verify; external dev fail 3 | verify", failed, false},
+		{"sqlite3 records | verify; false && echo never | verify", unverifiable, false},
+		{"{ sqlite3 records; external dev fail 3; } | verify", failed, false},
+		{"{ sqlite3 records; echo ok; } | verify", passed, false},
+		{"{ (( 1 )); sqlite3 records; } | verify", passed, false},
+		{"{ [[ a = a ]]; sqlite3 records; } | verify", passed, false},
+		{"{ out=$(echo ok); sqlite3 records; } | verify", passed, false},
+		{"{ external dev fail 0 & sqlite3 records; wait; } | verify", passed, false},
+		{"sqlite3 records; echo ok | verify", passed, false},
+	} {
+		t.Run(c.program, func(t *testing.T) {
+			_, checks, err := runChecked(t, newEvalFixture(t), c.program, testDeclaredCheck)
+			testutil.FailErr(t, "run checked program", err)
+			if got := checks.Verdict().Verdict; got != c.verdict || checks.OnlyBookkeeping() != c.bookkeeping {
+				t.Errorf("verdict %s, only bookkeeping %v", got, checks.OnlyBookkeeping())
+			}
+		})
+	}
+	_, checks, err := runChecked(t, newEvalFixture(t), "verify", "sqlite3 records")
+	testutil.FailErr(t, "run a check of its own text", err)
+	if !checks.OnlyBookkeeping() {
+		t.Error("a check whose own text only changes records counts")
+	}
+}
+
 // A check's own text starts where the program did, whatever ran before it.
 func TestCheckTextStartsFromTheProgramsStart(t *testing.T) {
 	f := newEvalFixture(t)

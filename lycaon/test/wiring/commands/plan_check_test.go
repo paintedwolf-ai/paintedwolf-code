@@ -1,0 +1,49 @@
+package commands
+
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// A change of the chat's own plan proves nothing about the work, so piping it
+// into verify records no check. The change stands, and a check beside it counts.
+func TestAPlanChangeIsNoCheck(t *testing.T) {
+	p := newProgramHost(t)
+	const (
+		tick = `sqlite3 "$db/records.db" "UPDATE plan SET state='done' WHERE id IN (1,2,3)"`
+		read = `sqlite3 "$db/records.db" "SELECT count(*) FROM plan WHERE state = 'done'"`
+	)
+	for _, c := range []struct {
+		name, program, checked string
+	}{
+		{"a change alone", tick + " | verify", ""},
+		{"a check beside it", tick + " | verify; printf ok | verify", "printf ok"},
+		{"a read", tick + "; " + read + " | verify", read},
+		{"a change and a read", "{ " + tick + "; " + read + "; } | verify", "{ " + tick + "; " + read + "; }"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := p.withClient(t, programModel(map[string]any{"command": c.program}), wire.CreateSessionRequest{}, "")
+			s.coordinates(t)
+			s.h.SeedProgress(t, t.Context(), s.session)
+			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+			if got := s.plan(t); len(got) != 1 || got[0] != "p1 done wiring test plan" {
+				t.Errorf("plan %v", got)
+			}
+			got := s.outcome(t, "program-1")
+			if got.Status != 0 || got.Verification == nil || got.Verification.OnlyChangedRecords != (c.checked == "") {
+				t.Errorf("status %d, verification %+v", got.Status, got.Verification)
+			}
+			runs, err := s.h.Sessions.Manager.Verification.WorkerSourceRuns(t.Context(), s.session)
+			testutil.FailErr(t, "read recorded runs", err)
+			if len(runs) != 1 || runs[0].IsCheck != (c.checked != "") || (runs[0].Verdict == string(evidence.GateVerdictPassed)) != runs[0].IsCheck {
+				t.Fatalf("recorded runs %+v", runs)
+			}
+			if runs[0].IsCheck && runs[0].Command != c.checked {
+				t.Errorf("recorded the check %q, want %q", runs[0].Command, c.checked)
+			}
+		})
+	}
+}

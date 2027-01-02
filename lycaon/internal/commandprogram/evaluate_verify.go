@@ -38,6 +38,33 @@ func (c *checkScope) failure() int {
 	return c.failed
 }
 
+// judgedWork notes what the commands a check judges were for, in every check
+// around them.
+type judgedWork struct {
+	parent            *judgedWork
+	mu                sync.Mutex
+	bookkeeping, more bool
+}
+
+func (w *judgedWork) note(bookkeeping bool) {
+	for ; w != nil; w = w.parent {
+		w.mu.Lock()
+		w.bookkeeping, w.more = w.bookkeeping || bookkeeping, w.more || !bookkeeping
+		w.mu.Unlock()
+	}
+}
+
+// onlyBookkeeping reports that the commands did nothing but change the
+// session's own records.
+func (w *judgedWork) onlyBookkeeping() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.bookkeeping && !w.more
+}
+
 // noteFailure records a failed statement for the checks around it. A producer
 // its reader closed is judged by the pipeline it belongs to.
 func (f *frame) noteFailure(s commandsurface.Statement) {
@@ -68,6 +95,8 @@ type upstreamStages struct {
 	directory      string
 	moved, altered bool
 	reading        SourceReading
+	// work is what the judged stages did.
+	work *judgedWork
 }
 
 // started compares where this frame's next command starts with the state the
@@ -175,17 +204,22 @@ func (v verifyCommand) execute(ctx context.Context) error {
 	judged := checks.begin(v.started(ctx, run))
 	var status int
 	var stopped bool
+	var work *judgedWork
 	if check.Piped {
 		status, stopped, err = v.judgeUpstream(ctx, judged)
+		if f.upstream != nil {
+			work = f.upstream.work
+		}
 	} else {
-		status, stopped, err = v.runText(ctx, run, judged)
+		work = &judgedWork{parent: f.work}
+		status, stopped, err = v.runText(ctx, run, judged, work)
 		endReading(ctx, judged.Reading)
 	}
 	stopped = stopped || err != nil
 	if stopped && status == 0 {
 		status = 1
 	}
-	checks.settle(judged, status, stopped)
+	checks.settle(judged, status, stopped, work.onlyBookkeeping())
 	result := ordinaryResult(status)
 	if stop, ok := f.state.latch.Stop(); ok {
 		result = stop.Result
@@ -269,7 +303,7 @@ func (v verifyCommand) judgeUpstream(ctx context.Context, judged *CheckRun) (int
 // runText runs the check's own command text as a program of its own: from
 // the program's starting folder and variables, with this statement's prefix
 // assignments and output.
-func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *CheckRun) (status int, stopped bool, err error) {
+func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *CheckRun, work *judgedWork) (status int, stopped bool, err error) {
 	f, s := v.frame, v.statement
 	f.e.pristineMu.Lock()
 	g, release, err := f.e.pristine.isolate(ctx, f.state.latch)
@@ -289,7 +323,7 @@ func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *Check
 	}
 	g.wait, g.starts, g.start, g.times, g.functions = f.wait, f.starts, f.start, f.times, f.functions
 	g.sources, g.parent, g.check = f.sources, run.inv, scope
-	g.judged = true
+	g.judged, g.work = true, work
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
 	g.io.setWriter(1, judged.output(f.io.streams.Output))

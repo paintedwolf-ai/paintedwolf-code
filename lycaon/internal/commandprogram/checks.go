@@ -76,6 +76,8 @@ type Checks struct {
 	list []*Check
 	mu   sync.Mutex
 	runs []*CheckRun
+	// bookkept are the checks with a run that judged only record changes.
+	bookkept []*Check
 }
 
 // SourceReading is the host's reading of the source around one check.
@@ -213,10 +215,28 @@ func (c *Checks) begin(run CheckRun) *CheckRun {
 	return &run
 }
 
-func (c *Checks) settle(run *CheckRun, status int, stopped bool) {
+// settle ends a run. One whose commands all finished and only changed the
+// session's own records checked nothing, so it does not count.
+func (c *Checks) settle(run *CheckRun, status int, stopped, bookkeeping bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	run.Status, run.stopped, run.settled = status, stopped, true
-	c.mu.Unlock()
+	if bookkeeping && !stopped {
+		c.runs = slices.DeleteFunc(c.runs, func(counted *CheckRun) bool { return counted == run })
+		c.bookkept = append(c.bookkept, run.Check)
+	}
+}
+
+// OnlyBookkeeping reports that every check ran and none of them checked
+// anything but changes of the session's own records.
+func (c *Checks) OnlyBookkeeping() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.bookkept) > 0 && len(c.runs) == 0 &&
+		!slices.ContainsFunc(c.list, func(check *Check) bool { return check.Runs() && !slices.Contains(c.bookkept, check) })
 }
 
 // Ran lists the checks' runs that count, in the order they began.
