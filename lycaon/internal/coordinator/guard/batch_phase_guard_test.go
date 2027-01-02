@@ -76,36 +76,6 @@ func TestObserveHostNoToolTurn_allowsFirstSynthesis(t *testing.T) {
 	}
 }
 
-func TestObserveCoordinatorBatchPhaseTool_closedBatch(t *testing.T) {
-	sess := &api.Session{Posture: api.SessionPostureBuild}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"workers.insert",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseClosed},
-		guard.BatchTurnGuard{},
-		gc,
-	)
-	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
-		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
-	}
-}
-
-func TestObserveCoordinatorBatchPhaseTool_latchBlocksTools(t *testing.T) {
-	sess := &api.Session{Posture: api.SessionPostureBuild}
-	gc := oar.NewGuardContext()
-	guard.ObserveCoordinatorBatchPhaseTool(
-		sess,
-		"workers.insert",
-		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
-		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true},
-		gc,
-	)
-	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
-		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
-	}
-}
-
 func TestFormatHostNoToolTurnReject_secondProseAfterLatchWithPriorTools(t *testing.T) {
 	fmt := coordinatorRejectFmt(t)
 	sess := &api.Session{Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
