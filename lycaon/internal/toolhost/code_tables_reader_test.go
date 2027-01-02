@@ -313,7 +313,7 @@ func TestCodeTablesNamedPathsVsJoinWalk(t *testing.T) {
 	if asked == 0 {
 		t.Fatal("literal path = 'guarded.go' did not prompt approval gate")
 	}
-	if out.Status == 0 || out.StopCode != string(policycode.ApprovalDenied) || strings.Contains(out.Stdout, "Guarded") {
+	if out.Status == 0 || out.StopCode != policycode.ApprovalDenied.String() || strings.Contains(out.Stdout, "Guarded") {
 		t.Fatalf("literal path = 'guarded.go' outcome = (status=%d stop=%q stdout=%q), want ApprovalDenied", out.Status, out.StopCode, out.Stdout)
 	}
 
@@ -325,7 +325,7 @@ func TestCodeTablesNamedPathsVsJoinWalk(t *testing.T) {
 	if asked == 0 {
 		t.Fatal("literal path IN ('open.go', 'guarded.go') did not prompt approval gate")
 	}
-	if out.Status == 0 || out.StopCode != string(policycode.ApprovalDenied) || strings.Contains(out.Stdout, "Guarded") {
+	if out.Status == 0 || out.StopCode != policycode.ApprovalDenied.String() || strings.Contains(out.Stdout, "Guarded") {
 		t.Fatalf("literal path IN (...) outcome = (status=%d stop=%q stdout=%q), want ApprovalDenied", out.Status, out.StopCode, out.Stdout)
 	}
 
