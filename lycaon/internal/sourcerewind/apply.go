@@ -63,8 +63,8 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 	recovering := o.Phase == PhaseApplying
 	if o.Phase == PhasePrepared {
 		// Validate the whole plan once more before the first mutation.
-		for _, f := range o.Files {
-			if err := f.step(false).require(fseffect.StepUntouched); err != nil {
+		for i, f := range o.Files {
+			if err := errors.Join(f.step(false).require(fseffect.StepUntouched), o.checkFolders(i)); err != nil {
 				return err
 			}
 		}
@@ -104,7 +104,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 		}
 		if stand.state == fseffect.StepDone {
 			o.Applied++
-		} else if err := o.Files[o.Applied].step(false).takeBack(stand.state); err != nil {
+		} else if err := errors.Join(o.Files[o.Applied].step(false).takeBack(stand.state), o.Files[o.Applied].ensureFolders(o.Files[o.Applied].Expected)); err != nil {
 			return err
 		}
 		o.Pending = false
@@ -260,7 +260,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 			return err
 		}
 		if stand.state == fseffect.StepDone {
-			return nil
+			return o.Files[index].ensureFolders(o.Files[index].step(reverse).after)
 		}
 		from = stand.state
 		if stand.attemptUsed {
@@ -274,13 +274,22 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 	if err != nil {
 		return err
 	}
+	if err := o.clearFolders(index, reverse); err != nil {
+		return err
+	}
 	pending, err := s.Mutations.PrepareEffect(ctx, effect)
 	if err != nil {
 		return err
 	}
 	pub, applyErr := o.Files[index].step(reverse).run(from)
 	finishErr := pending.Finish(ctx, &pub, applyErr)
+	if applyErr == nil && finishErr == nil {
+		return o.Files[index].ensureFolders(o.Files[index].step(reverse).after)
+	}
 	if !reverse && pub == fseffect.PublicationNotCommitted {
+		if err := o.Files[index].ensureFolders(o.Files[index].step(reverse).before); err != nil {
+			return errors.Join(applyErr, finishErr, err)
+		}
 		o.Pending = false
 		o.StepAttempt = 0
 		finishErr = errors.Join(finishErr, save())

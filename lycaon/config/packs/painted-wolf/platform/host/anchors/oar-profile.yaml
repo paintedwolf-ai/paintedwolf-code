@@ -1838,6 +1838,15 @@ host_facts:
  - name: paintedwolf.git_repository
    type: string
    diagnostic: true
+ - name: paintedwolf.git_nested_repository
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_replaced_folder
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_replaced_folder_files
+   type: string
+   diagnostic: true
  - name: paintedwolf.git_objects_not_copied
    type: bool
    diagnostic: true

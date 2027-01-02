@@ -196,7 +196,9 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 				preview.PreviewNote = fmt.Sprintf("Conflict stage %d changes.", file.IndexStage)
 			}
 		}
-		if file.Before.ObjectID != "" || file.After.ObjectID != "" {
+		if file.Before.Mode.IsDir() || file.After.Mode.IsDir() {
+			preview.PreviewNote = submoduleNote(file.Before.ObjectID, file.After.ObjectID)
+		} else if file.Before.ObjectID != "" || file.After.ObjectID != "" {
 			preview.PreviewNote = fmt.Sprintf("Index object changes from %s to %s.", file.Before.ObjectID, file.After.ObjectID)
 		}
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
@@ -212,6 +214,17 @@ func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
 		return err
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
+}
+
+func submoduleNote(before, after string) string {
+	switch {
+	case before == "":
+		return "The submodule is recorded at commit " + after + "."
+	case after == "":
+		return "The submodule, recorded at commit " + before + ", is no longer recorded."
+	default:
+		return "The submodule's recorded commit changes from " + before + " to " + after + "."
+	}
 }
 
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {

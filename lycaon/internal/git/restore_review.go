@@ -104,9 +104,7 @@ func gitFileMode(mode os.FileMode) os.FileMode {
 type restoreReview struct {
 	source, indexTree, scratch string
 	// close removes scratch.
-	close func()
-	// prefix leads from the repository's root to the project.
-	prefix       string
+	close        func()
 	files        []RestoreFile
 	inputs       map[string]RestoreContent
 	previewBytes int64
@@ -119,6 +117,10 @@ type restoreReview struct {
 	index, stored operationIndex
 	// replaced is the last blocker listed; files are visited in order.
 	replaced string
+	// folders are the files of each folder that the restore replaces by a file.
+	folders map[string][]string
+	// prefix is the project's folder in the repository at top.
+	top, prefix string
 	// unstaged is the last such blocker whose index entry was looked up.
 	unstaged string
 }
@@ -177,7 +179,7 @@ func prepareRestoreReview(ctx context.Context, dir, source string, mode restoreM
 	if err != nil {
 		return nil, err
 	}
-	r := &restoreReview{scratch: scratch, close: remove, inputs: make(map[string]RestoreContent)}
+	r := &restoreReview{scratch: scratch, close: remove, inputs: make(map[string]RestoreContent), folders: make(map[string][]string)}
 	if r.indexTree, err = r.readIndexTree(ctx, dir); err != nil {
 		r.close()
 		// Git writes no tree from an index with conflicts.
@@ -253,7 +255,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 	if err != nil {
 		return err
 	}
-	r.prefix = prefix
+	r.top, r.prefix = top, prefix
 	selected := make([]string, 0, len(paths))
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))
@@ -262,13 +264,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 	if err != nil {
 		return err
 	}
-	if mode.staged {
-		if r.index, err = readIndexFiles(ctx, top, hermeticOpts(0), scope.candidates); err != nil {
-			return err
-		}
-		if r.stored, err = readIndexFiles(ctx, top, r.sourceOpts(), scope.candidates); err != nil {
-			return err
-		}
+	if r.index, err = readIndexFiles(ctx, top, hermeticOpts(0), scope.candidates); err != nil {
+		return err
+	}
+	if r.stored, err = readIndexFiles(ctx, top, r.sourceOpts(), scope.candidates); err != nil {
+		return err
 	}
 	var restored map[string]RestoreContent
 	if mode.worktree {
@@ -291,11 +291,11 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 			r.appendChange(file)
 		}
 		if mode.staged {
-			before, err := readOperationBlob(ctx, top, r.index[operationIndexKey{path: path}])
+			before, err := readRestoreEntry(ctx, top, r.index[operationIndexKey{path: path}])
 			if err != nil {
 				return err
 			}
-			after, err := readOperationBlob(ctx, top, r.stored[operationIndexKey{path: path}])
+			after, err := readRestoreEntry(ctx, top, r.stored[operationIndexKey{path: path}])
 			if err != nil {
 				return err
 			}
@@ -321,16 +321,32 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode resto
 // worktreeChange compares the file Git would find at path with the source's
 // version, and lists the link or file that Git removes to make its folder.
 func (r *restoreReview) worktreeChange(top, prefix string, after RestoreContent, path string, scope restoreScope) (RestoreFile, error) {
-	before, blocker, err := readRestoreWorktree(top, path)
+	module := r.stored[operationIndexKey{path: path}].mode.IsDir()
+	if folderAt(top, path) {
+		// Git leaves a folder that the source lacks or has as a submodule.
+		if !scope.stored[path] || module {
+			return RestoreFile{}, nil
+		}
+		if err := r.appendFolder(top, prefix, path, scope); err != nil {
+			return RestoreFile{}, err
+		}
+	}
+	if !scope.stored[path] && r.index[operationIndexKey{path: path}].mode.IsDir() {
+		return RestoreFile{}, nil
+	}
+	before, blocker, err := r.readWorktree(top, path, path)
 	if err != nil {
 		return RestoreFile{}, err
 	}
-	file := RestoreFile{Before: before, After: after}
+	file := RestoreFile{Before: before}
+	if scope.stored[path] && !module {
+		file.After = after
+	}
 	if blocker == "" {
 		return file, nil
 	}
 	// A recorded blocker is a candidate of its own.
-	if blocker != r.replaced && file.After.Exists && !slices.Contains(scope.candidates, filepath.ToSlash(blocker)) {
+	if blocker != r.replaced && (file.After.Exists || module) && !slices.Contains(scope.candidates, filepath.ToSlash(blocker)) {
 		if err := r.appendReplaced(top, prefix, blocker); err != nil {
 			return RestoreFile{}, err
 		}
@@ -356,7 +372,7 @@ func readIndexFiles(ctx context.Context, top string, opts gitexec.Opts, paths []
 // appendChange keeps a file whose content or mode the restore changes.
 func (r *restoreReview) appendChange(file RestoreFile) {
 	before, after := file.Before, file.After
-	if before.Exists == after.Exists && before.Mode == after.Mode && before.SHA256 == after.SHA256 {
+	if before.Exists == after.Exists && before.Mode == after.Mode && before.SHA256 == after.SHA256 && before.ObjectID == after.ObjectID {
 		return
 	}
 	if n := len(r.changed); n == 0 || r.changed[n-1] != file.Path {
@@ -442,6 +458,11 @@ func (r *restoreReview) restoreScope(ctx context.Context, top string, mode resto
 		}
 	}
 	// Refused before any content is read.
+	if mode.worktree {
+		if err := scope.checkFolders(top, differ); err != nil {
+			return scope, err
+		}
+	}
 	if err := mode.checkLimit(len(differ)); err != nil {
 		return scope, err
 	}
@@ -563,9 +584,12 @@ func (r *restoreReview) attributesTree(effect gitstate.Effect, top string, paths
 func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, scope restoreScope) (map[string]RestoreContent, error) {
 	var stored []string
 	for _, path := range scope.candidates {
-		if scope.stored[path] {
+		if scope.stored[path] && !r.stored[operationIndexKey{path: path}].mode.IsDir() {
 			stored = append(stored, path)
 		}
+	}
+	if len(stored) == 0 {
+		return nil, nil
 	}
 	attributes, err := r.attributesTree(effect, top, stored)
 	if err != nil {
@@ -610,6 +634,15 @@ func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, sco
 // readRestoreWorktree reads the file Git would find at path. Git does not
 // follow a linked parent folder, so nothing exists below one, or below a file;
 // blocker names it.
+// readWorktree reads one worktree file. A folder that the restore replaces
+// counts as no file; its own files are listed apart.
+func (r *restoreReview) readWorktree(root, path, repositoryPath string) (RestoreContent, string, error) {
+	if _, replaced := r.folders[repositoryPath]; replaced && folderAt(root, path) {
+		return RestoreContent{}, "", nil
+	}
+	return readRestoreWorktree(root, path)
+}
+
 func readRestoreWorktree(root, path string) (content RestoreContent, blocker string, err error) {
 	blocker, err = fspath.FolderBlocker(root, path)
 	if err != nil || blocker != "" {
@@ -691,7 +724,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		if file.IndexOnly {
 			continue
 		}
-		current, blocker, err := readRestoreWorktree(dir, file.Path)
+		current, blocker, err := r.readWorktree(dir, file.Path, filepath.ToSlash(filepath.Join(r.prefix, file.Path)))
 		if err != nil {
 			return err
 		}
@@ -699,7 +732,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 			return operationRefusal(RefusedRepositoryChanged, file.Path)
 		}
 	}
-	return nil
+	return r.validateFolders()
 }
 
 func (r *restoreReview) captureInput(path string) error {
