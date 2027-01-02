@@ -184,6 +184,60 @@ func (q *Queries) ListEvidenceRecords(ctx context.Context, sessionID string) ([]
 	return items, nil
 }
 
+const listRecentSourceDeliveryPaths = `-- name: ListRecentSourceDeliveryPaths :many
+WITH distinct_reads AS (
+    SELECT root_id, path, MAX(ordinal) AS latest_ordinal
+    FROM evidence_records
+    WHERE session_id = ?2
+      AND trim(path) != ''
+      AND json_valid(line_ranges)
+      AND json_type(line_ranges, '$.source_delivery') = 'object'
+    GROUP BY root_id, path
+)
+SELECT root_id, path, CAST(COUNT(*) OVER () AS INTEGER) AS total_count
+FROM distinct_reads
+ORDER BY latest_ordinal DESC, path ASC, root_id ASC
+LIMIT ?1
+`
+
+type ListRecentSourceDeliveryPathsParams struct {
+	PageLimit int64  `json:"page_limit"`
+	SessionID string `json:"session_id"`
+}
+
+type ListRecentSourceDeliveryPathsRow struct {
+	RootID     string `json:"root_id"`
+	Path       string `json:"path"`
+	TotalCount int64  `json:"total_count"`
+}
+
+// ListRecentSourceDeliveryPaths returns up to page_limit distinct (root_id, path)
+// pairs of source deliveries for one session, most recently read first, with the
+// total distinct count on each row so callers know how many earlier reads were
+// left out. Uses the same delivery condition as ListSourceDeliveryPathsUnder.
+func (q *Queries) ListRecentSourceDeliveryPaths(ctx context.Context, arg ListRecentSourceDeliveryPathsParams) ([]ListRecentSourceDeliveryPathsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentSourceDeliveryPaths, arg.PageLimit, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentSourceDeliveryPathsRow
+	for rows.Next() {
+		var i ListRecentSourceDeliveryPathsRow
+		if err := rows.Scan(&i.RootID, &i.Path, &i.TotalCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceDeliveries = `-- name: ListSourceDeliveries :many
 SELECT line_ranges
 FROM evidence_records
@@ -231,6 +285,7 @@ SELECT DISTINCT path
 FROM evidence_records
 WHERE session_id = ?1 AND root_id = ?2
   AND (?3 = '' OR substr(path, 1, length(?3) + 1) = ?3 || '/')
+  AND json_valid(line_ranges)
   AND json_type(line_ranges, '$.source_delivery') = 'object'
 ORDER BY path
 `

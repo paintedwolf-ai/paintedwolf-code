@@ -49,8 +49,9 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
 	settled, err := r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
-		Status:  "complete",
-		Summary: "output:" + unit.WorkID,
+		Status:           "complete",
+		Summary:          "output:" + unit.WorkID,
+		CompletionReport: &wire.WorkerCompletionReport{LegStatus: wire.CompletionLegStatusComplete},
 	})
 	if err == nil {
 		r.mu.Lock()

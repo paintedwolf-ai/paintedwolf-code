@@ -68,8 +68,10 @@ type Row struct {
 	UnreadableResults []string
 	// CancelsRound is true when a stop cancels an active or queued round rather than closing the worker.
 	CancelsRound bool
-	Read         Paths
-	Changed      Paths
+	// Read holds the worker's most recently read files, newest first, bounded
+	// to MaxPaths, with Omitted counting earlier distinct reads left out.
+	Read    Paths
+	Changed Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -97,15 +99,12 @@ type Roster struct {
 	Omitted int
 }
 
-// Touches reports the paths a job's worker has read.
-type Touches interface {
-	Paths(jobID string) []string
-}
-
 // Source gathers rows for a coordinator session.
 type Source struct {
-	Reader      workerops.Reader
-	Touches     Touches
+	Reader workerops.Reader
+	// ReadPaths returns up to limit distinct files a worker's child session has
+	// read, most recently read first, and how many earlier reads were left out.
+	ReadPaths   func(ctx context.Context, childSessionID string, limit int) ([]string, int, error)
 	Preparation func(jobID string) *api.WorkspacePreparation
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
@@ -373,18 +372,22 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if len(snap.Rounds) > MaxRoundPathScan {
 		start = len(snap.Rounds) - MaxRoundPathScan
 	}
-	var read, changed []string
-	for _, round := range snap.Rounds[start:] {
-		if s.Touches != nil {
-			read = append(read, s.Touches.Paths(round.JobID)...)
+	if s.ReadPaths != nil && w.ChildSessionID != "" {
+		shown, omitted, err := s.ReadPaths(ctx, w.ChildSessionID, MaxPaths)
+		if err != nil {
+			return Row{}, err
 		}
+		row.Read = boundWithOmitted(shown, omitted)
+	}
+	var changed []string
+	for _, round := range snap.Rounds[start:] {
 		paths, err := s.changedPaths(ctx, snap, round.JobID)
 		if err != nil {
 			return Row{}, err
 		}
 		changed = append(changed, paths...)
 	}
-	row.Read, row.Changed = bound(read), bound(changed)
+	row.Changed = bound(changed)
 	return row, nil
 }
 
@@ -562,6 +565,14 @@ func bound(paths []string) Paths {
 		return Paths{Shown: unique[:MaxPaths], Omitted: len(unique) - MaxPaths}
 	}
 	return Paths{Shown: unique}
+}
+
+func boundWithOmitted(paths []string, extraOmitted int) Paths {
+	p := bound(paths)
+	if extraOmitted > 0 {
+		p.Omitted += extraOmitted
+	}
+	return p
 }
 
 // clip keeps the first line of text within MaxAboutRune runes.
