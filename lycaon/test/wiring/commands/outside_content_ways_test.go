@@ -75,7 +75,7 @@ func TestOutsideContentIsKnownHoweverACommandPassesItOn(t *testing.T) {
 				})
 				evidenceStore := store.NewSQL(s.h.DB).Evidence
 				var root string
-				testutil.FailErr(t, "read the folder", s.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id = ?`, s.project).Scan(&root))
+				testutil.FailErr(t, "read the folder", s.h.DB.QueryRowContext(t.Context(), `SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1`, s.project).Scan(&root))
 				if outside {
 					_, err := evidenceStore.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: s.session, ChatSessionID: s.session},
 						evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: evidence.FileInRoot(root, "page.txt"), URLs: []string{outsidePage}}}})
