@@ -11,11 +11,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/project"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -382,5 +384,34 @@ func TestCheckpointLoadMissingAnchorIsTyped(t *testing.T) {
 	store, _ := newTestCheckpointStore(t)
 	if _, err := store.Load(t.Context(), "session", "nope"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("err = %v, want ErrMissing", err)
+	}
+}
+
+func TestCheckpointCoveragePreservesEdgeWhitespaceFilenames(t *testing.T) {
+	store, dir := newTestCheckpointStore(t)
+	const rootID = "root-1"
+	writeProjectFile(t, dir, "note.txt", "plain")
+	writeProjectFile(t, dir, "note.txt ", "trailing")
+	writeProjectFile(t, dir, " lead.txt", "leading")
+
+	_, err := store.Open(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "open checkpoint", err)
+	testutil.FailErr(t, "capture trailing", store.CapturePreImage(t.Context(), "session", "anchor", "note.txt ", rootID))
+	testutil.FailErr(t, "capture leading", store.CapturePreImage(t.Context(), "session", "anchor", " lead.txt", rootID))
+
+	// Mutate only the trailing-space file; the plain neighbour stays unchanged.
+	writeProjectFile(t, dir, "note.txt ", "modified-trailing")
+
+	p := &project.Project{
+		ID:    "proj-1",
+		Roots: []project.Root{{ID: rootID, Path: dir}},
+	}
+	err = CheckCoverage(t.Context(), store.stateRoot, store.references, p, "session", []string{"anchor"}, &sourcerewind.Operation{})
+	var blocked *sourceledger.RewindBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("CheckCoverage err = %v, want RewindBlockedError for modified trailing-space file", err)
+	}
+	if len(blocked.Issues) != 1 || blocked.Issues[0].Path != "note.txt " || blocked.Issues[0].Code != "unrecorded_change" {
+		t.Fatalf("blocked issues = %+v, want single unrecorded_change for %q", blocked.Issues, "note.txt ")
 	}
 }
