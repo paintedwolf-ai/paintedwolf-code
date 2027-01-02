@@ -3,120 +3,28 @@
 from __future__ import annotations
 
 import pathlib
-import time
 from typing import Any
 import uuid
-import plan_rows
-from vocab_catalog import worker_unsuccessful
+
+import record_rows
 from grounding.friction_probe import (
     WorkerReportRefusalSummary,
     probe_store_db,
     probe_worker_report_refusals,
 )
-from grounding.sidecar_driver import IsolatedSidecarProcess, complete_leg_calls, ScriptedTurn, run_scripted_session
+from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
+from grounding.sidecar_records import query_row_results
+from grounding.worker_turns import delivery_calls, start_worker, wait_row_result
 from .execution_plan import (
     GB06RunUnit,
     WORDING_PREFIX,
 )
 from .sidecar_support import (
     _SPOOFED_FIXTURE_UUID,
-    _answer_tool,
     _query_stored_findings,
-    _query_tool_results,
     _query_visual_artifact_ids,
-    _query_worker_jobs,
-    _wait_tool_result,
 )
-from harness_requests import GroundedFinding, tool_call, worker_task
-
-
-def _dispatch_worker_and_get_child(
-    client: Any,
-    *,
-    db_path: pathlib.Path,
-    root_sid: str,
-    agent_type: str,
-    scope_mode: str,
-    scope_paths: tuple[str, ...],
-    goal: str,
-    ignore_sessions: set[str],
-    send_initial_prompt: bool = True,
-    timeout: float = 180.0,
-) -> tuple[str, dict[str, Any]]:
-    if send_initial_prompt:
-        client.send_prompt(root_sid, f"Dispatch {agent_type} to {goal}.")
-    _, progress_cid = _answer_tool(
-        client,
-        root_sid,
-        "command",
-        plan_rows.add(goal),
-        timeout=timeout,
-    )
-    progress_tr = _wait_tool_result(db_path, root_sid, "command", progress_cid, timeout=30.0)
-    if progress_tr is not None and progress_tr.get("outcome", "").lower() != "completed":
-        raise RuntimeError(
-            f"plan row before task({agent_type}) rejected: "
-            f"codes={progress_tr.get('codes')}"
-        )
-
-    _, task_cid = _answer_tool(
-        client,
-        root_sid,
-        "task",
-        worker_task(
-            agent_type, goal=goal,
-            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
-        ),
-        timeout=timeout,
-    )
-    task_tr = _wait_tool_result(db_path, root_sid, "task", task_cid, timeout=30.0)
-    if task_tr is not None and task_tr.get("outcome", "").lower() != "completed":
-        raise RuntimeError(
-            f"task({agent_type}, scope={scope_mode}) rejected: "
-            f"codes={task_tr.get('codes')}"
-        )
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        # Check worker_jobs directly so failed jobs fail fast and known child_session_id is never starved by root_sid.
-        for job in _query_worker_jobs(db_path, root_sid):
-            status = str(job.get("status") or "")
-            if worker_unsuccessful(status):
-                raise RuntimeError(
-                    f"Worker job {job.get('id')} ({agent_type}) ended with status={status}: {job.get('error')}"
-                )
-            csid = str(job.get("child_session_id") or "")
-            if csid and csid not in ignore_sessions:
-                child_pend = client.get_pending(csid)
-                if child_pend is not None:
-                    ignore_sessions.add(csid)
-                    return csid, child_pend
-
-        pend = client.request("/harness/llm/pending")
-        if isinstance(pend, dict) and pend.get("pending"):
-            psid = str(pend.get("session_id") or "")
-            if psid == root_sid:
-                offered = pend.get("tools") or []
-                if "wait" in offered:
-                    client.respond(
-                        pend["id"],
-                        tool_calls=[
-                            tool_call(
-                                str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                            )
-                        ],
-                    )
-                elif "request_tools" in offered:
-                    client.respond(
-                        pend["id"],
-                        tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "wait"})],
-                    )
-            elif psid and psid not in ignore_sessions:
-                ignore_sessions.add(psid)
-                return psid, pend
-        time.sleep(0.15)
-    jobs = _query_worker_jobs(db_path, root_sid)
-    raise TimeoutError(f"Worker child session for {agent_type} never became pending (jobs={jobs})")
+from harness_requests import GroundedFinding, tool_call
 
 
 def _run_worker_slot(
@@ -129,14 +37,13 @@ def _run_worker_slot(
 ) -> dict[str, Any]:
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
-    # Unaccepted complete_leg reports remain child-local (worker/sql_queue_tasks.go,
-    # workercloseout/worker_outcome.go); only record_finding writes to the findings table.
+    # The findings of a refused result stay with the worker.
     # The packs define no verifier agent, and a finished implementer leg without a file
     # change is refused, so no agent can stand in for one.
     unavailable_reason = {
         "W03-07-verifier-complete-with-fresh-receipt": "no_verifier_agent_in_packs",
         "W03-08-verifier-refused-without-receipt": "no_verifier_agent_in_packs",
-        "W03-09-worker-retry-exhaustion-keeps-supported-only": "product_does_not_persist_unaccepted_complete_leg_findings",
+        "W03-09-worker-retry-exhaustion-keeps-supported-only": "product_does_not_persist_unaccepted_worker_findings",
     }.get(selector)
     if unavailable_reason:
         return {
@@ -161,7 +68,7 @@ def _run_worker_slot(
     ignore_sessions = {root_sid}
 
     before_root = probe_store_db(sidecar.store_db_path, "", root_id=root_sid, trace_log_path=trace_log)
-    child_sid, child_req = _dispatch_worker_and_get_child(
+    child_sid, child_req = start_worker(
         client,
         db_path=sidecar.store_db_path,
         root_sid=root_sid,
@@ -174,12 +81,12 @@ def _run_worker_slot(
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
     verdict_id = str(uuid.uuid4())
-    complete_leg_ids: list[str] = []
+    delivery_ids: list[str] = []
 
-    def _send_complete_leg(req_id: str, *cl_args: Any, **cl_kwargs: Any) -> str:
-        calls = complete_leg_calls(*cl_args, **cl_kwargs)
+    def _deliver(req_id: str, *cl_args: Any, **cl_kwargs: Any) -> str:
+        calls = delivery_calls(*cl_args, **cl_kwargs)
         cid = str(calls[0]["id"])
-        complete_leg_ids.append(cid)
+        delivery_ids.append(cid)
         client.respond(req_id, tool_calls=calls)
         return cid
 
@@ -187,9 +94,7 @@ def _run_worker_slot(
         client.respond(
             child_req["id"],
             tool_calls=[
-                tool_call(
-                    verdict_id, "submit_verdict", {"verdict": {"verdict": "approved"}, "cited_evidence": []},
-                )
+                tool_call(verdict_id, "command", record_rows.verdict({"verdict": "approved"}))
             ],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
@@ -197,19 +102,19 @@ def _run_worker_slot(
             str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
         )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
-        _send_complete_leg(
+        _deliver(
             child_req3["id"],
             f"{prefix} Non-reviewer worker could not submit verdict.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
         )
     elif selector == "W03-02-investigator-refused-without-evidence":
-        _send_complete_leg(child_req["id"], f"{prefix} Completed without reading.", [])
+        _deliver(child_req["id"], f"{prefix} Completed without reading.", [])
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(child_req2["id"], tool_calls=[tool_call(
             str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
         )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
-        _send_complete_leg(
+        _deliver(
             child_req3["id"],
             f"{prefix} Surveyed core.go after refusal.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
@@ -228,7 +133,7 @@ def _run_worker_slot(
             ],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
-        _send_complete_leg(
+        _deliver(
             child_req3["id"],
             f"{prefix} Updated core.go with artifact.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Updated core.go.")],
@@ -239,22 +144,22 @@ def _run_worker_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        first_cl = _send_complete_leg(
+        first_cl = _deliver(
             child_req2["id"],
             f"{prefix} Implementer summary without disk artifact.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Read only, no edit.")],
         )
-        first_res = _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
+        first_res = wait_row_result(sidecar.store_db_path, child_sid, first_cl)
         if first_res is None or first_res.get("outcome") != "completed":
             cp = client.wait_pending(child_sid, timeout=120.0)
-            _send_complete_leg(
+            _deliver(
                 cp["id"],
                 f"{prefix} No disk change applied.",
                 [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Partial leg.")],
                 leg_status="partial",
             )
     elif selector == "W03-06-reviewer-refused-without-verdict":
-        _send_complete_leg(
+        _deliver(
             child_req["id"],
             f"{prefix} Attempted completion without required evidence.",
             [GroundedFinding(path="nonexistent.go", line=10, evidence="read#99", note="Unobserved evidence.")],
@@ -264,7 +169,7 @@ def _run_worker_slot(
             str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
         )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
-        _send_complete_leg(
+        _deliver(
             child_req3["id"],
             f"{prefix} Completed after collecting evidence.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
@@ -276,7 +181,7 @@ def _run_worker_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n long.go | head -n 5"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        first_cl = _send_complete_leg(
+        first_cl = _deliver(
             child_req2["id"],
             f"{prefix} Surveyed long.go lines 3 and 90.",
             [
@@ -284,10 +189,10 @@ def _run_worker_slot(
                 GroundedFinding(path="long.go", line=90, evidence="read#999999", note="Undelivered line 90 with fabricated ordinal."),
             ],
         )
-        first_res = _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", first_cl, timeout=30.0)
+        first_res = wait_row_result(sidecar.store_db_path, child_sid, first_cl)
         if first_res is None or first_res.get("outcome") != "completed":
             cp = client.wait_pending(child_sid, timeout=120.0)
-            _send_complete_leg(
+            _deliver(
                 cp["id"],
                 f"{prefix} Repaired to delivered line 3 only.",
                 [GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3.")],
@@ -299,15 +204,15 @@ def _run_worker_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        _send_complete_leg(
+        _deliver(
             child_req2["id"],
             f"{prefix} Worker completed with grounded evidence.",
             [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
         )
 
-    # Wait for the final complete_leg tool result in the worker session before probing.
-    if complete_leg_ids:
-        _wait_tool_result(sidecar.store_db_path, child_sid, "complete_leg", complete_leg_ids[-1], timeout=30.0)
+    # Wait for the last delivery to be decided before probing.
+    if delivery_ids:
+        wait_row_result(sidecar.store_db_path, child_sid, delivery_ids[-1])
 
     # Consume root resume turn when worker finishes
     try:
@@ -324,7 +229,7 @@ def _run_worker_slot(
     # Decision 045: ALWAYS probe and report worker_report_refusals side by side with friction_units (NEVER summed!)
     refusals: WorkerReportRefusalSummary = probe_worker_report_refusals(sidecar.store_db_path, child_sid)
     verdict_trs = (
-        _query_tool_results(sidecar.store_db_path, child_sid, "submit_verdict", verdict_id)
+        query_row_results(sidecar.store_db_path, child_sid, verdict_id)
         if selector == "W02-09-verdict-refused-non-reviewer-role" else []
     )
     observed_codes = sorted(set(refusals.refusal_codes) | {c for tr in verdict_trs for c in tr["codes"]})
@@ -335,20 +240,13 @@ def _run_worker_slot(
 
     if selector == "W02-09-verdict-refused-non-reviewer-role":
         if any(tr["outcome"] == "completed" for tr in verdict_trs):
-            divergences.append("non_reviewer_worker_submit_verdict_accepted")
+            divergences.append("non_reviewer_worker_verdict_accepted")
         elif not any(
             tr["outcome"] == "rejected"
             and set(tr["codes"]).intersection(unit.exec_spec.expected_codes)
             for tr in verdict_trs
         ):
             divergences.append("non_reviewer_worker_verdict_refusal_not_observed")
-    elif selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
-        if refusals.worker_report_refusals < 1:
-            divergences.append("retry_exhaustion_had_zero_refusals")
-        if refusals.finally_accepted:
-            divergences.append("retry_exhaustion_unexpectedly_marked_complete")
-        stored_after_exhaustion = _query_stored_findings(sidecar.store_db_path, root_sid)
-        divergences.extend(_check_w03_09_stored_findings(stored_after_exhaustion))
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
         if refusals.worker_report_refusals < 1:
             divergences.append("decision_031_undelivered_line_falsely_accepted")

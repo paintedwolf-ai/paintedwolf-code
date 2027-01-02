@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -15,9 +14,9 @@ from ..generators import BoundaryConfig, TreeGenOptions, generate_tree_spec, mat
 from ..live_controls import wait_catalog_settled
 from ..references import reference_walk
 from ..seeds import ReplaySelector, seed_rng
-from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess, _extract_json_object
+from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess
 
-G01_COMMANDS = ("find", "rg_files", "grep", "wc", "summarize")
+G01_COMMANDS = ("find", "rg_files", "grep", "wc")
 
 
 def _command_for_route(route: str, sample_file: str) -> str:
@@ -29,8 +28,6 @@ def _command_for_route(route: str, sample_file: str) -> str:
         return "rg --no-heading -n -H alpha ."
     if route == "wc":
         return f"wc -l {sample_file}"
-    if route == "summarize":
-        return 'summarize --path . --focus "inspect moving tree"'
     raise ValueError(f"unknown G01 route: {route}")
 
 
@@ -85,200 +82,6 @@ def _stdout_output_meta(call: CapturedToolCall) -> dict[str, object] | None:
 
 
 _SAFE_OUTPUT_PATH_RE = re.compile(r"^\$output/[A-Za-z0-9._-]+$")
-
-
-def _running_handle(call: CapturedToolCall) -> str | None:
-    """Return the background handle when a command call settled in state=running."""
-    tr = call.tool_result_json if isinstance(call.tool_result_json, dict) else {}
-    envelope = _extract_json_object(str(tr.get("content") or "")) or {}
-    cp = tr.get("command_program") if isinstance(tr.get("command_program"), dict) else {}
-    state = str(envelope.get("state") or cp.get("state") or tr.get("state") or "").lower()
-    running = envelope.get("running") is True or tr.get("running") is True or state == "running"
-    if not running:
-        return None
-    for src in (envelope, tr, cp):
-        for key in ("handle", "process_id", "background_handle"):
-            val = src.get(key)
-            if isinstance(val, str) and val:
-                return val
-    return ""
-
-
-def _incomplete_continuation_call(
-    call: CapturedToolCall,
-    reason_code: str,
-    *,
-    stdout: str = "",
-    stderr: str = "",
-    status_code: int | None = None,
-    stop_code: str | None = None,
-    tool_result_json: dict[str, object] | None = None,
-    model_facing_message: str | None = None,
-) -> CapturedToolCall:
-    return CapturedToolCall(
-        tool_name=call.tool_name,
-        args=call.args,
-        call_id=call.call_id,
-        outcome="incomplete",
-        rejection_code=reason_code,
-        stdout=stdout,
-        stderr=stderr,
-        status_code=status_code,
-        stop_code=stop_code,
-        generation_id=call.generation_id,
-        fresh=call.fresh,
-        declared_gaps=call.declared_gaps,
-        tool_result_json=tool_result_json if tool_result_json is not None else call.tool_result_json,
-        model_facing_message=model_facing_message if model_facing_message is not None else call.model_facing_message,
-    )
-
-
-def _await_command_completion(
-    session: AgentToolSession,
-    call: CapturedToolCall,
-    *,
-    max_polls: int = 60,
-    poll_interval_s: float = 0.25,
-) -> CapturedToolCall:
-    """Follow a state=running command to completion via command_output continuation.
-
-    Starts from cursor "0" without duplicating initial inline stdout, and fails
-    explicitly as outcome="incomplete" on missing handle, truncated stream,
-    awaiting_approval, malformed payload, missing terminal exit_code, or poll
-    exhaustion.
-    """
-    handle = _running_handle(call)
-    if handle is None:
-        return call
-    if not handle:
-        return _incomplete_continuation_call(call, "CONTINUATION_MISSING_HANDLE")
-    stdout_parts: list[str] = []
-    stderr_parts: list[str] = []
-    cursor: str = "0"
-    final_status: int | None = None
-    final_stop = call.stop_code
-    last_tr = call.tool_result_json
-    last_msg = call.model_facing_message
-    for _ in range(max_polls):
-        out_call = session.invoke_tool("command_output", {"handle": handle, "cursor": cursor})
-        if out_call.outcome != "completed":
-            return _incomplete_continuation_call(
-                call,
-                out_call.rejection_code or "CONTINUATION_CALL_FAILED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                status_code=out_call.status_code,
-                stop_code=out_call.stop_code,
-                tool_result_json=out_call.tool_result_json if isinstance(out_call.tool_result_json, dict) else {},
-                model_facing_message=out_call.model_facing_message,
-            )
-        tr = out_call.tool_result_json if isinstance(out_call.tool_result_json, dict) else {}
-        payload = _extract_json_object(str(tr.get("content") or "")) or _extract_json_object(out_call.stdout)
-        if not isinstance(payload, dict) or not isinstance(payload.get("running"), bool):
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_MALFORMED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if payload.get("truncated") is True:
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_TRUNCATED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if payload.get("awaiting_approval") is True:
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_AWAITING_APPROVAL",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        chunks = payload.get("chunks")
-        if chunks is not None and not isinstance(chunks, list):
-            return _incomplete_continuation_call(
-                call,
-                "CONTINUATION_MALFORMED",
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                tool_result_json=tr,
-                model_facing_message=out_call.model_facing_message,
-            )
-        if isinstance(chunks, list):
-            for ch in chunks:
-                if not isinstance(ch, dict):
-                    return _incomplete_continuation_call(
-                        call,
-                        "CONTINUATION_MALFORMED",
-                        stdout="".join(stdout_parts),
-                        stderr="".join(stderr_parts),
-                        tool_result_json=tr,
-                        model_facing_message=out_call.model_facing_message,
-                    )
-                stream = str(ch.get("stream") or "stdout").lower()
-                text = str(ch.get("text") or ch.get("data") or "")
-                if not text:
-                    continue
-                if stream == "stderr":
-                    stderr_parts.append(text)
-                else:
-                    stdout_parts.append(text)
-        next_cursor = payload.get("next_cursor")
-        if isinstance(next_cursor, (str, int)) and str(next_cursor):
-            cursor = str(next_cursor)
-        raw_exit = payload.get("exit_code")
-        if isinstance(raw_exit, int) and not isinstance(raw_exit, bool):
-            final_status = raw_exit
-        if payload.get("program_stop_code"):
-            final_stop = str(payload["program_stop_code"])
-        last_tr = tr
-        last_msg = out_call.model_facing_message
-        if payload["running"] is False:
-            if final_status is None:
-                return _incomplete_continuation_call(
-                    call,
-                    "CONTINUATION_MISSING_EXIT_CODE",
-                    stdout="".join(stdout_parts),
-                    stderr="".join(stderr_parts),
-                    stop_code=final_stop,
-                    tool_result_json=last_tr,
-                    model_facing_message=last_msg,
-                )
-            return CapturedToolCall(
-                tool_name=call.tool_name,
-                args=call.args,
-                call_id=call.call_id,
-                outcome="completed",
-                rejection_code=call.rejection_code,
-                stdout="".join(stdout_parts),
-                stderr="".join(stderr_parts),
-                status_code=final_status,
-                stop_code=final_stop,
-                generation_id=call.generation_id,
-                fresh=call.fresh,
-                declared_gaps=call.declared_gaps,
-                tool_result_json=last_tr,
-                model_facing_message=last_msg,
-            )
-        if poll_interval_s > 0:
-            time.sleep(poll_interval_s)
-    return _incomplete_continuation_call(
-        call,
-        "CONTINUATION_EXHAUSTED",
-        stdout="".join(stdout_parts),
-        stderr="".join(stderr_parts),
-        status_code=final_status,
-        stop_code=final_stop,
-        tool_result_json=last_tr,
-        model_facing_message=last_msg,
-    )
 
 
 def _fetch_complete_stdout(session: AgentToolSession, call: CapturedToolCall, *, page_lines: int = 350) -> str | None:
@@ -448,13 +251,6 @@ def evaluate_g01_observation(
             got_lines = _parse_wc_lines(call.stdout)
             if got_lines is None or got_lines not in expected_wc_lines:
                 issues.append(f"wc line count {got_lines!r} not in expected set {sorted(expected_wc_lines)}")
-        elif route == "summarize":
-            try:
-                parsed = json.loads(call.stdout.strip()) if call.stdout.strip().startswith("{") else None
-            except ValueError:
-                parsed = None
-            if not isinstance(parsed, dict) or "coverage" not in parsed or "gather" not in parsed:
-                issues.append("summarize did not return structured SummarizeResponse with coverage and gather")
 
         # An answer is a stale snapshot only if it lacks a file whose write ended before the
         # call began. Without those writes, any answer behind the moved tree must say so.
@@ -610,8 +406,7 @@ def run_g01_sidecar(
         try:
             sample_files = [e.path for e in spec0.entries if e.kind == "file"]
             fallback_file = sample_files[0] if sample_files else "moving/churn_0.txt"
-            # Keep G01 session batches small (4 calls = 1 full find/grep/wc/summarize cycle)
-            # so summarize packs never bloat the transcript or trigger background process caps.
+            # Keep G01 session batches small: one full find/rg/grep/wc cycle.
             batch_size = 4
             for batch_start in range(0, instances, batch_size):
                 batch_end = min(instances, batch_start + batch_size)
@@ -634,7 +429,7 @@ def run_g01_sidecar(
                         writes_before = len(writes_snapshot)
                         pre_call_written = {inst_rel} | {str(w["path"]) for w in writes_snapshot}
                         cmd = _command_for_route(route, inst_rel if route == "wc" else fallback_file)
-                        call = _await_command_completion(session, session.invoke_tool("command", {"command": cmd}))
+                        call = session.invoke_tool("command", {"command": cmd})
                         writes_after = len(writer.writes)
                         ref_after = _reference_files_for_route(route, tree_dir, boundary_config, rg_bin=rg_bin)
                         complete_out = (
@@ -705,7 +500,7 @@ def run_g01_sidecar(
                 if is_warming:
                     any_route_warming = True
                 cmd = _command_for_route(route, "pkg_00/file_000.txt")
-                call = _await_command_completion(cold_session, cold_session.invoke_tool("command", {"command": cmd}))
+                call = cold_session.invoke_tool("command", {"command": cmd})
                 route_cold_ref = cold_rg_ref_files if route in ("rg_files", "grep") else cold_find_ref_files
                 complete_out = (
                     _fetch_complete_stdout(cold_session, call)

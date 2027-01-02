@@ -283,7 +283,7 @@ func TestUpdateMessagePatchPersistsMessageKind(t *testing.T) {
 		testutil.FailErr(t, "append message failed", err)
 	}
 
-	if _, err := store.Transcript.UpdateMessage(ctx, sess.ID, msgID, wire.Message{
+	if _, err := storetest.ReplaceMessage(ctx, store.Transcript, sess.ID, msgID, wire.Message{
 		ID:         msgID,
 		Role:       wire.MessageRoleAssistant,
 		Content:    "The scan completed and the build baseline was collected.",

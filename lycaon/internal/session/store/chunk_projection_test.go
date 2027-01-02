@@ -31,7 +31,7 @@ func TestChunkProjectionSurvivesUnrelatedViewInvalidation(t *testing.T) {
 	}))
 	projection := messageview.ChunkProjection{Revision: "revision", Content: "summary", Meta: &api.CompactedChunkMeta{Strategy: "summarize"}}
 	testutil.FailErr(t, "store reusable summary", projections.PutChunkProjection(t.Context(), sess.ID, "source", projection))
-	_, err = transcript.Transcript.UpdateMessage(t.Context(), sess.ID, "unrelated", api.Message{Role: api.MessageRoleAssistant, Content: "new reply"})
+	_, err = replaceMessage(t.Context(), transcript.Transcript, sess.ID, "unrelated", api.Message{Role: api.MessageRoleAssistant, Content: "new reply"})
 	testutil.FailErr(t, "edit unrelated source", err)
 	current, err := transcript.Compaction.CompactionViewCurrent(t.Context(), sess.ID, rows[1].Ord, rows[1].ID, rows[1].Seq)
 	testutil.FailErr(t, "check outdated view", err)

@@ -150,7 +150,7 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
         self.assertEqual(calls, [
             ("command", plan_rows.add("Read and edit notes.txt")),
             ("command", {"command": "cat notes.txt"}),
-            ("command", {"command": "edit --path notes.txt --old-string old --new-string new"}),
+            ("command", {"command": "sed -i 's|old|new|' notes.txt"}),
             ("command", plan_rows.finish("Read and edit notes.txt")),
         ])
 

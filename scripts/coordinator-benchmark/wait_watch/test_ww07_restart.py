@@ -55,7 +55,7 @@ class TestRestartableSidecar(unittest.TestCase):
                     app.request("/missing")
                 with self.assertRaisesRegex(RuntimeError, "HTTP 503 PATCH /error"):
                     app.request("/error", {"revision": 2}, method="PATCH")
-                db = profile / "store.db"
+                db = profile / "config" / "store.db"
                 with closing(sqlite3.connect(db)) as connection, connection:
                     connection.execute("CREATE TABLE marker (value TEXT)")
                 app.restart(timeout_s=5)
@@ -95,12 +95,15 @@ class TestRestartableSidecar(unittest.TestCase):
 
 
 class TestWw07RestartReceipts(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(patch.object(ww, "choose_watch_model"))
+
     def test_kept_draft_owner_matches_the_persisted_watch_after_restart(self) -> None:
         for stored_owner in ("owner", "another-person"):
             with self.subTest(stored_owner=stored_owner), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root / "app").mkdir()
-                with closing(sqlite3.connect(root / "app" / "store.db")) as db, db:
+                (root / "app" / "config").mkdir(parents=True)
+                with closing(sqlite3.connect(root / "app" / "config" / "store.db")) as db, db:
                     db.executescript("""
                         CREATE TABLE watch_registrations (watch_id TEXT, created_at TEXT, owner_kind TEXT, owner_person_id TEXT);
                         CREATE TABLE standing_watch_settings (watch_id TEXT);
@@ -116,9 +119,8 @@ class TestWw07RestartReceipts(unittest.TestCase):
                     {"standing_watch": {"watch_id": "kept", "owner_person_id": "owner", "state": "enabled"}},
                 ]
                 driver = Mock()
-                driver.call_watch.side_effect = [
-                    (None, None, {"handle": "discard", "standing_draft": True}),
-                    (None, None, {"handle": "retain", "standing_draft": True}),
+                driver.propose_standing_watch.side_effect = [
+                    {"handle": "discard", "standing_draft": True}, {"handle": "retain", "standing_draft": True},
                 ]
                 observer = Mock()
                 with patch.object(ww, "RestartableSidecar", return_value=app), \
@@ -141,8 +143,8 @@ class TestWw07RestartReceipts(unittest.TestCase):
         for defect in (None, "changed schedule", "restart failed"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root / "app").mkdir()
-                with closing(sqlite3.connect(root / "app" / "store.db")) as db, db:
+                (root / "app" / "config").mkdir(parents=True)
+                with closing(sqlite3.connect(root / "app" / "config" / "store.db")) as db, db:
                     db.executescript("""
                         CREATE TABLE watch_registrations (watch_id TEXT, created_at TEXT);
                         CREATE TABLE standing_watch_settings (watch_id TEXT, time_zone TEXT);
@@ -212,8 +214,8 @@ class TestWw07RestartReceipts(unittest.TestCase):
         ]:
             with self.subTest(run_status=run_status), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root / "app").mkdir()
-                with closing(sqlite3.connect(root / "app" / "store.db")) as db, db:
+                (root / "app" / "config").mkdir(parents=True)
+                with closing(sqlite3.connect(root / "app" / "config" / "store.db")) as db, db:
                     db.executescript("""
                         CREATE TABLE watch_registrations (watch_id TEXT, created_at TEXT, owner_kind TEXT, owner_person_id TEXT);
                         CREATE TABLE standing_watch_settings (watch_id TEXT);
@@ -229,7 +231,7 @@ class TestWw07RestartReceipts(unittest.TestCase):
                     {"runs": [{"run_id": "run-1", "session_id": "run-sess-1", "status": run_status}]},
                 ]
                 driver = Mock()
-                driver.call_watch.return_value = (None, None, {"handle": "draft-1", "standing_draft": True})
+                driver.propose_standing_watch.return_value = {"handle": "draft-1", "standing_draft": True}
                 observer = Mock()
                 with patch.object(ww, "RestartableSidecar", return_value=app), \
                         patch.object(ww, "WaitWatchDriver", return_value=driver), \

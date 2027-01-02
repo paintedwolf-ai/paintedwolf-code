@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
@@ -413,7 +414,7 @@ func TestCreateSessionValidatesAndStoresModelOverride(t *testing.T) {
 	))
 	unknownRec := httptest.NewRecorder()
 	srv.ServeHTTP(unknownRec, unknown)
-	assertErrorResponse(t, unknownRec, http.StatusBadRequest, "invalid_request")
+	assertErrorResponse(t, unknownRec, http.StatusBadRequest, "model_assignment_refused")
 
 	valid := newAuthedRequest(http.MethodPost, "/v1/sessions", strings.NewReader(
 		`{"project_id":"`+project.ID+`","posture":"spec","provider_id":"prov-a","model":"model-x"}`,

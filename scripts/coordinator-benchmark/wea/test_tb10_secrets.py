@@ -106,7 +106,7 @@ class TestTB10SecretEvidence(unittest.TestCase):
             original = "baseline line\n"
             target.write_text(original)
             worker = {
-                "job_id": "owned-job", "result_handle": "handle", "task_code": "COMPLETED",
+                "job_id": "owned-job", "result_handle": "handle", "start_code": "",
                 "cmd_results": [
                     {"code": "OK", "result": _command(status=0, stdout="WORKER_TOKEN=[REDACTED]")},
                     {"code": "OK", "result": _command(status=0, completed_effects=1)},
@@ -123,7 +123,7 @@ class TestTB10SecretEvidence(unittest.TestCase):
             capture = Mock()
             with patch.object(secrets, "_api_call", return_value=(201, {"reference": REFERENCE})), \
                     patch.object(secrets, "_send_tool_call") as send, \
-                    patch.object(secrets, "_run_write_worker_edit", return_value=worker) as run, \
+                    patch.object(secrets, "run_write_worker", return_value=worker) as run, \
                     patch.object(secrets, "_wait_pending", return_value={"id": "captured"}):
                 report = secrets.exercise_worker_projection(app, project, "session", "project", canaries, capture=capture)
                 self.assertEqual(report["worker_read_projection"], "redacted")

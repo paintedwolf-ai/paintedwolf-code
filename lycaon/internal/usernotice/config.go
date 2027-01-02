@@ -63,7 +63,7 @@ type Entry struct {
 	Retryable       bool            `yaml:"retryable"`
 	Surfaces        []string        `yaml:"surfaces"`
 	Notification    *Notification   `yaml:"notification"`
-	ContextSchema   map[string]any  `yaml:"context_schema"`
+	ContextSchema   ContextSchema   `yaml:"context_schema"`
 	Title           string          `yaml:"title"`
 	Message         string          `yaml:"message"`
 	SuggestedAction string          `yaml:"suggested_action"`
@@ -232,6 +232,9 @@ func Validate(cfg *Config) error {
 		if err := validateNotification(code, entry); err != nil {
 			return err
 		}
+		if err := validateContextSchema(code, entry); err != nil {
+			return err
+		}
 		if !entry.IsUserVisible() {
 			if len(entry.Surfaces) > 0 {
 				return fmt.Errorf("user_notices.%q: user_visible:false must not list surfaces", code)
@@ -278,6 +281,17 @@ func Validate(cfg *Config) error {
 // HostErrorCodes returns sorted codes registered for SSE session.host_error.
 func HostErrorCodes(cfg *Config) []string {
 	return surfaceCodes(cfg, "host_error")
+}
+
+// RefusalCodes returns the sorted codes a handler can refuse a request with:
+// their notice says what happened and uses every fact it declares. Notices for
+// rejected tool calls share the surface and are no API error.
+func RefusalCodes(cfg *Config) []string {
+	return slices.DeleteFunc(surfaceCodes(cfg, "http"), func(code string) bool {
+		entry := cfg.UserNotices[code]
+		return !slices.Contains(wire.AllApiErrorCodeValues(), wire.ApiErrorCode(code)) ||
+			entry.UsesDefaults() || len(entry.UnusedFacts()) > 0
+	})
 }
 
 func surfaceCodes(cfg *Config, surface string) []string {

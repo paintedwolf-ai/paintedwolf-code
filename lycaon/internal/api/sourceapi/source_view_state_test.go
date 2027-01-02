@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -27,7 +28,7 @@ func TestSourcePreparationFailureSeparatesStorageFromViewCapacity(t *testing.T) 
 		{"other", errors.New("internal cause"), wire.SourceViewFailureCodePreparationFailed, "Tree unavailable."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := sourcePreparationFailure(tc.err, "Tree unavailable.")
+			result := sourcePreparationFailure(&httpio.Responder{}, tc.err, "Tree unavailable.")
 			if result.Code != tc.code || result.Message != tc.message {
 				t.Fatalf("failure = %+v", result)
 			}
