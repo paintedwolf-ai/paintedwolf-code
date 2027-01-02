@@ -19,11 +19,13 @@ type DatabaseRefusal struct {
 	Uncertain bool                      `json:"-"`
 }
 
-// DatabaseEffects holds host-observed statement commits and refusals during a
-// Python run, independent of whether Python caught its exceptions.
+// DatabaseEffects holds host-observed statement commits, refusals, and any
+// latched copy refusal during a Python run, independent of whether Python
+// caught its exceptions.
 type DatabaseEffects struct {
-	Refusals  []DatabaseRefusal
-	Confirmed int
+	Refusals    []DatabaseRefusal
+	Confirmed   int
+	CopyRefused *shell.CopyRefusedError
 }
 
 // Databases is an invocation-frozen view. Order contains authorized database

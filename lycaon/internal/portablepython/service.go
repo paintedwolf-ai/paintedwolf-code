@@ -548,7 +548,6 @@ type ToolResponse struct {
 	Databases                *DatabaseSettlement                    `json:"databases,omitempty"`
 	DatabaseRefusals         []DatabaseRefusal                      `json:"database_refusals,omitempty"`
 	Untrusted                bool                                   `json:"untrusted,omitempty"`
-	CopyRefused              *shell.CopyRefusedError                `json:"-"`
 	ReadRefused              *toolrejection.ToolReject              `json:"-"`
 	DatabaseEffects          DatabaseEffects                        `json:"-"`
 	UnlistedValues           []shell.UnlistedValue                  `json:"-"`
@@ -917,7 +916,7 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 		Confirmed: confirmed,
 	}
 	if ref, refused := workspace.session.copyState.Refused(); refused {
-		resp.CopyRefused = ref
+		resp.DatabaseEffects.CopyRefused = ref
 		resp.CleanCompletion = false
 		if resp.Stop == nil {
 			resp.Stop = &pythonruntime.TerminalStop{

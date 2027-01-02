@@ -44,8 +44,8 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		return nil
 	}
 	var reject *toolrejection.ToolReject
-	if resp.CopyRefused != nil {
-		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+	if resp.DatabaseEffects.CopyRefused != nil {
+		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.DatabaseEffects.CopyRefused)
 		reject.Data["program_effects_final"] = true
 	} else if reject = pythonRunRejection(resp, tc); reject == nil {
 		return nil

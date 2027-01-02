@@ -291,8 +291,10 @@ func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 	}
 
 	copyResp := &portablepython.ToolResponse{
-		ExitCode:    0,
-		CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
+		ExitCode: 0,
+		DatabaseEffects: portablepython.DatabaseEffects{
+			CopyRefused: &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "notes"},
+		},
 	}
 	tr := pythonTerminalRejectionForTurn(copyResp, tc, f.Boundary)
 	if tr == nil || tr.Code != policycode.CommandRecordsCopyRefused || tr.DatabaseRecovery == nil {

@@ -301,9 +301,9 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		Stderr:    resp.Stderr,
 		Untrusted: resp.Untrusted,
 	}
-	if resp.CopyRefused != nil {
-		out.CopyRelations = resp.CopyRefused.Relations
-		out.CopyTarget = resp.CopyRefused.Target
+	if resp.DatabaseEffects.CopyRefused != nil {
+		out.CopyRelations = resp.DatabaseEffects.CopyRefused.Relations
+		out.CopyTarget = resp.DatabaseEffects.CopyRefused.Target
 	}
 	out.CompletedEffects, out.UncertainEffects = pythonEffects(resp)
 	if resp.Stop == nil {
