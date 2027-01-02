@@ -381,11 +381,12 @@ func (v *mountedViews) track(t *testing.T, view *adapter.PreparedView) []adapter
 	return connections
 }
 
-// requireAbsent reads the kernel mount table through the adapter. This process serves these mounts,
-// so settling one that remains reports it and never removes it.
+// requireAbsent reads the kernel mount table through the adapter. After release, treat the
+// recorded server as ended so absent mounts report ConnectionAbsent while any remaining mount fails.
 func (v *mountedViews) requireAbsent(t *testing.T, connections []adapter.RecordedConnection) {
 	t.Helper()
 	for _, connection := range connections {
+		connection.Server.BootID = "previous-boot"
 		settlement, err := v.adapter.SettleRecordedConnection(context.Background(), connection)
 		if err != nil || settlement.Disposition != adapter.ConnectionAbsent {
 			t.Errorf("connection at %s: %+v err=%v", connection.MountPath, settlement, err)

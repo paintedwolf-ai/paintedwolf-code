@@ -452,8 +452,19 @@ func (meta JobMeta) OpenPublication(stateRoot, id string) (*checkpoint.Store, ch
 			filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints"),
 			filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), adapterRuntimeDirName, "recovery", "checkpoints"),
 		}
+		if meta.CheckpointStoreDir != "" && pathWithinRoot(stateRoot, meta.CheckpointStoreDir) {
+			dirs = append(dirs, meta.CheckpointStoreDir)
+		}
 	}
 	return locatePublication(meta, dirs, id)
+}
+
+func pathWithinRoot(root, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ReadBranchCheckpoint reads the folder's publication pointer. The caller
