@@ -11,8 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite/vtab"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 var indexedColumns = [...]string{"callee_id", "caller_id", "callee", "path"}

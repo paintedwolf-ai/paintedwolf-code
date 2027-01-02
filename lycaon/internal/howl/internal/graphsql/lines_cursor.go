@@ -8,8 +8,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite/vtab"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 const (

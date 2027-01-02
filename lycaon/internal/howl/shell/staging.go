@@ -9,11 +9,12 @@ import (
 	"maps"
 	"slices"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 // A staged lease is a private copy of a committed root. Review, checkpoints,

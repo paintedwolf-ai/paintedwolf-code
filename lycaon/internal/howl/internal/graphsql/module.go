@@ -9,14 +9,15 @@ import (
 	"slices"
 	"strings"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
-	"modernc.org/sqlite/vtab"
 )
 
 // Module and its cursors run on one pinned SQLite connection.

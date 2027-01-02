@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"testing"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
 )
 
 type fixture struct {
