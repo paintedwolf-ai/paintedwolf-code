@@ -51,7 +51,7 @@ The tables show what the caller's file tools show: its own worktree or worker br
 
 A [protected folder](projects.md#protected-paths-in-attached-folders) has no database.
 
-A saved file belongs to one view of a folder: the chat or worker attempt, its worktree, its tool profile and its read scope. A different view opens a different database, so changing permissions never exposes rows gathered under wider ones. Each saved table also records the folders it was read from, and is readable only while the caller can still read all of them.
+A saved file belongs to one view of a folder: the chat or the worker's job, its worktree, its tool profile and its read scope. A different view opens a different database, so changing permissions never exposes rows gathered under wider ones. A worker keeps its view while a command or a question waits; an attempt that is lost and retried starts a new one. Each saved table also records the folders it was read from, and is readable only while the caller can still read all of them.
 
 A watch follows the same database, view definition, table keys and columns it reads, so rebuilding a table in the same form or adding an unused column leaves it running.
 

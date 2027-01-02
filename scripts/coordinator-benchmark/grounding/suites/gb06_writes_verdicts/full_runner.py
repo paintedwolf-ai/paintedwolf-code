@@ -41,7 +41,6 @@ from .slots_submissions import (
     _run_verdict_slot,
 )
 from .slots_workers import (
-    _dispatch_worker_and_get_child as _dispatch_worker_and_get_child,
     _run_surface_slot,
     _run_worker_slot,
 )

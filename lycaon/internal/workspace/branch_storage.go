@@ -204,6 +204,11 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 			return metadataKept, err
 		}
 	}
+	leave, err := tryHoldFolder(root, soleUse)
+	if err != nil {
+		return metadataKept, err
+	}
+	defer leave()
 	if err := refuseMountedProject(project, BranchName(root)); err != nil {
 		return metadataKept, &SettlementError{Err: err}
 	}
@@ -216,10 +221,14 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof, binding.RetainedInRecovery); err != nil {
 		return metadataKept, err
 	}
-	return removeBranchMetadata(ctx, root, disposeMetadata, func() error {
+	result, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
 		if release.manager == nil {
 			return nil
 		}
 		return release.manager.releaseBranchRetention(ctx, release.proof)
 	})
+	if err == nil && result == metadataGone {
+		releaseBranchClaimState(root)
+	}
+	return result, err
 }

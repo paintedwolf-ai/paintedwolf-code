@@ -126,19 +126,14 @@ func ShowFurtherDecisionTx(ctx context.Context, tx *sql.Tx, sessionID, id string
 	return search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg)
 }
 
-// A stale rewrite can already carry a later decision than the original one.
-func carryCheckpointDecisions(msg *api.Message, raw string) error {
-	if msg.ToolResult == nil || raw == "" {
-		return nil
-	}
-	var stored api.ToolResult
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return fmt.Errorf("read recorded decisions: %w", err)
+// carryCheckpointDecisions keeps the stored decisions of a result that is replaced.
+func carryCheckpointDecisions(msg *api.Message, stored api.Message) {
+	if msg.ToolResult == nil || stored.ToolResult == nil {
+		return
 	}
 	result := *msg.ToolResult
-	result.CheckpointDecision = stored.CheckpointDecision
-	result.RecordedDecision = stored.RecordedDecision
-	result.FurtherDecision = stored.FurtherDecision
+	result.CheckpointDecision = stored.ToolResult.CheckpointDecision
+	result.RecordedDecision = stored.ToolResult.RecordedDecision
+	result.FurtherDecision = stored.ToolResult.FurtherDecision
 	msg.ToolResult = &result
-	return nil
 }

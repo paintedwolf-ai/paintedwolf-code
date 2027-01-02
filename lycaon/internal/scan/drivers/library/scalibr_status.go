@@ -1,9 +1,7 @@
 package library
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/osv-scalibr/plugin"
@@ -27,18 +25,16 @@ func (f *scalibrPluginFailure) Error() string {
 // that stopped without naming a file leaves no account of what it missed, so it
 // fails the scan.
 func scalibrPluginGaps(states []*plugin.Status, subject scan.DiagnosticSubject) ([]api.ScanWarning, error) {
-	var gaps []api.ScanWarning
+	unread := &unreadFiles{}
 	for _, state := range states {
 		if state != nil && state.Status != nil {
 			if state.Status.Status == plugin.ScanStatusSucceeded {
 				continue
 			}
 			if len(state.Status.FileErrors) > 0 {
-				for _, unread := range state.Status.FileErrors {
-					gaps = append(gaps, api.ScanWarning{
-						Kind: api.ScanWarningTargetUnscanned, File: unread.FilePath,
-						Message: scan.DiagnosticExcerpt(subject, []byte(state.Name+": "+unread.ErrorMessage)),
-					})
+				for _, failed := range state.Status.FileErrors {
+					unread.add(unreadFile{path: failed.FilePath, reader: state.Name},
+						scan.DiagnosticExcerpt(subject, []byte(state.Name+": "+failed.ErrorMessage)))
 				}
 				continue
 			}
@@ -53,10 +49,7 @@ func scalibrPluginGaps(states []*plugin.Status, subject scan.DiagnosticSubject) 
 		}
 		return nil, failure
 	}
-	slices.SortFunc(gaps, func(a, b api.ScanWarning) int {
-		return cmp.Or(strings.Compare(a.File, b.File), strings.Compare(a.Message, b.Message))
-	})
-	return gaps, nil
+	return unread.gaps(), nil
 }
 
 // scalibrGaps returns what a finished scan could not read, or why the scan did

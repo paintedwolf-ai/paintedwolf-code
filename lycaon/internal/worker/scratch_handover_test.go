@@ -70,6 +70,15 @@ func newHandoverFixture(t *testing.T, reviewer bool) *handoverFixture {
 	testutil.FailErr(t, "make executable", os.Chmod(filepath.Join(f.lead, "reference/run.sh"), 0o700))
 	testutil.FailErr(t, "link", os.Symlink("sub/data.txt", filepath.Join(f.lead, "reference/latest")))
 	testutil.FailErr(t, "link out", os.Symlink("../someone-folder", filepath.Join(f.lead, "elsewhere")))
+	for link, target := range map[string]string{
+		"out/deep/up": "../../notes.md", "absolute/self": filepath.Join(f.lead, "absolute"), "chained/first": "second", "chained/second": "../someone-folder/private.md",
+		"held/twice": "once", "held/once": "deep/../file", "held/deep/up": "../file", "held/nothing": "absent",
+	} {
+		link = filepath.Join(f.lead, link)
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(link), 0o700))
+		testutil.FailErr(t, "link "+link, os.Symlink(target, link))
+	}
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(f.lead, "held/file"), []byte("held"), 0o600))
 	testutil.FailErr(t, "close a folder to writes", os.Chmod(filepath.Join(f.lead, "reference/sub"), 0o500))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(f.lead, "reference/sub"), 0o700) })
 
@@ -204,10 +213,18 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 		want     map[string]string
 		refusal  handoverRefusal
 		clash    string
+		link     string
 	}{
-		"file":                   {args: map[string]any{"files": []any{"$scratch/notes.md", "src/main.go"}}, want: map[string]string{"notes.md": "plan"}},
-		"folder with a link":     {args: map[string]any{"context_refs": []any{"$scratch/reference/"}}, want: reference},
-		"link":                   {args: map[string]any{"files": []any{"$scratch/reference/latest"}}, want: map[string]string{"latest": "-> sub/data.txt"}},
+		"file":               {args: map[string]any{"files": []any{"$scratch/notes.md", "src/main.go"}}, want: map[string]string{"notes.md": "plan"}},
+		"folder with a link": {args: map[string]any{"context_refs": []any{"$scratch/reference/"}}, want: reference},
+		"links that stay": {args: map[string]any{"files": []any{"$scratch/held"}}, want: map[string]string{
+			"held/file": "held", "held/twice": "-> once", "held/once": "-> deep/../file", "held/deep/up": "-> ../file", "held/nothing": "-> absent",
+		}},
+		"link":                   {args: map[string]any{"files": []any{"$scratch/reference/latest"}}, link: "$scratch/reference/latest"},
+		"link to a folder":       {args: map[string]any{"files": []any{"$scratch/elsewhere"}}, link: "$scratch/elsewhere"},
+		"link out of a folder":   {args: map[string]any{"context_refs": []any{"$scratch/out"}}, link: "$scratch/out/deep/up"},
+		"link through a link":    {args: map[string]any{"files": []any{"$scratch/chained"}}, link: "$scratch/chained/first"},
+		"absolute link":          {args: map[string]any{"files": []any{"LEAD/absolute"}}, link: "$scratch/absolute/self"},
 		"absolute":               {args: map[string]any{"files": []any{"LEAD/notes.md"}}, want: map[string]string{"notes.md": "plan"}},
 		"named twice":            {args: map[string]any{"files": []any{"$scratch/notes.md"}, "context_refs": []any{"${scratch}/./notes.md"}}, want: map[string]string{"notes.md": "plan"}},
 		"project paths only":     {args: map[string]any{"files": []any{"notes.md"}, "context_refs": []any{"src/main.go", "/elsewhere/file"}}},
@@ -232,7 +249,7 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 			}
 			before := scratchFiles(t, f.lead)
 			task, err := f.start(t, tc.args)
-			if tc.refusal != "" || tc.clash != "" || tc.blocked {
+			if tc.refusal != "" || tc.clash != "" || tc.link != "" || tc.blocked {
 				var refused *recordrelations.RequestRefusedError
 				if !errors.As(err, &refused) || refused.Code != policycode.WorkerScratchHandoverRefused {
 					t.Fatalf("start = %v, want a refusal of the scratch paths", err)
@@ -247,6 +264,9 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 				}
 				if got, _ := refused.Data["handover_clashes_with"].(string); got != tc.clash {
 					t.Fatalf("start names the other path %q, want %q", got, tc.clash)
+				}
+				if got, _ := refused.Data["handover_link"].(string); got != tc.link {
+					t.Fatalf("start names the link %q, want %q", got, tc.link)
 				}
 				if !tc.blocked && len(f.staged(t)) != 0 {
 					t.Fatalf("a refused start left %v", f.staged(t))

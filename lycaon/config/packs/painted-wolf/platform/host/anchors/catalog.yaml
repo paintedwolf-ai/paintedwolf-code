@@ -926,6 +926,7 @@ anchors:
         scope_paths: { type: "string[]" }
         scope_absent: { type: bool }
         linked_checkout: { type: bool }
+        only_scratch: { type: bool }
 
   - id: inject.scan_guidance
     title: Scan guidance ephemeral inject

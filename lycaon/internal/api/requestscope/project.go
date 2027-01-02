@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -16,7 +17,7 @@ import (
 func ProjectByURLID(registry project.Registry, responses *httpio.Responder, w http.ResponseWriter, r *http.Request) (*project.Project, bool) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
-		responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "id"}, "project id is required")
+		responses.InvalidField(w, "id", "is required")
 		return nil, false
 	}
 	return ProjectByID(registry, responses, w, r, id)
@@ -35,7 +36,7 @@ func ProjectByID(registry project.Registry, responses *httpio.Responder, w http.
 func ProjectIDQuery(registry project.Registry, responses *httpio.Responder, w http.ResponseWriter, r *http.Request) (projectID, projectPath string, ok bool) {
 	projectID = strings.TrimSpace(r.URL.Query().Get("project_id"))
 	if projectID == "" {
-		responses.FailDetails(w, wire.ApiErrorCodeInvalidQuery, map[string]any{"param": "project_id"}, "project_id is required")
+		responses.InvalidQueryParam(w, "project_id", "is required")
 		return "", "", false
 	}
 	p, ok := ProjectByID(registry, responses, w, r, projectID)

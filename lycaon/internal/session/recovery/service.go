@@ -12,6 +12,7 @@ import (
 )
 
 type Sessions interface {
+	Get(ctx context.Context, id string) (*api.Session, error)
 	ReadExecutionState(ctx context.Context, root string) (store.ExecutionState, error)
 }
 
@@ -72,7 +73,14 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 	if err != nil {
 		return in, err
 	}
-	recoverable := false
+	chat, err := m.sessionStore.Get(ctx, sessionID)
+	if err != nil {
+		return in, err
+	}
+	// The chat offers recovery for the outcome it records. Receipts speak only
+	// for a turn that ended before chats recorded one.
+	recorded := chat.IdleDisposition != ""
+	recoverable := recorded && chat.IdleDisposition != api.SessionIdleDispositionCompleted
 	for _, s := range state.Sessions {
 		if s.ID == sessionID && s.Status == api.SessionStatusBusy {
 			return in, staleRecovery(TurnRunning, "A turn is still running in this chat")
@@ -83,12 +91,14 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 			continue
 		}
 		switch s.Status {
-		case store.PromptSubmissionFailed, store.PromptSubmissionInterrupted, store.PromptSubmissionCanceled:
-			recoverable = true
-		case store.PromptSubmissionComplete:
-			return in, staleRecovery(TurnCompleted, "The last turn finished on its own; send a new message to carry on")
 		case store.PromptSubmissionQueued, store.PromptSubmissionRunning:
 			return in, staleRecovery(PromptPending, "Another prompt is already queued or running in this chat")
+		case store.PromptSubmissionFailed, store.PromptSubmissionInterrupted, store.PromptSubmissionCanceled:
+			recoverable = recoverable || !recorded
+		case store.PromptSubmissionComplete:
+			if !recorded {
+				return in, staleRecovery(TurnCompleted, "The last turn finished on its own; send a new message to carry on")
+			}
 		default:
 			return in, fmt.Errorf("cannot recover prompt submission with status %q", s.Status)
 		}

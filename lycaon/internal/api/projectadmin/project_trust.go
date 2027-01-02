@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/project"
@@ -180,9 +181,7 @@ func (s *Trust) WriteProjectInventoryError(w http.ResponseWriter, r *http.Reques
 // validTrustSwitches rejects trust surface ids a person cannot switch.
 func (s *Trust) validTrustSwitches(w http.ResponseWriter, enabled map[string]bool) bool {
 	if err := settings.ValidateTrustSwitchIds(enabled); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
-			map[string]any{"field": "enabled", "reason": "names a trust surface that cannot be switched"},
-			"enabled names a trust surface that cannot be switched")
+		s.responses.InvalidField(w, "enabled", "names a trust surface that cannot be switched")
 		return false
 	}
 	return true

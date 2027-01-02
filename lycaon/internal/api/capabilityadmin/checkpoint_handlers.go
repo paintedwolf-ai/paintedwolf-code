@@ -31,15 +31,15 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 	switch wire.CheckpointStatus(strings.TrimSpace(r.URL.Query().Get("status"))) {
 	case "", wire.CheckpointStatusPending:
 	case wire.CheckpointStatusApproved, wire.CheckpointStatusRejected, wire.CheckpointStatusExpired, wire.CheckpointStatusCanceled:
-		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
+		s.responses.InvalidQueryParam(w, "status", "must be pending")
 		return
 	default:
-		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
+		s.responses.InvalidQueryParam(w, "status", "must be pending")
 		return
 	}
 	includeChildren := r.URL.Query().Get("include_children")
 	if includeChildren != "" && includeChildren != "true" && includeChildren != "false" {
-		s.responses.InvalidQueryParam(w, "include_children", "include_children must be true or false")
+		s.responses.InvalidQueryParam(w, "include_children", "must be true or false")
 		return
 	}
 	kindFilter := strings.TrimSpace(r.URL.Query().Get("kind"))
@@ -50,7 +50,7 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 			k := wire.CheckpointKind(kindFilter)
 			kindPtr = &k
 		default:
-			s.responses.InvalidQueryParam(w, "kind", "unsupported checkpoint kind")
+			s.responses.InvalidQueryParam(w, "kind", "must be tool_approval or content_apply")
 			return
 		}
 	}
@@ -88,7 +88,7 @@ func (s *CheckpointActions) HandleResolveCheckpoint(w http.ResponseWriter, r *ht
 	req.Guidance = strings.TrimSpace(strings.Join([]string{req.Guidance, secretBlock}, "\n"))
 	toolResult, contentResult, fieldErr := resolveFromRequest(req)
 	if fieldErr != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": fieldErr.field}, fieldErr.message)
+		s.responses.InvalidField(w, fieldErr.field, fieldErr.reason)
 		return
 	}
 	if req.Kind == wire.CheckpointKindToolApproval && req.Action == wire.ApprovalActionApprove {
@@ -205,13 +205,13 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 	case errors.Is(err, lifecycle.ErrStopping):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionStopping, "the session is stopping")
 	case errors.Is(err, hitl.ErrCheckpointKindMismatch):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "kind"}, "kind does not match the checkpoint")
+		s.responses.InvalidField(w, "kind", "does not match the checkpoint")
 	case errors.Is(err, hitl.ErrApprovalOptionNotFound), errors.Is(err, hitl.ErrApprovalOptionUnavailable), errors.Is(err, hitl.ErrApprovalOptionRequired):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "option_id"}, "option_id is not an available option for this approval")
+		s.responses.InvalidField(w, "option_id", "is not an available option for this approval")
 	case errors.Is(err, hitl.ErrPathRungsInvalid):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "path_rungs"}, "path_rungs does not match this approval's path subjects")
+		s.responses.InvalidField(w, "path_rungs", "does not match this approval's path subjects")
 	case errors.Is(err, hitl.ErrContentApplyHunkNotFound), errors.Is(err, hitl.ErrContentApplySelectionInvalid):
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approved_hunks"}, "approved_hunks does not match the proposed change")
+		s.responses.InvalidField(w, "approved_hunks", "does not match the proposed change")
 	default:
 		s.responses.SettingsSaveError(w, r, err)
 	}
@@ -219,22 +219,22 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 
 // resolveFieldError names the request field a resolution refusal is about.
 type resolveFieldError struct {
-	field, message string
+	field, reason string
 }
 
 func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult, *hitl.ContentApplyResolve, *resolveFieldError) {
 	guidance := strings.TrimSpace(req.Guidance)
 	if guidance != "" && !guidanceValid(req) {
-		return nil, nil, &resolveFieldError{"guidance", "guidance is only valid with a rejecting resolution"}
+		return nil, nil, &resolveFieldError{"guidance", "is only valid with a rejecting resolution"}
 	}
 	if req.OptionID != "" && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
-		return nil, nil, &resolveFieldError{"option_id", "option_id requires an approving tool_approval resolution"}
+		return nil, nil, &resolveFieldError{"option_id", "requires an approving tool_approval resolution"}
 	}
 	if req.Presence != nil && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
-		return nil, nil, &resolveFieldError{"presence", "presence accompanies an approving tool_approval resolution"}
+		return nil, nil, &resolveFieldError{"presence", "accompanies an approving tool_approval resolution"}
 	}
 	if len(req.PathRungs) > 0 && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
-		return nil, nil, &resolveFieldError{"path_rungs", "path_rungs accompanies an approving tool_approval resolution"}
+		return nil, nil, &resolveFieldError{"path_rungs", "accompanies an approving tool_approval resolution"}
 	}
 	if req.SkipReview != "" && (req.Kind != wire.CheckpointKindContentApply || wire.ContentApplyDecision(req.Decision) != wire.ContentApplyApprove) {
 		return nil, nil, &resolveFieldError{"skip_review", "skip_review accompanies an approving content_apply resolution"}
@@ -247,25 +247,25 @@ func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult
 		case wire.ApprovalActionReject:
 			return &hitl.DecisionResult{Approved: false, Comments: guidance}, nil, nil
 		default:
-			return nil, nil, &resolveFieldError{"action", "action must be approve or reject"}
+			return nil, nil, &resolveFieldError{"action", "must be approve or reject"}
 		}
 	case wire.CheckpointKindContentApply:
 		decision := wire.ContentApplyDecision(req.Decision)
 		switch decision {
 		case wire.ContentApplyApprove:
 			if len(req.ApprovedHunks) != 0 {
-				return nil, nil, &resolveFieldError{"approved_hunks", "approved_hunks requires approve_partial"}
+				return nil, nil, &resolveFieldError{"approved_hunks", "requires approve_partial"}
 			}
 		case wire.ContentApplyApprovePartial:
 			if len(req.ApprovedHunks) == 0 {
-				return nil, nil, &resolveFieldError{"approved_hunks", "approved_hunks is required for approve_partial"}
+				return nil, nil, &resolveFieldError{"approved_hunks", "is required for approve_partial"}
 			}
 		case wire.ContentApplyReject:
 			if len(req.ApprovedHunks) != 0 {
-				return nil, nil, &resolveFieldError{"approved_hunks", "approved_hunks requires approve_partial"}
+				return nil, nil, &resolveFieldError{"approved_hunks", "requires approve_partial"}
 			}
 		default:
-			return nil, nil, &resolveFieldError{"decision", "decision must be approve, approve_partial, or reject"}
+			return nil, nil, &resolveFieldError{"decision", "must be approve, approve_partial, or reject"}
 		}
 		return nil, &hitl.ContentApplyResolve{
 			Decision:      decision,
@@ -274,7 +274,7 @@ func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult
 			SkipReview:    req.SkipReview,
 		}, nil
 	default:
-		return nil, nil, &resolveFieldError{"kind", "kind is not a supported checkpoint kind"}
+		return nil, nil, &resolveFieldError{"kind", "is not a supported checkpoint kind"}
 	}
 }
 

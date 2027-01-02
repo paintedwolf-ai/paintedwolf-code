@@ -48,7 +48,7 @@ func TestAWorkersRecordNamesAnIncompleteStop(t *testing.T) {
 				testutil.FailErr(t, "create child", err)
 				cards := &captureParentCards{}
 				summaries := NewSummaries(SummaryPorts{
-					SessionStore: data.Sessions, TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript}, EvidenceStore: data.Evidence,
+					SessionStore: data.Sessions, Deliveries: data.Deliveries, TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript}, EvidenceStore: data.Evidence,
 					Limits: stubSummaryLimits{}, Verification: stubSummaryVerification{}, Resources: stoppedResources{err: tc.stop},
 					Delivery: stubSummaryDelivery{}, Cards: cards, Changed: NewChangedSummaries(),
 					Tasks: stubTaskLookup{task: &api.WorkerTask{ID: "job-1", Attempt: 1}},

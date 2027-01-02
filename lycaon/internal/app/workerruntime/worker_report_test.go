@@ -284,6 +284,8 @@ func (p *projectFileProbe) HasChanges(_ context.Context, dir, _ string) (bool, e
 	return err == nil, err
 }
 
+func (p *projectFileProbe) ScratchChanged(context.Context, string) (bool, error) { return false, nil }
+
 func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 	ctx := t.Context()
 	for _, state := range []string{"gone", "unreadable", "no folder"} {

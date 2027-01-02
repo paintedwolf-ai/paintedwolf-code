@@ -104,6 +104,51 @@ func TestCleanTreeNoOpStashAndUnbornAmendReportNoEffect(t *testing.T) {
 	}
 }
 
+// Git restores what it tracks in a folder, whatever else lies there.
+func TestRestoreOfAFolderTakesItsTrackedFiles(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		options []string
+		// work and staged are the texts that the file and the index then have.
+		work, staged string
+	}{
+		"from the index":            {nil, "staged\n", "staged\n"},
+		"the index":                 {[]string{"--staged"}, "edited here\n", "second\n"},
+		"both":                      {[]string{"--staged", "--worktree"}, "second\n", "second\n"},
+		"from a commit":             {[]string{"--source", "HEAD~1"}, "first\n", "staged\n"},
+		"the index from a commit":   {[]string{"--source", "HEAD~1", "--staged"}, "edited here\n", "first\n"},
+		"both from an older commit": {[]string{"--source", "HEAD~1", "--staged", "--worktree"}, "first\n", "first\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "--hard", "HEAD")
+			h.git("clean", "-fd")
+			file := "sub/grün.txt"
+			h.write(file, "first\n")
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "first")
+			h.write(file, "second\n")
+			h.git("commit", "-q", "-a", "-m", "second")
+			h.write(file, "staged\n")
+			h.git("add", "-A")
+			h.write(file, "edited here\n")
+			h.write("sub/untracked.txt", "mine\n")
+			got := h.exec(append(append([]string{"git", "restore"}, tc.options...), "sub")...)
+			if got.err != nil || got.result.Status != 0 {
+				t.Fatalf("restore: %+v %v %q", got.result, got.err, got.stderr)
+			}
+			if work, staged := h.read(file), h.git("show", ":"+file); work != tc.work || staged != tc.staged || h.read("sub/untracked.txt") != "mine\n" {
+				t.Fatalf("the file holds %q and the index %q, want %q and %q", work, staged, tc.work, tc.staged)
+			}
+		})
+	}
+	h := newHarness(t)
+	if got := h.exec("git", "restore", "--source", "absent", "."); got.result.Status != 128 || got.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("restore from no commit: %+v %v %q", got.result, got.err, got.stderr)
+	}
+}
+
 func TestWorktreeAndInitFailurePathsReportNoEffect(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

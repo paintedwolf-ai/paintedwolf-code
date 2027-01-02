@@ -78,9 +78,9 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 		},
 		Runs:     runLookup{},
 		Topology: func(string) string { return "parallel" },
-		AgentsMDChain: func(_ context.Context, _, _ string, paths []string) (api.Message, error) {
+		AgentsMDChain: func(_ context.Context, _, _ string, paths []string) ([]api.Message, error) {
 			seenPaths = append([]string(nil), paths...)
-			return api.Message{Content: "scoped policy"}, nil
+			return []api.Message{{Content: "scoped policy"}}, nil
 		},
 		ReviewSubject: func(context.Context, string) (string, string, bool, error) {
 			return "api-builder", "res-1", true, nil
@@ -95,8 +95,8 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	if len(got.CompletionCriteria) != 1 || got.CompletionCriteria[0] != "file_modified: internal/api.go" {
 		t.Fatalf("criteria = %v", got.CompletionCriteria)
 	}
-	if !reflect.DeepEqual(seenPaths, []string{"chosen.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
-		t.Fatalf("paths=%v review=(%q,%q) policy=%q", seenPaths, got.ReviewWorker, got.ReviewHandle, got.AgentsMDMessage.Content)
+	if !reflect.DeepEqual(seenPaths, []string{"chosen.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || len(got.AgentsMDMessages) != 1 || got.AgentsMDMessages[0].Content != "scoped policy" {
+		t.Fatalf("paths=%v review=(%q,%q) policy=%+v", seenPaths, got.ReviewWorker, got.ReviewHandle, got.AgentsMDMessages)
 	}
 	job.Files = []string{}
 	_, err = c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
@@ -252,7 +252,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 			return []string{"command"}, nil
 		}),
 		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
-		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) (api.Message, error) {
+		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) ([]api.Message, error) {
 			called = true
 			if childID != sess.ID || sessionworkercontext.Job(got) != task.ID {
 				t.Fatalf("policy context lost invocation: child=%q job=%q", childID, sessionworkercontext.Job(got))
@@ -261,7 +261,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 			if got.Err() != context.Canceled {
 				t.Fatal("policy assembly lost invocation cancellation")
 			}
-			return api.Message{Content: "worker policy"}, nil
+			return []api.Message{{Content: "worker policy"}}, nil
 		},
 	}
 	got, err := c.BuildWorkerPromptContext(ctx, sess.ID, sess)
@@ -270,8 +270,8 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 	if !strings.Contains(digest, "run-scan") || strings.Contains(digest, "ambient-scan") {
 		t.Fatalf("digest = %q, want run-bound scan only", digest)
 	}
-	if !called || got.AgentsMDMessage.Content != "worker policy" {
-		t.Fatalf("worker policy missing: called=%v message=%q", called, got.AgentsMDMessage.Content)
+	if !called || len(got.AgentsMDMessages) != 1 || got.AgentsMDMessages[0].Content != "worker policy" {
+		t.Fatalf("worker policy missing: called=%v messages=%+v", called, got.AgentsMDMessages)
 	}
 }
 

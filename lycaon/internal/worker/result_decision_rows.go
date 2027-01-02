@@ -319,7 +319,7 @@ func (d *ResultDecisionRows) act(ctx context.Context, tc tools.ToolContext, deci
 		return settlement(resultdecisions.Shelved, struct {
 			Accounted bool `json:"accounted"`
 			api.ResultWorkerState
-		}{shelved.AccountedAt != "", resultWorkerState(ctx, d.Results, actor, handle)})
+		}{shelved.AccountedAt != "", d.noteResultWorker(ctx, tc, decision)})
 	}
 	ref, unlock, err := d.Results.Result(ctx, actor, handle, decisionOperation(recordrelations.Name(decision.Relation)))
 	if err != nil {
@@ -342,7 +342,7 @@ func (d *ResultDecisionRows) reject(ctx context.Context, tc tools.ToolContext, d
 	out.OverlayID = handle
 	out.Later = overlayHandles(ctx, d.Merge.Names, out.Later)
 	out.Orphaned = overlayHandles(ctx, d.Merge.Names, out.Orphaned)
-	out.ResultWorkerState = resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), handle)
+	out.ResultWorkerState = d.noteResultWorker(ctx, tc, decision)
 	banners, err := guidance.RenderOverlayParentRejectedBanners(ctx, handle, out.Orphaned)
 	if err != nil {
 		slog.WarnContext(ctx, "the consequences of a rejected result are not stated", "overlay_id", handle, "error", err)
@@ -379,7 +379,7 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	var state api.ResultWorkerState
 	if landErr == nil {
 		reportLandedTexts(ctx, tc, out.LandedTexts)
-		state = resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), handle)
+		state = d.noteResultWorker(ctx, tc, decision)
 	}
 	d.noteLanding(ctx, tc, out)
 	projected, err := ProjectOverlayToolResult(out)
@@ -394,22 +394,21 @@ func (d *ResultDecisionRows) land(ctx context.Context, tc tools.ToolContext, dec
 	return to, errors.Join(landErr, err)
 }
 
+// noteResultWorker reads the state of the worker whose result was decided and
+// gives it to the call.
+func (d *ResultDecisionRows) noteResultWorker(ctx context.Context, tc tools.ToolContext, decision resultdecisions.Decision) api.ResultWorkerState {
+	state := resultWorkerState(ctx, d.Results, sessionCoordinator(decision.SessionID), decision.Request.ResultID)
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithResultWorkers(state) })
+	return state
+}
+
 // noteLanding gives the call what the landing changed and what it means for
 // other results.
 func (d *ResultDecisionRows) noteLanding(ctx context.Context, tc tools.ToolContext, out api.WorkerMergeResult) {
 	if tc.Effects.Out == nil {
 		return
 	}
-	if promotion := out.OverlayPromotion; promotion != nil {
-		tc.Effects.Out.WithLock(func(all *tools.ToolInvocationOut) {
-			if all.OverlayPromotion == nil {
-				all.OverlayPromotion = promotion
-				return
-			}
-			all.OverlayPromotion.Files = append(all.OverlayPromotion.Files, promotion.Files...)
-			all.OverlayPromotion.FilesOmitted += promotion.FilesOmitted
-		})
-	}
+	tc.Effects.Out.AddOverlayPromotion(out.OverlayPromotion)
 	for _, path := range out.LandedPaths {
 		tc.RecordChangedFile(ctx, path)
 	}

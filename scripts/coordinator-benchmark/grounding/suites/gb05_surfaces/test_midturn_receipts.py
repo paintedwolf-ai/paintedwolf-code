@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import record_rows
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.friction_probe import probe_store_db
 
@@ -98,13 +99,10 @@ class MidturnReceipts(unittest.TestCase):
         client = Mock()
         client.send_prompt.return_value = {"submission_id": "operation"}
         client.wait_pending.side_effect = [
-            {"id": "load", "tools": ["request_tools"]}, {"id": "progress", "tools": ["command"]},
-            {"id": "dispatch", "tools": ["task"]}, {"id": "child-report"},
+            {"id": "child-report"},
             {"id": "resume", "messages": []}, {"id": "closeout"},
         ]
-        client.request.side_effect = [
-            {"pending": True, "session_id": "child", "id": "child-read"}, {"status": "idle"},
-        ]
+        client.request.side_effect = [{"status": "idle"}]
         ctx = SimpleNamespace(
             client=client, new_session=lambda: "root", sidecar=SimpleNamespace(store_db_path=self.root / "missing.db"),
             trace_log=None, trace_friction=False, poll_timeout=3, known_sessions={"root"},
@@ -113,18 +111,17 @@ class MidturnReceipts(unittest.TestCase):
             "traced": True, "cited_evidence": [{"handle": "child:read#1", "path": "service.go", "line": 3}],
         }
         runner, spec = self.lookup("S07-02")
-        with patch.object(slots_repair, "extract_product_observations", return_value=((), ({"grounding": grounded},))):
+        with (patch.object(slots_repair, "start_worker", return_value=("child", {"id": "child-read"})) as start,
+              patch.object(slots_repair, "extract_product_observations", return_value=((), ({"grounding": grounded},)))):
             outcome = runner(ctx, spec, "confident")
         self.assertTrue(outcome.passed)
-        self.assertEqual(ctx.known_sessions, {"root", "child"})
+        self.assertEqual((start.call_args.kwargs["scope_mode"], start.call_args.kwargs["scope_paths"]), ("read", ["service.go"]))
         self.assertEqual(outcome.summary["cited_evidence"], grounded["cited_evidence"])
         self.assertEqual(outcome.summary["extra"]["child_session_id"], "child")
         tools = {
             entry.args[0]: entry.kwargs["tool_calls"][0]
             for entry in client.respond.call_args_list if "tool_calls" in entry.kwargs
         }
-        self.assertEqual(tools["load"]["name"], "request_tools")
-        self.assertEqual(tools["dispatch"]["args"]["scope"], {"mode": "read", "paths": ["service.go"]})
-        self.assertEqual(tools["child-report"]["name"], "complete_leg")
-        self.assertEqual(tools["child-report"]["args"]["findings"][0]["evidence"], "read#1")
+        self.assertTrue(record_rows.writes(tools["child-report"]["args"], "deliveries"))
+        self.assertIn('"evidence": "read#1"', tools["child-report"]["args"]["command"])
         self.assertEqual(client.respond.call_args_list[-1].args[0], "closeout")

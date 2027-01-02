@@ -18,7 +18,7 @@ import (
 
 type TranscriptStore interface {
 	GetMessages(context.Context, string) ([]api.Message, error)
-	UpdateMessage(context.Context, string, string, api.Message) (api.Message, error)
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error)
 }
 
 // Approvals evaluates whether a run waits for approval of its blueprint.

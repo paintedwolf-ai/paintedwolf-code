@@ -8712,7 +8712,7 @@ type ScanAgentBudget struct {
 	DedupeBy             string `json:"dedupe_by,omitempty"`
 }
 
-// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage.
+// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again.
 type ScanDelta struct {
 	BaseSnapshotID    string           `json:"base_snapshot_id"`
 	Status            string           `json:"status"`
@@ -9629,13 +9629,15 @@ type Session struct {
 	// True once the root chat has admitted a prompt or workflow. Rewind preserves this fact.
 	Started bool `json:"started"`
 	// The root chat that owns the mode and started state.
-	RootSessionID        string        `json:"root_session_id"`
-	AgentType            string        `json:"agent_type,omitempty"`
-	ProviderID           string        `json:"provider_id,omitempty"`
-	Model                string        `json:"model,omitempty"`
-	Status               SessionStatus `json:"status"`
-	ParentSessionID      string        `json:"parent_session_id,omitempty"`
-	CompactionGeneration int           `json:"compaction_generation,omitempty"`
+	RootSessionID string        `json:"root_session_id"`
+	AgentType     string        `json:"agent_type,omitempty"`
+	ProviderID    string        `json:"provider_id,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	Status        SessionStatus `json:"status"`
+	// How the session's last turn ended. Omitted while a turn runs and when no turn has ended since the session was created or rewound.
+	IdleDisposition      SessionIdleDisposition `json:"idle_disposition,omitempty"`
+	ParentSessionID      string                 `json:"parent_session_id,omitempty"`
+	CompactionGeneration int                    `json:"compaction_generation,omitempty"`
 	// Server-derived: true once this session has ingested untrusted external content (web tools, MCP, or web-researcher worker summary). Read-only; ignored on input.
 	UntrustedContent bool `json:"untrusted_content,omitempty"`
 	// Server-derived 1-based ordinal of the session's newest user turn, and the same number the source ledger stamps on writes made during it. A client addressing a turn (source `baseline=turn:{session_id},{n}`) cites this value rather than counting transcript messages itself; `baseline=turn:{session_id}` lets the host resolve it. 0 means no user turn has started. Read-only; ignored on input.
