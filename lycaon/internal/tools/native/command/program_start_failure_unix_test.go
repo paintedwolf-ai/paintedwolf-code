@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -142,4 +143,45 @@ func TestACommandThatDoesNotStartReadsAsInBash(t *testing.T) {
 			}
 		})
 	}
+}
+
+// When the command may not read the script (outside its boundary or closed by a
+// path rule), startFailure uses the guarded open and reveals nothing from the
+// script's shebang line.
+func TestStartFailureDoesNotRevealInterpreterOfUnreadableScript(t *testing.T) {
+	t.Run("outside boundary", func(t *testing.T) {
+		f := newProgramFixture(t)
+		outside := t.TempDir()
+		script := filepath.Join(outside, "secret-script")
+		testutil.FailErr(t, "write outside script", os.WriteFile(script, []byte("#!/secret-outside-interpreter\n"), 0o755))
+
+		out, err := f.call(t, t.Context(), fmt.Sprintf("%q\necho \"after $?\"", script))
+		testutil.FailErr(t, "call outside script", err)
+		got := decodeOutcome(t, out)
+		if strings.Contains(got.Stderr, "secret-outside-interpreter") || strings.Contains(got.Stderr, "bad interpreter") {
+			t.Fatalf("stderr leaked interpreter from outside script: %q", got.Stderr)
+		}
+		if got.Stdout != "after 127\n" && got.Stdout != "after 126\n" {
+			t.Fatalf("unexpected stdout: %q (stderr=%q)", got.Stdout, got.Stderr)
+		}
+	})
+
+	t.Run("closed by path rule", func(t *testing.T) {
+		f := newProgramFixture(t)
+		script := filepath.Join(f.Dir, "ruled-script")
+		testutil.FailErr(t, "write ruled script", os.WriteFile(script, []byte("#!/secret-ruled-interpreter\n"), 0o755))
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Files.ClosedPlaces = pathrule.Close([]pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}})
+		}
+
+		out, err := f.call(t, t.Context(), "./ruled-script\necho \"after $?\"")
+		testutil.FailErr(t, "call ruled script", err)
+		got := decodeOutcome(t, out)
+		if strings.Contains(got.Stderr, "secret-ruled-interpreter") || strings.Contains(got.Stderr, "bad interpreter") {
+			t.Fatalf("stderr leaked interpreter from ruled script: %q", got.Stderr)
+		}
+		if got.Stdout != "after 127\n" {
+			t.Fatalf("stdout = %q, want after 127 (stderr=%q)", got.Stdout, got.Stderr)
+		}
+	})
 }

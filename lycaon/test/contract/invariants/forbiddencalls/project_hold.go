@@ -13,7 +13,6 @@ const (
 	apiPkg          = "github.com/lycaon/lycaon/internal/api"
 	requestScopePkg = "github.com/lycaon/lycaon/internal/api/requestscope"
 	fseffectPkg     = "github.com/lycaon/lycaon/internal/fseffect"
-	gitexecPkg      = "github.com/lycaon/lycaon/internal/gitexec"
 	projectPkg      = "github.com/lycaon/lycaon/internal/project"
 )
 

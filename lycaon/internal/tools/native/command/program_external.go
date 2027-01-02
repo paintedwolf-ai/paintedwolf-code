@@ -234,7 +234,7 @@ func (l ExternalStages) startFailure(ctx context.Context, err error, program str
 	if reject := projectpaths.StartFolderReject(ctx, err, l.Cwd.DisplayPath); reject != nil {
 		return externalLaunchFailure(reject, refusedResult(policycode.CwdOutOfScope))
 	}
-	if status, reason, ok := shellStartFailure(err, program, l.Cwd.Abs); ok {
+	if status, reason, ok := l.shellStartFailure(ctx, err, program); ok {
 		if l.NotStarted != nil {
 			l.NotStarted()
 		}
@@ -253,7 +253,7 @@ const (
 // shellStartFailure reads how Bash reports that program did not start: its
 // status, and the word or path it tried with the reason. It reports false when
 // the host, not the program, is why nothing started.
-func shellStartFailure(err error, program, cwd string) (status int, reason string, ok bool) {
+func (l ExternalStages) shellStartFailure(ctx context.Context, err error, program string) (status int, reason string, ok bool) {
 	if errors.Is(err, osexec.ErrNotFound) || confine.IsCommandNotFound(err) {
 		return statusNotFound, program + ": command not found", true
 	}
@@ -272,30 +272,47 @@ func shellStartFailure(err error, program, cwd string) (status int, reason strin
 	if errors.Is(errno, syscall.ENOENT) {
 		status = statusNotFound
 	}
-	file := path
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(cwd, file)
-	}
-	if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
-		if interpreter := unusableInterpreter(file, cwd); interpreter != "" {
-			return statusNotRunnable, path + ": " + interpreter + ": bad interpreter: " + text, true
-		}
-		if status == statusNotFound {
-			// The file is there, but not the loader that it needs.
-			text = "cannot execute: required file not found"
+	if script, info, openErr := l.openGuardedRead(ctx, path); openErr == nil {
+		defer func() { _ = script.Close() }()
+		if info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			if interpreter := l.unusableInterpreter(ctx, script); interpreter != "" {
+				return statusNotRunnable, path + ": " + interpreter + ": bad interpreter: " + text, true
+			}
+			if status == statusNotFound {
+				// The file is there, but not the loader that it needs.
+				text = "cannot execute: required file not found"
+			}
 		}
 	}
 	return status, path + ": " + text, true
 }
 
+func (l ExternalStages) openGuardedRead(ctx context.Context, target string) (*os.File, os.FileInfo, error) {
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(l.Cwd.Abs, target)
+	}
+	resolved, err := projectpaths.ResolveRead(ctx, l.Boundary, l.ToolContext, target)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := projectpaths.AdmitRuledRead(l.ToolContext, resolved.Abs); err != nil {
+		return nil, nil, err
+	}
+	file, err := resolved.OpenRead(ctx, l.ToolContext, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, err
+	}
+	return file, info, nil
+}
+
 // unusableInterpreter is the interpreter on the first line of a script, if the
 // system cannot run it.
-func unusableInterpreter(script, cwd string) string {
-	file, err := os.Open(script)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = file.Close() }()
+func (l ExternalStages) unusableInterpreter(ctx context.Context, file *os.File) string {
 	start, err := io.ReadAll(io.LimitReader(file, 256))
 	if err != nil {
 		return ""
@@ -306,12 +323,11 @@ func unusableInterpreter(script, cwd string) string {
 	if !isScript || len(words) == 0 {
 		return ""
 	}
-	target := words[0]
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(cwd, target)
-	}
-	if info, err := os.Stat(target); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-		return ""
+	if interp, info, err := l.openGuardedRead(ctx, words[0]); err == nil {
+		_ = interp.Close()
+		if !info.IsDir() && info.Mode()&0o111 != 0 {
+			return ""
+		}
 	}
 	return words[0]
 }
