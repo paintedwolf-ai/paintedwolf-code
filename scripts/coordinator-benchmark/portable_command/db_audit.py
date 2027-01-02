@@ -204,6 +204,6 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
             row['accepted'] = effect['accepted'] = accepted
             row['published'] = effect['published'] = published
         receipts.append(row)
-        if ex.get('effect_certainty') in possible_effects or op_id == 'write' or ledger_write is not None:
+        if ex.get('effect_certainty') in possible_effects or (op_id == 'write' and outcome == 'completed') or ledger_write is not None:
             effects.append(effect)
     return receipts, effects, wrappers

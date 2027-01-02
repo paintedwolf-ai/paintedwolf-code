@@ -225,13 +225,13 @@ def _resolve_editor_doc(
 
 def _recorded_source_change(
     db_path: pathlib.Path, project_id: str, rel_path: str, pre_sha: str, post_sha: str
-) -> str:
-    """Return the before_version_id of a recorded source_effects write matching pre_sha -> post_sha."""
+) -> tuple[str, str, str]:
+    """Return (before_version_id, file_id, root_id) of a recorded source_effects write matching pre_sha -> post_sha."""
     if not db_path.is_file():
-        return ""
+        return ("", "", "")
     with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         row = conn.execute(
-            "SELECT e.before_version_id "
+            "SELECT e.before_version_id, e.file_id, e.root_id "
             "FROM source_effects e "
             "JOIN source_versions vb ON vb.id = e.before_version_id "
             "JOIN source_versions va ON va.id = e.after_version_id "
@@ -239,7 +239,9 @@ def _recorded_source_change(
             "ORDER BY e.ordinal DESC LIMIT 1",
             (project_id, rel_path, pre_sha, post_sha),
         ).fetchone()
-    return str(row[0]) if row and row[0] else ""
+    if row and row[0]:
+        return (str(row[0]), str(row[1] or ""), str(row[2] or ""))
+    return ("", "", "")
 
 
 def _latest_version_id(db_path: pathlib.Path, project_id: str, rel_path: str, *, offset: int = 0) -> str:
@@ -886,12 +888,18 @@ def _run_e08_slot(
         post_bytes = target.read_bytes()
         if scenario == "invalid_utf8_and_binary":
             post_sha_now = sha256_bytes(post_bytes)
-            before_version_id = _recorded_source_change(ledger_path(app_dir), project_id, rel_path, pre_sha, post_sha_now)
-            if before_version_id:
-                _, restore_res, _ = _send_tool_call(
-                    app, session_id, "restore_version",
-                    {"path": rel_path, "version_id": before_version_id},
-                    checkpoint_policy="approve_chat",
+            before_version_id, file_id, root_id = _recorded_source_change(
+                ledger_path(app_dir), project_id, rel_path, pre_sha, post_sha_now
+            )
+            if before_version_id and file_id and root_id:
+                restore_res = app.request(
+                    f"/v1/projects/{project_id}/source/versions/{before_version_id}/restore",
+                    {
+                        "operation_id": str(uuid.uuid4()),
+                        "file_id": file_id,
+                        "root_id": root_id,
+                        "path": rel_path,
+                    },
                 )
                 restored_bytes = target.read_bytes()
     finally:

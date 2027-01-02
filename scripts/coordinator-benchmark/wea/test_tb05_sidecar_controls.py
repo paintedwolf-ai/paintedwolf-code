@@ -170,10 +170,7 @@ class SidecarEditControls(unittest.TestCase):
                 target = root / "project" / "e08_target.txt"
                 initial = []
 
-                def answer(_app, _session, name, args, **_opts):
-                    if name == "restore_version":
-                        target.write_bytes(initial[0])
-                        return "restore", {"outcome": "completed"}, {}
+                def answer(_app, _session, _name, args, **_opts):
                     command = args["command"]
                     if command.startswith("cat "):
                         initial.append(target.read_bytes())
@@ -186,8 +183,15 @@ class SidecarEditControls(unittest.TestCase):
                         target.write_bytes(replaced)
                     return "call", {"outcome": "completed"}, {}
 
+                def request_side_effect(path, *a, **kw):
+                    if "/source/versions/" in path and path.endswith("/restore"):
+                        target.write_bytes(initial[0])
+                        return {"version_id": "ver-restored"}
+                    return {}
+
+                app.request.side_effect = request_side_effect
                 calls.side_effect = answer
-                with patch.object(runner, "_recorded_source_change", return_value="ver-before"):
+                with patch.object(runner, "_recorded_source_change", return_value=("ver-before", "file-1", "root-1")):
                     receipt = runner._run_e08_slot(app, profile, root, slot, {})
                 self.assertTrue(receipt["verdict"]["passed"])
                 self.assertEqual(receipt["independent_observation"]["pre_disk_sha256"], hashlib.sha256(initial[0]).hexdigest())
