@@ -58,26 +58,22 @@ func TestAWaitWhoseConditionIsAlreadyMetIsNotRefusedForHiddenText(t *testing.T) 
 	a := newWatchApp(t)
 	a.Sessions.Manager.Coordinator.Guards.SetSurface(publishingSurface{})
 
-	// Seed a condition that is already met: a shared_findings row exists in the session records.
-	if out := a.run(t, `sqlite3 "$db/records.db" "INSERT INTO shared_findings(summary, body) VALUES ('ready', 'done')"`); strings.Contains(out, "Rejected:") {
-		t.Fatalf("seed shared_findings row failed: %s", out)
-	}
-
-	const metWait = `wait "SELECT summary FROM shared_findings WHERE summary = 'ready'"`
-	a.says(t, "Checking whether the finding is already recorded.", metWait)
+	// a.says records an assistant message, so waiting for an assistant message is already met.
+	const metWait = `wait "SELECT role FROM messages WHERE role = 'assistant'"`
+	a.says(t, "Checking whether the message is already recorded.", metWait)
 	history, err := sessionstore.NewSQL(a.DB).Transcript.GetMessages(t.Context(), a.session.ID)
 	testutil.FailErr(t, "load history", err)
 	if _, _, err := a.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), a.session, history, "command", map[string]any{"command": metWait}); err != nil {
 		t.Fatalf("BeforeTool wrongly refused already-met wait: %v", err)
 	}
 	status, out, raw := a.execute(t, metWait)
-	if status != 0 || !strings.Contains(out, "ready") || strings.Contains(raw, policycode.WaitHiddenText.String()) {
+	if status != 0 || !strings.Contains(out, "assistant") || strings.Contains(raw, policycode.WaitHiddenText.String()) {
 		t.Fatalf("already-met wait was refused or failed: status=%d out=%q raw=%s", status, out, raw)
 	}
 
 	// Contrast: an unmet wait with the same unpublished text is still refused.
-	const unmetWait = `wait "SELECT summary FROM shared_findings WHERE summary = 'missing'"`
-	a.says(t, "Still waiting on blocked item.", unmetWait)
+	const unmetWait = `wait "SELECT 1 FROM tasks WHERE kind = 'scan'"`
+	a.says(t, "Still waiting on scan.", unmetWait)
 	status, _, raw = a.execute(t, unmetWait)
 	if status == 0 || !strings.Contains(raw, policycode.WaitHiddenText.String()) {
 		t.Fatalf("unmet wait should be refused with WAIT_HIDDEN_TEXT: status=%d raw=%s", status, raw)

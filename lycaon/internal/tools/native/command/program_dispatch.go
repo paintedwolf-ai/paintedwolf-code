@@ -976,20 +976,37 @@ func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogra
 }
 
 func recordPendingLandingReads(out *tools.ToolInvocationOut, rootAbs string, targets []commandprogram.PathTarget) {
-	if out == nil || rootAbs == "" || len(targets) == 0 {
+	if out == nil || len(targets) == 0 {
 		return
 	}
-	cleanRoot := filepath.Clean(rootAbs)
+	cleanRoot := ""
+	if rootAbs != "" {
+		cleanRoot = filepath.Clean(rootAbs)
+	}
 	var rels []string
 	for _, target := range targets {
 		if target.Write || strings.TrimSpace(target.Path) == "" {
 			continue
 		}
-		rel, err := filepath.Rel(cleanRoot, filepath.Clean(target.Path))
-		if err != nil {
+		p := filepath.Clean(strings.TrimSpace(target.Path))
+		if !filepath.IsAbs(p) {
+			if p == "." || filepath.IsLocal(p) {
+				rels = append(rels, filepath.ToSlash(p))
+			}
 			continue
 		}
-		if rel == "." || filepath.IsLocal(rel) {
+		if cleanRoot == "" {
+			continue
+		}
+		rel, err := filepath.Rel(cleanRoot, p)
+		if err != nil {
+			if evalRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+				if evalTarget, err2 := filepath.EvalSymlinks(filepath.Dir(p)); err2 == nil {
+					rel, err = filepath.Rel(evalRoot, filepath.Join(evalTarget, filepath.Base(p)))
+				}
+			}
+		}
+		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
 			rels = append(rels, filepath.ToSlash(rel))
 		}
 	}
