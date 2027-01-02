@@ -9,8 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-func TestFirstDeliveryRefusalMatrix(t *testing.T) {
-	ev := evidence.AssembleLedger([]evidence.Record{
+func firstDeliveryTestLedger(t *testing.T) *evidence.Ledger {
+	t.Helper()
+	return evidence.AssembleLedger([]evidence.Record{
 		evidencetest.NumberedDelivery(t, "read#1", "deploy.sh", 1,
 			"#!/bin/sh",
 			"set -eu",
@@ -31,6 +32,10 @@ func TestFirstDeliveryRefusalMatrix(t *testing.T) {
 		),
 		{Handle: "command#2", Kind: "command", Shape: evidence.ShapeCommand},
 	})
+}
+
+func TestFirstDeliveryRefusalMatrix(t *testing.T) {
+	ev := firstDeliveryTestLedger(t)
 
 	t.Run("wrong_line_one_other_place_out_of_range", func(t *testing.T) {
 		findings := []WorkerFindingInput{{
@@ -135,6 +140,10 @@ func TestFirstDeliveryRefusalMatrix(t *testing.T) {
 			t.Fatalf("CitationsUnobserved = %v, want 1 entry", faults)
 		}
 	})
+}
+
+func TestFirstDeliveryEscapedExcerptMatrix(t *testing.T) {
+	ev := firstDeliveryTestLedger(t)
 
 	t.Run("escaped_newline_accepted_and_decoded", func(t *testing.T) {
 		findings := []WorkerFindingInput{{
