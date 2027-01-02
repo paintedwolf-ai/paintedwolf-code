@@ -43,7 +43,7 @@ type ObservedCondition struct {
 // conditions; each partition function names a render's or occurrence's
 // recipient. Call it before Install.
 func (t *CoverageTracker) ObserveConditions(templatePartition func(pongoplain.ScopeLookup) string, rulePartition func(*oar.GuardContext) string) {
-	t.templateRec.ObserveConditions, t.templateRec.Partition = true, templatePartition
+	t.templateRec.ObserveConditions, t.templateRec.ObserveMissingValues, t.templateRec.Partition = true, true, templatePartition
 	t.ruleRec.ObserveConditions, t.ruleRec.Partition = true, rulePartition
 	label := func() string {
 		if id := t.currentCase.Load(); id != nil {
@@ -52,6 +52,42 @@ func (t *CoverageTracker) ObserveConditions(templatePartition func(pongoplain.Sc
 		return ""
 	}
 	t.templateRec.Label, t.ruleRec.Label = label, label
+}
+
+// MissingValues returns every {{ expr }} interpolation that evaluated to nil or
+// empty string during observed renders, sorted deterministically.
+func (t *CoverageTracker) MissingValues() []pongoplain.MissingValueHit {
+	t.mu.Lock()
+	specs := make(map[string][]pongoplain.BranchSpec, len(t.templateSpecs))
+	for k, v := range t.templateSpecs {
+		specs[k] = v
+	}
+	resolve := t.resolveRef
+	t.mu.Unlock()
+
+	t.templateRec.Mu.Lock()
+	out := make([]pongoplain.MissingValueHit, 0, len(t.templateRec.MissingValues))
+	for _, hit := range t.templateRec.MissingValues {
+		item := *hit
+		if unit, ok := attributeTemplate(item.Template, specs, resolve); ok {
+			item.Template = unit
+		}
+		out = append(out, item)
+	}
+	t.templateRec.Mu.Unlock()
+	slices.SortFunc(out, func(a, b pongoplain.MissingValueHit) int {
+		if a.Template != b.Template {
+			return strings.Compare(a.Template, b.Template)
+		}
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		if a.Col != b.Col {
+			return a.Col - b.Col
+		}
+		return strings.Compare(a.Expr, b.Expr)
+	})
+	return out
 }
 
 // Fork returns a tracker sharing t's registered templates, rules and

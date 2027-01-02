@@ -26,6 +26,9 @@ func installTrackedControlTags() {
 			panic(fmt.Sprintf("pongoplain: install tracked %s tag: %v", entry.name, err))
 		}
 	}
+	if err := pongo2.RegisterTag("_v", parseTrackedValueTag); err != nil {
+		panic(fmt.Sprintf("pongoplain: install tracked _v tag: %v", err))
+	}
 }
 
 type branchSite struct {
@@ -89,7 +92,7 @@ func siteFromToken(tok *pongo2.Token, kind BranchKind) branchSite {
 	return branchSite{
 		filename: tok.Filename,
 		line:     tok.Line,
-		col:      tok.Col,
+		col:      originalCol(tok.Filename, tok.Line, tok.Col),
 		kind:     kind,
 	}
 }

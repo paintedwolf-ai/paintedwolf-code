@@ -39,7 +39,15 @@ func (l *composedSetLoader) Get(path string) (io.Reader, error) {
 		}
 		return nil, errSetProbe
 	}
-	return l.inner.Get(path)
+	r, err := l.inner.Get(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, readErr := io.ReadAll(r)
+	if readErr != nil {
+		return nil, readErr
+	}
+	return strings.NewReader(rewriteOutputs(path, string(raw))), nil
 }
 
 func (l *composedSetLoader) loadIncluded(baseFilename, rawTarget string) (string, *pongo2.Template, error) {

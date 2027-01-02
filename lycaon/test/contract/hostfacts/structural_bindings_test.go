@@ -581,8 +581,10 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 		return len(recordrelations.QueryTables())
 	case "record_operations":
 		return len(prompts.RecordOperationFacts())
-	case "delivery_columns":
-		return len(vocab.DeliveryForms)
+	case "row_columns":
+		return len(vocab.RowForms)
+	case "taught_examples":
+		return len(vocab.TaughtExamples)
 	default:
 		return 0
 	}

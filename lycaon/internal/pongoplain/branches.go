@@ -56,13 +56,15 @@ type BranchHit struct {
 // apart. Label, when set, names the case being rendered; each vector keeps the
 // label of its first observation.
 type BranchRecorder struct {
-	Mu                sync.Mutex
-	Aliases           map[string]string
-	Hits              map[string]*BranchHit
-	ObserveConditions bool
-	Partition         func(scope ScopeLookup) string
-	Label             func() string
-	Conditions        map[string]*ConditionHit
+	Mu                   sync.Mutex
+	Aliases              map[string]string
+	Hits                 map[string]*BranchHit
+	ObserveConditions    bool
+	ObserveMissingValues bool
+	Partition            func(scope ScopeLookup) string
+	Label                func() string
+	Conditions           map[string]*ConditionHit
+	MissingValues        map[string]*MissingValueHit
 	// SelectRecorder can route a render to a context-scoped recorder.
 	SelectRecorder func(context.Context) *BranchRecorder
 	// Rendered counts executions of each named template, root or included.

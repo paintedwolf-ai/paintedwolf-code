@@ -35,7 +35,7 @@ schema:
       additionalProperties: false
       properties:
         goal:
-          description: "Observable objective."
+          description: "Observable objective; put steps of the work here or in done_when."
           type: string
           minLength: 1
         known_facts:

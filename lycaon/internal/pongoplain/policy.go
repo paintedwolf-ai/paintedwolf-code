@@ -161,6 +161,8 @@ func applyInspectedTag(
 		}
 	case "now":
 		return fmt.Errorf("%w: tag now", ErrNondeterministic)
+	case "_v":
+		return fmt.Errorf("%w: reserved internal tag _v", ErrComposition)
 	case "include":
 		if profile != Composed {
 			return nil

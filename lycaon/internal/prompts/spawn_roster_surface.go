@@ -244,9 +244,14 @@ func SpawnRosterRoleVars(data SpawnRosterData) map[string]any {
 	}
 	sort.Strings(readIDs)
 	sort.Strings(writeIDs)
+	maxInFlight := data.MaxInFlight
+	if maxInFlight <= 0 {
+		maxInFlight = spawn.MaxInFlightTaskWorkers
+	}
 	return map[string]any{
 		"spawn_read_agent_ids":  readIDs,
 		"spawn_write_agent_ids": writeIDs,
+		"max_in_flight":         maxInFlight,
 	}
 }
 

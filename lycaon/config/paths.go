@@ -68,6 +68,7 @@ const (
 	HostResources       = PlatformHost + "/host-resources.yaml"
 	PathScopes          = PlatformHost + "/path-scopes.yaml"
 	PythonExamples      = PlatformHost + "/python-examples.yaml"
+	TaughtExamples      = PlatformHost + "/taught-examples.yaml"
 	PolicyPassages      = PlatformHost + "/policy-passages.yaml"
 	PythonGuidance      = PlatformHost + "/python-guidance.yaml"
 	UserPath            = PlatformHost + "/user-path.yaml"

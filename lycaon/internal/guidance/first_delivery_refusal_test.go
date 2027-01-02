@@ -1,12 +1,15 @@
 package guidance
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func firstDeliveryTestLedger(t *testing.T) evidence.Ledger {
@@ -82,7 +85,7 @@ func TestFirstDeliveryRefusalMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("wrong_result_with_right_one", func(t *testing.T) {
+	t.Run("wrong_result_with_mismatched_quote_suggests_fresh_read", func(t *testing.T) {
 		findings := []WorkerFindingInput{{
 			Evidence: "read#1", Path: "docker-compose.yml", Line: 20, Excerpt: "image: wrong",
 		}}
@@ -92,8 +95,36 @@ func TestFirstDeliveryRefusalMatrix(t *testing.T) {
 		}
 		faults := CitationFaults(evidence.CitationRoots{}, findings, eval, ev)
 		got := strings.Join(faults[CitationsOtherFile], "; ")
-		if !strings.Contains(got, "read#1: deploy.sh") || !strings.Contains(got, "line 20 in read#3") {
-			t.Fatalf("CitationsOtherFile = %v, want deploy.sh and line 20 in read#3", faults)
+		if !strings.Contains(got, "read#1: deploy.sh") || strings.Contains(got, "line 20 in read#3") {
+			t.Fatalf("CitationsOtherFile = %v, must not offer read#3 when its line 20 does not hold the quote", faults)
+		}
+		if !strings.Contains(got, "cat -n docker-compose.yml | sed -n '20,20p'") {
+			t.Fatalf("CitationsOtherFile = %v, want fresh read command hint", faults)
+		}
+	})
+
+	t.Run("wrong_result_with_stale_read_on_disk_suggests_fresh_read", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write updated file", os.WriteFile(filepath.Join(dir, "game.py"), []byte("a\nb\nupdated line 3\n"), 0o644))
+		staleLedger := evidence.AssembleLedger([]evidence.Record{
+			evidencetest.NumberedDelivery(t, "read#1", "game.py", 1, "a", "b", "old line 3"),
+			{Handle: "command#2", Kind: "command", Shape: evidence.ShapeCommand},
+		})
+		roots := evidence.CitationRoots{ProjectDir: dir}
+		findings := []WorkerFindingInput{{
+			Evidence: "command#2", Path: "game.py", Line: 3, Excerpt: "updated line 3",
+		}}
+		eval := EvaluateWorkerCitations(roots, findings, nil, WorkerNarrativeInput{}, staleLedger)
+		if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
+			t.Fatalf("code = %q, want refusal", eval.Code)
+		}
+		faults := CitationFaults(roots, findings, eval, staleLedger)
+		got := strings.Join(faults[CitationsOtherFile], "; ")
+		if strings.Contains(got, "read#1") {
+			t.Fatalf("CitationsOtherFile = %v, must not offer stale read#1", faults)
+		}
+		if !strings.Contains(got, "cat -n game.py | sed -n '3,3p'") {
+			t.Fatalf("CitationsOtherFile = %v, want fresh read command hint", faults)
 		}
 	})
 

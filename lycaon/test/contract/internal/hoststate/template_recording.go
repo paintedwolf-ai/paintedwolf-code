@@ -93,6 +93,20 @@ func (t *CoverageTracker) MergeTemplateRecording(fork *CoverageTracker) {
 		out.TakenTrue += hit.TakenTrue
 		out.TakenFalse += hit.TakenFalse
 	}
+	if len(src.MissingValues) > 0 {
+		if dst.MissingValues == nil {
+			dst.MissingValues = make(map[string]*pongoplain.MissingValueHit, len(src.MissingValues))
+		}
+		for key, hit := range src.MissingValues {
+			out := dst.MissingValues[key]
+			if out == nil {
+				copied := *hit
+				dst.MissingValues[key] = &copied
+				continue
+			}
+			out.Count += hit.Count
+		}
+	}
 	if dst.Conditions == nil {
 		dst.Conditions = maps.Clone(src.Conditions)
 		return

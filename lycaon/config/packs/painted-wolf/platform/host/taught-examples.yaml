@@ -1,0 +1,66 @@
+# Declared examples taught by shipped prompts, skills, and refusals.
+# Each entry declares its stable id, the command or statement with named places,
+# its promise from the closed list (currently: can_be_cited), and the fixture
+# bindings that prove the promise through a real engine.
+examples:
+  - id: read_numbered_slice
+    command: "cat -n FILE | sed -n 'A,Bp'"
+    promise: can_be_cited
+    places:
+      FILE: src/sample.py
+      A: "2"
+      B: "3"
+    cite:
+      path: src/sample.py
+      line: 2
+      excerpt: "line two"
+  - id: read_slice
+    command: "sed -n 'A,Bp' FILE"
+    promise: can_be_cited
+    places:
+      FILE: src/sample.py
+      A: "2"
+      B: "3"
+    cite:
+      path: src/sample.py
+      line: 2
+      excerpt: "line two"
+  - id: read_grep_lines
+    command: "grep -n PATTERN FILE"
+    promise: can_be_cited
+    places:
+      PATTERN: "line two"
+      FILE: src/sample.py
+    cite:
+      path: src/sample.py
+      line: 2
+      excerpt: "line two"
+  - id: read_rg_lines
+    command: "rg -n PATTERN FILE"
+    promise: can_be_cited
+    places:
+      PATTERN: "line two"
+      FILE: src/sample.py
+    cite:
+      path: src/sample.py
+      line: 2
+      excerpt: "line two"
+  - id: read_numbered_file
+    command: "cat -n FILE"
+    promise: can_be_cited
+    places:
+      FILE: src/sample.py
+    cite:
+      path: src/sample.py
+      line: 2
+      excerpt: "line two"
+  - id: write_heredoc
+    command: "cat > FILE <<'EOF'\nTEXT\nEOF"
+    promise: can_be_cited
+    places:
+      FILE: src/created.txt
+      TEXT: "first line\nsecond line"
+    cite:
+      path: src/created.txt
+      line: 1
+      excerpt: "first line"

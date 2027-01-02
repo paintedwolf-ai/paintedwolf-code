@@ -7,4 +7,4 @@ INSERT INTO workflow_compositions(template_id, params) VALUES
 SQL
 ```
 
-`SELECT id, summary, parameters FROM workflows WHERE source = 'template'` lists the templates. For a workflow of your own, give its YAML as text in `manifest` instead of the two columns. With `check_only` set to 1 the host checks it and keeps nothing.
+`SELECT id, summary, parameters FROM workflows WHERE source = 'template'` lists the templates; `params` takes {{ row_form.workflow_compositions_params }}. For a workflow of your own, give its YAML as text in `manifest` instead of the two columns. With `check_only` set to 1 the host checks it and keeps nothing.

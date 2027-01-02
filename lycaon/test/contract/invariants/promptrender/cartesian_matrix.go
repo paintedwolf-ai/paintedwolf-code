@@ -247,6 +247,9 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.CacheMisses = misses
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
+	for _, hit := range tracker.MissingValues() {
+		sum.Violations = append(sum.Violations, fmt.Sprintf("missing/empty template value: %s@L%d:C%d {{ %s }} (case %q, %d hits)", hit.Template, hit.Line, hit.Col, hit.Expr, hit.Label, hit.Count))
+	}
 	return sum, nil
 }
 

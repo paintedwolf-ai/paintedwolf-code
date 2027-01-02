@@ -21,6 +21,26 @@ func (ev *Ledger) KeepOwnWrites(from Ledger) {
 	ev.ownWrites, ev.ownAreas = from.ownWrites, from.ownAreas
 }
 
+// MergeOwnWrites adds another ledger's own writes and session areas into ev
+// without discarding own writes ev already holds.
+func (ev *Ledger) MergeOwnWrites(from Ledger) {
+	if len(from.ownWrites) > 0 {
+		if ev.ownWrites == nil {
+			ev.ownWrites = make(map[string][]string, len(from.ownWrites))
+		}
+		for path, digests := range from.ownWrites {
+			for _, d := range digests {
+				if !slices.Contains(ev.ownWrites[path], d) {
+					ev.ownWrites[path] = append(ev.ownWrites[path], d)
+				}
+			}
+		}
+	}
+	if ev.ownAreas == (projectroot.SessionAreas{}) {
+		ev.ownAreas = from.ownAreas
+	}
+}
+
 // WithOwnFolders adds the folders that hold the session's own files to roots.
 func (ev Ledger) WithOwnFolders(roots CitationRoots) CitationRoots {
 	if roots.Areas == (projectroot.SessionAreas{}) {

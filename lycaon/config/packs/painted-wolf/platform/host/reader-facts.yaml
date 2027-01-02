@@ -306,16 +306,21 @@ families:
     over: record_operations
     type: bool
     states: Reader can make the named change with sqlite3 or Python on this turn. The member is the operation's id in record-relations.yaml with an underscore for the dot, such as workers_insert.
-  - pattern: delivery_form.{column}
-    over: delivery_columns
+  - pattern: row_form.{column}
+    over: row_columns
     type: string
-    states: Form of the value that the named column of a delivery takes, as the host checks it. Empty for a reader that cannot deliver.
+    states: Form of the value that the named column of a writable row takes, as the host checks it. Empty for a reader that cannot write that relation.
+  - pattern: taught_example.{id}
+    over: taught_examples
+    type: string
+    states: Declared command or statement taught by prompts for the named example id.
 
 reserved_prefixes:
   - profile_
   - mints
   - receipt_kind
-  - delivery_form
+  - row_form
+  - taught_example
   - runner_
   - agent_has_skill_
   - visual_show_

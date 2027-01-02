@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/taughtexamples"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -92,6 +93,13 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
+// RowFormSpec holds the schema form of one writable row column and the
+// operations that authorize writing that relation.
+type RowFormSpec struct {
+	Form       string
+	Operations []string
+}
+
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
 	Scalars        map[string]readerfactspec.Scalar
@@ -102,8 +110,11 @@ type ReaderFactVocabulary struct {
 	Skills         map[string]bool
 	SkillKeys      []string
 	StockSkillKeys map[string]string
-	// DeliveryForms maps each column of a delivery to the form of its value.
-	DeliveryForms map[string]string
+	// RowForms maps each writable relation column (<relation>_<column>) to its
+	// schema form and authorizing write operations.
+	RowForms map[string]RowFormSpec
+	// TaughtExamples maps each declared example id to its command/statement text.
+	TaughtExamples map[string]string
 }
 
 var cachedNativeManifest = sync.OnceValues(nativemanifest.Load)
@@ -201,7 +212,11 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		skillKeys = append(skillKeys, k)
 	}
 	sort.Strings(skillKeys)
-	forms, err := deliveryForms(eff)
+	forms, err := rowForms(eff)
+	if err != nil {
+		return ReaderFactVocabulary{}, err
+	}
+	examples, err := taughtExampleCommands()
 	if err != nil {
 		return ReaderFactVocabulary{}, err
 	}
@@ -214,7 +229,8 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		Skills:         skillSet,
 		SkillKeys:      skillKeys,
 		StockSkillKeys: stockSkillKeys,
-		DeliveryForms:  forms,
+		RowForms:       forms,
+		TaughtExamples: examples,
 	}, nil
 }
 
@@ -260,31 +276,58 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return recordrelations.IsQueryTable(member)
 	case "record_operations":
 		return slices.Contains(RecordOperationFacts(), member)
-	case "delivery_columns":
-		_, ok := v.DeliveryForms[member]
+	case "row_columns":
+		_, ok := v.RowForms[member]
+		return ok
+	case "taught_examples":
+		_, ok := v.TaughtExamples[member]
 		return ok
 	default:
 		return false
 	}
 }
 
-// deliveriesInsert is the record operation that ends a worker's round.
-const deliveriesInsert = "deliveries.insert"
-
-// deliveryForms is the form of each column of a delivery, read from the schema
-// that the host checks a new row by.
-func deliveryForms(eff *extpacks.EffectiveCatalog) (map[string]string, error) {
+// rowForms is the form of each column of every writable row relation that has
+// an operation schema, read from the schema that the host checks new rows by.
+func rowForms(eff *extpacks.EffectiveCatalog) (map[string]RowFormSpec, error) {
 	operations, err := extpacks.LoadEffectiveOperationSchemas(eff)
 	if err != nil {
-		return nil, fmt.Errorf("load the forms of a delivery: %w", err)
+		return nil, fmt.Errorf("load the forms of writable rows: %w", err)
 	}
-	shape, ok := operations.ToolMeta(recordOperationFact(deliveriesInsert))
-	if !ok {
-		return nil, fmt.Errorf("no schema states the columns of %s", deliveriesInsert)
+	out := map[string]RowFormSpec{}
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		shape, ok := operations.ToolMeta(string(rel.Name) + "_insert")
+		if !ok {
+			continue
+		}
+		ops := make([]string, 0, len(rel.Write.Operations))
+		for _, op := range rel.Write.Operations {
+			ops = append(ops, op.ID)
+		}
+		for _, column := range argdiag.FormOf(shape.ArgsSchema).Members {
+			out[string(rel.Name)+"_"+column.Name] = RowFormSpec{
+				Form:       column.Form.String(),
+				Operations: ops,
+			}
+		}
 	}
-	out := map[string]string{}
-	for _, column := range argdiag.FormOf(shape.ArgsSchema).Members {
-		out[column.Name] = column.Form.String()
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no operation schema states writable row columns")
+	}
+	return out, nil
+}
+
+func taughtExampleCommands() (map[string]string, error) {
+	cat, err := taughtexamples.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load taught examples: %w", err)
+	}
+	out := make(map[string]string, len(cat.Examples))
+	for _, ex := range cat.Examples {
+		out[ex.ID] = ex.Command
 	}
 	return out, nil
 }

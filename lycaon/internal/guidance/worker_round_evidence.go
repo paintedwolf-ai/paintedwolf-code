@@ -36,8 +36,8 @@ func MergeWorkerRoundEvidence(roots evidence.CitationRoots, round, session evide
 		records = append(records, rec)
 	}
 	merged := evidence.AssembleLedger(records)
-	merged.KeepOwnWrites(session)
-	merged.KeepOwnWrites(round)
+	merged.MergeOwnWrites(session)
+	merged.MergeOwnWrites(round)
 	return merged
 }
 

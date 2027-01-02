@@ -133,7 +133,7 @@ func (f Form) String() string {
 			}
 			parts = append(parts, m.Name+mark+": "+m.Form.String())
 		}
-		if len(f.Members) == 0 && f.Open {
+		if f.Open {
 			parts = append(parts, "...")
 		}
 		return "{" + strings.Join(parts, ", ") + "}"

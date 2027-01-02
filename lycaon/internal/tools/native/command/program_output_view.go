@@ -295,6 +295,35 @@ func (r *originTrackingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func (r *originTrackingReader) ReadContext(ctx context.Context, p []byte) (int, error) {
+	rc, ok := r.r.(interface {
+		ReadContext(context.Context, []byte) (int, error)
+	})
+	if !ok {
+		return r.Read(p)
+	}
+	n, err := rc.ReadContext(ctx, p)
+	if n > 0 {
+		r.note()
+	}
+	return n, err
+}
+
+func (r *originTrackingReader) InputReady() bool {
+	if ready, ok := r.r.(interface{ InputReady() bool }); ok {
+		return ready.InputReady()
+	}
+	return false
+}
+
+func (r *originTrackingReader) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
+	mapped, ok := r.r.(commandprogram.MappedInput)
+	if !ok {
+		return nil, nil
+	}
+	return mapped.SettledSourceMappings(ctx)
+}
+
 func (r *originTrackingReader) PipeIdentity() any {
 	if p, ok := r.r.(commandprogram.StreamPipeIdentity); ok {
 		return p.PipeIdentity()

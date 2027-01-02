@@ -291,7 +291,8 @@ func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry 
 		{Key: "command_programs", Title: "Command programs (`command_programs`)", Members: toolcontract.DeclaredCommandPrograms()},
 		{Key: "database_tables", Title: "Database tables (`database_tables`)", Members: databaseTableNames()},
 		{Key: "record_operations", Title: "Record operations (`record_operations`)", Members: prompts.RecordOperationFacts()},
-		{Key: "delivery_columns", Title: "Delivery columns (`delivery_columns`)", Members: slices.Sorted(maps.Keys(vocab.DeliveryForms))},
+		{Key: "row_columns", Title: "Writable row columns (`row_columns`)", Members: slices.Sorted(maps.Keys(vocab.RowForms))},
+		{Key: "taught_examples", Title: "Taught examples (`taught_examples`)", Members: slices.Sorted(maps.Keys(vocab.TaughtExamples))},
 	}
 }
 

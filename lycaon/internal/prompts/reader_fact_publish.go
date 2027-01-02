@@ -113,11 +113,18 @@ func publishAllReaderFamilies(
 	if err := publishCanWriteFamily(canWritePub, writable, deps); err != nil {
 		return err
 	}
-	deliveryPub, err := pub.ForSource(readerSourceDeliveryForm)
+	rowFormPub, err := pub.ForSource(readerSourceRowForm)
 	if err != nil {
 		return err
 	}
-	if err := publishDeliveryFormFamily(deliveryPub, vocab, writable, deps); err != nil {
+	if err := publishRowFormFamily(rowFormPub, vocab, writable, deps); err != nil {
+		return err
+	}
+	taughtPub, err := pub.ForSource(readerSourceTaughtExample)
+	if err != nil {
+		return err
+	}
+	if err := publishTaughtExampleFamily(taughtPub, vocab); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -254,19 +261,38 @@ func publishCanWriteFamily(
 	return nil
 }
 
-func publishDeliveryFormFamily(
-	deliveryPub *ReaderSourcePublisher,
+func publishRowFormFamily(
+	rowFormPub *ReaderSourcePublisher,
 	vocab ReaderFactVocabulary,
 	writable []string,
 	deps *factToolRecorder,
 ) error {
-	delivers := slices.Contains(writable, deliveriesInsert)
-	for column, form := range vocab.DeliveryForms {
-		if !delivers {
+	for column, spec := range vocab.RowForms {
+		canWrite := false
+		for _, op := range spec.Operations {
+			if slices.Contains(writable, op) {
+				canWrite = true
+				break
+			}
+		}
+		form := spec.Form
+		if !canWrite {
 			form = ""
 		}
-		deps.bool("delivery_form."+column, delivers, "command")
-		if err := PublishReaderFamilyMember(deliveryPub, ReaderFamilyDeliveryForm, column, form); err != nil {
+		deps.bool("row_form."+column, canWrite, "command")
+		if err := PublishReaderFamilyMember(rowFormPub, ReaderFamilyRowForm, column, form); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishTaughtExampleFamily(
+	taughtPub *ReaderSourcePublisher,
+	vocab ReaderFactVocabulary,
+) error {
+	for id, command := range vocab.TaughtExamples {
+		if err := PublishReaderFamilyMember(taughtPub, ReaderFamilyTaughtExample, id, command); err != nil {
 			return err
 		}
 	}

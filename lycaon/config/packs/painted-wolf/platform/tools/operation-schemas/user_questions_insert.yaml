@@ -15,6 +15,7 @@ schema:
     secret:
       description: What the secret that the user types in is for.
       type: object
+      additionalProperties: false
       required: [name]
       properties:
         name: {description: Label of the secret., type: string, minLength: 1, maxLength: 80}

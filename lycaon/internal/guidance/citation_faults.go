@@ -79,13 +79,13 @@ func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, e
 		}
 	}
 	if namedRec, known := evidence.ResolveHandle(ev, finding.Evidence); known && evidence.ObservationPathKey(roots, ev, namedRec, path) == "" {
-		return CitationsOtherFile, wrongHandleSummary(namedRec, ev, key, line)
+		return CitationsOtherFile, wrongHandleSummary(roots, namedRec, ev, key, line, finding.Excerpt)
 	}
-	quoteNote := excerptLocationsNote(ev, key, finding.Excerpt)
+	quoteNote := excerptLocationsNote(roots, ev, key, finding.Excerpt)
 	var readings []string
 	for _, handle := range slices.Backward(ev.ByPath[key]) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
-		if !ok || rec.Survey || rec.SupersededBy != "" {
+		if !ok || rec.Survey || rec.SupersededBy != "" || !recordStillCurrent(roots, rec) {
 			continue
 		}
 		if text, found := rec.LineAt(key, line); found && line > 0 {
@@ -96,12 +96,44 @@ func observedAtPlace(roots evidence.CitationRoots, finding WorkerFindingInput, e
 		}
 	}
 	if len(readings) == 0 {
+		if line > 0 {
+			return CitationsNoLines, readLineCommandHint(key, line)
+		}
 		return CitationsNoLines, ""
 	}
 	return CitationsOtherLines, appendQuoteNote(strings.Join(readings, ", "), quoteNote)
 }
 
-func wrongHandleSummary(namedRec evidence.Record, ev evidence.Ledger, key string, line int) string {
+func recordStillCurrent(roots evidence.CitationRoots, rec evidence.Record) bool {
+	hasDiskRoots := strings.TrimSpace(roots.ProjectDir) != "" || len(roots.Roots) > 0 || len(roots.Checkout) > 0
+	return earlierRecordStillValid(roots, hasDiskRoots, rec)
+}
+
+func recordMatchesQuote(rec evidence.Record, key string, line int, excerpt string) bool {
+	excerpt = strings.TrimSpace(excerpt)
+	if excerpt == "" {
+		_, found := rec.LineAt(key, line)
+		return found
+	}
+	if matched, _ := evidence.VerifyFileRegion(rec, evidence.Claim{Path: key, Line: line, Excerpt: excerpt}); matched {
+		return true
+	}
+	if decoded, ok := evidence.DecodeEscapedExcerpt(excerpt); ok {
+		matched, _ := evidence.VerifyFileRegion(rec, evidence.Claim{Path: key, Line: line, Excerpt: decoded})
+		return matched
+	}
+	return false
+}
+
+func readLineCommandHint(path string, line int) string {
+	quoted := path
+	if strings.ContainsAny(path, " \t'\"\\$`!;|&()<>") {
+		quoted = "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	}
+	return fmt.Sprintf("read it with `cat -n %s | sed -n '%d,%dp'`", quoted, line, line)
+}
+
+func wrongHandleSummary(roots evidence.CitationRoots, namedRec evidence.Record, ev evidence.Ledger, key string, line int, excerpt string) string {
 	namedDesc := namedRec.Handle + ": no file"
 	if p := namedRec.PrimaryLedgerPath(); p != "" {
 		namedDesc = namedRec.Handle + ": " + p
@@ -109,11 +141,11 @@ func wrongHandleSummary(namedRec evidence.Record, ev evidence.Ledger, key string
 	var showingLine, showingFile []string
 	for _, handle := range evidence.HandlesForPath(ev, key) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
-		if !ok || rec.Survey || rec.SupersededBy != "" {
+		if !ok || rec.Survey || rec.SupersededBy != "" || !recordStillCurrent(roots, rec) {
 			continue
 		}
 		if line > 0 {
-			if _, found := rec.LineAt(key, line); found {
+			if recordMatchesQuote(rec, key, line, excerpt) {
 				if len(showingLine) < citationFaultReadings {
 					showingLine = append(showingLine, rec.Handle)
 				}
@@ -131,25 +163,25 @@ func wrongHandleSummary(namedRec evidence.Record, ev evidence.Ledger, key string
 	switch {
 	case len(showingLine) > 0:
 		return fmt.Sprintf("%s; line %d in %s", namedDesc, line, strings.Join(showingLine, ", "))
-	case line <= 0 && len(showingFile) > 0:
-		return fmt.Sprintf("%s; %s in %s", namedDesc, key, strings.Join(showingFile, ", "))
+	case line > 0:
+		return fmt.Sprintf("%s; %s", namedDesc, readLineCommandHint(key, line))
 	case len(showingFile) > 0:
-		return fmt.Sprintf("%s; read %s", namedDesc, strings.Join(showingFile, ", "))
+		return fmt.Sprintf("%s; %s in %s", namedDesc, key, strings.Join(showingFile, ", "))
 	default:
 		return namedDesc
 	}
 }
 
-func excerptLocationsNote(ev evidence.Ledger, key, excerpt string) string {
+func excerptLocationsNote(roots evidence.CitationRoots, ev evidence.Ledger, key, excerpt string) string {
 	excerpt = strings.TrimSpace(excerpt)
 	if excerpt == "" {
 		return ""
 	}
-	places := findExcerptPlaces(ev, key, excerpt)
+	places := findExcerptPlaces(roots, ev, key, excerpt)
 	meaningful := evidence.ExcerptMeaningful(excerpt)
 	if len(places) == 0 {
 		if decoded, ok := evidence.DecodeEscapedExcerpt(excerpt); ok {
-			places = findExcerptPlaces(ev, key, decoded)
+			places = findExcerptPlaces(roots, ev, key, decoded)
 			meaningful = meaningful || evidence.ExcerptMeaningful(decoded)
 		}
 	}
@@ -165,12 +197,12 @@ func excerptLocationsNote(ev evidence.Ledger, key, excerpt string) string {
 	return "quote at " + strings.Join(places, ", ")
 }
 
-func findExcerptPlaces(ev evidence.Ledger, key, excerpt string) []string {
+func findExcerptPlaces(roots evidence.CitationRoots, ev evidence.Ledger, key, excerpt string) []string {
 	seenLine := map[int]bool{}
 	var places []string
 	for _, handle := range evidence.HandlesForPath(ev, key) {
 		rec, ok := evidence.ResolveHandle(ev, handle)
-		if !ok || rec.Survey || rec.SupersededBy != "" {
+		if !ok || rec.Survey || rec.SupersededBy != "" || !recordStillCurrent(roots, rec) {
 			continue
 		}
 		for _, anchor := range evidence.ExcerptAnchors(rec, key, excerpt) {

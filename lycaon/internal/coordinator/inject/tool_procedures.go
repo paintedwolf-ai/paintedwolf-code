@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/spawn"
 )
 
 // RenderToolProceduresBlock renders procedure units for the reader's offered schema set.
@@ -16,7 +17,10 @@ func RenderToolProceduresBlock(
 	ctx context.Context, renderer *prompts.InjectRenderer,
 	sessionID string, reader prompts.Reader,
 ) (string, error) {
-	vars, err := prompts.Vars(reader, map[string]any{"offered_tools": reader.Offered()})
+	vars, err := prompts.Vars(reader, map[string]any{
+		"offered_tools": reader.Offered(),
+		"max_in_flight": spawn.MaxInFlightTaskWorkers,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -141,7 +145,10 @@ func renderProceduresSlot(
 	catalog promptunit.Catalog,
 	reader prompts.Reader,
 ) (string, error) {
-	vars, err := prompts.Vars(reader, map[string]any{"offered_tools": reader.Offered()})
+	vars, err := prompts.Vars(reader, map[string]any{
+		"offered_tools": reader.Offered(),
+		"max_in_flight": spawn.MaxInFlightTaskWorkers,
+	})
 	if err != nil {
 		return "", err
 	}
