@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/session/resultdecisions"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -257,6 +259,22 @@ func (e emptySources) Summary(context.Context, api.CostScope, string, string) (a
 	return api.CostSummary{}, e.err
 }
 
+func (e emptySources) OfSession(context.Context, string) ([]workerdeliveries.Delivery, error) {
+	return nil, e.err
+}
+
+func (e emptySources) Changes(context.Context, string, string) (api.WorkerMergeResult, error) {
+	return api.WorkerMergeResult{}, e.err
+}
+
+func (e emptySources) DecideWith(context.Context, string, workerrecords.Worker, []workerrecords.Round) (map[string][]recordrelations.Name, error) {
+	return nil, e.err
+}
+
+func (e emptySources) Decisions(context.Context, string, recordrelations.Name) ([]resultdecisions.Decision, error) {
+	return nil, e.err
+}
+
 type emptyReviews struct{ err error }
 
 func (e emptyReviews) Runs(context.Context, string) ([]coordinationrecords.ReviewRunRecord, error) {
@@ -311,6 +329,19 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 	}
 	// A chat without cost has its parts, each with zero.
 	table[recordrelations.Costs][nothing] = recordtest.Answer{SQL: "SELECT part, estimated_nano_usd FROM costs", Rows: 4, First: "total|0"}
+	// result_changes requires an overlay_id filter.
+	table[recordrelations.ResultChanges] = map[string]recordtest.Answer{
+		nothing: {SQL: "SELECT * FROM result_changes WHERE overlay_id = 'ov-1'"},
+		unread:  {SQL: "SELECT * FROM result_changes WHERE overlay_id = 'ov-1'", Fails: true},
+	}
+	// phase_exits is a staged-only write relation; committed exits are read from workflow_phases.
+	table[recordrelations.PhaseExits][unread] = recordtest.Answer{Never: "staged-only write relation; exits are read from workflow_phases"}
+	for _, rel := range []recordrelations.Name{recordrelations.WorkflowCompositions, recordrelations.WorkflowProposals, recordrelations.WorkflowSaves} {
+		table[rel] = map[string]recordtest.Answer{
+			nothing: {Never: "write-only relation with no reader bound"},
+			unread:  {Never: "write-only relation with no reader bound"},
+		}
+	}
 	for _, rel := range []recordrelations.Name{recordrelations.DecisionRequests, recordrelations.DecisionAnswers, recordrelations.UserQuestions, recordrelations.WorkerDetails} {
 		table[rel] = map[string]recordtest.Answer{
 			nothing: {Never: "bound by questionrelations"},
@@ -324,7 +355,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 		}
 		sources, readers := emptySources{err: err}, &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
-			SessionID: "s1", Workers: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
+			SessionID: "s1", Workers: sources, Deliveries: sources, Results: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
 			WorkflowRuns: emptyRuns{err: err},
 			WorkflowResolver: &workflowcatalog.Resolver{
 				SessionStore: emptyDrafts{err: err},

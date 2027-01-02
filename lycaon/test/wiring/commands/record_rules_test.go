@@ -357,7 +357,10 @@ func (p *programHost) inWorker(t *testing.T, a ruledAttempt, rules string) ruled
 	}
 	_, err = s.h.Boards.Calls.Reserve(ctx, s.session, []string{"held.txt"}, jobs[0])
 	testutil.FailErr(t, "reserve a path for the worker", err)
-	return ruledCall{s, func() error { return wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, s.session) }}
+	// Pass an empty parentSessionID: inWorker only runs the worker job (without
+	// a coordinator turn to answer decision_requests.insert), so waiting for
+	// ParentSessionWorkerCycleIdle would spin forever on an asking worker.
+	return ruledCall{s, func() error { return wiring.DrainPendingWorkerJobs(ctx, s.h, s.project, "") }}
 }
 
 // ruledAttempt is a call that the rules for its names judge, or no rule if it has
