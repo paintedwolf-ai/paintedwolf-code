@@ -62,9 +62,10 @@ func TestFirstDeliveryStoresDecodedExcerptAndOverTwelveFindings(t *testing.T) {
 	}
 
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
-		AgentType: "code-reviewer",
-		Report:    report,
-		Ledger:    firstDeliveryLedger{ev: ev},
+		AgentType:      "code-reviewer",
+		ChildSessionID: "child-first-delivery",
+		Report:         report,
+		Ledger:         firstDeliveryLedger{ev: ev},
 	}))
 	if err != nil {
 		t.Fatalf("EvaluateWorkerSummary: %v", err)
