@@ -1146,7 +1146,8 @@ func TestCheckStartFilesExistPolicyAndResolver(t *testing.T) {
 			{ID: "docs-id", Label: "docs", Path: otherRoot},
 		},
 	}
-	tctx := tools.ToolContext{Host: tools.HostContext{SessionScratchDir: scratchDir}}
+	var tctx tools.ToolContext
+	tctx.Host.SessionScratchDir = scratchDir
 
 	for _, tc := range []struct {
 		name           string
