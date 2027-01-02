@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -18,6 +19,22 @@ import (
 type scanSource struct {
 	ProjectDir string
 	Paths      []string
+	// Unread names what the capture could not read, so no engine got it.
+	Unread []api.ScanWarning
+}
+
+// unreadSource names the files and folders of root that the snapshot had to
+// leave out because reading them failed.
+func unreadSource(snapshot sourcesnapshot.Snapshot, root string) []api.ScanWarning {
+	var gaps []api.ScanWarning
+	for _, boundary := range snapshot.Boundaries {
+		if boundary.RootPath == root && boundary.Reason == sandbox.BoundaryUnreadable {
+			gaps = append(gaps, api.ScanWarning{
+				Kind: api.ScanWarningTargetUnscanned, File: boundary.Path, Message: "the project files could not be read here: " + boundary.Detail,
+			})
+		}
+	}
+	return gaps
 }
 
 func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contract scancatalog.ScannerContract, paths []string) (scanSource, bool) {
@@ -54,10 +71,10 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 			r.failTerminal(ctx, job, fmt.Errorf("list source snapshot targets: %w", err))
 			return scanSource{}, false
 		}
-		return r.materializedScanSource(ctx, job, root, files, true)
+		return r.materializedScanSource(ctx, job, snapshot, root, files, true)
 	}
 	if !explicitTargets(contract) {
-		return r.materializedScanSource(ctx, job, root, nil, false)
+		return r.materializedScanSource(ctx, job, snapshot, root, nil, false)
 	}
 	files := make([]string, 0, snapshot.FileCount)
 	if err := r.Snapshots.ForEachEntry(ctx, snapshot.ID, func(entry sourcesnapshot.Entry) error {
@@ -69,7 +86,7 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 		r.failTerminal(ctx, job, fmt.Errorf("list source snapshot files: %w", err))
 		return scanSource{}, false
 	}
-	return r.materializedScanSource(ctx, job, root, files, true)
+	return r.materializedScanSource(ctx, job, snapshot, root, files, true)
 }
 
 // settleDeletions checks the job's deletions against its own snapshot, because a
@@ -133,13 +150,13 @@ func absoluteScanPaths(root string, rels []string) []string {
 	return out
 }
 
-func (r *Runner) materializedScanSource(ctx context.Context, job *api.CodeScan, root string, files []string, explicit bool) (scanSource, bool) {
-	dir, err := r.Snapshots.Materialize(ctx, job.SourceSnapshotID, root, files)
+func (r *Runner) materializedScanSource(ctx context.Context, job *api.CodeScan, snapshot sourcesnapshot.Snapshot, root string, files []string, explicit bool) (scanSource, bool) {
+	dir, err := r.Snapshots.Materialize(ctx, snapshot.ID, root, files)
 	if err != nil {
 		r.failTerminal(ctx, job, err)
 		return scanSource{}, false
 	}
-	source := scanSource{ProjectDir: dir}
+	source := scanSource{ProjectDir: dir, Unread: unreadSource(snapshot, root)}
 	if explicit {
 		source.Paths = absoluteScanPaths(dir, files)
 	}

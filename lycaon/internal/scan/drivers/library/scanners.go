@@ -289,9 +289,9 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	sem := semgroup.NewGroup(ctx, int64(g.jobs))
 	detector.Sema = sem
 	var raw []report.Finding
-	var warnings []api.ScanWarning
+	unread := &unreadFiles{}
 	for _, target := range targets {
-		src := &sources.Files{Path: target, Sema: sem, Config: &detector.Config}
+		src := &reportingFiles{files: &sources.Files{Path: target, Sema: sem, Config: &detector.Config}, unread: unread}
 		fileCtx, stop := context.WithCancel(ctx)
 		if req.FileTimeout > 0 {
 			fileCtx, stop = context.WithTimeout(ctx, req.FileTimeout)
@@ -301,10 +301,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 		if err != nil {
 			// One file over its budget is a named gap, not a stalled run.
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				warnings = append(warnings, api.ScanWarning{
-					Kind: api.ScanWarningTargetUnscanned, File: target,
-					Message: fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout),
-				})
+				unread.add(unreadFile{path: target}, fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout))
 				continue
 			}
 			return nil, fmt.Errorf("gitleaks scan %q: %w", target, err)
@@ -343,7 +340,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 		FindingsCount:    len(findings),
 		Categories:       g.Categories(),
 		Findings:         findings,
-		Warnings:         warnings,
+		Warnings:         unread.gaps(),
 	}, nil
 }
 
