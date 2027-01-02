@@ -132,6 +132,25 @@ func checkStoresUnused(tc tools.ToolContext, folder, display string, stores []st
 	return nil
 }
 
+// CheckRepositoriesUnused refuses before removal starts when any folder holds
+// a Git store that an attached project or another worktree still uses.
+func CheckRepositoriesUnused(ctx context.Context, tc tools.ToolContext, folders []string) error {
+	for _, folder := range folders {
+		stores, err := storesIn(ctx, folder)
+		if err != nil {
+			return err
+		}
+		display := folder
+		if _, rel, ok := tc.SourceLocation(folder); ok {
+			display = rel
+		}
+		if err := checkStoresUnused(tc, folder, display, stores); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // repositoryKeptWhole reports whether the host keeps a removed folder whole
 // for undo.
 func repositoryKeptWhole(tc tools.ToolContext, m agentMutation) bool {

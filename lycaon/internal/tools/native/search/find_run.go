@@ -91,6 +91,9 @@ func reviewDeletes(inv *invocation) error {
 	if inv.repositories, err = native.WholeRepositories(inv.ctx, found.entries); err != nil {
 		return err
 	}
+	if err = native.CheckRepositoriesUnused(inv.ctx, inv.tc, inv.repositories); err != nil {
+		return err
+	}
 	if inv.ctx, err = native.ReviewBatch(inv.ctx, inv.tc, inv.repositories, func(tc tools.ToolContext, folder string) error {
 		return inv.owners.Remover.RemoveTree(inv.ctx, tc, folder)
 	}); err != nil {

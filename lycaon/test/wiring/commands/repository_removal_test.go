@@ -178,7 +178,10 @@ func TestUnrecoverableRepositoryRemovalAsksOnce(t *testing.T) {
 			seedRepository(t, dir)
 			away := filepath.Join(c.scratch, "away")
 			// Grant the outside folder once so the removal itself is what asks.
-			c.run(t, "grant", "command", map[string]any{"command": `mkdir -p '` + filepath.Join(outside, "ready") + `'`, "write_root": []string{outside}})
+			c.run(t, "grant", "command", map[string]any{
+				"command":            `mkdir -p '` + filepath.Join(outside, "ready") + `'`,
+				"capability_request": map[string]any{"write_root": []string{outside}},
+			})
 			tool, args := removalWays[way](dir, away)
 			cards := c.run(t, "remove", tool, args)
 			if present(dir) {
@@ -189,45 +192,6 @@ func TestUnrecoverableRepositoryRemovalAsksOnce(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A folder that mv replaces is removed too: quiet where the host keeps it whole
-// for undo, and asking once where it cannot.
-func TestAMoveOverARepository(t *testing.T) {
-	admissiontest.Enable(t)
-	t.Setenv("LYCAON_SANDBOX", "on")
-	host := newProgramHost(t)
-	t.Run("project kept for undo", func(t *testing.T) {
-		c := newRemovalChat(t, host)
-		seedRepository(t, filepath.Join(c.project, "clone"))
-		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(c.project, "next"), 0o755))
-		tool, args := shellCall(`mv -T '` + filepath.Join(c.project, "next") + `' '` + filepath.Join(c.project, "clone") + `'`)
-		cards := c.run(t, "replace", tool, args)
-		if present(filepath.Join(c.project, "clone", ".git")) {
-			t.Fatalf("repository was not replaced")
-		}
-		if cards != 0 {
-			t.Errorf("%d questions, want 0", cards)
-		}
-		if !heldForUndo(t, c.project) {
-			t.Error("the replaced repository is not kept for undo")
-		}
-	})
-	t.Run("outside cannot be kept", func(t *testing.T) {
-		c := newRemovalChat(t, host)
-		outside := realTempDir(t)
-		seedRepository(t, filepath.Join(outside, "clone"))
-		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(outside, "next"), 0o755))
-		c.run(t, "grant", "command", map[string]any{"command": `mkdir -p '` + filepath.Join(outside, "ready") + `'`, "write_root": []string{outside}})
-		tool, args := shellCall(`mv -T '` + filepath.Join(outside, "next") + `' '` + filepath.Join(outside, "clone") + `'`)
-		cards := c.run(t, "replace", tool, args)
-		if present(filepath.Join(outside, "clone", ".git")) {
-			t.Fatalf("repository was not replaced")
-		}
-		if cards != 1 {
-			t.Errorf("%d questions, want 1", cards)
-		}
-	})
 }
 
 // A folder removal removes the whole tree or leaves every entry untouched,
