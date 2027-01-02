@@ -205,6 +205,9 @@ func commitOnBranch(t *testing.T, mgr *privategit.Manager, view *adapter.Prepare
 	outcome, err := mgr.InterceptGitAccess(view.ViewID, layeredfs.QualifiedPath{RootID: rootID, Rel: ".git"}, false)
 	testutil.FailErr(t, "InterceptGitAccess "+viewID, err)
 	privGitDir := outcome.RedirectRoot
+	if privGitDir == "" {
+		privGitDir = filepath.Join(workDir, ".git")
+	}
 	raw, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: rootID, Rel: file})
 	testutil.FailErr(t, "read "+file, err)
 	writeFile(t, filepath.Join(workDir, filepath.FromSlash(file)), string(raw))
