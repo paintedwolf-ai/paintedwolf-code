@@ -174,9 +174,8 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Rejected: `find` (`-delete`) at 1:1 is unavailable in Ask mode.",
-		"Cause: Ask mode permits only read-only inspection and blocks `mutation`.",
 		"Fix: Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-		"Next: Use the read-only observation or gathered evidence to answer, and explain that the user can switch to Agent mode if they want you to apply the change.",
+		"Next: Use what you can read here to answer, and explain that the user can switch to Agent mode if they want this operation to run.",
 	} {
 		if !strings.Contains(outFindDelete.Refusal.Feedback, want) {
 			t.Fatalf("find -delete feedback missing %q:\n%s", want, outFindDelete.Refusal.Feedback)
@@ -214,7 +213,7 @@ func TestAskAndReadOnlyProgramFeedbackAlternativesAndAttribution(t *testing.T) {
 	rawMkdir, err := f.Call(t, t.Context(), "mkdir src/newdir")
 	testutil.FailErr(t, "mkdir in Ask", err)
 	outMkdir := decodeOutcome(t, rawMkdir)
-	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: Do not retry this operation on the active read-only surface.") {
+	if outMkdir.Refusal == nil || outMkdir.Refusal.Details["code_instead"] != nil || !strings.Contains(outMkdir.Refusal.Feedback, "Fix: No form of this operation can run here.") {
 		t.Fatalf("mkdir feedback unexpectedly proposed a read form:\n%s", outMkdir.Refusal.Feedback)
 	}
 

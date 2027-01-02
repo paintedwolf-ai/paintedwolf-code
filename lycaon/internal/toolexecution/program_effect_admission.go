@@ -283,15 +283,15 @@ func (s ProgramSurface) laterStepAllows(denied toolcontract.CommandEffects) bool
 	return false
 }
 
-// describeDenied names the refused effect classes and the single closed-list
-// cause (or per-effect causes when mixed) that withheld them.
+// describeDenied names the refused effect classes (or tokens) and the single
+// closed-list cause (or per-effect causes when mixed) that withheld them.
 func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract.CommandEffects) {
 	denied := effects &^ s.allowed
-	classes := denied.Classes()
-	if len(classes) == 0 {
+	names := denied.Names()
+	if len(names) == 0 {
 		return
 	}
-	data["class"] = strings.Join(denied.Names(), ", ")
+	data["class"] = strings.Join(names, ", ")
 	if s.surfaceID != "" {
 		data["surface"] = s.surfaceID
 	}
@@ -301,6 +301,20 @@ func (s ProgramSurface) describeDenied(data map[string]any, effects toolcontract
 			allowedNames[i] = string(c)
 		}
 		data["allowed_effects"] = strings.Join(allowedNames, ", ")
+	}
+	classes := denied.Classes()
+	if len(classes) == 0 {
+		cause := toolrejection.RefusalCauseProfile
+		switch {
+		case denied&^s.heldByAskMode == 0:
+			cause = toolrejection.RefusalCauseAskMode
+		case denied&^s.heldByStep == 0:
+			cause = toolrejection.RefusalCauseStep
+		case denied&^s.heldByPosture == 0:
+			cause = toolrejection.RefusalCausePosture
+		}
+		data[commandsurface.RejectRefusalCause] = string(cause)
+		return
 	}
 	var firstCause toolrejection.RefusalCause
 	mixed := false
