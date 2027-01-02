@@ -140,7 +140,9 @@ func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 	}
 	preload := mgr.Coordinator.Loading.SkillPreload(child.ID)
 	if preload == nil {
-		t.Fatalf("expected research-current-information to be preloaded for web-researcher")
+		rec, ok, _ := mgr.Coordinator.Loading.LatestDecision(t.Context(), child.ID)
+		t.Fatalf("expected research-current-information to be preloaded for web-researcher (offered=%v requestable=%v held=%v receipt_ok=%t decisions=%s)",
+			assembly.ToolCtx.Turn.Reader.Offered(), assembly.ToolCtx.Turn.Reader.Requestable(), assembly.ToolCtx.Turn.Reader.Held(), ok, rec.Decisions)
 	}
 	if preload.Name != "research-current-information" {
 		t.Fatalf("preload.Name = %q, want research-current-information", preload.Name)
