@@ -87,7 +87,7 @@ func readRow(ctx context.Context, queries *db.Queries, item db.ScanRequests, wit
 			gaps = append(gaps, notRetained(id))
 		}
 		if settled {
-			state = StateSettled
+			state = string(StateSettled)
 		}
 		if scans, err = encode(ids); err != nil {
 			return recordrelations.ScanRequestsRow{}, nil, err
