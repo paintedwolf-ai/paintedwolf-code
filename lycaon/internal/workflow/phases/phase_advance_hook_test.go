@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -555,6 +556,20 @@ func TestFinishPhaseEntryThreadsUpdatedEntryIDAfterImmediateChild(t *testing.T) 
 	hub := events.NewMemoryHub()
 	wfStore := workflowpersistence.New(sqlDB)
 	mgr := workflow.NewManager(wfStore, sessStore, reg, &events.Publisher{Hub: hub})
+	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
+		ChildRunStatus: func(ctx context.Context, childRunID string) (string, error) {
+			child, err := wfStore.Runs.Get(ctx, childRunID)
+			if errors.Is(err, runstate.ErrNotFound) || child == nil {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			return string(child.Status), nil
+		},
+	})
+	testutil.FailErr(t, "NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(condReg)
 	dir := t.TempDir()
 	workflowtest.WireBlueprintDeps(mgr, dir)
 
