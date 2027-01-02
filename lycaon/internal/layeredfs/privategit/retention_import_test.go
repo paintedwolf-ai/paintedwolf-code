@@ -56,10 +56,8 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 
 	err = os.WriteFile(workerFile(t, mgr, "view-prune", "worker_child.txt"), []byte("built-on-pruned-base\n"), 0o644)
 	testutil.FailErr(t, "write worker_child.txt", err)
-	_, err = exec.Run(t.Context(), ".", "add", "worker_child.txt")
-	testutil.FailErr(t, "git add worker_child.txt", err)
-	_, err = exec.Run(t.Context(), ".", "commit", "-m", "worker commit on top of pruned trunk branch")
-	testutil.FailErr(t, "worker commit on ephemeral-branch", err)
+	runWorkerGit(t, mgr, "view-prune", ".", "add", "worker_child.txt")
+	runWorkerGit(t, mgr, "view-prune", ".", "commit", "-m", "worker commit on top of pruned trunk branch")
 
 	// Capture checkpoint before releasing view.
 	cp, err := mgr.CaptureCheckpointGitState(t.Context(), "view-prune", "cp-prune-1")
@@ -126,13 +124,11 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 	}
 
 	// Worker 1 and Worker 2 keep independent HEAD, refs, index, and private objects.
-	_, err = exec1.Run(t.Context(), ".", "switch", "-c", "only-in-w1")
-	testutil.FailErr(t, "w1 switch -c only-in-w1", err)
+	runWorkerGit(t, mgr, "view-w1", ".", "switch", "-c", "only-in-w1")
 	err = os.WriteFile(workerFile(t, mgr, "view-w1", "w1.txt"), []byte("w1-only\n"), 0o644)
 	testutil.FailErr(t, "w1 write w1.txt", err)
-	_, _ = exec1.Run(t.Context(), ".", "add", "w1.txt")
-	_, err = exec1.Run(t.Context(), ".", "commit", "-m", "w1 private commit")
-	testutil.FailErr(t, "w1 commit", err)
+	runWorkerGit(t, mgr, "view-w1", ".", "add", "w1.txt")
+	runWorkerGit(t, mgr, "view-w1", ".", "commit", "-m", "w1 private commit")
 
 	w2Branches, err := exec2.Run(t.Context(), ".", "branch", "--list")
 	testutil.FailErr(t, "w2 branch --list", err)

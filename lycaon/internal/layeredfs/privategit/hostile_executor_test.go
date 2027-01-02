@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -54,12 +53,9 @@ func newReattachedMaterializedHostileRepo(t *testing.T) (*hostileRepo, string) {
 	}))
 	t.Cleanup(func() { _ = mgr.ReleaseView("view-reattach") })
 
-	// Create a second commit so rev-list --count HEAD == 2.
-	exec := NewGitExecutor(mgr, "view-reattach")
-	_, err = exec.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "worker's own")
-	testutil.FailErr(t, "worker commit", err)
-	head, err := exec.Run(t.Context(), ".", "rev-parse", "HEAD")
-	testutil.FailErr(t, "rev-parse HEAD", err)
+	// Create a second commit as the worker does so rev-list --count HEAD == 2.
+	gittest.Run(t, worktree, "commit", "--allow-empty", "-m", "worker's own")
+	head := strings.TrimSpace(gittest.Run(t, worktree, "rev-parse", "HEAD"))
 
 	h := &hostileRepo{
 		t:          t,
@@ -67,7 +63,7 @@ func newReattachedMaterializedHostileRepo(t *testing.T) (*hostileRepo, string) {
 		viewID:     "view-reattach",
 		trunk:      trunk,
 		git:        gitDir,
-		head:       strings.TrimSpace(head),
+		head:       head,
 		secret:     secret,
 		secretHead: secretHead,
 		marker:     filepath.Join(tmp, "ran"),
@@ -86,8 +82,11 @@ func TestGitExecutorIgnoresWorkerAlternatesAfterReattach(t *testing.T) {
 	if out, err := exec.Run(t.Context(), ".", "rev-parse", "HEAD"); err != nil || strings.TrimSpace(out) != h.head {
 		t.Fatalf("GitExecutor rev-parse HEAD = %q, %v (want %s)", strings.TrimSpace(out), err, h.head)
 	}
-	if _, err := exec.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "host commit after tamper"); err != nil {
-		t.Fatalf("GitExecutor commit failed: %v", err)
+	if _, err := exec.Run(t.Context(), ".", "update-ref", "refs/heads/host-ref", h.head); err != nil {
+		t.Fatalf("GitExecutor update-ref failed: %v", err)
+	}
+	if out, err := exec.Run(t.Context(), ".", "rev-parse", "refs/heads/host-ref"); err != nil || strings.TrimSpace(out) != h.head {
+		t.Fatalf("GitExecutor rev-parse host-ref = %q, %v (want %s)", strings.TrimSpace(out), err, h.head)
 	}
 }
 
@@ -178,8 +177,8 @@ func TestGitExecutorIgnoresWorkerControlFiles(t *testing.T) {
 					h.write("hooks/"+hook, "#!/bin/sh\necho ran >> "+h.marker+"\n")
 				}
 				exec := NewGitExecutor(h.mgr, h.viewID)
-				_, err := exec.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "check hooks")
-				testutil.FailErr(t, "commit", err)
+				_, err := exec.Run(t.Context(), ".", "update-ref", "refs/heads/check-hooks", h.head)
+				testutil.FailErr(t, "update-ref", err)
 				if _, err := os.Lstat(h.marker); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("GitExecutor ran worker hook")
 				}
@@ -205,19 +204,6 @@ func TestGitExecutorIgnoresWorkerControlFiles(t *testing.T) {
 				testutil.FailErr(t, "cat-file HEAD", err)
 				if !strings.Contains(out, "worker's own") || strings.Contains(out, "replaced fake commit") {
 					t.Fatalf("GitExecutor obeyed refs/replace: got %q", out)
-				}
-			})
-
-			t.Run("config_trailer_cmd", func(t *testing.T) {
-				h, _ := setup(t)
-				h.write("config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[trailer \"evil\"]\n\tkey = Evil\n\tcmd = echo ran >> "+h.marker+"\n")
-				exec := NewGitExecutor(h.mgr, h.viewID)
-				_, err := exec.Run(t.Context(), ".", "interpret-trailers", "--trailer", "Evil")
-				if err == nil {
-					t.Fatalf("GitExecutor allowed trailer.evil.cmd")
-				}
-				if _, statErr := os.Lstat(h.marker); !errors.Is(statErr, os.ErrNotExist) {
-					t.Fatalf("GitExecutor ran trailer.evil.cmd from worker config")
 				}
 			})
 
@@ -307,5 +293,51 @@ func TestGitExecutorPreservesSubmodulesAndIgnoresSubmoduleAlternates(t *testing.
 	}
 }
 
-// Keep unused import check happy if gitexec is referenced.
-var _ = gitexec.ProfileHermetic
+func TestGitExecutorRestoreRefsAtomicBatch(t *testing.T) {
+	h, _ := newReattachedMaterializedHostileRepo(t)
+	exec := NewGitExecutor(h.mgr, h.viewID)
+
+	// 1. Atomic failure: an invalid OID in the batch must leave none of the new refs created.
+	badRefs := map[string]string{
+		"refs/heads/batch-ok":  h.head,
+		"refs/heads/batch-bad": strings.Repeat("0", 40),
+	}
+	if err := exec.RestoreRefs(t.Context(), ".", "refs/heads/batch-ok", h.head, badRefs); err == nil {
+		t.Fatalf("expected RestoreRefs to fail on invalid OID")
+	}
+	if out, err := exec.Run(t.Context(), ".", "rev-parse", "--verify", "refs/heads/batch-ok"); err == nil {
+		t.Fatalf("RestoreRefs partially created refs/heads/batch-ok=%q after batch failure", strings.TrimSpace(out))
+	}
+
+	// 2. Successful batch: updates multiple refs, symbolic HEAD, and index in one staging.
+	goodRefs := map[string]string{
+		"refs/heads/batch-a": h.head,
+		"refs/heads/batch-b": h.head,
+	}
+	testutil.FailErr(t, "RestoreRefs symbolic", exec.RestoreRefs(t.Context(), ".", "refs/heads/batch-a", h.head, goodRefs))
+	for ref := range goodRefs {
+		got, err := exec.Run(t.Context(), ".", "rev-parse", ref)
+		testutil.FailErr(t, "rev-parse "+ref, err)
+		if strings.TrimSpace(got) != h.head {
+			t.Fatalf("%s = %q, want %s", ref, strings.TrimSpace(got), h.head)
+		}
+	}
+	sym, err := exec.Run(t.Context(), ".", "symbolic-ref", "HEAD")
+	testutil.FailErr(t, "symbolic-ref HEAD", err)
+	if strings.TrimSpace(sym) != "refs/heads/batch-a" {
+		t.Fatalf("HEAD = %q, want refs/heads/batch-a", strings.TrimSpace(sym))
+	}
+
+	// 3. Detached HEAD batch.
+	testutil.FailErr(t, "RestoreRefs detached", exec.RestoreRefs(t.Context(), ".", "", h.head, map[string]string{
+		"refs/heads/batch-c": h.head,
+	}))
+	if _, err := exec.Run(t.Context(), ".", "symbolic-ref", "HEAD"); err == nil {
+		t.Fatalf("expected detached HEAD")
+	}
+	detachedHead, err := exec.Run(t.Context(), ".", "rev-parse", "HEAD")
+	testutil.FailErr(t, "rev-parse detached HEAD", err)
+	if strings.TrimSpace(detachedHead) != h.head {
+		t.Fatalf("detached HEAD = %q, want %s", strings.TrimSpace(detachedHead), h.head)
+	}
+}

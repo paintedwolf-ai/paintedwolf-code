@@ -52,11 +52,11 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 
 	// Commit on primary root and secondary root, then capture and publish checkpoint.
 	_, _ = viewA.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // primary-v1\n"), 0o644)
-	wantPrimaryOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, viewA.ViewID), "feat-primary", "app.go")
+	wantPrimaryOID := commitOnBranch(t, fx.gitMgr, viewA, "primary", "feat-primary", "app.go")
 
 	secViewID := privategit.SecondaryViewID(viewA.ViewID, "second")
 	_, _ = viewA.Core.WriteFile(layeredfs.QualifiedPath{RootID: "second", Rel: "sec.txt"}, []byte("sec-v1\n"), 0o644)
-	wantSecondOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, secViewID), "feat-second", "sec.txt")
+	wantSecondOID := commitOnBranch(t, fx.gitMgr, viewA, "second", "feat-second", "sec.txt")
 
 	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, viewA.ViewID, "cp-multi-git")
 	if err != nil {
@@ -182,19 +182,37 @@ func assertBranchAt(t *testing.T, manager *privategit.Manager, viewID, branch, w
 	}
 }
 
-// commitOnBranch commits file on a new branch through a view's private Git and returns the commit.
-func commitOnBranch(t *testing.T, exec *privategit.GitExecutor, branch, file string) string {
+// commitOnBranch commits file on a new branch using plain Git against the view's private repository.
+func commitOnBranch(t *testing.T, mgr *privategit.Manager, view *adapter.PreparedView, rootID, branch, file string) string {
 	t.Helper()
 	ctx := t.Context()
-	_, err := exec.Run(ctx, ".", "checkout", "-b", branch)
-	testutil.FailErr(t, "checkout "+branch, err)
-	_, err = exec.Run(ctx, ".", "add", file)
-	testutil.FailErr(t, "add "+file, err)
-	_, err = exec.Run(ctx, ".", "commit", "-m", "commit on "+branch)
-	testutil.FailErr(t, "commit "+branch, err)
-	oid, err := exec.Run(ctx, ".", "rev-parse", "HEAD")
-	testutil.FailErr(t, "rev-parse "+branch, err)
-	return strings.TrimSpace(oid)
+	viewID := view.ViewID
+	if rootID != view.PrimaryRootID {
+		viewID = privategit.SecondaryViewID(view.ViewID, rootID)
+	}
+	var workDir string
+	for _, r := range view.Roots {
+		if r.RootID == rootID {
+			workDir = r.WorkspacePath
+			break
+		}
+	}
+	if workDir == "" {
+		t.Fatalf("root %q not found in prepared view %s", rootID, view.ViewID)
+	}
+	privGitDir, err := mgr.InitRepo(ctx, viewID, ".")
+	testutil.FailErr(t, "InitRepo "+viewID, err)
+	raw, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: rootID, Rel: file})
+	testutil.FailErr(t, "read "+file, err)
+	writeFile(t, filepath.Join(workDir, filepath.FromSlash(file)), string(raw))
+	git := func(args ...string) string {
+		t.Helper()
+		return gittest.Run(t, workDir, append([]string{"--git-dir", privGitDir, "--work-tree", workDir}, args...)...)
+	}
+	git("checkout", "-b", branch)
+	git("add", file)
+	git("commit", "-m", "commit on "+branch)
+	return strings.TrimSpace(git("rev-parse", "HEAD"))
 }
 
 func TestApplyCheckpointToViewReportsFileRestoreFailure(t *testing.T) {
@@ -974,7 +992,7 @@ func TestPrepareStackedWorkerViewReleasesGitLeaseOnAllFailurePaths(t *testing.T)
 
 	_, err = parentView.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // lease-test\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
-	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, parentView.ViewID), "feat-lease", "app.go")
+	commitOnBranch(t, fx.gitMgr, parentView, "primary", "feat-lease", "app.go")
 	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, parentView.ViewID, "cp-lease-parent")
 	testutil.FailErr(t, "CaptureCheckpointGitState", err)
 	if len(cpGit.Artifact.ReachableOIDs) == 0 {

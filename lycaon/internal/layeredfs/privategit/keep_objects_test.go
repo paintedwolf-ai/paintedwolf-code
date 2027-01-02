@@ -65,11 +65,9 @@ func TestACheckpointListsOnlyWhatIsNew(t *testing.T) {
 	trunk := projectWithHistory(t, history)
 	mgr := newTestManager(t, t.TempDir())
 	newMountedViewWithManager(t, mgr, "w", trunk)
-	git := NewGitExecutor(mgr, "w")
 	checkpoint := func(name string) *CheckpointGitState {
 		t.Helper()
-		_, err := git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", name)
-		testutil.FailErr(t, "commit", err)
+		runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", name)
 		state, err := mgr.CaptureCheckpointGitState(t.Context(), "w", name)
 		testutil.FailErr(t, "checkpoint", err)
 		testutil.FailErr(t, "export", mgr.ExportCheckpointObjects(t.Context(), "w", state, filepath.Join(t.TempDir(), "out")))
@@ -108,9 +106,8 @@ func TestAProjectMayDropWhatAWorkerStartedFrom(t *testing.T) {
 	gittest.Run(t, trunk, "reflog", "expire", "--expire=now", "--all")
 	gittest.Run(t, trunk, "gc", "--prune=now")
 
+	runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", "on top")
 	git := NewGitExecutor(mgr, "w")
-	_, err = git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "on top")
-	testutil.FailErr(t, "commit", err)
 	log, err := git.Run(t.Context(), ".", "rev-list", "HEAD")
 	testutil.FailErr(t, "read history", err)
 	if !strings.Contains(log, started) {
@@ -129,14 +126,12 @@ func TestAnEarlierRepositoryBorrowsFromTheProject(t *testing.T) {
 	backing := t.TempDir()
 	mgr := newTestManager(t, backing)
 	newMountedViewWithManager(t, mgr, "w", trunk)
-	git := NewGitExecutor(mgr, "w")
-	_, err := git.Run(t.Context(), ".", "commit", "--allow-empty", "-m", "before")
-	testutil.FailErr(t, "commit", err)
+	runWorkerGit(t, mgr, "w", ".", "commit", "--allow-empty", "-m", "before")
 	waitForKeepers(t, mgr, "w")
 
 	later := newTestManager(t, backing)
 	core := newMountedViewWithManager(t, later, "w", trunk)
-	git = NewGitExecutor(later, "w")
+	git := NewGitExecutor(later, "w")
 	for ref, want := range map[string]string{"HEAD": "before\n", "topic": "topic\n"} {
 		got, err := git.Run(t.Context(), ".", "log", "-1", "--format=%s", ref)
 		testutil.FailErr(t, "read "+ref, err)

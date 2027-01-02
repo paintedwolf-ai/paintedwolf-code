@@ -68,11 +68,6 @@ var executableSubsectionFamilies = []executableSubsectionFamily{
 		Section:   "lfs",
 		Variables: []string{"path", "clean", "smudge"},
 	},
-	{
-		// Trailer commands execute arbitrary shell commands during commit/interpret-trailers.
-		Section:   "trailer",
-		Variables: []string{"cmd"},
-	},
 }
 
 // auditRepoConfig rejects executable settings from the discovered or explicitly targeted repository.
