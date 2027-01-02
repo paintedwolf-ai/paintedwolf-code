@@ -315,6 +315,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	taken.TurnEffect, o.TurnEffect = o.TurnEffect, nil
 	taken.OverlayPromotion, o.OverlayPromotion = o.OverlayPromotion, nil
+	taken.pendingLanding = o.pendingLanding
+	taken.readsAfterPendingLanding = slices.Clone(o.readsAfterPendingLanding)
 	taken.Facts = o.Facts.TakeRowFacts()
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()

@@ -262,6 +262,9 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 	// What a wait shows and what rows do belong to the program's result, which
 	// may come after its call's.
 	programOut := &tools.ToolInvocationOut{}
+	if tc.Effects.Out != nil && tc.Effects.Out.HasPendingLanding() {
+		programOut.MarkPendingLanding()
+	}
 	if into := tc.Host.RecordRequestsInto; into != nil {
 		tc.Host.RecordRequests = into(programOut)
 	}

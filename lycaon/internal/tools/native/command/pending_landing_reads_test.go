@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -65,15 +64,10 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var programOut *tools.ToolInvocationOut
+			out := &tools.ToolInvocationOut{}
+			out.MarkPendingLanding()
 			f := programtest.New(t, programtest.Options{
-				Context: func(_ string, tctx *tools.ToolContext) {
-					tctx.Host.RecordRequestsInto = func(out *tools.ToolInvocationOut) *shell.RecordRequestHost {
-						programOut = out
-						out.MarkPendingLanding()
-						return nil
-					}
-				},
+				Context: func(_ string, tctx *tools.ToolContext) { tctx.Effects.Out = out },
 			})
 			testutil.FailErr(t, "mkdir site", os.MkdirAll(filepath.Join(f.Dir, "site"), 0o755))
 			testutil.FailErr(t, "mkdir other", os.MkdirAll(filepath.Join(f.Dir, "other"), 0o755))
@@ -83,10 +77,7 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 			_, err := f.Call(t, t.Context(), tc.cmd)
 			testutil.FailErr(t, "run "+tc.cmd, err)
 
-			if programOut == nil {
-				t.Fatalf("%s: programOut was not bound", tc.cmd)
-			}
-			got := programOut.ReadsAfterPendingLanding()
+			got := out.ReadsAfterPendingLanding()
 			slices.Sort(got)
 			want := slices.Clone(tc.wantReads)
 			slices.Sort(want)
