@@ -5,6 +5,10 @@ import (
 	"encoding/binary"
 )
 
+// DatabaseArgument is the reviewed argument of a session database command that
+// says which kind of database it opened.
+const DatabaseArgument = "database"
+
 // DatabaseBatch is transient detection evidence from the bound, session-only
 // SQL owner. It grants no approval and never travels in wire arguments.
 type DatabaseBatch struct{ digest [32]byte }

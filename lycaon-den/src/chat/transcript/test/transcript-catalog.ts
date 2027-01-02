@@ -1,6 +1,5 @@
-import type { CheckpointDecisionMeta, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../api/types.ts";
+import type { CheckpointDecisionMeta, CommandProgramReceipt, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../api/types.ts";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
-import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS, type ToolChatItem } from "../../tool/tool-presentation.generated.ts";
 import { MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** Transcripts whose rows every session kind can hold, for checks that one projection serves them all. */
@@ -50,31 +49,43 @@ function builder() {
   return { user, calls, result, note, answer, turn, decision, next };
 }
 
-/** Every catalog tool whose call reads as the given chat item, with the argument that carries its words. */
-export function checkInTools(item: ToolChatItem): { tool: string; textKey: string }[] {
-  return Object.entries(TOOL_CHAT_ITEMS)
-    .filter(([, chatItem]) => chatItem === item)
-    .map(([tool]) => ({ tool, textKey: TOOL_CHICKLET_TITLE_KEYS[tool]![0]! }));
+/** What the host states on the result of a command whose one step left `text` for the coordinator. */
+export function noteResult(text: string, needsReply = false): Partial<ToolResult> {
+  return { notes: [{ text, ...(needsReply ? { needs_reply: true } : {}) }], records_changed: ["notes"], command_program: oneStepProgram("Send a message") };
 }
 
+/** A settled program whose one step ran once. */
+export function oneStepProgram(label: string): CommandProgramReceipt {
+  return {
+    id: "program-1", parent_receipt_id: "receipt-1", language_version: 1, catalog_digest: "catalog", source_digest: "source",
+    source_ref: "source:1", state: "completed", detail_ref: "", started_at: AT,
+    activities: [{
+      id: "activity-1", group: "Changing chat records", headline_tier: 1, label, subject: "", outcome: "Completed", state: "completed",
+      execution_count: 1, execution_ids: ["execution-1"], spans: [],
+    }],
+  };
+}
+
+const INSERT_ROW = { command: 'sqlite3 "$db/records.db" "INSERT INTO …"' };
+
 /** A worker round that asks one question between two tool turns and gets its answer. */
-export function questionTranscript(tool: { tool: string; textKey: string }): Message[] {
+export function questionTranscript(): Message[] {
   const b = builder();
   return [
     b.user("u1", "Implement the change"),
     ...b.turn("w0", [["read", { path: "a.go" }]]),
-    ...b.turn("ask", [[tool.tool, { [tool.textKey]: "Which approach?" }]]),
+    ...b.turn("ask", [["command", INSERT_ROW]]),
     b.decision("answer", "Which approach?", "Keep the API"),
     ...b.turn("w1", [["command", { command: "go test" }]]),
   ];
 }
 
-/** A worker round with `count` check-ins of `tool`, each between two tool turns. */
-export function checkInTranscript(tool: { tool: string; textKey: string }, count: number, needsReply = false): Message[] {
+/** A worker round that leaves `count` notes, each between two tool turns. */
+export function noteTranscript(count: number, needsReply = false): Message[] {
   const b = builder();
   const messages: Message[] = [b.user("u1", "Implement the change"), ...b.turn("w0", [["read", { path: "a.go" }]])];
   for (let i = 1; i <= count; i++) {
-    messages.push(...b.turn(`check-${i}`, [[tool.tool, { [tool.textKey]: `Check-in ${i}`, needs_reply: needsReply }]]));
+    messages.push(...b.turn(`note-${i}`, [["command", INSERT_ROW, noteResult(`Note ${i}`, needsReply)]]));
     messages.push(...b.turn(`w${i}`, [["command", { command: `go test ./step${i}` }]]));
   }
   return messages;
@@ -97,11 +108,9 @@ export function transcriptCatalog(): CatalogTranscript[] {
   const writes = builder();
   const workers = builder();
   const closeout = builder();
-  const [noteTool] = checkInTools("note");
-  const [questionTool] = checkInTools("question");
   return [
-    ...(questionTool ? [{ name: "check-in questions", messages: questionTranscript(questionTool) }] : []),
-    ...(noteTool ? [{ name: "check-in notes", messages: checkInTranscript(noteTool, 2) }] : []),
+    { name: "questions to the coordinator", messages: questionTranscript() },
+    { name: "notes to the coordinator", messages: noteTranscript(2) },
     {
       name: "tool-only turns",
       messages: [

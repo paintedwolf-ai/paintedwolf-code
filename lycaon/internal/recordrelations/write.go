@@ -292,6 +292,12 @@ type WriteOperation struct {
 	// Facts are what rules of a workflow, a posture or a project can be about.
 	// Every operation states them, if only as an empty list.
 	Facts []OperationFact `yaml:"facts"`
+	// Label names a step that asked for one row, where the approval has no title.
+	Label string `yaml:"label,omitempty"`
+	// Several names a step that asked for more than one row.
+	Several string `yaml:"several,omitempty"`
+	// Chat is what shows the row in the chat.
+	Chat ChatItem `yaml:"chat"`
 	// Approval is what the gate and the card know the operation as.
 	Approval RowApproval `yaml:"approval"`
 	// ReleasedTools declares the proven shipped/retiring tool names whose
@@ -334,7 +340,9 @@ type WriteSpec struct {
 	// {other} stands for what else the outcome names, such as the row of
 	// somebody else that caused it. Without that, such a notice is not written.
 	OutcomeNotices map[string]string `yaml:"outcome_notices,omitempty"`
-	Operations     []WriteOperation  `yaml:"operations"`
+	// Label names a step that did several of the operations.
+	Label      string           `yaml:"label,omitempty"`
+	Operations []WriteOperation `yaml:"operations"`
 }
 
 // OutcomeNotice returns the caller-facing notice for a committed row outcome,
@@ -632,10 +640,16 @@ func (w *WriteSpec) validate() error {
 			return fmt.Errorf("outcome notice %q requires a non-empty message", outcome)
 		}
 	}
+	if len(w.Operations) > 1 && strings.TrimSpace(w.Label) == "" {
+		return errors.New("write block with several operations requires a label for a mix of them")
+	}
 	seenID := map[string]bool{}
 	for i := range w.Operations {
 		op := &w.Operations[i]
 		if err := validateWriteOperation(op, w.Columns); err != nil {
+			return err
+		}
+		if err := op.validateLabels(); err != nil {
 			return err
 		}
 		if err := op.validateReleasedCalls(w); err != nil {

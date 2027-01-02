@@ -150,9 +150,6 @@ func EvaluateDeliveredRefusalForTest(
 	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
 ) []string {
 	var out []string
-	if obs.Kind == oarproducers.RefusalDeliveryPolicyRule && !statesRemedy(obs.Body) {
-		out = append(out, label+": the refusal gives no fix")
-	}
 	if strings.TrimSpace(obs.Historical) != "" {
 		viols := checkClaimsOnce(s, label+"#occurrence", obs.Historical, auth, mode, posture, toolvocabtest.SubjectHistoricalObservation(api.MessageOriginHost), nil, nil, resolveNamed, false)
 		out = append(out, viols...)
@@ -162,6 +159,14 @@ func EvaluateDeliveredRefusalForTest(
 		out = append(out, viols...)
 	}
 	return out
+}
+
+// remedyMissing is the violation of a refusal that says nothing to do about it.
+func remedyMissing(label string, obs oarproducers.DeliveredRefusalObservation) []string {
+	if statesRemedy(obs.Body) {
+		return nil
+	}
+	return []string{label + ": the refusal gives no fix"}
 }
 
 // statesRemedy reports that a delivered refusal says what to do about it.

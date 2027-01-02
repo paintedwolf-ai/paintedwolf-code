@@ -65,6 +65,55 @@ func (r *Rules) At(address Address) Disclosure {
 	return r.atDefault(address, address.Path == "." && !r.roots[address.Root].OnDemand)
 }
 
+// folderOpen reports whether a folder and everything above it is open.
+func (r *Rules) folderOpen(address Address) bool {
+	if _, known := r.roots[address.Root]; !known {
+		return false
+	}
+	for current := address; ; current.Path = path.Dir(current.Path) {
+		if !r.At(current).Open {
+			return false
+		}
+		if current.Path == "." {
+			return true
+		}
+	}
+}
+
+// workerFolderOpen is folderOpen for a worker's copy of the project, whose only
+// root has no row of its own.
+func (r *Rules) workerFolderOpen(workspaceKey, capturedRootID, dir string, singleRoot bool) bool {
+	if !r.At(Address{WorkspaceKey: workspaceKey, Root: workspaceKey, Path: "."}).Open {
+		return false
+	}
+	for current := dir; ; current = path.Dir(current) {
+		if current == "." {
+			if singleRoot {
+				return true
+			}
+			return r.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: "."}).Open
+		}
+		if !r.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: current}).Open {
+			return false
+		}
+	}
+}
+
+func (r *Rules) openWorkerFolders(workspaceKey, capturedRootID string, singleRoot bool) []string {
+	var out []string
+	if singleRoot || r.At(Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: "."}).Open {
+		out = append(out, ".")
+	}
+	visitRules(r.root, func(value ruleValue) {
+		if value.address.WorkspaceKey == workspaceKey && value.address.Root == capturedRootID && value.address.Path != "." && value.open {
+			if r.workerFolderOpen(workspaceKey, capturedRootID, value.address.Path, singleRoot) {
+				out = append(out, value.address.Path)
+			}
+		}
+	})
+	return out
+}
+
 // limitToRoots drops disclosure rules for project/outside roots leaving the view
 // while preserving worker workspace rules.
 func (r *Rules) limitToRoots(roots map[string]Root) {

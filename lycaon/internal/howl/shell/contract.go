@@ -182,7 +182,10 @@ type Result struct {
 	Commits         []Commit
 	// Records holds what became of each commit's record requests. A part that
 	// waits for the end of the call has no outcome here.
-	Records  []recordcommits.Record
+	Records []recordcommits.Record
+	// Asked counts the rows that commits of record requests asked each operation
+	// for, also when they were refused.
+	Asked    []api.CommandDatabaseWrite
 	Evidence []Source
 	// Ran distinguishes an admission refusal from a stop during execution,
 	// including read-only and rolled-back work.
@@ -265,9 +268,22 @@ func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
 
-// Reads is what the completed statements read; it is empty when none completed.
+// ask counts the requests of one commit by operation.
+func (r *Result) ask(requests []recordrelations.WriteRequest) {
+	for _, request := range requests {
+		i := slices.IndexFunc(r.Asked, func(w api.CommandDatabaseWrite) bool { return w.Operation == request.Operation })
+		if i < 0 {
+			i = len(r.Asked)
+			r.Asked = append(r.Asked, api.CommandDatabaseWrite{Operation: request.Operation})
+		}
+		r.Asked[i].Rows++
+	}
+}
+
+// Reads is what the completed statements read, empty when none completed, and
+// the record changes asked for.
 func (r Result) Reads() *api.CommandDatabaseReads {
-	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}}
+	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}, Writes: r.Asked}
 	for _, stmt := range r.Statements {
 		out.Statements = append(out.Statements, stmt.Read)
 	}

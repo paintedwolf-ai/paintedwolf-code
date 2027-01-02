@@ -54,11 +54,14 @@ func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
 	if !ok {
 		return recordTarget{}
 	}
-	kind := recordrelations.RootDatabase
+	return recordTarget{kind: databaseKind(entry), operand: operand, rootID: entry.RootID()}
+}
+
+func databaseKind(entry workspace.Entry) recordrelations.Database {
 	if entry.Records() {
-		kind = recordrelations.RecordsDatabase
+		return recordrelations.RecordsDatabase
 	}
-	return recordTarget{kind: kind, operand: operand, rootID: entry.RootID()}
+	return recordrelations.RootDatabase
 }
 
 // recordDatabaseReads records which records reached stdout and which reads
@@ -256,7 +259,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
-		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, PlacesSecrets: true, Review: bound.Review("sqlite3"), CheckAdmission: check,
+		review := bound.Review("sqlite3")
+		review.Record = map[string]any{toolcontract.DatabaseArgument: string(databaseKind(entry))}
+		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, PlacesSecrets: true, Review: review, CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause

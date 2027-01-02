@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -115,5 +116,47 @@ func TestReleaseEndsAStartAndItsWaiters(t *testing.T) {
 	testutil.FailErr(t, "release its repositories", mgr.ReleaseView("start"))
 	if !stopped.Load() || mgr.Store().ActiveLeases() != 0 {
 		t.Fatalf("after the release: start ended %v, leases %d", stopped.Load(), mgr.Store().ActiveLeases())
+	}
+}
+
+// A client gives up on a request without an answer, so a server's request is not kept until the
+// repository is made, and the folder that holds it stays the same object.
+func TestEveryRequestIsAnsweredWhileTheRepositoryIsMade(t *testing.T) {
+	t.Parallel()
+	entered, resume := make(chan struct{}), make(chan struct{})
+	var enter sync.Once
+	mgr, _ := startFixture(t, ManagerConfig{CaptureAttemptHook: func(string, int) {
+		enter.Do(func() { close(entered) })
+		<-resume
+	}})
+	view, err := getManagedView(mgr, "start")
+	testutil.FailErr(t, "view", err)
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: "start", BackingDir: t.TempDir(), GitInterceptor: mgr,
+		Roots:         []layeredfs.RootSpec{{ID: "primary", TrunkPath: view.trunkDir, IsPrimary: true}},
+		MaxGitWaiters: 2, GitWait: time.Millisecond,
+	})
+	testutil.FailErr(t, "core", err)
+	t.Cleanup(func() { testutil.FailErr(t, "release", core.ReleaseView()) })
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			var preparing *layeredfs.GitPreparingError
+			if _, err := core.Stat(inFolder(".git/HEAD")); !errors.As(err, &preparing) {
+				t.Errorf("request while the repository is made: %v", err)
+			}
+		})
+	}
+	<-entered
+	requests.Wait()
+	before, err := core.LstatAttrs(inFolder(".git"))
+	testutil.FailErr(t, "look at .git", err)
+	close(resume)
+	_, err = mgr.InitRepo(t.Context(), "start", ".")
+	testutil.FailErr(t, "repository", err)
+	after, err := core.LstatAttrs(inFolder(".git"))
+	testutil.FailErr(t, "look at .git afterwards", err)
+	if before.StableID() != after.StableID() || before.Kind != after.Kind {
+		t.Fatalf(".git became another object: %+v, then %+v", before, after)
 	}
 }
