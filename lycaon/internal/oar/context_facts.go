@@ -131,6 +131,7 @@ type WorkersFacts struct {
 	WorkerAttemptedMutation bool
 	ScopeMode               string
 	ProfileMutationCapable  bool
+	RosterHasFileReader     bool
 	BaseOverlayID           string
 	BaseOverlayResolves     bool
 	BaseOverlayChecked      bool

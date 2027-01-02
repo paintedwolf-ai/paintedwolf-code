@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -114,5 +116,95 @@ func TestOperationSchemasHaveNoTwelveCountLimit(t *testing.T) {
 		if desc, _ := cur["description"].(string); strings.Contains(strings.ToLower(desc), "not an inventory") {
 			t.Errorf("%s description still says 'not an inventory': %q", tc.label, desc)
 		}
+	}
+}
+
+func TestWritingWorkerRoundChangesEnvelopeMatrix(t *testing.T) {
+	for _, round := range []int{1, 2} {
+		for _, tc := range []struct {
+			name             string
+			proof            workercompletion.WorkerCompletionProof
+			wantContains     string
+			wantRoundChanges string
+		}{
+			{
+				name: "with_changes",
+				proof: workercompletion.WorkerCompletionProof{
+					Changed:        &api.ChangedPathSummary{Files: 1, Groups: []api.ChangedPathGroup{{Folder: ".", Files: 1, Paths: []string{"main.go"}}}},
+					WorkspaceDirty: true,
+				},
+				wantContains:     `"main.go"`,
+				wantRoundChanges: "",
+			},
+			{
+				name: "without_changes",
+				proof: workercompletion.WorkerCompletionProof{
+					RoundChanges: workercompletion.RoundChangesNone,
+					ReceiptCount: 2,
+				},
+				wantContains:     workercompletion.RoundChangesNone,
+				wantRoundChanges: workercompletion.RoundChangesNone,
+			},
+			{
+				name: "observation_failed",
+				proof: workercompletion.WorkerCompletionProof{
+					WorkspaceDirty: true,
+					RoundChanges:   workercompletion.RoundChangesUnknown,
+					ReceiptCount:   2,
+				},
+				wantContains:     workercompletion.RoundChangesUnknown,
+				wantRoundChanges: workercompletion.RoundChangesUnknown,
+			},
+		} {
+			t.Run(fmt.Sprintf("round_%d/%s", round, tc.name), func(t *testing.T) {
+				env := workercompletion.WorkerCompletionEnvelope{
+					Worker:    "impl-1",
+					AgentType: "implementer",
+					State:     string(api.WorkerSummaryStatusComplete),
+					Summary:   "Checked target and delivered answer.",
+					NextRound: round + 1,
+					Proof:     tc.proof,
+					Report: workercompletion.WorkerCompletionReport{
+						LegStatus: string(api.CompletionLegStatusComplete),
+						Brief:     "Checked target and delivered answer.",
+					},
+				}
+				xmlOut := workercompletion.FormatWorkerCompletionEnvelope(env)
+				if !strings.Contains(xmlOut, tc.wantContains) {
+					t.Fatalf("envelope XML missing %q:\n%s", tc.wantContains, xmlOut)
+				}
+				parsed, ok := workercompletion.ParseWorkerCompletionEnvelope(xmlOut)
+				if !ok {
+					t.Fatalf("ParseWorkerCompletionEnvelope failed:\n%s", xmlOut)
+				}
+				if parsed.Proof.RoundChanges != tc.wantRoundChanges {
+					t.Fatalf("parsed RoundChanges = %q, want %q", parsed.Proof.RoundChanges, tc.wantRoundChanges)
+				}
+				parts := workercompletion.FormatWorkerModelParts(env, workercompletion.ReportSpill{}, time.Now())
+				if len(parts) == 0 || !strings.Contains(parts[0].Content, tc.wantContains) {
+					t.Fatalf("host model part missing %q: %+v", tc.wantContains, parts)
+				}
+			})
+		}
+	}
+}
+
+func TestRosterHasFileReaderMatrix(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		roster []string
+		want   bool
+	}{
+		{"implementer and code-reviewer", []string{"implementer", "code-reviewer"}, true},
+		{"implementer and path-explorer", []string{"implementer", "path-explorer"}, true},
+		{"implementer and web-researcher only", []string{"implementer", "web-researcher"}, false},
+		{"implementer only", []string{"implementer"}, false},
+		{"empty roster", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prompts.RosterHasFileReader(tc.roster); got != tc.want {
+				t.Fatalf("RosterHasFileReader(%v) = %v, want %v", tc.roster, got, tc.want)
+			}
+		})
 	}
 }

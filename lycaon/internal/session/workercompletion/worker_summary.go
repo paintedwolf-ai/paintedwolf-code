@@ -2,7 +2,6 @@ package workercompletion
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -89,7 +88,6 @@ type workerSummaryObs struct {
 	// CitationFaults lists every refused citation under what the round observed there.
 	CitationFaults      map[string][]string
 	UnobservedCitedURLs []string
-	NoArtifact          bool
 	RejectDataCodes     []string // PutRejectData keys for render vars only
 }
 
@@ -182,19 +180,6 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.passVacuous("url_citations", "URL citations", "No URL citations in report")
 	}
 
-	if isImplementerAgent(in.AgentType) && !api.CompletionLegStatus(report.LegStatus).IsUnfinished() {
-		proof := artifactUndetermined
-		if in.WorkspaceChanges == nil || in.WorkspaceChanges.Err == nil {
-			proof = implementerArtifact(ctx, in.ChildSessionID, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
-		} else if !errors.Is(in.WorkspaceChanges.Err, ErrNoSettledObservation) {
-			return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
-		}
-		if !audit.recordImplementerArtifactCheck(proof) {
-			obs.NoArtifact = true
-			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSummaryNoArtifact.String())
-		}
-	}
-
 	return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
 }
 
@@ -229,7 +214,7 @@ func decideWorkerSummary(
 		}
 		data = guidance.GroundingHintData(obs.Offenders, audit.ev)
 	}
-	observedValid := !obs.MissingReport && !obs.NoProse && !obs.NoSurveyEvidence && !obs.SurfaceClaimUngrounded && !obs.PageMeasureUngrounded && !obs.NoArtifact && len(obs.Offenders) == 0 && obs.MaxChars == 0
+	observedValid := !obs.MissingReport && !obs.NoProse && !obs.NoSurveyEvidence && !obs.SurfaceClaimUngrounded && !obs.PageMeasureUngrounded && len(obs.Offenders) == 0 && obs.MaxChars == 0
 	if obs.MaxChars > 0 {
 		data["actual_chars"], data["max_chars"] = obs.ActualChars, obs.MaxChars
 	}
@@ -290,7 +275,6 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 		gc.Rejection.RejectObservation = "summary_too_long"
 	}
 	gc.Grounding.ScoutSurveyEvidencePresent = !obs.NoSurveyEvidence
-	gc.Grounding.WorkerArtifactPresent = !obs.NoArtifact
 	gc.Grounding.SurfaceClaimUngrounded = obs.SurfaceClaimUngrounded
 	gc.Grounding.PageMeasureUngrounded = obs.PageMeasureUngrounded
 	if len(obs.UnobservedCitedHandles) > 0 {
@@ -344,9 +328,6 @@ func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int
 	}
 	if len(obs.UnobservedCitedURLs) > 0 {
 		gc.PutRejectData(policycode.WorkerUrlNotObserved.String(), data)
-	}
-	if obs.NoArtifact {
-		gc.PutRejectData(policycode.WorkerSummaryNoArtifact.String(), data)
 	}
 }
 

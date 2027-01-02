@@ -383,6 +383,8 @@ func workersDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Workers.ScopeMode }),
 		bindScalar(KeyProfileMutationCapable, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Workers.ProfileMutationCapable }),
+		bindScalar(KeyRosterHasFileReader, srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Workers.RosterHasFileReader }),
 		bindScalar(KeyBaseOverlayID, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Workers.BaseOverlayID }),
 		bindScalar(KeyBaseOverlayResolves, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

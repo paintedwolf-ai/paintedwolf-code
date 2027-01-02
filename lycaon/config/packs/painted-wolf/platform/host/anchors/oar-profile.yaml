@@ -527,6 +527,8 @@ host_facts:
    type: string
  - name: paintedwolf.profile_mutation_capable
    type: bool
+ - name: paintedwolf.roster_has_file_reader
+   type: bool
  - name: paintedwolf.base_overlay_id
    type: string
  - name: paintedwolf.base_overlay_resolves
