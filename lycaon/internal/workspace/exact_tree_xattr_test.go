@@ -12,8 +12,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func requireXattrDir(t *testing.T) string {

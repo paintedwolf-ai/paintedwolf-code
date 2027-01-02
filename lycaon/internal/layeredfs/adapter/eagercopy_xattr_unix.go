@@ -9,8 +9,9 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 func isXattrUnsupported(err error) bool {
