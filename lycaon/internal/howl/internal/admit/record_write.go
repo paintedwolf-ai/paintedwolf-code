@@ -5,9 +5,10 @@ import (
 	"maps"
 	"slices"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 // HasRequestWrites reports whether the compiled plan stages one or more
