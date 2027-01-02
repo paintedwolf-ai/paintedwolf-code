@@ -149,6 +149,7 @@ func TestRestartOpenChatKeepsRunningWorkflowsAndContinues(t *testing.T) {
 	jobID, err := h.Workers.Queue.EnqueueWithProjectID(ctx, projectID, api.WorkerTask{
 		ID:              uuid.NewString(),
 		Label:           "inspect repository layout",
+		Brief:           "inspect repository layout",
 		ParentSessionID: sessWorker.ID,
 		WorkflowRunID:   runWorker.ID,
 		AgentType:       "repo_researcher",
