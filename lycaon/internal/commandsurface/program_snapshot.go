@@ -1,5 +1,7 @@
 package commandsurface
 
+import "slices"
+
 func cloneProgram(p ProgramSnapshot) ProgramSnapshot {
 	p.Statements = cloneStatements(p.Statements)
 	return p
@@ -13,6 +15,7 @@ func cloneStatements(src []Statement) []Statement {
 }
 func cloneStatement(s Statement) Statement {
 	s.Command = cloneCommand(s.Command)
+	s.Documents = slices.Clone(s.Documents)
 	s.Redirects = append([]ProgramRedirect(nil), s.Redirects...)
 	for i := range s.Redirects {
 		r := &s.Redirects[i]
