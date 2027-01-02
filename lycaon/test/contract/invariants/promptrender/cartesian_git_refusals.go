@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -36,7 +39,7 @@ type gitRefusal struct {
 
 // gitRefusals crosses every reason of the vocabulary with the facts its words
 // read, so a new reason is covered once it has words.
-func gitRefusals() ([]gitRefusal, error) {
+func gitRefusals(ctx context.Context) ([]gitRefusal, error) {
 	hints, err := guidance.LoadHintConfigStock()
 	if err != nil {
 		return nil, err
@@ -47,6 +50,14 @@ func gitRefusals() ([]gitRefusal, error) {
 	}
 	var out []gitRefusal
 	for _, reason := range git.AllRefusalReasonValues() {
+		if reason == git.RefusedFolderHoldsRepository {
+			realRefusals, err := realFolderRepositoryRefusals(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, realRefusals...)
+			continue
+		}
 		one := oarcopy.ReasonTable{Fact: table.Fact, Words: map[string]oarcopy.ReasonWords{string(reason): table.Words[string(reason)]}}
 		reads := one.References()
 		base := gitRefusal{refused: git.OperationError{Reason: reason}}
@@ -54,10 +65,7 @@ func gitRefusals() ([]gitRefusal, error) {
 			base.refused.Ref = "feature/login"
 			base.names = append(base.names, base.refused.Ref)
 		}
-		if slices.Contains(reads, oar.KeyGitNestedRepository.Name) {
-			base.refused.Paths = []string{"vendor", "vendor/library"}
-			base.names = append(base.names, base.refused.Paths...)
-		} else if slices.Contains(reads, oar.KeyGitReplacedFolderFiles.Name) {
+		if slices.Contains(reads, oar.KeyGitReplacedFolderFiles.Name) {
 			base.refused.Paths = []string{"build"}
 			base.refused.Files = 240
 			base.names = append(base.names, "build", "240")
@@ -84,10 +92,115 @@ func gitRefusals() ([]gitRefusal, error) {
 	return out, nil
 }
 
+// realFolderRepositoryRefusals produces RefusedFolderHoldsRepository refusals
+// from real folders of each .git kind: a .git directory, a linked worktree
+// .git file, and a plain .git file.
+func realFolderRepositoryRefusals(ctx context.Context) ([]gitRefusal, error) {
+	tmp, err := os.MkdirTemp("", "pw-git-folder-refusal-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	runGit := func(dir string, args ...string) error {
+		out, code, err := gitexec.Run(ctx, dir, args, gitexec.Opts{
+			ExtraConfig: []string{"user.name=Test", "user.email=test@example.com"},
+		})
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return fmt.Errorf("git %v: %s", args, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	// Seed a sibling repository so `git worktree add` produces a real linked worktree.
+	origin := filepath.Join(tmp, "origin")
+	if err := os.MkdirAll(origin, 0o700); err != nil {
+		return nil, err
+	}
+	if err := runGit(origin, "init", "-q"); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(origin, "seed.txt"), []byte("seed\n"), 0o644); err != nil {
+		return nil, err
+	}
+	if err := runGit(origin, "add", "seed.txt"); err != nil {
+		return nil, err
+	}
+	if err := runGit(origin, "commit", "-q", "-m", "seed"); err != nil {
+		return nil, err
+	}
+
+	kinds := []struct {
+		kind  git.NestedGitKind
+		setup func(repoDir string) error
+	}{
+		{
+			kind: git.NestedGitDirectory,
+			setup: func(repoDir string) error {
+				return runGit(repoDir, "init", "-q", "vendor/library")
+			},
+		},
+		{
+			kind: git.NestedGitLink,
+			setup: func(repoDir string) error {
+				return runGit(origin, "worktree", "add", "-q", "--detach", filepath.Join(repoDir, "vendor", "library"))
+			},
+		},
+		{
+			kind: git.NestedGitEntry,
+			setup: func(repoDir string) error {
+				inner := filepath.Join(repoDir, "vendor", "library")
+				if err := os.MkdirAll(inner, 0o755); err != nil {
+					return err
+				}
+				return os.WriteFile(filepath.Join(inner, ".git"), []byte("not a gitdir pointer\n"), 0o644)
+			},
+		},
+	}
+
+	mgr := git.NewManager()
+	out := make([]gitRefusal, 0, len(kinds))
+	for _, tc := range kinds {
+		repoDir := filepath.Join(tmp, "repo-"+string(tc.kind))
+		if err := os.MkdirAll(repoDir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := runGit(repoDir, "init", "-q"); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(repoDir, "vendor"), []byte("file\n"), 0o644); err != nil {
+			return nil, err
+		}
+		if err := runGit(repoDir, "add", "vendor"); err != nil {
+			return nil, err
+		}
+		if err := runGit(repoDir, "commit", "-q", "-m", "vendor file"); err != nil {
+			return nil, err
+		}
+		if err := os.Remove(filepath.Join(repoDir, "vendor")); err != nil {
+			return nil, err
+		}
+		if err := tc.setup(repoDir); err != nil {
+			return nil, err
+		}
+		_, err := mgr.Restore(ctx, repoDir, git.GitRestoreOpts{Paths: []string{"vendor"}})
+		var opErr *git.OperationError
+		if !errors.As(err, &opErr) || opErr.Reason != git.RefusedFolderHoldsRepository || opErr.NestedKind != tc.kind {
+			return nil, fmt.Errorf("real folder (%s): got %v, want RefusedFolderHoldsRepository with kind %s", tc.kind, err, tc.kind)
+		}
+		out = append(out, gitRefusal{
+			refused: *opErr,
+			names:   []string{"vendor", "vendor/library"},
+		})
+	}
+	return out, nil
+}
+
 // runGitRefusals delivers each refusal to every recipient whose commands can
 // meet it. No two reasons read the same, and each names what it is about.
 func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
-	refusals, err := gitRefusals()
+	refusals, err := gitRefusals(ctx)
 	if err != nil {
 		return err
 	}
@@ -104,7 +217,7 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 		}
 		mutates := cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		operates := cell.Reach.ProgramInvocation(ctx, "git", "stash", "push")
-		bodies := map[string]git.RefusalReason{}
+		bodies := map[string]string{}
 		for n, refusal := range refusals {
 			reason := refusal.refused.Reason
 			reads, files := slices.Contains(gitReadRefusals, reason), slices.Contains(gitFileRefusals, reason)
@@ -125,10 +238,14 @@ func runGitRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					faults[i] = errors.Join(faults[i], fmt.Errorf("%s: the refusal does not name %q: %s", label, name, obs.Body))
 				}
 			}
-			if other, same := bodies[obs.Body]; same && other != reason {
+			distinctKey := string(reason)
+			if refusal.refused.NestedKind != "" {
+				distinctKey += ":" + string(refusal.refused.NestedKind)
+			}
+			if other, same := bodies[obs.Body]; same && other != distinctKey {
 				faults[i] = errors.Join(faults[i], fmt.Errorf("%s: reads the same as %s: %s", label, other, obs.Body))
 			}
-			bodies[obs.Body] = reason
+			bodies[obs.Body] = distinctKey
 			delivered[i] = delivered[i] || operates
 			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}

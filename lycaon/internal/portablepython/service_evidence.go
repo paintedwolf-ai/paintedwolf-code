@@ -231,7 +231,7 @@ func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, execu
 	)
 }
 
-func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
+func (s *Service) effectiveInlineBudget(req ToolRequest) int {
 	budget := req.InlineBudgetBytes
 	if budget <= 0 {
 		budget = s.inlineBudget
@@ -239,6 +239,11 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	if budget <= 0 {
 		budget = DefaultInlineBudgetBytes
 	}
+	return budget
+}
+
+func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, resp *ToolResponse, scope pythonevidence.ViewerScope, parentOpID string, scr pythonevidence.SecretScreener, docs *pythondocuments.EvidenceLog) {
+	budget := s.effectiveInlineBudget(req)
 	resp.InlineBudgetBytes = budget
 
 	if resp.StdoutCut {
@@ -379,11 +384,12 @@ func (s runEvidenceScreen) ScreenText(text string) (string, int) {
 	return text, total
 }
 
-// populateDatabaseRefusals copies refused statements and commits onto the tool
-// result in the order they occurred, omitting any refusal whose rendered text
-// already stands whole in the shown output.
+// populateDatabaseRefusals copies deduplicated refused statements and commits
+// onto the tool result in first-seen order with occurrence counts, omitting any
+// refusal whose rendered text already stands whole in the shown output and
+// reporting how many additional distinct refusals exceeded the inline budget.
 func populateDatabaseRefusals(resp *ToolResponse) {
-	if resp == nil || len(resp.DatabaseEffects.Refusals) == 0 {
+	if resp == nil || (len(resp.DatabaseEffects.Refusals) == 0 && resp.DatabaseEffects.OmittedRefusals == 0) {
 		return
 	}
 	var out []DatabaseRefusal
@@ -394,12 +400,24 @@ func populateDatabaseRefusals(resp *ToolResponse) {
 		if strings.Contains(resp.Stdout, ref.Text) || strings.Contains(resp.Stderr, ref.Text) {
 			continue
 		}
+		count := ref.Count
+		if count <= 0 {
+			count = 1
+		}
 		out = append(out, DatabaseRefusal{
-			Code: ref.Code,
-			Text: ref.Text,
+			Code:  ref.Code,
+			Text:  ref.Text,
+			Count: count,
 		})
 	}
-	resp.DatabaseRefusals = out
+	if len(out) == 0 && resp.DatabaseEffects.OmittedRefusals == 0 {
+		resp.DatabaseRefusals = nil
+		return
+	}
+	resp.DatabaseRefusals = &DatabaseRefusals{
+		Entries: out,
+		Omitted: resp.DatabaseEffects.OmittedRefusals,
+	}
 }
 
 // ScreenableEnd returns an end that suits every screen, since where one stops can

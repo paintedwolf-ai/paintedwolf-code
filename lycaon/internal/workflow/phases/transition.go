@@ -113,7 +113,7 @@ func (m *Service) decideTransition(ctx context.Context, runID, transitionID, act
 		})
 	}
 	command := runstate.CommandMeta{Kind: runstate.FireTransitionCommandKind, Payload: transitionPayload{TransitionID: transitionID, Actor: actor}}
-	exit, err := m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, 0, func(ctx context.Context) (*api.WorkflowRun, error) {
+	exit, err := m.newExit(ctx, run, prevPhase, command, vars, messages, posture, workerMutation, 0, func(ctx context.Context) (*api.WorkflowRun, int64, error) {
 		m.Feedback.NotifyPending(ctx, run.SessionID, vars)
 		if runstate.RunHasBlueprint(run) {
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)

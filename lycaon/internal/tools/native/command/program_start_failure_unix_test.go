@@ -3,6 +3,7 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -40,25 +43,29 @@ func startFailures(t *testing.T, dir string) map[string]startFailure {
 	write("orphan", "#!/no/such/interpreter\n", 0o755)
 	write("binary", "\x00\x01\x02\n", 0o755)
 	write("unusable", "#!"+dir+"/plain\n", 0o755)
+	write("rel-unusable", "#!./plain\n", 0o755)
+	write("rel-orphan", "#!./no-such-interpreter\n", 0o755)
 	long := "./" + strings.Repeat("n", 300)
 	failures := map[string]startFailure{
-		"no such command":            {word: "no-such-command", status: 127, tried: "no-such-command", reason: "command not found"},
-		"missing file":               {word: "./missing", status: 127, tried: "./missing", reason: "No such file or directory"},
-		"missing interpreter":        {word: "./orphan", status: 126, tried: "./orphan", reason: "/no/such/interpreter: bad interpreter: No such file or directory"},
-		"interpreter not executable": {word: "./unusable", status: 126, tried: "./unusable", reason: dir + "/plain: bad interpreter: Permission denied"},
-		"folder":                     {word: "./folder", status: 126, tried: "./folder", reason: "Is a directory"},
-		"folder with a slash":        {word: `"$PWD/folder/"`, status: 126, tried: dir + "/folder/", reason: "Is a directory"},
-		"not executable":             {word: "./plain", status: 126, tried: "./plain", reason: "Permission denied"},
-		"below a file":               {word: "./plain/x", status: 126, tried: "./plain/x", reason: "Not a directory"},
-		"links in a circle":          {word: "./loop", status: 126, tried: "./loop", reason: "Too many levels of symbolic links"},
-		"name too long":              {word: long, status: 126, tried: long, reason: "File name too long"},
-		"no program format":          {word: "./binary", status: 126, tried: "./binary", reason: "Exec format error"},
-		"empty":                      {word: `""`, status: 127, reason: "command not found"},
-		"set to nothing":             {word: `"$empty"`, status: 127, reason: "command not found"},
-		"unset":                      {word: `"$gone"`, status: 127, reason: "command not found", unset: []string{"gone"}},
-		"unset after a folder":       {word: `"$PWD/$gone"`, status: 126, tried: dir + "/", reason: "Is a directory", unset: []string{"gone"}},
-		"unset before a name":        {word: `"$gone/no-such-tool"`, status: 127, tried: "/no-such-tool", reason: "No such file or directory", unset: []string{"gone"}},
-		"two unset names in a word":  {word: `"$gone$lost-tool"`, status: 127, tried: "-tool", reason: "command not found", unset: []string{"gone", "lost"}},
+		"no such command":                     {word: "no-such-command", status: 127, tried: "no-such-command", reason: "command not found"},
+		"missing file":                        {word: "./missing", status: 127, tried: "./missing", reason: "No such file or directory"},
+		"missing interpreter":                 {word: "./orphan", status: 126, tried: "./orphan", reason: "/no/such/interpreter: bad interpreter: No such file or directory"},
+		"interpreter not executable":          {word: "./unusable", status: 126, tried: "./unusable", reason: dir + "/plain: bad interpreter: Permission denied"},
+		"relative interpreter not executable": {word: "./rel-unusable", status: 126, tried: "./rel-unusable", reason: "./plain: bad interpreter: Permission denied"},
+		"relative missing interpreter":        {word: "./rel-orphan", status: 126, tried: "./rel-orphan", reason: "./no-such-interpreter: bad interpreter: No such file or directory"},
+		"folder":                              {word: "./folder", status: 126, tried: "./folder", reason: "Is a directory"},
+		"folder with a slash":                 {word: `"$PWD/folder/"`, status: 126, tried: dir + "/folder/", reason: "Is a directory"},
+		"not executable":                      {word: "./plain", status: 126, tried: "./plain", reason: "Permission denied"},
+		"below a file":                        {word: "./plain/x", status: 126, tried: "./plain/x", reason: "Not a directory"},
+		"links in a circle":                   {word: "./loop", status: 126, tried: "./loop", reason: "Too many levels of symbolic links"},
+		"name too long":                       {word: long, status: 126, tried: long, reason: "File name too long"},
+		"no program format":                   {word: "./binary", status: 126, tried: "./binary", reason: "Exec format error"},
+		"empty":                               {word: `""`, status: 127, reason: "command not found"},
+		"set to nothing":                      {word: `"$empty"`, status: 127, reason: "command not found"},
+		"unset":                               {word: `"$gone"`, status: 127, reason: "command not found", unset: []string{"gone"}},
+		"unset after a folder":                {word: `"$PWD/$gone"`, status: 126, tried: dir + "/", reason: "Is a directory", unset: []string{"gone"}},
+		"unset before a name":                 {word: `"$gone/no-such-tool"`, status: 127, tried: "/no-such-tool", reason: "No such file or directory", unset: []string{"gone"}},
+		"two unset names in a word":           {word: `"$gone$lost-tool"`, status: 127, tried: "-tool", reason: "command not found", unset: []string{"gone", "lost"}},
 	}
 	// A program that names its loader, as on Linux, can lack it.
 	program, err := os.ReadFile("/bin/sh")
@@ -138,4 +145,45 @@ func TestACommandThatDoesNotStartReadsAsInBash(t *testing.T) {
 			}
 		})
 	}
+}
+
+// When the command may not read the script (outside its boundary or closed by a
+// path rule), startFailure uses the guarded open and reveals nothing from the
+// script's shebang line.
+func TestStartFailureDoesNotRevealInterpreterOfUnreadableScript(t *testing.T) {
+	t.Run("outside boundary", func(t *testing.T) {
+		f := newProgramFixture(t)
+		outside := t.TempDir()
+		script := filepath.Join(outside, "secret-script")
+		testutil.FailErr(t, "write outside script", os.WriteFile(script, []byte("#!/secret-outside-interpreter\n"), 0o755))
+
+		out, err := f.call(t, t.Context(), fmt.Sprintf("%q\necho \"after $?\"", script))
+		testutil.FailErr(t, "call outside script", err)
+		got := decodeOutcome(t, out)
+		if strings.Contains(got.Stderr, "secret-outside-interpreter") || strings.Contains(got.Stderr, "bad interpreter") {
+			t.Fatalf("stderr leaked interpreter from outside script: %q", got.Stderr)
+		}
+		if got.Stdout != "after 127\n" && got.Stdout != "after 126\n" {
+			t.Fatalf("unexpected stdout: %q (stderr=%q)", got.Stdout, got.Stderr)
+		}
+	})
+
+	t.Run("closed by path rule", func(t *testing.T) {
+		f := newProgramFixture(t)
+		script := filepath.Join(f.Dir, "ruled-script")
+		testutil.FailErr(t, "write ruled script", os.WriteFile(script, []byte("#!/secret-ruled-interpreter\n"), 0o755))
+		f.Runtime.Executor.Boundary.SetPathRulesSource(func(context.Context, hitl.ActionScope) []pathrule.Rule {
+			return []pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}}
+		})
+
+		out, err := f.call(t, t.Context(), "./ruled-script\necho \"after $?\"")
+		testutil.FailErr(t, "call ruled script", err)
+		got := decodeOutcome(t, out)
+		if strings.Contains(got.Stderr, "secret-ruled-interpreter") || strings.Contains(got.Stderr, "bad interpreter") {
+			t.Fatalf("stderr leaked interpreter from ruled script: %q", got.Stderr)
+		}
+		if got.Stdout != "after 127\n" && got.Stdout != "after 126\n" {
+			t.Fatalf("unexpected stdout: %q (stderr=%q)", got.Stdout, got.Stderr)
+		}
+	})
 }

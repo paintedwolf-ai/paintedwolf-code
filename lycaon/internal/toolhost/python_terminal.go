@@ -66,10 +66,12 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 // requests that were answered, and its shared temporary folder.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseEffects.Confirmed, int(changes.unresolved())
-	for _, ref := range resp.DatabaseEffects.Refusals {
-		if ref.Uncertain {
-			uncertain++
+	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseEffects.Confirmed, int(changes.unresolved())+resp.DatabaseEffects.UncertainRefusals
+	if resp.DatabaseEffects.UncertainRefusals == 0 {
+		for _, ref := range resp.DatabaseEffects.Refusals {
+			if ref.Uncertain {
+				uncertain += max(ref.Count, 1)
+			}
 		}
 	}
 	// A settlement that discarded its changes ended before it made any.

@@ -15,12 +15,15 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // ErrCopySourceChanged reports that a source entry no longer matches the plan
 // captured before copying began.
 var ErrCopySourceChanged = errors.New("draft workspace changed while it was staged")
+
+var writeTreeXattrs = adapter.WritePathXattrs
 
 // CopyTreeRecorder receives callbacks as CopyTreeExact writes entries into
 // destination. When TempName is non-empty, each regular file is written under
@@ -48,7 +51,11 @@ func PlanTreeExact(ctx context.Context, source string) ([]fseffect.TreeEntry, os
 	if err != nil {
 		return nil, 0, "", err
 	}
-	digest := NewTreeDigest(rootInfo)
+	rootXattrs, err := adapter.ReadPortableXattrs(source, rootInfo.Mode())
+	if err != nil {
+		return nil, 0, "", err
+	}
+	digest := NewTreeDigest(rootInfo, xattrDigest(rootXattrs))
 	var entries []fseffect.TreeEntry
 	err = sandbox.SurveyWalk(ctx, source, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
@@ -73,28 +80,33 @@ func PlanTreeExact(ctx context.Context, source string) ([]fseffect.TreeEntry, os
 func snapshotTreeEntry(root *os.Root, slashRel string, info os.FileInfo, digest *TreeDigest) (fseffect.TreeEntry, error) {
 	rel := filepath.FromSlash(slashRel)
 	perm := info.Mode().Perm()
+	xattrs, err := adapter.ReadPortableXattrs(filepath.Join(root.Name(), rel), info.Mode())
+	if err != nil {
+		return fseffect.TreeEntry{}, err
+	}
+	xSum := xattrDigest(xattrs)
 	switch {
 	case info.IsDir():
-		digest.AddDir(slashRel, info)
-		return fseffect.TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm}, nil
+		digest.AddDir(slashRel, info, xSum)
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "dir", Mode: perm, XattrSHA256: xSum}, nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := root.Readlink(rel)
 		if err != nil {
 			return fseffect.TreeEntry{}, err
 		}
-		digest.AddSymlink(slashRel, info, target)
-		return fseffect.TreeEntry{Rel: slashRel, Kind: "symlink", Target: target}, nil
+		digest.AddSymlink(slashRel, info, target, xSum)
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "symlink", Target: target, XattrSHA256: xSum}, nil
 	case info.Mode().IsRegular():
 		f, err := root.Open(rel)
 		if err != nil {
 			return fseffect.TreeEntry{}, err
 		}
 		defer func() { _ = f.Close() }()
-		sum, size, err := digest.AddFile(slashRel, info, f)
+		sum, size, err := digest.AddFile(slashRel, info, f, xSum)
 		if err != nil {
 			return fseffect.TreeEntry{}, err
 		}
-		return fseffect.TreeEntry{Rel: slashRel, Kind: "file", Mode: perm, SHA256: sum, Size: size}, nil
+		return fseffect.TreeEntry{Rel: slashRel, Kind: "file", Mode: perm, SHA256: sum, Size: size, XattrSHA256: xSum}, nil
 	default:
 		return fseffect.TreeEntry{}, fmt.Errorf("unsupported file type: %s", rel)
 	}
@@ -153,11 +165,20 @@ func copyPlannedTreeExact(
 	rootMode os.FileMode,
 	rec *CopyTreeRecorder,
 ) error {
-	type directoryMode struct {
-		path string
-		mode os.FileMode
+	rootInfo, err := source.Stat(".")
+	if err != nil {
+		return err
 	}
-	directories := []directoryMode{{path: ".", mode: rootMode}}
+	rootXattrs, err := adapter.ReadPortableXattrs(source.Name(), rootInfo.Mode())
+	if err != nil {
+		return err
+	}
+	type directoryMode struct {
+		path   string
+		mode   os.FileMode
+		xattrs map[string][]byte
+	}
+	directories := []directoryMode{{path: ".", mode: rootMode, xattrs: rootXattrs}}
 	for _, entry := range plan {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -175,6 +196,16 @@ func copyPlannedTreeExact(
 			if !info.IsDir() {
 				return ErrCopySourceChanged
 			}
+			xattrs, err := adapter.ReadPortableXattrs(filepath.Join(source.Name(), rel), info.Mode())
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return ErrCopySourceChanged
+				}
+				return err
+			}
+			if xattrDigest(xattrs) != entry.XattrSHA256 {
+				return ErrCopySourceChanged
+			}
 			if err := destination.Mkdir(rel, 0o700); err != nil {
 				return err
 			}
@@ -183,7 +214,7 @@ func copyPlannedTreeExact(
 					return err
 				}
 			}
-			directories = append(directories, directoryMode{path: rel, mode: entry.Mode})
+			directories = append(directories, directoryMode{path: rel, mode: entry.Mode, xattrs: xattrs})
 		case "symlink":
 			info, err := source.Lstat(rel)
 			if err != nil {
@@ -202,8 +233,21 @@ func copyPlannedTreeExact(
 			if link != entry.Target {
 				return ErrCopySourceChanged
 			}
+			xattrs, err := adapter.ReadPortableXattrs(filepath.Join(source.Name(), rel), info.Mode())
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return ErrCopySourceChanged
+				}
+				return err
+			}
+			if xattrDigest(xattrs) != entry.XattrSHA256 {
+				return ErrCopySourceChanged
+			}
 			if err := destination.Symlink(entry.Target, rel); err != nil {
 				return err
+			}
+			if err := writeTreeXattrs(filepath.Join(destination.Name(), rel), xattrs); err != nil {
+				return fmt.Errorf("preserve extended attributes for %s: %w", entry.Rel, err)
 			}
 			if rec != nil && rec.OnSymlink != nil {
 				if err := rec.OnSymlink(entry.Rel, entry.Target); err != nil {
@@ -218,8 +262,11 @@ func copyPlannedTreeExact(
 			return fmt.Errorf("unsupported planned entry kind %q for %s", entry.Kind, entry.Rel)
 		}
 	}
-	// Apply directory modes after their children are written.
+	// Apply directory extended attributes and modes after their children are written.
 	for i := len(directories) - 1; i >= 0; i-- {
+		if err := writeTreeXattrs(filepath.Join(destination.Name(), directories[i].path), directories[i].xattrs); err != nil {
+			return fmt.Errorf("preserve extended attributes for %s: %w", filepath.ToSlash(directories[i].path), err)
+		}
 		if err := destination.Chmod(directories[i].path, directories[i].mode); err != nil {
 			return err
 		}
@@ -242,6 +289,16 @@ func copyPlannedRegularFile(
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() != entry.Size {
+		return ErrCopySourceChanged
+	}
+	xattrs, err := adapter.ReadPortableXattrs(filepath.Join(source.Name(), rel), info.Mode())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrCopySourceChanged
+		}
+		return err
+	}
+	if xattrDigest(xattrs) != entry.XattrSHA256 {
 		return ErrCopySourceChanged
 	}
 	input, err := source.Open(rel)
@@ -315,6 +372,9 @@ func copyPlannedRegularFile(
 	if err := output.Close(); err != nil {
 		return err
 	}
+	if err := writeTreeXattrs(filepath.Join(destination.Name(), writeRel), xattrs); err != nil {
+		return fmt.Errorf("preserve extended attributes for %s: %w", entry.Rel, err)
+	}
 	if err := destination.Chmod(writeRel, entry.Mode); err != nil {
 		return err
 	}
@@ -377,25 +437,25 @@ type TreeDigest struct {
 }
 
 // NewTreeDigest starts a tree digest with the root directory header.
-func NewTreeDigest(rootInfo os.FileInfo) *TreeDigest {
+func NewTreeDigest(rootInfo os.FileInfo, rootXattrSHA256 string) *TreeDigest {
 	h := sha256.New()
-	writeTreeEntryHeader(h, ".", rootInfo)
+	writeTreeEntryHeader(h, ".", rootInfo, rootXattrSHA256)
 	return &TreeDigest{h: h}
 }
 
-func (d *TreeDigest) AddDir(rel string, info os.FileInfo) {
-	writeTreeEntryHeader(d.h, rel, info)
+func (d *TreeDigest) AddDir(rel string, info os.FileInfo, xattrSum string) {
+	writeTreeEntryHeader(d.h, rel, info, xattrSum)
 	_, _ = d.h.Write([]byte{0})
 }
 
-func (d *TreeDigest) AddSymlink(rel string, info os.FileInfo, target string) {
-	writeTreeEntryHeader(d.h, rel, info)
+func (d *TreeDigest) AddSymlink(rel string, info os.FileInfo, target, xattrSum string) {
+	writeTreeEntryHeader(d.h, rel, info, xattrSum)
 	_, _ = io.WriteString(d.h, target)
 	_, _ = d.h.Write([]byte{0})
 }
 
-func (d *TreeDigest) AddFile(rel string, info os.FileInfo, r io.Reader) (string, int64, error) {
-	writeTreeEntryHeader(d.h, rel, info)
+func (d *TreeDigest) AddFile(rel string, info os.FileInfo, r io.Reader, xattrSum string) (string, int64, error) {
+	writeTreeEntryHeader(d.h, rel, info, xattrSum)
 	fileHash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(d.h, fileHash), r)
 	if err != nil {
@@ -409,7 +469,7 @@ func (d *TreeDigest) Sum() string {
 	return hex.EncodeToString(d.h.Sum(nil))
 }
 
-// TreeSHA256 hashes paths, types, permissions, symlink targets, and file bytes.
+// TreeSHA256 hashes paths, types, permissions, extended attributes, symlink targets, and file bytes.
 func TreeSHA256(ctx context.Context, root string) (string, error) {
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
@@ -420,7 +480,11 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	digest := NewTreeDigest(rootInfo)
+	rootXattrs, err := adapter.ReadPortableXattrs(root, rootInfo.Mode())
+	if err != nil {
+		return "", err
+	}
+	digest := NewTreeDigest(rootInfo, xattrDigest(rootXattrs))
 	err = sandbox.SurveyWalk(ctx, root, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
@@ -429,19 +493,24 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 		if err != nil {
 			return sandbox.SurveyContinue, err
 		}
+		xattrs, err := adapter.ReadPortableXattrs(filepath.Join(root, rel), info.Mode())
+		if err != nil {
+			return sandbox.SurveyContinue, err
+		}
+		xSum := xattrDigest(xattrs)
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			target, err := rootDir.Readlink(rel)
 			if err != nil {
 				return sandbox.SurveyContinue, err
 			}
-			digest.AddSymlink(rel, info, target)
+			digest.AddSymlink(rel, info, target, xSum)
 		case info.Mode().IsRegular():
 			file, err := rootDir.Open(rel)
 			if err != nil {
 				return sandbox.SurveyContinue, err
 			}
-			_, _, copyErr := digest.AddFile(rel, info, file)
+			_, _, copyErr := digest.AddFile(rel, info, file, xSum)
 			closeErr := file.Close()
 			if copyErr != nil {
 				return sandbox.SurveyContinue, copyErr
@@ -450,7 +519,7 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 				return sandbox.SurveyContinue, closeErr
 			}
 		default:
-			digest.AddDir(rel, info)
+			digest.AddDir(rel, info, xSum)
 		}
 		return sandbox.SurveyContinue, nil
 	})
@@ -460,6 +529,29 @@ func TreeSHA256(ctx context.Context, root string) (string, error) {
 	return digest.Sum(), nil
 }
 
-func writeTreeEntryHeader(w io.Writer, rel string, info os.FileInfo) {
-	_, _ = fmt.Fprintf(w, "%s\x00%s\x00%o\x00", filepath.ToSlash(rel), info.Mode().Type(), info.Mode().Perm())
+func writeTreeEntryHeader(w io.Writer, rel string, info os.FileInfo, xattrSum string) {
+	if xattrSum == "" {
+		_, _ = fmt.Fprintf(w, "%s\x00%s\x00%o\x00", filepath.ToSlash(rel), info.Mode().Type(), info.Mode().Perm())
+		return
+	}
+	_, _ = fmt.Fprintf(w, "%s\x00%s\x00%o\x00xattr:%s\x00", filepath.ToSlash(rel), info.Mode().Type(), info.Mode().Perm(), xattrSum)
+}
+
+func xattrDigest(xattrs map[string][]byte) string {
+	if len(xattrs) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(xattrs))
+	for name := range xattrs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	h := sha256.New()
+	for _, name := range names {
+		val := xattrs[name]
+		_, _ = fmt.Fprintf(h, "%d:%s\x00%d:", len(name), name, len(val))
+		_, _ = h.Write(val)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

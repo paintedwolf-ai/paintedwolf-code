@@ -119,6 +119,9 @@ func (s *Service) settledWorkspaceFor(
 			if access.OperationID == "" {
 				access.OperationID = inv.ExecutionID
 			}
+			if access.RefusalBudgetBytes <= 0 {
+				access.RefusalBudgetBytes = s.effectiveInlineBudget(req)
+			}
 			session := newWorkspaceSession(ctx, access, inv.StopLatch, observer)
 			w.device = &workspaceDevice{session: session}
 			run.session = session

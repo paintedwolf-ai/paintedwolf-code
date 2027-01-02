@@ -546,7 +546,7 @@ type TempLayoutConfig struct {
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                         `json:"workspace"`
 	Databases                *DatabaseSettlement                    `json:"databases,omitempty"`
-	DatabaseRefusals         []DatabaseRefusal                      `json:"database_refusals,omitempty"`
+	DatabaseRefusals         *DatabaseRefusals                      `json:"database_refusals,omitempty"`
 	Untrusted                bool                                   `json:"untrusted,omitempty"`
 	ReadRefused              *toolrejection.ToolReject              `json:"-"`
 	DatabaseEffects          DatabaseEffects                        `json:"-"`
@@ -911,9 +911,12 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 			confirmed += conn.reader.Result().Confirmed()
 		}
 	}
+	refusals, omittedRefusals, uncertainRefusals := workspace.session.refusals.snapshot()
 	resp.DatabaseEffects = DatabaseEffects{
-		Refusals:  slices.Clone(workspace.session.refusals),
-		Confirmed: confirmed,
+		Refusals:          refusals,
+		OmittedRefusals:   omittedRefusals,
+		UncertainRefusals: uncertainRefusals,
+		Confirmed:         confirmed,
 	}
 	if ref, refused := workspace.session.copyState.Refused(); refused {
 		resp.DatabaseEffects.CopyRefused = ref

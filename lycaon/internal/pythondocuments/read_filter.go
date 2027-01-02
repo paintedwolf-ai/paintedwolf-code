@@ -30,14 +30,13 @@ func HasLetterOrDigit(s string) bool {
 	return false
 }
 
-// ReadLineFilter is a compact, fixed-size streaming Bloom filter built as bytes
-// are delivered to Python via GuestFile.Read. It lets the host skip files that
-// have no line shown in the tool result without re-reading or re-hashing them.
+// ReadLineFilter is a compact, fixed-size streaming Bloom filter of whole-line
+// hashes built as bytes are delivered to Python via GuestFile.Read. It lets
+// the host skip files that have no line shown in the tool result without
+// re-reading or re-hashing them.
 type ReadLineFilter struct {
 	exact     [16]uint64
-	sub       [16]uint64
-	shortMask uint8
-	hasLong   bool
+	hasLines  bool
 	populated bool
 
 	// Streaming line state across Read() calls.
@@ -46,8 +45,6 @@ type ReadLineFilter struct {
 	pendingCR  bool
 	lineHash   uint64
 	hasAlnum   bool
-	keyBuf     [8]byte
-	keyLen     uint8
 	utf8Buf    [4]byte
 	utf8Len    uint8
 }
@@ -92,58 +89,39 @@ func (f *ReadLineFilter) feedByte(b byte) {
 	f.inLine = true
 	f.lineHash ^= uint64(b)
 	f.lineHash *= fnvPrime64
-	if !f.hasAlnum {
-		if b < utf8.RuneSelf {
-			f.utf8Len = 0
-			if isASCIIAlnum(b) {
-				f.hasAlnum = true
-				f.keyBuf[0] = b
-				f.keyLen = 1
-			}
-			return
-		}
-		if f.utf8Len == uint8(len(f.utf8Buf)) {
-			f.utf8Len = 0
-		}
-		f.utf8Buf[f.utf8Len] = b
-		f.utf8Len++
-		if utf8.FullRune(f.utf8Buf[:f.utf8Len]) {
-			r, sz := utf8.DecodeRune(f.utf8Buf[:f.utf8Len])
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				f.hasAlnum = true
-				copy(f.keyBuf[:], f.utf8Buf[:sz])
-				f.keyLen = uint8(sz)
-			}
-			f.utf8Len = 0
+	if f.hasAlnum {
+		return
+	}
+	if b < utf8.RuneSelf {
+		f.utf8Len = 0
+		if isASCIIAlnum(b) {
+			f.hasAlnum = true
 		}
 		return
 	}
-	if f.keyLen < uint8(len(f.keyBuf)) {
-		f.keyBuf[f.keyLen] = b
-		f.keyLen++
+	if f.utf8Len == uint8(len(f.utf8Buf)) {
+		f.utf8Len = 0
+	}
+	f.utf8Buf[f.utf8Len] = b
+	f.utf8Len++
+	if utf8.FullRune(f.utf8Buf[:f.utf8Len]) {
+		r, _ := utf8.DecodeRune(f.utf8Buf[:f.utf8Len])
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			f.hasAlnum = true
+		}
+		f.utf8Len = 0
 	}
 }
 
 func (f *ReadLineFilter) finishLine() {
-	if f.inLine && f.hasAlnum && f.keyLen > 0 {
+	if f.inLine && f.hasAlnum {
 		bloomSet(&f.exact, f.lineHash)
-		kh := fnvOffset64
-		for i := uint8(0); i < f.keyLen; i++ {
-			kh ^= uint64(f.keyBuf[i])
-			kh *= fnvPrime64
-		}
-		bloomSet(&f.sub, kh)
-		if f.keyLen == uint8(len(f.keyBuf)) {
-			f.hasLong = true
-		} else {
-			f.shortMask |= 1 << (f.keyLen - 1)
-		}
+		f.hasLines = true
 	}
 	f.inLine = false
 	f.pendingCR = false
 	f.lineHash = fnvOffset64
 	f.hasAlnum = false
-	f.keyLen = 0
 	f.utf8Len = 0
 }
 
@@ -158,13 +136,7 @@ func (f ReadLineFilter) Snapshot() ReadLineFilter {
 func (f ReadLineFilter) Populated() bool { return f.populated }
 
 // Empty reports whether f recorded no line containing a letter or digit.
-func (f ReadLineFilter) Empty() bool { return !f.hasLong && f.shortMask == 0 }
-
-// ShortMask returns the bitmask of short key lengths (bit k-1 for length k in 1..7).
-func (f ReadLineFilter) ShortMask() uint8 { return f.shortMask }
-
-// HasLong reports whether f recorded any line with a full 8-byte key.
-func (f ReadLineFilter) HasLong() bool { return f.hasLong }
+func (f ReadLineFilter) Empty() bool { return !f.hasLines }
 
 // Merge folds another finalized ReadLineFilter into f.
 func (f *ReadLineFilter) Merge(other ReadLineFilter) {
@@ -175,46 +147,18 @@ func (f *ReadLineFilter) Merge(other ReadLineFilter) {
 	f.populated = true
 	for i := range f.exact {
 		f.exact[i] |= other.exact[i]
-		f.sub[i] |= other.sub[i]
 	}
-	f.shortMask |= other.shortMask
-	f.hasLong = f.hasLong || other.hasLong
+	f.hasLines = f.hasLines || other.hasLines
 }
 
-// MayMatchExact reports whether any whole-line hash in hashes hits f.
-func (f ReadLineFilter) MayMatchExact(hashes []uint64) bool {
+// MayMatch reports whether any whole-line hash in hashes hits f.
+func (f ReadLineFilter) MayMatch(hashes []uint64) bool {
 	if f.Empty() {
 		return false
 	}
 	for _, h := range hashes {
 		if bloomHas(&f.exact, h) {
 			return true
-		}
-	}
-	return false
-}
-
-// MayMatchContained reports whether any substring-window hash of the shown
-// output hits f's contained-line key filter.
-func (f ReadLineFilter) MayMatchContained(windowHashes [9][]uint64) bool {
-	if f.Empty() {
-		return false
-	}
-	if f.hasLong {
-		for _, h := range windowHashes[8] {
-			if bloomHas(&f.sub, h) {
-				return true
-			}
-		}
-	}
-	for k := uint8(1); k <= 7; k++ {
-		if f.shortMask&(1<<(k-1)) == 0 {
-			continue
-		}
-		for _, h := range windowHashes[k] {
-			if bloomHas(&f.sub, h) {
-				return true
-			}
 		}
 	}
 	return false
