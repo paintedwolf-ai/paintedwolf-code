@@ -19,7 +19,7 @@ import (
 // Overlapping requests over the same history must keep the same rows, and a
 // forced advance must hold for the requests after it.
 func TestConcurrentFitsShareForcedAdvances(t *testing.T) {
-	const window, steps, sessions, perSession = 16384, 12, 2, 2
+	const window, steps, sessions, perSession = 16384, 20, 2, 2
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: window * cfg.LiveBudgetPct / 100})
 	svc, sqlStore, first := stableTurnSession(t, cfg)

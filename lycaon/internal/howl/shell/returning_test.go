@@ -168,6 +168,8 @@ func (p productInsert) statement() string {
 			value = "'" + spec.Values[0] + "'"
 		case spec.Shape == recordrelations.ShapeInteger:
 			value = "1"
+		case spec.Shape == recordrelations.ShapeJSON:
+			value = "'{}'"
 		}
 		columns, values = append(columns, col), append(values, value)
 	}
@@ -204,6 +206,10 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 		}
 		r.StandingWatches = func(context.Context, recordrelations.Request) ([]recordrelations.StandingWatchesRow, []recordrelations.Incomplete, error) {
 			return nil, nil, nil
+		}
+		r.WorkerRounds = func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
+			overlay := "text"
+			return []recordrelations.WorkerRoundsRow{{WorkerId: ownWorker, OverlayId: &overlay}}, nil, nil
 		}
 		r.DecisionRequests = func(context.Context, recordrelations.Request) ([]recordrelations.DecisionRequestsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.DecisionRequestsRow{{RequestId: "text"}}, nil, nil
