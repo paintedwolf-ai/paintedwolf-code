@@ -98,7 +98,7 @@ type WorkerRowPreparer struct {
 // Prepare completes each start and checks stop reasons before approval.
 func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
-	var earlier []PreparedStart
+	var earlier earlierStarts
 	starting := map[string]bool{}
 	for i, r := range requests {
 		if r.Operation == insertInstructionRow {
@@ -139,7 +139,7 @@ func (p WorkerRowPreparer) withinSpendLimit() error {
 	return nil
 }
 
-func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []PreparedStart) (PreparedStart, error) {
+func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier earlierStarts) (PreparedStart, error) {
 	args, err := startArgs(r)
 	if err != nil {
 		return PreparedStart{}, err
@@ -147,13 +147,7 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	if err := p.withinSpendLimit(); err != nil {
 		return PreparedStart{}, err
 	}
-	tasks := make([]api.WorkerTask, len(earlier))
-	jobs := make(map[string]string, len(earlier))
-	for i, start := range earlier {
-		tasks[i] = start.Task
-		jobs[start.worker()] = start.Task.ID
-	}
-	if err := p.Rows.guard.Start(ctx, c.SessionID, args, tasks); err != nil {
+	if err := p.Rows.guard.Start(ctx, c.SessionID, args, earlier.tasks()); err != nil {
 		return PreparedStart{}, err
 	}
 	req, err := newStartRequest(args, p.Tool)
@@ -163,7 +157,7 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 	req.row = fmt.Sprintf("%s/%d/%d", c.OperationID, c.Position, r.Position)
 	req.digest = fmt.Sprintf("%x", sha256.Sum256([]byte(req.digest+"\x00"+req.row)))
 	req.workerID, _ = r.ID.(string)
-	req.earlier = jobs
+	req.earlier = earlier
 	if raw, ok := args["results_ahead"]; ok {
 		n, ok := raw.(int64)
 		if !ok || n < 0 {

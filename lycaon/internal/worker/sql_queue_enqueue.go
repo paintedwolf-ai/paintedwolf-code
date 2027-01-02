@@ -117,8 +117,9 @@ func compareTaskReceipt(current *api.WorkerTask, proposed api.WorkerTask) error 
 	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceCall.ID)
 }
 
-// PrepareEnqueue applies queue invariants without writing.
-func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error {
+// PrepareEnqueue applies queue invariants without writing. earlier are the jobs
+// that the same commit adds before this one.
+func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask, earlier ...api.WorkerTask) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
-	if err := q.checkAdmission(ctx, task, nil); err != nil {
+	if err := q.checkAdmission(ctx, task, earlier); err != nil {
 		return err
 	}
 	if task.ID == "" {
