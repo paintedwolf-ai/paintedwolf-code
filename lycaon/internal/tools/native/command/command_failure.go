@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -79,11 +78,11 @@ func commandSourceReader(ctx context.Context, tctx tools.ToolContext, root strin
 // commandFailureSourceRoot excludes scratch and preserves worker isolation.
 func commandFailureSourceRoot(tctx tools.ToolContext, cwd string) string {
 	canonical := fspath.CanonicalPath(cwd)
-	if scratch := strings.TrimSpace(tctx.Host.SessionScratchDir); scratch != "" && confine.PathAtOrUnder(canonical, fspath.CanonicalPath(scratch)) {
+	if scratch := strings.TrimSpace(tctx.Host.SessionScratchDir); scratch != "" && fspath.PathAtOrUnder(canonical, fspath.CanonicalPath(scratch)) {
 		return ""
 	}
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
-		if confine.PathAtOrUnder(canonical, fspath.CanonicalPath(branch)) {
+		if fspath.PathAtOrUnder(canonical, fspath.CanonicalPath(branch)) {
 			return branch
 		}
 		return ""

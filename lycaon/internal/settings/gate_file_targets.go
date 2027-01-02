@@ -125,7 +125,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		link := changedLink(action, i)
 		if link != "" {
 			target.OutsideRoots = !slices.ContainsFunc(roots, func(root string) bool {
-				return confine.PathAtOrUnder(link, fspath.CanonicalPath(root))
+				return fspath.PathAtOrUnder(link, fspath.CanonicalPath(root))
 			})
 		}
 		// The card names the resolved spelling where the written one leaves open

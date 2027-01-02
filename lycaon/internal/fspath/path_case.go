@@ -1,4 +1,4 @@
-package confine
+package fspath
 
 import (
 	"cmp"
@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // pathFoldCache memoizes case behavior by directory.
@@ -59,7 +57,7 @@ func PathEqual(a, b string) bool {
 	if x == y {
 		return true
 	}
-	return FoldsCase(b) && fspath.FoldName(x) == fspath.FoldName(y)
+	return FoldsCase(b) && FoldName(x) == FoldName(y)
 }
 
 // PathAtOrUnder reports whether path is root or sits inside it.
@@ -87,7 +85,7 @@ func RelUnder(path, root string) (string, bool) {
 		return "", false
 	}
 	for i, name := range above {
-		if fspath.FoldName(name) != fspath.FoldName(below[i]) {
+		if FoldName(name) != FoldName(below[i]) {
 			return "", false
 		}
 	}
@@ -107,7 +105,7 @@ func NameContains(contextPath, haystack, needle string) bool {
 	if !FoldsCase(contextPath) {
 		return false
 	}
-	return strings.Contains(fspath.FoldName(haystack), fspath.FoldName(needle))
+	return strings.Contains(FoldName(haystack), FoldName(needle))
 }
 
 // GlobMatchesName applies the context filesystem's case behavior.
@@ -118,7 +116,7 @@ func GlobMatchesName(contextPath, glob, base string) bool {
 	if !FoldsCase(contextPath) {
 		return false
 	}
-	ok, err := filepath.Match(fspath.FoldName(glob), fspath.FoldName(base))
+	ok, err := filepath.Match(FoldName(glob), FoldName(base))
 	return err == nil && ok
 }
 

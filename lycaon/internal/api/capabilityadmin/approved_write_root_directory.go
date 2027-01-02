@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/osrefusal"
 )
@@ -88,10 +89,10 @@ func realizeApprovedCreations(
 
 func creationCoveredByRoots(entry hitl.ApprovedWriteRootCreation, roots []string) bool {
 	for _, root := range roots {
-		if confine.PathAtOrUnder(entry.Path, root) {
+		if fspath.PathAtOrUnder(entry.Path, root) {
 			return true
 		}
-		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+		if !entry.File && fspath.PathAtOrUnder(root, entry.Path) {
 			return true
 		}
 	}

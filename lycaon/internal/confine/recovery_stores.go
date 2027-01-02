@@ -51,7 +51,7 @@ const maxLeadingLinks = 40
 func leadingNames(root, entry string, writeRoots []string) []string {
 	var out []string
 	for range maxLeadingLinks {
-		for name := entry; underAny(filepath.Dir(name), writeRoots) && !PathAtOrUnder(root, name); name = filepath.Dir(name) {
+		for name := entry; underAny(filepath.Dir(name), writeRoots) && !fspath.PathAtOrUnder(root, name); name = filepath.Dir(name) {
 			if !slices.Contains(out, name) {
 				out = append(out, name)
 			}
@@ -106,7 +106,7 @@ func overlayIn(root string) overlayContent {
 
 // granted reports an approval for the folder itself, with everything in it.
 func (o overlayContent) granted(grants []ProtectedPathGrant) bool {
-	return slices.ContainsFunc(grants, func(g ProtectedPathGrant) bool { return g.Subtree && PathEqual(g.ResolvedPath, o.folder) })
+	return slices.ContainsFunc(grants, func(g ProtectedPathGrant) bool { return g.Subtree && fspath.PathEqual(g.ResolvedPath, o.folder) })
 }
 
 // OverlaySettings lists the settings a change of folder itself would carry
@@ -115,7 +115,7 @@ func (o overlayContent) granted(grants []ProtectedPathGrant) bool {
 func OverlaySettings(folder string, roots ...string) []string {
 	folder = fspath.CanonicalPath(folder)
 	for _, root := range agentPolicyRoots(roots) {
-		if overlay := overlayIn(root); PathEqual(folder, overlay.folder) && overlay.store == "" {
+		if overlay := overlayIn(root); fspath.PathEqual(folder, overlay.folder) && overlay.store == "" {
 			return overlay.settings
 		}
 	}

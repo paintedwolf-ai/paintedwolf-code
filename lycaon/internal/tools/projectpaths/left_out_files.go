@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -125,7 +124,7 @@ func (l *leftOutFiles) at(path string) (hitl.HeldRead, bool) {
 	dir, name := filepath.Split(filepath.Clean(path))
 	path = filepath.Join(l.canonicalDir(dir), name)
 	for _, changed := range l.changes {
-		if confine.PathAtOrUnder(path, changed) {
+		if fspath.PathAtOrUnder(path, changed) {
 			return hitl.HeldRead{}, false
 		}
 	}
@@ -137,7 +136,7 @@ func (l *leftOutFiles) at(path string) (hitl.HeldRead, bool) {
 			file.Path = fspath.CanonicalPath(path)
 		}
 	}
-	if l.branch != "" && confine.PathAtOrUnder(file.Path, l.branch) {
+	if l.branch != "" && fspath.PathAtOrUnder(file.Path, l.branch) {
 		if rel, err := filepath.Rel(l.branch, path); err == nil && filepath.IsLocal(rel) {
 			file.Named = rel
 		}

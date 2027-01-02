@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -55,11 +56,11 @@ func TestTheBoundaryForACopyDiffersOnlyInTheCopy(t *testing.T) {
 				for operation, access := range map[string]FilesystemAccess{"file-read-data": AccessRead, "file-write-create": AccessWrite} {
 					_, was := admitted.heldBy(access, place)
 					_, is := derived.heldBy(access, place)
-					want := was && (!anywhere || !PathAtOrUnder(place, filepath.Join(room, "copy")))
+					want := was && (!anywhere || !fspath.PathAtOrUnder(place, filepath.Join(room, "copy")))
 					if is != want {
 						t.Errorf("rule %q, %s of %s: held %t, admitted %t, want %t", pattern, operation, place, is, was, want)
 					}
-					if got := routeRefusal(admitted, operation, place, false); PathAtOrUnder(place, room) && (got.Recovery != RecoverNone || got.Grant != "") {
+					if got := routeRefusal(admitted, operation, place, false); fspath.PathAtOrUnder(place, room) && (got.Recovery != RecoverNone || got.Grant != "") {
 						t.Errorf("rule %q, %s of %s asks the person: %+v", pattern, operation, place, got)
 					}
 				}

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // PolicyFileInventory describes a structured policy-file inventory for a
@@ -92,7 +94,7 @@ func closeViewStorage(rules *FilesystemRules, view ViewBoundary) {
 	denied := resolveEach(slices.Clone(view.DeniedPaths))
 	reopened := resolveEach(slices.Clone(view.ReopenedPaths))
 	storage := slices.DeleteFunc(denied, func(path string) bool {
-		return slices.ContainsFunc(reopened, func(own string) bool { return PathAtOrUnder(own, path) })
+		return slices.ContainsFunc(reopened, func(own string) bool { return fspath.PathAtOrUnder(own, path) })
 	})
 	if len(storage) > 0 {
 		rules.add(fsRule{op: opWrite, matches: subpathMatches(storage, FloorControlPlane)})

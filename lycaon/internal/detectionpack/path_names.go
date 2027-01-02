@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -31,7 +30,7 @@ func eventPaths(paths []string) pathNames {
 		if rest, ok := strings.CutPrefix(path, "~/"); ok && home != "" {
 			location = filepath.Join(home, rest)
 		}
-		folds := confine.FoldsCase(location)
+		folds := fspath.FoldsCase(location)
 		for _, name := range spellings(path, home) {
 			out.names = append(out.names, name)
 			out.folds[name] = out.folds[name] || folds
@@ -60,7 +59,7 @@ func spellings(path, home string) []string {
 
 // below returns what follows folder in a path at or under it.
 func below(path, folder string) (string, bool) {
-	if folder == "" || !filepath.IsAbs(path) || !confine.PathAtOrUnder(path, folder) {
+	if folder == "" || !filepath.IsAbs(path) || !fspath.PathAtOrUnder(path, folder) {
 		return "", false
 	}
 	depth := strings.Count(filepath.ToSlash(filepath.Clean(folder)), "/") + 1

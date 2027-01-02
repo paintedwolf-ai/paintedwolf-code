@@ -15,7 +15,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -720,10 +719,10 @@ func (p FilePlacer) OfChange(ctx context.Context, change FileChange, end string)
 }
 
 func (p FilePlacer) at(abs string) []projectroot.Place {
-	folds := confine.FoldsCase(abs)
+	folds := fspath.FoldsCase(abs)
 	var places []projectroot.Place
 	for _, folder := range p.folders {
-		rel, ok := confine.RelUnder(abs, folder.dir)
+		rel, ok := fspath.RelUnder(abs, folder.dir)
 		if !ok {
 			continue
 		}

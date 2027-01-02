@@ -6,8 +6,8 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,7 +50,7 @@ func (d *movedDocuments) follow(ctx context.Context, q *db.Queries, in RecordInp
 			return err
 		}
 	} else {
-		move.To.FoldsCase = confine.FoldsCase(root.Path)
+		move.To.FoldsCase = fspath.FoldsCase(root.Path)
 	}
 	documents, err := db.MoveEditorDocuments(ctx, q, move)
 	if err != nil || d == nil || len(documents) == 0 {

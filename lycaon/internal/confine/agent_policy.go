@@ -78,7 +78,7 @@ func policyPlaces(roots []string) []policyPlace {
 	for _, root := range resolved {
 		places = append(places, policyPlace{folder: root})
 		entry := settingsoverlay.Dir(root)
-		if folder := fspath.CanonicalPath(entry); folder != "" && !PathEqual(folder, entry) {
+		if folder := fspath.CanonicalPath(entry); folder != "" && !fspath.PathEqual(folder, entry) {
 			places = append(places, policyPlace{folder: folder, name: settingsoverlay.DirName()})
 		}
 	}
@@ -124,7 +124,7 @@ func AgentPolicyClassifier(roots ...string) func(path string) (protectedpath.Age
 			p = fspath.CanonicalPath(cleaned)
 		}
 		for _, place := range places {
-			if !PathAtOrUnder(p, place.folder) || len(p) <= len(place.folder) {
+			if !fspath.PathAtOrUnder(p, place.folder) || len(p) <= len(place.folder) {
 				continue
 			}
 			// The prefix matched, possibly with folded case; the tail is the relative path.
@@ -203,7 +203,7 @@ func agentPolicyLookups(roots, writeRoots []string) policyLookups {
 				case step.last && step.link:
 					add(&out.links, step.name)
 				case step.last:
-				case missing && PathAtOrUnder(root, step.name):
+				case missing && fspath.PathAtOrUnder(root, step.name):
 					// A project that is not there yet has still to be made.
 				default:
 					add(&out.folders, step.name)

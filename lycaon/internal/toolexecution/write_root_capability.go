@@ -95,7 +95,7 @@ func appendExplicitWriteTarget(tc *tools.ToolContext, target tools.ExplicitWrite
 		return
 	}
 	for _, existing := range tc.Files.ExplicitWriteTargets {
-		if confine.PathEqual(existing.Path, target.Path) {
+		if fspath.PathEqual(existing.Path, target.Path) {
 			return
 		}
 	}
@@ -185,12 +185,12 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 		return true
 	}
 	for _, file := range req.GrantedWriteFiles {
-		if confine.PathEqual(path, file) {
+		if fspath.PathEqual(path, file) {
 			return true
 		}
 	}
 	for _, grant := range req.ProtectedWriteGrants {
-		if !grant.Subtree && confine.PathEqual(path, grant.ResolvedPath) {
+		if !grant.Subtree && fspath.PathEqual(path, grant.ResolvedPath) {
 			return true
 		}
 	}

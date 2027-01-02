@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -219,7 +220,7 @@ func (f *foundFiles) special(path, named string) bool {
 		return true
 	}
 	for _, root := range place.below {
-		if confine.PathAtOrUnder(path, root) {
+		if fspath.PathAtOrUnder(path, root) {
 			return true
 		}
 	}
@@ -233,13 +234,13 @@ func (f *foundFiles) place(dir string, inside bool) entriesOfPlace {
 	out.refused = confine.ControlPlanePathDenied(dir, false, f.action.Scope.SessionScratchRoot, f.action.Scope.SessionOutputRoot)
 	roots := confine.SecretReadDenyRoots()
 	for _, root := range confine.KeyMaterialReadDenyPaths() {
-		if opened == "" || !confine.PathAtOrUnder(opened, root) {
-			out.refused = out.refused || confine.PathAtOrUnder(dir, root)
+		if opened == "" || !fspath.PathAtOrUnder(opened, root) {
+			out.refused = out.refused || fspath.PathAtOrUnder(dir, root)
 			roots = append(roots, root)
 		}
 	}
 	for _, root := range roots {
-		if confine.PathAtOrUnder(root, dir) {
+		if fspath.PathAtOrUnder(root, dir) {
 			out.below = append(out.below, root)
 		}
 	}
@@ -250,7 +251,7 @@ func (f *foundFiles) place(dir string, inside bool) entriesOfPlace {
 func openedFolder(opened []pathgrant.Path, dir string) string {
 	closest := ""
 	for _, place := range opened {
-		if place.Tree && place.Access.Permits(pathgrant.AccessRead) && len(place.Path) > len(closest) && confine.PathAtOrUnder(dir, place.Path) {
+		if place.Tree && place.Access.Permits(pathgrant.AccessRead) && len(place.Path) > len(closest) && fspath.PathAtOrUnder(dir, place.Path) {
 			closest = place.Path
 		}
 	}
@@ -261,7 +262,7 @@ func openedFolder(opened []pathgrant.Path, dir string) string {
 // it. It never decides for a file about which a location says something that
 // the folder's own card did not.
 func (g *RuleApprovalGate) folderOpens(folder, path string) bool {
-	if confine.PathEqual(folder, path) {
+	if fspath.PathEqual(folder, path) {
 		return true
 	}
 	if confine.ClassifyBlockedWrite(path).Kind == confine.WriteSubjectKeyMaterial &&

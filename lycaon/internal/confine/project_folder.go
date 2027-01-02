@@ -59,7 +59,7 @@ func projectFoldersOf(rules FilesystemRules) projectFolders {
 // tell an empty folder from a prepared one; the host's is empty.
 func (p projectFolders) answer(target string, createsDirectory bool) *ProjectFolderRefusal {
 	for name := range p.parents {
-		if !PathEqual(name, target) {
+		if !fspath.PathEqual(name, target) {
 			continue
 		}
 		out := &ProjectFolderRefusal{}
@@ -128,7 +128,7 @@ func worktreeEmpty(root string, made []string) bool {
 	}
 	allowed := make(map[string]bool, len(made))
 	for _, folder := range made {
-		if PathEqual(filepath.Dir(folder), root) {
+		if fspath.PathEqual(filepath.Dir(folder), root) {
 			allowed[filepath.Base(folder)] = true
 		}
 	}

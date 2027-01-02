@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 
@@ -166,9 +167,9 @@ func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, comma
 func closedToPrograms(path string, closed, own []string) bool {
 	return !slices.ContainsFunc(own, func(root string) bool {
 		root = pathgrant.Canonical(root)
-		return root != "" && confine.PathAtOrUnder(path, root)
+		return root != "" && fspath.PathAtOrUnder(path, root)
 	}) && slices.ContainsFunc(closed, func(place string) bool {
-		return confine.PathAtOrUnder(path, place) || confine.PathAtOrUnder(place, path)
+		return fspath.PathAtOrUnder(path, place) || fspath.PathAtOrUnder(place, path)
 	})
 }
 
@@ -181,7 +182,7 @@ func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPat
 	}
 	ownBranch := slices.ContainsFunc(own, func(root string) bool {
 		root = pathgrant.Canonical(root)
-		return root != "" && confine.PathAtOrUnder(path, root)
+		return root != "" && fspath.PathAtOrUnder(path, root)
 	})
 	managed := confine.WorkerReadDenyRoots(true)
 	for _, denied := range deniedPaths {
@@ -189,7 +190,7 @@ func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPat
 		if canonDenied == "" || ownBranch && slices.Contains(managed, denied) {
 			continue
 		}
-		if confine.PathAtOrUnder(path, canonDenied) || confine.PathAtOrUnder(canonDenied, path) {
+		if fspath.PathAtOrUnder(path, canonDenied) || fspath.PathAtOrUnder(canonDenied, path) {
 			return true
 		}
 	}

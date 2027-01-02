@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -37,7 +38,7 @@ func TestAnAnswerAboutAListedPathReachesAStartedProgram(t *testing.T) {
 				t.Fatal("no boundary for the program")
 			}
 			if len(launch.Dropped.ProtectedReads) != 0 || !slices.ContainsFunc(launch.ProtectedReadGrants, func(grant confine.ProtectedPathGrant) bool {
-				return confine.PathEqual(grant.ApprovedPath, subject.Path)
+				return fspath.PathEqual(grant.ApprovedPath, subject.Path)
 			}) {
 				t.Fatalf("the answer for %s does not reach the program: kept %+v, dropped %+v", listed, launch.ProtectedReadGrants, launch.Dropped.ProtectedReads)
 			}

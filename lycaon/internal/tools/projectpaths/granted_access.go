@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -78,10 +79,10 @@ func relativeUnderAnchor(anchor, abs string) (string, bool) {
 		}
 		return filepath.ToSlash(scopeRel), true
 	}
-	if !confine.PathAtOrUnder(abs, anchor) {
+	if !fspath.PathAtOrUnder(abs, anchor) {
 		return "", false
 	}
-	if confine.PathEqual(abs, anchor) {
+	if fspath.PathEqual(abs, anchor) {
 		return "", true
 	}
 	cleanAnchor := filepath.Clean(anchor)

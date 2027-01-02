@@ -88,3 +88,11 @@ func confstrDirectory(name C.int) string {
 
 var platformUserTemp = sync.OnceValue(func() string { return confstrDirectory(C._CS_DARWIN_USER_TEMP_DIR) })
 var platformUserCache = sync.OnceValue(func() string { return confstrDirectory(C._CS_DARWIN_USER_CACHE_DIR) })
+
+// platformRealization: Seatbelt matches a path before resolving its links,
+// and /var and /tmp link into /private; Apple's developer tool shims keep an
+// xcrun lookup cache.
+var platformRealization = realization{
+	pathAliases: []pathAlias{{Link: "/var", Target: "/private/var"}, {Link: "/tmp", Target: "/private/tmp"}},
+	xcrunCache:  true,
+}

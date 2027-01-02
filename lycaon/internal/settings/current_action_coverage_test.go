@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -20,7 +20,7 @@ func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
 	dir := pathgrant.Canonical(t.TempDir())
 	path := filepath.Join(dir, "Approved.txt")
 	caseVariant := filepath.Join(dir, strings.ToLower("Approved.txt"))
-	folds := confine.FoldsCase(dir)
+	folds := fspath.FoldsCase(dir)
 	for _, tc := range []struct {
 		name    string
 		access  []pathgrant.Path

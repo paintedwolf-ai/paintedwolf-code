@@ -236,7 +236,7 @@ func PathWithinRoots(path string, roots []string) bool {
 		if r == "" {
 			continue
 		}
-		if PathAtOrUnder(p, r) {
+		if fspath.PathAtOrUnder(p, r) {
 			return true
 		}
 	}

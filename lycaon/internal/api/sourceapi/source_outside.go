@@ -144,7 +144,7 @@ func (s *Workspace) isProgramTempPath(ctx context.Context, abs string) bool {
 		return false
 	}
 	folder, _, ok := s.ScratchFolders.OwnerForPath(ctx, abs)
-	return ok && confine.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
+	return ok && fspath.PathAtOrUnder(abs, enginepaths.ProgramTempUnder(folder))
 }
 
 const scratchLabel = "@scratch"
@@ -157,7 +157,7 @@ func (s *Workspace) labelScratch(ctx context.Context, chatID string, dto *wire.S
 		return "", false
 	}
 	folder, owner, ok := s.ScratchFolders.OwnerForPath(ctx, dto.Path)
-	if !ok || !confine.PathEqual(folder, dto.Path) {
+	if !ok || !fspath.PathEqual(folder, dto.Path) {
 		return "", false
 	}
 	label := scratchLabel
@@ -218,7 +218,7 @@ func (s *Workspace) isOutsideProgramTempPath(ctx context.Context, abs string) bo
 		return true
 	}
 	scratch, _, ok := confine.SessionScratchOwner(abs)
-	return ok && confine.PathAtOrUnder(fspath.CanonicalPath(abs), enginepaths.ProgramTempUnder(scratch))
+	return ok && fspath.PathAtOrUnder(fspath.CanonicalPath(abs), enginepaths.ProgramTempUnder(scratch))
 }
 
 // admitOutsideNavigationLocation enforces the shared visible-location admission

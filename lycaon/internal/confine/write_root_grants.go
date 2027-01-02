@@ -68,7 +68,7 @@ func (c ControlPlane) Meets(p string) bool {
 		return true
 	}
 	for _, top := range c.Tops {
-		if PathAtOrUnder(top, p) {
+		if fspath.PathAtOrUnder(top, p) {
 			return true
 		}
 	}
@@ -138,7 +138,7 @@ func withinCanonicalSessionDirectory(canonicalPath, directory string) bool {
 		return false
 	}
 	root := filepath.Clean(directory)
-	return filepath.IsAbs(root) && PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
+	return filepath.IsAbs(root) && fspath.PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
 }
 
 // ControlPlaneReadDenied refuses active host reads outside managed workspaces.
@@ -168,7 +168,7 @@ func ControlPlaneWriteDenied(root string) bool {
 		return true
 	}
 	exe, err := os.Executable()
-	return err == nil && PathEqual(p, fspath.CanonicalPath(exe))
+	return err == nil && fspath.PathEqual(p, fspath.CanonicalPath(exe))
 }
 
 // AttachedWriteRootRefused validates standing write roots.

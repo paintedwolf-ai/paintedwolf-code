@@ -706,7 +706,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 	missingFolderAlias := filepath.Join(aliasBase, "NewDir")
 	missingFileCanon := filepath.Join(realBase, "NewDir", "out.txt")
 
-	folds := confine.FoldsCase(realBase)
+	folds := fspath.FoldsCase(realBase)
 	projectDir := t.TempDir()
 
 	type row struct {
@@ -917,7 +917,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 	if tree {
 		boundaryVerdict = confine.PathWithinRoots(pathgrant.Canonical(target), []string{pathgrant.Canonical(grantPath)})
 	} else {
-		boundaryVerdict = confine.PathEqual(pathgrant.Canonical(target), pathgrant.Canonical(grantPath))
+		boundaryVerdict = fspath.PathEqual(pathgrant.Canonical(target), pathgrant.Canonical(grantPath))
 	}
 
 	brokerVerdict := want

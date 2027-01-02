@@ -133,11 +133,11 @@ func (p OutsideRecordingPolicy) OmissionsFor(root string) []string {
 	if canonicalRoot == "" {
 		return nil
 	}
-	inScratch := p.sessionScratch != "" && confine.PathAtOrUnder(canonicalRoot, p.sessionScratch)
+	inScratch := p.sessionScratch != "" && fspath.PathAtOrUnder(canonicalRoot, p.sessionScratch)
 	var raw []string
 	addIfStrictChild := func(candidates []string) {
 		for _, folder := range candidates {
-			if folder != "" && !confine.PathEqual(folder, canonicalRoot) && confine.PathAtOrUnder(folder, canonicalRoot) {
+			if folder != "" && !fspath.PathEqual(folder, canonicalRoot) && fspath.PathAtOrUnder(folder, canonicalRoot) {
 				raw = append(raw, folder)
 			}
 		}
@@ -152,7 +152,7 @@ func (p OutsideRecordingPolicy) OmissionsFor(root string) []string {
 }
 
 func (p OutsideRecordingPolicy) isControlPlaneRestricted(canonical string) bool {
-	if p.sessionScratch != "" && confine.PathAtOrUnder(canonical, p.sessionScratch) {
+	if p.sessionScratch != "" && fspath.PathAtOrUnder(canonical, p.sessionScratch) {
 		return false
 	}
 	return p.controlPlane.Contains(canonical)
@@ -163,12 +163,12 @@ func (p OutsideRecordingPolicy) isHardProtected(canonical string) bool {
 }
 
 func (p OutsideRecordingPolicy) isSharedTemp(canonical string) bool {
-	return slices.ContainsFunc(p.sharedTemps, func(temp string) bool { return confine.PathEqual(canonical, temp) })
+	return slices.ContainsFunc(p.sharedTemps, func(temp string) bool { return fspath.PathEqual(canonical, temp) })
 }
 
 func pathUnderAny(canonical string, roots []string) bool {
 	return slices.ContainsFunc(roots, func(root string) bool {
-		return root != "" && confine.PathAtOrUnder(canonical, root)
+		return root != "" && fspath.PathAtOrUnder(canonical, root)
 	})
 }
 

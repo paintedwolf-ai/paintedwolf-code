@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -62,7 +61,7 @@ func withExplicitRedirectTarget(tc tools.ToolContext, abs string) tools.ToolCont
 		canonical = filepath.Clean(abs)
 	}
 	for _, existing := range tc.Files.ExplicitWriteTargets {
-		if confine.PathEqual(existing.Path, canonical) {
+		if fspath.PathEqual(existing.Path, canonical) {
 			return tc
 		}
 	}

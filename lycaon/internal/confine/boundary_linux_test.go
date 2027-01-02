@@ -470,7 +470,7 @@ func sortedPlan(fs linuxsandbox.Filesystem) linuxsandbox.Filesystem {
 
 func containsPath(list []string, want string) bool {
 	for _, p := range list {
-		if PathEqual(p, want) {
+		if fspath.PathEqual(p, want) {
 			return true
 		}
 	}

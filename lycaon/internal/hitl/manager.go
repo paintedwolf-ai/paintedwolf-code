@@ -402,7 +402,7 @@ func (s ShownFile) stillThere() bool {
 // holds reports whether file lies in the folder that was shown. Path is a real
 // place, so what a link in the folder leads to is not in it.
 func (s ShownFile) holds(file ShownFile) bool {
-	return confine.PathAtOrUnder(file.Path, s.Path) && s.stillThere()
+	return fspath.PathAtOrUnder(file.Path, s.Path) && s.stillThere()
 }
 
 // ShownAction is what an approval showed beyond its reasons. It is taken before
@@ -517,7 +517,7 @@ func WithOwnRevisions(files []ShownFile, written map[string]string) []ShownFile 
 // exists is another question, because the card did not show that file.
 func (s ShownFile) isFolderOver(file ShownFile) bool {
 	return s.Result == "" && (s.Revision == fspath.FolderRevision && s.stillThere() || s.Revision == fspath.AbsentRevision) &&
-		s.Path != file.Path && confine.PathAtOrUnder(file.Path, s.Path) &&
+		s.Path != file.Path && fspath.PathAtOrUnder(file.Path, s.Path) &&
 		(file.Change == FileRead || file.Revision == fspath.AbsentRevision)
 }
 

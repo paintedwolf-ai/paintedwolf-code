@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Grants returns filesystem-path recovery grants (D22): the refused paths
@@ -28,10 +30,10 @@ func (s SandboxRefusals) Grants(access FilesystemAccess) []string {
 	for i, candidate := range candidates {
 		covered := false
 		for j, other := range candidates {
-			if i == j || other.Layer != candidate.Layer || PathEqual(other.Grant, candidate.Grant) {
+			if i == j || other.Layer != candidate.Layer || fspath.PathEqual(other.Grant, candidate.Grant) {
 				continue
 			}
-			if (other.Folder || isDir(other.Grant)) && PathAtOrUnder(candidate.Grant, other.Grant) {
+			if (other.Folder || isDir(other.Grant)) && fspath.PathAtOrUnder(candidate.Grant, other.Grant) {
 				covered = true
 				break
 			}
@@ -65,7 +67,7 @@ func metadataOnly(operations []string) bool {
 func hasGrantableDescendant(paths []BoundaryPath, index int) bool {
 	ancestor := paths[index].Path
 	for i, other := range paths {
-		if i != index && other.Grant != "" && PathStrictlyUnder(other.Path, ancestor) {
+		if i != index && other.Grant != "" && fspath.PathStrictlyUnder(other.Path, ancestor) {
 			return true
 		}
 	}

@@ -25,7 +25,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/personwait"
@@ -72,7 +72,7 @@ var protectedPaths = []string{
 // only on a person's answer, however its volume compares names.
 func ProtectedPath(root, path string) bool {
 	return slices.ContainsFunc(protectedPaths, func(protected string) bool {
-		return confine.PathAtOrUnder(path, filepath.Join(root, filepath.FromSlash(protected)))
+		return fspath.PathAtOrUnder(path, filepath.Join(root, filepath.FromSlash(protected)))
 	})
 }
 

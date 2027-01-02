@@ -61,7 +61,7 @@ func CacheConventionDir() string {
 		}
 		resolved := fspath.CanonicalPath(root)
 		if !slices.ContainsFunc(HostTemporaryLocations(), func(location string) bool {
-			return PathAtOrUnder(resolved, location) || PathAtOrUnder(location, resolved)
+			return fspath.PathAtOrUnder(resolved, location) || fspath.PathAtOrUnder(location, resolved)
 		}) {
 			return root
 		}
@@ -99,14 +99,14 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 			continue
 		}
 		overlaps := slices.ContainsFunc(roots, func(root string) bool {
-			return !underAny(root, explicit) && (PathAtOrUnder(root, location) || PathAtOrUnder(location, root))
+			return !underAny(root, explicit) && (fspath.PathAtOrUnder(root, location) || fspath.PathAtOrUnder(location, root))
 		})
 		if !overlaps {
 			continue
 		}
 		var except []string
 		for _, root := range explicit {
-			if PathStrictlyUnder(root, location) {
+			if fspath.PathStrictlyUnder(root, location) {
 				except = append(except, root)
 			}
 		}

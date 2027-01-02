@@ -456,7 +456,7 @@ func TestStandardCacheDataRootsExcludeConfigHome(t *testing.T) {
 		}
 	}
 	for root := range roots {
-		if PathAtOrUnder(root, configDir) && !slices.Contains(residual, root) {
+		if fspath.PathAtOrUnder(root, configDir) && !slices.Contains(residual, root) {
 			t.Errorf("default roots include %s under the config directory %s", root, configDir)
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/protectedpath"
@@ -340,7 +339,7 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 		if !entry.loc.Mode.covers(mode) {
 			continue
 		}
-		if !confine.PathStrictlyUnder(entry.prefix, clean) {
+		if !fspath.PathStrictlyUnder(entry.prefix, clean) {
 			continue
 		}
 		if entry.loc.ExistingFallback && pathAbsent(entry.prefix) {
@@ -407,7 +406,7 @@ func (c *Catalog) MatchName(path string, mode Mode) (Match, bool) {
 // matchPlace reports the most specific path entry covering a canonical path.
 func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
 	for _, entry := range c.prefixes {
-		if !entry.loc.Mode.covers(mode) || !confine.PathAtOrUnder(clean, entry.prefix) {
+		if !entry.loc.Mode.covers(mode) || !fspath.PathAtOrUnder(clean, entry.prefix) {
 			continue
 		}
 		if !entry.loc.ExistingFallback {
@@ -424,7 +423,7 @@ func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
 // matches reports whether the file at path carries the name. The example of a
 // credential file holds no values.
 func (e nameEntry) matches(path, base string) bool {
-	return confine.GlobMatchesName(path, e.glob, base) && !protectedpath.IsCredentialTemplate(path)
+	return fspath.GlobMatchesName(path, e.glob, base) && !protectedpath.IsCredentialTemplate(path)
 }
 
 func (e prefixEntry) match() Match {
@@ -537,12 +536,12 @@ func (c *Catalog) EntriesOf(dir, opened string, protectedOnly bool) Entries {
 			continue
 		}
 		switch {
-		case opened != "" && confine.PathAtOrUnder(opened, entry.prefix):
+		case opened != "" && fspath.PathAtOrUnder(opened, entry.prefix):
 			// Inside a protected place, a file's name adds nothing.
 			namesKnown = namesKnown || entry.loc.Protected
-		case confine.PathAtOrUnder(dir, entry.prefix):
+		case fspath.PathAtOrUnder(dir, entry.prefix):
 			out.all = true
-		case confine.PathAtOrUnder(entry.prefix, dir):
+		case fspath.PathAtOrUnder(entry.prefix, dir):
 			out.below = append(out.below, entry.prefix)
 		}
 	}
@@ -559,7 +558,7 @@ func (c *Catalog) EntriesOf(dir, opened string, protectedOnly bool) Entries {
 
 // Match reports whether a location says something about the entry at path.
 func (e Entries) Match(path string) bool {
-	if e.all || slices.ContainsFunc(e.below, func(prefix string) bool { return confine.PathAtOrUnder(path, prefix) }) {
+	if e.all || slices.ContainsFunc(e.below, func(prefix string) bool { return fspath.PathAtOrUnder(path, prefix) }) {
 		return true
 	}
 	base := filepath.Base(path)

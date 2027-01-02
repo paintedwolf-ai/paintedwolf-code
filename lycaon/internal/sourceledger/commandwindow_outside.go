@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -125,7 +124,7 @@ func (o *outsideObservation) join(specs []OutsideRootSpec) []*outsideFolder {
 			continue
 		}
 		for _, folder := range o.folders {
-			if confine.PathAtOrUnder(folder.spec.Path, spec.Path) {
+			if fspath.PathAtOrUnder(folder.spec.Path, spec.Path) {
 				spec.Omit = append(spec.Omit, folder.spec.Path)
 			}
 		}
@@ -147,12 +146,12 @@ func (o *outsideObservation) join(specs []OutsideRootSpec) []*outsideFolder {
 func (o *outsideObservation) covers(path string) bool {
 	for _, folder := range o.folders {
 		if folder.spec.Gap != "" || folder.spec.ExactFile {
-			if confine.PathEqual(path, folder.spec.Path) {
+			if fspath.PathEqual(path, folder.spec.Path) {
 				return true
 			}
 			continue
 		}
-		if !confine.PathAtOrUnder(path, folder.spec.Path) {
+		if !fspath.PathAtOrUnder(path, folder.spec.Path) {
 			continue
 		}
 		if !isOmittedPath(path, folder.spec.Omit) {
@@ -164,7 +163,7 @@ func (o *outsideObservation) covers(path string) bool {
 
 func isOmittedPath(path string, omits []string) bool {
 	for _, omit := range omits {
-		if omit != "" && confine.PathAtOrUnder(path, omit) {
+		if omit != "" && fspath.PathAtOrUnder(path, omit) {
 			return true
 		}
 	}

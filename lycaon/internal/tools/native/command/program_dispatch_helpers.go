@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -347,7 +346,7 @@ func isAdmittedSkillPath(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	canonicalTarget := fspath.CanonicalPath(bound.Resolved.Abs)
 	for _, root := range skillRoots {
 		canonicalRoot := fspath.CanonicalPath(root)
-		if canonicalRoot != "" && confine.PathAtOrUnder(canonicalTarget, canonicalRoot) {
+		if canonicalRoot != "" && fspath.PathAtOrUnder(canonicalTarget, canonicalRoot) {
 			return true
 		}
 	}

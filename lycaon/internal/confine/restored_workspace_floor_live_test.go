@@ -69,15 +69,15 @@ func generatedFloorPaths(t *testing.T, c confine.Confinement, workspace string) 
 	var paths []string
 	for _, spec := range specs {
 		switch {
-		case spec.Regex != "" && spec.Subpath != "" && confine.PathAtOrUnder(spec.Subpath, workspace):
+		case spec.Regex != "" && spec.Subpath != "" && fspath.PathAtOrUnder(spec.Subpath, workspace):
 			for _, location := range protectedpath.AgentPolicyLocations() {
 				if location.Name != "" && location.NameRegex() == spec.Regex {
 					paths = append(paths, filepath.Join(spec.Subpath, location.Name), filepath.Join(spec.Subpath, "deep", "er", location.Name))
 				}
 			}
-		case spec.Literal != "" && confine.PathAtOrUnder(spec.Literal, workspace):
+		case spec.Literal != "" && fspath.PathAtOrUnder(spec.Literal, workspace):
 			paths = append(paths, spec.Literal)
-		case spec.Regex == "" && spec.Subpath != "" && spec.Subpath != workspace && confine.PathAtOrUnder(spec.Subpath, workspace):
+		case spec.Regex == "" && spec.Subpath != "" && spec.Subpath != workspace && fspath.PathAtOrUnder(spec.Subpath, workspace):
 			paths = append(paths, filepath.Join(spec.Subpath, "floor-probe.md"))
 		}
 	}

@@ -120,10 +120,10 @@ func (tc ToolContext) outsideLocation(path string) (projectroot.RootRef, string,
 	// Session scratch lies inside the host's state, which is otherwise unrecorded.
 	scratch := tc.InSessionScratch(abs)
 	for _, root := range tc.unrecordedRoots() {
-		if root == "" || scratch && confine.PathAtOrUnder(fspath.CanonicalPath(tc.Host.SessionScratchDir), fspath.CanonicalPath(root)) {
+		if root == "" || scratch && fspath.PathAtOrUnder(fspath.CanonicalPath(tc.Host.SessionScratchDir), fspath.CanonicalPath(root)) {
 			continue
 		}
-		if confine.PathAtOrUnder(abs, fspath.CanonicalPath(root)) {
+		if fspath.PathAtOrUnder(abs, fspath.CanonicalPath(root)) {
 			return projectroot.RootRef{}, "", false
 		}
 	}

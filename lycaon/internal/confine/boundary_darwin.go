@@ -100,7 +100,7 @@ func (l *ActionLease) bindOwnSockets(c *Confinement) {
 			continue
 		}
 		dir := filepath.Dir(canonical)
-		if !slices.ContainsFunc(allowedDirs, func(root string) bool { return PathAtOrUnder(dir, root) }) {
+		if !slices.ContainsFunc(allowedDirs, func(root string) bool { return fspath.PathAtOrUnder(dir, root) }) {
 			continue
 		}
 		seen[canonical] = struct{}{}

@@ -79,7 +79,7 @@ type OSCredentialStores struct {
 
 func (s OSCredentialStores) denies(p string) bool {
 	for _, storePath := range resolveEach(expandHomePaths(s.Paths)) {
-		if PathEqual(p, storePath) {
+		if fspath.PathEqual(p, storePath) {
 			return true
 		}
 	}
@@ -156,7 +156,7 @@ func (s OSCredentialStores) declaresDarwinKeychains() (lexicalDir, canonicalDir 
 	lexicalDir = filepath.Clean(filepath.Join(home, "Library", "Keychains"))
 	declared := false
 	for _, storePath := range expandHomePaths(s.Paths) {
-		if PathEqual(lexicalDir, storePath) {
+		if fspath.PathEqual(lexicalDir, storePath) {
 			declared = true
 			break
 		}
@@ -173,11 +173,11 @@ func (s OSCredentialStores) declaresDarwinKeychains() (lexicalDir, canonicalDir 
 	if canonicalDir == "" {
 		canonicalDir = expectedCanonical
 	}
-	if !PathEqual(canonicalDir, expectedCanonical) {
+	if !fspath.PathEqual(canonicalDir, expectedCanonical) {
 		return "", "", false
 	}
 	for _, root := range controlPlaneReadDenyRootsResolved() {
-		if PathAtOrUnder(lexicalDir, root) || PathAtOrUnder(canonicalDir, root) {
+		if fspath.PathAtOrUnder(lexicalDir, root) || fspath.PathAtOrUnder(canonicalDir, root) {
 			return "", "", false
 		}
 	}
@@ -203,7 +203,7 @@ func darwinLoginKeychainLiterals(stores OSCredentialStores) []string {
 	}
 	for _, name := range darwinLoginKeychainFiles {
 		add(filepath.Join(canonicalDir, name))
-		if resolved := fspath.CanonicalPath(filepath.Join(canonicalDir, name)); resolved != "" && PathAtOrUnder(resolved, canonicalDir) {
+		if resolved := fspath.CanonicalPath(filepath.Join(canonicalDir, name)); resolved != "" && fspath.PathAtOrUnder(resolved, canonicalDir) {
 			add(resolved)
 		}
 		if lexicalDir != canonicalDir {
@@ -242,7 +242,7 @@ func credentialStoreReadRoots(stores OSCredentialStores) []string {
 			return
 		}
 		for _, root := range controlRoots {
-			if PathAtOrUnder(p, root) {
+			if fspath.PathAtOrUnder(p, root) {
 				return
 			}
 		}
@@ -260,7 +260,7 @@ func credentialStoreReadRoots(stores OSCredentialStores) []string {
 			resolved = expectedCanonical
 		}
 		// Reject symlinks that redirect the store outside its expected location.
-		if !PathAtOrUnder(resolved, expectedCanonical) {
+		if !fspath.PathAtOrUnder(resolved, expectedCanonical) {
 			continue
 		}
 		add(resolved)

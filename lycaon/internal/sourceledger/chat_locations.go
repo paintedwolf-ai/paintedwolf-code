@@ -65,7 +65,7 @@ func locationAnchor(rel string) (string, ChatLocationKind) {
 	}
 	grant := enclosingWorkTreeOrDir(abs)
 	anchor, ok := projectroot.OutsideRel(grant)
-	if !ok || anchor == rel || slices.ContainsFunc(confine.HostTemporaryLocations(), func(temp string) bool { return confine.PathEqual(grant, temp) }) {
+	if !ok || anchor == rel || slices.ContainsFunc(confine.HostTemporaryLocations(), func(temp string) bool { return fspath.PathEqual(grant, temp) }) {
 		return rel, ChatLocationFile
 	}
 	if _, err := os.Lstat(filepath.Join(grant, ".git")); err == nil {

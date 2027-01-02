@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
@@ -381,7 +382,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		return r
 	}
 	r.Layer, r.PathRule, r.ProjectRule = verdict.Layer, verdict.PathRule, verdict.ProjectRule
-	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
+	if rules.staging != "" && fspath.PathAtOrUnder(r.Target, rules.staging) {
 		return r
 	}
 	recovery := verdict.Layer.Recovery()

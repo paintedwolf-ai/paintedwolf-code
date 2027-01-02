@@ -615,7 +615,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 				ErrPathRungsInvalid, option.ID, delta.Grant.Predicate.Path.Access, subjIdx-1, chosen.subject.Access)
 		}
 		for _, entry := range delta.CreateDirectories {
-			if !slices.Contains(chosen.subject.Create, entry.Path) || !confine.PathAtOrUnder(chosen.subject.Path, entry.Path) {
+			if !slices.Contains(chosen.subject.Create, entry.Path) || !fspath.PathAtOrUnder(chosen.subject.Path, entry.Path) {
 				return ApprovalOption{}, fmt.Errorf("%w: creation entry %q is outside subject %d missing parents",
 					ErrPathRungsInvalid, entry.Path, subjIdx-1)
 			}

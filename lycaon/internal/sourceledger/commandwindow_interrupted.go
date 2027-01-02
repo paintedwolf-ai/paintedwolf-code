@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,7 +51,7 @@ func (s *Commands) RecordInterruptedFolders(ctx context.Context) error {
 // command that is about to start there.
 func (s *Commands) recordInterruptedNear(ctx context.Context, path string) {
 	err := s.recordInterrupted(ctx, func(start string) bool {
-		return confine.PathAtOrUnder(path, start) || confine.PathAtOrUnder(start, path)
+		return fspath.PathAtOrUnder(path, start) || fspath.PathAtOrUnder(start, path)
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "record interrupted folders", "path", path, "err", err)

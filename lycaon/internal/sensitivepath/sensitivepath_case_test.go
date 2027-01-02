@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -14,7 +14,7 @@ import (
 func TestMatchFoldsCaseWhereTheFilesystemDoes(t *testing.T) {
 	h, err := os.UserHomeDir()
 	testutil.FailErr(t, "home dir", err)
-	if !confine.FoldsCase(h) {
+	if !fspath.FoldsCase(h) {
 		t.Skip("case-sensitive filesystem: ~/.SSH is a different directory here")
 	}
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
@@ -37,7 +37,7 @@ func TestMatchFoldsCaseWhereTheFilesystemDoes(t *testing.T) {
 func TestNameGlobFoldsCaseWhereTheFilesystemDoes(t *testing.T) {
 	h, err := os.UserHomeDir()
 	testutil.FailErr(t, "home dir", err)
-	if !confine.FoldsCase(h) {
+	if !fspath.FoldsCase(h) {
 		t.Skip("case-sensitive filesystem: ID_RSA is a different file here")
 	}
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())

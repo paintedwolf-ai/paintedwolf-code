@@ -81,7 +81,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 		for _, root := range tc.Files.GrantedWriteRoots {
 			decision := policy.Decide(root)
 			if decision.Reason == sourcescope.OutsideRecordingExcludedSharedTemp {
-				if !slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) &&
+				if !slices.ContainsFunc(standing, func(s string) bool { return fspath.PathEqual(decision.Canonical, s) }) &&
 					!slices.Contains(unobserved, decision.Canonical) {
 					unobserved = append(unobserved, decision.Canonical)
 				}
@@ -90,7 +90,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 			if !decision.Allowed {
 				continue
 			}
-			if slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) {
+			if slices.ContainsFunc(standing, func(s string) bool { return fspath.PathEqual(decision.Canonical, s) }) {
 				continue
 			}
 			if !confine.PathWithinRoots(decision.Canonical, profile) {
@@ -138,12 +138,12 @@ func (tc ToolContext) explicitTargetAuthorized(canonical string, exactFile bool,
 		return false
 	}
 	for _, grant := range tc.Files.ApprovedFileAccess {
-		if grant.Access.Permits(pathgrant.AccessWrite) && confine.PathEqual(canonical, fspath.CanonicalPath(grant.Path)) {
+		if grant.Access.Permits(pathgrant.AccessWrite) && fspath.PathEqual(canonical, fspath.CanonicalPath(grant.Path)) {
 			return true
 		}
 	}
 	for _, grant := range tc.Files.PathGrants {
-		if grant.Access.Permits(pathgrant.AccessWrite) && confine.PathEqual(canonical, fspath.CanonicalPath(grant.Path)) {
+		if grant.Access.Permits(pathgrant.AccessWrite) && fspath.PathEqual(canonical, fspath.CanonicalPath(grant.Path)) {
 			return true
 		}
 	}
@@ -153,13 +153,13 @@ func (tc ToolContext) explicitTargetAuthorized(canonical string, exactFile bool,
 // outsideRootCovers reports whether kept already observes path without omitting it.
 func outsideRootCovers(kept OutsideWriteRoot, path string) bool {
 	if kept.ExactFile {
-		return confine.PathEqual(path, kept.Path)
+		return fspath.PathEqual(path, kept.Path)
 	}
-	if !confine.PathAtOrUnder(path, kept.Path) {
+	if !fspath.PathAtOrUnder(path, kept.Path) {
 		return false
 	}
 	for _, omit := range kept.Omit {
-		if confine.PathAtOrUnder(path, omit) {
+		if fspath.PathAtOrUnder(path, omit) {
 			return false
 		}
 	}

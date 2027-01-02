@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -55,7 +55,7 @@ func (s *SourceMutationService) CheckMove(ctx context.Context, record sourceledg
 		moving = ""
 	}
 	paths, err := db.UnsavedTextAt(ctx, s.Journal.db, db.EditorPlace{
-		ProjectID: record.ProjectID, BranchID: record.BranchID.String(), RootID: record.RootID, Path: record.Path, FoldsCase: confine.FoldsCase(root),
+		ProjectID: record.ProjectID, BranchID: record.BranchID.String(), RootID: record.RootID, Path: record.Path, FoldsCase: fspath.FoldsCase(root),
 	}, moving)
 	if err != nil || len(paths) == 0 {
 		return err

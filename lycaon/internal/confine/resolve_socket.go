@@ -192,14 +192,14 @@ func isSessionDBusSocketTarget(target string) bool {
 	if address, ok := os.LookupEnv("DBUS_SESSION_BUS_ADDRESS"); ok && strings.TrimSpace(address) != "" {
 		if candidates, err := linuxbus.ParseAddresses(address); err == nil {
 			for _, candidate := range candidates {
-				if !candidate.Abstract && PathEqual(clean, candidate.Path) {
+				if !candidate.Abstract && fspath.PathEqual(clean, candidate.Path) {
 					return true
 				}
 			}
 		}
 	}
 	if runtimeDir, ok := os.LookupEnv("XDG_RUNTIME_DIR"); ok && filepath.IsAbs(strings.TrimSpace(runtimeDir)) {
-		if PathEqual(clean, filepath.Join(strings.TrimSpace(runtimeDir), "bus")) {
+		if fspath.PathEqual(clean, filepath.Join(strings.TrimSpace(runtimeDir), "bus")) {
 			return true
 		}
 	}
@@ -234,21 +234,21 @@ func validateCredentialStoreDBusSocket(candidate string, uid int) (string, bool)
 	}
 	for _, root := range controlPlaneReadDenyRootsResolved() {
 		for _, p := range checkPaths {
-			if PathAtOrUnder(p, root) {
+			if fspath.PathAtOrUnder(p, root) {
 				return "", false
 			}
 		}
 	}
 	for _, root := range KeyMaterialReadDenyPaths() {
 		for _, p := range checkPaths {
-			if PathAtOrUnder(p, root) {
+			if fspath.PathAtOrUnder(p, root) {
 				return "", false
 			}
 		}
 	}
 	for _, systemBusRoot := range []string{"/run/dbus", "/var/run/dbus", "/private/var/run/dbus"} {
 		for _, p := range checkPaths {
-			if PathAtOrUnder(p, systemBusRoot) {
+			if fspath.PathAtOrUnder(p, systemBusRoot) {
 				return "", false
 			}
 		}
@@ -281,7 +281,7 @@ func underAllowedDBusRuntimeRoot(resolved string, uid int) bool {
 		}
 	}
 	for _, root := range allowed {
-		if PathAtOrUnder(resolved, root) {
+		if fspath.PathAtOrUnder(resolved, root) {
 			return true
 		}
 	}

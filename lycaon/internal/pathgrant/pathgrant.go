@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -83,7 +82,7 @@ func NamedLink(spelled, target string) string {
 	if named := strings.TrimRight(spelled, string(filepath.Separator)); named != "" {
 		spelled = named
 	}
-	if entry := fspath.EntryPath(spelled); !confine.PathEqual(entry, target) {
+	if entry := fspath.EntryPath(spelled); !fspath.PathEqual(entry, target) {
 		return entry
 	}
 	return ""
@@ -95,7 +94,7 @@ func NamedLink(spelled, target string) string {
 func LeadsOutside(abs string, roots []string, write bool) string {
 	within := func(path string) bool {
 		return path == "" || slices.ContainsFunc(roots, func(root string) bool {
-			return confine.PathAtOrUnder(path, root) || confine.PathAtOrUnder(path, Canonical(root))
+			return fspath.PathAtOrUnder(path, root) || fspath.PathAtOrUnder(path, Canonical(root))
 		})
 	}
 	if !filepath.IsAbs(abs) || !within(abs) || write && within(Canonical(filepath.Dir(filepath.Clean(abs)))) {
@@ -132,8 +131,8 @@ func absoluteSpelling(path string) string {
 
 // Covers reports whether grant permits access to target. Both grant.Path and
 // target are canonicalised before comparison. A file grant (Tree=false) matches
-// with confine.PathEqual; a tree grant (Tree=true) matches with
-// confine.PathAtOrUnder; write access covers reads. Case sensitivity follows
+// with fspath.PathEqual; a tree grant (Tree=true) matches with
+// fspath.PathAtOrUnder; write access covers reads. Case sensitivity follows
 // the volume through confine.
 func Covers(grant Path, target string, access Access) bool {
 	if !grant.Access.Permits(access) {
@@ -154,7 +153,7 @@ func CoversCanonicalTarget(grant Path, canonicalTarget string, access Access) bo
 		return false
 	}
 	if grant.Tree {
-		return confine.PathAtOrUnder(canonicalTarget, grantPath)
+		return fspath.PathAtOrUnder(canonicalTarget, grantPath)
 	}
-	return confine.PathEqual(canonicalTarget, grantPath)
+	return fspath.PathEqual(canonicalTarget, grantPath)
 }

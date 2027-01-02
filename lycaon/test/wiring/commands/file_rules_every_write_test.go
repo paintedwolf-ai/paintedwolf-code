@@ -14,9 +14,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
@@ -236,7 +236,7 @@ func TestAProtectedFileIsKnownByAnyName(t *testing.T) {
 	}{
 		"through a link":     {home, func(rel string) string { return filepath.Join(link, rel) }, true},
 		"home behind a link": {link, func(rel string) string { return filepath.Join(home, rel) }, true},
-		"other letters":      {home, upper, confine.FoldsCase(home)},
+		"other letters":      {home, upper, fspath.FoldsCase(home)},
 	} {
 		for _, absent := range []bool{false, true} {
 			t.Run(name+map[bool]string{false: "/existing", true: "/new"}[absent], func(t *testing.T) {

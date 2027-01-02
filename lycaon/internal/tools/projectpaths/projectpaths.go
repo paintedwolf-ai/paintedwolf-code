@@ -758,7 +758,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	if err != nil {
 		return Resolved{}, false, err
 	}
-	if !confine.PathAtOrUnder(fspath.CanonicalPath(abs), fspath.CanonicalPath(dir)) {
+	if !fspath.PathAtOrUnder(fspath.CanonicalPath(abs), fspath.CanonicalPath(dir)) {
 		return Resolved{}, false, projectroot.ErrPathEscape
 	}
 	scopeRel, err := filepath.Rel(filepath.Clean(dir), abs)

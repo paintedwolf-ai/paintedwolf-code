@@ -450,7 +450,7 @@ func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args
 		if fact.Key != gate.FactKeyFilePath {
 			continue
 		}
-		if !slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
+		if !slices.ContainsFunc(changes, func(change string) bool { return fspath.PathAtOrUnder(fact.Value, change) }) {
 			return false, false
 		}
 		if fspath.Revision(fact.Value) != fspath.FolderRevision {

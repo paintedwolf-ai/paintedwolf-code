@@ -92,7 +92,7 @@ func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[strin
 	}
 	changes = slices.DeleteFunc(changes, func(changed string) bool {
 		return slices.ContainsFunc(reads, func(read string) bool {
-			return read != changed && confine.PathAtOrUnder(read, changed)
+			return read != changed && fspath.PathAtOrUnder(read, changed)
 		})
 	})
 	// Stored listings outlive the call that asked for them.

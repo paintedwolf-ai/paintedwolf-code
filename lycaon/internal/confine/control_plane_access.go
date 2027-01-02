@@ -138,7 +138,7 @@ func (s ControlPlaneAccessScope) classify(resolved string, access FilesystemAcce
 	if WithinSessionDirectory(resolved, s.SessionScratch) || (access == AccessRead && WithinSessionDirectory(resolved, s.SessionOutput)) {
 		return ""
 	}
-	if executable, err := os.Executable(); err == nil && PathEqual(resolved, fspath.CanonicalPath(executable)) {
+	if executable, err := os.Executable(); err == nil && fspath.PathEqual(resolved, fspath.CanonicalPath(executable)) {
 		return ControlPlaneLauncher
 	}
 	if pattern := socketref.ControlPlanePathPattern(); pattern != "" {

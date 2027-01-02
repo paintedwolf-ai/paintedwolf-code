@@ -32,7 +32,7 @@ func ResolveProtectedAttachmentPath(roots []projectroot.RootRef, name string, al
 	}
 	parent := filepath.Dir(abs)
 	resolved, err := filepath.EvalSymlinks(parent)
-	if err != nil || !confine.PathEqual(resolved, parent) {
+	if err != nil || !fspath.PathEqual(resolved, parent) {
 		return "", projectroot.RootRef{}, ErrProtectedAttachmentPath
 	}
 	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
@@ -43,7 +43,7 @@ func ResolveProtectedAttachmentPath(roots []projectroot.RootRef, name string, al
 		return "", projectroot.RootRef{}, ErrProtectedAttachmentPath
 	}
 	abs = filepath.Join(resolved, filepath.Base(abs))
-	if !confine.PathStrictlyUnder(abs, root.Path) || !confine.PathObservationRestricted(abs) {
+	if !fspath.PathStrictlyUnder(abs, root.Path) || !confine.PathObservationRestricted(abs) {
 		return "", projectroot.RootRef{}, ErrProtectedAttachmentPath
 	}
 

@@ -68,7 +68,7 @@ func resolveCredentialTarget(path string) (string, bool) {
 			continue
 		}
 		// A rewrite sibling of a catalogued file, in that file's directory.
-		if PathEqual(filepath.Dir(store), dir) && NameContains(store, base, filepath.Base(store)) {
+		if fspath.PathEqual(filepath.Dir(store), dir) && fspath.NameContains(store, base, filepath.Base(store)) {
 			return store, true
 		}
 	}
@@ -98,7 +98,7 @@ func ProtectedPathsWithin(root string) []string {
 		if protected == "" || protected == "." {
 			continue
 		}
-		if PathAtOrUnder(protected, p) {
+		if fspath.PathAtOrUnder(protected, p) {
 			out = append(out, protected)
 		}
 	}
@@ -121,13 +121,13 @@ func KeyMaterialPath(path string) bool {
 func underKeyMaterial(path string) bool { return underAny(path, KeyMaterialWritePaths()) }
 
 // underAny checks whether path equals or descends from a root. Comparison folds
-// case where the filesystem does — see path_case.go.
+// case where the filesystem does.
 func underAny(path string, roots []string) bool {
 	for _, root := range roots {
 		if strings.TrimSpace(root) == "" || filepath.Clean(root) == "." {
 			continue
 		}
-		if PathAtOrUnder(path, root) {
+		if fspath.PathAtOrUnder(path, root) {
 			return true
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -54,7 +53,7 @@ func (t *ManagedTempTracker) Record(ctx context.Context, tc tools.ToolContext, r
 	}
 	canonicalScratch := fspath.CanonicalPath(scratch)
 	canonicalAbs := fspath.CanonicalPath(abs)
-	if !confine.PathAtOrUnder(canonicalAbs, canonicalScratch) || canonicalAbs == canonicalScratch {
+	if !fspath.PathAtOrUnder(canonicalAbs, canonicalScratch) || canonicalAbs == canonicalScratch {
 		return
 	}
 	before, err := os.Lstat(canonicalAbs)
@@ -134,7 +133,7 @@ func (t *ManagedTempTracker) resolve(scratchDir, cwd, arg string) (managedTempEn
 		return entry, true
 	}
 	canonicalCwd := fspath.CanonicalPath(cwd)
-	if !confine.PathAtOrUnder(canonicalCwd, fspath.CanonicalPath(scratch)) {
+	if !fspath.PathAtOrUnder(canonicalCwd, fspath.CanonicalPath(scratch)) {
 		return managedTempEntry{}, false
 	}
 	return t.lookupLocked(filepath.Join(canonicalCwd, arg))

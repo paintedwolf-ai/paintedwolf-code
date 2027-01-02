@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package confine
+package fspath
 
 import (
 	"errors"
@@ -71,10 +71,3 @@ func flipASCIICase(name string) string {
 	}
 	return name
 }
-
-func platformUserTemp() string  { return "" }
-func platformUserCache() string { return "" }
-
-// platformRealization: the boundary resolves links before matching, and no
-// developer tool shim keeps a lookup cache.
-var platformRealization = realization{}

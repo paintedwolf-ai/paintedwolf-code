@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -278,7 +279,7 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 		}
 		for _, entry := range subj.Create {
 			entryCanon := pathgrant.Canonical(entry)
-			if entryCanon == "" || entryCanon != entry || len(entry) > pathgrant.MaxCanonicalPathBytes || !confine.PathAtOrUnder(subj.Path, entry) {
+			if entryCanon == "" || entryCanon != entry || len(entry) > pathgrant.MaxCanonicalPathBytes || !fspath.PathAtOrUnder(subj.Path, entry) {
 				return fmt.Errorf("path subject %d create entry %q is outside requested path", i, entry)
 			}
 		}
@@ -301,7 +302,7 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 					option.ID, delta.Grant.Predicate.Path.Access, subjIdx, subj.Access)
 			}
 			for _, dir := range delta.CreateDirectories {
-				if !slices.Contains(subj.Create, dir.Path) || !confine.PathAtOrUnder(subj.Path, dir.Path) {
+				if !slices.Contains(subj.Create, dir.Path) || !fspath.PathAtOrUnder(subj.Path, dir.Path) {
 					return fmt.Errorf("option %q creation entry %q is outside subject %d missing parents",
 						option.ID, dir.Path, subjIdx)
 				}
@@ -317,10 +318,10 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 
 func creationAuthorizedByRoots(entry ApprovedWriteRootCreation, roots []string) bool {
 	for _, root := range roots {
-		if confine.PathAtOrUnder(entry.Path, root) {
+		if fspath.PathAtOrUnder(entry.Path, root) {
 			return true
 		}
-		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+		if !entry.File && fspath.PathAtOrUnder(root, entry.Path) {
 			return true
 		}
 	}

@@ -697,7 +697,7 @@ func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []Pr
 	for _, folder := range lookups.folders {
 		m := fsMatch{literal: folder, layer: FloorAgentPolicy}
 		for _, g := range grants {
-			m.newFolder = m.newFolder || PathAtOrUnder(g.ResolvedPath, folder)
+			m.newFolder = m.newFolder || fspath.PathAtOrUnder(g.ResolvedPath, folder)
 		}
 		matches = append(matches, m)
 	}

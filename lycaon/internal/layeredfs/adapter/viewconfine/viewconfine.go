@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/denialprobe"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/protectedpath"
@@ -222,7 +223,7 @@ func FirstEntry(dir string, open ...string) string {
 	names, _ := file.Readdirnames(maxEntriesScanned)
 	for _, name := range names {
 		entry := filepath.Join(dir, name)
-		if !slices.ContainsFunc(open, func(root string) bool { return confine.PathAtOrUnder(root, entry) }) {
+		if !slices.ContainsFunc(open, func(root string) bool { return fspath.PathAtOrUnder(root, entry) }) {
 			return entry
 		}
 	}

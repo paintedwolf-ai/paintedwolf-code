@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/installbinding"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/linuxbus"
@@ -539,7 +540,7 @@ func (pc *planCompiler) loaderPaths(subpath, name string, batch []string) []stri
 			seen := map[string]bool{}
 			for _, vr := range roots {
 				for _, mapped := range pc.viewRootLoaderPaths(vr, batch) {
-					if PathAtOrUnder(mapped, subpath) && !seen[mapped] {
+					if fspath.PathAtOrUnder(mapped, subpath) && !seen[mapped] {
 						seen[mapped] = true
 						all = append(all, mapped)
 					}
@@ -567,7 +568,7 @@ func (pc *planCompiler) matchingViewRoots(subpath string) []ViewRootBoundary {
 		if vr.WorkspacePath == "" {
 			continue
 		}
-		if PathAtOrUnder(vr.WorkspacePath, subpath) || PathAtOrUnder(subpath, vr.WorkspacePath) {
+		if fspath.PathAtOrUnder(vr.WorkspacePath, subpath) || fspath.PathAtOrUnder(subpath, vr.WorkspacePath) {
 			out = append(out, vr)
 		}
 	}
@@ -615,7 +616,7 @@ func lift(denied map[string]bool, path string, subtree bool) {
 		return
 	}
 	for p := range denied {
-		if PathAtOrUnder(p, path) {
+		if fspath.PathAtOrUnder(p, path) {
 			delete(denied, p)
 		}
 	}
@@ -654,7 +655,7 @@ func (pc *planCompiler) allowWrite(path string, subtree bool) {
 func (pc *planCompiler) denyWrite(path string, except []string, subtree bool) {
 	if subtree {
 		for _, grant := range pc.grants {
-			if grant != path && PathAtOrUnder(grant, path) && !coveredByList(except, grant) {
+			if grant != path && fspath.PathAtOrUnder(grant, path) && !coveredByList(except, grant) {
 				pc.readOnly[grant] = true
 			}
 		}
@@ -675,12 +676,12 @@ func (pc *planCompiler) denyWrite(path string, except []string, subtree bool) {
 func (pc *planCompiler) concealed(path string) bool {
 	nearest, hidden := -1, false
 	for ancestor := range pc.hidden {
-		if PathAtOrUnder(path, ancestor) && len(ancestor) > nearest {
+		if fspath.PathAtOrUnder(path, ancestor) && len(ancestor) > nearest {
 			nearest, hidden = len(ancestor), true
 		}
 	}
 	for ancestor := range pc.restored {
-		if PathAtOrUnder(path, ancestor) && len(ancestor) >= nearest {
+		if fspath.PathAtOrUnder(path, ancestor) && len(ancestor) >= nearest {
 			nearest, hidden = len(ancestor), false
 		}
 	}
@@ -806,7 +807,7 @@ func foldsToAny(name string, targets []string) bool {
 
 func coversAny(ancestor string, paths []string) bool {
 	for _, p := range paths {
-		if PathAtOrUnder(p, ancestor) {
+		if fspath.PathAtOrUnder(p, ancestor) {
 			return true
 		}
 	}
@@ -815,7 +816,7 @@ func coversAny(ancestor string, paths []string) bool {
 
 func coveredBy(set map[string]bool, path string) bool {
 	for ancestor := range set {
-		if PathAtOrUnder(path, ancestor) {
+		if fspath.PathAtOrUnder(path, ancestor) {
 			return true
 		}
 	}
@@ -824,7 +825,7 @@ func coveredBy(set map[string]bool, path string) bool {
 
 func coveredByList(list []string, path string) bool {
 	for _, ancestor := range list {
-		if PathAtOrUnder(path, ancestor) {
+		if fspath.PathAtOrUnder(path, ancestor) {
 			return true
 		}
 	}

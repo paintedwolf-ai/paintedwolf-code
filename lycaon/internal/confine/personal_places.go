@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // PersonalPlaces are the folders a person keeps their own files in. They are
@@ -73,8 +75,8 @@ func (r *FilesystemRules) closePersonalPlaces(c Confinement, writeRoots []string
 	trees, entries = resolveEach(trees), resolveEach(entries)
 	closed := fsRule{op: opReadData}
 	for _, place := range resolveEach(places) {
-		inPlace := func(path string) bool { return PathAtOrUnder(path, place) }
-		if slices.ContainsFunc(trees, func(tree string) bool { return PathEqual(tree, place) }) {
+		inPlace := func(path string) bool { return fspath.PathAtOrUnder(path, place) }
+		if slices.ContainsFunc(trees, func(tree string) bool { return fspath.PathEqual(tree, place) }) {
 			continue
 		}
 		m := fsMatch{subpath: place, layer: FloorPersonalPlace}
@@ -84,7 +86,7 @@ func (r *FilesystemRules) closePersonalPlaces(c Confinement, writeRoots []string
 			}
 		}
 		for _, entry := range entries {
-			if inPlace(entry) && !slices.Contains(m.exceptEntries, entry) && !slices.ContainsFunc(m.except, func(tree string) bool { return PathAtOrUnder(entry, tree) }) {
+			if inPlace(entry) && !slices.Contains(m.exceptEntries, entry) && !slices.ContainsFunc(m.except, func(tree string) bool { return fspath.PathAtOrUnder(entry, tree) }) {
 				m.exceptEntries = append(m.exceptEntries, entry)
 			}
 		}

@@ -3,7 +3,7 @@ package settings
 import (
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -97,7 +97,7 @@ func (a savedAnswers) linkApproval(file gate.RuleFile, rule string) bool {
 		if place.Tree {
 			return pathgrant.CoversCanonicalTarget(place, file.Link, access)
 		}
-		return place.Access.Permits(access) && confine.PathEqual(pathgrant.NamedLink(grant.ApprovedPath, pathgrant.Canonical(place.Path)), file.Link)
+		return place.Access.Permits(access) && fspath.PathEqual(pathgrant.NamedLink(grant.ApprovedPath, pathgrant.Canonical(place.Path)), file.Link)
 	})
 }
 

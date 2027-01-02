@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/db/migrations/grantrewrite"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -252,7 +252,7 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("x"), 0o600))
 	}
 
-	foldsCase := confine.FoldsCase(realDir)
+	foldsCase := fspath.FoldsCase(realDir)
 
 	type spellingCase struct {
 		label string

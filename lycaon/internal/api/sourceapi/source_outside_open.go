@@ -79,7 +79,7 @@ func (s *Workspace) HandleOpenOutsideFile(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Request, p *project.Project, chatID, rel string, file *os.File, location *sourceledger.ChatLocation) {
-	if scratch, _, ok := confine.SessionScratchOwner(file.Name()); ok && confine.PathAtOrUnder(fspath.CanonicalPath(file.Name()), enginepaths.ProgramTempUnder(scratch)) {
+	if scratch, _, ok := confine.SessionScratchOwner(file.Name()); ok && fspath.PathAtOrUnder(fspath.CanonicalPath(file.Name()), enginepaths.ProgramTempUnder(scratch)) {
 		s.responses.InvalidField(w, "path", "is program temporary storage, which has no history")
 		return
 	}

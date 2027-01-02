@@ -453,19 +453,19 @@ func (r FilesystemRules) matches(m fsMatch, path string) bool {
 		// Only the running process holds the mark.
 		return false
 	case m.literal != "":
-		return PathEqual(path, m.literal)
+		return fspath.PathEqual(path, m.literal)
 	case m.regex != "":
-		return (m.subpath == "" || PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path)
+		return (m.subpath == "" || fspath.PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path)
 	default:
-		if !PathAtOrUnder(path, m.subpath) {
+		if !fspath.PathAtOrUnder(path, m.subpath) {
 			return false
 		}
 		for _, except := range m.except {
-			if PathAtOrUnder(path, except) {
+			if fspath.PathAtOrUnder(path, except) {
 				return false
 			}
 		}
-		return !slices.ContainsFunc(m.exceptEntries, func(entry string) bool { return PathEqual(path, entry) })
+		return !slices.ContainsFunc(m.exceptEntries, func(entry string) bool { return fspath.PathEqual(path, entry) })
 	}
 }
 

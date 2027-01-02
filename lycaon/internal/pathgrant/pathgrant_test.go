@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -95,7 +95,7 @@ func oracleCovers(grantRel string, grantAccess Access, tree bool, targetRel stri
 // oracle over generated grants (existing and missing, file and tree, read and
 // write) and targets spelled directly, via a symlinked prefix, via ~, via
 // /tmp <-> /private/tmp on macOS, with ".." segments, and with flipped case
-// governed by confine.FoldsCase. It also verifies Decision 002 refusal edges
+// governed by fspath.FoldsCase. It also verifies Decision 002 refusal edges
 // (under regular file, symlink loop, unreadable folder) and missing-to-existing
 // creation transitions inside the property.
 func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
@@ -143,7 +143,7 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 		"AbsentRoot/Sub/Leaf.txt",
 	}
 
-	folds := confine.FoldsCase(realHome)
+	folds := fspath.FoldsCase(realHome)
 	rng := rand.New(rand.NewSource(20261206))
 	accesses := []Access{AccessRead, AccessWrite}
 

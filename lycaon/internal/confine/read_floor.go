@@ -139,7 +139,7 @@ func matchPath(m fsMatch) string {
 
 func strictlyUnderAny(path string, ancestors []string) bool {
 	for _, ancestor := range ancestors {
-		if path != ancestor && PathAtOrUnder(path, ancestor) {
+		if path != ancestor && fspath.PathAtOrUnder(path, ancestor) {
 			return true
 		}
 	}
@@ -183,7 +183,7 @@ func protectedReadGrantsSurvivingControlPlane(c Confinement, denied []string) []
 
 func anyStrictlyUnder(paths []string, ancestor string) bool {
 	for _, p := range paths {
-		if PathAtOrUnder(p, ancestor) && !PathEqual(p, ancestor) {
+		if fspath.PathAtOrUnder(p, ancestor) && !fspath.PathEqual(p, ancestor) {
 			return true
 		}
 	}

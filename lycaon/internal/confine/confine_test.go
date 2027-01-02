@@ -387,7 +387,7 @@ func TestProcessEnvironmentSetsDarwinXcrunDB(t *testing.T) {
 		t.Fatalf("default confined xcrun_db %q is not within default write roots %v", gotDB, writeRoots)
 	}
 	if tempOut, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil {
-		if userTemp := fspath.CanonicalPath(strings.TrimSpace(string(tempOut))); userTemp != "" && confine.PathAtOrUnder(gotDB, userTemp) {
+		if userTemp := fspath.CanonicalPath(strings.TrimSpace(string(tempOut))); userTemp != "" && fspath.PathAtOrUnder(gotDB, userTemp) {
 			t.Fatalf("default confined xcrun_db %q must not live under DARWIN_USER_TEMP_DIR %q", gotDB, userTemp)
 		}
 	}

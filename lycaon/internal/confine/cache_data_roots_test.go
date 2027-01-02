@@ -108,7 +108,7 @@ func TestCatalogCacheAuthority(t *testing.T) {
 		for _, tc := range toolchain.All() {
 			for _, variable := range tc.CacheEnvironment {
 				path := env[variable.Name]
-				if !PathStrictlyUnder(path, root) || !rules.Verdict(AccessWrite, path).Allowed {
+				if !fspath.PathStrictlyUnder(path, root) || !rules.Verdict(AccessWrite, path).Allowed {
 					t.Errorf("%s cache %s = %q outside writable cache %q", tc.ID, variable.Name, path, root)
 				}
 				checked++
