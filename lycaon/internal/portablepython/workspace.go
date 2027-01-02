@@ -19,6 +19,13 @@ type DatabaseRefusal struct {
 	Uncertain bool
 }
 
+// DatabaseEffects holds host-observed statement commits and refusals during a
+// Python run, independent of whether Python caught its exceptions.
+type DatabaseEffects struct {
+	Refusals  []DatabaseRefusal
+	Confirmed int
+}
+
 // Databases is an invocation-frozen view. Order contains authorized database
 // names. Roots maps them to private operands never exposed in guest responses.
 // Writable names the roots this invocation stages writes for: the

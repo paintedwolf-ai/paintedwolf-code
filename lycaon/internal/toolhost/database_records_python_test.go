@@ -274,13 +274,15 @@ func TestPythonObservedRefusalsSurfaceInToolResult(t *testing.T) {
 
 	caughtResp := &portablepython.ToolResponse{
 		ExitCode: 0,
-		DatabaseRefusals: []portablepython.DatabaseRefusal{{
-			Code: policycode.WorkerEvidenceHandleUnknown.String(),
-			Reject: &toolrejection.ToolReject{
-				Code: policycode.WorkerEvidenceHandleUnknown,
-				Data: map[string]any{"offender_count": 1},
-			},
-		}},
+		DatabaseEffects: portablepython.DatabaseEffects{
+			Refusals: []portablepython.DatabaseRefusal{{
+				Code: policycode.WorkerEvidenceHandleUnknown.String(),
+				Reject: &toolrejection.ToolReject{
+					Code: policycode.WorkerEvidenceHandleUnknown,
+					Data: map[string]any{"offender_count": 1},
+				},
+			}},
+		},
 	}
 	caughtStop := pythonTerminalRejectionForTurn(caughtResp, tc, f.Boundary)
 	if caughtStop == nil || caughtStop.Code != policycode.WorkerEvidenceHandleUnknown {

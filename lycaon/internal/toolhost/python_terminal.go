@@ -49,10 +49,10 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		reject = pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
 		reject.Data["program_effects_final"] = true
 	} else if reject = pythonRunRejection(resp, tc); reject == nil {
-		if len(resp.DatabaseRefusals) == 0 {
+		if len(resp.DatabaseEffects.Refusals) == 0 {
 			return nil
 		}
-		last := resp.DatabaseRefusals[len(resp.DatabaseRefusals)-1]
+		last := resp.DatabaseEffects.Refusals[len(resp.DatabaseEffects.Refusals)-1]
 		if last.Reject == nil {
 			return nil
 		}
@@ -75,8 +75,8 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 // requests that were answered, and its shared temporary folder.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	changes := programChanges{databases: resp.Databases, files: resp.Settlement}
-	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseConfirmed, int(changes.unresolved())
-	for _, ref := range resp.DatabaseRefusals {
+	completed, uncertain = int(changes.saved()+changes.held())+resp.DatabaseEffects.Confirmed, int(changes.unresolved())
+	for _, ref := range resp.DatabaseEffects.Refusals {
 		if ref.Uncertain {
 			uncertain++
 		}
