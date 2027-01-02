@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_ACTIONS_BOUNDS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: capture_page actions list exceeds the host bound
 what: '{{ tool }} received {{ paintedwolf.count }} actions; the current limit is {{ paintedwolf.max }}.'
 cause: The actions list exceeds the per-call bound.

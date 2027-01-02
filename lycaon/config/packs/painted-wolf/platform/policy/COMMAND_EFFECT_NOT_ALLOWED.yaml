@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COMMAND_EFFECT_NOT_ALLOWED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_effect_admission
+x-paintedwolf-decided-by: outside
 message: >-
   {% if paintedwolf.python_invalid_prepared_url %}The prepared request URL is invalid.{% else %}The requested effect exceeds the authority of {{ tool }}.{% endif %}
 what: >-

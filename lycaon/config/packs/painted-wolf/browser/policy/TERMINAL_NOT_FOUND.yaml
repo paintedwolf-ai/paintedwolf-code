@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "TERMINAL_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:terminal_session
+x-paintedwolf-decided-by: host
 message: terminal id is not a live pty handle in this session
 what: >-
   {% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}{% if paintedwolf.none_open %} No terminal is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}

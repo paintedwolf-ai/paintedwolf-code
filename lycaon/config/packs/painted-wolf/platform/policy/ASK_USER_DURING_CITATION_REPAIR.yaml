@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_DURING_CITATION_REPAIR"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: The question was not asked because only citations of the finished answer are being corrected
 what: The question was not shown to the user

@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "RENDER_OUTPUT_OVERSIZED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_render
+x-paintedwolf-decided-by: outside
 message: Rasterized mockup PNG exceeds artifact byte cap
 what: The screenshot was {{ paintedwolf.bytes }} bytes and could not normalize into the {{ paintedwolf.max_bytes }}-byte artifact bound.
 cause: Viewport or markup complexity produced an oversized PNG even after normalization.

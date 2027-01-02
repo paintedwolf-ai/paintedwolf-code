@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "READ_IS_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-decided-by: outside
 message: read path is a directory
 what: '{{ tool }} needs a file path; {{ paintedwolf.path }} is a directory.'
 cause: This operation consumes file contents. A symbol lookup also requires a concrete file path.

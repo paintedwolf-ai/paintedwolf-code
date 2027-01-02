@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_RECORD_EMPTY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: A timeline recording kept no frames
 what: '{{ tool }} recorded no usable frames{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.'
 cause: The browser painted nothing the recorder could keep, or the page's text could not be sampled for screening, so no frame could leave the host.

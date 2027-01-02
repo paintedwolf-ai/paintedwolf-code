@@ -125,18 +125,20 @@ func admitRecordStatement(statement string, readOnly bool, reader prompts.Reader
 	}
 	words = append(words, recordrelations.RecordsName, bound.String())
 	reach, mode, serves := reader.RecordAdmission()
-	key := fmt.Sprintf("%t|%s|%s|%v", readOnly, mode, bound.String(), reach.ForPreparing())
-	// Only cache read-only statements when no service-specific write check is needed;
-	// writable statements depend on serves and are checked directly.
-	if readOnly {
-		if seen, ok := admittedStatements.Load(key); ok {
-			err, _ := seen.(error)
-			return err
+	var writable []string
+	if !readOnly && serves != nil {
+		for _, rel := range recordrelations.All() {
+			if reach.MayWrite(rel, mode, serves) {
+				writable = append(writable, string(rel.Name))
+			}
 		}
 	}
-	err := shell.CheckCanRun(context.Background(), words, reach, shell.TurnWrites{Mode: mode, Serves: serves})
-	if readOnly {
-		admittedStatements.Store(key, err)
+	key := fmt.Sprintf("%t|%s|%s|%v|%q", readOnly, mode, bound.String(), reach.ForPreparing(), writable)
+	if seen, ok := admittedStatements.Load(key); ok {
+		err, _ := seen.(error)
+		return err
 	}
+	err := shell.CheckCanRun(context.Background(), words, reach, shell.TurnWrites{Mode: mode, Serves: serves})
+	admittedStatements.Store(key, err)
 	return err
 }

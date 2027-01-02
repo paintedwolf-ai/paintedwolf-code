@@ -634,6 +634,13 @@ func (r Reader) Selection() promptunit.Selection {
 // Facts returns a copy of the template variable map describing this reader.
 func (r Reader) Facts() map[string]any { return maps.Clone(r.view.Facts) }
 
+// Fact returns the reader fact named by key without copying the whole fact map.
+// Callers must not mutate returned reference values.
+func (r Reader) Fact(key string) (any, bool) {
+	v, ok := r.view.Facts[key]
+	return v, ok
+}
+
 // FactToolDependencies returns a copy of the typed fact-to-offered-tool
 // dependencies recorded by the reader's fact producers.
 func (r Reader) FactToolDependencies() map[string][]string {

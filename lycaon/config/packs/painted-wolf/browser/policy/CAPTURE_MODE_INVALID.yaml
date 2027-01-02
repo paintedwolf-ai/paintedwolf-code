@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_MODE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: capture_page capture mode is not screenshot, filmstrip, or timeline
 what: The requested capture mode {{ paintedwolf.mode }} is unsupported.
 cause: capture must be omitted, screenshot, filmstrip, or timeline.

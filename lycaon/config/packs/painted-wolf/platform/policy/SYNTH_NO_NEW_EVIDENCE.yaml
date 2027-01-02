@@ -10,6 +10,7 @@ when: paintedwolf.surface_execution_mode != "investigate" && paintedwolf.reject_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-decided-by: host
 message: Your answer cites only evidence from a prior closeout
 what: Your answer repeats {{ paintedwolf.offender_count }} citation(s) already committed in an earlier report this turn — no new evidence.
 cause: The current cited evidence locations and URLs are all present in the earlier committed report

@@ -8,6 +8,7 @@ when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_SIZ
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:copy
+x-paintedwolf-decided-by: outside
 message: The file is too large to copy
 what: The file has {{ paintedwolf.size }} bytes; one copy may have {{ paintedwolf.max_file_bytes }}.
 cause: The input exceeded the effective per-file cap before or during staging.

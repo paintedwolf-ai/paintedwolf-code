@@ -12,6 +12,7 @@ when: >-
 effect: nudge
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: The answer reproduced a source file
 what: 'Your last answer reproduced {{ paintedwolf.reproduced_source_path }}:{{ paintedwolf.reproduced_source_start_line }}-{{ paintedwolf.reproduced_source_end_line }} ({{ paintedwolf.reproduced_source_lines }} non-blank lines).'
 cause: A fence in that answer matched the file line for line.

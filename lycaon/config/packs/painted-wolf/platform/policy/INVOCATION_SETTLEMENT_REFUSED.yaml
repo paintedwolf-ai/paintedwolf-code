@@ -1,5 +1,6 @@
 id: INVOCATION_SETTLEMENT_REFUSED
 emit: banner
+decided_by: outside
 severity: error
 what: The host could not record the outcome of this `{{ tool }}` call.
 cause: The host's invocation ledger did not record the outcome the call reported. This is a host fault, not a problem with the call's arguments.

@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_PLAN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: The host records did not accept this change
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %}{% if paintedwolf.database_trigger %} through the trigger {{ paintedwolf.database_trigger }}{% endif %} and made no change.

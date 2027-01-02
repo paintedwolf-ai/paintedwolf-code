@@ -8,6 +8,7 @@ when: '!paintedwolf.batch_closed && paintedwolf.is_host_cycle_turn && paintedwol
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [host_block]
 message: 'The answer was held back because the work is not settled'
 what: 'This response would end the turn with prose and no tool call, and the host held it back.'

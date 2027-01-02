@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TASK_SCOPE_READ_MUTATION_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_write
+x-paintedwolf-decided-by: host
 message: read-scoped worker cannot mutate files
 what: Read-scoped worker **{{ paintedwolf.agent_type }}** cannot call file mutation tools on **{{ paintedwolf.path }}**.
 cause: This round was dispatched with read scope; changes belong in a write-scoped round.

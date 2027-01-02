@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "PYTHON_CANCELLED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:python_runtime_stop
+x-paintedwolf-decided-by: outside
 message: Python execution was cancelled
 what: The Python execution was cancelled.
 fix: Review the recorded results before starting another run.

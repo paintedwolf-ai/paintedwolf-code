@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FETCH_URL_BUDGET_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
+x-paintedwolf-decided-by: outside
 message: fetch_url session budget exceeded
 what: fetch_url has used {{ paintedwolf.fetch_budget_used }} session reservations; the cap is {{ paintedwolf.max }} per {{ paintedwolf.window }}.
 cause: The current session window has no remaining fetch reservation.

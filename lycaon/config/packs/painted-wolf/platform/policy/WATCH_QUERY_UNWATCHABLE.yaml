@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_QUERY_UNWATCHABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: host
 message: This query cannot be watched ({{ paintedwolf.rejection_reason }})
 what: The command ended without watching the query.
 cause: '{{ paintedwolf.reason_cause }}'

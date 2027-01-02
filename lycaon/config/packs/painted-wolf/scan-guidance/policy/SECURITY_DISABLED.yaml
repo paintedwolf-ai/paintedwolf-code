@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SECURITY_DISABLED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:security
+x-paintedwolf-decided-by: outside
 message: Security scanners are off
 what: Security scanners are disabled for this device.
 cause: '{{ paintedwolf.detail }}'

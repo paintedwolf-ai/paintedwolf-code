@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_NAVIGATION_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: capture_page blocked navigation outside the capture origin
 what: '{% if paintedwolf.capture_project_escape %}The project_dir path {{ paintedwolf.path }} could not be accessed in the attached folders.{% else %}Browser navigation was denied{% if paintedwolf.navigation_url %} for {{ paintedwolf.navigation_url }}{% endif %}.{% endif %}'
 cause: '{% if paintedwolf.capture_project_escape %}The directory did not resolve within the attached folders.{% else %}A target, redirect, or action crossed the allowed origin or used a forbidden scheme.{% if paintedwolf.navigation_origin %} The allowed origin is {{ paintedwolf.navigation_origin }}.{% endif %}{% endif %}'

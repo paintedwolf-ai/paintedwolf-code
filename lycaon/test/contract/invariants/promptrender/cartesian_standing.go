@@ -478,17 +478,17 @@ func checkProjectedToolDescriptions(
 		Posture:           posture,
 		ResolveNamedAgent: resolveNamed,
 	}
-	for _, d := range blocks {
+	claimBlocks := make([]toolvocabtest.ClaimBlock, len(blocks))
+	for i, d := range blocks {
 		sum.ToolDescriptionCount++
-		lbl := fmt.Sprintf("projected %s.%s (%s)", d.Tool, d.FieldPath, stateID)
-		cb := toolvocabtest.ClaimBlock{
-			Label:   lbl,
+		claimBlocks[i] = toolvocabtest.ClaimBlock{
+			Label:   fmt.Sprintf("projected %s.%s (%s)", d.Tool, d.FieldPath, stateID),
 			Subject: toolvocabtest.SubjectSelfNow(),
 			Text:    d.Text,
 		}
-		for _, v := range toolvocabtest.EvaluateClaimBlock(evalCtx, cb) {
-			sum.Violations = append(sum.Violations, fmt.Sprintf("%s names `%s`: %s", lbl, v.Claim, v.Reason))
-		}
+	}
+	for _, v := range toolvocabtest.EvaluateClaimBlocks(evalCtx, claimBlocks) {
+		sum.Violations = append(sum.Violations, fmt.Sprintf("%s names `%s`: %s", v.Label, v.Claim, v.Reason))
 	}
 }
 

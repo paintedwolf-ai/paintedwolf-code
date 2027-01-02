@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "COMMAND_TLS_VERIFICATION_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: TLS verification cannot be disabled
 what: The request asked to skip TLS certificate verification.
 cause: curl -k or --insecure turns off server certificate checks.

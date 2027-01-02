@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "MEASURE_SELECTORS_BOUNDS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: host
 message: measure_page selectors list exceeds the host bound
 what: measure_page received {{ paintedwolf.count }} normalized selectors; the current bound is {{ paintedwolf.max }}.
 cause: The nonblank, unique selector set exceeds the per-probe bound.

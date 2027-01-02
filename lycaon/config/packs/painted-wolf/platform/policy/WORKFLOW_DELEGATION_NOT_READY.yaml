@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_DELEGATION_NOT_READY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:coordinator
+x-paintedwolf-decided-by: host
 message: Delegation tools are blocked until implement_workflow_ready
 what: The current workflow has not admitted this delegation.
 cause: '{{ paintedwolf.rejection_reason }}'

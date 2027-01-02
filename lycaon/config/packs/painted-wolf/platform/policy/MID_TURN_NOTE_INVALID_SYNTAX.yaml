@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_invalid_syntax"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-decided-by: host
 message: A citation node or repair directive beside tool calls could not be used.
 what: '{% if paintedwolf.mid_turn_repair_moot %}[HOST: REPAIR NOT APPLIED] {{ paintedwolf.offender_count }} directive(s) changed nothing: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% else %}[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation or directive node(s) could not be read: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}{% endif %}'
 cause: '{% if paintedwolf.mid_turn_repair_moot %}A call beside them may have changed something, so the host dropped the kept answer they correct.{% else %}A reserved bracket form was malformed, unterminated, too long, or a repair directive outside an active repair, or the response was only JSON. Updates are Markdown text.{% endif %}'

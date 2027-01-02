@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_SERVE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: Host could not attach the capture Fetch hijack
 what: The host could not prepare browser request interception for {{ tool }}.
 cause: '{% if paintedwolf.rejection_reason %}Browser setup stage: {{ paintedwolf.rejection_reason }}.{% endif %}{% if paintedwolf.detail %} {{ paintedwolf.detail }}{% endif %}'

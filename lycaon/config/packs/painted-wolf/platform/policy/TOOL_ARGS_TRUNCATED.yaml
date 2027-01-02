@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "TOOL_ARGS_TRUNCATED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_args
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [invalid_arguments, undecoded_arguments]
 message: Tool {{ tool }} call ended at the completion token cap before its arguments closed, so none of it reached the tool.
 what: Tool {{ tool }} call ended at the completion token cap before its arguments closed, so none of it reached the tool.
