@@ -607,7 +607,7 @@ func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResult
 
 // applyTaskCheckpoint joins a bound checkpoint preview (stacked or not) to its promotion transaction.
 // It computes no new preview or stacked composition.
-func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.WorkerTask, roots []projectroot.RootRef, bound *boundCheckpointPlan, approvedWritePaths []string) error {
+func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.WorkerTask, roots []projectroot.RootRef, bound *boundCheckpointPlan, approvedWritePaths ...string) error {
 	if task == nil {
 		return nil
 	}

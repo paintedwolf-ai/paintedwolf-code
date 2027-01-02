@@ -715,7 +715,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	revertPending := func() error { return claim.release(ctx) }
 	if work.checkpointID != "" {
-		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound, approved); err != nil {
+		if err := applyTaskCheckpoint(claimCtx, zeroTx, work.task, work.roots, bound, approved...); err != nil {
 			return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 		}
 	}
@@ -740,5 +740,5 @@ func applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote Pr
 	if work.checkpointID == "" {
 		return tx.apply(ctx, promote, work.task)
 	}
-	return applyTaskCheckpoint(ctx, tx, work.task, work.roots, plans.bound, approvedWritePaths)
+	return applyTaskCheckpoint(ctx, tx, work.task, work.roots, plans.bound, approvedWritePaths...)
 }
