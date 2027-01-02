@@ -333,7 +333,7 @@ func TestWatchFiresOnChangeInPreviouslyMissingTable(t *testing.T) {
 	_, refusal := f.register(t, queryengine.RegisterInput{
 		WatchID: "rounds-wait-lease",
 		Request: sqlshape.AnalyzeRequest{
-			Mode: sqlshape.ModePredicate,
+			Mode: sqlshape.ModeSatisfied,
 			SQL:  "SELECT worker_id, round FROM worker_rounds WHERE settled = 1",
 		},
 	})

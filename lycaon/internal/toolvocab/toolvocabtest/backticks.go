@@ -563,7 +563,48 @@ func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 			return BacktickSchemaToken, "session database column", true
 		}
 	}
+	if v.isSQLColumnClause(s) {
+		return BacktickSchemaToken, "SQL column clause", true
+	}
 	return "", "", false
+}
+
+var sqlClauseTokens = map[string]bool{
+	"AND": true, "OR": true, "WHERE": true, "NOT": true, "IS": true, "NULL": true,
+	"IN": true, "ORDER": true, "BY": true, "ASC": true, "DESC": true, "LIMIT": true,
+	"=": true, ">": true, "<": true, ">=": true, "<=": true, "!=": true, "<>": true,
+}
+
+func (v *BacktickVocab) hasKnownColumn(name string) bool {
+	table, column, qualified := strings.Cut(name, ".")
+	if columns, known := v.tables[table]; known {
+		return !qualified || columns[column]
+	}
+	for _, columns := range v.tables {
+		if columns[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *BacktickVocab) isSQLColumnClause(s string) bool {
+	fields := strings.Fields(s)
+	if len(fields) < 2 || !sqlClauseTokens[fields[0]] {
+		return false
+	}
+	hasCol := false
+	for _, tok := range fields {
+		if sqlClauseTokens[tok] {
+			continue
+		}
+		if v.hasKnownColumn(tok) {
+			hasCol = true
+			continue
+		}
+		return false
+	}
+	return hasCol
 }
 
 func (v *BacktickVocab) classifyCodeOrID(s string) (BacktickKind, string, bool) {
