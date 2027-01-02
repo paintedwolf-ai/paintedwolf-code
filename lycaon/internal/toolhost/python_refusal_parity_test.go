@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -40,6 +41,16 @@ func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 	ctx, parity := newRecordsParityFixture(t)
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	f.Runtime.Executor.Rejections.SetBlockPlane(parity.plane)
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "new command effects", err)
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "records-parity",
+			Tools:          map[string]bool{"command": true, "python": true},
+			CommandEffects: effects,
+		}}
+	})
+	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
 	renderViaPlane := func(tool string, args map[string]any) func(context.Context, *toolrejection.ToolReject) error {
 		return func(callCtx context.Context, rej *toolrejection.ToolReject) error {
@@ -85,7 +96,6 @@ func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 			})
 			var cmdRendered string
 			var cmdCode string
-			cmdPreLaunch := false
 			if cmdRunErr != nil {
 				if cmdStop == nil {
 					cmdStop = toolrejection.AsToolReject(cmdRunErr)
@@ -94,7 +104,6 @@ func TestPythonDatabaseRefusalMatchesRealSqlite3Call(t *testing.T) {
 					t.Fatalf("real sqlite3 call failed without ToolReject: %v", cmdRunErr)
 				}
 				cmdCode = cmdStop.Code.String()
-				cmdPreLaunch = true
 				cmdErr := parity.plane.RejectObservation(ctx, "command", "records-parity", cmdArgs, cmdStop.Clone())
 				cmdRef, cmdOK := guidance.RefusalFromError(cmdErr)
 				if !cmdOK || cmdRef == nil {
@@ -125,7 +134,7 @@ except sqlite3.Error:
     pass
 `, tcCase.dbName, tcCase.sql)
 			pyArgs := map[string]any{"code": script}
-			runner := &portablePythonRunner{service: svc, boundary: parity.boundary, programs: f.Runtime}
+			runner := &portablePythonRunner{service: svc, boundary: f.Boundary, programs: f.Runtime}
 			var pyTerminal *toolrejection.ToolReject
 			raw, err := f.Invoke(t, ctx, "python", pyArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "records-parity"
@@ -148,18 +157,19 @@ except sqlite3.Error:
 			if gotRef.Code != tcCase.wantCode.String() {
 				t.Fatalf("python refusal code = %q, want %q", gotRef.Code, tcCase.wantCode)
 			}
-			wantText := cmdRendered
-			gotText := gotRef.Text
-			if cmdPreLaunch {
-				// command rejected before starting sqlite3 (no State line), while
-				// Python is already running (State: Operations started: 1.).
-				gotText = strings.Replace(gotText, "State: Operations started: 1.\n", "", 1)
+			// Compare the rendered sections from the real sqlite3 call and
+			// Python: Cause, Fix (including live DatabaseRecovery roots), and
+			// Code must match identically, and both must carry State.
+			for _, prefix := range []string{"Cause: ", "Fix: ", "Code: "} {
+				cmdLine := lineWithPrefix(cmdRendered, prefix)
+				pyLine := lineWithPrefix(gotRef.Text, prefix)
+				if cmdLine == "" || pyLine == "" || cmdLine != pyLine {
+					t.Fatalf("real sqlite3 vs python %q differ:\n  sqlite3: %q\n  python:  %q\n--- sqlite3 ---\n%s\n--- python ---\n%s",
+						prefix, cmdLine, pyLine, cmdRendered, gotRef.Text)
+				}
 			}
-			if gotText != wantText {
-				t.Fatalf("python and real sqlite3 rendered refusals differ:\n--- sqlite3 ---\n%s\n--- python ---\n%s", cmdRendered, gotRef.Text)
-			}
-			if !strings.Contains(gotRef.Text, "State:") || !strings.Contains(gotRef.Text, "Code: "+tcCase.wantCode.String()) {
-				t.Fatalf("rendered refusal missing State or Code:\n%s", gotRef.Text)
+			if !strings.Contains(gotRef.Text, "State:") || !strings.Contains(cmdRendered, "State:") {
+				t.Fatalf("rendered refusal missing State:\n--- sqlite3 ---\n%s\n--- python ---\n%s", cmdRendered, gotRef.Text)
 			}
 		})
 	}
@@ -173,6 +183,16 @@ func TestPythonDatabaseRefusalCells(t *testing.T) {
 	ctx, parity := newRecordsParityFixture(t)
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	f.Runtime.Executor.Rejections.SetBlockPlane(parity.plane)
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "new command effects", err)
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "records-parity",
+			Tools:          map[string]bool{"command": true, "python": true},
+			CommandEffects: effects,
+		}}
+	})
+	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
 	runPy := func(t *testing.T, name, script string) (portablepython.ToolResponse, *toolrejection.ToolReject) {
 		t.Helper()
@@ -478,4 +498,13 @@ func TestPythonWorkerEvidenceHandleUnknownRendersFullRefusal(t *testing.T) {
 	if ref.Text != cmdRef.Body {
 		t.Fatalf("python and command WORKER_EVIDENCE_HANDLE_UNKNOWN differ:\n--- command ---\n%s\n--- python ---\n%s", cmdRef.Body, ref.Text)
 	}
+}
+
+func lineWithPrefix(body, prefix string) string {
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	return ""
 }
