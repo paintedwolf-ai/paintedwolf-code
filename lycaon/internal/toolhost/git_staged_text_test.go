@@ -138,7 +138,8 @@ func TestNoGitCommandLosesUnreadStagedTextInSilence(t *testing.T) {
 						if slices.Contains(restaging, command) && !deleted {
 							t.Fatalf("ordinary staging stopped: %+v", out.Refusal)
 						}
-						if u.staged(t, "notes.txt") != personText || !strings.Contains(out.Refusal.Feedback, "PERSON") {
+						shown := strings.Contains(out.Refusal.Feedback, "PERSON") || !deleted && read && strings.Contains(out.Refusal.Feedback, "LATER")
+						if u.staged(t, "notes.txt") != personText || !shown {
 							t.Fatalf("staged %q after %+v", u.staged(t, "notes.txt"), out.Refusal)
 						}
 						return

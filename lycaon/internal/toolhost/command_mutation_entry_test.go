@@ -51,7 +51,7 @@ func composedMutationEntry(t *testing.T) (*programtest.Fixture, *projectsource.S
 	t.Helper()
 	fixture := programtest.New(t, programtest.Options{})
 	root := attachDurableRoot(t, fixture)
-	runtime, err := NewRuntime(RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})
+	runtime, err := NewRuntime(RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t), GitCommitRecords: t.TempDir()})
 	testutil.FailErr(t, "compose production tool host", err)
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load stock rejection guidance", err)
@@ -560,6 +560,7 @@ func newUnreadChange(t *testing.T) *unreadChange {
 	fixture.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		u.out = &tools.ToolInvocationOut{}
+		tc.Identity.Agent = "fixture"
 		tc.Effects.Out, tc.Source.History.Reads, tc.Source.History.Windows = u.out, u, u.windows
 		tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { u.stop = stop }
 		if u.docs != nil {

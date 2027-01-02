@@ -218,6 +218,13 @@ func unseenChange(ctx context.Context, tc tools.ToolContext, file Replaced) (Uns
 		return change, false
 	}
 	head, err := history.ResolveHead(ctx, tc.Identity.ProjectID, branch, rootID, rel)
+	if errors.Is(err, sourceledger.ErrHistoryNotFound) && file.StagedObject != "" {
+		if gone, goneErr := history.ResolveDeletedPath(ctx, tc.Identity.ProjectID, branch, rootID, rel); goneErr == nil {
+			head, err = sourceledger.BranchHead{FileID: gone.FileID, VersionID: gone.VersionID, RootID: rootID, Path: rel, State: api.SourceVersionStateAbsent}, nil
+		} else if !errors.Is(goneErr, sourceledger.ErrHistoryNotFound) {
+			err = goneErr
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, sourceledger.ErrHistoryNotFound) {
 			slog.WarnContext(ctx, "history of a replaced file is not known", "error", err)

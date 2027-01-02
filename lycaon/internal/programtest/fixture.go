@@ -123,7 +123,7 @@ func (f *Fixture) DeliveredSources(_ context.Context, _, _, path string) ([]tool
 func (f *Fixture) DeliveredSourcePaths(_ context.Context, _, _, folder string) ([]string, error) {
 	var paths []string
 	for _, rec := range f.Delivered() {
-		if rec.SourceDelivery != nil && strings.HasPrefix(rec.Path, folder+"/") && !slices.Contains(paths, rec.Path) {
+		if rec.SourceDelivery != nil && (folder == "" || strings.HasPrefix(rec.Path, folder+"/")) && !slices.Contains(paths, rec.Path) {
 			paths = append(paths, rec.Path)
 		}
 	}
