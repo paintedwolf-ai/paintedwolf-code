@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 
 	"modernc.org/sqlite/vtab"
@@ -154,6 +156,10 @@ type linesCursor struct {
 	lineHasLF bool
 	rowid     int64
 	eof       bool
+
+	stagedInserts []stagedCodeEdit
+	stagedIdx     int
+	inStaged      bool
 }
 
 func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
@@ -169,6 +175,9 @@ func (c *linesCursor) Filter(idxNum int, _ string, args []vtab.Value) error {
 	c.likeNeedle = nil
 	c.rowid = 0
 	c.eof = false
+	c.stagedInserts = nil
+	c.stagedIdx = 0
+	c.inStaged = false
 
 	bits := int64(idxNum)
 	argPos := 0
@@ -306,12 +315,44 @@ func (c *linesCursor) advance() error {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
+		if c.inStaged {
+			for c.stagedIdx < len(c.stagedInserts) {
+				st := c.stagedInserts[c.stagedIdx]
+				c.stagedIdx++
+				if c.pathConstrained && !slices.Contains(c.paths, st.edit.Path) {
+					continue
+				}
+				if st.edit.Line < c.minLine || (c.maxLine > 0 && st.edit.Line > c.maxLine) {
+					continue
+				}
+				if len(c.likeNeedle) > 0 && !containsFoldASCII([]byte(st.edit.NewText), c.likeNeedle) {
+					continue
+				}
+				c.file = relation.TextFile{Path: st.edit.Path, FileVersion: st.edit.FileVersion}
+				c.lineNo = st.edit.Line
+				c.lineText = st.edit.NewText
+				c.lineStart = 0
+				c.lineHasLF = false
+				c.lineSpans = nil
+				c.rowid = st.rowID
+				c.m.work.Visited++
+				return nil
+			}
+			c.eof = true
+			return nil
+		}
 		if !c.fileOpen {
 			opened, err := c.openNextFile()
 			if err != nil {
 				return err
 			}
 			if !opened {
+				if _, writable := c.m.isWritable(c.key.alias, "lines"); writable && c.m.staging != nil {
+					c.stagedInserts = c.m.staging.stagedInsertsFor(c.key.alias, "lines")
+					c.stagedIdx = 0
+					c.inStaged = true
+					continue
+				}
 				c.eof = true
 				return nil
 			}
@@ -376,7 +417,7 @@ func (c *linesCursor) advance() error {
 			}
 			continue
 		}
-		if len(c.likeNeedle) > 0 && !containsFoldASCII(body, c.likeNeedle) {
+		if len(c.likeNeedle) > 0 && !c.m.HasStagedEdits() && !containsFoldASCII(body, c.likeNeedle) {
 			if c.file.Reader == nil {
 				c.closeFile()
 			}
@@ -388,10 +429,21 @@ func (c *linesCursor) advance() error {
 		c.lineStart = start
 		c.lineHasLF = hasLF
 		c.rowid = (c.curPathID << 32) | c.lineNo
-		c.m.work.Visited++
 		if c.file.Reader == nil {
 			c.fileOpen = false
 		}
+		if _, writable := c.m.isWritable(c.key.alias, "lines"); writable && c.m.staging != nil {
+			rid := c.m.staging.stableBaseRowID(c.key.alias, "lines", c.file.Path+"\x00"+strconv.FormatInt(c.lineNo, 10))
+			base := []any{c.file.Path, c.lineNo, c.lineText, c.file.FileVersion}
+			c.m.staging.recordBaseRow(c.key.alias, "lines", rid, base)
+			overlaid, alive := c.m.staging.overlayBaseRow(c.key.alias, "lines", rid, base)
+			if !alive {
+				continue
+			}
+			c.lineText, _ = overlaid[linesColText].(string)
+			c.rowid = rid
+		}
+		c.m.work.Visited++
 		return nil
 	}
 }

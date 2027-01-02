@@ -107,6 +107,20 @@ func PlanInvalidRefusal(err error) (*recordrelations.RequestInvalidError, bool) 
 	return nil, false
 }
 
+// CodeWriteRefusal returns the structured refusal for a disallowed write to
+// a code or derived-fact relation.
+func CodeWriteRefusal(err error) (*admit.CodeWriteRefusal, bool) {
+	var codeErr *admit.CodeWriteRefusal
+	if errors.As(err, &codeErr) {
+		return codeErr, true
+	}
+	var refusal *admit.Refusal
+	if errors.As(err, &refusal) && refusal.CodeWrite != nil {
+		return refusal.CodeWrite, true
+	}
+	return nil, false
+}
+
 // RecordsCodedReject returns a domain-typed coded error raised by a record
 // reader (such as SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND,
 // SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
@@ -269,6 +283,9 @@ func causeKind(err error) ErrorKind {
 	if _, ok := PlanInvalidRefusal(err); ok {
 		return PlanInvalid
 	}
+	if _, ok := CodeWriteRefusal(err); ok {
+		return Admission
+	}
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
 	}
@@ -333,6 +350,9 @@ func prepareError(tokens []string, err error) error {
 		}
 		if denied.RequestInvalid != nil {
 			return classify(PlanInvalid, err)
+		}
+		if denied.CodeWrite != nil {
+			return classify(Admission, err)
 		}
 		if denied.Records {
 			return classify(RecordsReadOnly, err)

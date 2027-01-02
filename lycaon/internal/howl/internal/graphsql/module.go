@@ -32,6 +32,7 @@ type Module struct {
 	spans        *statementSpans
 	namedPaths   map[string]bool
 	linePathIDs  map[fileSpanKey]int64
+	staging      *codeStagingState
 }
 type scope struct {
 	budget relation.Budget
@@ -85,6 +86,9 @@ func (m *Module) Unbind(alias string) {
 		old.clear()
 	}
 	delete(m.aliases, alias)
+	if m.staging != nil {
+		delete(m.staging.writable, strings.ToLower(alias))
+	}
 }
 func (m *Module) Begin(ctx context.Context) {
 	m.statement = ctx

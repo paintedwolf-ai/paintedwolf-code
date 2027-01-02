@@ -33,6 +33,9 @@ type Invocation struct {
 	// Records makes record relations writable for the tool call. Nil leaves
 	// every record relation read-only.
 	Records *RecordRequests
+	// Code makes code tables (lines, definitions, files) writable for the tool
+	// call. Nil leaves every code table read-only.
+	Code *CodeWriteHost
 	// Secrets knows the secrets that the script's text stands for. Nil means none.
 	Secrets SecretText
 }

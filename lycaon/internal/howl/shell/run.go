@@ -95,7 +95,7 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if errors.Is(err, errQuit) {
 		err = nil
 	}
-	if err == nil && (s.store.tx.dirty || len(s.records.StagedRequests()) != 0) {
+	if err == nil && (s.store.tx.dirty || len(s.records.StagedRequests()) != 0 || s.module.HasStagedEdits()) {
 		err = fail(UncommittedTransaction, "input ended before commit")
 	}
 	if err != nil {
@@ -305,7 +305,12 @@ func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, deferr
 		if err := s.beginRequests(p); err != nil {
 			return err
 		}
-		return s.endRequests(ctx, p, own, s.write(ctx, p, deps, deferredRecordReads, read))
+		if err := s.beginCodeWrites(p); err != nil {
+			return err
+		}
+		err := s.write(ctx, p, deps, deferredRecordReads, read)
+		err = s.endCodeWrites(ctx, p, own, err)
+		return s.endRequests(ctx, p, own, err)
 	})
 }
 

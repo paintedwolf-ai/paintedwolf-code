@@ -187,6 +187,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
+	writableCode := bindCodeWrites(in.Code, s.module, main, ro)
 	recordsSchemas := map[string]bool{}
 	if main.Records {
 		recordsSchemas["main"] = true
@@ -199,6 +200,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		Sourceless:      map[string]bool{"main": main.Records},
 		Reach:           main.Reach,
 		WritableRecords: writableRecords,
+		WritableCode:    writableCode,
 		RecordsSchemas:  recordsSchemas,
 		SavedOverrides:  map[admit.Object]bool{},
 	}

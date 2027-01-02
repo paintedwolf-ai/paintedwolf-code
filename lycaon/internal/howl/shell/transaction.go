@@ -88,6 +88,9 @@ func (s *session) forget() {
 	if s.records != nil {
 		s.records.DiscardStaged()
 	}
+	if s.module != nil {
+		s.module.DiscardStaged()
+	}
 	s.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
@@ -97,6 +100,9 @@ func (s *session) forget() {
 func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own bool) error {
 	if !p.Persistent() {
 		return nil
+	}
+	if s.module != nil && s.module.HasStagedEdits() {
+		return mixedTransactionErr()
 	}
 	if s.store.isStaged() {
 		return s.admitStaged(ctx, deps, own)
@@ -168,6 +174,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			return s.takeBack(ctx, classify(RecordsCopyRefused, ref))
 		}
 	}
+	codeEdits := s.module.StagedEdits()
+	if len(codeEdits) > 0 && s.store.tx.dirty {
+		return s.takeBack(ctx, mixedTransactionErr())
+	}
 	requests := s.records.StagedRequests()
 	s.result.ask(requests)
 	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, requests)
@@ -182,8 +192,16 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if s.records != nil {
 			s.records.DiscardStaged()
 		}
+		if s.module != nil {
+			s.module.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
+		if len(codeEdits) > 0 && s.store.in.Code != nil && s.store.in.Code.Commit != nil {
+			if err := s.store.in.Code.Commit(ctx, codeEdits); err != nil {
+				return err
+			}
+		}
 		return s.keepRecord(s.store.commitRequests(ctx, proposal))
 	}
 	if s.store.isStaged() {
@@ -300,6 +318,9 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		if s.records != nil {
 			s.records.PushSavepoint(p.Savepoint)
 		}
+		if s.module != nil {
+			s.module.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		s.discard(m.output)
@@ -312,10 +333,16 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		if s.records != nil {
 			s.records.RollbackSavepoint(p.Savepoint)
 		}
+		if s.module != nil {
+			s.module.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
 		if s.records != nil {
 			s.records.ReleaseSavepoint(p.Savepoint)
+		}
+		if s.module != nil {
+			s.module.ReleaseSavepoint(p.Savepoint)
 		}
 	case "ROLLBACK":
 		s.forget()

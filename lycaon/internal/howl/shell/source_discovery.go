@@ -47,6 +47,11 @@ func (d sourceDiscovery) find(ctx context.Context, p *admit.Plan) (proof, omissi
 			reads[o] = nil
 		}
 	}
+	for o := range p.CodeWrites {
+		if _, ok := reads[o]; !ok {
+			reads[o] = nil
+		}
+	}
 	catalog := false
 	metadataOnly := p.Explain != 0 || strings.EqualFold(p.Tokens[0], "pragma")
 	if !metadataOnly && !p.DDL && len(p.Writes) == 0 {

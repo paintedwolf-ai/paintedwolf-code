@@ -13,6 +13,7 @@ import (
 
 	"modernc.org/sqlite/vtab"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -21,7 +22,7 @@ var indexedColumns = [...]string{"callee_id", "caller_id", "callee", "path"}
 type table struct {
 	m   *Module
 	key tableKey
-	obj interface{ Position(string) int }
+	obj schema.Object
 }
 
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
@@ -71,6 +72,9 @@ type cursor struct {
 	ctx           context.Context
 	subset        []int32
 	indexed       bool
+	useOverlay    bool
+	overlayRows   [][]any
+	overlayIDs    []int64
 	offset        int
 	lazyPath      string
 	lazyText      string
@@ -86,7 +90,9 @@ func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
 		return err
 	}
 	c.offset, c.indexed, c.subset = 0, false, nil
+	c.useOverlay, c.overlayRows, c.overlayIDs = false, nil, nil
 	if n == 0 {
+		c.buildOverlay(0, "")
 		return c.position()
 	}
 	if len(args) != 1 {
@@ -94,6 +100,7 @@ func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
 	}
 	value, ok := args[0].(string)
 	if !ok {
+		c.buildOverlay(0, "")
 		return c.position()
 	} // Let SQLite apply its own NULL and affinity semantics.
 	col := n - 1
@@ -116,7 +123,52 @@ func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
 	}
 	c.indexed = true
 	c.subset = idx[first:last]
+	c.buildOverlay(n, value)
 	return c.position()
+}
+
+func (c *cursor) buildOverlay(idxNum int, filterVal string) {
+	if _, writable := c.t.writable(); !writable || c.t.m.staging == nil {
+		return
+	}
+	st := c.t.m.staging
+	alias, name := c.t.key.alias, c.t.key.name
+	appendBase := func(row []any) {
+		rid := st.stableBaseRowID(alias, name, stableCodeKey(name, row))
+		st.recordBaseRow(alias, name, rid, row)
+		overlaid, alive := st.overlayBaseRow(alias, name, rid, row)
+		if !alive {
+			return
+		}
+		c.overlayRows = append(c.overlayRows, overlaid)
+		c.overlayIDs = append(c.overlayIDs, rid)
+	}
+	if c.indexed {
+		for _, idx := range c.subset {
+			appendBase(c.s.rows[idx])
+		}
+	} else {
+		for _, row := range c.s.rows {
+			appendBase(row)
+		}
+	}
+	for _, ins := range st.stagedInsertsFor(alias, name) {
+		row := c.t.stagedInsertSlice(ins.edit)
+		if row == nil {
+			continue
+		}
+		if idxNum > 0 {
+			col := idxNum - 1
+			if col < len(row) {
+				if s, ok := row[col].(string); !ok || s != filterVal {
+					continue
+				}
+			}
+		}
+		c.overlayRows = append(c.overlayRows, row)
+		c.overlayIDs = append(c.overlayIDs, ins.rowID)
+	}
+	c.useOverlay = true
 }
 
 // index lists the rows that have text in col by that text. Rows with the same
@@ -160,6 +212,9 @@ func (c *cursor) position() error {
 	return nil
 }
 func (c *cursor) Eof() bool {
+	if c.useOverlay {
+		return c.offset >= len(c.overlayRows)
+	}
 	if c.indexed {
 		return c.offset >= len(c.subset)
 	}
@@ -178,11 +233,22 @@ func (c *cursor) row() (int, error) {
 	return c.offset, nil
 }
 func (c *cursor) Column(col int) (vtab.Value, error) {
-	i, err := c.row()
-	if err != nil {
-		return nil, err
+	var row []any
+	if c.useOverlay {
+		if err := c.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if c.Eof() {
+			return nil, errors.New("exhausted cursor")
+		}
+		row = c.overlayRows[c.offset]
+	} else {
+		i, err := c.row()
+		if err != nil {
+			return nil, err
+		}
+		row = c.s.rows[i]
 	}
-	row := c.s.rows[i]
 	if col < 0 || col >= len(row) {
 		return nil, errors.New("invalid graph column")
 	}
@@ -190,9 +256,17 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 		switch {
 		case c.t.key.name == "files" && col == 3:
 			path, _ := row[0].(string)
-			return c.lazyFileContent(path)
+			v, err := c.lazyFileContent(path)
+			if err == nil && c.useOverlay && v != nil {
+				c.t.m.staging.updateBaseRowCol(c.t.key.alias, c.t.key.name, c.overlayIDs[c.offset], col, v)
+			}
+			return v, err
 		case c.t.key.name == "definitions" && col == 8:
-			return c.lazyDefinitionBody(row)
+			v, err := c.lazyDefinitionBody(row)
+			if err == nil && c.useOverlay && v != nil {
+				c.t.m.staging.updateBaseRowCol(c.t.key.alias, c.t.key.name, c.overlayIDs[c.offset], col, v)
+			}
+			return v, err
 		}
 	}
 	return row[col], nil
@@ -310,6 +384,15 @@ func (c *cursor) lazyDefinitionBody(row []any) (vtab.Value, error) {
 	return body, nil
 }
 func (c *cursor) Rowid() (int64, error) {
+	if c.useOverlay {
+		if err := c.ctx.Err(); err != nil {
+			return 0, err
+		}
+		if c.Eof() {
+			return 0, errors.New("exhausted cursor")
+		}
+		return c.overlayIDs[c.offset], nil
+	}
 	i, err := c.row()
 	return int64(i + 1), err
 }

@@ -37,6 +37,9 @@ type Plan struct {
 	RequestWrites      map[Object]bool
 	RequestWriteCols   map[Object]map[string]bool
 	RequestForm        recordrelations.WriteFormKind
+	CodeWrites         map[Object]bool
+	CodeWriteCols      map[Object]map[string]bool
+	CodeForm           CodeWriteForm
 	Control, Savepoint string
 	DDL                bool
 	actions            map[Action]bool
@@ -131,6 +134,7 @@ type Refusal struct {
 	NotAvailable    *recordrelations.NotAvailableError
 	HostOwned       *recordrelations.HostOwnedError
 	RequestInvalid  *recordrelations.RequestInvalidError
+	CodeWrite       *CodeWriteRefusal
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -179,6 +183,10 @@ type Policy struct {
 	// WritableRecords holds the record relations this invocation may write, by
 	// folded name. Every other relation is read-only.
 	WritableRecords map[string]recordrelations.Relation
+	// WritableCode holds the code relations this invocation may write, by
+	// folded name (lines, definitions, files). Every other graph relation is
+	// derived and read-only.
+	WritableCode map[string]CodeWriteSpec
 	// RecordsSchemas tracks attached schema aliases bound to the records database.
 	RecordsSchemas map[string]bool
 	// SavedOverrides tracks existing user tables/views in stored databases whose
@@ -327,6 +335,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	if ref := a.checkRecordTargetDDL(tokens); ref != nil {
 		return nil, ref
 	}
+	if ref := a.checkCodeTargetDDL(tokens); ref != nil {
+		return nil, ref
+	}
 	var denied error
 	var needPlaces bool
 	var unplaced []Action
@@ -411,6 +422,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	if ref := a.checkRequestUpdates(p); ref != nil {
 		return nil, ref
 	}
+	if ref := a.checkCodeUpdates(p); ref != nil {
+		return nil, ref
+	}
 	return p, nil
 }
 
@@ -420,6 +434,9 @@ func (a Policy) judge(p *Plan, v Action) *Refusal {
 		return &Refusal{Code: v.Code, Database: v.Database, NotAvailable: unavailable}
 	}
 	if refusal := a.checkRecordWriteRefusal(p, v); refusal != nil {
+		return refusal
+	}
+	if refusal := a.checkCodeWriteRefusal(p, v); refusal != nil {
 		return refusal
 	}
 	if a.record(p, v) {
@@ -564,6 +581,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 			return p.DDL && (db == "temp" || db == "main")
 		}
 		if a.recordRequestWrite(p, v) {
+			return true
+		}
+		if a.recordCodeWrite(p, v) {
 			return true
 		}
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
