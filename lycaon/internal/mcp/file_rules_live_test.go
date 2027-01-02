@@ -88,8 +88,10 @@ func TestStdioMCPKeepsUserPathRules(t *testing.T) {
 	if !ok || box == nil {
 		t.Fatal("expected confinement for control cat command")
 	}
+	launch := execpkg.AgentLaunch(execpkg.LaunchAgentCommand, "control-cat", box)
+	launch.PathAuthority = confine.NativeLaunchPaths(projectRoot)
 	cmd, cleanup, err := execpkg.PrepareCommand(t.Context(), catBin, []string{secretFile}, execpkg.ExecOpts{
-		Launch: execpkg.AgentLaunch(execpkg.LaunchAgentCommand, "control-cat", box),
+		Launch: launch,
 		Env:    []string{"PATH=" + os.Getenv("PATH")},
 	})
 	testutil.FailErr(t, "prepare control cat", err)
