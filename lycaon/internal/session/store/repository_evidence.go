@@ -17,7 +17,7 @@ type EvidenceRepository interface {
 	CommitDeliveredSource(ctx context.Context, sessionID string, observation evidence.DeliveredSourceObservation) (string, error)
 	DeliveredSources(ctx context.Context, sessionID, rootID, path string) ([]toolcontract.SourcePin, error)
 	DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error)
-	ReadPaths(ctx context.Context, sessionID string) ([]string, error)
+	ReadPaths(ctx context.Context, sessionID string, limit int) ([]string, int, error)
 	CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error

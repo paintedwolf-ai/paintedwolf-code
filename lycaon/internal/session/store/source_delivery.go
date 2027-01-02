@@ -110,36 +110,34 @@ func (r *sqlEvidence) DeliveredSourcePaths(ctx context.Context, sessionID, rootI
 	return r.core.queries.ListSourceDeliveryPathsUnder(ctx, db.ListSourceDeliveryPathsUnderParams{SessionID: sessionID, RootID: rootID, Folder: folder})
 }
 
-// ReadPaths returns the distinct file paths this session has read, in
-// first-observed order, formatted for display across attached roots.
-func (r *sqlEvidence) ReadPaths(ctx context.Context, sessionID string) ([]string, error) {
+// ReadPaths returns up to limit distinct file paths this session has read,
+// most recently read first, formatted for display across attached roots,
+// along with the count of earlier distinct reads left out.
+func (r *sqlEvidence) ReadPaths(ctx context.Context, sessionID string, limit int) ([]string, int, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil, nil
+	if sessionID == "" || limit <= 0 {
+		return nil, 0, nil
 	}
-	rows, err := r.core.queries.ListEvidenceRecords(ctx, sessionID)
+	rows, err := r.core.queries.ListRecentSourceDeliveryPaths(ctx, db.ListRecentSourceDeliveryPathsParams{
+		SessionID: sessionID,
+		PageLimit: int64(limit),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list read paths: %w", err)
+		return nil, 0, fmt.Errorf("list read paths: %w", err)
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	roots, err := evidenceCitationRoots(ctx, r.core.queries, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve read path roots: %w", err)
+		return nil, 0, fmt.Errorf("resolve read path roots: %w", err)
 	}
-	seen := map[string]bool{}
-	var out []string
+	seen := make(map[string]bool, len(rows))
+	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if row.Kind != evidence.SourceDeliveryKind {
-			continue
-		}
-		if evidence.RecordMarksSecretExposure(evidence.Record{Handle: row.Handle}) {
-			continue
-		}
 		rel := strings.TrimSpace(row.Path)
 		if rel == "" {
 			continue
@@ -155,5 +153,6 @@ func (r *sqlEvidence) ReadPaths(ctx context.Context, sessionID string) ([]string
 			out = append(out, display)
 		}
 	}
-	return out, nil
+	omitted := max(0, int(rows[0].TotalCount)-len(rows))
+	return out, omitted, nil
 }

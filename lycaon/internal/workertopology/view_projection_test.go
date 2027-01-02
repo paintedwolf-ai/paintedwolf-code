@@ -115,6 +115,8 @@ func TestWorkflowUnitProjectionAgreesWithWorkerState(t *testing.T) {
 
 type unitStateFixture struct {
 	runID     string
+	sessionID string
+	records   *workerrecords.Store
 	queue     *worker.SQLQueue
 	tasks     *stubTaskReads
 	rt        *workertopology.Runtime
@@ -162,6 +164,8 @@ func newUnitStateFixture(t *testing.T) *unitStateFixture {
 
 	return &unitStateFixture{
 		runID:     runID,
+		sessionID: sessionID,
+		records:   records,
 		queue:     services.Queue,
 		tasks:     tasks,
 		rt:        rt,
@@ -169,6 +173,240 @@ func newUnitStateFixture(t *testing.T) *unitStateFixture {
 		unit:      units[0],
 		overrides: overrides,
 	}
+}
+
+func (f *unitStateFixture) actor() workerrecords.Actor {
+	return workerrecords.Actor{
+		SessionID:   f.sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: f.sessionID,
+	}
+}
+
+func (f *unitStateFixture) claimAndComplete(t *testing.T, res api.WorkerResult) api.WorkerTask {
+	t.Helper()
+	claimed, err := f.queue.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID:       testdbseed.DefaultProjectID,
+		ClaimedBy:       "fixture",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim", err)
+	won, err := f.queue.Complete(t.Context(), claimed, res)
+	if err != nil || !won {
+		t.Fatalf("complete: won=%v err=%v", won, err)
+	}
+	return claimed
+}
+
+// Closing a worker after it delivered an accepted result must preserve the
+// round's settled outcome so the finished batch stays done for both close reasons.
+func TestClosedWorkerAfterDeliveryKeepsBatchDone(t *testing.T) {
+	for _, reason := range []string{workerrecords.CloseWithdrawn, workerrecords.CloseChatDeleted} {
+		t.Run("delivered then closed ("+reason+")", func(t *testing.T) {
+			f := newUnitStateFixture(t)
+			f.dispatch(t)
+			f.claimAndComplete(t, api.WorkerResult{
+				Status:  string(api.WorkerSummaryStatusComplete),
+				Summary: "audit complete",
+				CompletionReport: &api.WorkerCompletionReport{
+					LegStatus: api.CompletionLegStatusComplete,
+				},
+			})
+
+			_, err := f.records.Close(t.Context(), f.actor(), workerrecords.Op{ID: "close-" + reason}, f.unit.WorkerID, reason)
+			testutil.FailErr(t, "Close", err)
+
+			unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+			testutil.FailErr(t, "GetUnit", err)
+			if unit.Status != api.LegStatusComplete {
+				t.Fatalf("unit status = %q, want %q", unit.Status, api.LegStatusComplete)
+			}
+			batch, err := f.rt.GetBatch(t.Context(), f.batch.ID)
+			testutil.FailErr(t, "GetBatch", err)
+			if batch.Status != orchestration.TopologyBatchDone {
+				t.Fatalf("batch status = %q, want %q", batch.Status, orchestration.TopologyBatchDone)
+			}
+			statuses, err := f.rt.WorkflowWorkStatuses(t.Context(), f.runID)
+			testutil.FailErr(t, "WorkflowWorkStatuses", err)
+			if statuses[f.unit.WorkID] != api.LegStatusComplete {
+				t.Fatalf("WorkflowWorkStatuses[%q] = %q, want %q", f.unit.WorkID, statuses[f.unit.WorkID], api.LegStatusComplete)
+			}
+		})
+	}
+
+	t.Run("closed without a settled round is canceled", func(t *testing.T) {
+		f := newUnitStateFixture(t)
+		_, err := f.records.Close(t.Context(), f.actor(), workerrecords.Op{ID: "close-early"}, f.unit.WorkerID, workerrecords.CloseWithdrawn)
+		testutil.FailErr(t, "Close", err)
+
+		unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit", err)
+		if unit.Status != api.LegStatusCanceled {
+			t.Fatalf("unit status = %q, want %q", unit.Status, api.LegStatusCanceled)
+		}
+		batch, err := f.rt.GetBatch(t.Context(), f.batch.ID)
+		testutil.FailErr(t, "GetBatch", err)
+		if batch.Status != orchestration.TopologyBatchFailed {
+			t.Fatalf("batch status = %q, want %q", batch.Status, orchestration.TopologyBatchFailed)
+		}
+	})
+
+	t.Run("closed after unreported round is failed", func(t *testing.T) {
+		f := newUnitStateFixture(t)
+		f.dispatch(t)
+		f.claimAndComplete(t, api.WorkerResult{
+			Status:  string(api.WorkerSummaryStatusComplete),
+			Summary: "ended without report",
+		})
+		_, err := f.records.Close(t.Context(), f.actor(), workerrecords.Op{ID: "close-unreported"}, f.unit.WorkerID, workerrecords.CloseWithdrawn)
+		testutil.FailErr(t, "Close", err)
+
+		unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit", err)
+		if unit.Status != api.LegStatusFailed {
+			t.Fatalf("unit status = %q, want %q", unit.Status, api.LegStatusFailed)
+		}
+	})
+}
+
+// A blocked completion report fails the unit and carries what stood in its way;
+// partial completes only when no continuation round follows, and is never
+// readable as complete while a next round is admitted.
+func TestBlockedPartialAndContinuationRoundProjection(t *testing.T) {
+	t.Run("blocked maps to failed with worker reason", func(t *testing.T) {
+		f := newUnitStateFixture(t)
+		f.dispatch(t)
+		f.claimAndComplete(t, api.WorkerResult{
+			Status:     string(api.WorkerSummaryStatusPartial),
+			Provenance: api.WorkerResultProvenanceCompleteLeg,
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus:     api.CompletionLegStatusBlocked,
+				RemainingRisk: []string{"Missing database credentials"},
+			},
+		})
+
+		unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit", err)
+		if unit.Status != api.LegStatusFailed {
+			t.Fatalf("unit status = %q, want %q", unit.Status, api.LegStatusFailed)
+		}
+		if unit.Summary != "Missing database credentials" {
+			t.Fatalf("unit summary = %q, want %q", unit.Summary, "Missing database credentials")
+		}
+		batch, err := f.rt.GetBatch(t.Context(), f.batch.ID)
+		testutil.FailErr(t, "GetBatch", err)
+		if batch.Status != orchestration.TopologyBatchFailed {
+			t.Fatalf("batch status = %q, want %q", batch.Status, orchestration.TopologyBatchFailed)
+		}
+	})
+
+	t.Run("partial without next round is complete", func(t *testing.T) {
+		f := newUnitStateFixture(t)
+		f.dispatch(t)
+		// With Provenance unset or MaxRounds reached, no continuation round is admitted.
+		f.claimAndComplete(t, api.WorkerResult{
+			Status:  string(api.WorkerSummaryStatusPartial),
+			Summary: "partial findings delivered",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus: api.CompletionLegStatusPartial,
+				Brief:     "partial findings delivered",
+			},
+		})
+
+		unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit", err)
+		if unit.Status != api.LegStatusComplete {
+			t.Fatalf("unit status = %q, want %q", unit.Status, api.LegStatusComplete)
+		}
+	})
+
+	t.Run("partial with continuation round is never readable as complete", func(t *testing.T) {
+		f := newUnitStateFixture(t)
+		job1 := f.dispatch(t)
+		// Even if observed directly on round 1 with NextRound set (CarriesOn),
+		// the unit must not project as complete.
+		claimed1, err := f.queue.ClaimNext(t.Context(), worker.ClaimRequest{
+			ProjectID:       testdbseed.DefaultProjectID,
+			ClaimedBy:       "fixture",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "claim round 1", err)
+		if claimed1.ID != job1 {
+			t.Fatalf("claimed = %q, want %q", claimed1.ID, job1)
+		}
+
+		// Before settlement: running, not complete.
+		beforeUnit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit before settlement", err)
+		if beforeUnit.Status == api.LegStatusComplete {
+			t.Fatalf("unit status before settlement = %q, must not be complete", beforeUnit.Status)
+		}
+
+		// Complete round 1 with partial + CompleteLeg provenance: round 1 settles
+		// and round 2 is admitted in one transaction.
+		won, err := f.queue.Complete(t.Context(), claimed1, api.WorkerResult{
+			Status:     string(api.WorkerSummaryStatusPartial),
+			Provenance: api.WorkerResultProvenanceCompleteLeg,
+			Summary:    "part 1 done",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus: api.CompletionLegStatusPartial,
+				Brief:     "part 1 done",
+			},
+		})
+		if err != nil || !won {
+			t.Fatalf("complete round 1: won=%v err=%v", won, err)
+		}
+
+		// Immediately after settlement: round 2 is already the latest round
+		// (queued/dispatched), never complete.
+		midUnit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit between rounds", err)
+		if midUnit.Status == api.LegStatusComplete {
+			t.Fatalf("unit status while next round admitted = %q, must not be complete", midUnit.Status)
+		}
+		if midUnit.Status != api.LegStatusDispatched {
+			t.Fatalf("unit status while next round admitted = %q, want %q", midUnit.Status, api.LegStatusDispatched)
+		}
+
+		// Also verify the standing CarriesOn guard directly: a settled round
+		// with NextRound > 0 and NextRefused == "" never projects as complete.
+		f2 := newUnitStateFixture(t)
+		j2 := f2.dispatch(t)
+		f2.claimAndComplete(t, api.WorkerResult{
+			Status:  string(api.WorkerSummaryStatusPartial),
+			Summary: "part 1",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus: api.CompletionLegStatusPartial,
+			},
+		})
+		f2.override(j2, func(task *api.WorkerTask) {
+			task.Result.NextRound = 2
+			task.Result.NextRefused = ""
+		})
+		carriesUnit, err := f2.rt.GetUnit(t.Context(), f2.batch.ID, f2.unit.ID)
+		testutil.FailErr(t, "GetUnit with CarriesOn", err)
+		if carriesUnit.Status == api.LegStatusComplete {
+			t.Fatalf("unit status with CarriesOn = %q, must not be complete", carriesUnit.Status)
+		}
+		if carriesUnit.Status != api.LegStatusDispatched {
+			t.Fatalf("unit status with CarriesOn = %q, want %q", carriesUnit.Status, api.LegStatusDispatched)
+		}
+
+		// Once round 2 itself finishes complete, the unit becomes complete.
+		f.claimAndComplete(t, api.WorkerResult{
+			Status:     string(api.WorkerSummaryStatusComplete),
+			Provenance: api.WorkerResultProvenanceCompleteLeg,
+			Summary:    "all done",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus: api.CompletionLegStatusComplete,
+			},
+		})
+		doneUnit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.unit.ID)
+		testutil.FailErr(t, "GetUnit after round 2", err)
+		if doneUnit.Status != api.LegStatusComplete {
+			t.Fatalf("unit status after round 2 = %q, want %q", doneUnit.Status, api.LegStatusComplete)
+		}
+	})
 }
 
 func (f *unitStateFixture) dispatch(t *testing.T) string {

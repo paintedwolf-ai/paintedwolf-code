@@ -68,8 +68,8 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.source = workerroster.Source{
 		Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec},
-		ReadPaths: func(_ context.Context, childSessionID string) ([]string, error) {
-			return f.reads[childSessionID], nil
+		ReadPaths: func(_ context.Context, childSessionID string, _ int) ([]string, int, error) {
+			return f.reads[childSessionID], 0, nil
 		},
 		Shown: workerroster.NewShownQuestions(),
 	}

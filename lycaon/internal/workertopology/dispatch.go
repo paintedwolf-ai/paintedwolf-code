@@ -205,23 +205,78 @@ func (r *Runtime) projectWorkerUnit(
 		return "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 	}
 	status = legStatusFromView(obs.View, obs.Facts, true, obs.LatestJob)
-	if status == api.LegStatusComplete && obs.LatestJob.Result != nil {
-		summary = strings.TrimSpace(obs.LatestJob.Result.Summary)
+	switch status {
+	case api.LegStatusComplete:
+		if obs.LatestJob.Result != nil {
+			summary = strings.TrimSpace(obs.LatestJob.Result.Summary)
+		}
+	case api.LegStatusFailed:
+		summary = unitFailureSummary(obs.LatestJob)
 	}
 	return status, summary, jobID, nil
+}
+
+func unitFailureSummary(job *api.WorkerTask) string {
+	if job == nil {
+		return ""
+	}
+	if job.Result != nil {
+		if s := strings.TrimSpace(job.Result.Summary); s != "" {
+			return s
+		}
+		if cr := job.Result.CompletionReport; cr != nil {
+			if b := strings.TrimSpace(cr.Brief); b != "" {
+				return b
+			}
+			var risks []string
+			for _, risk := range cr.RemainingRisk {
+				if trimmed := strings.TrimSpace(risk); trimmed != "" {
+					risks = append(risks, trimmed)
+				}
+			}
+			if len(risks) > 0 {
+				return strings.Join(risks, "; ")
+			}
+			var gaps []string
+			for _, gap := range cr.CoverageGaps {
+				if reason := strings.TrimSpace(gap.Reason); reason != "" {
+					gaps = append(gaps, reason)
+				} else if subj := strings.TrimSpace(gap.Subject); subj != "" {
+					gaps = append(gaps, subj)
+				}
+			}
+			if len(gaps) > 0 {
+				return strings.Join(gaps, "; ")
+			}
+		}
+		if r := strings.TrimSpace(job.Result.Response); r != "" {
+			return r
+		}
+	}
+	return strings.TrimSpace(job.Error)
+}
+
+func settledRoundLegStatus(viewState api.WorkerState, latest *workerstate.Round, job *api.WorkerTask) api.LegStatus {
+	if viewState != api.WorkerStateClosed && job != nil && workeroutcomes.TaskResultStanding(job).CarriesOn() {
+		return api.LegStatusDispatched
+	}
+	if latest != nil && latest.Reported {
+		if job != nil && api.WorkerTaskLegStatus(*job) == string(api.CompletionLegStatusBlocked) {
+			return api.LegStatusFailed
+		}
+		return api.LegStatusComplete
+	}
+	if job != nil && job.Status == api.WorkerStatusCanceled {
+		return api.LegStatusCanceled
+	}
+	return api.LegStatusFailed
 }
 
 func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound bool, job *api.WorkerTask) api.LegStatus {
 	switch view.State {
 	case api.WorkerStateClosed:
-		if view.Reason == workerstate.ReasonSessionUnusable && hasRound && facts.Latest != nil && facts.Latest.Settled {
-			if facts.Latest.Reported {
-				return api.LegStatusComplete
-			}
-			if job != nil && job.Status == api.WorkerStatusCanceled {
-				return api.LegStatusCanceled
-			}
-			return api.LegStatusFailed
+		if hasRound && facts.Latest != nil && facts.Latest.Settled {
+			return settledRoundLegStatus(view.State, facts.Latest, job)
 		}
 		return api.LegStatusCanceled
 	case api.WorkerStatePlanned:
@@ -234,17 +289,14 @@ func legStatusFromView(view workerstate.View, facts workerstate.Facts, hasRound 
 		}
 		return api.LegStatusRunning
 	case api.WorkerStateDelivered:
-		return api.LegStatusComplete
+		return settledRoundLegStatus(view.State, facts.Latest, job)
 	case api.WorkerStateIdle:
 		if !hasRound {
 			return api.LegStatusPending
 		}
-		return api.LegStatusComplete
+		return settledRoundLegStatus(view.State, facts.Latest, job)
 	case api.WorkerStateFailed:
-		if job != nil && job.Status == api.WorkerStatusCanceled {
-			return api.LegStatusCanceled
-		}
-		return api.LegStatusFailed
+		return settledRoundLegStatus(view.State, facts.Latest, job)
 	case api.WorkerStateRecovering:
 		if !hasRound {
 			return api.LegStatusPending
