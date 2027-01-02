@@ -1863,6 +1863,12 @@ host_facts:
  - name: paintedwolf.git_nested_repository
    type: string
    diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_link
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_entry
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_replaced_folder
    type: string
    diagnostic: true
