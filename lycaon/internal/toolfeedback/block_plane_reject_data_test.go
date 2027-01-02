@@ -331,3 +331,23 @@ func TestAskModeDatabaseChangeRefusalRendersThroughBlockPlane(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowTransitionNotArmedRendersObservedPhase(t *testing.T) {
+	bp := stockBlockPlane(t)
+	reject := &toolrejection.ToolReject{
+		Code: policycode.WorkflowTransitionNotArmed,
+		Data: map[string]any{
+			"phase":           "plan",
+			"blocked":         "fanout_planned",
+			"next_phase_open": false,
+		},
+	}
+	err := bp.RejectObservation(t.Context(), "command", "coordinator", nil, reject)
+	refusal, ok := guidance.RefusalFromError(err)
+	if !ok || refusal.Code() != policycode.WorkflowTransitionNotArmed {
+		t.Fatalf("refusal = %v, want %s", err, policycode.WorkflowTransitionNotArmed)
+	}
+	if !strings.Contains(refusal.Body, "in phase `plan`") {
+		t.Fatalf("refusal body lost phase name: %s", refusal.Body)
+	}
+}

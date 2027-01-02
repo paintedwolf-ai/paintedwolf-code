@@ -214,6 +214,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 		if base := stringFromMap(tr.Data, "base_overlay_id"); base != "" {
 			gc.Workers.BaseOverlayID = base
 		}
+		if phase := stringFromMap(tr.Data, "phase"); phase != "" && gc.Session.Phase == "" {
+			gc.Session.Phase = phase
+		}
 		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
 			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {
 				gc.ObservationData["command"] = stage

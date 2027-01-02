@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -50,7 +50,7 @@ func (s *commandProgramSession) proposedWorkflow(t *testing.T) string {
 // program without a question. Nothing starts, and no file is written.
 func TestAProgramComposesAndProposesAWorkflow(t *testing.T) {
 	p := newProgramHost(t)
-	s := p.coordinatorRuns(t, recordsScript(composesHotfix+"\n"+proposesHotfix+"\nSELECT workflow_id, workflow_version FROM workflow_compositions;"), wire.CreateSessionRequest{})
+	s := p.coordinatorRuns(t, recordsScript(composesHotfix+"\n"+proposesHotfix+"\nSELECT id, version FROM workflows WHERE source = 'composed';"), wire.CreateSessionRequest{})
 	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 
 	if got := s.outcome(t, "program-1"); got.Status != 0 || got.Stdout != "quick-fix|1.0.0\n" {
@@ -190,7 +190,7 @@ func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
 	p := newProgramHost(t)
 	for _, c := range []struct{ name, program, phase, says string }{
 		{name: "next", program: legs + "\nINSERT INTO phase_exits(transition_id) VALUES ('next');", phase: "execute", says: "the workflow is now in the phase execute"},
-		{name: "unplanned", program: "INSERT INTO phase_exits(transition_id) VALUES ('next');", phase: "plan", says: policycode.WorkflowGateUnmet.String()},
+		{name: "unplanned", program: "INSERT INTO phase_exits(transition_id) VALUES ('next');", phase: "plan", says: policycode.WorkflowTransitionNotArmed.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			posture := wire.SessionPostureOrchestrate
@@ -198,8 +198,12 @@ func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
 			run := s.startsWorkflow(t, "recon-pack", "")
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 
-			if got := s.toolText(t); !strings.Contains(got, c.says) {
+			got := s.toolText(t)
+			if !strings.Contains(got, c.says) {
 				t.Errorf("the result does not say %q: %s", c.says, got)
+			}
+			if c.name == "unplanned" && !strings.Contains(got, "in phase `plan`") {
+				t.Errorf("the refusal does not name phase plan: %s", got)
 			}
 			now, err := s.h.Workflows.Manager.Store.Runs.Get(t.Context(), run.ID)
 			testutil.FailErr(t, "read the run", err)
@@ -215,6 +219,32 @@ func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
 
 // switchingModel answers each prompt with what the test sets next.
 type switchingModel struct{ modelcall.LLMClient }
+
+// unofferedToolModel calls one retired tool even though it is not offered in
+// req.Tools, then finishes with follow-up text once the refusal arrives.
+type unofferedToolModel struct {
+	call   wire.ToolCall
+	called bool
+}
+
+func (m *unofferedToolModel) Complete(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	if !m.called {
+		m.called = true
+		return &modelcall.Completion{ToolCalls: []wire.ToolCall{m.call}}, nil
+	}
+	return &modelcall.Completion{Content: "Refused."}, nil
+}
+
+func (m *unofferedToolModel) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	comp, err := m.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan modelcall.StreamChunk, 1)
+	ch <- modelcall.StreamChunk{Done: true, Completion: comp}
+	close(ch)
+	return ch, nil
+}
 
 // A run on a sealed definition reads instructions that name removed tools. Each
 // such call is refused with the statement that does its work, and the run goes
@@ -251,9 +281,7 @@ func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing
 		_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = ? WHERE id = ?`, step.from, run.ID)
 		testutil.FailErr(t, "put the run in the phase "+step.from, err)
 		old, now := fmt.Sprintf("old-%d", i), fmt.Sprintf("now-%d", i)
-		model.LLMClient = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-			Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: old, Name: step.tool, Args: step.args}}, FollowUpText: "Refused.",
-		}}})
+		model.LLMClient = &unofferedToolModel{call: wire.ToolCall{ID: old, Name: step.tool, Args: step.args}}
 		testutil.FailErr(t, "call "+step.tool, s.prompt(t.Context()))
 		refusal := s.toolTextOf(t, old)
 		_, rest, _ := strings.Cut(refusal, "````sh\n")
@@ -312,8 +340,15 @@ func TestAProgramPlansWorkersFromABlueprint(t *testing.T) {
 			if got := s.toolText(t); !strings.Contains(got, says) {
 				t.Errorf("the result does not say %q: %s", says, got)
 			}
-			if got := s.startedWorkers(t); !slices.Equal(got, nil) {
-				t.Errorf("a plan started %v", got)
+			if got := s.column(t, `SELECT id FROM worker_jobs WHERE parent_session_id = ?`); len(got) != 0 {
+				t.Errorf("a plan started jobs %v", got)
+			}
+			var wantPlanned []string
+			if approved {
+				wantPlanned = []string{"first"}
+			}
+			if got := s.startedWorkers(t); !slices.Equal(got, wantPlanned) {
+				t.Errorf("planned workers %v, want %v", got, wantPlanned)
 			}
 		})
 	}
