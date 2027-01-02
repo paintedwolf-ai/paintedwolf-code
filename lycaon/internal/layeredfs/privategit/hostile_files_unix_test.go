@@ -42,6 +42,7 @@ func TestAWorkersRepositoryIsReadFromOrdinaryFilesOnly(t *testing.T) {
 			return answer(retainNewPrivateObjects(ctx, h.mgr, view, "."))
 		},
 		"at a checkpoint": func() string {
+			view.repos["."].kept = keptObjects{}
 			_, err := h.mgr.CaptureCheckpointGitState(ctx, h.viewID, "checkpoint")
 			return answer(err)
 		},
