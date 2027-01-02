@@ -139,6 +139,11 @@ func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
 	}
 	e.shownOnce.Do(func() {
 		shown := owedresults.StillShown(run.tc.Effects.Out.TakeShownEnds(), e.settlement.outcome.loss())
+		for _, job := range e.settlement.outcome.EndedJobs {
+			if end := owedresults.KindProcess.End(job.Handle); !slices.Contains(shown, end) {
+				shown = append(shown, end)
+			}
+		}
 		e.shown = append(shown, tools.FireEnds(e.fires)...)
 	})
 	return e.shown
@@ -721,9 +726,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(err, abandonErr)
-	}
-	for _, job := range outcome.EndedJobs {
-		run.tc.Effects.Out.AddLastingEnd(owedresults.KindProcess.End(job.Handle))
 	}
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{

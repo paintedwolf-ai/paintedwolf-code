@@ -42,7 +42,7 @@ func TestAnEndIsShownOnlyWithTheJobsOutput(t *testing.T) {
 					lines := outputs[size]
 					out, err := f.call(t, t.Context(), fmt.Sprintf("external -- /bin/sh -c 'i=0; while test $i -lt %d; do echo line-$((100+i)); i=$((i+1)); done; exit 3' &\n%s", lines, waits[wait]))
 					testutil.FailErr(t, "wait for the job", err)
-					checkShownEnds(t, f, call, decodeOutcome(t, out), lines)
+					checkShownEnds(t, f, call, decodeOutcome(t, out), lines, 1)
 				})
 			}
 		}
@@ -58,7 +58,7 @@ func TestManyEndedJobsFitOneResult(t *testing.T) {
 	out, err := f.call(t, t.Context(), fmt.Sprintf("for i in $(seq %d); do external -- /bin/sh -c 'yes line-100 | head -n 300' & done\nwait", jobs))
 	testutil.FailErr(t, "wait for the jobs", err)
 	outcome := decodeOutcome(t, out)
-	checkShownEnds(t, f, call, outcome, 300)
+	checkShownEnds(t, f, call, outcome, 300, jobs)
 	encoded, err := literaljson.Marshal(outcome.EndedJobs)
 	testutil.FailErr(t, "encode the ended jobs", err)
 	if len(outcome.EndedJobs) == 0 || len(outcome.EndedJobs)+outcome.OmittedEndedJobs != jobs || len(encoded) > command.CommandOutputBudget(smallContext) {
@@ -83,7 +83,7 @@ func offerRecords(t *testing.T, f *programFixture, readable bool) *tools.ToolInv
 	return call
 }
 
-func checkShownEnds(t *testing.T, f *programFixture, call *tools.ToolInvocationOut, outcome command.ProgramOutcome, lines int) {
+func checkShownEnds(t *testing.T, f *programFixture, call *tools.ToolInvocationOut, outcome command.ProgramOutcome, lines, started int) {
 	t.Helper()
 	told := map[string]bool{}
 	for _, job := range outcome.EndedJobs {
@@ -102,11 +102,10 @@ func checkShownEnds(t *testing.T, f *programFixture, call *tools.ToolInvocationO
 	if !maps.Equal(told, shown) {
 		t.Errorf("shown ends %v, want those of the told jobs %v", shown, told)
 	}
-	jobs := f.Background.LedgerJobs(f.Session)
-	if len(outcome.EndedJobs)+outcome.OmittedEndedJobs != len(jobs) {
-		t.Errorf("%d jobs told and %d omitted, want all %d that the command waited for", len(outcome.EndedJobs), outcome.OmittedEndedJobs, len(jobs))
+	if len(outcome.EndedJobs)+outcome.OmittedEndedJobs != started {
+		t.Errorf("%d jobs told and %d omitted, want all %d that the command waited for", len(outcome.EndedJobs), outcome.OmittedEndedJobs, started)
 	}
-	for _, job := range jobs {
+	for _, job := range f.Background.LedgerJobs(f.Session) {
 		if !told[job.Handle] && outcome.OmittedEndedJobs == 0 && lines*9 <= bgprocess.ReportedOutputBytes {
 			t.Errorf("job %s has a short output that is not told", job.Handle)
 		}
