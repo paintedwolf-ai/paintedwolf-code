@@ -34,3 +34,44 @@ func TestProgramWaitsFollowTheProgramIntoTheBackground(t *testing.T) {
 		t.Fatalf("job waits: begun=%d ended=%d, want 2 and 2", begun, ended)
 	}
 }
+
+func TestWaitedForLabels(t *testing.T) {
+	limit := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		state commandprogram.WaitState
+		want  string
+	}{
+		{
+			name:  "records alone",
+			state: commandprogram.WaitState{Records: true, Relations: []string{"notes"}},
+			want:  "Waiting for a change in workers",
+		},
+		{
+			name:  "records with a limit",
+			state: commandprogram.WaitState{Records: true, Relations: []string{"messages"}, Until: limit},
+			want:  "Waiting for a change in messages",
+		},
+		{
+			name:  "records with a job",
+			state: commandprogram.WaitState{Records: true, Relations: []string{"notes"}, Jobs: []string{"job-1"}},
+			want:  "Waiting for a change in workers",
+		},
+		{
+			name:  "two activities with different relations",
+			state: commandprogram.WaitState{Records: true, Relations: []string{"messages", "notes"}},
+			want:  "Waiting for a change in messages, workers",
+		},
+		{
+			name:  "clock relation alone",
+			state: commandprogram.WaitState{Records: true, Relations: []string{"elapsed"}},
+			want:  "Waiting for a set time",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := waitedFor(tc.state).Label(); got != tc.want {
+				t.Fatalf("waitedFor(%+v).Label() = %q, want %q", tc.state, got, tc.want)
+			}
+		})
+	}
+}
