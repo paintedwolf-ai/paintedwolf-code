@@ -39,29 +39,21 @@ var handlerErrorRules = []invariants.Invariant{{
 	Check:   handlersEmitOnlyDeclaredErrors,
 }}
 
-// handlerScan resolves registered handler error codes and detail emissions
-// once per corpus, releasing the temporary SSA program immediately afterward.
+// handlerScan resolves registered handler error codes and detail emissions,
+// releasing the handler-error analysis state as soon as the rule finishes.
 func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, detailEmissions, map[string]bool) {
-	type scan struct {
-		handlers     []*handlerErrors
-		details      detailEmissions
-		guardedCodes map[string]bool
-		problems     []handlerIssue
+	prog := tree.load(r.Types(), r.Go().ModuleDir)
+	prog.analyzeFallbacks(r.Types(), vocabularyStatus)
+	handlers, problems := prog.scan()
+	details := prog.detailsOf(handlers)
+	guardedCodes := prog.sentinels.guardedCodes
+	for _, h := range handlers {
+		h.roots = nil
 	}
-	s := invariants.Part(r.Corpus, "handler errors", func() (scan, error) {
-		prog := tree.load(r.Types(), r.Go().ModuleDir)
-		prog.analyzeFallbacks(r.Types(), vocabularyStatus)
-		handlers, problems := prog.scan()
-		details := prog.detailsOf(handlers)
-		for _, h := range handlers {
-			h.roots = nil
-		}
-		return scan{handlers: handlers, details: details, guardedCodes: prog.sentinels.guardedCodes, problems: problems}, nil
-	})
-	for _, problem := range s.problems {
+	for _, problem := range problems {
 		r.ReportAt(problem.pos, invariants.ID{Call: "check", Finding: "violation", Key: problem.key}, "registration: %s", problem.message)
 	}
-	return s.handlers, s.details, s.guardedCodes
+	return handlers, details, guardedCodes
 }
 
 // Each code a handler can answer has a status its operation declares, and

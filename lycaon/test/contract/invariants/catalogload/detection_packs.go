@@ -24,7 +24,7 @@ type detectionIndex struct {
 // Gather the same flat rule units as the pack loader. Keep their original
 // paths because the matcher accepts both .yml and .yaml.
 func detectionCatalog(r *invariants.Run) *detectionIndex {
-	return invariants.Part(r.Corpus, "detection catalog", func() (*detectionIndex, error) {
+	return invariants.FamilyPart(r.Corpus, "detection catalog", func() (*detectionIndex, error) {
 		files := map[string]string{}
 		var packs []detectionpack.Pack
 		for _, manifest := range r.Glob(packRoot + "/*/host/detection-packs/*/pack.yaml") {

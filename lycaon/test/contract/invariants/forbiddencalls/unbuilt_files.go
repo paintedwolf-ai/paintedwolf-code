@@ -11,7 +11,7 @@ import (
 // builtFiles names the files in this host's typed program. The others belong to
 // another platform and are read from syntax.
 func builtFiles(r *invariants.Run) map[string]bool {
-	return invariants.RunPart(r, "files built on this host", func(r *invariants.Run) (map[string]bool, error) {
+	return invariants.FamilyRunPart(r, "files built on this host", func(r *invariants.Run) (map[string]bool, error) {
 		built := map[string]bool{}
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			for _, f := range pkg.Files {
@@ -44,7 +44,7 @@ type fileNames struct {
 // counts only where it is in scope. Its errors are expected: the imports are
 // empty and the rest of the package is absent.
 func namesOf(r *invariants.Run, f *invariants.GoFile) fileNames {
-	return invariants.RunPart(r, "names in "+f.Rel, func(r *invariants.Run) (fileNames, error) {
+	return invariants.FamilyRunPart(r, "names in "+f.Rel, func(r *invariants.Run) (fileNames, error) {
 		fset := r.Go().Fset
 		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
 		conf := types.Config{Importer: emptyPackages(packageNames(r)), Error: func(error) {}}
@@ -76,7 +76,7 @@ func (names emptyPackages) Import(importPath string) (*types.Package, error) {
 }
 
 func packageNames(r *invariants.Run) map[string]string {
-	return invariants.RunPart(r, "package names", func(r *invariants.Run) (map[string]string, error) {
+	return invariants.FamilyRunPart(r, "package names", func(r *invariants.Run) (map[string]string, error) {
 		names := map[string]string{}
 		for _, f := range r.Go().Files() {
 			if !f.IsTest {

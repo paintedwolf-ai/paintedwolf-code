@@ -33,7 +33,7 @@ func (e *errorCodes) emitted() map[string]token.Pos {
 
 // errorCodeInventory scans production Go once for raised error codes.
 func errorCodeInventory(r *invariants.Run) *errorCodes {
-	return invariants.Part(r.Corpus, "error code inventory", func() (*errorCodes, error) {
+	return invariants.FamilyPart(r.Corpus, "error code inventory", func() (*errorCodes, error) {
 		apiCodes := generatedConstants(r, "pkg/api/api_error_code_ids.generated.go")
 		noticeCodes := generatedConstants(r, "pkg/api/notice_codes.generated.go")
 		inv := &errorCodes{handlers: map[string]token.Pos{}, hostErrors: map[string]token.Pos{}, workerFailures: map[string]token.Pos{}, typed: map[string]token.Pos{}}
