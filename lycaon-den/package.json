@@ -50,7 +50,7 @@
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-shell": "^2.6.0",
-    "diff": "^9.0.0",
+    "diff": "^10.0.1",
     "isomorphic-dompurify": "4.10.0",
     "marked": "18.3.0",
     "overlayscrollbars": "^2.16.0",
