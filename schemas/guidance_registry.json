@@ -213,6 +213,13 @@
       "severity": "info",
       "summary": "The file was saved at {{ paintedwolf.path }}, but its content could not be confirmed afterwards.{% if paintedwolf.synced %} Another program may have changed it.{% else %} The folder entry could not be confirmed on disk either. The file may not survive a power cut.{% endif %}"
     },
+    "CAPTURE_LISTENER_UNREADABLE": {
+      "branch_instruction": "Verify the page content when listener ownership cannot be read",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The host could not read all listening sockets{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %} to confirm that {% if paintedwolf.handle %}{{ paintedwolf.handle }}{% else %}the named process{% endif %} owns the listener that answered."
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Use screenshot, filmstrip, or timeline",
       "category": "recoverable",
@@ -231,11 +238,23 @@
       "emit": "guard:visual_capture",
       "summary": "{{ tool }} produced an oversized {% if paintedwolf.capture_output_kind %}{{ paintedwolf.capture_output_kind }}{% else %}browser result{% endif %}: {{ paintedwolf.bytes }} bytes, limit {{ paintedwolf.max_bytes }}."
     },
+    "CAPTURE_PROCESS_NOT_LISTENING": {
+      "branch_instruction": "Confirm where the process listens before opening the page",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "The running process {{ paintedwolf.handle }} is not listening on an address reachable by {{ paintedwolf.navigation_url }} (port {{ paintedwolf.port }}){% if paintedwolf.owned_addresses %}; it is listening on {{ paintedwolf.owned_addresses }}{% endif %}."
+    },
     "CAPTURE_PROCESS_NOT_RUNNING": {
       "branch_instruction": "Verify the actual process before changing its binding",
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "The process_handle {{ paintedwolf.handle }} is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+    },
+    "CAPTURE_PROCESS_PORT_CONFLICT": {
+      "branch_instruction": "Do not capture from a port answered by another process or stop that other process",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% endif %}."
     },
     "CAPTURE_PROJECT_DIR_INVALID": {
       "branch_instruction": "Fix project_dir",
@@ -1511,6 +1530,13 @@
       "category": "recoverable",
       "emit": "guard:jq",
       "summary": "jq could not compile the program: {{ paintedwolf.detail }}."
+    },
+    "LOCAL_LISTEN_PORT_CONFLICT": {
+      "branch_instruction": "Choose a free port rather than competing with an existing listener",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "Before this command started, another listener already held {% if paintedwolf.conflicts %}{% for c in paintedwolf.conflicts %}port {{ c.port }} ({% if c.holder_kind == \"other_session_process\" %}another process in this session{% elif c.holder_kind == \"unreadable_process\" %}another process whose holder could not be read{% else %}another program outside this session{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %}{% else %}a requested local_listen port{% endif %}."
     },
     "MCP_CALL_FAILED": {
       "branch_instruction": "Do not retry with the same arguments",
