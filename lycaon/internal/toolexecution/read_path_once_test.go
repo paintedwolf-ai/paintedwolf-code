@@ -44,7 +44,7 @@ func TestReadPathAllowOnceCoversFilesInsideApprovedFolder(t *testing.T) {
 	}
 	args := map[string]any{
 		"command":            "cat " + fileInside,
-		"capability_request": map[string]any{"read_paths": []any{dir}},
+		"capability_request": map[string]any{"read_path": []any{dir}},
 	}
 	_, _, prepared, err := e.ReviewProgramCallCapabilities(t.Context(), "command", "", args, tc)
 	testutil.FailErr(t, "prepare invocation with allow-once folder read", err)

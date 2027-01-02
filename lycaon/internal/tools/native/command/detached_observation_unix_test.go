@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -36,7 +37,7 @@ func (s *recordingEffectSink) AppendProgramEffects(_ context.Context, _, _ strin
 
 type noopCommandWindowSource struct{}
 
-func (noopCommandWindowSource) OpenCommandWindow(context.Context, sourceledger.CommandWindowOpen) (*sourceledger.CommandWindowHandle, error) {
+func (noopCommandWindowSource) OpenCommandWindow(context.Context, sourceledger.CommandWindowInput) (*sourceledger.OpenCommandWindow, error) {
 	return nil, nil
 }
 
@@ -52,7 +53,7 @@ func TestDetachedExternalLaunchAfterEvaluationRecordsObservation(t *testing.T) {
 	settled := make(chan struct{}, 1)
 	f.Configure = func(ctx *tools.ToolContext) {
 		ctx.Source.Commands = noopCommandWindowSource{}
-		ctx.Source.Roots = []tools.SourceRoot{{ID: "root-1", Path: f.Dir}}
+		ctx.Source.Roots = []projectroot.RootRef{{ID: "root-1", Path: f.Dir, IsPrimary: true}}
 		ctx.Source.ActiveRootID = "root-1"
 		ctx.Effects.ReportProgress = func(progress api.ToolProgress) {
 			if progress.CommandProgram != nil && !progress.CommandProgram.State.IsActive() {

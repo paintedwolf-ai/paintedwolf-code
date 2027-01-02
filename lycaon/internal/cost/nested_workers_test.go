@@ -65,7 +65,7 @@ VALUES
 	if report.WorkerTaskCount != 3 {
 		t.Fatalf("report WorkerTaskCount = %d, want 3", report.WorkerTaskCount)
 	}
-	if report.RetiredSessions.EstimatedNanoUsd != 0 || report.RetiredSessions.CallCount != 0 {
+	if report.RetiredSessions.EstimatedNanoUsd != 0 || report.RetiredSessions.TokenTotals.Total != 0 {
 		t.Fatalf("nested workers fell into retired sessions: %+v", report.RetiredSessions)
 	}
 }

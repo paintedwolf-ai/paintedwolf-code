@@ -52,7 +52,7 @@ func TestActivitySummaryNamesAllFilesWrittenInLoop(t *testing.T) {
 		})
 		release()
 		testutil.FailErr(t, "prepare loop write child", err)
-		bound, err := toolcontract.BindOperation(definition, in, ">", toolcontract.PublicationEffectMode, []string{"mutation"})
+		bound, err := toolcontract.BindOperation(definition, in, ">", toolcontract.PublicationEffectMode, nil)
 		testutil.FailErr(t, "bind loop write child", err)
 		f.startReviewed(t, bound, raw)
 		err = f.recorder.SettleChild(t.Context(), bound.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{
