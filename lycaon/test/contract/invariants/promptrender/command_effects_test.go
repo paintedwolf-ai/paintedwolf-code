@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -150,15 +152,10 @@ func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
 	baseProfiles, err := sandbox.LoadToolProfilesWithCatalog(stock.Catalog)
 	contractcheck.FailErr(t, "load base profiles", err)
 	defs := make([]toolcontract.OperationDefinition, 0, len(ops))
+	opByClass := map[toolcontract.CommandEffectClass]sampleCommandOp{}
 	for _, op := range ops {
 		defs = append(defs, op.def)
-	}
-	var mutationOp sampleCommandOp
-	for _, op := range ops {
-		if op.class == toolcontract.CommandMutation {
-			mutationOp = op
-			break
-		}
+		opByClass[op.class] = op
 	}
 	findCell := func(surfaceID string, mode api.SessionMode) oarproducers.AuthCell {
 		t.Helper()
@@ -171,58 +168,124 @@ func TestStepRefusalUsesTrueWorkflowPhaseAndLaterSteps(t *testing.T) {
 		return oarproducers.AuthCell{}
 	}
 
-	cases := []struct {
-		name           string
-		surfaceID      string
-		wantPhase      string
-		wantLaterClaim bool
-	}{
-		{
-			name:           "recon-pack middle step execute (implement_routing) has no later mutation step",
-			surfaceID:      "implement_routing",
-			wantPhase:      "execute",
-			wantLaterClaim: false,
-		},
-		{
-			name:           "recon-pack last step report (implement_synthesis) names phase not surface",
-			surfaceID:      "implement_synthesis",
-			wantPhase:      "report",
-			wantLaterClaim: false,
-		},
-		{
-			name:           "chat without workflow on implement_routing omits step name and later claim",
-			surfaceID:      "implement_routing",
-			wantPhase:      "",
-			wantLaterClaim: false,
+	reconPath := filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "recon-pack", "workflows", "recon-pack", "workflow.yaml")
+	reconRaw, err := os.ReadFile(reconPath)
+	contractcheck.FailErr(t, "read recon-pack workflow", err)
+	reconManifest, err := workflowdef.ParseManifestYAML(reconRaw)
+	contractcheck.FailErr(t, "parse recon-pack workflow", err)
+
+	mixedManifest := workflowdef.Manifest{
+		ID:     "mixed-build",
+		Phases: []string{"plan", "draft", "work", "wrap", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "plan", CoordinatorSurface: "orchestrate_plan", Next: "draft"},
+			{ID: "draft", CoordinatorSurface: "plan_research", Next: "work"},
+			{ID: "work", CoordinatorSurface: "implement_investigate", Next: "wrap"},
+			{ID: "wrap", CoordinatorSurface: "implement_synthesis", Next: "done"},
+			{ID: "done", Terminal: true},
 		},
 	}
+	lastNonReportManifest := workflowdef.Manifest{
+		ID:     "mixed-survey-last",
+		Phases: []string{"work", "verify", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", CoordinatorSurface: "implement_investigate", Next: "verify"},
+			{ID: "verify", CoordinatorSurface: "survey_execute", Next: "done"},
+			{ID: "done", Terminal: true},
+		},
+	}
+
+	cases := []struct {
+		name           string
+		manifest       *workflowdef.Manifest
+		phase          string
+		surfaceID      string
+		mode           api.SessionMode
+		class          toolcontract.CommandEffectClass
+		checkTerminal  bool
+		wantLaterClaim bool
+	}{
+		// Real stock recon-pack: mixed surfaces, none allow mutation or external_exec.
+		{name: "recon-pack first step plan", manifest: &reconManifest, phase: "plan", surfaceID: "orchestrate_plan", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		{name: "recon-pack middle step reconcile", manifest: &reconManifest, phase: "reconcile", surfaceID: "recon_reconcile", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		{name: "recon-pack last step report", manifest: &reconManifest, phase: "report", surfaceID: "implement_synthesis", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		// Mixed-surface workflow where later steps allow mutation and external_exec.
+		{name: "mixed workflow first step plan allows mutation later", manifest: &mixedManifest, phase: "plan", surfaceID: "orchestrate_plan", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: true},
+		{name: "mixed workflow first step plan in Ask mode allows nothing later", manifest: &mixedManifest, phase: "plan", surfaceID: "orchestrate_plan", mode: api.SessionModeAsk, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		{name: "mixed workflow middle step draft allows external_exec later", manifest: &mixedManifest, phase: "draft", surfaceID: "plan_research", mode: api.SessionModeAgent, class: toolcontract.CommandExternalExec, checkTerminal: true, wantLaterClaim: true},
+		{name: "mixed workflow last step wrap allows nothing later", manifest: &mixedManifest, phase: "wrap", surfaceID: "implement_synthesis", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		{name: "mixed workflow last non-report step verify allows nothing later", manifest: &lastNonReportManifest, phase: "verify", surfaceID: "survey_execute", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		// Chat without a workflow: omit step name and never claim a later step.
+		{name: "chat without workflow on orchestrate_plan", manifest: nil, phase: "", surfaceID: "orchestrate_plan", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+		{name: "chat without workflow on implement_synthesis", manifest: nil, phase: "", surfaceID: "implement_synthesis", mode: api.SessionModeAgent, class: toolcontract.CommandMutation, checkTerminal: true, wantLaterClaim: false},
+	}
+
+	checkBody := func(t *testing.T, label, surfaceID, phase string, wantLater bool, body string) {
+		t.Helper()
+		if strings.Contains(body, surfaceID) {
+			t.Errorf("%s: refusal leaked surface ID %q:\n%s", label, surfaceID, body)
+		}
+		if phase != "" {
+			if !strings.Contains(body, fmt.Sprintf("step **%s**", phase)) {
+				t.Errorf("%s: refusal missing phase name %q:\n%s", label, phase, body)
+			}
+		} else {
+			if !strings.Contains(strings.ToLower(body), "this step") {
+				t.Errorf("%s: no-workflow refusal missing \"this step\":\n%s", label, body)
+			}
+		}
+		hasLater := strings.Contains(body, "a later step of this workflow") || strings.Contains(body, "A later step of this workflow")
+		if hasLater != wantLater {
+			t.Errorf("%s: later-step claim = %v, want %v:\n%s", label, hasLater, wantLater, body)
+		}
+	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cell := findCell(tc.surfaceID, api.SessionModeAgent)
+			cell := findCell(tc.surfaceID, tc.mode)
 			exec, err := realExecutorForCell(baseProfiles, cell)
 			contractcheck.FailErr(t, "build executor", err)
+			var laterSurfaces []string
+			if tc.manifest != nil {
+				laterSurfaces = workflowdef.LaterPhaseSurfaces(*tc.manifest, tc.phase, tc.manifest.ID)
+			}
 			surf, err := exec.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
-				ProfileID: cell.ProfileID,
-				SurfaceID: cell.SurfaceID,
+				ProfileID:          cell.ProfileID,
+				SurfaceID:          cell.SurfaceID,
+				WorkflowPhase:      tc.phase,
+				LaterPhaseSurfaces: laterSurfaces,
 			}, defs)
 			contractcheck.FailErr(t, "freeze surface", err)
-			reject := toolrejection.AsToolReject(surf.ValidateOperation(mutationOp.bound))
+			reject := toolrejection.AsToolReject(surf.ValidateOperation(opByClass[tc.class].bound))
 			if reject == nil || reject.Code != policycode.CommandEffectNotAllowed {
-				t.Fatalf("want COMMAND_EFFECT_NOT_ALLOWED, got %+v", reject)
+				t.Fatalf("command want COMMAND_EFFECT_NOT_ALLOWED, got %+v", reject)
 			}
 			obs := h.ObserveRejectedTool(ctx, cell, "command", nil, reject)
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Body == "" {
-				t.Fatalf("refusal lost text: %+v", obs)
+				t.Fatalf("command refusal lost text: %+v", obs)
 			}
-			if strings.Contains(obs.Body, tc.surfaceID) {
-				t.Errorf("refusal leaked surface ID %q instead of phase name:\n%s", tc.surfaceID, obs.Body)
-			}
-			if tc.wantPhase != "" && !strings.Contains(obs.Body, fmt.Sprintf("step **%s**", tc.wantPhase)) {
-				t.Errorf("refusal missing phase name %q:\n%s", tc.wantPhase, obs.Body)
-			}
-			hasLater := strings.Contains(obs.Body, "a later step of this workflow")
-			if hasLater != tc.wantLaterClaim {
-				t.Errorf("refusal later-step claim = %v, want %v:\n%s", hasLater, tc.wantLaterClaim, obs.Body)
+			checkBody(t, "command", tc.surfaceID, tc.phase, tc.wantLaterClaim, obs.Body)
+
+			if tc.checkTerminal {
+				toolCtx := tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: "term-step-sess"},
+					Turn: tools.InvocationTurn{
+						TurnSurfaceID:      cell.SurfaceID,
+						WorkflowPhase:      tc.phase,
+						LaterPhaseSurfaces: laterSurfaces,
+					},
+					Source: tools.InvocationSource{AskMode: tc.mode == api.SessionModeAsk},
+				}
+				termRej, termErr := exec.Metadata.AdmitTerminalProgram(ctx, "terminal_open", cell.ProfileID, toolCtx)
+				contractcheck.FailErr(t, "admit terminal", termErr)
+				if termRej == nil || termRej.Code != policycode.CommandEffectNotAllowed {
+					t.Fatalf("terminal_open want COMMAND_EFFECT_NOT_ALLOWED, got %+v", termRej)
+				}
+				termObs := h.ObserveRejectedTool(ctx, cell, "terminal_open", nil, termRej)
+				if termObs.Kind != oarproducers.RefusalDeliveryPolicyRule || termObs.Body == "" {
+					t.Fatalf("terminal_open refusal lost text: %+v", termObs)
+				}
+				checkBody(t, "terminal_open", tc.surfaceID, tc.phase, tc.wantLaterClaim, termObs.Body)
 			}
 		})
 	}

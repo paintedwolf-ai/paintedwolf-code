@@ -435,6 +435,11 @@ type InvocationTurn struct {
 	TurnSurfaceID string
 	UserIntentID  string
 	WorkflowRunID string
+	// WorkflowPhase is the active workflow phase name, empty when no workflow runs.
+	WorkflowPhase string
+	// LaterPhaseSurfaces are the coordinator surfaces of non-terminal phases
+	// reachable after WorkflowPhase in the running workflow.
+	LaterPhaseSurfaces []string
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string

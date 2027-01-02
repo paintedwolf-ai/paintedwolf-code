@@ -172,6 +172,8 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.TurnSurfaceID = base.Turn.TurnSurfaceID
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
+	refreshed.Turn.WorkflowPhase = base.Turn.WorkflowPhase
+	refreshed.Turn.LaterPhaseSurfaces = slices.Clone(base.Turn.LaterPhaseSurfaces)
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.CitationRepair = base.Turn.CitationRepair
 	refreshed.Turn.SpendWindDown = base.Turn.SpendWindDown
@@ -266,6 +268,8 @@ func applyTurnStateToToolContext(
 	}
 	frame := st.coordinatorFrame
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
+	baseToolCtx.Turn.WorkflowPhase = strings.TrimSpace(frame.RunContext.CurrentPhase)
+	baseToolCtx.Turn.LaterPhaseSurfaces = slices.Clone(frame.LaterPhaseSurfaces)
 	baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
 	baseToolCtx.Turn.CitationRepair = st.citationRepair
 	baseToolCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
